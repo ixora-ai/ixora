@@ -8,18 +8,24 @@ Test: python -m agents.text2sql_agent
 """
 
 from os import getenv
+from pathlib import Path
+
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.tools.mcp import MCPTools
-from agno.models.anthropic import Claude
 from agno.skills import Skills, LocalSkills
 
+from agents.base import (
+    _AGENT_DEFAULTS,
+    _TEAM_DEFAULTS,
+    DEFAULT_MODEL_ID,
+    DEFAULT_TEAM_MODEL_ID,
+    MCP_URL,
+    get_model,
+)
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, USER_CONTEXT
-from agents.utils.tools import get_toolset
 from db.session import db_url
-from pathlib import Path
 
-MCP_URL = getenv("MCP_URL", "http://ibmi-mcp-server:3010/mcp")
 # Exa MCP for research
 EXA_API_KEY = getenv("EXA_API_KEY", "")
 EXA_MCP_URL = (
@@ -34,13 +40,6 @@ EXA_MCP_URL = (
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 print(f"Project root: {_PROJECT_ROOT}")
 _SKILLS_DIR = _PROJECT_ROOT / "app" / ".agents" / "skills"
-
-# =============================================================================
-# Model Configuration
-# =============================================================================
-
-AGENT_MODEL = "claude-sonnet-4-5"
-AGENT_TEAM_MEMBER_MODEL = "claude-haiku-4-5"
 
 # =============================================================================
 # Agent Configuration
@@ -159,9 +158,7 @@ tools = [
 # Skills
 # =============================================================================
 
-skills = LocalSkills(
-    path=str(_SKILLS_DIR)
-)
+skills = LocalSkills(path=str(_SKILLS_DIR))
 
 # =============================================================================
 # Agent Instance
@@ -170,30 +167,13 @@ skills = LocalSkills(
 skills_agent = Agent(
     id=AGENT_ID,
     name=NAME,
-    model=Claude(id=AGENT_MODEL),
+    model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
-    # Agent Skill
     skills=Skills([skills]),
-    # Response formatting
-    markdown=True,
-    add_datetime_to_context=True,
-    # Storage
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    # Session history
-    search_session_history=True,
-    num_history_sessions=2,
-    # Agent history
-    add_history_to_context=True,
-    num_history_runs=3,
-    # Chat tools
-    read_chat_history=True,
-    read_tool_call_history=True,
-    # Reliability
-    retries=3,
-    # Memory
-    enable_agentic_memory=True,
+    **_AGENT_DEFAULTS,
 )
 
 # =============================================================================
@@ -203,10 +183,10 @@ skills_agent = Agent(
 text2sql_team_member = Agent(
     name=NAME,
     role=DESCRIPTION,
-    model=Claude(id=AGENT_TEAM_MEMBER_MODEL),
+    model=get_model(model_id=DEFAULT_TEAM_MODEL_ID),
     instructions=INSTRUCTIONS,
     tools=tools,
-    markdown=True,
+    **_TEAM_DEFAULTS,
 )
 
 if __name__ == "__main__":

@@ -11,9 +11,9 @@ Run:
 from agno.agent import Agent
 from agno.knowledge import Knowledge
 from agno.knowledge.embedder.openai import OpenAIEmbedder
-from agno.models.anthropic import Claude
 from agno.vectordb.pgvector import PgVector, SearchType
 
+from agents.base import _AGENT_DEFAULTS, DEFAULT_MODEL_ID, get_model
 from db import db_url, get_postgres_db
 
 # ============================================================================
@@ -59,17 +59,12 @@ You are a knowledge assistant. You answer questions by searching your knowledge 
 knowledge_agent = Agent(
     id="knowledge-agent",
     name="Knowledge Agent",
-    model=Claude(id="claude-sonnet-4-5"),
+    model=get_model(model_id=DEFAULT_MODEL_ID),
     db=agent_db,
     knowledge=knowledge,
     instructions=instructions,
     search_knowledge=True,
-    enable_agentic_memory=True,
-    add_datetime_to_context=True,
-    add_history_to_context=True,
-    read_chat_history=True,
-    num_history_runs=5,
-    markdown=True,
+    **{**_AGENT_DEFAULTS, "num_history_runs": 5},
 )
 
 

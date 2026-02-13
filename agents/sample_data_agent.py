@@ -7,25 +7,21 @@ providing employee information queries, project tracking, and salary analysis.
 Test: python -m agents.sample
 """
 
-from os import getenv
-
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.tools.mcp import MCPTools
-from agno.models.anthropic import Claude
 
+from agents.base import (
+    _AGENT_DEFAULTS,
+    _TEAM_DEFAULTS,
+    DEFAULT_MODEL_ID,
+    DEFAULT_TEAM_MODEL_ID,
+    MCP_URL,
+    get_model,
+)
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, USER_CONTEXT
 from agents.utils.tools import get_toolset
 from db.session import db_url
-
-MCP_URL = getenv("MCP_URL", "http://ibmi-mcp-server:3010/mcp")
-
-# =============================================================================
-# Model Configuration
-# =============================================================================
-
-AGENT_MODEL = "claude-sonnet-4-5"
-AGENT_TEAM_MEMBER_MODEL = "claude-haiku-4-5"
 
 # =============================================================================
 # Agent Configuration
@@ -110,28 +106,12 @@ tools = [
 sample_agent = Agent(
     id=AGENT_ID,
     name=NAME,
-    model=Claude(id=AGENT_MODEL),
+    model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
-    # Response formatting
-    markdown=True,
-    add_datetime_to_context=True,
-    # Storage
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    # Session history
-    search_session_history=True,
-    num_history_sessions=2,
-    # Agent history
-    add_history_to_context=True,
-    num_history_runs=3,
-    # Chat tools
-    read_chat_history=True,
-    read_tool_call_history=True,
-    # Reliability
-    retries=3,
-    # Memory
-    enable_agentic_memory=True,
+    **_AGENT_DEFAULTS,
 )
 
 # =============================================================================
@@ -141,10 +121,10 @@ sample_agent = Agent(
 sample_team_member = Agent(
     name=NAME,
     role=DESCRIPTION,
-    model=Claude(id=AGENT_TEAM_MEMBER_MODEL),
+    model=get_model(model_id=DEFAULT_TEAM_MODEL_ID),
     instructions=INSTRUCTIONS,
     tools=tools,
-    markdown=True,
+    **_TEAM_DEFAULTS,
 )
 
 if __name__ == "__main__":
