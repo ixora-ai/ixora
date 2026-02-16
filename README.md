@@ -1,6 +1,6 @@
-# AgentOS IBMi Docker Template
+# ixora (iAssist)
 
-Deploy a multi-agent system to production with Docker.
+Multi agent deployment for IBM i, built with AgentOS and the IBM i MCP server.
 
 [What is AgentOS?](https://docs.agno.com/agent-os/introduction) · [Agno Docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server)
 
@@ -41,8 +41,8 @@ Deploy a multi-agent system to production with Docker.
 
 ### 1. Clone and configure
 ```sh
-git clone https://github.com/agno-agi/agentos-docker-template.git agentos-docker
-cd agentos-docker
+git clone https://github.com/ibmi-agi/ixora.git
+cd ixora
 cp example.env .env
 ```
 
