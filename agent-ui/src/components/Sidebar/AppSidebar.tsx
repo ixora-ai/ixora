@@ -9,6 +9,7 @@ import {
   History,
   Activity,
   BarChart3,
+  Workflow,
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-react'
@@ -21,7 +22,9 @@ const SidebarHeader = ({ isCollapsed }: { isCollapsed: boolean }) => (
   <div className="flex items-center gap-2">
     <Icon type="agno" size="xs" />
     {!isCollapsed && (
-      <span className="text-xs font-medium uppercase text-white">iAssist UI</span>
+      <span className="text-xs font-medium uppercase text-white">
+        iAssist UI
+      </span>
     )}
   </div>
 )
@@ -33,6 +36,7 @@ export default function AppSidebar() {
   const navItems = [
     { icon: Home, label: 'Home', sectionId: 'home' },
     { icon: MessageSquare, label: 'Chat', sectionId: 'chat' },
+    { icon: Workflow, label: 'Studio', sectionId: 'studio' },
     { icon: BookOpen, label: 'Knowledge', sectionId: 'knowledge' },
     { icon: Brain, label: 'Memory', sectionId: 'memory' },
     { icon: History, label: 'Sessions', sectionId: 'sessions' },
@@ -80,7 +84,6 @@ export default function AppSidebar() {
           ))}
         </nav>
       </div>
-
     </motion.aside>
   )
 }

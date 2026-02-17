@@ -25,3 +25,7 @@ venv*
 aienv*
 
 .ipynb_checkpoints
+
+# Frontend build artifacts (not needed by API image)
+agent-ui/node_modules
+agent-ui/.next

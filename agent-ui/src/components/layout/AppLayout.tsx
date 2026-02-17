@@ -12,6 +12,7 @@ import MetricsPage from '@/components/pages/MetricsPage'
 import SettingsPage from '@/components/pages/SettingsPage'
 import EvaluationPage from '@/components/pages/EvaluationPage'
 import ConfigPage from '@/components/pages/ConfigPage'
+import StudioPage from '@/components/studio/StudioPage'
 
 interface AppLayoutProps {
   hasEnvToken?: boolean
@@ -43,6 +44,8 @@ export default function AppLayout({ hasEnvToken, envToken }: AppLayoutProps) {
         return <SettingsPage />
       case 'config':
         return <ConfigPage />
+      case 'studio':
+        return <StudioPage />
       default:
         return <HomePage />
     }

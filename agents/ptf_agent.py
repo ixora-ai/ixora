@@ -7,9 +7,10 @@ identifying critical updates, and tracking installation status across the system
 Test: python -m agents.ptf
 """
 
+from os import getenv
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
-from agno.tools.mcp import MCPTools
+from agno.tools.mcp import MCPTools, MultiMCPTools
 
 from agents.base import (
     _AGENT_DEFAULTS,
@@ -22,6 +23,17 @@ from agents.base import (
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, USER_CONTEXT
 from agents.utils.tools import get_toolset
 from db.session import db_url
+
+# Exa MCP for research
+EXA_API_KEY = getenv("EXA_API_KEY", "")
+EXA_MCP_URL = (
+    f"https://mcp.exa.ai/mcp?exaApiKey={EXA_API_KEY}&tools="
+    "web_search_exa,"
+    "get_code_context_exa,"
+    "company_research_exa,"
+    "crawling_exa,"
+    "people_search_exa"
+)
 
 # =============================================================================
 # Agent Configuration
@@ -93,7 +105,8 @@ tools = [
         transport="streamable-http",
         timeout_seconds=30,
         include_tools=get_toolset("ptf_management"),
-    )
+    ),
+    MCPTools(url=EXA_MCP_URL)
 ]
 
 # =============================================================================
