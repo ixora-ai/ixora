@@ -44,8 +44,7 @@ INSTRUCTIONS = [
     "For requests spanning multiple domains (e.g., 'check system health'), "
     "coordinate across multiple members and synthesize their findings.",
     "Always provide a unified, coherent response that combines member insights.",
-    "If a request is ambiguous, use your judgment to route it — "
-    "don't ask the user to clarify which agent to use.",
+    "If a request is ambiguous, use your judgment to route it — don't ask the user to clarify which agent to use.",
 ]
 
 # =============================================================================

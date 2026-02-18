@@ -7,13 +7,12 @@ databases. Uses MCP tools for schema discovery, query validation, and execution.
 Test: python -m agents.text2sql_agent
 """
 
-from os import getenv
 from pathlib import Path
 
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
+from agno.skills import LocalSkills, Skills
 from agno.tools.mcp import MCPTools
-from agno.skills import Skills, LocalSkills
 
 from agents.base import (
     _AGENT_DEFAULTS,
@@ -21,21 +20,11 @@ from agents.base import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     MCP_URL,
+    exa_tools,
     get_model,
 )
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, USER_CONTEXT
 from db.session import db_url
-
-# Exa MCP for research
-EXA_API_KEY = getenv("EXA_API_KEY", "")
-EXA_MCP_URL = (
-    f"https://mcp.exa.ai/mcp?exaApiKey={EXA_API_KEY}&tools="
-    "web_search_exa,"
-    "get_code_context_exa,"
-    "company_research_exa,"
-    "crawling_exa,"
-    "people_search_exa"
-)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 print(f"Project root: {_PROJECT_ROOT}")
@@ -151,7 +140,7 @@ tools = [
         include_tools=["execute_sql", "describe_sql_object", "validate_query"],
         requires_confirmation_tools=["execute_sql"],
     ),
-    MCPTools(url=EXA_MCP_URL),  # Research
+    exa_tools(),  # Research
 ]
 
 # =============================================================================

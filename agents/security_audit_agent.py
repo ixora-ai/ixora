@@ -17,9 +17,12 @@ from agents.base import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     MCP_URL,
+    SQL_CONFIRMATION_TOOLS,
+    SQL_TOOLS,
+    exa_tools,
     get_model,
 )
-from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, USER_CONTEXT
+from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, SQL_POLICY, USER_CONTEXT
 from agents.utils.tools import get_toolset
 from db.session import db_url
 
@@ -109,6 +112,8 @@ and remediation (write) tools. Exercise extreme caution with write operations.
 
 {AUDIT}
 
+{SQL_POLICY}
+
 {USER_CONTEXT}\
 """
 
@@ -121,8 +126,10 @@ tools = [
         url=MCP_URL,
         transport="streamable-http",
         timeout_seconds=30,
-        include_tools=get_toolset("security_all"),
-    )
+        include_tools=get_toolset("security_all") + SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+    ),
+    exa_tools(),
 ]
 
 # =============================================================================

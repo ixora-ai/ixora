@@ -17,6 +17,9 @@ from agents.base import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     MCP_URL,
+    SQL_CONFIRMATION_TOOLS,
+    SQL_TOOLS,
+    exa_tools,
     get_model,
 )
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, USER_CONTEXT
@@ -123,9 +126,10 @@ tools = [
         url=MCP_URL,
         transport="streamable-http",
         timeout_seconds=30,
-        include_tools=["execute_sql", "describe_sql_object"] + get_toolset("text2sql"),
-        requires_confirmation_tools=["execute_sql"],
-    )
+        include_tools=get_toolset("text2sql") + SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+    ),
+    exa_tools(),
 ]
 
 # =============================================================================

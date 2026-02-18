@@ -26,9 +26,9 @@ from agno.learn import (
 )
 from agno.models.anthropic import Claude
 from agno.tools.duckdb import DuckDbTools
-from agno.tools.mcp import MCPTools
 from agno.vectordb.pgvector import PgVector, SearchType
 
+from agents.base import exa_tools
 from db import db_url, get_postgres_db
 
 # ============================================================================
@@ -39,17 +39,6 @@ data_dir = Path(getenv("DATA_DIR", "/data"))
 data_dir.mkdir(parents=True, exist_ok=True)
 
 duckdb_path = str(data_dir / "pal.db")
-
-# Exa MCP for research
-EXA_API_KEY = getenv("EXA_API_KEY", "")
-EXA_MCP_URL = (
-    f"https://mcp.exa.ai/mcp?exaApiKey={EXA_API_KEY}&tools="
-    "web_search_exa,"
-    "get_code_context_exa,"
-    "company_research_exa,"
-    "crawling_exa,"
-    "people_search_exa"
-)
 
 # Knowledge base for semantic search and learnings
 pal_knowledge = Knowledge(
@@ -182,7 +171,7 @@ pal = Agent(
     ),
     # Tools
     tools=[
-        MCPTools(url=EXA_MCP_URL),  # Research
+        exa_tools(),  # Research
         DuckDbTools(db_path=duckdb_path),  # Data
     ],
     # Context

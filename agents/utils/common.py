@@ -92,6 +92,29 @@ AUDIT = """\
 # User Context Footer
 # =============================================================================
 
+SQL_POLICY = """\
+## SQL Execution Tools
+
+You have access to `execute_sql`, `validate_query`, and `describe_sql_object` \
+for running ad-hoc SQL against the IBM i system.
+
+**Policy — use your domain-specific MCP tools first:**
+1. Always prefer your specialized MCP tools for the task at hand. They are \
+purpose-built, safer, and return structured results.
+2. Only use `execute_sql` / `validate_query` when:
+   - The user explicitly asks you to run a SQL statement
+   - Your specialized MCP tools cannot fulfill the request
+3. If you determine SQL is needed but the user hasn't asked for it, suggest it: \
+*"I can't do that with my built-in tools. Would you like me to write and run \
+a SQL query instead?"*
+4. When executing SQL:
+   - ALWAYS call `validate_query` first to check syntax
+   - Use `describe_sql_object` to inspect tables/columns before writing queries
+   - Use fully qualified names (SCHEMA.TABLE)
+   - Apply `FETCH FIRST N ROWS ONLY` to limit result sets
+   - `execute_sql` requires your confirmation before running\
+"""
+
 USER_CONTEXT = """\
 Additional Information:
 - You are interacting with the user_id: {current_user_id}

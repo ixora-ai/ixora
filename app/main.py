@@ -39,12 +39,12 @@ agent_os = AgentOS(
         sample_agent,
         security_audit_agent,
         text2sql_agent,
-        skills_agent
+        skills_agent,
     ],
     teams=[ibmi_team],
     knowledge=[pal_knowledge],
     config=str(Path(__file__).parent / "config.yaml"),
-    enable_mcp_server=True
+    enable_mcp_server=True,
 )
 
 app = agent_os.get_app()

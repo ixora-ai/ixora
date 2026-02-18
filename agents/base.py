@@ -40,6 +40,21 @@ EMBEDDING_MODEL = getenv("IXORA_EMBEDDING_MODEL", "text-embedding-3-small")
 EMBEDDING_PROVIDER = getenv("IXORA_EMBEDDING_PROVIDER", "openai")
 MCP_URL = getenv("MCP_URL", "http://ibmi-mcp-server:3010/mcp")
 
+# Exa search MCP (research capabilities for all agents)
+EXA_API_KEY = getenv("EXA_API_KEY", "")
+EXA_MCP_URL = (
+    f"https://mcp.exa.ai/mcp?exaApiKey={EXA_API_KEY}&tools="
+    "web_search_exa,"
+    "get_code_context_exa,"
+    "company_research_exa,"
+    "crawling_exa,"
+    "people_search_exa"
+)
+
+# SQL tools available to all agents (text2sql capabilities)
+SQL_TOOLS = ["execute_sql", "validate_query", "describe_sql_object"]
+SQL_CONFIRMATION_TOOLS = ["execute_sql"]
+
 DEFAULT_MODEL_ID = f"{DEFAULT_PROVIDER}:{DEFAULT_MODEL}"
 DEFAULT_TEAM_MODEL_ID = f"{TEAM_PROVIDER}:{TEAM_MODEL}"
 
@@ -92,6 +107,11 @@ _AGENT_DEFAULTS: dict[str, Any] = dict(
 )
 
 _TEAM_DEFAULTS: dict[str, Any] = dict(markdown=True)
+
+
+def exa_tools() -> MCPTools:
+    """Exa search MCP tools for web research."""
+    return MCPTools(url=EXA_MCP_URL)
 
 
 def mcp_tools(
