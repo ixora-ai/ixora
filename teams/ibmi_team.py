@@ -20,6 +20,7 @@ from agno.team.team import TeamMode
 from agno.tools.workflow import WorkflowTools
 
 from agents.base import DEFAULT_MODEL_ID, get_model
+from agents.learn import get_team_learning
 from agents.sample_data_agent import sample_team_member
 from db.session import db_url
 from teams.database_team import database_team
@@ -106,4 +107,5 @@ ibmi_team = Team(
     # Show member responses in output
     show_members_responses=True,
     enable_agentic_memory=True,
+    learning=get_team_learning(),
 )

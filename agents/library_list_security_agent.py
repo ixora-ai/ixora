@@ -25,6 +25,7 @@ from agents.base import (
 )
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, SQL_POLICY, USER_CONTEXT
 from agents.utils.tools import get_toolset
+from agents.learn import get_agent_learning
 from db.session import db_url
 
 # =============================================================================
@@ -126,6 +127,7 @@ library_list_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     db=PostgresDb(id="agno-storage", db_url=db_url),
+    learning=get_agent_learning("security"),
     **_AGENT_DEFAULTS,
 )
 

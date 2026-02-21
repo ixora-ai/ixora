@@ -13,6 +13,7 @@ from pathlib import Path
 
 from agno.os import AgentOS
 
+from agents.learn import ibmi_knowledge
 from agents.ifs_agent import ifs_agent
 from agents.job_agent import job_agent
 from agents.journal_agent import journal_agent
@@ -62,7 +63,7 @@ agent_os = AgentOS(
     ],
     teams=[ibmi_team],
     workflows=[security_compliance, performance_investigation, system_health_check],
-    knowledge=[pal_knowledge],
+    knowledge=[pal_knowledge, ibmi_knowledge],
     config=str(Path(__file__).parent / "config.yaml"),
     enable_mcp_server=True,
 )
