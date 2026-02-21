@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import os
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
 from dotenv import load_dotenv
-import os
 
 load_dotenv()
 os.environ["MCP_URL"] = "http://localhost:3010/mcp"

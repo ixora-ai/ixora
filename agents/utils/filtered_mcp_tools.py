@@ -6,7 +6,8 @@ to add toolset-based filtering capabilities using tool annotations.
 """
 
 import warnings
-from typing import List, Optional, Union, Literal, Callable, Dict, Any
+from typing import Any, Callable, Dict, List, Literal, Optional, Union
+
 from agno.tools.mcp import MCPTools, SSEClientParams, StreamableHTTPClientParams
 from agno.utils.log import log_debug, log_warning, set_log_level_to_debug
 
@@ -403,8 +404,8 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             self.log(f"=== FINAL FILTERED TOOLS COUNT: {len(final_filtered_tools)} ===")
 
             # Register the tools with the toolkit
-            from agno.utils.mcp import get_entrypoint_for_tool
             from agno.tools.function import Function
+            from agno.utils.mcp import get_entrypoint_for_tool
 
             for tool in final_filtered_tools:
                 try:
@@ -660,6 +661,7 @@ def create_system_performance_tools(
 if __name__ == "__main__":
     # Example usage and testing
     import asyncio
+
     from dotenv import load_dotenv
 
     load_dotenv()

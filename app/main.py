@@ -13,11 +13,11 @@ from pathlib import Path
 
 from agno.os import AgentOS
 
-from agents.learn import ibmi_knowledge
 from agents.ifs_agent import ifs_agent
 from agents.job_agent import job_agent
 from agents.journal_agent import journal_agent
 from agents.knowledge_agent import knowledge_agent
+from agents.learn import ibmi_knowledge
 from agents.message_queue_agent import message_queue_agent
 from agents.object_agent import object_agent
 from agents.pal import pal, pal_knowledge
