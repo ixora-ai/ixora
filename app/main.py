@@ -31,7 +31,11 @@ from agents.sysadmin_agent import sysadmin_agent
 from agents.system_health_agent import system_health_agent
 from agents.text2sql_agent import text2sql_agent
 from db import get_postgres_db
+from teams.database_team import database_team
 from teams.ibmi_team import ibmi_team
+from teams.navigation_team import navigation_team
+from teams.operations_team import operations_team
+from teams.security_team import security_team
 from workflows.performance_investigation import performance_investigation
 from workflows.security_compliance import security_compliance
 from workflows.system_health_check import system_health_check
@@ -61,7 +65,7 @@ agent_os = AgentOS(
         system_health_agent,
         text2sql_agent,
     ],
-    teams=[ibmi_team],
+    teams=[ibmi_team, security_team, operations_team, database_team, navigation_team],
     workflows=[security_compliance, performance_investigation, system_health_check],
     knowledge=[pal_knowledge, ibmi_knowledge],
     config=str(Path(__file__).parent / "config.yaml"),
