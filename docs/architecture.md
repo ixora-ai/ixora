@@ -1,0 +1,133 @@
+# System Architecture
+
+## Docker Services
+
+| Service | Port | Image / Entrypoint | Purpose |
+|---------|------|--------------------|---------|
+| `agentos-db` | 5432 | PostgreSQL + pgvector | Agent sessions, memories, knowledge embeddings |
+| `agentos-api` | 8000 | `python -m app.main` | FastAPI/AgentOS backend |
+| `ibmi-mcp-server` | 3010 | `@ibm/ibmi-mcp-server` | MCP tool server connecting to IBM i |
+| `agent-ui` | 3000 | Next.js 15 | Chat frontend |
+
+## Model Configuration
+
+Models are resolved through a three-level priority chain:
+
+```
+agent_models.yaml (per-agent overrides)
+        ↓ fallback
+Environment variables (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL)
+        ↓ fallback
+Hardcoded defaults (claude-sonnet-4-6, claude-haiku-4-5)
+```
+
+**`agent_models.yaml`** — Central config at the project root:
+
+```yaml
+defaults:
+  model: "anthropic:claude-sonnet-4-6"        # Main agents
+  team_model: "anthropic:claude-haiku-4-5"    # Team member variants
+  embedding_model: "text-embedding-3-small"
+  embedding_provider: "openai"
+
+agents:                    # Per-agent overrides (optional)
+  ibmi-text2sql:
+    model: "openai:gpt-4o"
+```
+
+The `get_model()` function in `agents/base.py` resolves this chain. Pass `team=True` to get the team model variant.
+
+## Tool Pipeline
+
+```
+tools/*.yaml              # Human-authored MCP tool definitions
+       |
+       v
+parse_mcp_tools.py        # YAML → JSON compiler (run manually after edits)
+       |
+       v
+tools/toolsets.json        # Machine-readable toolset registry
+       |
+       v
+get_toolset("perf")        # agents/utils/tools.py — returns tool name list
+       |
+       v
+MCPTools(url=..., include_tools=[...])   # Agno MCP client
+       |
+       v
+ibmi-mcp-server:3010/mcp  # Executes tools against IBM i
+```
+
+Tool YAML files define toolsets by domain (e.g., `performance`, `security_all`, `job_management`). Each agent includes only the toolsets it needs. All agents also get `execute_sql`, `validate_query`, and `describe_sql_object` as fallback SQL tools.
+
+## Storage
+
+**PostgreSQL + pgvector** handles all persistent state:
+
+- **Agent sessions** — Conversation history, stored per agent ID
+- **Agentic memory** — Auto-extracted facts from conversations
+- **Knowledge embeddings** — PgVector hybrid search (semantic + keyword) for the shared IBM i knowledge base
+- **Learning stores** — Decision logs, entity memory, system profile (team-level)
+
+Connection is built from `DB_*` env vars in `db/url.py`, with a factory in `db/session.py`. Each agent/knowledge base uses isolated table names sharing the same PostgreSQL instance.
+
+**DuckDB** — Used only by the Pal agent for local structured data (`/data/pal.db`).
+
+## Entry Points
+
+### `app/main.py` — AgentOS API
+
+Creates an `AgentOS` instance that registers all 16 agents, the triage team, 3 workflows, and 2 knowledge bases. Exposes them as a FastAPI app with tracing and an MCP server endpoint.
+
+### `cli.py` — Interactive CLI
+
+Provides a REPL and one-shot mode for running any agent locally. Overrides `MCP_URL` to `http://localhost:3010/mcp` for local development.
+
+```bash
+python cli.py --list                    # List all agents/teams/workflows
+python cli.py --agent text2sql          # Interactive REPL
+python cli.py --agent wf-performance    # Run a workflow
+```
+
+### `app/config.yaml` — UI Configuration
+
+Defines quick-prompt suggestions displayed in the Agent UI frontend.
+
+## Directory Structure
+
+```
+ixora/
+├── agents/
+│   ├── base.py                         # Defaults, model config, tool helpers
+│   ├── utils/
+│   │   ├── common.py                   # Shared instruction blocks
+│   │   └── tools.py                    # get_toolset() / get_toolsets()
+│   ├── learn/
+│   │   ├── helpers.py                  # get_agent_learning(), get_team_learning()
+│   │   ├── knowledge.py                # Shared PgVector knowledge base
+│   │   └── system_profile_store.py     # IBMiSystemProfileStore
+│   ├── performance_agent.py            # Example: one agent file
+│   └── ...                             # 15 more agent files
+├── teams/
+│   ├── ibmi_team.py                    # Master triage team
+│   ├── security_team.py                # Sub-team: security
+│   ├── operations_team.py              # Sub-team: operations
+│   ├── database_team.py                # Sub-team: database
+│   └── navigation_team.py             # Sub-team: navigation
+├── workflows/
+│   ├── performance_investigation.py    # 4-step bottleneck triage
+│   ├── security_compliance.py          # Parallel audit + remediation
+│   └── system_health_check.py          # Parallel health → report card
+├── tools/
+│   ├── *.yaml                          # MCP tool definitions
+│   └── toolsets.json                   # Compiled tool registry
+├── app/
+│   ├── main.py                         # AgentOS entry point
+│   └── config.yaml                     # UI prompt suggestions
+├── db/
+│   ├── url.py                          # Connection URL builder
+│   └── session.py                      # PostgresDb factory
+├── agent_models.yaml                   # Model configuration
+├── cli.py                              # CLI runner
+└── agent-ui/                           # Next.js frontend
+```
