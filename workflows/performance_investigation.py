@@ -264,7 +264,7 @@ performance_investigation = Workflow(
         Step(name="Classify Bottleneck", agent=classifier_agent),
         Router(
             name="Bottleneck Deep-Dive Router",
-            selector=bottleneck_router,
+            selector=bottleneck_router,  # type: ignore[arg-type]
             choices=[cpu_step, memory_step, job_step, healthy_step],
             description="Routes to the appropriate deep-dive based on bottleneck classification",
         ),

@@ -179,9 +179,9 @@ system_health_check = Workflow(
     ),
     steps=[
         Parallel(
-            Step(name="System Health Check", agent=system_health_check_agent),
-            Step(name="PTF Currency Check", agent=ptf_health_check_agent),
-            Step(name="Security Quick Check", agent=security_quick_check_agent),
+            Step(name="System Health Check", agent=system_health_check_agent),  # type: ignore[arg-type]
+            Step(name="PTF Currency Check", agent=ptf_health_check_agent),  # type: ignore[arg-type]
+            Step(name="Security Quick Check", agent=security_quick_check_agent),  # type: ignore[arg-type]
             name="Parallel Health Checks",
         ),
         Step(name="Synthesize Health Report", agent=health_report_agent),

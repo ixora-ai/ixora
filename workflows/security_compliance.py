@@ -182,8 +182,8 @@ security_compliance = Workflow(
     ),
     steps=[
         Parallel(
-            Step(name="Security Vulnerability Assessment", agent=security_assessment_agent),
-            Step(name="Library List Security Assessment", agent=library_list_assessment_agent),
+            Step(name="Security Vulnerability Assessment", agent=security_assessment_agent),  # type: ignore[arg-type]
+            Step(name="Library List Security Assessment", agent=library_list_assessment_agent),  # type: ignore[arg-type]
             name="Parallel Security Assessments",
         ),
         Step(name="Synthesize Findings", agent=synthesis_agent),
