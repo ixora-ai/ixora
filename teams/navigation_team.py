@@ -10,7 +10,7 @@ Usage:
 """
 
 from agno.team import Team
-from agno.team.team import TeamMode
+from agno.team.mode import TeamMode
 
 from agents.base import DEFAULT_MODEL_ID, get_model
 from agents.ifs_agent import ifs_team_member

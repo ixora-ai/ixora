@@ -16,7 +16,7 @@ Usage:
 
 from agno.db.postgres import PostgresDb
 from agno.team import Team
-from agno.team.team import TeamMode
+from agno.team.mode import TeamMode
 from agno.tools.workflow import WorkflowTools
 
 from agents.base import DEFAULT_MODEL_ID, get_model
