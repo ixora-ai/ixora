@@ -13,7 +13,6 @@ from agno.tools.mcp import MCPTools
 
 from agents.base import (
     _AGENT_DEFAULTS,
-    _TEAM_DEFAULTS,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     MCP_URL,
@@ -22,9 +21,9 @@ from agents.base import (
     exa_tools,
     get_model,
 )
+from agents.learn import get_agent_learning
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, SQL_POLICY, USER_CONTEXT
 from agents.utils.tools import get_toolset
-from agents.learn import get_agent_learning
 from db.session import db_url
 
 # =============================================================================
@@ -133,16 +132,11 @@ system_health_agent = Agent(
 )
 
 # =============================================================================
-# Team Member Variant (lightweight, no storage)
+# Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-system_health_team_member = Agent(
-    name=NAME,
-    role=DESCRIPTION,
-    model=get_model(model_id=DEFAULT_TEAM_MODEL_ID),
-    instructions=INSTRUCTIONS,
-    tools=tools,
-    **_TEAM_DEFAULTS,
+system_health_team_member = system_health_agent.deep_copy(
+    update={"model": get_model(model_id=DEFAULT_TEAM_MODEL_ID), "role": DESCRIPTION, "id": None}
 )
 
 if __name__ == "__main__":
