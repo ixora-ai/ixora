@@ -32,7 +32,7 @@ from db.session import get_postgres_db
 # Project defaults (env-var overridable for deployment flexibility)
 # ---------------------------------------------------------------------------
 
-DEFAULT_MODEL = getenv("IXORA_AGENT_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = getenv("IXORA_AGENT_MODEL", "claude-sonnet-4-6")
 DEFAULT_PROVIDER = getenv("IXORA_AGENT_PROVIDER", "anthropic")
 TEAM_MODEL = getenv("IXORA_TEAM_MODEL", "claude-haiku-4-5")
 TEAM_PROVIDER = getenv("IXORA_TEAM_PROVIDER", "anthropic")
