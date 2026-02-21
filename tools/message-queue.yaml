@@ -1,0 +1,79 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  read_message_queue:
+    source: ibmi-system
+    description: "Read messages from a message queue with message text, severity, sender, and timestamps. Defaults to the system operator message queue (QSYSOPR)."
+    parameters:
+      - name: queue_name
+        type: string
+        description: "Message queue name (e.g., 'QSYSOPR', 'QPGMR')"
+        default: "QSYSOPR"
+      - name: queue_library
+        type: string
+        description: "Library containing the message queue"
+        default: "*LIBL"
+      - name: limit
+        type: integer
+        description: "Maximum number of messages to return"
+        default: 50
+    statement: |
+      SELECT MESSAGE_ID, MESSAGE_TYPE, MESSAGE_TEXT, MESSAGE_SECOND_LEVEL_TEXT,
+             SEVERITY, FROM_USER, FROM_JOB, MESSAGE_TIMESTAMP
+      FROM QSYS2.MESSAGE_QUEUE_INFO
+      WHERE MESSAGE_QUEUE_NAME = :queue_name
+        AND MESSAGE_QUEUE_LIBRARY = :queue_library
+      ORDER BY MESSAGE_TIMESTAMP DESC
+      FETCH FIRST :limit ROWS ONLY
+
+  get_history_log:
+    source: ibmi-system
+    description: "Retrieve system history log (QHST) entries filtered by minimum severity level."
+    parameters:
+      - name: severity_min
+        type: integer
+        description: "Minimum message severity to include (0-99)"
+        default: 0
+      - name: limit
+        type: integer
+        description: "Maximum number of entries to return"
+        default: 100
+    statement: |
+      SELECT MESSAGE_ID, MESSAGE_TYPE, MESSAGE_TEXT, MESSAGE_SECOND_LEVEL_TEXT,
+             SEVERITY, FROM_USER, FROM_JOB, FROM_PROGRAM, MESSAGE_TIMESTAMP
+      FROM QSYS2.HISTORY_LOG_INFO
+      WHERE SEVERITY >= :severity_min
+      ORDER BY MESSAGE_TIMESTAMP DESC
+      FETCH FIRST :limit ROWS ONLY
+
+  search_history_log:
+    source: ibmi-system
+    description: "Search the system history log by message ID or message text content."
+    parameters:
+      - name: search_term
+        type: string
+        description: "Search term to match against message ID or message text"
+        required: true
+    statement: |
+      SELECT MESSAGE_ID, MESSAGE_TYPE, MESSAGE_TEXT, SEVERITY,
+             FROM_USER, FROM_JOB, MESSAGE_TIMESTAMP
+      FROM QSYS2.HISTORY_LOG_INFO
+      WHERE MESSAGE_ID LIKE '%' CONCAT :search_term CONCAT '%'
+         OR UPPER(MESSAGE_TEXT) LIKE '%' CONCAT UPPER(:search_term) CONCAT '%'
+      ORDER BY MESSAGE_TIMESTAMP DESC
+      FETCH FIRST 100 ROWS ONLY
+
+toolsets:
+  message_queue:
+    title: "Message Queue Tools"
+    description: "Tools for reading message queues and searching the system history log on IBM i."
+    tools:
+      - read_message_queue
+      - get_history_log
+      - search_history_log

@@ -1,0 +1,80 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  list_ifs_directory:
+    source: ibmi-system
+    description: "List contents of an IFS directory including file type, size, owner, and timestamps. Does not recurse into subdirectories."
+    parameters:
+      - name: path
+        type: string
+        description: "IFS directory path to list (e.g., '/', '/home', '/QSYS.LIB')"
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of entries to return"
+        default: 100
+    statement: |
+      SELECT PATH_NAME, OBJECT_TYPE, DATA_SIZE,
+             OBJECT_OWNER, CREATE_TIMESTAMP, LAST_USED_TIMESTAMP,
+             DATA_SIZE AS SIZE_BYTES
+      FROM TABLE(QSYS2.IFS_OBJECT_STATISTICS(
+        START_PATH_NAME => :path,
+        SUBTREE_DIRECTORIES => 'NO'
+      ))
+      ORDER BY OBJECT_TYPE, PATH_NAME
+      FETCH FIRST :limit ROWS ONLY
+
+  get_ifs_object_info:
+    source: ibmi-system
+    description: "Get detailed information about a specific IFS object including size, ownership, timestamps, CCSID, and authorization list."
+    parameters:
+      - name: path
+        type: string
+        description: "Full IFS path to the object (e.g., '/home/myuser/myfile.txt')"
+        required: true
+    statement: |
+      SELECT PATH_NAME, OBJECT_TYPE, DATA_SIZE, OBJECT_OWNER,
+             CREATE_TIMESTAMP, LAST_USED_TIMESTAMP, LAST_CHANGE_TIMESTAMP,
+             STORAGE_OPTION, CCSID, AUTHORIZATION_LIST
+      FROM TABLE(QSYS2.IFS_OBJECT_STATISTICS(
+        START_PATH_NAME => :path,
+        SUBTREE_DIRECTORIES => 'NO'
+      ))
+      WHERE PATH_NAME = :path
+
+  search_ifs_by_name:
+    source: ibmi-system
+    description: "Search for files in the IFS matching a name pattern, recursing into subdirectories."
+    parameters:
+      - name: path
+        type: string
+        description: "Starting IFS path to search from (e.g., '/home', '/tmp')"
+        required: true
+      - name: name_pattern
+        type: string
+        description: "Name pattern to search for using SQL LIKE syntax (e.g., '.log', 'config')"
+        required: true
+    statement: |
+      SELECT PATH_NAME, OBJECT_TYPE, DATA_SIZE, OBJECT_OWNER,
+             LAST_USED_TIMESTAMP
+      FROM TABLE(QSYS2.IFS_OBJECT_STATISTICS(
+        START_PATH_NAME => :path,
+        SUBTREE_DIRECTORIES => 'YES'
+      ))
+      WHERE PATH_NAME LIKE '%' CONCAT :name_pattern CONCAT '%'
+      FETCH FIRST 100 ROWS ONLY
+
+toolsets:
+  ifs_operations:
+    title: "IFS Operations Tools"
+    description: "Tools for browsing, inspecting, and searching the IBM i Integrated File System (IFS)."
+    tools:
+      - list_ifs_directory
+      - get_ifs_object_info
+      - search_ifs_by_name

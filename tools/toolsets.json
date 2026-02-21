@@ -43,6 +43,39 @@
     "title": "Sample Database - All Tools",
     "description": "Complete set of employee information, project management, and salary analysis tools"
   },
+  "ifs_operations": {
+    "tools": [
+      "list_ifs_directory",
+      "get_ifs_object_info",
+      "search_ifs_by_name"
+    ],
+    "source": "ifs-operations.yaml",
+    "title": "IFS Operations Tools",
+    "description": "Tools for browsing, inspecting, and searching the IBM i Integrated File System (IFS)."
+  },
+  "job_management": {
+    "tools": [
+      "list_active_jobs",
+      "get_job_info",
+      "list_scheduled_jobs",
+      "list_subsystems",
+      "list_job_queues",
+      "get_job_log_entries"
+    ],
+    "source": "job-management.yaml",
+    "title": "Job Management Tools",
+    "description": "Tools for monitoring and inspecting IBM i jobs, subsystems, job queues, and job logs."
+  },
+  "journal_management": {
+    "tools": [
+      "list_journal_receivers",
+      "list_journaled_objects",
+      "list_journals"
+    ],
+    "source": "journal-management.yaml",
+    "title": "Journal Management Tools",
+    "description": "Tools for inspecting IBM i journals, journal receivers, and journaled objects."
+  },
   "library_list_configuration": {
     "tools": [
       "get_system_library_list_config",
@@ -90,6 +123,27 @@
     "source": "library-list-security.yaml",
     "title": "Library List Security - All Tools",
     "description": "Complete set of library list configuration and security analysis tools"
+  },
+  "message_queue": {
+    "tools": [
+      "read_message_queue",
+      "get_history_log",
+      "search_history_log"
+    ],
+    "source": "message-queue.yaml",
+    "title": "Message Queue Tools",
+    "description": "Tools for reading message queues and searching the system history log on IBM i."
+  },
+  "object_management": {
+    "tools": [
+      "list_objects_in_library",
+      "get_object_authority",
+      "get_object_locks",
+      "list_libraries"
+    ],
+    "source": "object-management.yaml",
+    "title": "Object Management Tools",
+    "description": "Tools for listing, inspecting, and analyzing IBM i objects, libraries, authorities, and locks."
   },
   "performance": {
     "tools": [
@@ -213,6 +267,18 @@
     "source": "sys-admin.yaml",
     "title": "Sys Admin Search",
     "description": "Search capabilities for service names and example usage."
+  },
+  "system_health": {
+    "tools": [
+      "get_system_status_detail",
+      "list_disk_units",
+      "list_asp_info",
+      "get_system_values_health",
+      "get_tcp_ip_info"
+    ],
+    "source": "system-health.yaml",
+    "title": "System Health Tools",
+    "description": "Tools for monitoring IBM i system health including disk, ASP, system values, and network status."
   },
   "text2sql": {
     "tools": [
