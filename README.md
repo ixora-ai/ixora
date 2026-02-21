@@ -5,6 +5,7 @@ Multi agent deployment for IBM i, built with AgentOS and the IBM i MCP server.
 [What is AgentOS?](https://docs.agno.com/agent-os/introduction) · [Agno Docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server)
 
 ---
+![alt text](docs/images/arch.png)
 
 ## What's Included
 
@@ -96,7 +97,7 @@ docker compose up -d --build
 }
 ```
 
-![alt text](docs/openagent.png)
+![alt text](docs/images/openagent.png)
 
 
 ---
