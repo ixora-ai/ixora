@@ -1,29 +1,34 @@
 """
-IBM i Agent Team
+IBM i Triage Team
 
-Coordinates specialized IBM i agents (performance, PTF, security, sample data,
-and text-to-SQL) under a team leader that routes and synthesizes responses.
+Top-level team that routes requests to specialized sub-teams:
+  - Security Team: security assessment + remediation + library list security
+  - Operations Team: performance, PTF, job management, system health
+  - Database Team: text2sql + SQL services explorer
+  - Navigation Team: objects, IFS, message queues, journals
+
+The triage leader classifies intent and delegates to the right sub-team.
+For cross-domain requests, it coordinates multiple sub-teams.
 
 Usage:
     from teams.ibmi_team import ibmi_team
 """
 
-from agno.team import Team
-from agno.models.anthropic import Claude
 from agno.db.postgres import PostgresDb
+from agno.team import Team
+from agno.team.team import TeamMode
+from agno.tools.workflow import WorkflowTools
 
-from agents.performance_agent import performance_team_member
-from agents.ptf_agent import ptf_team_member
-from agents.security_audit_agent import security_audit_team_member
+from agents.base import DEFAULT_MODEL_ID, get_model
 from agents.sample_data_agent import sample_team_member
-from agents.text2sql_agent import text2sql_team_member
 from db.session import db_url
-
-# =============================================================================
-# Model Configuration
-# =============================================================================
-
-TEAM_LEADER_MODEL = "claude-sonnet-4-5"
+from teams.database_team import database_team
+from teams.navigation_team import navigation_team
+from teams.operations_team import operations_team
+from teams.security_team import security_team
+from workflows.performance_investigation import performance_investigation
+from workflows.security_compliance import security_compliance
+from workflows.system_health_check import system_health_check
 
 # =============================================================================
 # Team Configuration
@@ -33,18 +38,40 @@ TEAM_ID = "ibmi-team"
 NAME = "IBM i Team"
 
 DESCRIPTION = """\
-A coordinated team of IBM i specialists that work together to handle \
-complex system administration tasks spanning performance monitoring, \
-PTF management, security auditing, database queries, and sample data exploration.\
+A triage team that routes IBM i requests to specialized sub-teams: \
+Security, Operations, Database, and Navigation. Handles complex cross-domain \
+requests by coordinating multiple sub-teams and synthesizing their findings.\
 """
 
 INSTRUCTIONS = [
-    "You are the team leader for a group of IBM i specialists.",
-    "Analyze each request and delegate to the most appropriate team member(s).",
-    "For requests spanning multiple domains (e.g., 'check system health'), "
-    "coordinate across multiple members and synthesize their findings.",
-    "Always provide a unified, coherent response that combines member insights.",
-    "If a request is ambiguous, use your judgment to route it — don't ask the user to clarify which agent to use.",
+    "You are the triage leader for IBM i system management.",
+    "Classify each request and route to the appropriate sub-team:",
+    "",
+    "**Security Team** — security audits, vulnerability assessments, user privileges, "
+    "file permissions, library list security, attack vectors, remediation",
+    "",
+    "**Operations Team** — system performance, CPU/memory/I/O, job management, "
+    "subsystems, PTF currency, system health checks, scheduled jobs",
+    "",
+    "**Database Team** — SQL queries, schema exploration, table structures, "
+    "SQL service discovery, QSYS2/SYSTOOLS metadata",
+    "",
+    "**Navigation Team** — library/object browsing, IFS navigation, message queues, history log, journal management",
+    "",
+    "**Sample Data** (direct member) — employee data, project info, salary analysis in the SAMPLE database",
+    "",
+    "**Workflows** (for thorough multi-step investigations):",
+    "- Performance Investigation → 'the system is slow', deep triage with snapshot → classify → deep-dive → recommendations",
+    "- Security Compliance → comprehensive audit with parallel scanning + remediation plan",
+    "- System Health Check → full Red/Yellow/Green report card across health, PTF, security",
+    "",
+    "Use workflows when the user asks for a **comprehensive investigation** or **full audit**.",
+    "Use sub-teams for **quick, focused answers** to specific questions.",
+    "",
+    "For cross-domain requests (e.g., 'check security AND performance'), "
+    "delegate to multiple sub-teams and synthesize their findings.",
+    "Always provide a unified, coherent response.",
+    "Use your judgment to route — don't ask the user which team to use.",
 ]
 
 # =============================================================================
@@ -54,15 +81,21 @@ INSTRUCTIONS = [
 ibmi_team = Team(
     id=TEAM_ID,
     name=NAME,
-    model=Claude(id=TEAM_LEADER_MODEL),
+    mode=TeamMode.coordinate,
+    model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     members=[
-        performance_team_member,
-        ptf_team_member,
-        security_audit_team_member,
+        security_team,
+        operations_team,
+        database_team,
+        navigation_team,
         sample_team_member,
-        text2sql_team_member,
+    ],
+    tools=[
+        WorkflowTools(workflow=performance_investigation),
+        WorkflowTools(workflow=security_compliance),
+        WorkflowTools(workflow=system_health_check),
     ],
     # Storage
     db=PostgresDb(id="agno-storage", db_url=db_url),
