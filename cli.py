@@ -26,18 +26,38 @@ class AgentSpec:
 AGENTS: dict[str, AgentSpec] = {
     "knowledge": AgentSpec("agents.knowledge_agent", "knowledge_agent", "Knowledge Agent"),
     "pal": AgentSpec("agents.pal", "pal", "Pal"),
-    "performance": AgentSpec("agents.performance_agent", "performance_agent", "IBM i Performance Monitor"),
-    "ptf": AgentSpec("agents.ptf_agent", "ptf_agent", "IBM i PTF Management"),
-    "sample": AgentSpec("agents.sample_data_agent", "sample_agent", "IBM i Sample Database"),
-    "security": AgentSpec("agents.security_audit_agent", "security_audit_agent", "IBM i Security Audit"),
-    "text2sql": AgentSpec("agents.text2sql_agent", "text2sql_agent", "IBM i Text-to-SQL"),
+    # Atomic agents
+    "ifs": AgentSpec("agents.ifs_agent", "ifs_agent", "IBM i IFS Navigator"),
+    "job": AgentSpec("agents.job_agent", "job_agent", "IBM i Job Management"),
+    "journal": AgentSpec("agents.journal_agent", "journal_agent", "IBM i Journal Inspector"),
     "library-list": AgentSpec(
         "agents.library_list_security_agent",
         "library_list_agent",
         "IBM i Library List Security",
     ),
+    "message-queue": AgentSpec("agents.message_queue_agent", "message_queue_agent", "IBM i Message Queue Monitor"),
+    "object": AgentSpec("agents.object_agent", "object_agent", "IBM i Object Navigator"),
+    "performance": AgentSpec("agents.performance_agent", "performance_agent", "IBM i Performance Monitor"),
+    "ptf": AgentSpec("agents.ptf_agent", "ptf_agent", "IBM i PTF Management"),
+    "sample": AgentSpec("agents.sample_data_agent", "sample_agent", "IBM i Sample Database"),
+    "security-assessment": AgentSpec(
+        "agents.security_assessment_agent", "security_assessment_agent", "IBM i Security Assessment"
+    ),
+    "security-remediation": AgentSpec(
+        "agents.security_remediation_agent", "security_remediation_agent", "IBM i Security Remediation"
+    ),
     "skills": AgentSpec("agents.skills_agent", "skills_agent", "IBM i Management Skill"),
+    "sysadmin": AgentSpec("agents.sysadmin_agent", "sysadmin_agent", "IBM i SQL Services Explorer"),
+    "system-health": AgentSpec("agents.system_health_agent", "system_health_agent", "IBM i System Health"),
+    "text2sql": AgentSpec("agents.text2sql_agent", "text2sql_agent", "IBM i Text-to-SQL"),
+    # Teams
     "ibmi-team": AgentSpec("teams.ibmi_team", "ibmi_team", "IBM i Team"),
+    # Workflows
+    "wf-security": AgentSpec("workflows.security_compliance", "security_compliance", "Security Compliance Workflow"),
+    "wf-performance": AgentSpec(
+        "workflows.performance_investigation", "performance_investigation", "Performance Investigation Workflow"
+    ),
+    "wf-health": AgentSpec("workflows.system_health_check", "system_health_check", "System Health Check Workflow"),
 }
 
 
