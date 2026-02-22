@@ -6,7 +6,8 @@ to add toolset-based filtering capabilities using tool annotations.
 """
 
 import warnings
-from typing import List, Optional, Union, Literal, Callable, Dict, Any
+from typing import Any, Callable, Dict, List, Literal, Optional, TypeAlias, Union
+
 from agno.tools.mcp import MCPTools, SSEClientParams, StreamableHTTPClientParams
 from agno.utils.log import log_debug, log_warning, set_log_level_to_debug
 
@@ -15,12 +16,14 @@ try:
 except (ImportError, ModuleNotFoundError):
     raise ImportError("`mcp` not installed. Please install using `pip install mcp`")
 
+TransportType: TypeAlias = Literal["stdio", "sse", "streamable-http"]
+
 
 class FilteredMCPToolsMeta(type):
     """Metaclass to make FilteredMCPTools report as 'MCPTools' to AgentOS."""
 
     @property
-    def __name__(cls):
+    def __name__(cls):  # type: ignore[override]
         return "MCPTools"
 
 
@@ -132,7 +135,7 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             prefix = "[FilteredMCPTools] "
             log_debug(prefix + message)
 
-    async def connect(self, force: bool = False) -> None:
+    async def connect(self, force: bool = False) -> None:  # type: ignore[override]
         """
         Connect to the MCP server with lazy connection support.
 
@@ -403,8 +406,8 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             self.log(f"=== FINAL FILTERED TOOLS COUNT: {len(final_filtered_tools)} ===")
 
             # Register the tools with the toolkit
-            from agno.utils.mcp import get_entrypoint_for_tool
             from agno.tools.function import Function
+            from agno.utils.mcp import get_entrypoint_for_tool
 
             for tool in final_filtered_tools:
                 try:
@@ -499,7 +502,7 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
                 self._session_context = None
                 self._context = None
 
-    async def close(self) -> None:
+    async def close(self) -> None:  # type: ignore[override]
         """
         Close the MCP connection with enhanced error handling.
 
@@ -533,7 +536,7 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
 
 # Legacy factory functions (backward compatibility)
 def create_performance_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: str = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for performance monitoring tools."""
     return FilteredMCPTools(url=url, transport=transport, toolsets="performance", **kwargs)
@@ -541,7 +544,7 @@ def create_performance_tools(
 
 def create_sysadmin_tools(
     url: str = "http://127.0.0.1:3010/mcp",
-    transport: str = "streamable-http",
+    transport: TransportType = "streamable-http",
     toolset_type: str = "discovery",  # 'discovery', 'browse', or 'search'
     **kwargs,
 ) -> FilteredMCPTools:
@@ -560,7 +563,7 @@ def create_sysadmin_tools(
 def create_multi_toolset_tools(
     toolsets: List[str],
     url: str = "http://127.0.0.1:3010/mcp",
-    transport: str = "streamable-http",
+    transport: TransportType = "streamable-http",
     **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for multiple toolsets."""
@@ -570,7 +573,7 @@ def create_multi_toolset_tools(
 def create_custom_filtered_tools(
     filter_func: Callable,
     url: str = "http://127.0.0.1:3010/mcp",
-    transport: str = "streamable-http",
+    transport: TransportType = "streamable-http",
     **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools with custom filtering function."""
@@ -583,7 +586,7 @@ def create_custom_filtered_tools(
 def create_annotation_filtered_tools(
     annotation_filters: Dict[str, Union[Any, List[Any], Callable]],
     url: str = "http://127.0.0.1:3010/mcp",
-    transport: str = "streamable-http",
+    transport: TransportType = "streamable-http",
     **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools with generic annotation-based filtering."""
@@ -591,7 +594,7 @@ def create_annotation_filtered_tools(
 
 
 def create_readonly_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: str = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for read-only tools (using MCP standard annotation)."""
     return FilteredMCPTools(
@@ -603,7 +606,7 @@ def create_readonly_tools(
 
 
 def create_non_destructive_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: str = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for non-destructive tools (using MCP standard annotation)."""
     return FilteredMCPTools(
@@ -615,7 +618,7 @@ def create_non_destructive_tools(
 
 
 def create_closed_world_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: str = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for closed-world tools (using MCP standard annotation)."""
     return FilteredMCPTools(
@@ -627,7 +630,7 @@ def create_closed_world_tools(
 
 
 def create_safe_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: str = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for safe tools (read-only, non-destructive, closed-world)."""
     return FilteredMCPTools(
@@ -643,7 +646,7 @@ def create_safe_tools(
 
 
 def create_system_performance_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: str = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for system performance tools with title filtering."""
     return FilteredMCPTools(
@@ -660,6 +663,7 @@ def create_system_performance_tools(
 if __name__ == "__main__":
     # Example usage and testing
     import asyncio
+
     from dotenv import load_dotenv
 
     load_dotenv()

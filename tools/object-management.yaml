@@ -1,0 +1,108 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  list_objects_in_library:
+    source: ibmi-system
+    description: "List objects in a library with type, owner, creation date, size, and description. Optionally filter by object type."
+    parameters:
+      - name: library
+        type: string
+        description: "Library name to list objects from (e.g., 'QGPL', 'MYLIB')"
+        required: true
+      - name: object_type
+        type: string
+        description: "Object type filter (e.g., '*FILE', '*PGM', '*SRVPGM'). Leave empty for all types."
+        default: ""
+      - name: limit
+        type: integer
+        description: "Maximum number of objects to return"
+        default: 100
+    statement: |
+      SELECT OBJNAME, OBJTYPE, OBJOWNER, OBJDEFINER, OBJCREATED,
+             LAST_USED_TIMESTAMP, OBJSIZE, OBJTEXT
+      FROM TABLE(QSYS2.OBJECT_STATISTICS(:library,
+        CASE WHEN :object_type = '' THEN '*ALL' ELSE :object_type END))
+      ORDER BY OBJNAME
+      FETCH FIRST :limit ROWS ONLY
+
+  get_object_authority:
+    source: ibmi-system
+    description: "Get detailed authority information for a specific object including data and object-level permissions."
+    parameters:
+      - name: library
+        type: string
+        description: "Library containing the object"
+        required: true
+      - name: object
+        type: string
+        description: "Object name"
+        required: true
+      - name: object_type
+        type: string
+        description: "Object type (e.g., '*FILE', '*PGM')"
+        default: "*FILE"
+    statement: |
+      SELECT SYSTEM_OBJECT_NAME, OBJECT_TYPE, AUTHORIZATION_NAME,
+             OBJECT_AUTHORITY, DATA_AUTHORITY, OBJECT_OPERATIONAL,
+             OBJECT_MANAGEMENT, OBJECT_EXISTENCE, OBJECT_ALTER, OBJECT_REFERENCE,
+             DATA_READ, DATA_ADD, DATA_UPDATE, DATA_DELETE, DATA_EXECUTE
+      FROM QSYS2.OBJECT_PRIVILEGES
+      WHERE SYSTEM_OBJECT_SCHEMA = :library
+        AND SYSTEM_OBJECT_NAME = :object
+        AND OBJECT_TYPE = :object_type
+
+  get_object_locks:
+    source: ibmi-system
+    description: "Show current locks on an object including lock state, type, and the job holding each lock."
+    parameters:
+      - name: library
+        type: string
+        description: "Library containing the object"
+        required: true
+      - name: object
+        type: string
+        description: "Object name"
+        required: true
+      - name: object_type
+        type: string
+        description: "Object type (e.g., '*FILE', '*PGM')"
+        default: "*FILE"
+    statement: |
+      SELECT SYSTEM_OBJECT_NAME, OBJECT_TYPE, LOCK_STATE, LOCK_STATUS,
+             LOCK_TYPE, JOB_NAME, LOCK_SCOPE, THREAD_ID
+      FROM QSYS2.OBJECT_LOCK_INFO
+      WHERE SYSTEM_OBJECT_SCHEMA = :library
+        AND SYSTEM_OBJECT_NAME = :object
+        AND OBJECT_TYPE = :object_type
+
+  list_libraries:
+    source: ibmi-system
+    description: "List libraries on the system with owner, creation date, and description. Optionally filter by name pattern."
+    parameters:
+      - name: filter
+        type: string
+        description: "Filter library names with a LIKE pattern (e.g., 'MY%', 'Q%'). Leave empty for all libraries."
+        default: ""
+    statement: |
+      SELECT OBJNAME AS LIBRARY_NAME, OBJOWNER, OBJCREATED, OBJTEXT,
+             OBJSIZE, LAST_USED_TIMESTAMP
+      FROM TABLE(QSYS2.OBJECT_STATISTICS('QSYS', '*LIB'))
+      WHERE OBJNAME LIKE CASE WHEN :filter = '' THEN '%' ELSE :filter END
+      ORDER BY OBJNAME
+      FETCH FIRST 200 ROWS ONLY
+
+toolsets:
+  object_management:
+    title: "Object Management Tools"
+    description: "Tools for listing, inspecting, and analyzing IBM i objects, libraries, authorities, and locks."
+    tools:
+      - list_objects_in_library
+      - get_object_authority
+      - get_object_locks
+      - list_libraries

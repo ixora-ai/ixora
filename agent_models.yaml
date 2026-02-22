@@ -1,0 +1,33 @@
+# Agent Model Configuration
+# ========================
+# Central config for all agent models. No code changes needed to experiment.
+#
+# Format:
+#   defaults:
+#     model: "provider:model-id"        # Default for all main agents
+#     team_model: "provider:model-id"   # Default for all team members
+#     embedding_model: "model-id"       # Default embedder
+#     embedding_provider: "provider"    # Embedder provider
+#
+#   agents:
+#     <agent-id>:                       # Override model for a specific agent
+#       model: "provider:model-id"
+#       team_model: "provider:model-id"
+#
+# Supported providers: anthropic, openai, google, aws, etc.
+# See Agno docs for full provider:model-id list.
+
+defaults:
+  model: "anthropic:claude-sonnet-4-6"
+  team_model: "anthropic:claude-haiku-4-5"
+  embedding_model: "text-embedding-3-small"
+  embedding_provider: "openai"
+
+# Per-agent overrides (uncomment to customize)
+# agents:
+#   ibmi-security-audit:
+#     model: "anthropic:claude-sonnet-4-6"
+#   ibmi-text2sql:
+#     model: "openai:gpt-4o"
+#   pal:
+#     model: "anthropic:claude-sonnet-4-6"

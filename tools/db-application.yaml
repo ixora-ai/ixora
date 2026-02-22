@@ -1,0 +1,140 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  list_sql_error_log:
+    source: ibmi-system
+    description: "Query the SQL error log from QSYS2.SQL_ERROR_LOG. Shows SQL errors recorded by the system including SQLCODE, SQLSTATE, program name, statement text, and timestamp. Use this to investigate application SQL failures and recurring error patterns."
+    parameters:
+      - name: program_library
+        type: string
+        description: "Filter by program library name. Leave empty for all libraries."
+        default: ""
+      - name: program_name
+        type: string
+        description: "Filter by program name. Leave empty for all programs."
+        default: ""
+      - name: limit
+        type: integer
+        description: "Maximum number of error log entries to return."
+        default: 100
+    statement: |
+      SELECT LOGGED_SQLCODE, LOGGED_SQLSTATE, PROGRAM_LIBRARY, PROGRAM_NAME,
+             STATEMENT_TEXT, LOGGED_TIME, JOB_NAME, USER_NAME,
+             MESSAGE_TEXT, REASON_CODE
+        FROM QSYS2.SQL_ERROR_LOG
+        WHERE (:program_library = '' OR PROGRAM_LIBRARY = UPPER(:program_library))
+          AND (:program_name = '' OR PROGRAM_NAME = UPPER(:program_name))
+        ORDER BY LOGGED_TIME DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-application"
+      category: "error-log"
+
+  parse_sql_statement:
+    source: ibmi-system
+    description: "Parse a SQL statement to extract referenced tables, views, and other objects using QSYS2.PARSE_STATEMENT. Returns the schema, name, and type of each object referenced in the SQL text. Useful for static analysis of SQL embedded in programs."
+    parameters:
+      - name: sql_statement
+        type: string
+        description: "The SQL statement text to parse."
+        required: true
+      - name: naming_mode
+        type: string
+        description: "Naming convention: 'SQL' for schema.table or 'SYS' for library/file."
+        default: "SQL"
+      - name: decimal_point
+        type: string
+        description: "Decimal point character: '.' (period) or ',' (comma)."
+        default: "."
+      - name: string_delimiter
+        type: string
+        description: "String delimiter character: apostrophe (') or quote (\")."
+        default: "'"
+      - name: limit
+        type: integer
+        description: "Maximum number of parsed objects to return."
+        default: 100
+    statement: |
+      SELECT *
+        FROM TABLE(QSYS2.PARSE_STATEMENT(
+          :sql_statement, :naming_mode, :decimal_point, :string_delimiter))
+        ORDER BY SCHEMA, NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-application"
+      category: "sql-analysis"
+
+  get_sqlcode_info:
+    source: ibmi-system
+    description: "Look up the message information for a given SQLCODE using SYSTOOLS.SQLCODE_INFO. Returns the message ID, message text, severity, and help text for the SQL return code. Essential for diagnosing SQL errors."
+    parameters:
+      - name: sqlcode
+        type: integer
+        description: "The SQLCODE value to look up (e.g., -204, -811, 100)."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of rows to return."
+        default: 10
+    statement: |
+      SELECT *
+        FROM TABLE(SYSTOOLS.SQLCODE_INFO(:sqlcode))
+        ORDER BY 1
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-application"
+      category: "sqlcode-reference"
+
+  delimit_name:
+    source: ibmi-system
+    description: "Properly delimit a SQL identifier using QSYS2.DELIMIT_NAME. Takes a name and returns it quoted/delimited only if necessary (e.g., when it contains special characters or is a reserved word). Useful for generating safe dynamic SQL."
+    parameters:
+      - name: name_value
+        type: string
+        description: "The SQL name/identifier to delimit."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of rows to return."
+        default: 10
+    statement: |
+      SELECT :name_value AS ORIGINAL_NAME,
+             QSYS2.DELIMIT_NAME(:name_value) AS DELIMITED_NAME
+        FROM SYSIBM.SYSDUMMY1
+        ORDER BY 1
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-application"
+      category: "sql-utilities"
+
+toolsets:
+  db_application:
+    title: "Database Application"
+    description: "Read-only tools for SQL error log analysis, statement parsing, SQLCODE lookup, and SQL name delimiting."
+    tools:
+      - list_sql_error_log
+      - parse_sql_statement
+      - get_sqlcode_info
+      - delimit_name

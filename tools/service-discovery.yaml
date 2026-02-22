@@ -1,0 +1,42 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  list_sql_services:
+    source: ibmi-system
+    description: "Discover IBM i SQL Services available for a given category. Returns service name, schema, SQL object type, and usage example from the system catalog. Use this to find services beyond the agent's curated tool set."
+    parameters:
+      - name: category
+        type: string
+        description: "Service category to search (e.g., 'SPOOL', 'SECURITY', 'WORK MANAGEMENT', 'STORAGE'). Case-insensitive."
+        required: true
+      - name: service_type_filter
+        type: string
+        description: "Optional filter by SQL object type (e.g., 'VIEW', 'TABLE FUNCTION', 'PROCEDURE'). Leave empty for all types."
+        default: ""
+    statement: |
+      SELECT SERVICE_NAME, SERVICE_SCHEMA_NAME, SQL_OBJECT_TYPE, EXAMPLE
+        FROM QSYS2.SERVICES_INFO
+        WHERE SERVICE_CATEGORY = UPPER(:category)
+          AND (:service_type_filter = '' OR SQL_OBJECT_TYPE = UPPER(:service_type_filter))
+        ORDER BY SQL_OBJECT_TYPE, SERVICE_NAME
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system"
+      category: "service-discovery"
+
+toolsets:
+  service_discovery:
+    title: "SQL Service Discovery"
+    description: "Tools for discovering available IBM i SQL Services by category."
+    tools:
+      - list_sql_services
+      - list_service_categories

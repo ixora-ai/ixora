@@ -22,21 +22,21 @@ docker compose up -d agentos-db ibmi-mcp-server  # Start dependencies
 docker compose up -d --build
 
 # API only (local dev)
-python -m app.main
+uv run python -m app.main
 
 # CLI agent runner
-python cli.py --agent text2sql --prompt "What tables are in QIWS?"
-python cli.py --agent text2sql    # Interactive REPL
-python cli.py --list              # List available agents
+uv run python cli.py --agent text2sql --prompt "What tables are in QIWS?"
+uv run python cli.py --agent text2sql    # Interactive REPL
+uv run python cli.py --list              # List available agents
 ```
 
 ### Code Quality
 ```bash
 ./scripts/format.sh            # ruff format + import sorting
 ./scripts/validate.sh          # ruff check + mypy
-ruff format .                  # Format only
-ruff check .                   # Lint only
-mypy . --config-file pyproject.toml  # Type check only
+uv run ruff format .                  # Format only
+uv run ruff check .                   # Lint only
+uv run mypy . --config-file pyproject.toml  # Type check only
 ```
 
 ### Dependency Management
@@ -49,7 +49,7 @@ mypy . --config-file pyproject.toml  # Type check only
 ### Tool Changes
 ```bash
 # After editing any tools/*.yaml file:
-python parse_mcp_tools.py      # Regenerates tools/toolsets.json
+uv run python parse_mcp_tools.py      # Regenerates tools/toolsets.json
 ```
 
 ### Frontend (agent-ui/)
@@ -60,48 +60,25 @@ pnpm run validate                          # Lint + format + typecheck
 
 ## Architecture
 
-### Agent Pattern
+For detailed architecture documentation, see the [`docs/`](docs/) folder:
 
-Every agent follows a two-variant pattern defined in `agents/<name>_agent.py`:
+| Document | Description |
+|----------|-------------|
+| [`docs/architecture.md`](docs/architecture.md) | System architecture, services, model config, tool pipeline, storage |
+| [`docs/agents.md`](docs/agents.md) | Agent pattern, two-variant design, base utilities, full agent inventory |
+| [`docs/teams.md`](docs/teams.md) | Triage router, 4 sub-teams, coordination model, deep_copy pattern |
+| [`docs/workflows.md`](docs/workflows.md) | 3 multi-step workflows: performance, security, health check |
+| [`docs/learning.md`](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
+| [`docs/changelog.md`](docs/changelog.md) | What changed on the `feat/more-agents-and-workflows` branch |
 
-1. **Main agent** — Full-featured (Claude Sonnet, PostgreSQL storage, session history, agentic memory, retries). Registered in `app/main.py` and served via AgentOS API.
-2. **Team member variant** — Lightweight (Claude Haiku, no storage). Used by the team leader in `teams/ibmi_team.py` for coordinated multi-agent responses.
+### Quick Summary
 
-```
-agents/
-├── text2sql_agent.py           # Each file exports: agent + team_member
-├── performance_agent.py
-├── security_audit_agent.py
-├── ...
-└── utils/
-    ├── common.py               # Shared instruction blocks (GUARDRAILS, DATA_HANDLING, etc.)
-    └── tools.py                # get_toolset() / get_toolsets() — loads from tools/toolsets.json
-```
-
-### Tool System (MCP)
-
-Tools are defined as YAML in `tools/*.yaml`, parsed into `tools/toolsets.json` by `parse_mcp_tools.py`. Agents reference tools by toolset name:
-
-```python
-from agents.utils.tools import get_toolset
-MCPTools(url=MCP_URL, include_tools=get_toolset("text2sql"))
-```
-
-The IBM i MCP server (`@ibm/ibmi-mcp-server`) runs as a Docker service on port 3010, reads YAML from the mounted `tools/` directory, and connects to the IBM i system via `DB2i_*` env vars.
-
-### Team Coordination
-
-`teams/ibmi_team.py` defines a `Team` with a Sonnet leader that routes requests to Haiku team members. The leader synthesizes responses across specialists (performance, security, PTF, text2sql, sample data).
-
-### Application Entry Point
-
-`app/main.py` creates an `AgentOS` instance that registers all agents, teams, and knowledge bases, then exposes them as a FastAPI app with tracing and MCP server enabled. The `config.yaml` alongside it defines UI quick-prompt suggestions.
-
-### Storage
-
-- **PostgreSQL + pgvector** — Agent sessions, memories, knowledge embeddings. Connection built from `DB_*` env vars in `db/url.py`, factory in `db/session.py`.
-- **DuckDB** — Local structured storage for the Pal agent (`/data/pal.db`).
-- Each agent/knowledge base uses isolated table names to share the same PostgreSQL instance.
+- **16 agents** in `agents/` — each exports a main agent (Sonnet, full storage) and a team member (Haiku via `deep_copy`)
+- **4 sub-teams** in `teams/` — Security, Operations, Database, Navigation — coordinated by a master triage team
+- **3 workflows** in `workflows/` — Performance Investigation, Security Compliance, System Health Check
+- **MCP tools** defined in `tools/*.yaml`, compiled to `tools/toolsets.json`, served by `ibmi-mcp-server:3010`
+- **Entry points**: `app/main.py` (AgentOS API), `cli.py` (interactive CLI)
+- **Storage**: PostgreSQL + pgvector for sessions/memory/knowledge, DuckDB for Pal agent
 
 ### Docker Compose Services
 
@@ -114,6 +91,7 @@ The IBM i MCP server (`@ibm/ibmi-mcp-server`) runs as a Docker service on port 3
 
 ## Key Conventions
 
+- **Always use `uv run`**: All Python commands must be run via `uv run` (e.g., `uv run python`, `uv run ruff`, `uv run mypy`). Never invoke `python`, `ruff`, `mypy`, or other Python tools directly.
 - **Line length**: 120 characters (ruff + mypy config in `pyproject.toml`)
 - **Python**: 3.12+, managed with `uv`
 - **Models**: Main agents use `claude-sonnet-4-5`, team members use `claude-haiku-4-5`

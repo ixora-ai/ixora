@@ -1,0 +1,73 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  get_system_status_detail:
+    source: ibmi-system
+    description: "Get detailed system status including CPU utilization, memory, jobs, and I/O metrics with statistics reset."
+    parameters: []
+    statement: |
+      SELECT * FROM TABLE(QSYS2.SYSTEM_STATUS(RESET_STATISTICS => 'YES', DETAILED_INFO => 'ALL')) X
+
+  list_disk_units:
+    source: ibmi-system
+    description: "List disk units with capacity, percent used, ASP assignment, disk type, and status."
+    parameters: []
+    statement: |
+      SELECT UNIT_NUMBER, UNIT_TYPE, CAPACITY, PERCENT_USED,
+             ASP_NUMBER, DISK_TYPE, STATUS
+      FROM QSYS2.SYSDISKSTAT
+      ORDER BY ASP_NUMBER, UNIT_NUMBER
+
+  list_asp_info:
+    source: ibmi-system
+    description: "List Auxiliary Storage Pool (ASP) information including capacity, available space, and storage status."
+    parameters: []
+    statement: |
+      SELECT ASP_NUMBER, DEVICE_DESCRIPTION_NAME, RESOURCE_NAME,
+             DISK_TYPE, DISK_MODEL, TOTAL_CAPACITY, TOTAL_CAPACITY_AVAILABLE,
+             PERCENT_USED, STORAGE_STATUS, OVERFLOW_RECOVERY
+      FROM QSYS2.ASP_INFO
+      ORDER BY ASP_NUMBER
+
+  get_system_values_health:
+    source: ibmi-system
+    description: "Retrieve key system values related to system health, security, and configuration."
+    parameters: []
+    statement: |
+      SELECT SYSTEM_VALUE_NAME, CURRENT_NUMERIC_VALUE, CURRENT_CHARACTER_VALUE
+      FROM QSYS2.SYSTEM_VALUE_INFO
+      WHERE SYSTEM_VALUE_NAME IN (
+        'QMAXSIGN', 'QMAXSGNACN', 'QINACTITV', 'QINACTMSGQ',
+        'QCCSID', 'QDATFMT', 'QTIMSEP', 'QPWDEXPITV',
+        'QMCHPOOL', 'QBASPOOL', 'QTOTJOB', 'QACTJOB'
+      )
+      ORDER BY SYSTEM_VALUE_NAME
+
+  get_tcp_ip_info:
+    source: ibmi-system
+    description: "List established TCP/IP connections with remote/local addresses, ports, and byte transfer counts."
+    parameters: []
+    statement: |
+      SELECT CONNECTION_TYPE, REMOTE_ADDRESS, REMOTE_PORT,
+             LOCAL_ADDRESS, LOCAL_PORT, TCP_STATE, BYTES_SENT, BYTES_RECEIVED
+      FROM QSYS2.NETSTAT_INFO
+      WHERE TCP_STATE = 'ESTABLISHED'
+      ORDER BY BYTES_SENT DESC
+      FETCH FIRST 50 ROWS ONLY
+
+toolsets:
+  system_health:
+    title: "System Health Tools"
+    description: "Tools for monitoring IBM i system health including disk, ASP, system values, and network status."
+    tools:
+      - get_system_status_detail
+      - list_disk_units
+      - list_asp_info
+      - get_system_values_health
+      - get_tcp_ip_info

@@ -13,7 +13,6 @@ from agno.tools.mcp import MCPTools
 
 from agents.base import (
     _AGENT_DEFAULTS,
-    _TEAM_DEFAULTS,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     MCP_URL,
@@ -22,8 +21,9 @@ from agents.base import (
     exa_tools,
     get_model,
 )
+from agents.learn import get_agent_learning
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, USER_CONTEXT
-from agents.utils.tools import get_toolset
+from agents.utils.tools import get_toolsets
 from db.session import db_url
 
 # =============================================================================
@@ -126,7 +126,7 @@ tools = [
         url=MCP_URL,
         transport="streamable-http",
         timeout_seconds=30,
-        include_tools=get_toolset("text2sql") + SQL_TOOLS,
+        include_tools=get_toolsets("text2sql", "service_discovery") + SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),
@@ -144,20 +144,16 @@ text2sql_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     db=PostgresDb(id="agno-storage", db_url=db_url),
+    learning=get_agent_learning("sql"),
     **_AGENT_DEFAULTS,
 )
 
 # =============================================================================
-# Team Member Variant (lightweight, no storage)
+# Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-text2sql_team_member = Agent(
-    name=NAME,
-    role=DESCRIPTION,
-    model=get_model(model_id=DEFAULT_TEAM_MODEL_ID),
-    instructions=INSTRUCTIONS,
-    tools=tools,
-    **_TEAM_DEFAULTS,
+text2sql_team_member = text2sql_agent.deep_copy(
+    update={"model": get_model(model_id=DEFAULT_TEAM_MODEL_ID), "role": DESCRIPTION, "id": None}
 )
 
 if __name__ == "__main__":

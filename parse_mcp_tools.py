@@ -18,8 +18,9 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 # Schema is bundled in the tools directory
 DEFAULT_SCHEMA_PATH = Path("tools/sql-tools-config.schema.json")
@@ -32,7 +33,7 @@ def validate_yaml_file(data: dict, schema: dict, filename: str) -> list[str]:
     Returns a list of human-readable error strings (empty if valid).
     """
     try:
-        from jsonschema import Draft7Validator
+        from jsonschema import Draft7Validator  # type: ignore[import-untyped]
     except ImportError:
         return [f"{filename}: jsonschema not installed, skipping validation"]
 
@@ -65,8 +66,8 @@ def parse_yaml_tools(tools_dir: Path, schema: dict | None = None) -> tuple[dict,
         }
     }
     """
-    toolsets = {}
-    all_errors = []
+    toolsets: dict[str, dict[str, Any]] = {}
+    all_errors: list[str] = []
 
     yaml_files = sorted(tools_dir.glob("*.yaml")) + sorted(tools_dir.glob("*.yml"))
     if not yaml_files:

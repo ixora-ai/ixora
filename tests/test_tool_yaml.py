@@ -1,0 +1,137 @@
+"""Generic validation tests applied to ALL tools/*.yaml files.
+
+These tests ensure structural consistency across every YAML tool definition
+in the project. Run with: uv run pytest tests/test_tool_yaml.py -v
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml  # type: ignore[import-untyped]
+from jsonschema import Draft7Validator  # type: ignore[import-untyped]
+
+from tests.conftest import SCHEMA_PATH, TOOLS_DIR, get_all_tools_from_yaml, get_all_toolsets_from_yaml, load_yaml
+
+# Collect all YAML files at module level for parametrize
+_YAML_FILES = sorted(TOOLS_DIR.glob("*.yaml"))
+_YAML_IDS = [f.stem for f in _YAML_FILES]
+
+# SQL write keywords that should not appear in read-only tool statements
+_WRITE_KEYWORDS = {"INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "TRUNCATE", "MERGE", "REPLACE"}
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _collect_all_tool_names() -> set[str]:
+    """Gather every tool name defined across all YAML files."""
+    names: set[str] = set()
+    for path in _YAML_FILES:
+        try:
+            data = load_yaml(path)
+        except Exception:
+            continue
+        names.update(get_all_tools_from_yaml(data).keys())
+    return names
+
+
+_ALL_TOOL_NAMES = _collect_all_tool_names()
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("yaml_file", _YAML_FILES, ids=_YAML_IDS)
+class TestYamlStructure:
+    """Structural tests applied to every YAML file."""
+
+    def test_parses_without_errors(self, yaml_file: Path) -> None:
+        """YAML file must parse without errors."""
+        data = yaml.safe_load(yaml_file.read_text())
+        assert isinstance(data, dict), f"Root must be a mapping, got {type(data).__name__}"
+
+    def test_has_tools_section(self, yaml_file: Path) -> None:
+        """Every YAML file must define at least one tool."""
+        data = load_yaml(yaml_file)
+        tools = get_all_tools_from_yaml(data)
+        assert isinstance(tools, dict) and len(tools) > 0, "Must have a non-empty 'tools' section"
+
+    def test_has_toolsets_section(self, yaml_file: Path) -> None:
+        """Every YAML file must define at least one toolset."""
+        data = load_yaml(yaml_file)
+        toolsets = get_all_toolsets_from_yaml(data)
+        assert isinstance(toolsets, dict) and len(toolsets) > 0, "Must have a non-empty 'toolsets' section"
+
+    def test_toolset_references_valid(self, yaml_file: Path) -> None:
+        """Every tool referenced in a toolset must exist as a defined tool (across all files)."""
+        data = load_yaml(yaml_file)
+        toolsets = get_all_toolsets_from_yaml(data)
+        for ts_name, ts_def in toolsets.items():
+            tool_refs = ts_def.get("tools", [])
+            for tool_name in tool_refs:
+                assert tool_name in _ALL_TOOL_NAMES, f"Toolset '{ts_name}' references unknown tool '{tool_name}'"
+
+    def test_json_schema_validation(self, yaml_file: Path) -> None:
+        """YAML file must validate against the JSON schema."""
+        data = load_yaml(yaml_file)
+        schema = _load_schema()
+        if schema is None:
+            pytest.skip("Schema file not found")
+        validator = Draft7Validator(schema)
+        errors = list(validator.iter_errors(data))
+        assert not errors, "\n".join(
+            f"  {'.'.join(str(p) for p in e.absolute_path) or '(root)'}: {e.message}" for e in errors
+        )
+
+    def test_tool_descriptions_meaningful(self, yaml_file: Path) -> None:
+        """Every tool must have a description of at least 10 characters."""
+        data = load_yaml(yaml_file)
+        for tool_name, tool_def in get_all_tools_from_yaml(data).items():
+            desc = tool_def.get("description", "")
+            assert len(desc) >= 10, f"Tool '{tool_name}' description too short: '{desc}'"
+
+    def test_readonly_tools_no_write_keywords(self, yaml_file: Path) -> None:
+        """Tools marked readOnly should not contain SQL write keywords in their statement."""
+        data = load_yaml(yaml_file)
+        for tool_name, tool_def in get_all_tools_from_yaml(data).items():
+            security = tool_def.get("security", {})
+            if not security.get("readOnly", False):
+                continue
+            statement = tool_def.get("statement", "").upper()
+            for kw in _WRITE_KEYWORDS:
+                # Check for keyword as a standalone word (not part of column names)
+                assert kw not in statement.split(), (
+                    f"Read-only tool '{tool_name}' contains write keyword '{kw}' in statement"
+                )
+
+    def test_readonly_hints_consistent(self, yaml_file: Path) -> None:
+        """When both security.readOnly and annotations.readOnlyHint exist, they must agree."""
+        data = load_yaml(yaml_file)
+        for tool_name, tool_def in get_all_tools_from_yaml(data).items():
+            security_ro = tool_def.get("security", {}).get("readOnly")
+            annotation_ro = tool_def.get("annotations", {}).get("readOnlyHint")
+            if security_ro is not None and annotation_ro is not None:
+                assert security_ro == annotation_ro, (
+                    f"Tool '{tool_name}': security.readOnly={security_ro} != annotations.readOnlyHint={annotation_ro}"
+                )
+
+
+# ---------------------------------------------------------------------------
+# Schema loader
+# ---------------------------------------------------------------------------
+
+_CACHED_SCHEMA: dict[str, Any] | None = None
+
+
+def _load_schema() -> dict[str, Any] | None:
+    global _CACHED_SCHEMA
+    if _CACHED_SCHEMA is None and SCHEMA_PATH.is_file():
+        _CACHED_SCHEMA = __import__("json").loads(SCHEMA_PATH.read_text())
+    return _CACHED_SCHEMA

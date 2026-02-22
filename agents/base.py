@@ -21,23 +21,34 @@ Consumers:
 from __future__ import annotations
 
 from os import getenv
+from pathlib import Path
 from typing import Any
 
+import yaml  # type: ignore[import-untyped]
 from agno.tools.mcp import MCPTools
+from dotenv import load_dotenv
 
 from agents.utils.tools import get_toolset, get_toolsets
 from db.session import get_postgres_db
 
+load_dotenv()
+
 # ---------------------------------------------------------------------------
-# Project defaults (env-var overridable for deployment flexibility)
+# Model config: agent_models.yaml → env-var overrides → hardcoded fallbacks
 # ---------------------------------------------------------------------------
 
-DEFAULT_MODEL = getenv("IXORA_AGENT_MODEL", "claude-sonnet-4-6")
-DEFAULT_PROVIDER = getenv("IXORA_AGENT_PROVIDER", "anthropic")
-TEAM_MODEL = getenv("IXORA_TEAM_MODEL", "claude-haiku-4-5")
-TEAM_PROVIDER = getenv("IXORA_TEAM_PROVIDER", "anthropic")
-EMBEDDING_MODEL = getenv("IXORA_EMBEDDING_MODEL", "text-embedding-3-small")
-EMBEDDING_PROVIDER = getenv("IXORA_EMBEDDING_PROVIDER", "openai")
+_CONFIG_PATH = Path(__file__).resolve().parents[1] / "agent_models.yaml"
+_MODEL_CONFIG: dict[str, Any] = {}
+if _CONFIG_PATH.is_file():
+    _MODEL_CONFIG = yaml.safe_load(_CONFIG_PATH.read_text()) or {}
+
+_DEFAULTS = _MODEL_CONFIG.get("defaults", {})
+_AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
+
+DEFAULT_MODEL_ID = getenv("IXORA_AGENT_MODEL", _DEFAULTS.get("model", "anthropic:claude-sonnet-4-6"))
+DEFAULT_TEAM_MODEL_ID = getenv("IXORA_TEAM_MODEL", _DEFAULTS.get("team_model", "anthropic:claude-haiku-4-5"))
+EMBEDDING_MODEL = getenv("IXORA_EMBEDDING_MODEL", _DEFAULTS.get("embedding_model", "text-embedding-3-small"))
+EMBEDDING_PROVIDER = getenv("IXORA_EMBEDDING_PROVIDER", _DEFAULTS.get("embedding_provider", "openai"))
 MCP_URL = getenv("MCP_URL", "http://ibmi-mcp-server:3010/mcp")
 
 # Exa search MCP (research capabilities for all agents)
@@ -55,19 +66,27 @@ EXA_MCP_URL = (
 SQL_TOOLS = ["execute_sql", "validate_query", "describe_sql_object"]
 SQL_CONFIRMATION_TOOLS = ["execute_sql"]
 
-DEFAULT_MODEL_ID = f"{DEFAULT_PROVIDER}:{DEFAULT_MODEL}"
-DEFAULT_TEAM_MODEL_ID = f"{TEAM_PROVIDER}:{TEAM_MODEL}"
-
 # ---------------------------------------------------------------------------
 # Building blocks (composable helpers, individually importable)
 # ---------------------------------------------------------------------------
 
 
-def get_model(model_id: str | None = None) -> Any:
-    """Resolve a model via Agno's native factory. Falls back to project defaults."""
+def get_model(model_id: str | None = None, *, agent_id: str | None = None, team: bool = False) -> Any:
+    """Resolve a model via Agno's native factory.
+
+    Priority: explicit model_id → per-agent override in agent_models.yaml → project default.
+    Set team=True to resolve the team_model variant for an agent.
+
+    model_id format: "provider:model-name" (e.g. "anthropic:claude-sonnet-4-6")
+    """
     from agno.models.utils import get_model as _agno_get_model
 
-    mid = model_id or DEFAULT_MODEL_ID
+    mid = model_id
+    if mid is None and agent_id and agent_id in _AGENT_OVERRIDES:
+        key = "team_model" if team else "model"
+        mid = _AGENT_OVERRIDES[agent_id].get(key)
+    if mid is None:
+        mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
     return _agno_get_model(model=mid)
 
 

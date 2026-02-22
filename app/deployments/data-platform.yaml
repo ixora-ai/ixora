@@ -1,0 +1,8 @@
+include_dependencies: true
+
+agents: []
+teams:
+  - database-team
+  - navigation-team
+workflows: []
+knowledge: []

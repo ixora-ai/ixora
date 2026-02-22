@@ -8,6 +8,18 @@ chat:
       - "What is Agno?"
       - "How do I create my first agent?"
       - "What documents are in your knowledge base?"
+    ibmi-job-management:
+      - "Show me active subsystems and their job counts"
+      - "Are there any stuck or held jobs?"
+      - "What's in the job queues right now?"
+    ibmi-object-navigator:
+      - "What libraries are on this system?"
+      - "Show me objects in QGPL library"
+      - "Browse the IFS root directory"
+    ibmi-system-health:
+      - "Give me a full system health check"
+      - "How's disk and ASP utilization looking?"
+      - "Show me system health with Red/Yellow/Green status"
     ibmi-performance-monitor:
       - "What is the current system status?"
       - "Show me memory pool utilization"
@@ -27,3 +39,12 @@ chat:
     ibmi-text2sql:
       - "Show me the structure of the QCUSTCDT table"
       - "Get statistics for tables in SAMPLE schema"
+    security-compliance:
+      - "Run a full security compliance assessment"
+      - "Check my system for security vulnerabilities"
+    performance-investigation:
+      - "The system is slow, investigate"
+      - "Run a performance triage"
+    system-health-check:
+      - "Run a full system health check"
+      - "Give me a Red/Yellow/Green health report card"

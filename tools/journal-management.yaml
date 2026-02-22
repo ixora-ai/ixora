@@ -1,0 +1,75 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  list_journal_receivers:
+    source: ibmi-system
+    description: "List journal receivers with attach/detach timestamps, status, and size. Optionally filter by library and journal name."
+    parameters:
+      - name: library
+        type: string
+        description: "Library to filter by, or '*ALL' for all libraries"
+        default: "*ALL"
+      - name: journal_name
+        type: string
+        description: "Journal name to filter by, or '*ALL' for all journals"
+        default: "*ALL"
+    statement: |
+      SELECT JOURNAL_RECEIVER_NAME, JOURNAL_RECEIVER_LIBRARY, JOURNAL_NAME,
+             JOURNAL_LIBRARY, ATTACH_TIMESTAMP, DETACH_TIMESTAMP, STATUS,
+             SIZE
+      FROM QSYS2.JOURNAL_RECEIVER_INFO
+      WHERE (JOURNAL_LIBRARY = :library OR :library = '*ALL')
+        AND (JOURNAL_NAME = :journal_name OR :journal_name = '*ALL')
+      ORDER BY ATTACH_TIMESTAMP DESC
+      FETCH FIRST 100 ROWS ONLY
+
+  list_journaled_objects:
+    source: ibmi-system
+    description: "List objects being journaled by a specific journal, including journaling options."
+    parameters:
+      - name: library
+        type: string
+        description: "Library containing the journal"
+        required: true
+      - name: journal_name
+        type: string
+        description: "Journal name"
+        required: true
+    statement: |
+      SELECT OBJECT_NAME, OBJECT_LIBRARY, OBJECT_TYPE,
+             JOURNAL_IMAGES, OMIT_JOURNAL_ENTRY
+      FROM QSYS2.JOURNALED_OBJECTS
+      WHERE JOURNAL_NAME = :journal_name
+        AND JOURNAL_LIBRARY = :library
+      ORDER BY OBJECT_LIBRARY, OBJECT_NAME
+
+  list_journals:
+    source: ibmi-system
+    description: "List journals on the system with their type, attached receiver, and message queue configuration."
+    parameters:
+      - name: library
+        type: string
+        description: "Library to filter by, or '*ALL' for all libraries"
+        default: "*ALL"
+    statement: |
+      SELECT JOURNAL_NAME, JOURNAL_LIBRARY, JOURNAL_TYPE,
+             ATTACHED_RECEIVER_NAME, ATTACHED_RECEIVER_LIBRARY,
+             MESSAGE_QUEUE, MESSAGE_QUEUE_LIBRARY
+      FROM QSYS2.JOURNAL_INFO
+      WHERE JOURNAL_LIBRARY = :library OR :library = '*ALL'
+      ORDER BY JOURNAL_LIBRARY, JOURNAL_NAME
+
+toolsets:
+  journal_management:
+    title: "Journal Management Tools"
+    description: "Tools for inspecting IBM i journals, journal receivers, and journaled objects."
+    tools:
+      - list_journal_receivers
+      - list_journaled_objects
+      - list_journals

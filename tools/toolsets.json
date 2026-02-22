@@ -1,4 +1,81 @@
 {
+  "application_services": {
+    "tools": [
+      "list_commands",
+      "list_data_areas",
+      "get_data_area_value",
+      "list_data_queues",
+      "list_environment_variables",
+      "list_programs",
+      "list_exit_programs",
+      "list_watches"
+    ],
+    "source": "application.yaml",
+    "title": "Application Services",
+    "description": "Read-only tools for querying IBM i application objects: commands, data areas, data queues, environment variables, programs, exit programs, and watches."
+  },
+  "backup_recovery": {
+    "tools": [
+      "get_save_file_info",
+      "get_save_file_objects_view",
+      "get_save_file_objects_detail",
+      "get_media_library_info",
+      "get_tape_cartridge_info"
+    ],
+    "source": "backup.yaml",
+    "title": "Backup & Recovery",
+    "description": "Read-only tools for querying save files, save file contents, media library devices, and tape cartridge inventory."
+  },
+  "communication_services": {
+    "tools": [
+      "get_netstat_info",
+      "get_netstat_interface_info",
+      "get_netstat_job_info",
+      "get_netstat_route_info",
+      "get_http_server_info",
+      "get_tcpip_info",
+      "get_network_attribute_info",
+      "get_time_protocol_info"
+    ],
+    "source": "communication.yaml",
+    "title": "Communication & Network Services",
+    "description": "Read-only tools for querying network connections, interfaces, routing, HTTP servers, and TCP/IP configuration."
+  },
+  "db_application": {
+    "tools": [
+      "list_sql_error_log",
+      "parse_sql_statement",
+      "get_sqlcode_info",
+      "delimit_name"
+    ],
+    "source": "db-application.yaml",
+    "title": "Database Application",
+    "description": "Read-only tools for SQL error log analysis, statement parsing, SQLCODE lookup, and SQL name delimiting."
+  },
+  "db_performance": {
+    "tools": [
+      "get_database_monitor_info",
+      "get_query_supervisor_thresholds",
+      "get_active_query_info",
+      "get_mti_info"
+    ],
+    "source": "db-performance.yaml",
+    "title": "Database Performance",
+    "description": "Read-only tools for monitoring database performance, query supervisors, active queries, and maintained temporary indexes."
+  },
+  "db_utility": {
+    "tools": [
+      "list_sysfiles",
+      "get_member_statistics",
+      "analyze_catalog",
+      "compare_file",
+      "find_related_objects",
+      "validate_data"
+    ],
+    "source": "db-utility.yaml",
+    "title": "Database Utility",
+    "description": "Read-only tools for database file inventory, member statistics, catalog analysis, file comparison, dependency analysis, and data validation."
+  },
   "employee_information": {
     "tools": [
       "get_employee_details",
@@ -42,6 +119,39 @@
     "source": "employee-info.yaml",
     "title": "Sample Database - All Tools",
     "description": "Complete set of employee information, project management, and salary analysis tools"
+  },
+  "ifs_operations": {
+    "tools": [
+      "list_ifs_directory",
+      "get_ifs_object_info",
+      "search_ifs_by_name"
+    ],
+    "source": "ifs-operations.yaml",
+    "title": "IFS Operations Tools",
+    "description": "Tools for browsing, inspecting, and searching the IBM i Integrated File System (IFS)."
+  },
+  "job_management": {
+    "tools": [
+      "list_active_jobs",
+      "get_job_info",
+      "list_scheduled_jobs",
+      "list_subsystems",
+      "list_job_queues",
+      "get_job_log_entries"
+    ],
+    "source": "job-management.yaml",
+    "title": "Job Management Tools",
+    "description": "Tools for monitoring and inspecting IBM i jobs, subsystems, job queues, and job logs."
+  },
+  "journal_management": {
+    "tools": [
+      "list_journal_receivers",
+      "list_journaled_objects",
+      "list_journals"
+    ],
+    "source": "journal-management.yaml",
+    "title": "Journal Management Tools",
+    "description": "Tools for inspecting IBM i journals, journal receivers, and journaled objects."
   },
   "library_list_configuration": {
     "tools": [
@@ -90,6 +200,59 @@
     "source": "library-list-security.yaml",
     "title": "Library List Security - All Tools",
     "description": "Complete set of library list configuration and security analysis tools"
+  },
+  "message_queue": {
+    "tools": [
+      "read_message_queue",
+      "get_history_log",
+      "search_history_log"
+    ],
+    "source": "message-queue.yaml",
+    "title": "Message Queue Tools",
+    "description": "Tools for reading message queues and searching the system history log on IBM i."
+  },
+  "migration_monitoring": {
+    "tools": [
+      "get_migration_manager_info",
+      "list_library_migration",
+      "list_ifs_migration",
+      "list_migrated_libraries",
+      "list_migrated_ifs",
+      "get_data_compression_factor",
+      "estimate_final_sync_time",
+      "check_migration_network_bandwidth"
+    ],
+    "source": "migration.yaml",
+    "title": "Migration Monitoring",
+    "description": "Read-only tools for monitoring IBM i Migrate While Active environments, tracking library and IFS object migration progress, and estimating synchronization times."
+  },
+  "mirror_monitoring": {
+    "tools": [
+      "list_mirror_status",
+      "list_mirror_cluster",
+      "list_mirror_health_monitor",
+      "list_mirror_takeover",
+      "list_nrg_info",
+      "list_nrg_links",
+      "list_rdma_links",
+      "list_replication_criteria",
+      "list_resync_status",
+      "list_mirror_flight_recorder"
+    ],
+    "source": "mirror.yaml",
+    "title": "Db2 Mirror Monitoring",
+    "description": "Read-only tools for monitoring Db2 Mirror replication status, cluster health, network redundancy, and resynchronization across all mirror categories."
+  },
+  "object_management": {
+    "tools": [
+      "list_objects_in_library",
+      "get_object_authority",
+      "get_object_locks",
+      "list_libraries"
+    ],
+    "source": "object-management.yaml",
+    "title": "Object Management Tools",
+    "description": "Tools for listing, inspecting, and analyzing IBM i objects, libraries, authorities, and locks."
   },
   "performance": {
     "tools": [
@@ -182,6 +345,45 @@
     "title": "Security Operations - All Tools",
     "description": "Complete set of security vulnerability assessment, audit, and remediation tools"
   },
+  "service_discovery": {
+    "tools": [
+      "list_sql_services",
+      "list_service_categories"
+    ],
+    "source": "service-discovery.yaml",
+    "title": "SQL Service Discovery",
+    "description": "Tools for discovering available IBM i SQL Services by category."
+  },
+  "spool_management": {
+    "tools": [
+      "list_output_queues",
+      "list_output_queue_entries",
+      "list_output_queue_entries_basic",
+      "get_spooled_file_info",
+      "read_spooled_file_data",
+      "top_spool_consumers",
+      "get_printer_file_info"
+    ],
+    "source": "spool.yaml",
+    "title": "Spool File Management",
+    "description": "Read-only tools for querying spooled files, output queues, and printer configurations."
+  },
+  "storage_management": {
+    "tools": [
+      "get_asp_info",
+      "get_asp_job_info",
+      "get_asp_vary_info",
+      "get_disk_status",
+      "get_disk_status_detailed",
+      "get_temp_storage",
+      "get_user_storage",
+      "get_nvme_info",
+      "get_locking_policy_info"
+    ],
+    "source": "storage.yaml",
+    "title": "Storage Management",
+    "description": "Read-only tools for querying ASP configuration, disk status, temporary storage, user storage consumption, and NVMe device information."
+  },
   "sysadmin_discovery": {
     "tools": [
       "list_service_categories",
@@ -213,6 +415,34 @@
     "source": "sys-admin.yaml",
     "title": "Sys Admin Search",
     "description": "Search capabilities for service names and example usage."
+  },
+  "system_configuration": {
+    "tools": [
+      "get_hardware_resources",
+      "get_hardware_resource_detail",
+      "get_configuration_status",
+      "get_service_tools_server",
+      "get_license_info",
+      "get_software_products",
+      "check_product_options",
+      "get_jvm_info",
+      "get_jvm_detail"
+    ],
+    "source": "system-config.yaml",
+    "title": "System Configuration",
+    "description": "Read-only tools for querying IBM i hardware resources, configuration status, software products, licensing, and Java environments."
+  },
+  "system_health": {
+    "tools": [
+      "get_system_status_detail",
+      "list_disk_units",
+      "list_asp_info",
+      "get_system_values_health",
+      "get_tcp_ip_info"
+    ],
+    "source": "system-health.yaml",
+    "title": "System Health Tools",
+    "description": "Tools for monitoring IBM i system health including disk, ASP, system values, and network status."
   },
   "text2sql": {
     "tools": [

@@ -32,7 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["mypy", "ruff"]
+dev = ["mypy", "ruff", "pytest", "jsonschema"]
 
 [build-system]
 requires = ["setuptools"]
@@ -55,7 +55,7 @@ plugins = ["pydantic.mypy"]
 exclude = [".venv*"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*"]
+module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*", "yaml", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.uv.pip]
