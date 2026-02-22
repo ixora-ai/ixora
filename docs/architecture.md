@@ -77,7 +77,7 @@ Connection is built from `DB_*` env vars in `db/url.py`, with a factory in `db/s
 
 ### `app/main.py` — AgentOS API
 
-Creates an `AgentOS` instance that registers all 16 agents, the triage team, 3 workflows, and 2 knowledge bases. Exposes them as a FastAPI app with tracing and an MCP server endpoint.
+Creates an `AgentOS` instance from `app/deployment.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) with dependency-aware selection of agents, teams, workflows, and knowledge bases. Exposes them as a FastAPI app with tracing and an MCP server endpoint.
 
 ### `cli.py` — Interactive CLI
 
@@ -92,6 +92,10 @@ python cli.py --agent wf-performance    # Run a workflow
 ### `app/config.yaml` — UI Configuration
 
 Defines quick-prompt suggestions displayed in the Agent UI frontend.
+
+### `app/deployment.yaml` — Deployment Selection
+
+Defines which agents, teams, and workflows are deployed to AgentOS. Dependencies are resolved automatically by `app/deployment.py`.
 
 ## Directory Structure
 
@@ -123,6 +127,8 @@ ixora/
 │   └── toolsets.json                   # Compiled tool registry
 ├── app/
 │   ├── main.py                         # AgentOS entry point
+│   ├── deployment.py                   # Deployment registry + dependency resolver
+│   ├── deployment.yaml                 # Admin-selected deployed components
 │   └── config.yaml                     # UI prompt suggestions
 ├── db/
 │   ├── url.py                          # Connection URL builder

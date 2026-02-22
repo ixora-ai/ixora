@@ -34,6 +34,8 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
 | Document | Description |
 |----------|-------------|
 | [Architecture](architecture.md) | System architecture, services, configuration, and data flow |
+| [Deployment](deployment.md) | Deployable artifact index and dependency-aware deployment configuration |
+| [Instances](instances.md) | Multi-instance AgentOS system: config, routing, lifecycle, and storage behavior |
 | [Agents](agents.md) | Agent pattern, two-variant design, base utilities, and full agent inventory |
 | [Teams](teams.md) | Triage router, 4 sub-teams, coordination model, and deep_copy pattern |
 | [Workflows](workflows.md) | 3 multi-step workflows: performance, security, and health check |

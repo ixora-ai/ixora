@@ -63,7 +63,26 @@ DB2i_PASS=your-ibmi-password
 EXA_API_KEY=***          # Exa API key for web research (used by Pal)
 ```
 
-### 3. Start locally
+### 3. Choose what gets deployed (agents / teams / workflows)
+
+Edit `app/deployment.yaml` to control what is registered in AgentOS:
+
+```yaml
+include_dependencies: true
+agents:
+  - ibmi-job-management
+teams:
+  - operations-team
+workflows: []
+```
+
+- With `include_dependencies: true`, required dependencies are added automatically.
+- Example: selecting `operations-team` auto-adds its required agents.
+- To use a different file path, set `IAASSIST_DEPLOYMENT_CONFIG=/path/to/deployment.yaml`.
+- Full deployment reference and artifact index: `docs/deployment.md`.
+- Multi-instance system reference: `docs/instances.md`.
+
+### 4. Start locally
 ```sh
 docker compose up -d --build
 ```
@@ -72,13 +91,22 @@ docker compose up -d --build
 - **Docs**: http://localhost:8000/docs
 - **Database**: localhost:5432
 
-### 4. Connect to control plane
+Optional multi-instance mode (single API process, multiple mounted AgentOS apps):
+
+```sh
+docker compose --profile multi up -d --build agentos-api-multi
+```
+
+- **Multi API**: http://localhost:8100
+- **Instances index**: http://localhost:8100/instances
+
+### 5. Connect to control plane
 
 1. Open [os.agno.com](https://os.agno.com)
 2. Click "Add OS" → "Local"
 3. Enter `http://localhost:8000`
 
-### 5. ⚠️ Connect to OpenAgent (experimental)
+### 6. ⚠️ Connect to OpenAgent (experimental)
 
 1. Clone [OpenAgent](https://github.com/ajshedivy/openagent)
 2. Follow [Quickstart](https://github.com/ajshedivy/openagent?tab=readme-ov-file#quick-start) to run locally
@@ -330,7 +358,8 @@ docker exec -it agentos-api python -m agents.knowledge_agent
 ├── tools/                               # IBM i MCP tools
 ├── app/
 │   ├── main.py                          # AgentOS entry point
-│   └── config.yaml                      # Quick prompts config
+│   ├── config.yaml                      # Quick prompts config
+│   └── deployment.yaml                  # Deploy-time component selection
 ├── db/
 │   ├── session.py                       # Database session
 │   └── url.py                           # Connection URL builder
@@ -360,15 +389,12 @@ my_agent = Agent(
 )
 ```
 
-2. Register in `app/main.py`:
+2. Register in deployment config:
 ```python
 from agents.my_agent import my_agent
 
-agent_os = AgentOS(
-    name="AgentOS",
-    agents=[pal, knowledge_agent, mcp_agent, my_agent],
-    ...
-)
+# Register in app/deployment.py + app/deployment.yaml
+# to make it selectable for deployment.
 ```
 
 3. Restart: `docker compose restart`
