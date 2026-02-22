@@ -25,9 +25,7 @@ def create_agent_os(
     try:
         deployment = load_deployment_selection(deployment_config_path)
     except DeploymentConfigError as exc:
-        raise RuntimeError(
-            f"Failed to load iAssist deployment config at '{deployment_config_path}': {exc}"
-        ) from exc
+        raise RuntimeError(f"Failed to load iAssist deployment config at '{deployment_config_path}': {exc}") from exc
 
     logger.info(
         "Creating AgentOS instance '%s' | deployment=%s | agents=%d teams=%d workflows=%d knowledge=%d "

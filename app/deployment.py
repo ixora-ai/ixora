@@ -328,9 +328,8 @@ LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
 }
 
 KIND_ORDER: dict[ComponentKind, list[str]] = {
-    kind: list(LEGACY_DEFAULT_SELECTION[kind]) + sorted(
-        [key for key in REGISTRY[kind] if key not in LEGACY_DEFAULT_SELECTION[kind]]
-    )
+    kind: list(LEGACY_DEFAULT_SELECTION[kind])
+    + sorted([key for key in REGISTRY[kind] if key not in LEGACY_DEFAULT_SELECTION[kind]])
     for kind in REGISTRY
 }
 
@@ -339,9 +338,7 @@ CONFIG_KINDS: tuple[ComponentKind, ...] = ("agents", "teams", "workflows", "know
 
 @dataclass
 class _MutableSelection:
-    values: dict[ComponentKind, set[str]] = field(
-        default_factory=lambda: {kind: set() for kind in CONFIG_KINDS}
-    )
+    values: dict[ComponentKind, set[str]] = field(default_factory=lambda: {kind: set() for kind in CONFIG_KINDS})
 
     def add(self, kind: ComponentKind, key: str) -> bool:
         if key in self.values[kind]:
@@ -364,8 +361,7 @@ def _validate_known_kind_keys(kind: ComponentKind, keys: list[str]) -> None:
     if unknown:
         available = ", ".join(sorted(REGISTRY[kind].keys()))
         raise DeploymentConfigError(
-            f"Unknown {kind} in deployment config: {', '.join(unknown)}. "
-            f"Available {kind}: {available}"
+            f"Unknown {kind} in deployment config: {', '.join(unknown)}. Available {kind}: {available}"
         )
 
 
@@ -385,9 +381,7 @@ def _parse_selection(kind: ComponentKind, value: Any, *, default_if_missing: lis
     ordered: list[str] = []
     for raw in value:
         if not isinstance(raw, str):
-            raise DeploymentConfigError(
-                f"Invalid {kind} entry {raw!r}: keys must be strings."
-            )
+            raise DeploymentConfigError(f"Invalid {kind} entry {raw!r}: keys must be strings.")
         if raw not in seen:
             seen.add(raw)
             ordered.append(raw)
@@ -444,7 +438,9 @@ def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
             for key in list(mutable.values[kind]):
                 spec = REGISTRY[kind][key]
                 missing = [
-                    dependency for dependency in spec.dependencies if not mutable.contains(dependency.kind, dependency.key)
+                    dependency
+                    for dependency in spec.dependencies
+                    if not mutable.contains(dependency.kind, dependency.key)
                 ]
                 if missing:
                     missing_str = ", ".join(f"{item.kind}:{item.key}" for item in missing)

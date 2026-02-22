@@ -13,6 +13,7 @@ from os import getenv
 from pathlib import Path
 
 from app.factory import create_agent_os
+
 deployment_config_path = getenv("IAASSIST_DEPLOYMENT_CONFIG", str(Path(__file__).parent / "deployment.yaml"))
 agent_os, _deployment = create_agent_os(
     name="AgentOS",
