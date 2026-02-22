@@ -1,0 +1,214 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  list_sysfiles:
+    source: ibmi-system
+    description: "List database files and their attributes from QSYS2.SYSFILES. Shows file name, library, type, record length, reuse deleted records setting, and more. Use this for an inventory of files in a library or to check file-level attributes like REUSEDLT."
+    parameters:
+      - name: library_filter
+        type: string
+        description: "Library name to filter files. Use '*ALL' for all libraries."
+        default: "*ALL"
+      - name: limit
+        type: integer
+        description: "Maximum number of files to return."
+        default: 100
+    statement: |
+      SELECT TABLE_NAME AS FILE_NAME, LIB_NAME AS LIBRARY, FILE_TYPE,
+             TABLE_TEXT AS DESCRIPTION, RECORD_LENGTH, REUSEDLT,
+             NUMBER_ROWS, MBR_COUNT, CCSID
+        FROM QSYS2.SYSFILES
+        WHERE :library_filter = '*ALL' OR LIB_NAME = UPPER(:library_filter)
+        ORDER BY LIB_NAME, TABLE_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-utility"
+      category: "file-inventory"
+
+  get_member_statistics:
+    source: ibmi-system
+    description: "Get member-level statistics from QSYS2.SYSMEMBERSTAT including row counts, deleted rows, last used timestamp, and data size. Useful for identifying unused or bloated members within physical files."
+    parameters:
+      - name: schema_filter
+        type: string
+        description: "Schema (library) to filter. Use '*ALL' for all schemas."
+        default: "*ALL"
+      - name: table_filter
+        type: string
+        description: "Table (file) name to filter. Leave empty for all tables in the schema."
+        default: ""
+      - name: limit
+        type: integer
+        description: "Maximum number of member rows to return."
+        default: 100
+    statement: |
+      SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_PARTITION AS MEMBER_NAME,
+             NUMBER_ROWS, NUMBER_DELETED_ROWS, DATA_SIZE,
+             LAST_USED_TIMESTAMP, LAST_CHANGE_TIMESTAMP, LAST_SAVE_TIMESTAMP
+        FROM QSYS2.SYSMEMBERSTAT
+        WHERE (:schema_filter = '*ALL' OR TABLE_SCHEMA = UPPER(:schema_filter))
+          AND (:table_filter = '' OR TABLE_NAME = UPPER(:table_filter))
+        ORDER BY TABLE_SCHEMA, TABLE_NAME, TABLE_PARTITION
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-utility"
+      category: "member-statistics"
+
+  analyze_catalog:
+    source: ibmi-system
+    description: "Analyze the SQL catalog for inconsistencies using QSYS2.ANALYZE_CATALOG. Checks for constraint mismatches (DBXREF), orphan objects, or other catalog anomalies in a given library. Useful for database health checks."
+    parameters:
+      - name: option
+        type: string
+        description: "Analysis option: 'DBXREF' for cross-reference/constraint checks."
+        default: "DBXREF"
+      - name: library_name
+        type: string
+        description: "Library to analyze."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of results to return."
+        default: 100
+    statement: |
+      SELECT *
+        FROM TABLE(QSYS2.ANALYZE_CATALOG(
+          OPTION => :option,
+          LIBRARY_NAME => UPPER(:library_name)))
+        ORDER BY 1
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-utility"
+      category: "catalog-analysis"
+
+  compare_file:
+    source: ibmi-system
+    description: "Compare data and attributes between two copies of a file using QSYS2.COMPARE_FILE. Compares structure, triggers, constraints, and data differences between files in two libraries — ideal for verifying test vs. production parity."
+    parameters:
+      - name: library1
+        type: string
+        description: "First library (e.g., 'TEST')."
+        required: true
+      - name: file1
+        type: string
+        description: "File name in the first library."
+        required: true
+      - name: library2
+        type: string
+        description: "Second library (e.g., 'PROD')."
+        required: true
+      - name: file2
+        type: string
+        description: "File name in the second library."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of attribute differences to return."
+        default: 100
+    statement: |
+      SELECT *
+        FROM TABLE(QSYS2.COMPARE_FILE(
+          LIBRARY1 => UPPER(:library1),
+          FILE1 => UPPER(:file1),
+          LIBRARY2 => UPPER(:library2),
+          FILE2 => UPPER(:file2)))
+        ORDER BY ATTRIBUTE_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-utility"
+      category: "file-comparison"
+
+  find_related_objects:
+    source: ibmi-system
+    description: "Find all objects dependent on a specific file using SYSTOOLS.RELATED_OBJECTS. Returns views, logical files, indexes, triggers, constraints, and programs that reference the file — essential for impact analysis before changes."
+    parameters:
+      - name: library_name
+        type: string
+        description: "Library containing the file."
+        required: true
+      - name: file_name
+        type: string
+        description: "Name of the file to find dependents for."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of related objects to return."
+        default: 100
+    statement: |
+      SELECT *
+        FROM TABLE(SYSTOOLS.RELATED_OBJECTS(
+          LIBRARY_NAME => UPPER(:library_name),
+          FILE_NAME => UPPER(:file_name)))
+        ORDER BY 1
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-utility"
+      category: "dependency-analysis"
+
+  validate_data:
+    source: ibmi-system
+    description: "Validate the content of a database file using SYSTOOLS.VALIDATE_DATA. Checks for data integrity issues such as invalid numeric data, truncation, or encoding problems. Use this to verify data quality after migrations or conversions."
+    parameters:
+      - name: library_name
+        type: string
+        description: "Library containing the file to validate."
+        required: true
+      - name: file_name
+        type: string
+        description: "Name of the file to validate."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of validation results to return."
+        default: 100
+    statement: |
+      SELECT *
+        FROM TABLE(SYSTOOLS.VALIDATE_DATA(
+          UPPER(:library_name), UPPER(:file_name)))
+        ORDER BY 1
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-utility"
+      category: "data-validation"
+
+toolsets:
+  db_utility:
+    title: "Database Utility"
+    description: "Read-only tools for database file inventory, member statistics, catalog analysis, file comparison, dependency analysis, and data validation."
+    tools:
+      - list_sysfiles
+      - get_member_statistics
+      - analyze_catalog
+      - compare_file
+      - find_related_objects
+      - validate_data

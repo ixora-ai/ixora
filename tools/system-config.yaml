@@ -1,0 +1,276 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  get_hardware_resources:
+    source: ibmi-system
+    description: "List hardware resources on the IBM i system including processors, storage, communication adapters, and other devices. Shows resource name, status, device type/model, and location information. Use this for a broad overview of system hardware."
+    parameters:
+      - name: status_filter
+        type: string
+        description: "Filter by resource status (e.g., 'OPERATIONAL', 'FAILED', 'VARIED OFF'). Leave empty for all statuses."
+        default: ""
+      - name: limit
+        type: integer
+        description: "Maximum number of resources to return."
+        default: 100
+    statement: |
+      SELECT RESOURCE_NAME, RESOURCE_CATEGORY, STATUS, EXTENDED_STATUS,
+             DEVICE_TYPE, DEVICE_MODEL, SERIAL_NUMBER,
+             TEXT_DESCRIPTION, LOCATION_CODE
+        FROM QSYS2.HARDWARE_RESOURCE_INFO
+        WHERE (:status_filter = '' OR STATUS = UPPER(:status_filter))
+        ORDER BY RESOURCE_CATEGORY, RESOURCE_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "hardware"
+
+  get_hardware_resource_detail:
+    source: ibmi-system
+    description: "Get detailed hardware resource information for a specific resource category (e.g., 'PROCESSOR', 'TAPE', 'DISK', 'COMMUNICATION'). Uses the TABLE FUNCTION variant for deeper detail including serial numbers, bus/board/card positions."
+    parameters:
+      - name: resource_category
+        type: string
+        description: "Resource category to query (e.g., 'PROCESSOR', 'TAPE', 'DISK', 'COMMUNICATION', 'CRYPTO', 'OPTICAL')."
+        required: true
+      - name: detailed_info
+        type: string
+        description: "Whether to include detailed information. 'YES' or 'NO'."
+        default: "YES"
+      - name: limit
+        type: integer
+        description: "Maximum number of resources to return."
+        default: 50
+    statement: |
+      SELECT RESOURCE_NAME, RESOURCE_CATEGORY, STATUS, EXTENDED_STATUS,
+             DEVICE_TYPE, DEVICE_MODEL, SERIAL_NUMBER, PART_NUMBER,
+             TEXT_DESCRIPTION, LOCATION_CODE,
+             BUS_NUMBER, BOARD_NUMBER, CARD_NUMBER, CARD_POSITION
+        FROM TABLE(QSYS2.HARDWARE_RESOURCE_INFO(
+          RESOURCE_CATEGORY => UPPER(:resource_category),
+          DETAILED_INFO => UPPER(:detailed_info)))
+        ORDER BY RESOURCE_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "hardware"
+
+  get_configuration_status:
+    source: ibmi-system
+    description: "List the status of configuration objects (controllers, devices, lines) on the system. Shows object name, type, attribute, current status, and description. Useful for identifying varied-off or failed devices."
+    parameters:
+      - name: object_type_filter
+        type: string
+        description: "Filter by object type (e.g., '*CTLD' for controllers, '*DEV' for devices, '*LIN' for lines). Leave empty for all types."
+        default: ""
+      - name: limit
+        type: integer
+        description: "Maximum number of objects to return."
+        default: 100
+    statement: |
+      SELECT OBJECT_NAME, OBJECT_TYPE, OBJECT_ATTRIBUTE,
+             STATUS, STATUS_DESCRIPTION, TEXT_DESCRIPTION,
+             CREATE_TIMESTAMP, LAST_USED_TIMESTAMP
+        FROM SYSTOOLS.CONFIGURATION_STATUS
+        WHERE (:object_type_filter = '' OR OBJECT_TYPE = UPPER(:object_type_filter))
+        ORDER BY OBJECT_TYPE, OBJECT_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "configuration"
+
+  get_service_tools_server:
+    source: ibmi-system
+    description: "Show information about the Service Tools Server (STS) configuration including IP addresses, network speed, duplex settings, and VLAN configuration. Useful for verifying service tools connectivity."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of rows to return."
+        default: 20
+    statement: |
+      SELECT SERVER_ENABLED, SERVER_START_ON_IPL, RESOURCE_NAME,
+             SERVER_NAME, TYPE, SERIAL_NUMBER,
+             IP_VERSION, IPV4_ADDRESS, GATEWAY_ADDRESS, SUBNET_MASK,
+             IPV6_ADDRESS, VIRTUAL_LAN_ID, DUPLEX, NETWORK_SPEED
+        FROM QSYS2.SERVICE_TOOLS_SERVER_INFO
+        ORDER BY RESOURCE_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "service-tools"
+
+  get_license_info:
+    source: ibmi-system
+    description: "Review software license information including product IDs, usage limits, peak usage, compliance type, and expiration dates. Useful for license compliance auditing and capacity planning."
+    parameters:
+      - name: installed_only
+        type: string
+        description: "Filter to only installed products. 'YES' for installed only, '' for all."
+        default: "YES"
+      - name: limit
+        type: integer
+        description: "Maximum number of licenses to return."
+        default: 100
+    statement: |
+      SELECT PRODUCT_ID, LICENSE_TERM, RELEASE_LEVEL, FEATURE_ID,
+             INSTALLED, PRODUCT_TEXT, USAGE_LIMIT, USAGE_TYPE,
+             USAGE_COUNT, PEAK_USAGE, LAST_PEAK,
+             COMPLIANCE_TYPE, LOG_VIOLATION,
+             LICENSE_EXPIRATION, GRACE_PERIOD, GRACE_END
+        FROM QSYS2.LICENSE_INFO
+        WHERE (:installed_only = '' OR INSTALLED = :installed_only)
+        ORDER BY PRODUCT_ID, FEATURE_ID
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "licensing"
+
+  get_software_products:
+    source: ibmi-system
+    description: "List installed software products and their status including release level, load state, errors, and compatibility. Useful for identifying products in error state or unsupported releases."
+    parameters:
+      - name: installed_only
+        type: string
+        description: "Filter to only installed products. 'YES' for installed only, '' for all."
+        default: "YES"
+      - name: error_only
+        type: string
+        description: "Filter to only products with load errors. 'YES' for errors only, '' for all."
+        default: ""
+      - name: limit
+        type: integer
+        description: "Maximum number of products to return."
+        default: 100
+    statement: |
+      SELECT PRODUCT_ID, PRODUCT_OPTION, LOAD_ID, LOAD_TYPE,
+             RELEASE_LEVEL, INSTALLED, SYMBOLIC_LOAD_STATE,
+             LOAD_ERROR, SUPPORTED, COMPATIBLE,
+             TEXT_DESCRIPTION, RELEASE_DATE
+        FROM QSYS2.SOFTWARE_PRODUCT_INFO
+        WHERE (:installed_only = '' OR INSTALLED = :installed_only)
+          AND (:error_only = '' OR LOAD_ERROR = :error_only)
+        ORDER BY PRODUCT_ID, PRODUCT_OPTION
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "software"
+
+  check_product_options:
+    source: ibmi-system
+    description: "Check all installed software products for potential problems such as missing options, incompatible releases, or broken dependencies. Returns any issues found across the entire product catalog."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of issues to return."
+        default: 100
+    statement: |
+      SELECT *
+        FROM TABLE(SYSTOOLS.CHECK_PRODUCT_OPTIONS())
+        ORDER BY 1
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "software"
+
+  get_jvm_info:
+    source: ibmi-system
+    description: "List all Java Virtual Machines (JVMs) running on the system with memory, garbage collection, and thread information. Use this for a quick overview of all active JVMs."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of JVMs to return."
+        default: 50
+    statement: |
+      SELECT JOB_NAME, JOB_NAME_SHORT, JOB_USER, START_TIME,
+             JAVA_THREAD_COUNT, TOTAL_GC_TIME, GC_CYCLE_NUMBER,
+             JAVA_HOME, INITIAL_HEAP_SIZE, CURRENT_HEAP_SIZE,
+             IN_USE_HEAP_SIZE, MAX_HEAP_SIZE, BIT_MODE
+        FROM QSYS2.JVM_INFO
+        ORDER BY TOTAL_GC_TIME DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "java"
+
+  get_jvm_detail:
+    source: ibmi-system
+    description: "Get detailed JVM information using the TABLE FUNCTION variant, which allows specifying a wait time for collecting data from each JVM. Includes additional memory breakdown (malloc, internal, JIT, shared class)."
+    parameters:
+      - name: wait_time
+        type: integer
+        description: "Maximum seconds to wait for each JVM's data to be returned."
+        default: 10
+      - name: limit
+        type: integer
+        description: "Maximum number of JVMs to return."
+        default: 50
+    statement: |
+      SELECT JOB_NAME, JOB_NAME_SHORT, JOB_USER, START_TIME,
+             JAVA_THREAD_COUNT, TOTAL_GC_TIME, GC_CYCLE_NUMBER, GC_POLICY_NAME,
+             JAVA_HOME, USER_DIRECTORY,
+             INITIAL_HEAP_SIZE, CURRENT_HEAP_SIZE, IN_USE_HEAP_SIZE, MAX_HEAP_SIZE,
+             MALLOC_MEMORY_SIZE, INTERNAL_MEMORY_SIZE, JIT_MEMORY_SIZE,
+             SHARED_CLASS_SIZE, BIT_MODE
+        FROM TABLE(QSYS2.JVM_INFO(WAIT_TIME => :wait_time))
+        ORDER BY TOTAL_GC_TIME DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "system-config"
+      category: "java"
+
+toolsets:
+  system_configuration:
+    title: "System Configuration"
+    description: "Read-only tools for querying IBM i hardware resources, configuration status, software products, licensing, and Java environments."
+    tools:
+      - get_hardware_resources
+      - get_hardware_resource_detail
+      - get_configuration_status
+      - get_service_tools_server
+      - get_license_info
+      - get_software_products
+      - check_product_options
+      - get_jvm_info
+      - get_jvm_detail

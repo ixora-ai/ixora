@@ -1,0 +1,203 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  get_netstat_info:
+    source: ibmi-system
+    description: "List active network connections with bytes sent/received, local and remote addresses, ports, and connection state. Use this to monitor network traffic and identify the busiest connections."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of connections to return."
+        default: 100
+    statement: |
+      SELECT LOCAL_ADDRESS, LOCAL_PORT, REMOTE_ADDRESS, REMOTE_PORT,
+             CONNECTION_STATE, BYTES_SENT_REMOTELY, BYTES_RECEIVED_LOCALLY,
+             TCP_STATE, CONNECTION_TYPE, BOUND_USER
+        FROM QSYS2.NETSTAT_INFO
+        ORDER BY BYTES_SENT_REMOTELY + BYTES_RECEIVED_LOCALLY DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "network-connections"
+
+  get_netstat_interface_info:
+    source: ibmi-system
+    description: "List TCP/IP network interfaces with IP addresses, subnet masks, line descriptions, and interface status. Use this to review how the system's network interfaces are configured."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of interfaces to return."
+        default: 100
+    statement: |
+      SELECT INTERNET_ADDRESS, NETWORK_ADDRESS, SUBNET_MASK,
+             INTERFACE_LINE_TYPE, LINE_DESCRIPTION, INTERFACE_STATUS,
+             INTERFACE_TYPE, CONFIGURED_MTU
+        FROM QSYS2.NETSTAT_INTERFACE_INFO
+        ORDER BY INTERFACE_STATUS, INTERNET_ADDRESS
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "network-interfaces"
+
+  get_netstat_job_info:
+    source: ibmi-system
+    description: "List network jobs associated with TCP/IP connections, including job name, remote address, local port, and server type. Use this to identify which jobs are handling network traffic from specific IP addresses."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of network job entries to return."
+        default: 100
+    statement: |
+      SELECT JOB_NAME, REMOTE_ADDRESS, REMOTE_PORT, LOCAL_PORT,
+             LOCAL_PORT_NAME, CONNECTION_TYPE, BYTES_SENT,
+             BYTES_RECEIVED, CONNECTION_STATE
+        FROM QSYS2.NETSTAT_JOB_INFO
+        ORDER BY BYTES_SENT + BYTES_RECEIVED DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "network-jobs"
+
+  get_netstat_route_info:
+    source: ibmi-system
+    description: "List TCP/IP routing table entries with route destination, subnet mask, next hop, route type, and route precedence. Use this to review network routing configuration."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of routes to return."
+        default: 100
+    statement: |
+      SELECT ROUTE_DESTINATION, SUBNET_MASK, NEXT_HOP,
+             ROUTE_TYPE, ROUTE_PRECEDENCE, ROUTE_STATUS,
+             MTU, INTERFACE_LINE_TYPE
+        FROM QSYS2.NETSTAT_ROUTE_INFO
+        ORDER BY ROUTE_PRECEDENCE
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "network-routes"
+
+  get_http_server_info:
+    source: ibmi-system
+    description: "List HTTP server instances with server name, status, listening port, document root, and server type. Use this to monitor web server configurations and their current state."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of HTTP servers to return."
+        default: 100
+    statement: |
+      SELECT SERVER_NAME, SERVER_TYPE, SERVER_STATUS,
+             LISTENING_PORT, SERVER_ROOT_DIRECTORY,
+             SERVER_DESCRIPTION, AUTOSTART
+        FROM QSYS2.HTTP_SERVER_INFO
+        ORDER BY SERVER_STATUS, SERVER_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "http-servers"
+
+  get_tcpip_info:
+    source: ibmi-system
+    description: "Retrieve TCP/IP stack configuration including local hostname, domain name, IBM i OS version, client IP address, and DNS server settings. Use this for basic network identity and configuration checks."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of rows to return."
+        default: 10
+    statement: |
+      SELECT LOCAL_HOST_NAME, LOCAL_DOMAIN_NAME, HOST_VERSION,
+             CLIENT_IP_ADDRESS, DNS_SEARCH_ORDER, TCP_STATE
+        FROM QSYS2.TCPIP_INFO
+        ORDER BY LOCAL_HOST_NAME
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "tcp-configuration"
+
+  get_network_attribute_info:
+    source: ibmi-system
+    description: "Retrieve system network attributes including system name, default local domain, DNS configuration, DDNS settings, and network authentication parameters. Use this for a comprehensive view of network-level system settings."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of rows to return."
+        default: 10
+    statement: |
+      SELECT *
+        FROM QSYS2.NETWORK_ATTRIBUTE_INFO
+        ORDER BY 1
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "network-attributes"
+
+  get_time_protocol_info:
+    source: ibmi-system
+    description: "List registered time protocol (NTP/SNTP) servers with server address, protocol type, polling interval, and synchronization status. Use this to verify time synchronization configuration."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of time servers to return."
+        default: 100
+    statement: |
+      SELECT TIME_SERVER, PROTOCOL, POLL_INTERVAL,
+             SERVER_AUTHENTICATION, SERVER_STATUS,
+             LAST_KNOWN_DIFFERENCE
+        FROM QSYS2.TIME_PROTOCOL_INFO
+        ORDER BY TIME_SERVER
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "communication"
+      category: "time-protocol"
+
+toolsets:
+  communication_services:
+    title: "Communication & Network Services"
+    description: "Read-only tools for querying network connections, interfaces, routing, HTTP servers, and TCP/IP configuration."
+    tools:
+      - get_netstat_info
+      - get_netstat_interface_info
+      - get_netstat_job_info
+      - get_netstat_route_info
+      - get_http_server_info
+      - get_tcpip_info
+      - get_network_attribute_info
+      - get_time_protocol_info

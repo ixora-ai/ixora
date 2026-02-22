@@ -1,0 +1,135 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  get_database_monitor_info:
+    source: ibmi-system
+    description: "List active and inactive database monitors showing monitor ID, library, file, status, and type. Use this to check which database performance monitors are configured and running on the system."
+    parameters:
+      - name: status_filter
+        type: string
+        description: "Filter by monitor status (e.g., 'ACTIVE', 'INACTIVE'). Use '*ALL' for all statuses."
+        default: "*ALL"
+      - name: type_filter
+        type: string
+        description: "Filter by monitor type (e.g., 'PUBLIC', 'PRIVATE'). Use '*ALL' for all types."
+        default: "*ALL"
+      - name: limit
+        type: integer
+        description: "Maximum number of monitors to return."
+        default: 100
+    statement: |
+      SELECT MONITOR_ID, MONITOR_LIBRARY, MONITOR_FILE,
+             MONITOR_STATUS, MONITOR_TYPE, MONITOR_START_TIMESTAMP,
+             MONITOR_END_TIMESTAMP
+        FROM QSYS2.DATABASE_MONITOR_INFO
+        WHERE (:status_filter = '*ALL' OR MONITOR_STATUS = UPPER(:status_filter))
+          AND (:type_filter = '*ALL' OR MONITOR_TYPE = UPPER(:type_filter))
+        ORDER BY MONITOR_STATUS, MONITOR_ID
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "database-monitors"
+
+  get_query_supervisor_thresholds:
+    source: ibmi-system
+    description: "List all Query Supervisor threshold rules showing threshold name, type, value, and scope. Use this to understand what performance guardrails are in place for query execution on the system."
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of threshold rules to return."
+        default: 100
+    statement: |
+      SELECT THRESHOLD_NAME, THRESHOLD_TYPE, THRESHOLD_VALUE,
+             THRESHOLD_INTEREST, LONG_COMMENT
+        FROM QSYS2.QUERY_SUPERVISOR
+        ORDER BY THRESHOLD_TYPE, THRESHOLD_VALUE DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "query-supervisor"
+
+  get_active_query_info:
+    source: ibmi-system
+    description: "Retrieve information about currently running queries for a specific job or all jobs. Shows MTI (Maintained Temporary Index) usage counts and sizes, helping identify jobs with heavy index activity."
+    parameters:
+      - name: job_name_filter
+        type: string
+        description: "Job name to filter (e.g., 'QZDASOINIT'). Use '*ALL' for all jobs."
+        default: "*ALL"
+      - name: limit
+        type: integer
+        description: "Maximum number of active query entries to return."
+        default: 100
+    statement: |
+      SELECT JOB_NAME, MTI_COUNT, MTI_SIZE,
+             QUERY_ESTIMATED_TIME, QUERY_ESTIMATED_ROWS,
+             QUERY_ESTIMATED_IO_COUNT
+        FROM TABLE(QSYS2.ACTIVE_QUERY_INFO(
+          JOB_NAME => CASE WHEN :job_name_filter = '*ALL' THEN '*' ELSE :job_name_filter END))
+        ORDER BY MTI_COUNT DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "active-queries"
+
+  get_mti_info:
+    source: ibmi-system
+    description: "Return information about Maintained Temporary Indexes (MTIs) over a specific table. Shows index details including column names, usage counts, and sizes — useful for understanding implicit indexing and evaluating whether permanent indexes should be created."
+    parameters:
+      - name: schema_name
+        type: string
+        description: "Schema (library) containing the table (e.g., 'TOYSTORE', 'QIWS')."
+        required: true
+      - name: table_name
+        type: string
+        description: "Table name to inspect for MTIs."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of MTI entries to return."
+        default: 50
+    statement: |
+      SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_PARTITION,
+             SYSTEM_TABLE_SCHEMA, SYSTEM_TABLE_NAME,
+             MTI_STATUS, MTI_CREATED, MTI_LAST_QUERY_USE,
+             MTI_QUERY_USE_COUNT, MTI_SIZE,
+             MTI_KEY_COLUMNS_ESTIMATED, MTI_KEY_COLUMNS_COUNT
+        FROM TABLE(QSYS2.MTI_INFO(
+          UPPER(:schema_name), UPPER(:table_name)))
+        ORDER BY MTI_QUERY_USE_COUNT DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "mti-analysis"
+
+toolsets:
+  db_performance:
+    title: "Database Performance"
+    description: "Read-only tools for monitoring database performance, query supervisors, active queries, and maintained temporary indexes."
+    tools:
+      - get_database_monitor_info
+      - get_query_supervisor_thresholds
+      - get_active_query_info
+      - get_mti_info
