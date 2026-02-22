@@ -8,7 +8,7 @@ Run:
     python -m app.main
 """
 
-import app._suppress_mcp_noise  # noqa: F401  # Suppress MCP streamable-http cleanup noise
+import app._suppress_mcp_noise as _suppress_mcp_noise  # noqa: F401  # Suppress MCP streamable-http cleanup noise
 from os import getenv
 from pathlib import Path
 

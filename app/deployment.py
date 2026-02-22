@@ -169,10 +169,10 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
         key = _agent_key(module)
         if key in registry:
             raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        deps: tuple[ComponentRef, ...] = ()
+        ibmi_deps: tuple[ComponentRef, ...] = ()
         if module not in _IBMI_AGENTS_WITHOUT_KNOWLEDGE_DEP:
-            deps = (ref("knowledge", "ibmi-knowledge"),)
-        registry[key] = ComponentSpec(key, module, attr, dependencies=deps)
+            ibmi_deps = (ref("knowledge", "ibmi-knowledge"),)
+        registry[key] = ComponentSpec(key, module, attr, dependencies=ibmi_deps)
         keys_by_module[module] = key
 
     return registry, keys_by_module
