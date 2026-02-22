@@ -112,6 +112,16 @@ Usage: `build_instructions(GUARDRAILS, DATA_HANDLING, custom_sections="Your miss
 | `ibmi-sample` | Sample Database | Database | `sample_data` | `sample` |
 | `ibmi-skills` | Management Skills | Cross-domain | `skills` | — |
 | `ibmi-spool-management` | Spool File Manager | Spool | `spool_management` + `service_discovery` | `spool` |
+| `ibmi-application-services` | Application Services | Application | `application_services` + `service_discovery` | `application` |
+| `ibmi-communication` | Communication & Network | Communication | `communication_services` + `service_discovery` | `comm` |
+| `ibmi-storage` | Storage Management | Storage | `storage_management` + `service_discovery` | `storage` |
+| `ibmi-backup-recovery` | Backup & Recovery | Backup | `backup_recovery` + `service_discovery` | `backup` |
+| `ibmi-db-utility` | Database Utility | Database | `db_utility` + `service_discovery` | `db_util` |
+| `ibmi-db-performance` | Database Performance | Database | `db_performance` + `service_discovery` | `db_perf` |
+| `ibmi-db-application` | Database Application | Database | `db_application` + `service_discovery` | `db_app` |
+| `ibmi-mirror` | Db2 Mirror Monitor | Mirror | `mirror_monitoring` + `service_discovery` | `mirror` |
+| `ibmi-migration` | Migration Monitor | Migration | `migration_monitoring` + `service_discovery` | `migration` |
+| `ibmi-system-config` | System Configuration | Configuration | `system_configuration` + `service_discovery` | `sys_config` |
 | — | Pal | Personal | — (DuckDB + Exa) | — |
 | — | Knowledge Agent | Knowledge | — (knowledge base) | — |
 
