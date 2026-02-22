@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
 from app.factory import create_agent_os
-from app.instances import AgentOSInstanceSpec, InstancesConfigError, load_multi_instance_config
+from app.instances import InstancesConfigError, load_multi_instance_config
 
 multi_config_path = getenv("IAASSIST_INSTANCES_CONFIG", str(Path(__file__).parent / "instances.yaml"))
 try:
