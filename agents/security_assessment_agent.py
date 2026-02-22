@@ -24,7 +24,7 @@ from agents.base import (
 )
 from agents.learn import get_agent_learning
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, SQL_POLICY, USER_CONTEXT
-from agents.utils.tools import get_toolset
+from agents.utils.tools import get_toolsets
 from db.session import db_url
 
 # =============================================================================
@@ -127,7 +127,7 @@ tools = [
         url=MCP_URL,
         transport="streamable-http",
         timeout_seconds=30,
-        include_tools=get_toolset("security_vulnerability_assessment") + SQL_TOOLS,
+        include_tools=get_toolsets("security_vulnerability_assessment", "service_discovery") + SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),

@@ -24,7 +24,7 @@ from agents.base import (
 )
 from agents.learn import get_agent_learning
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, SQL_POLICY, USER_CONTEXT
-from agents.utils.tools import get_toolset
+from agents.utils.tools import get_toolsets
 from db.session import db_url
 
 # =============================================================================
@@ -107,7 +107,7 @@ tools = [
     MCPTools(
         url=MCP_URL,
         transport="streamable-http",  # type: ignore[arg-type]
-        include_tools=get_toolset("library_list_all") + SQL_TOOLS,
+        include_tools=get_toolsets("library_list_all", "service_discovery") + SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     ReasoningTools(add_instructions=True),

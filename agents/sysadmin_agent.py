@@ -123,7 +123,8 @@ tools = [
         url=MCP_URL,
         transport="streamable-http",
         timeout_seconds=30,
-        include_tools=get_toolsets("sysadmin_discovery", "sysadmin_browse", "sysadmin_search") + SQL_TOOLS,
+        include_tools=get_toolsets("sysadmin_discovery", "sysadmin_browse", "sysadmin_search", "service_discovery")
+        + SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),

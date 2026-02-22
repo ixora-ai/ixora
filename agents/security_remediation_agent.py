@@ -137,7 +137,7 @@ tools = [
         url=MCP_URL,
         transport="streamable-http",
         timeout_seconds=30,
-        include_tools=get_toolsets("security_audit", "security_remediation") + SQL_TOOLS,
+        include_tools=get_toolsets("security_audit", "security_remediation", "service_discovery") + SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + ["execute_impersonation_lockdown"],
     ),
     exa_tools(),
