@@ -50,6 +50,44 @@ services:
         condition: service_healthy
     networks:
       - agentos
+  agentos-api-multi:
+    container_name: agentos-api-multi
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
+    command: uvicorn app.multi_main:app --host 0.0.0.0 --port 8100 --reload
+    restart: unless-stopped
+    profiles: ["multi"]
+    ports:
+      - "8100:8100"
+    volumes:
+      - .:/app
+      - agentos-data:/data
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      RUNTIME_ENV: dev
+      AGNO_DEBUG: "True"
+      IAASSIST_INSTANCES_CONFIG: app/instances.yaml
+      DB_HOST: agentos-db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-ai}
+      DB_PASS: ${DB_PASS:-ai}
+      DB_DATABASE: ${DB_DATABASE:-ai}
+      WAIT_FOR_DB: "True"
+      PRINT_ENV_ON_LOAD: "True"
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      EXA_API_KEY: ${EXA_API_KEY:-}
+      MCP_URL: http://ibmi-mcp-server:3010/mcp
+    depends_on:
+      agentos-db:
+        condition: service_started
+      ibmi-mcp-server:
+        condition: service_healthy
+    networks:
+      - agentos
   ibmi-mcp-server:
     image: node:20-slim
     container_name: ibmi-mcp-server
@@ -68,6 +106,10 @@ services:
       - TOOLS_YAML_PATH=/app/tools
       - YAML_ALLOW_DUPLICATE_SOURCES=true
       - IBMI_ENABLE_EXECUTE_SQL=true
+      - MCP_RATE_LIMIT_ENABLED=true
+      - MCP_RATE_LIMIT_MAX_REQUESTS=5000
+      - MCP_RATE_LIMIT_WINDOW_MS=60000
+      - MCP_RATE_LIMIT_SKIP_DEV=true
     volumes:
       - ./tools:/app/tools:rw
     healthcheck:
