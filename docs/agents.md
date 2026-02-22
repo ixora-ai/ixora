@@ -111,6 +111,7 @@ Usage: `build_instructions(GUARDRAILS, DATA_HANDLING, custom_sections="Your miss
 | `ibmi-journal-inspector` | Journal Inspector | Navigation | `journal_management` | `nav` |
 | `ibmi-sample` | Sample Database | Database | `sample_data` | `sample` |
 | `ibmi-skills` | Management Skills | Cross-domain | `skills` | — |
+| `ibmi-spool-management` | Spool File Manager | Spool | `spool_management` + `service_discovery` | `spool` |
 | — | Pal | Personal | — (DuckDB + Exa) | — |
 | — | Knowledge Agent | Knowledge | — (knowledge base) | — |
 

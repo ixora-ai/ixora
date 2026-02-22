@@ -27,6 +27,7 @@ from agents.sample_data_agent import sample_agent
 from agents.security_assessment_agent import security_assessment_agent
 from agents.security_remediation_agent import security_remediation_agent
 from agents.skills_agent import skills_agent
+from agents.spool_agent import spool_agent
 from agents.sysadmin_agent import sysadmin_agent
 from agents.system_health_agent import system_health_agent
 from agents.text2sql_agent import text2sql_agent
@@ -61,6 +62,7 @@ agent_os = AgentOS(
         security_assessment_agent,
         security_remediation_agent,
         skills_agent,
+        spool_agent,
         sysadmin_agent,
         system_health_agent,
         text2sql_agent,

@@ -236,6 +236,29 @@
     "title": "Security Operations - All Tools",
     "description": "Complete set of security vulnerability assessment, audit, and remediation tools"
   },
+  "service_discovery": {
+    "tools": [
+      "list_sql_services",
+      "list_service_categories"
+    ],
+    "source": "service-discovery.yaml",
+    "title": "SQL Service Discovery",
+    "description": "Tools for discovering available IBM i SQL Services by category."
+  },
+  "spool_management": {
+    "tools": [
+      "list_output_queues",
+      "list_output_queue_entries",
+      "list_output_queue_entries_basic",
+      "get_spooled_file_info",
+      "read_spooled_file_data",
+      "top_spool_consumers",
+      "get_printer_file_info"
+    ],
+    "source": "spool.yaml",
+    "title": "Spool File Management",
+    "description": "Read-only tools for querying spooled files, output queues, and printer configurations."
+  },
   "sysadmin_discovery": {
     "tools": [
       "list_service_categories",

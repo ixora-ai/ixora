@@ -47,6 +47,7 @@ AGENTS: dict[str, AgentSpec] = {
         "agents.security_remediation_agent", "security_remediation_agent", "IBM i Security Remediation"
     ),
     "skills": AgentSpec("agents.skills_agent", "skills_agent", "IBM i Management Skill"),
+    "spool": AgentSpec("agents.spool_agent", "spool_agent", "IBM i Spool File Manager"),
     "sysadmin": AgentSpec("agents.sysadmin_agent", "sysadmin_agent", "IBM i SQL Services Explorer"),
     "system-health": AgentSpec("agents.system_health_agent", "system_health_agent", "IBM i System Health"),
     "text2sql": AgentSpec("agents.text2sql_agent", "text2sql_agent", "IBM i Text-to-SQL"),
