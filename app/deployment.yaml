@@ -1,0 +1,16 @@
+# iAssist deployment selection for AgentOS.
+#
+# Edit these sections to choose what is deployed.
+# Dependencies are added automatically when include_dependencies=true.
+#
+# Valid values per section:
+# - list of keys (explicit selection)
+# - "all" (everything available in that category)
+# - null (nothing in that category)
+
+include_dependencies: true
+
+agents: all
+teams: all
+workflows: all
+knowledge: all
