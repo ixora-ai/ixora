@@ -3,14 +3,53 @@
 from __future__ import annotations
 
 import logging
+from os import getenv
 from pathlib import Path
 
 from agno.os import AgentOS
+from agno.utils.log import (
+    set_log_level_to_debug,
+    set_log_level_to_error,
+    set_log_level_to_info,
+    set_log_level_to_warning,
+)
 
 from app.deployment import DeploymentConfigError, DeploymentSelection, load_deployment_selection
 from db import get_postgres_db
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Log-level configuration (from LOG_LEVEL env var, default INFO)
+# ---------------------------------------------------------------------------
+
+
+def configure_logging(level: str | None = None) -> None:
+    """Set Agno and third-party log levels.
+
+    Args:
+        level: Log level name (DEBUG/INFO/WARNING/ERROR).
+               Defaults to the LOG_LEVEL env var, then INFO.
+    """
+    lvl = (level if level is not None else getenv("LOG_LEVEL", "INFO")).upper()
+
+    for source in (None, "team", "workflow"):
+        if lvl == "DEBUG":
+            set_log_level_to_debug(source_type=source)
+        elif lvl in ("WARNING", "WARN"):
+            set_log_level_to_warning(source_type=source)
+        elif lvl == "ERROR":
+            set_log_level_to_error(source_type=source)
+        else:
+            set_log_level_to_info(source_type=source)
+
+    py_level = getattr(logging, lvl if lvl != "WARN" else "WARNING", logging.INFO)
+    for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
+        logging.getLogger(name).setLevel(py_level)
+
+
+# Apply on import so logging is configured before agents load
+configure_logging()
 
 
 def create_agent_os(
