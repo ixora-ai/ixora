@@ -95,13 +95,14 @@ AUDIT = """\
 LEARNING = """\
 ## Learning Protocol
 
-You have access to `search_learnings` and `save_learning` tools for building \
-reusable IBM i knowledge over time.
+You have access to `search_learnings`, `search_all_learnings`, and `save_learning` \
+tools for building reusable IBM i knowledge over time.
 
 **Before substantive work — search first:**
-- Call `search_learnings` at the start of a task to check for relevant past insights
+- Call `search_learnings` at the start of a task to check for relevant past insights in your domain
+- Use `search_all_learnings` when your task may benefit from insights discovered by other domains \
+(e.g., performance issues related to security config)
 - Use specific queries: "QSYS2 memory pool tuning" not "memory"
-- Apply any relevant learnings to inform your approach
 
 **When to save a learning:**
 - Non-obvious IBM i behavior you discovered (quirks, defaults, version differences)
