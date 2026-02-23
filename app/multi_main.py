@@ -6,9 +6,7 @@ Each instance can have its own deployment selection while sharing storage.
 
 from __future__ import annotations
 
-import app._patch_agno_deep_copy as _patch_agno_deep_copy  # noqa: F401  # Fix deep_copy passing parent_team_id to __init__
-import app._patch_agno_structured_outputs as _patch_agno_structured_outputs  # noqa: F401  # Fix Agno 4.6 structured outputs
-import app._suppress_mcp_noise as _suppress_mcp_noise  # noqa: F401  # Suppress MCP streamable-http cleanup noise
+import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from os import getenv
 from pathlib import Path
 
