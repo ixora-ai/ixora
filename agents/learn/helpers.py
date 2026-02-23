@@ -18,6 +18,7 @@ from agno.learn import (
     UserMemoryConfig,
 )
 
+from agents.learn.global_search_store import GlobalSearchStore
 from agents.learn.knowledge import ibmi_knowledge
 from agents.learn.system_profile_store import IBMiSystemProfileStore
 from db.session import get_postgres_db
@@ -27,7 +28,8 @@ def get_agent_learning(domain: str) -> LearningMachine:
     """For standalone main agents — domain-namespaced LearnedKnowledge.
 
     Agent saves insights tagged with its domain namespace.
-    Agent searches only within its domain by default.
+    Agent searches only within its domain via ``search_learnings``.
+    Agent can search ALL domains via ``search_all_learnings`` (read-only).
     """
     return LearningMachine(
         knowledge=ibmi_knowledge,
@@ -35,6 +37,10 @@ def get_agent_learning(domain: str) -> LearningMachine:
             mode=LearningMode.AGENTIC,
             namespace=domain,
         ),
+        namespace=domain,
+        custom_stores={
+            "global_search": GlobalSearchStore(knowledge=ibmi_knowledge),
+        },
     )
 
 
