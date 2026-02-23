@@ -22,7 +22,7 @@ from agno.tools.toolkit import Toolkit
 
 from agents.application_agent import application_team_member
 from agents.backup_agent import backup_team_member
-from agents.base import MCP_URL, SQL_CONFIRMATION_TOOLS, SQL_TOOLS, get_model
+from agents.base import MCP_URL, SQL_TOOLS, get_model
 from agents.communication_agent import communication_team_member
 from agents.db_application_agent import db_application_team_member
 from agents.db_performance_agent import db_performance_team_member
@@ -75,7 +75,7 @@ def _swarm_member(agent: Agent) -> Agent:
 
 
 # =============================================================================
-# Leader Tools — text2sql with confirmation (testing #4 for leader calls)
+# Leader Tools — text2sql (no confirmation, see #4)
 # =============================================================================
 
 leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = [
@@ -84,7 +84,6 @@ leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = [
         transport="streamable-http",
         timeout_seconds=30,
         include_tools=get_toolsets("text2sql", "service_discovery") + SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
 ]
 
