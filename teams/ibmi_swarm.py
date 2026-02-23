@@ -49,14 +49,18 @@ from db.session import db_url
 # =============================================================================
 
 
-def _swarm_member(agent: Agent) -> Agent:
-    """Create a swarm-variant with tool confirmations disabled.
+MEMBER_MODEL = get_model(model_id="anthropic:claude-sonnet-4-6")
 
-    Workaround for os.agno.com routing team continuations to /agents/ (404).
-    See: https://github.com/ibmi-agi/ixora/issues/4
+
+def _swarm_member(agent: Agent) -> Agent:
+    """Create a swarm-variant: Sonnet 4.6 model, no tool confirmations.
+
+    Upgrades from Haiku to Sonnet for higher-quality reasoning.
+    Disables tool confirmations as workaround for os.agno.com routing
+    team continuations to /agents/ (404). See #4.
     All members already validate SQL via validate_query before execute_sql.
     """
-    copy = agent.deep_copy(update={"id": None})
+    copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
     if copy.tools and isinstance(copy.tools, list):
         for tool in copy.tools:
             if isinstance(tool, MCPTools):
