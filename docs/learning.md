@@ -37,7 +37,7 @@ ibmi_knowledge = Knowledge(
 - `ibmi_learned_knowledge` — PgVector embeddings + metadata
 - `ibmi_learned_contents` — Full document content storage
 
-All agents share this knowledge base. Namespace isolation ensures agents write insights tagged to their domain while still being able to search across all domains.
+All agents share this knowledge base. Each agent writes and searches within its own domain namespace — agents sharing a namespace (e.g., all security agents share `"security"`) see each other's learnings, but not learnings from other domains. The team leader uses `namespace="global"` for cross-domain writes and searches.
 
 ## Tier 2: Agent Learning Machines
 
@@ -45,7 +45,7 @@ All agents share this knowledge base. Namespace isolation ensures agents write i
 
 ### Standalone Agents — `get_agent_learning(domain)`
 
-Each main agent gets a `LearningMachine` with domain-namespaced `LearnedKnowledge`:
+Each main agent gets a `LearningMachine` with domain-namespaced `LearnedKnowledge` plus a global search store:
 
 ```python
 LearningMachine(
@@ -54,6 +54,9 @@ LearningMachine(
         mode=LearningMode.AGENTIC,    # Agent decides when to learn
         namespace=domain,              # e.g., "perf", "sql", "security"
     ),
+    custom_stores={
+        "global_search": GlobalSearchStore(knowledge=ibmi_knowledge),
+    },
 )
 ```
 
@@ -72,6 +75,17 @@ LearningMachine(
 | `sample` | Sample Database |
 
 Agents sharing a namespace (e.g., all security agents share `security`) can see each other's learned insights.
+
+#### Dual Search Capability
+
+Every standalone agent has two search tools:
+
+| Tool | Scope | Use case |
+|------|-------|----------|
+| `search_learnings` | Agent's own domain namespace | Default search — find insights relevant to this domain |
+| `search_all_learnings` | All namespaces (read-only) | Cross-domain discovery — find insights from other agents |
+
+`search_all_learnings` is provided by the `GlobalSearchStore` custom store (`agents/learn/global_search_store.py`). It queries the shared knowledge base without namespace filtering, so a `perf` agent can discover insights saved by `security`, `sql`, or any other domain. Agents still save exclusively to their own domain — global search is read-only.
 
 ### Team Leader — `get_team_learning()`
 
@@ -123,7 +137,8 @@ The profile is injected into the team leader's context via `build_context()`, re
 
 ```
 agents/learn/
-├── __init__.py                 # Re-exports: ibmi_knowledge, get_agent_learning, get_team_learning
+├── __init__.py                 # Re-exports: ibmi_knowledge, get_agent_learning, get_team_learning, GlobalSearchStore
+├── global_search_store.py      # GlobalSearchStore — cross-namespace search tool
 ├── helpers.py                  # LearningMachine factories
 ├── knowledge.py                # Shared PgVector knowledge base
 └── system_profile_store.py     # IBMiSystemProfileStore
