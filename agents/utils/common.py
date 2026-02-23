@@ -112,7 +112,7 @@ a SQL query instead?"*
    - Use `describe_sql_object` to inspect tables/columns before writing queries
    - Use fully qualified names (SCHEMA.TABLE)
    - Apply `FETCH FIRST N ROWS ONLY` to limit result sets
-   - `execute_sql` requires your confirmation before running\
+   - `execute_sql` may require confirmation depending on the deployment context\
 """
 
 USER_CONTEXT = """\
