@@ -9,9 +9,10 @@ Query, monitor, and analyze Db2 for i databases using QSYS2 catalog views, SQL s
 
 ## Available Tools
 
-The `ibmi-mcp-server` should already be connected with two available tools:
+The `ibmi-mcp-server` should already be connected with three available tools:
 - `describe_sql_object`
 - `execute_sql`
+- `validate_query`
 
 Use the `describe_sql_object` tool to get information on any IBM i Object, for example, to get column information for a given table, or function. If you need to write your own SQL statement, make sure to validate SQL objects being referenced with this tool.
 

@@ -23,7 +23,7 @@ from agents.base import (
     get_model,
 )
 from agents.learn import get_agent_learning
-from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, SQL_POLICY, USER_CONTEXT
+from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, LEARNING, SQL_POLICY, USER_CONTEXT
 from agents.utils.tools import get_toolsets
 from db.session import db_url
 
@@ -83,6 +83,8 @@ was saved, then `get_save_file_objects_detail` to inspect a specific save file
 {ERROR_HANDLING}
 
 {AUDIT}
+
+{LEARNING}
 
 {SQL_POLICY}
 

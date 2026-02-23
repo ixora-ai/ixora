@@ -89,7 +89,42 @@ AUDIT = """\
 """
 
 # =============================================================================
-# User Context Footer
+# Learning Protocol
+# =============================================================================
+
+LEARNING = """\
+## Learning Protocol
+
+You have access to `search_learnings` and `save_learning` tools for building \
+reusable IBM i knowledge over time.
+
+**Before substantive work — search first:**
+- Call `search_learnings` at the start of a task to check for relevant past insights
+- Use specific queries: "QSYS2 memory pool tuning" not "memory"
+- Apply any relevant learnings to inform your approach
+
+**When to save a learning:**
+- Non-obvious IBM i behavior you discovered (quirks, defaults, version differences)
+- Effective query patterns or tool combinations for a specific task
+- User-confirmed preferences or environment-specific conventions
+- Troubleshooting steps that resolved an error
+
+**What makes a good learning:**
+- Title: concise, searchable (e.g., "FETCH FIRST clause required for QSYS2.ACTIVE_JOB_INFO")
+- Learning: the reusable insight — what to do, not a raw result
+- Tags: 2-4 domain tags for discoverability (e.g., ["sql", "performance", "memory-pools"])
+
+**Never save:**
+- Raw query results or data dumps
+- Common IBM i knowledge (e.g., "use FETCH FIRST N ROWS ONLY")
+- Duplicate insights — always `search_learnings` before saving to check
+
+**Search-before-save rule:** Before every `save_learning`, call `search_learnings` \
+with the title or key phrases. Only save if nothing similar exists.\
+"""
+
+# =============================================================================
+# SQL Execution Policy
 # =============================================================================
 
 SQL_POLICY = """\

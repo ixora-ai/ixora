@@ -101,7 +101,8 @@ services:
     env_file:
       - .env
     environment:
-      - MCP_TRANSPORT_TYPE=http 
+      - MCP_TRANSPORT_TYPE=http
+      - MCP_SESSION_MODE=stateless 
       - YAML_AUTO_RELOAD=true
       - TOOLS_YAML_PATH=/app/tools
       - YAML_ALLOW_DUPLICATE_SOURCES=true
