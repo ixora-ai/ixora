@@ -1,0 +1,51 @@
+FROM agnohq/python:3.12
+
+# ---------------------------------------------------------------------------
+# Environment
+# ---------------------------------------------------------------------------
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app \
+    MCP_URL=http://localhost:3010/mcp
+
+ARG USER=app
+ARG APP_DIR=/app
+ARG DATA_DIR=/data
+
+# ---------------------------------------------------------------------------
+# Install Node.js 20 for ibmi-mcp-server
+# ---------------------------------------------------------------------------
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && npm install -g @ibm/ibmi-mcp-server@latest \
+    && apt-get purge -y curl \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------------------
+# Create non-root user
+# ---------------------------------------------------------------------------
+RUN groupadd -g 61000 ${USER} \
+    && useradd -g 61000 -u 61000 -ms /bin/bash -d ${APP_DIR} ${USER} \
+    && mkdir -p ${DATA_DIR} \
+    && chown -R ${USER}:${USER} ${DATA_DIR}
+
+# ---------------------------------------------------------------------------
+# Application code
+# ---------------------------------------------------------------------------
+WORKDIR ${APP_DIR}
+
+COPY requirements.txt ./
+RUN uv pip sync requirements.txt --system
+
+COPY --chown=${USER}:${USER} . .
+
+RUN chmod +x /app/scripts/entrypoint.railway.sh
+
+USER ${USER}
+
+EXPOSE 8000
+
+ENTRYPOINT ["/app/scripts/entrypoint.railway.sh"]
