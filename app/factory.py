@@ -15,6 +15,7 @@ from agno.utils.log import (
 )
 
 from app.deployment import DeploymentConfigError, DeploymentSelection, load_deployment_selection
+from app.registry import build_ibmi_registry
 from db import get_postgres_db
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,8 @@ def create_agent_os(
 
     config_path = str(Path(app_config_path)) if app_config_path else str(Path(__file__).parent / "config.yaml")
 
+    registry, registry_mcp_tools = build_ibmi_registry()
+
     agent_os = AgentOS(
         name=name,
         tracing=tracing,
@@ -90,5 +93,14 @@ def create_agent_os(
         knowledge=deployment.knowledge,
         config=config_path,
         enable_mcp_server=enable_mcp_server,
+        registry=registry,
     )
+
+    # Add registry MCPTools to the AgentOS lifecycle so the FastAPI lifespan
+    # connects them at startup — without this, toolkit.functions stays empty
+    # and the /registry endpoint returns no tool metadata.
+    for mcp_tool in registry_mcp_tools:
+        if mcp_tool not in agent_os.mcp_tools:
+            agent_os.mcp_tools.append(mcp_tool)
+
     return agent_os, deployment
