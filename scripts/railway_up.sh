@@ -75,12 +75,53 @@ echo ""
 echo -e "${DIM}Waiting 10s for database...${NC}"
 sleep 10
 
+# ── Deploy MCP server service ──────────────────────────────────────────────
+echo ""
+echo -e "${BOLD}Creating MCP server service...${NC}"
+echo ""
+
+MCP_VARS=(
+    # Build
+    --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp"
+
+    # IBM i connection
+    --variables "DB2i_HOST=${DB2i_HOST}"
+    --variables "DB2i_USER=${DB2i_USER:-${USER}}"
+    --variables "DB2i_PASS=${DB2i_PASS}"
+    --variables "DB2_PORT=${DB2_PORT:-8076}"
+
+    # MCP server config
+    --variables "MCP_TRANSPORT_TYPE=http"
+    --variables "MCP_SESSION_MODE=stateless"
+    --variables "TOOLS_YAML_PATH=/app/tools"
+    --variables "YAML_ALLOW_DUPLICATE_SOURCES=true"
+    --variables "IBMI_ENABLE_EXECUTE_SQL=true"
+    --variables "MCP_RATE_LIMIT_ENABLED=true"
+    --variables "MCP_RATE_LIMIT_MAX_REQUESTS=5000"
+    --variables "MCP_RATE_LIMIT_WINDOW_MS=60000"
+    --variables "LOG_LEVEL=error"
+)
+
+railway add --service ibmi-mcp-server "${MCP_VARS[@]}"
+
+echo ""
+echo -e "${BOLD}Deploying MCP server...${NC}"
+echo ""
+railway up --service ibmi-mcp-server -d
+
+echo ""
+echo -e "${DIM}Waiting 15s for MCP server...${NC}"
+sleep 15
+
+# ── Deploy application service ─────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}Creating application service...${NC}"
 echo ""
 
-# Build variable list
-VARS=(
+API_VARS=(
+    # Build
+    --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.railway"
+
     # PostgreSQL (Railway pgvector references)
     --variables 'DB_USER=${{pgvector.PGUSER}}'
     --variables 'DB_PASS=${{pgvector.PGPASSWORD}}'
@@ -90,11 +131,8 @@ VARS=(
     --variables "DB_DRIVER=postgresql+psycopg"
     --variables "WAIT_FOR_DB=True"
 
-    # IBM i MCP server connection
-    --variables "DB2i_HOST=${DB2i_HOST}"
-    --variables "DB2i_USER=${DB2i_USER:-${USER}}"
-    --variables "DB2i_PASS=${DB2i_PASS}"
-    --variables "DB2_PORT=${DB2_PORT:-8076}"
+    # MCP server (Railway service reference)
+    --variables 'MCP_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010/mcp'
 
     # API keys
     --variables "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
@@ -107,16 +145,16 @@ VARS=(
 
 # Optional: endpoint security
 if [[ -n "$OS_SECURITY_KEY" ]]; then
-    VARS+=(--variables "OS_SECURITY_KEY=${OS_SECURITY_KEY}")
+    API_VARS+=(--variables "OS_SECURITY_KEY=${OS_SECURITY_KEY}")
     echo -e "${DIM}API secured with OS_SECURITY_KEY${NC}"
 fi
 
 # Optional: Exa web research
 if [[ -n "$EXA_API_KEY" ]]; then
-    VARS+=(--variables "EXA_API_KEY=${EXA_API_KEY}")
+    API_VARS+=(--variables "EXA_API_KEY=${EXA_API_KEY}")
 fi
 
-railway add --service ixora "${VARS[@]}"
+railway add --service ixora "${API_VARS[@]}"
 
 echo ""
 echo -e "${BOLD}Deploying application...${NC}"
@@ -130,7 +168,9 @@ railway domain --service ixora
 
 echo ""
 echo -e "${BOLD}Done.${NC} Domain may take ~5 minutes."
-echo -e "${DIM}Logs: railway logs --service ixora${NC}"
+echo -e "${DIM}Logs:${NC}"
+echo -e "${DIM}  railway logs --service ibmi-mcp-server${NC}"
+echo -e "${DIM}  railway logs --service ixora${NC}"
 if [[ -n "$OS_SECURITY_KEY" ]]; then
     echo -e "${DIM}Auth: Authorization: Bearer <OS_SECURITY_KEY>${NC}"
 fi

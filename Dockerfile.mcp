@@ -1,0 +1,11 @@
+FROM node:20-slim
+
+WORKDIR /app
+
+RUN npm install -g @ibm/ibmi-mcp-server@latest
+
+COPY tools/ /app/tools/
+
+EXPOSE 3010
+
+CMD ["npx", "-y", "@ibm/ibmi-mcp-server@latest"]

@@ -1,17 +1,17 @@
 # Railway Deployment
 
-Deploy Ixora (AgentOS API + IBM i MCP server) as a single Railway service.
+Deploy Ixora as two independent Railway services: an IBM i MCP server (Node.js) and the AgentOS API (Python/FastAPI).
 
 ## Architecture
 
-Railway runs one container with two processes:
+Railway runs two separate services with independent lifecycles, restart policies, and logs:
 
-| Process | Port | Purpose |
+| Service | Port | Purpose |
 |---------|------|---------|
-| `@ibm/ibmi-mcp-server` | 3010 (internal) | IBM i MCP tool server (Node.js) |
-| `uvicorn app.main:app` | 8000 (exposed) | AgentOS API (Python/FastAPI) |
+| `ibmi-mcp-server` | 3010 (internal) | IBM i MCP tool server (Node.js) |
+| `ixora` | 8000 (exposed) | AgentOS API (Python/FastAPI) |
 
-The MCP server starts first, the API starts after it's healthy. Both share the same environment variables. `MCP_URL` is set to `http://localhost:3010/mcp` inside the container.
+The API connects to the MCP server via Railway internal DNS (`http://ibmi-mcp-server.railway.internal:3010/mcp`). If the MCP server crashes, it restarts independently without affecting the API.
 
 ## Prerequisites
 
@@ -34,26 +34,29 @@ EXA_API_KEY=***                     # Exa web research
 ## Quick Start
 
 ```bash
-# First-time deploy (creates project, database, service, domain)
+# First-time deploy (creates project, database, MCP server, API, domain)
 ./scripts/railway_up.sh
 
-# Subsequent deploys (rebuilds and pushes)
-railway up --service ixora -d
+# Subsequent deploys
+railway up --service ixora -d              # API only
+railway up --service ibmi-mcp-server -d    # MCP server only
 ```
 
 The `railway_up.sh` script:
 1. Initializes a Railway project named `ixora`
 2. Deploys a PgVector database
-3. Creates the application service with all environment variables
-4. Deploys the container and creates a public domain
+3. Creates and deploys the MCP server service with IBM i credentials and rate limiting
+4. Creates and deploys the API service with database and MCP connection variables
+5. Creates a public domain for the API
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `Dockerfile.railway` | Multi-runtime image (Python 3.12 + Node.js 20) |
-| `scripts/entrypoint.railway.sh` | Starts MCP server, waits for health, then starts API |
-| `railway.json` | Railway build/deploy config (points to `Dockerfile.railway`) |
+| `Dockerfile.mcp` | MCP server image (Node.js 20) |
+| `Dockerfile.railway` | API image (Python 3.12) |
+| `scripts/entrypoint.railway.sh` | Waits for DB, then starts uvicorn |
+| `railway.json` | Railway build/deploy config (shared, Dockerfile selected per service via `RAILWAY_DOCKERFILE_PATH`) |
 | `scripts/railway_up.sh` | One-shot deploy script with all env var wiring |
 
 ## API Authentication
@@ -75,13 +78,27 @@ Without the token, the API returns `401 Authorization header required`.
 
 ## Environment Variables
 
-The Railway service receives these variables (set by `railway_up.sh`):
+### MCP Server (`ibmi-mcp-server`)
 
 | Variable | Source | Purpose |
 |----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.mcp`) | Selects MCP Dockerfile |
+| `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`, `DB2_PORT` | `.env` | IBM i connection |
+| `MCP_TRANSPORT_TYPE` | Static (`http`) | HTTP transport mode |
+| `TOOLS_YAML_PATH` | Static (`/app/tools`) | Tool definitions directory |
+| `MCP_RATE_LIMIT_ENABLED` | Static (`true`) | Rate limiting on |
+| `MCP_RATE_LIMIT_MAX_REQUESTS` | Static (`5000`) | Max requests per window |
+| `MCP_RATE_LIMIT_WINDOW_MS` | Static (`60000`) | Rate limit window (ms) |
+| `LOG_LEVEL` | Static (`error`) | MCP server log level |
+
+### API (`ixora`)
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.railway`) | Selects API Dockerfile |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE` | Railway pgvector | PostgreSQL connection |
 | `DB_DRIVER` | Static | `postgresql+psycopg` |
-| `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`, `DB2_PORT` | `.env` | IBM i MCP server connection |
+| `MCP_URL` | Railway reference | `http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010/mcp` |
 | `ANTHROPIC_API_KEY` | `.env` | Claude API access |
 | `OS_SECURITY_KEY` | `.env` (optional) | API Bearer token auth |
 | `EXA_API_KEY` | `.env` (optional) | Exa web research |
@@ -91,16 +108,16 @@ The Railway service receives these variables (set by `railway_up.sh`):
 
 ## Logging
 
-Railway has a 500 logs/sec rate limit. The deployment is configured to minimize log output:
+Railway has a 500 logs/sec rate limit. Both services are configured to minimize log output:
 
-- `LOG_LEVEL=ERROR` — Agno agent/team/workflow loggers + uvicorn/httpx only emit errors
-- `--log-level error` — uvicorn access logs suppressed
-- MCP server stdout/stderr redirected to `/dev/null` (it writes info-level to stderr)
+- API: `LOG_LEVEL=ERROR` + `--log-level error` for uvicorn
+- MCP server: `LOG_LEVEL=error`
 
-To change the log level, update the Railway service variable:
+To change the log level:
 
 ```bash
 railway variables --set "LOG_LEVEL=INFO" --service ixora
+railway variables --set "LOG_LEVEL=info" --service ibmi-mcp-server
 ```
 
 ## Deployment Config
@@ -116,10 +133,12 @@ See [deployment.md](deployment.md) for available deployment configs and the comp
 ## Updating
 
 ```bash
-# Push latest code
+# Push latest code (both services)
+railway up --service ibmi-mcp-server -d
 railway up --service ixora -d
 
-# View build logs
+# View logs
+railway logs --service ibmi-mcp-server
 railway logs --service ixora
 
 # Check domain
@@ -128,13 +147,16 @@ railway domain --service ixora
 
 ## Troubleshooting
 
-**502 Bad Gateway** — App still starting. The MCP server needs ~15s to initialize, then each agent connects to it. Full startup takes ~60s.
+**502 Bad Gateway** — API still starting. Wait ~30s for database connection and agent initialization.
 
 **MCP toolkit initialization errors** — Some tools in `tools/*.yaml` may not exist in the current `@ibm/ibmi-mcp-server` npm release. These are non-blocking; affected agents just won't have those specific tools.
 
 **Rate limit warnings** — If you see `Railway rate limit of 500 logs/sec reached`, lower the log level:
 ```bash
 railway variables --set "LOG_LEVEL=ERROR" --service ixora
+railway variables --set "LOG_LEVEL=error" --service ibmi-mcp-server
 ```
 
 **MCP server not connecting to IBM i** — Verify `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` are correct and that Mapepire is running on port 8076 on the target system.
+
+**MCP server crashing** — Check MCP server logs independently: `railway logs --service ibmi-mcp-server`. The API continues to run; MCP restarts automatically (up to 10 retries).

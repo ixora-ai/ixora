@@ -5,24 +5,11 @@ FROM agnohq/python:3.12
 # ---------------------------------------------------------------------------
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/app \
-    MCP_URL=http://localhost:3010/mcp
+    PYTHONPATH=/app
 
 ARG USER=app
 ARG APP_DIR=/app
 ARG DATA_DIR=/data
-
-# ---------------------------------------------------------------------------
-# Install Node.js 20 for ibmi-mcp-server
-# ---------------------------------------------------------------------------
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
-    && npm install -g @ibm/ibmi-mcp-server@latest \
-    && apt-get purge -y curl \
-    && apt-get autoremove -y \
-    && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------------------
 # Create non-root user
