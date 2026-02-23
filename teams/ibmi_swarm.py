@@ -9,15 +9,20 @@ Usage:
     from teams.ibmi_swarm import ibmi_swarm
 """
 
+from collections.abc import Callable
+from typing import Any
+
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.team import Team
 from agno.team.mode import TeamMode
+from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
+from agno.tools.toolkit import Toolkit
 
 from agents.application_agent import application_team_member
 from agents.backup_agent import backup_team_member
-from agents.base import get_model
+from agents.base import MCP_URL, SQL_CONFIRMATION_TOOLS, SQL_TOOLS, get_model
 from agents.communication_agent import communication_team_member
 from agents.db_application_agent import db_application_team_member
 from agents.db_performance_agent import db_performance_team_member
@@ -42,6 +47,7 @@ from agents.sysadmin_agent import sysadmin_team_member
 from agents.system_config_agent import system_config_team_member
 from agents.system_health_agent import system_health_team_member
 from agents.text2sql_agent import text2sql_team_member
+from agents.utils.tools import get_toolsets
 from db.session import db_url
 
 # =============================================================================
@@ -69,6 +75,20 @@ def _swarm_member(agent: Agent) -> Agent:
 
 
 # =============================================================================
+# Leader Tools — text2sql with confirmation (testing #4 for leader calls)
+# =============================================================================
+
+leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = [
+    MCPTools(
+        url=MCP_URL,
+        transport="streamable-http",
+        timeout_seconds=30,
+        include_tools=get_toolsets("text2sql", "service_discovery") + SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+    ),
+]
+
+# =============================================================================
 # Team Configuration
 # =============================================================================
 
@@ -82,19 +102,30 @@ member for minimal latency and maximum flexibility.\
 """
 
 INSTRUCTIONS = [
-    "You coordinate all IBM i specialist agents directly. Delegate to the right specialist(s) for each request.",
+    "You are the IBM i Swarm leader with direct SQL tools AND 25 specialist agents.",
     "",
-    "**Security**: security_assessment, security_remediation, library_list",
-    "**Operations**: performance, ptf, job, system_health, system_config",
-    "**Database**: text2sql, sysadmin, db_application, db_performance, db_utility",
-    "**Navigation**: object, ifs, message_queue, journal",
-    "**Infrastructure**: storage, backup, communication, spool, migration, mirror, application",
-    "**Demo**: sample",
+    "**Direct handling** — use your own tools for:",
+    "- Simple SQL queries, schema exploration, table lookups",
+    "- Knowledge searches and general IBM i questions",
+    "- Quick ad hoc requests that don't need specialist analysis",
+    "",
+    "**Delegate to specialists** for:",
+    "- Domain-specific analysis (security audits, performance investigations)",
+    "- Multi-step operations (PTF management, backup, migration)",
+    "- Tasks requiring specialized MCP tools you don't have",
+    "",
+    "**Specialist roster:**",
+    "- **Security**: security_assessment, security_remediation, library_list",
+    "- **Operations**: performance, ptf, job, system_health, system_config",
+    "- **Database**: text2sql, sysadmin, db_application, db_performance, db_utility",
+    "- **Navigation**: object, ifs, message_queue, journal",
+    "- **Infrastructure**: storage, backup, communication, spool, migration, mirror, application",
+    "- **Demo**: sample",
     "",
     "For cross-domain requests, delegate to multiple specialists and synthesize their findings.",
     "Use your judgment to route — don't ask the user which agent to use.",
     "",
-    "**SQL Safety**: All members MUST call `validate_query` before `execute_sql`. "
+    "**SQL Safety**: ALWAYS call `validate_query` before `execute_sql`. "
     "Members execute SQL without confirmation pauses — validation is the safety gate.",
 ]
 
@@ -109,6 +140,7 @@ ibmi_swarm = Team(
     model=get_model(model_id="anthropic:claude-opus-4-6"),
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
+    tools=leader_tools,
     members=[
         # Security
         _swarm_member(security_assessment_team_member),
