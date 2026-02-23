@@ -42,9 +42,10 @@ export IBMI_ENABLE_EXECUTE_SQL=true
 export MCP_RATE_LIMIT_ENABLED=true
 export MCP_RATE_LIMIT_MAX_REQUESTS=5000
 export MCP_RATE_LIMIT_WINDOW_MS=60000
+export LOG_LEVEL=${LOG_LEVEL:-error}
 
 echo -e "    ${DIM}Starting MCP server on :3010...${NC}"
-npx -y @ibm/ibmi-mcp-server@latest &
+npx -y @ibm/ibmi-mcp-server@latest > /dev/null 2>&1 &
 MCP_PID=$!
 
 # Wait for MCP server to be healthy
