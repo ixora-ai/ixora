@@ -6,8 +6,6 @@ import logging
 from os import getenv
 from pathlib import Path
 
-from fastapi import FastAPI
-
 from agno.os import AgentOS
 from agno.utils.log import (
     set_log_level_to_debug,
@@ -15,6 +13,7 @@ from agno.utils.log import (
     set_log_level_to_info,
     set_log_level_to_warning,
 )
+from fastapi import FastAPI
 
 from app.deployment import DeploymentConfigError, DeploymentSelection, load_deployment_selection
 from db import get_postgres_db

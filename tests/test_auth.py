@@ -14,8 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from auth.rate_limit import RateLimiter
-from auth.service import AuthService, KEY_PREFIX
-
+from auth.service import KEY_PREFIX, AuthService
 
 # ===========================================================================
 # AuthService — unit tests (no DB required)

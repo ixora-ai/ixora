@@ -118,7 +118,8 @@ def get_system_profile() -> dict[str, Any] | None:
 
 def knowledge_stats() -> dict[str, int]:
     """Count knowledge rows per namespace."""
-    from sqlalchemy import func as F, select
+    from sqlalchemy import func as F
+    from sqlalchemy import select
 
     vdb = _vector_db()
     with vdb.Session() as sess:

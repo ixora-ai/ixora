@@ -14,5 +14,5 @@ Patches applied:
 
 import app._patch_agno_deep_copy  # noqa: F401
 import app._patch_agno_structured_outputs  # noqa: F401
-import app._suppress_mcp_noise  # noqa: F401
 import app._patch_mcp_skills  # noqa: F401
+import app._suppress_mcp_noise  # noqa: F401

@@ -24,15 +24,8 @@ async def main(server_url: str) -> None:
 
     # Build auth from AUTH_MASTER_KEY env var
     api_key = getenv("AUTH_MASTER_KEY", "")
-    auth: httpx.Auth | None = None
-    if api_key:
-        auth = httpx.Auth  # placeholder — use BearerAuth below
-        print("Using AUTH_MASTER_KEY for authentication\n")
-    else:
-        print("Warning: AUTH_MASTER_KEY not set — requests may fail with 401\n")
 
-    # httpx built-in bearer auth
-    class BearerAuth(httpx.Auth):
+    class _BearerAuth(httpx.Auth):
         def __init__(self, token: str) -> None:
             self.token = token
 
@@ -40,7 +33,12 @@ async def main(server_url: str) -> None:
             request.headers["Authorization"] = f"Bearer {self.token}"
             yield request
 
-    auth = BearerAuth(api_key) if api_key else None
+    auth: httpx.Auth | None = None
+    if api_key:
+        auth = _BearerAuth(api_key)
+        print("Using AUTH_MASTER_KEY for authentication\n")
+    else:
+        print("Warning: AUTH_MASTER_KEY not set — requests may fail with 401\n")
 
     async with Client(server_url, auth=auth) as client:
         # ── 1. List all resources ──────────────────────────────────────

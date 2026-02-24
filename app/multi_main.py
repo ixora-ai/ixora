@@ -6,13 +6,13 @@ Each instance can have its own deployment selection while sharing storage.
 
 from __future__ import annotations
 
-import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from os import getenv
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
+import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
 from app.instances import InstancesConfigError, load_multi_instance_config
 
