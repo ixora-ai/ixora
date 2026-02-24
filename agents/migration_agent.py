@@ -22,7 +22,7 @@ from agents.base import (
     exa_tools,
     get_model,
 )
-from agents.learn import get_agent_learning
+from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, LEARNING, SQL_POLICY, USER_CONTEXT
 from agents.utils.tools import get_toolsets
 from db.session import db_url
@@ -129,7 +129,7 @@ migration_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning("migration"),
+    learning=get_agent_learning(Namespace.MIGRATION),
     **_AGENT_DEFAULTS,
 )
 

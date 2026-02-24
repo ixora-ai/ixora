@@ -35,6 +35,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["mypy", "ruff", "pytest", "jsonschema"]
 
+[project.scripts]
+learnings = "learnings.cli:main"
+
 [build-system]
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"

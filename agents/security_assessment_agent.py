@@ -23,7 +23,7 @@ from agents.base import (
     get_model,
     slack_tools,
 )
-from agents.learn import get_agent_learning
+from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
     DATA_HANDLING,
@@ -160,7 +160,7 @@ security_assessment_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning("security"),
+    learning=get_agent_learning(Namespace.SECURITY),
     **_AGENT_DEFAULTS,
 )
 

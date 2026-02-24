@@ -1,0 +1,70 @@
+"""
+Learning Namespaces
+====================
+
+Single source of truth for all agent learning domain namespaces.
+
+Each agent writes learnings to its own namespace. The team leader
+uses ``GLOBAL`` for cross-domain learnings.
+"""
+
+
+class Namespace:
+    """Learning domain namespace constants."""
+
+    # Agent domains
+    APPLICATION = "application"
+    BACKUP = "backup"
+    COMM = "comm"
+    DB_APP = "db_app"
+    DB_PERF = "db_perf"
+    DB_UTIL = "db_util"
+    HEALTH = "health"
+    JOBS = "jobs"
+    MIGRATION = "migration"
+    MIRROR = "mirror"
+    NAV = "nav"
+    PERF = "perf"
+    PTF = "ptf"
+    SAMPLE = "sample"
+    SECURITY = "security"
+    SKILLS = "skills"
+    SPOOL = "spool"
+    SQL = "sql"
+    STORAGE = "storage"
+    SYS_CONFIG = "sys_config"
+    SYSADMIN = "sysadmin"
+
+    # Team domain
+    GLOBAL = "global"
+
+    # Namespace → agent label(s) for display purposes
+    AGENTS: dict[str, list[str]] = {
+        APPLICATION: ["Application Services"],
+        BACKUP: ["Backup & Recovery"],
+        COMM: ["Communication & Network"],
+        DB_APP: ["Database Application"],
+        DB_PERF: ["Database Performance"],
+        DB_UTIL: ["Database Utility"],
+        GLOBAL: ["IBM i Team (cross-domain)"],
+        HEALTH: ["System Health"],
+        JOBS: ["Job Management"],
+        MIGRATION: ["Migration Monitor"],
+        MIRROR: ["Db2 Mirror Monitor"],
+        NAV: ["IFS Navigator", "Object Navigator", "Message Queue Monitor", "Journal Inspector"],
+        PERF: ["Performance Monitor"],
+        PTF: ["PTF Management"],
+        SAMPLE: ["Sample Database"],
+        SECURITY: ["Security Assessment", "Security Remediation", "Library List Security"],
+        SKILLS: ["Management Skills"],
+        SPOOL: ["Spool File Manager"],
+        SQL: ["Text-to-SQL"],
+        STORAGE: ["Storage Management"],
+        SYS_CONFIG: ["System Configuration"],
+        SYSADMIN: ["SQL Services Explorer"],
+    }
+
+    @classmethod
+    def all(cls) -> list[str]:
+        """Return all namespace values sorted alphabetically."""
+        return sorted(v for k, v in vars(cls).items() if k.isupper() and isinstance(v, str))
