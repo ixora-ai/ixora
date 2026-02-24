@@ -362,6 +362,18 @@ def cmd_delete(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def cmd_namespaces(_args: argparse.Namespace) -> None:
+    from agents.learn.namespaces import Namespace
+
+    t = Table(title="Learning Namespaces")
+    t.add_column("Namespace", style="cyan")
+    t.add_column("Agent(s)", ratio=1)
+    for ns in Namespace.all():
+        agents = Namespace.AGENTS.get(ns, [])
+        t.add_row(ns, ", ".join(agents) if agents else "-")
+    console.print(t)
+
+
 def cmd_stats(_args: argparse.Namespace) -> None:
     k = knowledge_stats()
     s = structured_stats()
@@ -437,6 +449,9 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--all-knowledge", action="store_true", help="Delete ALL learned knowledge")
     d.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
 
+    # namespaces
+    sub.add_parser("namespaces", aliases=["ns"], help="List all learning namespaces and their agents")
+
     # stats
     sub.add_parser("stats", help="Show learning statistics")
 
@@ -465,6 +480,8 @@ def main() -> None:
         "p": cmd_profile,
         "export": cmd_export,
         "delete": cmd_delete,
+        "namespaces": cmd_namespaces,
+        "ns": cmd_namespaces,
         "stats": cmd_stats,
     }
 

@@ -38,6 +38,32 @@ class Namespace:
     # Team domain
     GLOBAL = "global"
 
+    # Namespace → agent label(s) for display purposes
+    AGENTS: dict[str, list[str]] = {
+        APPLICATION: ["Application Services"],
+        BACKUP: ["Backup & Recovery"],
+        COMM: ["Communication & Network"],
+        DB_APP: ["Database Application"],
+        DB_PERF: ["Database Performance"],
+        DB_UTIL: ["Database Utility"],
+        GLOBAL: ["IBM i Team (cross-domain)"],
+        HEALTH: ["System Health"],
+        JOBS: ["Job Management"],
+        MIGRATION: ["Migration Monitor"],
+        MIRROR: ["Db2 Mirror Monitor"],
+        NAV: ["IFS Navigator", "Object Navigator", "Message Queue Monitor", "Journal Inspector"],
+        PERF: ["Performance Monitor"],
+        PTF: ["PTF Management"],
+        SAMPLE: ["Sample Database"],
+        SECURITY: ["Security Assessment", "Security Remediation", "Library List Security"],
+        SKILLS: ["Management Skills"],
+        SPOOL: ["Spool File Manager"],
+        SQL: ["Text-to-SQL"],
+        STORAGE: ["Storage Management"],
+        SYS_CONFIG: ["System Configuration"],
+        SYSADMIN: ["SQL Services Explorer"],
+    }
+
     @classmethod
     def all(cls) -> list[str]:
         """Return all namespace values sorted alphabetically."""
