@@ -98,3 +98,4 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 - **MCP URL**: Defaults to `http://ibmi-mcp-server:3010/mcp` in Docker; `cli.py` overrides to `http://localhost:3010/mcp` for local dev
 - **Agent instructions**: Compose shared blocks from `agents/utils/common.py` via f-string interpolation (e.g., `{GUARDRAILS}`)
 - **CI**: GitHub Actions runs `ruff format --check`, `ruff check`, and `mypy` on every push/PR
+- **GitHub**: Use the `gh` CLI for all GitHub operations (issues, PRs, checks, releases). Never use the GitHub API directly or construct URLs manually.
