@@ -63,6 +63,7 @@ tmp
 # Optional: local PyPI creds (uncomment if you ever create it)
 # .pypirc
 
+compose.override.yaml
 .planning
 .claude
 .playwright-mcp
