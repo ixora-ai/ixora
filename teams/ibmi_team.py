@@ -19,7 +19,7 @@ from agno.team import Team
 from agno.team.mode import TeamMode
 from agno.tools.workflow import WorkflowTools
 
-from agents.base import DEFAULT_MODEL_ID, get_model
+from agents.base import DEFAULT_MODEL_ID, get_model, slack_tools
 from agents.learn import get_team_learning
 from agents.sample_data_agent import sample_team_member
 from db.session import db_url
@@ -69,6 +69,10 @@ INSTRUCTIONS = [
     "Use workflows when the user asks for a **comprehensive investigation** or **full audit**.",
     "Use sub-teams for **quick, focused answers** to specific questions.",
     "",
+    "**Slack** — You have Slack tools to send messages, list channels, and read channel history. "
+    "Only send Slack messages when the user explicitly asks (e.g., 'post this to #ops-alerts'). "
+    "Summarize findings clearly when posting — do not dump raw data.",
+    "",
     "For cross-domain requests (e.g., 'check security AND performance'), "
     "delegate to multiple sub-teams and synthesize their findings.",
     "Always provide a unified, coherent response.",
@@ -97,6 +101,7 @@ ibmi_team = Team(
         WorkflowTools(workflow=performance_investigation),
         WorkflowTools(workflow=security_compliance),
         WorkflowTools(workflow=system_health_check),
+        slack_tools(),
     ],
     # Storage
     db=PostgresDb(id="agno-storage", db_url=db_url),

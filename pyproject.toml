@@ -23,6 +23,7 @@ dependencies = [
   "mcp",
   "reportlab",
   "duckduckgo-search",
+  "slack-sdk",
   # Tracing
   "opentelemetry-api",
   "opentelemetry-sdk",
@@ -55,7 +56,7 @@ plugins = ["pydantic.mypy"]
 exclude = [".venv*"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*", "yaml", "yaml.*"]
+module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*", "yaml", "yaml.*", "slack_sdk.*"]
 ignore_missing_imports = true
 
 [tool.uv.pip]

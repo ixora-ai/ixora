@@ -22,7 +22,7 @@ from agno.tools.toolkit import Toolkit
 
 from agents.application_agent import application_team_member
 from agents.backup_agent import backup_team_member
-from agents.base import MCP_URL, SQL_TOOLS, get_model
+from agents.base import MCP_URL, SQL_TOOLS, get_model, slack_tools
 from agents.communication_agent import communication_team_member
 from agents.db_application_agent import db_application_team_member
 from agents.db_performance_agent import db_performance_team_member
@@ -85,6 +85,7 @@ leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = [
         timeout_seconds=30,
         include_tools=get_toolsets("text2sql", "service_discovery") + SQL_TOOLS,
     ),
+    slack_tools(),
 ]
 
 # =============================================================================
@@ -120,6 +121,10 @@ INSTRUCTIONS = [
     "- **Navigation**: object, ifs, message_queue, journal",
     "- **Infrastructure**: storage, backup, communication, spool, migration, mirror, application",
     "- **Demo**: sample",
+    "",
+    "**Slack** — You have Slack tools to send messages, list channels, and read channel history. "
+    "Only send Slack messages when the user explicitly asks (e.g., 'post this to #ops-alerts'). "
+    "Summarize findings clearly when posting — do not dump raw data.",
     "",
     "For cross-domain requests, delegate to multiple specialists and synthesize their findings.",
     "Use your judgment to route — don't ask the user which agent to use.",

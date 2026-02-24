@@ -20,9 +20,19 @@ from agents.base import (
     SQL_TOOLS,
     exa_tools,
     get_model,
+    slack_tools,
 )
 from agents.learn import get_agent_learning
-from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, LEARNING, SQL_POLICY, USER_CONTEXT
+from agents.utils.common import (
+    AUDIT,
+    DATA_HANDLING,
+    ERROR_HANDLING,
+    GUARDRAILS,
+    LEARNING,
+    SLACK_POLICY,
+    SQL_POLICY,
+    USER_CONTEXT,
+)
 from agents.utils.tools import get_toolsets
 from db.session import db_url
 
@@ -109,6 +119,8 @@ then `get_network_attribute_info` for system-wide network settings
 
 {SQL_POLICY}
 
+{SLACK_POLICY}
+
 {USER_CONTEXT}\
 """
 
@@ -125,6 +137,7 @@ tools = [
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),
+    slack_tools(),
 ]
 
 # =============================================================================
