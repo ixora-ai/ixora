@@ -53,7 +53,7 @@ The `railway_up.sh` script:
 
 | File | Purpose |
 |------|---------|
-| `Dockerfile.mcp` | MCP server image (Node.js 20) |
+| `Dockerfile.mcp` | MCP server image (extends `ghcr.io/ibm/ibmi-mcp-server`) |
 | `Dockerfile.railway` | API image (Python 3.12) |
 | `scripts/entrypoint.railway.sh` | Waits for DB, then starts uvicorn |
 | `railway.json` | Railway build/deploy config (shared, Dockerfile selected per service via `RAILWAY_DOCKERFILE_PATH`) |
@@ -85,7 +85,7 @@ Without the token, the API returns `401 Authorization header required`.
 | `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.mcp`) | Selects MCP Dockerfile |
 | `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`, `DB2_PORT` | `.env` | IBM i connection |
 | `MCP_TRANSPORT_TYPE` | Static (`http`) | HTTP transport mode |
-| `TOOLS_YAML_PATH` | Static (`/app/tools`) | Tool definitions directory |
+| `TOOLS_YAML_PATH` | Static (`/usr/src/app/tools`) | Tool definitions directory |
 | `MCP_RATE_LIMIT_ENABLED` | Static (`true`) | Rate limiting on |
 | `MCP_RATE_LIMIT_MAX_REQUESTS` | Static (`5000`) | Max requests per window |
 | `MCP_RATE_LIMIT_WINDOW_MS` | Static (`60000`) | Rate limit window (ms) |

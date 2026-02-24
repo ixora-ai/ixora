@@ -93,7 +93,7 @@ MCP_VARS=(
     # MCP server config
     --variables "MCP_TRANSPORT_TYPE=http"
     --variables "MCP_SESSION_MODE=stateless"
-    --variables "TOOLS_YAML_PATH=/app/tools"
+    --variables "TOOLS_YAML_PATH=/usr/src/app/tools"
     --variables "YAML_ALLOW_DUPLICATE_SOURCES=true"
     --variables "IBMI_ENABLE_EXECUTE_SQL=true"
     --variables "MCP_RATE_LIMIT_ENABLED=true"
