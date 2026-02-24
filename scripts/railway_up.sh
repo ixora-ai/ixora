@@ -15,6 +15,7 @@
 #          DB2i_USER          - IBM i user profile
 #          DB2i_PASS          - IBM i password
 #          OS_SECURITY_KEY    - optional, secures the API endpoint
+#          OPENAI_API_KEY     - optional, used for embeddings
 #          SLACK_TOKEN        - optional, enables Slack tools for agents
 #
 ############################################################################
@@ -148,6 +149,11 @@ API_VARS=(
 if [[ -n "$OS_SECURITY_KEY" ]]; then
     API_VARS+=(--variables "OS_SECURITY_KEY=${OS_SECURITY_KEY}")
     echo -e "${DIM}API secured with OS_SECURITY_KEY${NC}"
+fi
+
+# Optional: OpenAI (embeddings)
+if [[ -n "$OPENAI_API_KEY" ]]; then
+    API_VARS+=(--variables "OPENAI_API_KEY=${OPENAI_API_KEY}")
 fi
 
 # Optional: Exa web research
