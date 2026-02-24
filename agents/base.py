@@ -128,6 +128,21 @@ _AGENT_DEFAULTS: dict[str, Any] = dict(
 _TEAM_DEFAULTS: dict[str, Any] = dict(markdown=True)
 
 
+def slack_tools() -> Any:
+    """Agno SlackTools for Slack workspace integration.
+
+    Reads SLACK_TOKEN from environment automatically.
+    """
+    from agno.tools.slack import SlackTools
+
+    return SlackTools(
+        enable_send_message=True,
+        enable_send_message_thread=True,
+        enable_list_channels=True,
+        enable_get_channel_history=True,
+    )
+
+
 def exa_tools() -> MCPTools:
     """Exa search MCP tools for web research."""
     return MCPTools(url=EXA_MCP_URL)

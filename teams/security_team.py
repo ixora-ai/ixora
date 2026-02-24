@@ -11,7 +11,7 @@ Usage:
 from agno.team import Team
 from agno.team.mode import TeamMode
 
-from agents.base import DEFAULT_MODEL_ID, get_model
+from agents.base import DEFAULT_MODEL_ID, get_model, slack_tools
 from agents.library_list_security_agent import library_list_team_member
 from agents.security_assessment_agent import security_assessment_team_member
 from agents.security_remediation_agent import security_remediation_team_member
@@ -34,6 +34,12 @@ security_team = Team(
         "delegate to the Library List Security specialist.",
         "For comprehensive security reviews, delegate to ALL members.",
         "Synthesize findings from all into a unified security assessment.",
+        "You have Slack tools to send messages and read channel history. "
+        "Only send Slack messages when the user explicitly asks (e.g., 'post findings to #security-alerts'). "
+        "Summarize findings by severity when posting — do not dump raw scan results.",
+    ],
+    tools=[
+        slack_tools(),
     ],
     members=[
         security_assessment_team_member,

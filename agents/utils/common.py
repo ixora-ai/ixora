@@ -151,6 +151,28 @@ a SQL query instead?"*
    - `execute_sql` may require confirmation depending on the deployment context\
 """
 
+SLACK_POLICY = """\
+## Slack Integration
+
+You have access to Slack tools for sending messages and reading channel history.
+
+**Policy — always require explicit user intent:**
+1. NEVER send Slack messages without the user explicitly asking you to
+2. Before sending, confirm the target channel and message content with the user
+3. Use `list_channels` to discover available channels when the user asks
+4. Use `get_channel_history` to read recent messages when requested
+
+**Message formatting:**
+- Summarize findings clearly — do not dump raw data into Slack
+- Use Slack markdown formatting (bold, bullets, code blocks)
+- Keep messages concise and actionable
+- For long reports, post a summary with key findings and offer details on request
+
+**Threading:**
+- Use `send_message_thread` for follow-up messages in an existing conversation
+- Start new threads for new topics rather than cluttering the main channel\
+"""
+
 USER_CONTEXT = """\
 Additional Information:
 - You are interacting with the user_id: {current_user_id}

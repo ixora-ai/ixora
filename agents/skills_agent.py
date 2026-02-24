@@ -24,10 +24,11 @@ from agents.base import (
     SQL_TOOLS,
     exa_tools,
     get_model,
+    slack_tools,
 )
 from agents.learn.helpers import get_agent_learning
 from agents.utils.tools import get_toolsets
-from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, LEARNING, USER_CONTEXT
+from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, LEARNING, SLACK_POLICY, USER_CONTEXT
 from db.session import db_url
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -155,6 +156,8 @@ When answering questions:
 
 {LEARNING}
 
+{SLACK_POLICY}
+
 {USER_CONTEXT}\
 """
 
@@ -171,6 +174,7 @@ tools = [
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),  # Research
+    slack_tools(),
 ]
 
 # =============================================================================
