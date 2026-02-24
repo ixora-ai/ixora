@@ -111,7 +111,7 @@ class AuthService:
             result = conn.execute(
                 text("""
                     INSERT INTO api_keys (name, key_hash, key_prefix, scopes, expires_at)
-                    VALUES (:name, :key_hash, :key_prefix, :scopes::jsonb, :expires_at)
+                    VALUES (:name, :key_hash, :key_prefix, CAST(:scopes AS jsonb), :expires_at)
                     RETURNING id, name, key_prefix, scopes, is_active, created_at, expires_at
                 """),
                 {
@@ -280,7 +280,7 @@ class AuthService:
             result = conn.execute(
                 text("""
                     INSERT INTO api_keys (name, key_hash, key_prefix, scopes)
-                    VALUES (:name, :key_hash, :key_prefix, :scopes::jsonb)
+                    VALUES (:name, :key_hash, :key_prefix, CAST(:scopes AS jsonb))
                     RETURNING id, name, key_prefix, scopes, is_active, created_at
                 """),
                 {
