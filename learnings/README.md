@@ -10,6 +10,23 @@ Operates directly against PostgreSQL — no running API server required.
 uv run learnings <command> [options]
 ```
 
+### Remote Database
+
+By default the CLI connects to the local PostgreSQL using `DB_*` env vars (or their defaults). To inspect a remote database (e.g. Railway deployment):
+
+```bash
+# --db-url flag
+uv run learnings --db-url "postgres://user:pass@host:port/db" stats
+
+# DATABASE_URL env var
+DATABASE_URL="postgres://user:pass@host:port/db" uv run learnings stats
+
+# Railway CLI (use the pgvector service — it has DATABASE_URL)
+railway run --service pgvector uv run learnings stats
+```
+
+Connection precedence: `--db-url` flag > `DATABASE_URL` env var > individual `DB_*` env vars > defaults.
+
 ## Commands
 
 ### stats
@@ -124,6 +141,5 @@ Each agent writes learnings to its own domain namespace:
 
 ## Prerequisites
 
-- PostgreSQL (`agentos-db`) must be running
-- `.env` must contain a valid `DATABASE_URL`
+- PostgreSQL must be reachable (local `agentos-db` container or remote via `--db-url` / `DATABASE_URL`)
 - `OPENAI_API_KEY` required only for `--search` (semantic search uses embeddings)

@@ -19,16 +19,8 @@ console = Console()
 err = Console(stderr=True)
 
 # ---------------------------------------------------------------------------
-# Known namespaces & learning types (for help text only — not enforced)
+# Known learning types (for help text only — not enforced)
 # ---------------------------------------------------------------------------
-
-
-def _namespaces() -> list[str]:
-    """Lazy load to avoid import-time DB connections."""
-    from agents.learn.namespaces import Namespace
-
-    return Namespace.all()
-
 
 LEARNING_TYPES = [
     "entity_memory",
@@ -40,24 +32,43 @@ LEARNING_TYPES = [
 
 
 # ---------------------------------------------------------------------------
-# Data access (lazy imports to keep startup fast)
+# Data access — fresh objects per call so --db-url override works.
+# We intentionally avoid the module-level ibmi_knowledge singleton
+# because its PgVector bakes in db_url at construction time.
 # ---------------------------------------------------------------------------
 
 
 def _db():  # type: ignore[no-untyped-def]
-    from db.session import get_postgres_db
+    from agno.db.postgres import PostgresDb
 
-    return get_postgres_db()
+    from db.url import db_url
 
-
-def _knowledge():  # type: ignore[no-untyped-def]
-    from agents.learn.knowledge import ibmi_knowledge
-
-    return ibmi_knowledge
+    return PostgresDb(id="agentos-db", db_url=db_url)
 
 
 def _vector_db():  # type: ignore[no-untyped-def]
-    return _knowledge().vector_db
+    from agno.vectordb.pgvector import PgVector, SearchType
+
+    from agents.base import get_embedder
+    from db.url import db_url
+
+    return PgVector(
+        db_url=db_url,
+        table_name="ibmi_learned_knowledge",
+        search_type=SearchType.hybrid,
+        embedder=get_embedder(),
+    )
+
+
+def _knowledge():  # type: ignore[no-untyped-def]
+    from agno.knowledge import Knowledge
+
+    return Knowledge(
+        name="IBM i Learned Knowledge",
+        vector_db=_vector_db(),
+        max_results=10,
+        contents_db=_db(),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -416,11 +427,12 @@ def cmd_stats(_args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="learnings", description="Inspect agent learnings from Agno LearningMachines.")
+    p.add_argument("--db-url", metavar="URL", help="Database connection URL (overrides DATABASE_URL / DB_* env vars)")
     sub = p.add_subparsers(dest="command")
 
     # knowledge
     k = sub.add_parser("knowledge", aliases=["k"], help="List or search learned knowledge (PgVector)")
-    k.add_argument("-n", "--namespace", help=f"Filter by namespace ({', '.join(_namespaces()[:6])}, ...)")
+    k.add_argument("-n", "--namespace", help="Filter by namespace (perf, sql, security, jobs, health, global, ...)")
     k.add_argument("-s", "--search", help="Semantic search query")
     k.add_argument("-l", "--limit", type=int, default=20, help="Max results (default: 20)")
     k.add_argument("-v", "--verbose", action="store_true", help="Show full content")
@@ -463,9 +475,25 @@ def build_parser() -> argparse.ArgumentParser:
 # ---------------------------------------------------------------------------
 
 
+def _apply_db_url(url: str | None) -> None:
+    """Override DATABASE_URL and force db.url to rebuild before any DB access."""
+    if not url:
+        return
+    import os
+
+    os.environ["DATABASE_URL"] = url
+
+    # Force db.url module to rebuild from the new env var.
+    import db.url as _db_url_mod
+
+    _db_url_mod.db_url = _db_url_mod.build_db_url()
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+
+    _apply_db_url(args.db_url)
 
     if not args.command:
         parser.print_help()
