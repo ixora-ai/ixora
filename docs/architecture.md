@@ -6,7 +6,7 @@
 |---------|------|--------------------|---------|
 | `agentos-db` | 5432 | PostgreSQL + pgvector | Agent sessions, memories, knowledge embeddings |
 | `agentos-api` | 8000 | `python -m app.main` | FastAPI/AgentOS backend |
-| `ibmi-mcp-server` | 3010 | `@ibm/ibmi-mcp-server` | MCP tool server connecting to IBM i |
+| `ibmi-mcp-server` | 3010 | `ghcr.io/ibm/ibmi-mcp-server` | MCP tool server connecting to IBM i |
 | `agent-ui` | 3000 | Next.js 15 | Chat frontend |
 
 ## Model Configuration
