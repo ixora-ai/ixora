@@ -15,6 +15,7 @@
 #          DB2i_USER          - IBM i user profile
 #          DB2i_PASS          - IBM i password
 #          OS_SECURITY_KEY    - optional, secures the API endpoint
+#          SLACK_TOKEN        - optional, enables Slack tools for agents
 #
 ############################################################################
 
@@ -152,6 +153,11 @@ fi
 # Optional: Exa web research
 if [[ -n "$EXA_API_KEY" ]]; then
     API_VARS+=(--variables "EXA_API_KEY=${EXA_API_KEY}")
+fi
+
+# Optional: Slack integration
+if [[ -n "$SLACK_TOKEN" ]]; then
+    API_VARS+=(--variables "SLACK_TOKEN=${SLACK_TOKEN}")
 fi
 
 railway add --service ixora "${API_VARS[@]}"
