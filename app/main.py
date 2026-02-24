@@ -12,8 +12,22 @@ import app._startup as _startup  # noqa: F401  # Early-boot patches and log conf
 from os import getenv
 from pathlib import Path
 
-from app.factory import create_agent_os
+from fastapi import FastAPI
 
+from app.factory import create_agent_os
+from auth.middleware import APIKeyAuthMiddleware
+from auth.router import auth_router
+
+# ============================================================================
+# Build base FastAPI app with auth middleware
+# ============================================================================
+base_app = FastAPI()
+base_app.add_middleware(APIKeyAuthMiddleware)
+base_app.include_router(auth_router)
+
+# ============================================================================
+# Create AgentOS (merges its routes into our base_app)
+# ============================================================================
 deployment_config_path = getenv("IAASSIST_DEPLOYMENT_CONFIG", str(Path(__file__).parent / "deployment.yaml"))
 agent_os, _deployment = create_agent_os(
     name="AgentOS",
@@ -21,11 +35,9 @@ agent_os, _deployment = create_agent_os(
     app_config_path=str(Path(__file__).parent / "config.yaml"),
     tracing=True,
     enable_mcp_server=True,
+    base_app=base_app,
 )
 
-# ============================================================================
-# Create AgentOS
-# ============================================================================
 app = agent_os.get_app()
 
 if __name__ == "__main__":
