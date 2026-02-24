@@ -26,6 +26,7 @@ from agents.base import (
     get_model,
     slack_tools,
 )
+from agents.learn import Namespace
 from agents.learn.helpers import get_agent_learning
 from agents.utils.tools import get_toolsets
 from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, LEARNING, SLACK_POLICY, USER_CONTEXT
@@ -196,7 +197,7 @@ skills_agent = Agent(
     tools=tools,
     skills=Skills([skills]),
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning("skills"),
+    learning=get_agent_learning(Namespace.SKILLS),
     **_AGENT_DEFAULTS,
 )
 

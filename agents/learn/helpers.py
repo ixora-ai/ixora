@@ -20,6 +20,7 @@ from agno.learn import (
 
 from agents.learn.global_search_store import GlobalSearchStore
 from agents.learn.knowledge import ibmi_knowledge
+from agents.learn.namespaces import Namespace
 from agents.learn.system_profile_store import IBMiSystemProfileStore
 from db.session import get_postgres_db
 
@@ -61,7 +62,7 @@ def get_team_learning() -> LearningMachine:
         ),
         learned_knowledge=LearnedKnowledgeConfig(
             mode=LearningMode.AGENTIC,
-            namespace="global",
+            namespace=Namespace.GLOBAL,
         ),
         decision_log=DecisionLogConfig(mode=LearningMode.AGENTIC),
         session_context=SessionContextConfig(),

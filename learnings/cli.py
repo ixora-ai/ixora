@@ -19,32 +19,16 @@ console = Console()
 err = Console(stderr=True)
 
 # ---------------------------------------------------------------------------
-# Known namespaces (for help text only — not enforced)
+# Known namespaces & learning types (for help text only — not enforced)
 # ---------------------------------------------------------------------------
-NAMESPACES = [
-    "perf",
-    "sql",
-    "security",
-    "ptf",
-    "jobs",
-    "health",
-    "sysadmin",
-    "nav",
-    "sample",
-    "global",
-    "db_app",
-    "db_perf",
-    "db_util",
-    "spool",
-    "backup",
-    "sys_config",
-    "comm",
-    "mirror",
-    "storage",
-    "migration",
-    "application",
-    "skills",
-]
+
+
+def _namespaces() -> list[str]:
+    """Lazy load to avoid import-time DB connections."""
+    from agents.learn.namespaces import Namespace
+
+    return Namespace.all()
+
 
 LEARNING_TYPES = [
     "entity_memory",
@@ -424,7 +408,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # knowledge
     k = sub.add_parser("knowledge", aliases=["k"], help="List or search learned knowledge (PgVector)")
-    k.add_argument("-n", "--namespace", help=f"Filter by namespace ({', '.join(NAMESPACES[:6])}, ...)")
+    k.add_argument("-n", "--namespace", help=f"Filter by namespace ({', '.join(_namespaces()[:6])}, ...)")
     k.add_argument("-s", "--search", help="Semantic search query")
     k.add_argument("-l", "--limit", type=int, default=20, help="Max results (default: 20)")
     k.add_argument("-v", "--verbose", action="store_true", help="Show full content")
