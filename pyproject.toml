@@ -37,6 +37,7 @@ dev = ["mypy", "ruff", "pytest", "jsonschema"]
 
 [project.scripts]
 learnings = "learnings.cli:main"
+apikeys = "auth.cli:main"
 
 [build-system]
 requires = ["setuptools"]

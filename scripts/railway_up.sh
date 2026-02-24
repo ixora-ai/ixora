@@ -14,7 +14,9 @@
 #          DB2i_HOST          - IBM i hostname
 #          DB2i_USER          - IBM i user profile
 #          DB2i_PASS          - IBM i password
-#          OS_SECURITY_KEY    - optional, secures the API endpoint
+#          OS_SECURITY_KEY    - optional, legacy single-token auth
+#          AUTH_MASTER_KEY    - optional, bootstraps API key auth (recommended)
+#          AUTH_RATE_LIMIT    - optional, rate limit (default: 100/60)
 #          OPENAI_API_KEY     - optional, used for embeddings
 #          SLACK_TOKEN        - optional, enables Slack tools for agents
 #
@@ -145,10 +147,20 @@ API_VARS=(
     --variables "LOG_LEVEL=ERROR"
 )
 
-# Optional: endpoint security
+# Optional: endpoint security (legacy single-token)
 if [[ -n "$OS_SECURITY_KEY" ]]; then
     API_VARS+=(--variables "OS_SECURITY_KEY=${OS_SECURITY_KEY}")
-    echo -e "${DIM}API secured with OS_SECURITY_KEY${NC}"
+    echo -e "${DIM}API secured with OS_SECURITY_KEY (legacy)${NC}"
+fi
+
+# Optional: API key authentication (recommended)
+if [[ -n "$AUTH_MASTER_KEY" ]]; then
+    API_VARS+=(--variables "AUTH_ENABLED=true")
+    API_VARS+=(--variables "AUTH_MASTER_KEY=${AUTH_MASTER_KEY}")
+    if [[ -n "$AUTH_RATE_LIMIT" ]]; then
+        API_VARS+=(--variables "AUTH_RATE_LIMIT=${AUTH_RATE_LIMIT}")
+    fi
+    echo -e "${DIM}API secured with API key auth${NC}"
 fi
 
 # Optional: OpenAI (embeddings)
@@ -183,7 +195,9 @@ echo -e "${BOLD}Done.${NC} Domain may take ~5 minutes."
 echo -e "${DIM}Logs:${NC}"
 echo -e "${DIM}  railway logs --service ibmi-mcp-server${NC}"
 echo -e "${DIM}  railway logs --service ixora${NC}"
-if [[ -n "$OS_SECURITY_KEY" ]]; then
+if [[ -n "$AUTH_MASTER_KEY" ]]; then
+    echo -e "${DIM}Auth: Authorization: Bearer <AUTH_MASTER_KEY>${NC}"
+elif [[ -n "$OS_SECURITY_KEY" ]]; then
     echo -e "${DIM}Auth: Authorization: Bearer <OS_SECURITY_KEY>${NC}"
 fi
 echo ""

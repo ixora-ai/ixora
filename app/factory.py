@@ -6,6 +6,8 @@ import logging
 from os import getenv
 from pathlib import Path
 
+from fastapi import FastAPI
+
 from agno.os import AgentOS
 from agno.utils.log import (
     set_log_level_to_debug,
@@ -59,8 +61,15 @@ def create_agent_os(
     app_config_path: str | Path | None = None,
     tracing: bool = True,
     enable_mcp_server: bool = True,
+    base_app: FastAPI | None = None,
 ) -> tuple[AgentOS, DeploymentSelection]:
-    """Create an AgentOS instance for one logical deployment group."""
+    """Create an AgentOS instance for one logical deployment group.
+
+    Args:
+        base_app: Optional pre-built FastAPI app. When provided, AgentOS merges
+                  its routes and middleware into this app instead of creating a new one.
+                  Used to inject auth middleware before AgentOS routes.
+    """
     try:
         deployment = load_deployment_selection(deployment_config_path)
     except DeploymentConfigError as exc:
@@ -80,15 +89,19 @@ def create_agent_os(
 
     config_path = str(Path(app_config_path)) if app_config_path else str(Path(__file__).parent / "config.yaml")
 
-    agent_os = AgentOS(
-        name=name,
-        tracing=tracing,
-        db=get_postgres_db(),
-        agents=deployment.agents,
-        teams=deployment.teams,
-        workflows=deployment.workflows,
-        knowledge=deployment.knowledge,
-        config=config_path,
-        enable_mcp_server=enable_mcp_server,
-    )
+    kwargs: dict[str, object] = {
+        "name": name,
+        "tracing": tracing,
+        "db": get_postgres_db(),
+        "agents": deployment.agents,
+        "teams": deployment.teams,
+        "workflows": deployment.workflows,
+        "knowledge": deployment.knowledge,
+        "config": config_path,
+        "enable_mcp_server": enable_mcp_server,
+    }
+    if base_app is not None:
+        kwargs["base_app"] = base_app
+
+    agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
     return agent_os, deployment
