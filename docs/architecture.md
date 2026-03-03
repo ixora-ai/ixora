@@ -77,7 +77,7 @@ Connection is built from `DB_*` env vars in `db/url.py`, with a factory in `db/s
 
 ### `app/main.py` — AgentOS API
 
-Creates an `AgentOS` instance from `app/deployment.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) with dependency-aware selection of agents, teams, workflows, and knowledge bases. Exposes them as a FastAPI app with tracing and an MCP server endpoint.
+Creates an `AgentOS` instance from `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) with dependency-aware selection of agents, teams, workflows, and knowledge bases. Exposes them as a FastAPI app with tracing and an MCP server endpoint.
 
 ### `cli.py` — Interactive CLI
 
@@ -89,11 +89,11 @@ python cli.py --agent text2sql          # Interactive REPL
 python cli.py --agent wf-performance    # Run a workflow
 ```
 
-### `app/config.yaml` — UI Configuration
+### `app/config/app.yaml` — UI Configuration
 
 Defines quick-prompt suggestions displayed in the Agent UI frontend.
 
-### `app/deployment.yaml` — Deployment Selection
+### `app/config/deployments/full.yaml` — Deployment Selection
 
 Defines which agents, teams, and workflows are deployed to AgentOS. Dependencies are resolved automatically by `app/deployment.py`.
 
@@ -128,8 +128,15 @@ ixora/
 ├── app/
 │   ├── main.py                         # AgentOS entry point
 │   ├── deployment.py                   # Deployment registry + dependency resolver
-│   ├── deployment.yaml                 # Admin-selected deployed components
-│   └── config.yaml                     # UI prompt suggestions
+│   └── config/
+│       ├── app.yaml                    # UI prompt suggestions
+│       ├── instances.yaml              # Multi-instance mount config
+│       └── deployments/
+│           ├── full.yaml               # Admin-selected deployed components (all)
+│           ├── triage.yaml             # Triage instance deployment
+│           ├── operations.yaml         # Operations instance deployment
+│           ├── security.yaml           # Security instance deployment
+│           └── data-platform.yaml      # Data Platform instance deployment
 ├── db/
 │   ├── url.py                          # Connection URL builder
 │   └── session.py                      # PostgresDb factory

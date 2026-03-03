@@ -22,11 +22,11 @@ instances:
   - id: full
     name: Full
     mount_path: /full
-    deployment_config: app/deployment.yaml
+    deployment_config: app/config/deployments/full.yaml
   - id: ops
     name: Ops
     mount_path: /ops
-    deployment_config: app/deployments/operations.yaml
+    deployment_config: app/config/deployments/operations.yaml
 """.strip(),
     )
     loaded = load_multi_instance_config(config)
@@ -43,11 +43,11 @@ instances:
   - id: a
     name: A
     mount_path: /same
-    deployment_config: app/deployment.yaml
+    deployment_config: app/config/deployments/full.yaml
   - id: b
     name: B
     mount_path: /same
-    deployment_config: app/deployment.yaml
+    deployment_config: app/config/deployments/full.yaml
 """.strip(),
     )
     with pytest.raises(InstancesConfigError):

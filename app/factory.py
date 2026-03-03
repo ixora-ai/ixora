@@ -95,7 +95,7 @@ def create_agent_os(
     config_path = (
         str(Path(app_config_path))
         if app_config_path
-        else str(Path(__file__).parent / "config.yaml")
+        else str(Path(__file__).parent / "config/app.yaml")
     )
 
     kwargs: dict[str, object] = {

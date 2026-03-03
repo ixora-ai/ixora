@@ -71,7 +71,7 @@ EXA_API_KEY=***          # Exa API key for web research (used by Pal)
 
 ### 3. Choose what gets deployed
 
-Edit `app/deployment.yaml` to control what is registered in AgentOS:
+Edit `app/config/deployments/full.yaml` to control what is registered in AgentOS:
 
 ```yaml
 include_dependencies: true
@@ -152,7 +152,7 @@ my_agent = Agent(
 )
 ```
 
-2. Register in `app/deployment.py` + `app/deployment.yaml` to make it selectable for deployment.
+2. Register in `app/deployment.py` + `app/config/deployments/full.yaml` to make it selectable for deployment.
 
 3. Restart: `docker compose restart`
 

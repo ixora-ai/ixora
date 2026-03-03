@@ -68,7 +68,7 @@ The old `security_audit_agent.py` was split into assessment and remediation spec
 - 6 new MCP tool YAML files for new agent domains
 - `app/main.py` — Registers all new agents, teams, workflows
 - `cli.py` — Expanded agent list with all new agents, teams, and workflows
-- `app/config.yaml` — UI quick-prompt suggestions
+- `app/config/app.yaml` — UI quick-prompt suggestions
 
 ## Files Changed
 

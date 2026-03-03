@@ -13,39 +13,39 @@ instances:
   - id: full
     name: iAssist Full
     mount_path: /full
-    deployment_config: app/deployment.yaml
-    app_config: app/config.yaml
+    deployment_config: app/config/deployments/full.yaml
+    app_config: app/config/app.yaml
     tracing: true
     enable_mcp_server: true
 
   - id: triage
     name: iAssist Triage
     mount_path: /triage
-    deployment_config: app/deployments/triage.yaml
-    app_config: app/config.yaml
+    deployment_config: app/config/deployments/triage.yaml
+    app_config: app/config/app.yaml
     tracing: true
     enable_mcp_server: true
 
   - id: operations
     name: iAssist Operations
     mount_path: /operations
-    deployment_config: app/deployments/operations.yaml
-    app_config: app/config.yaml
+    deployment_config: app/config/deployments/operations.yaml
+    app_config: app/config/app.yaml
     tracing: true
     enable_mcp_server: true
 
   - id: security
     name: iAssist Security
     mount_path: /security
-    deployment_config: app/deployments/security.yaml
-    app_config: app/config.yaml
+    deployment_config: app/config/deployments/security.yaml
+    app_config: app/config/app.yaml
     tracing: true
     enable_mcp_server: true
 
   - id: data-platform
     name: iAssist Data Platform
     mount_path: /data-platform
-    deployment_config: app/deployments/data-platform.yaml
-    app_config: app/config.yaml
+    deployment_config: app/config/deployments/data-platform.yaml
+    app_config: app/config/app.yaml
     tracing: true
     enable_mcp_server: true

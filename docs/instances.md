@@ -12,7 +12,7 @@ The instances system lets you run multiple logical AgentOS applications under on
 - Shared underlying storage by default
 
 Runtime entrypoint: `app/multi_main.py`
-Configuration: `app/instances.yaml`
+Configuration: `app/config/instances.yaml`
 
 ## Request Routing Model
 
@@ -34,7 +34,7 @@ The parent app also exposes:
 
 ## Configuration File
 
-`app/instances.yaml` schema:
+`app/config/instances.yaml` schema:
 
 - `default_instance` (optional): instance `id` used for root redirect
 - `redirect_root_to_default` (optional, default `true`)
@@ -45,8 +45,8 @@ Each instance entry:
 - `id` (required): unique identifier
 - `name` (required): display name passed to AgentOS
 - `mount_path` (required): unique route prefix; must not be `/`
-- `deployment_config` (required): path to deployment YAML (`app/deployment.yaml` format)
-- `app_config` (optional, default `app/config.yaml`)
+- `deployment_config` (required): path to deployment YAML (`app/config/deployments/full.yaml` format)
+- `app_config` (optional, default `app/config/app.yaml`)
 - `tracing` (optional, default `true`)
 - `enable_mcp_server` (optional, default `true`)
 
@@ -59,13 +59,13 @@ Validation enforced by `app/instances.py`:
 
 ## Current Default Instances
 
-Configured in `app/instances.yaml`:
+Configured in `app/config/instances.yaml`:
 
-1. `full` -> `app/deployment.yaml`
-2. `triage` -> `app/deployments/triage.yaml`
-3. `operations` -> `app/deployments/operations.yaml`
-4. `security` -> `app/deployments/security.yaml`
-5. `data-platform` -> `app/deployments/data-platform.yaml`
+1. `full` -> `app/config/deployments/full.yaml`
+2. `triage` -> `app/config/deployments/triage.yaml`
+3. `operations` -> `app/config/deployments/operations.yaml`
+4. `security` -> `app/config/deployments/security.yaml`
+5. `data-platform` -> `app/config/deployments/data-platform.yaml`
 
 This keeps a stable 5-bucket model that can evolve by changing deployment YAMLs without changing runtime code.
 
@@ -114,8 +114,8 @@ So the instances system controls **which AgentOS apps exist**, and each deployme
 
 When adding a new instance:
 
-1. Create a deployment file in `app/deployments/<name>.yaml`.
-2. Add the instance entry in `app/instances.yaml`.
+1. Create a deployment file in `app/config/deployments/<name>.yaml`.
+2. Add the instance entry in `app/config/instances.yaml`.
 3. Ensure `mount_path` and `id` are unique.
 4. Restart the API process.
 5. Verify with `GET /instances`.
@@ -129,7 +129,7 @@ When modifying an instance:
 ## Troubleshooting
 
 - Startup fails with config error:
-  - Check `app/instances.yaml` required fields and duplicates.
+  - Check `app/config/instances.yaml` required fields and duplicates.
 - Instance missing expected tools/teams:
   - Check its referenced deployment YAML and dependency settings.
 - Root route does not redirect:

@@ -6,18 +6,18 @@ This document is the deployment reference for iAssist. It indexes all deployable
 
 | Artifact | Path | Purpose |
 |---|---|---|
-| Deployment config | `app/deployment.yaml` | Admin-controlled selection of agents, teams, workflows, and knowledge |
+| Deployment config | `app/config/deployments/full.yaml` | Admin-controlled selection of agents, teams, workflows, and knowledge |
 | Deployment resolver | `app/deployment.py` | Registry, dependency resolution, validation, and component loading |
 | AgentOS bootstrap | `app/main.py` | Loads resolved deployment selection and registers with AgentOS |
 | Multi-instance bootstrap | `app/multi_main.py` | Mounts multiple AgentOS apps in one FastAPI parent app |
-| Multi-instance config | `app/instances.yaml` | Defines mounted instances and per-instance deployment config paths |
+| Multi-instance config | `app/config/instances.yaml` | Defines mounted instances and per-instance deployment config paths |
 | Config override env var | `IAASSIST_DEPLOYMENT_CONFIG` | Optional path to an alternate deployment YAML |
 | Multi-config override env var | `IAASSIST_INSTANCES_CONFIG` | Optional path to an alternate instances YAML |
 
 ## How Selection Works
 
 1. `app/main.py` calls `load_deployment_selection(...)` from `app/deployment.py`.
-2. Resolver reads `app/deployment.yaml` (or the path in `IAASSIST_DEPLOYMENT_CONFIG`).
+2. Resolver reads `app/config/deployments/full.yaml` (or the path in `IAASSIST_DEPLOYMENT_CONFIG`).
 3. Resolver validates keys against registry indexes.
 4. If `include_dependencies: true`, dependency closure is added automatically.
 5. Resolved objects are loaded and registered into AgentOS.
@@ -83,7 +83,7 @@ Special cases:
 
 ## Deployment YAML Schema
 
-`app/deployment.yaml` supports these top-level keys:
+`app/config/deployments/full.yaml` supports these top-level keys:
 
 - `include_dependencies`: `true` or `false`
 - `agents`: list of keys, `all`, or `null`
@@ -221,15 +221,15 @@ instances:
   - id: full
     name: iAssist Full
     mount_path: /full
-    deployment_config: app/deployment.yaml
+    deployment_config: app/config/deployments/full.yaml
   - id: operations
     name: iAssist Operations
     mount_path: /operations
-    deployment_config: app/deployments/operations.yaml
+    deployment_config: app/config/deployments/operations.yaml
   - id: security
     name: iAssist Security
     mount_path: /security
-    deployment_config: app/deployments/security.yaml
+    deployment_config: app/config/deployments/security.yaml
 ```
 
 ## Operational Notes
@@ -246,7 +246,7 @@ Run this in the project root:
 ```bash
 python - <<'PY'
 from app.deployment import resolve_deployment_plan
-plan = resolve_deployment_plan("app/deployment.yaml")
+plan = resolve_deployment_plan("app/config/deployments/full.yaml")
 for kind, keys in plan.selected_keys.items():
     print(kind, len(keys))
     for key in keys:

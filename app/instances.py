@@ -84,7 +84,7 @@ def load_multi_instance_config(path: str | Path) -> MultiInstanceConfig:
         mount_paths_seen.add(mount_path)
 
         deployment_config_path = _require_str(item, "deployment_config")
-        app_config_path = item.get("app_config", "app/config.yaml")
+        app_config_path = item.get("app_config", "app/config/app.yaml")
         if not isinstance(app_config_path, str) or not app_config_path.strip():
             raise InstancesConfigError(
                 f"instances[{i}].app_config must be a non-empty string when provided."

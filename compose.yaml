@@ -70,7 +70,7 @@ services:
       DATA_DIR: /data
       RUNTIME_ENV: dev
       AGNO_DEBUG: "True"
-      IAASSIST_INSTANCES_CONFIG: app/instances.yaml
+      IAASSIST_INSTANCES_CONFIG: app/config/instances.yaml
       DB_HOST: agentos-db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ai}

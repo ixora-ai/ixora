@@ -122,10 +122,10 @@ railway variables --set "LOG_LEVEL=info" --service ibmi-mcp-server
 
 ## Deployment Config
 
-By default, Railway uses `app/deployment.yaml` (full deployment with all agents/teams/workflows). To use a lighter config:
+By default, Railway uses `app/config/deployments/full.yaml` (full deployment with all agents/teams/workflows). To use a lighter config:
 
 ```bash
-railway variables --set "IAASSIST_DEPLOYMENT_CONFIG=app/deployments/triage.yaml" --service ixora
+railway variables --set "IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/triage.yaml" --service ixora
 ```
 
 See [deployment.md](deployment.md) for available deployment configs and the component registry.
