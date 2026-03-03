@@ -10,6 +10,7 @@ import logging
 from os import getenv
 from typing import Any
 
+from agno.tools import Toolkit
 from agno.tools.mcp import MCPTools
 
 from agents.config import EXA_API_KEY, EXA_MCP_URL, MCP_URL
@@ -31,7 +32,7 @@ def exa_tools() -> MCPTools:
     return MCPTools(url=EXA_MCP_URL)
 
 
-def slack_tools() -> Any:
+def slack_tools() -> Toolkit:
     """Agno SlackTools for Slack workspace integration.
 
     Logs a warning if SLACK_TOKEN is not set.
