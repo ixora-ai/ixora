@@ -25,7 +25,9 @@ def exa_tools() -> MCPTools:
     runtime, but agents can still be constructed).
     """
     if not EXA_API_KEY:
-        logger.warning("EXA_API_KEY is not set — Exa search tools will not be available.")
+        logger.warning(
+            "EXA_API_KEY is not set — Exa search tools will not be available."
+        )
     return MCPTools(url=EXA_MCP_URL)
 
 
@@ -65,7 +67,9 @@ def mcp_tools(
     """
     tool_names: list[str] = []
     if toolset is not None:
-        tool_names.extend(get_toolset(toolset) if isinstance(toolset, str) else get_toolsets(*toolset))
+        tool_names.extend(
+            get_toolset(toolset) if isinstance(toolset, str) else get_toolsets(*toolset)
+        )
     if include_tools is not None:
         tool_names.extend(include_tools)
 

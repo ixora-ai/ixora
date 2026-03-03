@@ -51,11 +51,20 @@ class Namespace:
         JOBS: ["Job Management"],
         MIGRATION: ["Migration Monitor"],
         MIRROR: ["Db2 Mirror Monitor"],
-        NAV: ["IFS Navigator", "Object Navigator", "Message Queue Monitor", "Journal Inspector"],
+        NAV: [
+            "IFS Navigator",
+            "Object Navigator",
+            "Message Queue Monitor",
+            "Journal Inspector",
+        ],
         PERF: ["Performance Monitor"],
         PTF: ["PTF Management"],
         SAMPLE: ["Sample Database"],
-        SECURITY: ["Security Assessment", "Security Remediation", "Library List Security"],
+        SECURITY: [
+            "Security Assessment",
+            "Security Remediation",
+            "Library List Security",
+        ],
         SKILLS: ["Management Skills"],
         SPOOL: ["Spool File Manager"],
         SQL: ["Text-to-SQL"],
@@ -67,4 +76,6 @@ class Namespace:
     @classmethod
     def all(cls) -> list[str]:
         """Return all namespace values sorted alphabetically."""
-        return sorted(v for k, v in vars(cls).items() if k.isupper() and isinstance(v, str))
+        return sorted(
+            v for k, v in vars(cls).items() if k.isupper() and isinstance(v, str)
+        )

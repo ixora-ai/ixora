@@ -18,15 +18,11 @@ from agno.agent import Agent
 from agno.tools.reasoning import ReasoningTools
 from agno.workflow import Router, Step, StepInput, Workflow
 
-from agents.base import (
-    DEFAULT_MODEL_ID,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
-    get_model,
-    mcp_tools,
-)
+from agents.base import get_model
+from agents.config import DEFAULT_MODEL_ID, SQL_CONFIRMATION_TOOLS, SQL_TOOLS
 from agents.utils.common import GUARDRAILS
 from agents.utils.tools import get_toolsets
+from agents.utils.toolsets import mcp_tools
 
 # =============================================================================
 # Step 1: Capture system snapshot
@@ -141,7 +137,8 @@ Check for temp storage leaks (growing unnamed buckets).\
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
         mcp_tools(
-            include_tools=get_toolsets("performance", "system_health", "job_management") + SQL_TOOLS,
+            include_tools=get_toolsets("performance", "system_health", "job_management")
+            + SQL_TOOLS,
             requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
         ),
         ReasoningTools(),
@@ -167,7 +164,10 @@ and what's holding them up.\
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
         mcp_tools(
-            include_tools=get_toolsets("job_management", "message_queue", "object_management") + SQL_TOOLS,
+            include_tools=get_toolsets(
+                "job_management", "message_queue", "object_management"
+            )
+            + SQL_TOOLS,
             requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
         ),
         ReasoningTools(),

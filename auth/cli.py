@@ -232,7 +232,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_create = sub.add_parser("create", aliases=["new"], help="Create a new API key")
     p_create.add_argument("--name", "-n", required=True, help="Human-readable label")
     p_create.add_argument(
-        "--scopes", "-s", nargs="+", help="Permission scopes (default: agents:run teams:run workflows:run)"
+        "--scopes",
+        "-s",
+        nargs="+",
+        help="Permission scopes (default: agents:run teams:run workflows:run)",
     )
     p_create.add_argument("--expires", help="Expiration timestamp (ISO 8601)")
 

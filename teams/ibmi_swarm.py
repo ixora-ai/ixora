@@ -22,8 +22,9 @@ from agno.tools.toolkit import Toolkit
 
 from agents.application_agent import application_team_member
 from agents.backup_agent import backup_team_member
-from agents.base import MCP_URL, SQL_TOOLS, get_model, slack_tools
+from agents.base import get_model
 from agents.communication_agent import communication_team_member
+from agents.config import MCP_URL, SQL_TOOLS
 from agents.db_application_agent import db_application_team_member
 from agents.db_performance_agent import db_performance_team_member
 from agents.db_utility_agent import db_utility_team_member
@@ -48,6 +49,7 @@ from agents.system_config_agent import system_config_team_member
 from agents.system_health_agent import system_health_team_member
 from agents.text2sql_agent import text2sql_team_member
 from agents.utils.tools import get_toolsets
+from agents.utils.toolsets import slack_tools
 from db.session import db_url
 
 # =============================================================================

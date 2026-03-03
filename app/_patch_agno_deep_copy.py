@@ -52,9 +52,13 @@ def _patched_deep_copy(
         field_value = getattr(team, f.name)
         if field_value is not None:
             try:
-                fields_for_new_team[f.name] = _deep_copy_field(team, f.name, field_value)
+                fields_for_new_team[f.name] = _deep_copy_field(
+                    team, f.name, field_value
+                )
             except Exception as e:
-                log_warning(f"Failed to deep copy field '{f.name}': {e}. Using original value.")
+                log_warning(
+                    f"Failed to deep copy field '{f.name}': {e}. Using original value."
+                )
                 fields_for_new_team[f.name] = field_value
 
     if update:

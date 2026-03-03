@@ -28,7 +28,7 @@ from agno.models.anthropic import Claude
 from agno.tools.duckdb import DuckDbTools
 from agno.vectordb.pgvector import PgVector, SearchType
 
-from agents.base import exa_tools
+from agents.utils.toolsets import exa_tools
 from db import db_url, get_postgres_db
 
 # ============================================================================

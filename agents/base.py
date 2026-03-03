@@ -1,21 +1,7 @@
-"""
-Agent definition, construction, and registry — one import, one concept.
+"""Core agent helpers: model resolution, embedder factory, storage, and defaults.
 
-Simple agent:
-    from agents.base import AgentPair
-    perf = AgentPair(id="ibmi-perf", name="Perf", instructions="...", toolsets="performance")
-
-Complex agent:
-    from agents.base import AgentPair, mcp_tools
-    pal = AgentPair(
-        id="pal", name="Pal", instructions="...",
-        tools=[MCPTools(url=EXA_URL), DuckDbTools(...)],
-        agent_kwargs=dict(db=custom_db, learning=LearningMachine(...), num_history_runs=5),
-        has_team_member=False,
-    )
-
-Consumers:
-    from agents.base import registry, get_agents, get_team_members
+Configuration constants live in ``agents.config``.
+Tool constructors live in ``agents.utils.toolsets``.
 """
 
 from __future__ import annotations
@@ -28,37 +14,15 @@ from agents.config import (
     DEFAULT_TEAM_MODEL_ID,
     EMBEDDING_MODEL,
     EMBEDDING_PROVIDER,
-    EXA_API_KEY,
-    EXA_MCP_URL,
-    MCP_URL,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
 )
-from agents.utils.toolsets import exa_tools, mcp_tools, slack_tools
 from db.session import get_postgres_db
 
-# Re-export everything so existing `from agents.base import X` keeps working.
 __all__ = [
-    # Config values
-    "DEFAULT_MODEL_ID",
-    "DEFAULT_TEAM_MODEL_ID",
-    "EMBEDDING_MODEL",
-    "EMBEDDING_PROVIDER",
-    "MCP_URL",
-    "EXA_API_KEY",
-    "EXA_MCP_URL",
-    "SQL_TOOLS",
-    "SQL_CONFIRMATION_TOOLS",
-    # Tool constructors
-    "exa_tools",
-    "slack_tools",
-    "mcp_tools",
-    # Core helpers
-    "get_model",
-    "get_embedder",
-    "default_storage",
     "_AGENT_DEFAULTS",
     "_TEAM_DEFAULTS",
+    "default_storage",
+    "get_embedder",
+    "get_model",
 ]
 
 # ---------------------------------------------------------------------------
@@ -66,7 +30,9 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 
-def get_model(model_id: str | None = None, *, agent_id: str | None = None, team: bool = False) -> Any:
+def get_model(
+    model_id: str | None = None, *, agent_id: str | None = None, team: bool = False
+) -> Any:
     """Resolve a model via Agno's native factory.
 
     Priority: explicit model_id -> per-agent override in agent_models.yaml -> project default.

@@ -27,10 +27,18 @@ if _CONFIG_PATH.is_file():
 _DEFAULTS = _MODEL_CONFIG.get("defaults", {})
 _AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
 
-DEFAULT_MODEL_ID = getenv("IXORA_AGENT_MODEL", _DEFAULTS.get("model", "anthropic:claude-sonnet-4-6"))
-DEFAULT_TEAM_MODEL_ID = getenv("IXORA_TEAM_MODEL", _DEFAULTS.get("team_model", "anthropic:claude-haiku-4-5"))
-EMBEDDING_MODEL = getenv("IXORA_EMBEDDING_MODEL", _DEFAULTS.get("embedding_model", "text-embedding-3-small"))
-EMBEDDING_PROVIDER = getenv("IXORA_EMBEDDING_PROVIDER", _DEFAULTS.get("embedding_provider", "openai"))
+DEFAULT_MODEL_ID = getenv(
+    "IXORA_AGENT_MODEL", _DEFAULTS.get("model", "anthropic:claude-sonnet-4-6")
+)
+DEFAULT_TEAM_MODEL_ID = getenv(
+    "IXORA_TEAM_MODEL", _DEFAULTS.get("team_model", "anthropic:claude-haiku-4-5")
+)
+EMBEDDING_MODEL = getenv(
+    "IXORA_EMBEDDING_MODEL", _DEFAULTS.get("embedding_model", "text-embedding-3-small")
+)
+EMBEDDING_PROVIDER = getenv(
+    "IXORA_EMBEDDING_PROVIDER", _DEFAULTS.get("embedding_provider", "openai")
+)
 
 # ---------------------------------------------------------------------------
 # Service URLs

@@ -13,7 +13,8 @@ from agno.knowledge import Knowledge
 from agno.knowledge.embedder.openai import OpenAIEmbedder
 from agno.vectordb.pgvector import PgVector, SearchType
 
-from agents.base import _AGENT_DEFAULTS, DEFAULT_MODEL_ID, get_model
+from agents.base import _AGENT_DEFAULTS, get_model
+from agents.config import DEFAULT_MODEL_ID
 from db import db_url, get_postgres_db
 
 # ============================================================================
@@ -85,8 +86,16 @@ def load_default_documents() -> None:
         url="https://ibm-d95bab6e.mintlify.app/quickstart.md",
         skip_if_exists=True,
     )
-    knowledge.insert(name="Agno Introduction", url="https://docs.agno.com/introduction.md", skip_if_exists=True)
-    knowledge.insert(name="Agno First Agent", url="https://docs.agno.com/first-agent.md", skip_if_exists=True)
+    knowledge.insert(
+        name="Agno Introduction",
+        url="https://docs.agno.com/introduction.md",
+        skip_if_exists=True,
+    )
+    knowledge.insert(
+        name="Agno First Agent",
+        url="https://docs.agno.com/first-agent.md",
+        skip_if_exists=True,
+    )
 
 
 if __name__ == "__main__":

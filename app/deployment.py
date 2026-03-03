@@ -80,11 +80,15 @@ def _extract_string_constant(module: str, constant_name: str) -> str | None:
         if isinstance(node, ast.Assign):
             targets = [t for t in node.targets if isinstance(t, ast.Name)]
             if any(target.id == constant_name for target in targets):
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                if isinstance(node.value, ast.Constant) and isinstance(
+                    node.value.value, str
+                ):
                     return node.value.value
         if isinstance(node, ast.AnnAssign):
             if isinstance(node.target, ast.Name) and node.target.id == constant_name:
-                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                if isinstance(node.value, ast.Constant) and isinstance(
+                    node.value.value, str
+                ):
                     return node.value.value
 
     return None
@@ -161,8 +165,12 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
 
     for explicit_key, module, attr, deps in _AGENT_WITH_EXPLICIT_KEY:
         if explicit_key in registry:
-            raise DeploymentConfigError(f"Duplicate agent key in registry: {explicit_key}")
-        registry[explicit_key] = ComponentSpec(explicit_key, module, attr, dependencies=deps)
+            raise DeploymentConfigError(
+                f"Duplicate agent key in registry: {explicit_key}"
+            )
+        registry[explicit_key] = ComponentSpec(
+            explicit_key, module, attr, dependencies=deps
+        )
         keys_by_module[module] = explicit_key
 
     for module, attr in _IBMI_AGENT_MODULES:
@@ -185,7 +193,9 @@ def _agent_ref(module: str) -> ComponentRef:
     try:
         return ref("agents", _AGENT_KEYS_BY_MODULE[module])
     except KeyError as exc:
-        raise DeploymentConfigError(f"Unknown agent module in dependency map: {module}") from exc
+        raise DeploymentConfigError(
+            f"Unknown agent module in dependency map: {module}"
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +204,11 @@ def _agent_ref(module: str) -> ComponentRef:
 
 _WORKFLOW_DEFS: tuple[tuple[str, str, str], ...] = (
     ("workflows.security_compliance", "security_compliance", "security-compliance"),
-    ("workflows.performance_investigation", "performance_investigation", "performance-investigation"),
+    (
+        "workflows.performance_investigation",
+        "performance_investigation",
+        "performance-investigation",
+    ),
     ("workflows.system_health_check", "system_health_check", "system-health-check"),
 )
 
@@ -210,7 +224,9 @@ def _workflow_ref(module: str) -> ComponentRef:
     try:
         return ref("workflows", _WORKFLOW_KEYS_BY_MODULE[module])
     except KeyError as exc:
-        raise DeploymentConfigError(f"Unknown workflow module in dependency map: {module}") from exc
+        raise DeploymentConfigError(
+            f"Unknown workflow module in dependency map: {module}"
+        ) from exc
 
 
 TEAMS: dict[str, ComponentSpec] = {
@@ -351,7 +367,13 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
-    "teams": ["ibmi-team", "security-team", "operations-team", "database-team", "navigation-team"],
+    "teams": [
+        "ibmi-team",
+        "security-team",
+        "operations-team",
+        "database-team",
+        "navigation-team",
+    ],
     "workflows": [
         _WORKFLOW_KEYS_BY_MODULE["workflows.security_compliance"],
         _WORKFLOW_KEYS_BY_MODULE["workflows.performance_investigation"],
@@ -362,7 +384,9 @@ LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
 
 KIND_ORDER: dict[ComponentKind, list[str]] = {
     kind: list(LEGACY_DEFAULT_SELECTION[kind])
-    + sorted([key for key in REGISTRY[kind] if key not in LEGACY_DEFAULT_SELECTION[kind]])
+    + sorted(
+        [key for key in REGISTRY[kind] if key not in LEGACY_DEFAULT_SELECTION[kind]]
+    )
     for kind in REGISTRY
 }
 
@@ -371,7 +395,9 @@ CONFIG_KINDS: tuple[ComponentKind, ...] = ("agents", "teams", "workflows", "know
 
 @dataclass
 class _MutableSelection:
-    values: dict[ComponentKind, set[str]] = field(default_factory=lambda: {kind: set() for kind in CONFIG_KINDS})
+    values: dict[ComponentKind, set[str]] = field(
+        default_factory=lambda: {kind: set() for kind in CONFIG_KINDS}
+    )
 
     def add(self, kind: ComponentKind, key: str) -> bool:
         if key in self.values[kind]:
@@ -398,13 +424,17 @@ def _validate_known_kind_keys(kind: ComponentKind, keys: list[str]) -> None:
         )
 
 
-def _parse_selection(kind: ComponentKind, value: Any, *, default_if_missing: list[str]) -> list[str]:
+def _parse_selection(
+    kind: ComponentKind, value: Any, *, default_if_missing: list[str]
+) -> list[str]:
     if value is None:
         return list(default_if_missing)
     if isinstance(value, str):
         if value.lower() == "all":
             return list(KIND_ORDER[kind])
-        raise DeploymentConfigError(f"Invalid value for '{kind}': '{value}'. Use a list, null, or 'all'.")
+        raise DeploymentConfigError(
+            f"Invalid value for '{kind}': '{value}'. Use a list, null, or 'all'."
+        )
     if not isinstance(value, list):
         raise DeploymentConfigError(
             f"Invalid type for '{kind}': expected a list of keys, null, or 'all'; got {type(value).__name__}."
@@ -414,7 +444,9 @@ def _parse_selection(kind: ComponentKind, value: Any, *, default_if_missing: lis
     ordered: list[str] = []
     for raw in value:
         if not isinstance(raw, str):
-            raise DeploymentConfigError(f"Invalid {kind} entry {raw!r}: keys must be strings.")
+            raise DeploymentConfigError(
+                f"Invalid {kind} entry {raw!r}: keys must be strings."
+            )
         if raw not in seen:
             seen.add(raw)
             ordered.append(raw)
@@ -426,7 +458,9 @@ def _read_config(config_path: Path) -> dict[str, Any]:
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise DeploymentConfigError("Deployment config must be a YAML mapping at the top level.")
+        raise DeploymentConfigError(
+            "Deployment config must be a YAML mapping at the top level."
+        )
     return raw
 
 
@@ -446,8 +480,12 @@ def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
     queue: list[ComponentRef] = []
 
     for kind in CONFIG_KINDS:
-        default_selection = LEGACY_DEFAULT_SELECTION[kind] if using_legacy_defaults else []
-        keys = _parse_selection(kind, config.get(kind), default_if_missing=default_selection)
+        default_selection = (
+            LEGACY_DEFAULT_SELECTION[kind] if using_legacy_defaults else []
+        )
+        keys = _parse_selection(
+            kind, config.get(kind), default_if_missing=default_selection
+        )
         _validate_known_kind_keys(kind, keys)
         for key in keys:
             if mutable.add(kind, key):
@@ -476,7 +514,9 @@ def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
                     if not mutable.contains(dependency.kind, dependency.key)
                 ]
                 if missing:
-                    missing_str = ", ".join(f"{item.kind}:{item.key}" for item in missing)
+                    missing_str = ", ".join(
+                        f"{item.kind}:{item.key}" for item in missing
+                    )
                     raise DeploymentConfigError(
                         f"Missing dependencies for {kind}:{key}: {missing_str}. "
                         "Enable include_dependencies=true or add them explicitly."
@@ -488,7 +528,9 @@ def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
     return DeploymentPlan(
         selected_keys=selected_keys,
         include_dependencies=include_dependencies,
-        source_path=source_path if (config_path is not None and Path(config_path).exists()) else None,
+        source_path=source_path
+        if (config_path is not None and Path(config_path).exists())
+        else None,
     )
 
 

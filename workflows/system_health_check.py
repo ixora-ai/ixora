@@ -17,15 +17,11 @@ from agno.agent import Agent
 from agno.tools.reasoning import ReasoningTools
 from agno.workflow import Parallel, Step, Workflow
 
-from agents.base import (
-    DEFAULT_MODEL_ID,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
-    get_model,
-    mcp_tools,
-)
+from agents.base import get_model
+from agents.config import DEFAULT_MODEL_ID, SQL_CONFIRMATION_TOOLS, SQL_TOOLS
 from agents.utils.common import GUARDRAILS
 from agents.utils.tools import get_toolsets
+from agents.utils.toolsets import mcp_tools
 
 # =============================================================================
 # Step 1: Parallel health checks
@@ -83,7 +79,11 @@ End with a one-line status: CURRENT, NEEDS_UPDATE, or CRITICAL.\
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        mcp_tools("ptf_management", include_tools=SQL_TOOLS, requires_confirmation_tools=SQL_CONFIRMATION_TOOLS),
+        mcp_tools(
+            "ptf_management",
+            include_tools=SQL_TOOLS,
+            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+        ),
     ],
     markdown=True,
 )
@@ -106,7 +106,11 @@ End with a one-line status: SECURE, NEEDS_REVIEW, or VULNERABLE.\
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        mcp_tools("security_all", include_tools=SQL_TOOLS, requires_confirmation_tools=SQL_CONFIRMATION_TOOLS),
+        mcp_tools(
+            "security_all",
+            include_tools=SQL_TOOLS,
+            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+        ),
     ],
     markdown=True,
 )

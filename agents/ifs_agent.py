@@ -11,19 +11,26 @@ from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.tools.mcp import MCPTools
 
-from agents.base import (
-    _AGENT_DEFAULTS,
+from agents.base import _AGENT_DEFAULTS, get_model
+from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     MCP_URL,
     SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
-    exa_tools,
-    get_model,
 )
 from agents.learn import Namespace, get_agent_learning
-from agents.utils.common import AUDIT, DATA_HANDLING, ERROR_HANDLING, GUARDRAILS, LEARNING, SQL_POLICY, USER_CONTEXT
+from agents.utils.common import (
+    AUDIT,
+    DATA_HANDLING,
+    ERROR_HANDLING,
+    GUARDRAILS,
+    LEARNING,
+    SQL_POLICY,
+    USER_CONTEXT,
+)
 from agents.utils.tools import get_toolsets
+from agents.utils.toolsets import exa_tools
 from db.session import db_url
 
 # =============================================================================
@@ -141,7 +148,11 @@ ifs_agent = Agent(
 # =============================================================================
 
 ifs_team_member = ifs_agent.deep_copy(
-    update={"model": get_model(model_id=DEFAULT_TEAM_MODEL_ID), "role": DESCRIPTION, "id": None}
+    update={
+        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "role": DESCRIPTION,
+        "id": None,
+    }
 )
 
 if __name__ == "__main__":

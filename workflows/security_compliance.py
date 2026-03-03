@@ -16,15 +16,11 @@ Usage:
 from agno.agent import Agent
 from agno.workflow import Condition, Parallel, Step, StepInput, Workflow
 
-from agents.base import (
-    DEFAULT_MODEL_ID,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
-    get_model,
-    mcp_tools,
-)
+from agents.base import get_model
+from agents.config import DEFAULT_MODEL_ID, SQL_CONFIRMATION_TOOLS, SQL_TOOLS
 from agents.utils.common import GUARDRAILS
 from agents.utils.tools import get_toolsets
+from agents.utils.toolsets import mcp_tools
 
 # =============================================================================
 # Step 1: Parallel vulnerability assessments
@@ -60,7 +56,11 @@ Present findings in a structured format grouped by category.\
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        mcp_tools("security_all", include_tools=SQL_TOOLS, requires_confirmation_tools=SQL_CONFIRMATION_TOOLS),
+        mcp_tools(
+            "security_all",
+            include_tools=SQL_TOOLS,
+            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+        ),
     ],
     markdown=True,
 )
@@ -83,7 +83,11 @@ CHGSYSLIBL accessible to *PUBLIC is CRITICAL.\
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        mcp_tools("library_list_all", include_tools=SQL_TOOLS, requires_confirmation_tools=SQL_CONFIRMATION_TOOLS),
+        mcp_tools(
+            "library_list_all",
+            include_tools=SQL_TOOLS,
+            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+        ),
     ],
     markdown=True,
 )
@@ -135,7 +139,8 @@ def has_critical_findings(step_input: StepInput) -> bool:
     """Check if the synthesis report contains critical findings."""
     content = (step_input.previous_step_content or "").lower()
     return "critical" in content and any(
-        indicator in content for indicator in ["immediate action", "critical finding", "### critical"]
+        indicator in content
+        for indicator in ["immediate action", "critical finding", "### critical"]
     )
 
 
@@ -182,8 +187,14 @@ security_compliance = Workflow(
     ),
     steps=[
         Parallel(
-            Step(name="Security Vulnerability Assessment", agent=security_assessment_agent),  # type: ignore[arg-type]
-            Step(name="Library List Security Assessment", agent=library_list_assessment_agent),  # type: ignore[arg-type]
+            Step(
+                name="Security Vulnerability Assessment",
+                agent=security_assessment_agent,
+            ),  # type: ignore[arg-type]
+            Step(
+                name="Library List Security Assessment",
+                agent=library_list_assessment_agent,
+            ),  # type: ignore[arg-type]
             name="Parallel Security Assessments",
         ),
         Step(name="Synthesize Findings", agent=synthesis_agent),

@@ -6,8 +6,6 @@ import logging
 from os import getenv
 from pathlib import Path
 
-from fastapi import FastAPI
-
 from agno.os import AgentOS
 from agno.utils.log import (
     set_log_level_to_debug,
@@ -15,8 +13,13 @@ from agno.utils.log import (
     set_log_level_to_info,
     set_log_level_to_warning,
 )
+from fastapi import FastAPI
 
-from app.deployment import DeploymentConfigError, DeploymentSelection, load_deployment_selection
+from app.deployment import (
+    DeploymentConfigError,
+    DeploymentSelection,
+    load_deployment_selection,
+)
 from db import get_postgres_db
 
 logger = logging.getLogger(__name__)
@@ -73,7 +76,9 @@ def create_agent_os(
     try:
         deployment = load_deployment_selection(deployment_config_path)
     except DeploymentConfigError as exc:
-        raise RuntimeError(f"Failed to load iAssist deployment config at '{deployment_config_path}': {exc}") from exc
+        raise RuntimeError(
+            f"Failed to load iAssist deployment config at '{deployment_config_path}': {exc}"
+        ) from exc
 
     logger.info(
         "Creating AgentOS instance '%s' | deployment=%s | agents=%d teams=%d workflows=%d knowledge=%d "
@@ -87,7 +92,11 @@ def create_agent_os(
         deployment.include_dependencies,
     )
 
-    config_path = str(Path(app_config_path)) if app_config_path else str(Path(__file__).parent / "config.yaml")
+    config_path = (
+        str(Path(app_config_path))
+        if app_config_path
+        else str(Path(__file__).parent / "config.yaml")
+    )
 
     kwargs: dict[str, object] = {
         "name": name,

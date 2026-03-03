@@ -11,7 +11,8 @@ Usage:
 from agno.team import Team
 from agno.team.mode import TeamMode
 
-from agents.base import DEFAULT_MODEL_ID, get_model
+from agents.base import get_model
+from agents.config import DEFAULT_MODEL_ID
 from agents.sysadmin_agent import sysadmin_team_member
 from agents.text2sql_agent import text2sql_team_member
 

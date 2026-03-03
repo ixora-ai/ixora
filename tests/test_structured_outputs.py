@@ -128,9 +128,9 @@ def test_agno_patch_enables_sonnet_46():
     because it only allows claude-sonnet-4-5. The patch in
     app/_patch_agno_structured_outputs.py replaces the check.
     """
-    import app._patch_agno_structured_outputs  # noqa: F401
-
     from agno.models.anthropic import Claude
+
+    import app._patch_agno_structured_outputs  # noqa: F401
 
     # 4.6 models — should be True after patch
     assert Claude(id="claude-sonnet-4-6")._supports_structured_outputs()

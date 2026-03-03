@@ -45,7 +45,9 @@ def validate_yaml_file(data: dict, schema: dict, filename: str) -> list[str]:
     return errors
 
 
-def parse_yaml_tools(tools_dir: Path, schema: dict | None = None) -> tuple[dict, list[str]]:
+def parse_yaml_tools(
+    tools_dir: Path, schema: dict | None = None
+) -> tuple[dict, list[str]]:
     """
     Parse all YAML files in tools_dir and extract toolset-to-tool mappings.
 
@@ -82,7 +84,9 @@ def parse_yaml_tools(tools_dir: Path, schema: dict | None = None) -> tuple[dict,
             continue
 
         if not isinstance(data, dict):
-            all_errors.append(f"{yaml_file.name}: Expected a YAML mapping at root, got {type(data).__name__}")
+            all_errors.append(
+                f"{yaml_file.name}: Expected a YAML mapping at root, got {type(data).__name__}"
+            )
             continue
 
         # Validate against schema
@@ -101,7 +105,9 @@ def parse_yaml_tools(tools_dir: Path, schema: dict | None = None) -> tuple[dict,
 
             tools_list = toolset_def.get("tools", [])
             # Filter out commented tools (strings starting with #)
-            tools_list = [t for t in tools_list if isinstance(t, str) and not t.startswith("#")]
+            tools_list = [
+                t for t in tools_list if isinstance(t, str) and not t.startswith("#")
+            ]
 
             entry = {
                 "tools": tools_list,
@@ -127,10 +133,27 @@ def main():
     parser = argparse.ArgumentParser(
         description="Parse and validate MCP tool YAML files into a consolidated JSON mapping"
     )
-    parser.add_argument("--tools-dir", type=Path, default=Path("tools"), help="Directory containing YAML tool files")
-    parser.add_argument("--output", type=Path, default=Path("tools/toolsets.json"), help="Output JSON file path")
-    parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA_PATH, help="JSON schema file for validation")
-    parser.add_argument("--skip-validation", action="store_true", help="Skip JSON schema validation")
+    parser.add_argument(
+        "--tools-dir",
+        type=Path,
+        default=Path("tools"),
+        help="Directory containing YAML tool files",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("tools/toolsets.json"),
+        help="Output JSON file path",
+    )
+    parser.add_argument(
+        "--schema",
+        type=Path,
+        default=DEFAULT_SCHEMA_PATH,
+        help="JSON schema file for validation",
+    )
+    parser.add_argument(
+        "--skip-validation", action="store_true", help="Skip JSON schema validation"
+    )
     args = parser.parse_args()
 
     if not args.tools_dir.is_dir():
@@ -144,7 +167,10 @@ def main():
             schema = json.loads(args.schema.read_text())
             print(f"Validating against schema: {args.schema}")
         else:
-            print(f"Warning: Schema not found at {args.schema}, skipping validation", file=sys.stderr)
+            print(
+                f"Warning: Schema not found at {args.schema}, skipping validation",
+                file=sys.stderr,
+            )
 
     toolsets, errors = parse_yaml_tools(args.tools_dir, schema)
 
@@ -168,7 +194,9 @@ def main():
     total_tools = sum(len(t["tools"]) for t in toolsets.values())
     sources = sorted(set(t["source"] for t in toolsets.values()))
 
-    print(f"\nParsed {len(sources)} YAML files -> {total_toolsets} toolsets, {total_tools} tool references")
+    print(
+        f"\nParsed {len(sources)} YAML files -> {total_toolsets} toolsets, {total_tools} tool references"
+    )
     print(f"Output: {args.output}")
 
     for name, info in toolsets.items():

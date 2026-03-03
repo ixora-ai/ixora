@@ -11,7 +11,8 @@ Usage:
 from agno.team import Team
 from agno.team.mode import TeamMode
 
-from agents.base import DEFAULT_MODEL_ID, get_model
+from agents.base import get_model
+from agents.config import DEFAULT_MODEL_ID
 from agents.job_agent import job_team_member
 from agents.performance_agent import performance_team_member
 from agents.ptf_agent import ptf_team_member

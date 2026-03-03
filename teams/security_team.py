@@ -11,10 +11,12 @@ Usage:
 from agno.team import Team
 from agno.team.mode import TeamMode
 
-from agents.base import DEFAULT_MODEL_ID, get_model, slack_tools
+from agents.base import get_model
+from agents.config import DEFAULT_MODEL_ID
 from agents.library_list_security_agent import library_list_team_member
 from agents.security_assessment_agent import security_assessment_team_member
 from agents.security_remediation_agent import security_remediation_team_member
+from agents.utils.toolsets import slack_tools
 
 security_team = Team(
     name="IBM i Security Team",

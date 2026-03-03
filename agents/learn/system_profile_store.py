@@ -124,7 +124,9 @@ class IBMiSystemProfileStore:
         if profile.notes:
             parts.append(f"\nRecent Notes ({len(profile.notes)}):")
             for note in profile.notes[-5:]:
-                parts.append(f"  [{note.get('timestamp', '?')}] {note.get('category', '?')}: {note.get('content', '')}")
+                parts.append(
+                    f"  [{note.get('timestamp', '?')}] {note.get('category', '?')}: {note.get('content', '')}"
+                )
 
         if profile.updated_at:
             parts.append(f"\nLast Updated: {profile.updated_at}")
@@ -193,7 +195,13 @@ class IBMiSystemProfileStore:
             Returns:
                 Confirmation of the update.
             """
-            allowed = {"system_name", "os_version", "partition_id", "serial_number", "security_level"}
+            allowed = {
+                "system_name",
+                "os_version",
+                "partition_id",
+                "serial_number",
+                "security_level",
+            }
             if field not in allowed:
                 return f"Invalid field '{field}'. Must be one of: {', '.join(sorted(allowed))}"
             profile = store._get_or_create()
