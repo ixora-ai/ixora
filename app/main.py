@@ -29,7 +29,8 @@ base_app.include_router(auth_router)
 # Create AgentOS (merges its routes into our base_app)
 # ============================================================================
 deployment_config_path = getenv(
-    "IAASSIST_DEPLOYMENT_CONFIG", str(Path(__file__).parent / "config/deployments/full.yaml")
+    "IAASSIST_DEPLOYMENT_CONFIG",
+    str(Path(__file__).parent / "config/deployments/full.yaml"),
 )
 agent_os, _deployment = create_agent_os(
     name="AgentOS",
