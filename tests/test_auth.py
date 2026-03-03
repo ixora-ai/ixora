@@ -14,8 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from auth.rate_limit import RateLimiter
-from auth.service import AuthService, KEY_PREFIX
-
+from auth.service import KEY_PREFIX, AuthService
 
 # ===========================================================================
 # AuthService — unit tests (no DB required)
@@ -224,7 +223,9 @@ class TestMiddlewareAuthRequired:
         ):
             app = _build_app()
             client = TestClient(app)
-            resp = client.get("/protected", headers={"Authorization": "Bearer ixr_valid-key"})
+            resp = client.get(
+                "/protected", headers={"Authorization": "Bearer ixr_valid-key"}
+            )
         assert resp.status_code == 200
 
     def test_empty_bearer_returns_401(self) -> None:
@@ -258,7 +259,9 @@ class TestMiddlewareAuthRequired:
         ):
             app = _build_app()
             client = TestClient(app)
-            resp = client.get("/protected", headers={"Authorization": "Bearer my-legacy-secret"})
+            resp = client.get(
+                "/protected", headers={"Authorization": "Bearer my-legacy-secret"}
+            )
         assert resp.status_code == 200
 
     def test_rate_limit_returns_429(self) -> None:
@@ -272,7 +275,9 @@ class TestMiddlewareAuthRequired:
         ):
             app = _build_app()
             client = TestClient(app)
-            resp = client.get("/protected", headers={"Authorization": "Bearer some-key"})
+            resp = client.get(
+                "/protected", headers={"Authorization": "Bearer some-key"}
+            )
         assert resp.status_code == 429
 
 

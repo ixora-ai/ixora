@@ -105,7 +105,10 @@ class GlobalSearchStore:
             if not parts:
                 return "No relevant learnings found across any domain."
 
-            return f"Found {len(parts)} learning(s) across all domains:\n\n" + "\n".join(parts)
+            return (
+                f"Found {len(parts)} learning(s) across all domains:\n\n"
+                + "\n".join(parts)
+            )
 
         return [search_all_learnings]
 

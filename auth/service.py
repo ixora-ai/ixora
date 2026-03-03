@@ -97,7 +97,10 @@ class AuthService:
     # ------------------------------------------------------------------
 
     def create_key(
-        self, name: str, scopes: list[str] | None = None, expires_at: datetime | None = None
+        self,
+        name: str,
+        scopes: list[str] | None = None,
+        expires_at: datetime | None = None,
     ) -> dict[str, Any]:
         """Create a new API key. Returns dict with plaintext ``key`` (shown once)."""
         import json
@@ -179,7 +182,9 @@ class AuthService:
         try:
             with self.engine.begin() as conn:
                 conn.execute(
-                    text("UPDATE api_keys SET last_used_at = now() WHERE key_hash = :key_hash"),
+                    text(
+                        "UPDATE api_keys SET last_used_at = now() WHERE key_hash = :key_hash"
+                    ),
                     {"key_hash": key_hash},
                 )
         except Exception:

@@ -76,7 +76,9 @@ def _knowledge():  # type: ignore[no-untyped-def]
 # ---------------------------------------------------------------------------
 
 
-def list_knowledge(namespace: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+def list_knowledge(
+    namespace: str | None = None, limit: int = 20
+) -> list[dict[str, Any]]:
     """List knowledge entries via raw SQL (no embedding needed)."""
     from sqlalchemy import select
 
@@ -108,7 +110,9 @@ def list_structured(
     limit: int = 20,
 ) -> list[dict[str, Any]]:
     """List structured learnings via PostgresDb."""
-    return _db().get_learnings(learning_type=learning_type, namespace=namespace, limit=limit)
+    return _db().get_learnings(
+        learning_type=learning_type, namespace=namespace, limit=limit
+    )
 
 
 def get_system_profile() -> dict[str, Any] | None:
@@ -118,12 +122,17 @@ def get_system_profile() -> dict[str, Any] | None:
 
 def knowledge_stats() -> dict[str, int]:
     """Count knowledge rows per namespace."""
-    from sqlalchemy import func as F, select
+    from sqlalchemy import func as F
+    from sqlalchemy import select
 
     vdb = _vector_db()
     with vdb.Session() as sess:
         ns_col = vdb.table.c.meta_data["namespace"].astext.label("ns")
-        stmt = select(ns_col, F.count().label("n")).group_by(ns_col).order_by(F.count().desc())
+        stmt = (
+            select(ns_col, F.count().label("n"))
+            .group_by(ns_col)
+            .order_by(F.count().desc())
+        )
         return {r.ns or "(none)": r.n for r in sess.execute(stmt).fetchall()}
 
 
@@ -229,7 +238,9 @@ def cmd_knowledge(args: argparse.Namespace) -> None:
         for i, doc in enumerate(docs, 1):
             ns = (doc.meta_data or {}).get("namespace", "-")
             body = doc.content or ""
-            t.add_row(str(i), doc.name or "-", ns, body if args.verbose else _trunc(body, 100))
+            t.add_row(
+                str(i), doc.name or "-", ns, body if args.verbose else _trunc(body, 100)
+            )
         console.print(t)
     else:
         rows = list_knowledge(namespace=args.namespace, limit=args.limit)
@@ -254,7 +265,9 @@ def cmd_knowledge(args: argparse.Namespace) -> None:
 
 
 def cmd_structured(args: argparse.Namespace) -> None:
-    rows = list_structured(learning_type=args.type, namespace=args.namespace, limit=args.limit)
+    rows = list_structured(
+        learning_type=args.type, namespace=args.namespace, limit=args.limit
+    )
     if not rows:
         console.print("[dim]No structured learnings found.[/dim]")
         return
@@ -269,7 +282,11 @@ def cmd_structured(args: argparse.Namespace) -> None:
         lt = r.get("learning_type") or "-"
         ns = r.get("namespace") or "-"
         content = r.get("content") or {}
-        preview = json.dumps(content, default=str, indent=2) if args.verbose else _content_preview(content)
+        preview = (
+            json.dumps(content, default=str, indent=2)
+            if args.verbose
+            else _content_preview(content)
+        )
         t.add_row(rid, lt, ns, preview, _ts(r.get("updated_at")))
     console.print(t)
     console.print(f"[dim]{len(rows)} entries[/dim]")
@@ -298,7 +315,11 @@ def cmd_profile(_args: argparse.Namespace) -> None:
             lines.append(f"[bold]{label}:[/bold] {val}")
 
     # Dictionaries
-    for label, d in [("Libraries", p.libraries), ("Subsystems", p.subsystems), ("System Values", p.system_values)]:
+    for label, d in [
+        ("Libraries", p.libraries),
+        ("Subsystems", p.subsystems),
+        ("System Values", p.system_values),
+    ]:
         if d:
             lines.append(f"\n[bold]{label}:[/bold]")
             for k, v in d.items():
@@ -316,7 +337,9 @@ def cmd_profile(_args: argparse.Namespace) -> None:
     if p.updated_at:
         lines.append(f"\n[dim]Last updated: {p.updated_at}[/dim]")
 
-    console.print(Panel("\n".join(lines), title="IBM i System Profile", border_style="blue"))
+    console.print(
+        Panel("\n".join(lines), title="IBM i System Profile", border_style="blue")
+    )
 
 
 def cmd_export(args: argparse.Namespace) -> None:
@@ -426,23 +449,44 @@ def cmd_stats(_args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="learnings", description="Inspect agent learnings from Agno LearningMachines.")
-    p.add_argument("--db-url", metavar="URL", help="Database connection URL (overrides DATABASE_URL / DB_* env vars)")
+    p = argparse.ArgumentParser(
+        prog="learnings",
+        description="Inspect agent learnings from Agno LearningMachines.",
+    )
+    p.add_argument(
+        "--db-url",
+        metavar="URL",
+        help="Database connection URL (overrides DATABASE_URL / DB_* env vars)",
+    )
     sub = p.add_subparsers(dest="command")
 
     # knowledge
-    k = sub.add_parser("knowledge", aliases=["k"], help="List or search learned knowledge (PgVector)")
-    k.add_argument("-n", "--namespace", help="Filter by namespace (perf, sql, security, jobs, health, global, ...)")
+    k = sub.add_parser(
+        "knowledge", aliases=["k"], help="List or search learned knowledge (PgVector)"
+    )
+    k.add_argument(
+        "-n",
+        "--namespace",
+        help="Filter by namespace (perf, sql, security, jobs, health, global, ...)",
+    )
     k.add_argument("-s", "--search", help="Semantic search query")
-    k.add_argument("-l", "--limit", type=int, default=20, help="Max results (default: 20)")
+    k.add_argument(
+        "-l", "--limit", type=int, default=20, help="Max results (default: 20)"
+    )
     k.add_argument("-v", "--verbose", action="store_true", help="Show full content")
 
     # structured
     s = sub.add_parser("structured", aliases=["s"], help="List structured learnings")
-    s.add_argument("-t", "--type", help=f"Filter by type ({', '.join(LEARNING_TYPES[:3])}, ...)")
+    s.add_argument(
+        "-t", "--type", help=f"Filter by type ({', '.join(LEARNING_TYPES[:3])}, ...)"
+    )
     s.add_argument("-n", "--namespace", help="Filter by namespace")
-    s.add_argument("-l", "--limit", type=int, default=20, help="Max results (default: 20)")
-    s.add_argument("-v", "--verbose", action="store_true", help="Show full content JSON")
+    s.add_argument(
+        "-l", "--limit", type=int, default=20, help="Max results (default: 20)"
+    )
+    s.add_argument(
+        "-v", "--verbose", action="store_true", help="Show full content JSON"
+    )
 
     # profile
     sub.add_parser("profile", aliases=["p"], help="Show IBM i system profile")
@@ -450,7 +494,9 @@ def build_parser() -> argparse.ArgumentParser:
     # export
     e = sub.add_parser("export", help="Export learnings to JSON")
     e.add_argument("-o", "--output", help="Output file (default: stdout)")
-    e.add_argument("-t", "--type", choices=["knowledge", "structured", "all"], default="all")
+    e.add_argument(
+        "-t", "--type", choices=["knowledge", "structured", "all"], default="all"
+    )
 
     # delete
     d = sub.add_parser("delete", help="Delete learnings")
@@ -458,11 +504,17 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--id", help="Delete structured learning by ID")
     target.add_argument("--knowledge-id", help="Delete knowledge entry by row ID")
     target.add_argument("--namespace", help="Delete all knowledge in a namespace")
-    target.add_argument("--all-knowledge", action="store_true", help="Delete ALL learned knowledge")
+    target.add_argument(
+        "--all-knowledge", action="store_true", help="Delete ALL learned knowledge"
+    )
     d.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
 
     # namespaces
-    sub.add_parser("namespaces", aliases=["ns"], help="List all learning namespaces and their agents")
+    sub.add_parser(
+        "namespaces",
+        aliases=["ns"],
+        help="List all learning namespaces and their agents",
+    )
 
     # stats
     sub.add_parser("stats", help="Show learning statistics")

@@ -12,7 +12,8 @@ Usage:
 from agno.team import Team
 from agno.team.mode import TeamMode
 
-from agents.base import DEFAULT_MODEL_ID, get_model
+from agents.base import get_model
+from agents.config import DEFAULT_MODEL_ID
 from agents.ifs_agent import ifs_team_member
 from agents.journal_agent import journal_team_member
 from agents.message_queue_agent import message_queue_team_member

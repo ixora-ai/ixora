@@ -6,21 +6,25 @@ Each instance can have its own deployment selection while sharing storage.
 
 from __future__ import annotations
 
-import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from os import getenv
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
+import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
 from app.instances import InstancesConfigError, load_multi_instance_config
 
-multi_config_path = getenv("IAASSIST_INSTANCES_CONFIG", str(Path(__file__).parent / "instances.yaml"))
+multi_config_path = getenv(
+    "IAASSIST_INSTANCES_CONFIG", str(Path(__file__).parent / "instances.yaml")
+)
 try:
     multi_config = load_multi_instance_config(multi_config_path)
 except InstancesConfigError as exc:
-    raise RuntimeError(f"Failed to load multi-instance config at '{multi_config_path}': {exc}") from exc
+    raise RuntimeError(
+        f"Failed to load multi-instance config at '{multi_config_path}': {exc}"
+    ) from exc
 
 app = FastAPI(
     title="iAssist Multi-Instance AgentOS",
@@ -47,7 +51,9 @@ for spec in multi_config.instances:
             "id": spec.instance_id,
             "name": spec.name,
             "mount_path": spec.mount_path,
-            "deployment_config": str(deployment.source_path or spec.deployment_config_path),
+            "deployment_config": str(
+                deployment.source_path or spec.deployment_config_path
+            ),
             "selected_keys": deployment.selected_keys,
             "include_dependencies": deployment.include_dependencies,
         }
@@ -72,7 +78,11 @@ def list_instances() -> dict[str, object]:
 
 if multi_config.default_instance_id and multi_config.redirect_root_to_default:
     _default = next(
-        (item for item in instance_index if item["id"] == multi_config.default_instance_id),
+        (
+            item
+            for item in instance_index
+            if item["id"] == multi_config.default_instance_id
+        ),
         None,
     )
     _default_mount_path = _default["mount_path"] if _default else None

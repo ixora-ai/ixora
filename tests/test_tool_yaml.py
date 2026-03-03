@@ -13,14 +13,30 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from jsonschema import Draft7Validator  # type: ignore[import-untyped]
 
-from tests.conftest import SCHEMA_PATH, TOOLS_DIR, get_all_tools_from_yaml, get_all_toolsets_from_yaml, load_yaml
+from tests.conftest import (
+    SCHEMA_PATH,
+    TOOLS_DIR,
+    get_all_tools_from_yaml,
+    get_all_toolsets_from_yaml,
+    load_yaml,
+)
 
 # Collect all YAML files at module level for parametrize
 _YAML_FILES = sorted(TOOLS_DIR.glob("*.yaml"))
 _YAML_IDS = [f.stem for f in _YAML_FILES]
 
 # SQL write keywords that should not appear in read-only tool statements
-_WRITE_KEYWORDS = {"INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "TRUNCATE", "MERGE", "REPLACE"}
+_WRITE_KEYWORDS = {
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "DROP",
+    "ALTER",
+    "CREATE",
+    "TRUNCATE",
+    "MERGE",
+    "REPLACE",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -55,19 +71,25 @@ class TestYamlStructure:
     def test_parses_without_errors(self, yaml_file: Path) -> None:
         """YAML file must parse without errors."""
         data = yaml.safe_load(yaml_file.read_text())
-        assert isinstance(data, dict), f"Root must be a mapping, got {type(data).__name__}"
+        assert isinstance(data, dict), (
+            f"Root must be a mapping, got {type(data).__name__}"
+        )
 
     def test_has_tools_section(self, yaml_file: Path) -> None:
         """Every YAML file must define at least one tool."""
         data = load_yaml(yaml_file)
         tools = get_all_tools_from_yaml(data)
-        assert isinstance(tools, dict) and len(tools) > 0, "Must have a non-empty 'tools' section"
+        assert isinstance(tools, dict) and len(tools) > 0, (
+            "Must have a non-empty 'tools' section"
+        )
 
     def test_has_toolsets_section(self, yaml_file: Path) -> None:
         """Every YAML file must define at least one toolset."""
         data = load_yaml(yaml_file)
         toolsets = get_all_toolsets_from_yaml(data)
-        assert isinstance(toolsets, dict) and len(toolsets) > 0, "Must have a non-empty 'toolsets' section"
+        assert isinstance(toolsets, dict) and len(toolsets) > 0, (
+            "Must have a non-empty 'toolsets' section"
+        )
 
     def test_toolset_references_valid(self, yaml_file: Path) -> None:
         """Every tool referenced in a toolset must exist as a defined tool (across all files)."""
@@ -76,7 +98,9 @@ class TestYamlStructure:
         for ts_name, ts_def in toolsets.items():
             tool_refs = ts_def.get("tools", [])
             for tool_name in tool_refs:
-                assert tool_name in _ALL_TOOL_NAMES, f"Toolset '{ts_name}' references unknown tool '{tool_name}'"
+                assert tool_name in _ALL_TOOL_NAMES, (
+                    f"Toolset '{ts_name}' references unknown tool '{tool_name}'"
+                )
 
     def test_json_schema_validation(self, yaml_file: Path) -> None:
         """YAML file must validate against the JSON schema."""
@@ -87,7 +111,8 @@ class TestYamlStructure:
         validator = Draft7Validator(schema)
         errors = list(validator.iter_errors(data))
         assert not errors, "\n".join(
-            f"  {'.'.join(str(p) for p in e.absolute_path) or '(root)'}: {e.message}" for e in errors
+            f"  {'.'.join(str(p) for p in e.absolute_path) or '(root)'}: {e.message}"
+            for e in errors
         )
 
     def test_tool_descriptions_meaningful(self, yaml_file: Path) -> None:
@@ -95,7 +120,9 @@ class TestYamlStructure:
         data = load_yaml(yaml_file)
         for tool_name, tool_def in get_all_tools_from_yaml(data).items():
             desc = tool_def.get("description", "")
-            assert len(desc) >= 10, f"Tool '{tool_name}' description too short: '{desc}'"
+            assert len(desc) >= 10, (
+                f"Tool '{tool_name}' description too short: '{desc}'"
+            )
 
     def test_readonly_tools_no_write_keywords(self, yaml_file: Path) -> None:
         """Tools marked readOnly should not contain SQL write keywords in their statement."""

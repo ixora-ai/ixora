@@ -45,7 +45,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
         url: Optional[str] = None,
         env: Optional[dict[str, str]] = None,
         transport: Literal["stdio", "sse", "streamable-http"] = "stdio",
-        server_params: Optional[Union[StdioServerParameters, SSEClientParams, StreamableHTTPClientParams]] = None,
+        server_params: Optional[
+            Union[StdioServerParameters, SSEClientParams, StreamableHTTPClientParams]
+        ] = None,
         session: Optional[ClientSession] = None,
         timeout_seconds: int = 30,  # Increased from 5 for slower MCP servers
         client=None,
@@ -161,12 +163,16 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             self.log(f"Connected to MCP server, {len(self.functions)} tools available")
         except RuntimeError as e:
             if "cancel scope" in str(e).lower():
-                log_warning(f"[FilteredMCPTools] MCP connection cancelled (will retry on first use): {e}")
+                log_warning(
+                    f"[FilteredMCPTools] MCP connection cancelled (will retry on first use): {e}"
+                )
                 self._lazy_connect_pending = True  # Will try again on first use
             else:
                 raise
         except Exception as e:
-            log_warning(f"[FilteredMCPTools] MCP connection failed (will retry on first use): {e}")
+            log_warning(
+                f"[FilteredMCPTools] MCP connection failed (will retry on first use): {e}"
+            )
             self._lazy_connect_pending = True
 
     async def _ensure_connected(self) -> None:
@@ -194,7 +200,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
         except Exception:
             return None
 
-    def _annotation_value_matches_filter(self, annotation_value: Any, filter_value: Any) -> bool:
+    def _annotation_value_matches_filter(
+        self, annotation_value: Any, filter_value: Any
+    ) -> bool:
         """
         Check if annotation value matches the filter criteria.
 
@@ -257,7 +265,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             for annotation_key, filter_value in self.annotation_filters.items():
                 annotation_value = self._get_annotation_value(tool, annotation_key)
 
-                if not self._annotation_value_matches_filter(annotation_value, filter_value):
+                if not self._annotation_value_matches_filter(
+                    annotation_value, filter_value
+                ):
                     self.log(
                         f"Tool {tool.name} excluded: {annotation_key}={annotation_value} doesn't match filter {filter_value}"
                     )
@@ -265,7 +275,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
 
         return True
 
-    def _coerce_parameters(self, params: Dict[str, Any], schema: Dict[str, Any]) -> Dict[str, Any]:
+    def _coerce_parameters(
+        self, params: Dict[str, Any], schema: Dict[str, Any]
+    ) -> Dict[str, Any]:
         """
         Coerce parameter types based on JSON Schema to fix type mismatches from LLM responses.
 
@@ -300,7 +312,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
                 # Coerce based on schema type
                 if prop_type == "number" or prop_type == "integer":
                     if isinstance(value, str):
-                        coerced[key] = int(value) if prop_type == "integer" else float(value)
+                        coerced[key] = (
+                            int(value) if prop_type == "integer" else float(value)
+                        )
                     else:
                         coerced[key] = value
                 elif prop_type == "boolean":
@@ -365,7 +379,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             if self.debug_filtering and (self.annotation_filters or self.custom_filter):
                 filter_descriptions = []
                 if self.annotation_filters:
-                    filter_descriptions.append(f"annotation_filters: {self.annotation_filters}")
+                    filter_descriptions.append(
+                        f"annotation_filters: {self.annotation_filters}"
+                    )
                 if self.custom_filter:
                     filter_descriptions.append("custom_filter")
                 filter_desc = ", ".join(filter_descriptions)
@@ -380,13 +396,23 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
                         # Show annotation values for excluded tools
                         annotations_info = []
                         for annotation_key in self.annotation_filters.keys():
-                            annotation_value = self._get_annotation_value(tool, annotation_key)
-                            annotations_info.append(f"{annotation_key}={annotation_value}")
-                        annotations_str = ", ".join(annotations_info) if annotations_info else "no matching annotations"
+                            annotation_value = self._get_annotation_value(
+                                tool, annotation_key
+                            )
+                            annotations_info.append(
+                                f"{annotation_key}={annotation_value}"
+                            )
+                        annotations_str = (
+                            ", ".join(annotations_info)
+                            if annotations_info
+                            else "no matching annotations"
+                        )
                         self.log(f"✗ Excluding tool: {tool.name} ({annotations_str})")
 
             if self.debug_filtering and (self.annotation_filters or self.custom_filter):
-                self.log(f"=== ANNOTATION FILTERED TOOLS COUNT: {len(annotation_filtered_tools)} ===")
+                self.log(
+                    f"=== ANNOTATION FILTERED TOOLS COUNT: {len(annotation_filtered_tools)} ==="
+                )
 
             # Check the existing include/exclude tools filters
             self._check_tools_filters(
@@ -443,7 +469,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
                         return coercing_entrypoint
 
                     # Wrap the entrypoint with type coercion
-                    entrypoint = create_coercing_entrypoint(self, tool.inputSchema, original_entrypoint)
+                    entrypoint = create_coercing_entrypoint(
+                        self, tool.inputSchema, original_entrypoint
+                    )
 
                     # Create a Function for the tool
                     f = Function(
@@ -477,7 +505,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
         """
         # Suppress async generator and cancel scope warnings during cleanup
         with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=RuntimeWarning, message=".*async_generator.*")
+            warnings.filterwarnings(
+                "ignore", category=RuntimeWarning, message=".*async_generator.*"
+            )
             warnings.filterwarnings("ignore", message=".*cancel scope.*")
 
             try:
@@ -486,7 +516,9 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             except RuntimeError as e:
                 # Handle the cancel scope error gracefully
                 if "cancel scope" in str(e).lower():
-                    log_warning(f"[FilteredMCPTools] MCP connection cleanup warning (non-fatal): {e}")
+                    log_warning(
+                        f"[FilteredMCPTools] MCP connection cleanup warning (non-fatal): {e}"
+                    )
                     # Mark as not initialized so next use will reconnect
                     self._initialized = False
                     self.session = None
@@ -512,14 +544,18 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             return
 
         with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=RuntimeWarning, message=".*async_generator.*")
+            warnings.filterwarnings(
+                "ignore", category=RuntimeWarning, message=".*async_generator.*"
+            )
             warnings.filterwarnings("ignore", message=".*cancel scope.*")
 
             try:
                 await super().close()
             except RuntimeError as e:
                 if "cancel scope" in str(e).lower():
-                    log_warning(f"[FilteredMCPTools] MCP close warning (non-fatal): {e}")
+                    log_warning(
+                        f"[FilteredMCPTools] MCP close warning (non-fatal): {e}"
+                    )
                 else:
                     raise
             except Exception as e:
@@ -536,10 +572,14 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
 
 # Legacy factory functions (backward compatibility)
 def create_performance_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp",
+    transport: TransportType = "streamable-http",
+    **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for performance monitoring tools."""
-    return FilteredMCPTools(url=url, transport=transport, toolsets="performance", **kwargs)
+    return FilteredMCPTools(
+        url=url, transport=transport, toolsets="performance", **kwargs
+    )
 
 
 def create_sysadmin_tools(
@@ -577,7 +617,9 @@ def create_custom_filtered_tools(
     **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools with custom filtering function."""
-    return FilteredMCPTools(url=url, transport=transport, custom_filter=filter_func, **kwargs)
+    return FilteredMCPTools(
+        url=url, transport=transport, custom_filter=filter_func, **kwargs
+    )
 
 
 # New generic annotation-based factory functions
@@ -590,11 +632,15 @@ def create_annotation_filtered_tools(
     **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools with generic annotation-based filtering."""
-    return FilteredMCPTools(url=url, transport=transport, annotation_filters=annotation_filters, **kwargs)
+    return FilteredMCPTools(
+        url=url, transport=transport, annotation_filters=annotation_filters, **kwargs
+    )
 
 
 def create_readonly_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp",
+    transport: TransportType = "streamable-http",
+    **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for read-only tools (using MCP standard annotation)."""
     return FilteredMCPTools(
@@ -606,7 +652,9 @@ def create_readonly_tools(
 
 
 def create_non_destructive_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp",
+    transport: TransportType = "streamable-http",
+    **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for non-destructive tools (using MCP standard annotation)."""
     return FilteredMCPTools(
@@ -618,7 +666,9 @@ def create_non_destructive_tools(
 
 
 def create_closed_world_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp",
+    transport: TransportType = "streamable-http",
+    **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for closed-world tools (using MCP standard annotation)."""
     return FilteredMCPTools(
@@ -630,7 +680,9 @@ def create_closed_world_tools(
 
 
 def create_safe_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp",
+    transport: TransportType = "streamable-http",
+    **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for safe tools (read-only, non-destructive, closed-world)."""
     return FilteredMCPTools(
@@ -646,7 +698,9 @@ def create_safe_tools(
 
 
 def create_system_performance_tools(
-    url: str = "http://127.0.0.1:3010/mcp", transport: TransportType = "streamable-http", **kwargs
+    url: str = "http://127.0.0.1:3010/mcp",
+    transport: TransportType = "streamable-http",
+    **kwargs,
 ) -> FilteredMCPTools:
     """Create FilteredMCPTools for system performance tools with title filtering."""
     return FilteredMCPTools(
@@ -710,7 +764,9 @@ if __name__ == "__main__":
         callable_tools = create_system_performance_tools()
 
         async with callable_tools:
-            print(f"   System performance tools loaded: {len(callable_tools.functions)}")
+            print(
+                f"   System performance tools loaded: {len(callable_tools.functions)}"
+            )
             for name in callable_tools.functions.keys():
                 print(f"   - {name}")
 
@@ -736,7 +792,9 @@ if __name__ == "__main__":
         )
 
         async with direct_tools:
-            print(f"   Direct annotation filtered tools loaded: {len(direct_tools.functions)}")
+            print(
+                f"   Direct annotation filtered tools loaded: {len(direct_tools.functions)}"
+            )
             for name in direct_tools.functions.keys():
                 print(f"   - {name}")
 

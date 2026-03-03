@@ -21,7 +21,9 @@ _default_hook = sys.unraisablehook
 
 def _quiet_hook(args: Any) -> None:
     exc = args.exc_value
-    if isinstance(exc, RuntimeError) and "asynchronous generator is already running" in str(exc):
+    if isinstance(
+        exc, RuntimeError
+    ) and "asynchronous generator is already running" in str(exc):
         return
     if isinstance(exc, GeneratorExit):
         obj_str = repr(args.object) if args.object is not None else ""

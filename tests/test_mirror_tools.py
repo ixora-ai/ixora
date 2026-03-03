@@ -8,7 +8,12 @@ Run with: uv run pytest tests/test_mirror_tools.py -v
 
 from __future__ import annotations
 
-from tests.conftest import TOOLS_DIR, get_all_tools_from_yaml, get_all_toolsets_from_yaml, load_yaml
+from tests.conftest import (
+    TOOLS_DIR,
+    get_all_tools_from_yaml,
+    get_all_toolsets_from_yaml,
+    load_yaml,
+)
 
 MIRROR_YAML = TOOLS_DIR / "mirror.yaml"
 
@@ -53,7 +58,9 @@ class TestMirrorToolQuality:
     def test_all_tools_readonly(self) -> None:
         data = load_yaml(MIRROR_YAML)
         for name, tool in get_all_tools_from_yaml(data).items():
-            assert tool.get("security", {}).get("readOnly") is True, f"Tool '{name}' must have security.readOnly: true"
+            assert tool.get("security", {}).get("readOnly") is True, (
+                f"Tool '{name}' must have security.readOnly: true"
+            )
 
     def test_all_tools_readonly_hint(self) -> None:
         data = load_yaml(MIRROR_YAML)
@@ -66,7 +73,9 @@ class TestMirrorToolQuality:
         data = load_yaml(MIRROR_YAML)
         for name, tool in get_all_tools_from_yaml(data).items():
             domain = tool.get("annotations", {}).get("domain")
-            assert domain == "mirror", f"Tool '{name}' domain should be 'mirror', got '{domain}'"
+            assert domain == "mirror", (
+                f"Tool '{name}' domain should be 'mirror', got '{domain}'"
+            )
 
     def test_all_tools_have_category(self) -> None:
         data = load_yaml(MIRROR_YAML)
@@ -78,13 +87,17 @@ class TestMirrorToolQuality:
         data = load_yaml(MIRROR_YAML)
         for name, tool in get_all_tools_from_yaml(data).items():
             statement = tool.get("statement", "").upper()
-            assert "FETCH FIRST" in statement, f"Tool '{name}' statement must include FETCH FIRST clause"
+            assert "FETCH FIRST" in statement, (
+                f"Tool '{name}' statement must include FETCH FIRST clause"
+            )
 
     def test_all_statements_have_order_by(self) -> None:
         data = load_yaml(MIRROR_YAML)
         for name, tool in get_all_tools_from_yaml(data).items():
             statement = tool.get("statement", "").upper()
-            assert "ORDER BY" in statement, f"Tool '{name}' statement must include ORDER BY clause"
+            assert "ORDER BY" in statement, (
+                f"Tool '{name}' statement must include ORDER BY clause"
+            )
 
 
 class TestMirrorToolset:

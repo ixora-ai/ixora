@@ -78,7 +78,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 self._auth_service.bootstrap_from_env(master_key)
             self._initialized = True
         except Exception:
-            logger.exception("Failed to initialize auth service — auth will reject all requests")
+            logger.exception(
+                "Failed to initialize auth service — auth will reject all requests"
+            )
             self._initialized = True  # Don't retry on every request
 
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
@@ -125,7 +127,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             if key_meta:
                 # Rate limit by key (stricter per-key limit)
                 if self._rate_limiter:
-                    key_allowed, key_headers = self._rate_limiter.check(f"key:{key_meta['id']}")
+                    key_allowed, key_headers = self._rate_limiter.check(
+                        f"key:{key_meta['id']}"
+                    )
                     if not key_allowed:
                         logger.warning(
                             "Rate limit exceeded: key_prefix=%s path=%s",
@@ -154,7 +158,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 return await call_next(request)
 
         # 2. Fall back to OS_SECURITY_KEY
-        if self._os_security_key and AuthService.verify_legacy_key(token, self._os_security_key):
+        if self._os_security_key and AuthService.verify_legacy_key(
+            token, self._os_security_key
+        ):
             request.state.authenticated = True
             request.state.user_id = "__legacy__"
             request.state.scopes = ["admin", "agents:run", "teams:run", "workflows:run"]

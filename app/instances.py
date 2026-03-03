@@ -86,7 +86,9 @@ def load_multi_instance_config(path: str | Path) -> MultiInstanceConfig:
         deployment_config_path = _require_str(item, "deployment_config")
         app_config_path = item.get("app_config", "app/config.yaml")
         if not isinstance(app_config_path, str) or not app_config_path.strip():
-            raise InstancesConfigError(f"instances[{i}].app_config must be a non-empty string when provided.")
+            raise InstancesConfigError(
+                f"instances[{i}].app_config must be a non-empty string when provided."
+            )
 
         tracing = bool(item.get("tracing", True))
         enable_mcp_server = bool(item.get("enable_mcp_server", True))
@@ -106,9 +108,13 @@ def load_multi_instance_config(path: str | Path) -> MultiInstanceConfig:
     default_instance_id = raw.get("default_instance")
     if default_instance_id is not None:
         if not isinstance(default_instance_id, str) or not default_instance_id.strip():
-            raise InstancesConfigError("'default_instance' must be a non-empty string when set.")
+            raise InstancesConfigError(
+                "'default_instance' must be a non-empty string when set."
+            )
         if default_instance_id not in ids_seen:
-            raise InstancesConfigError(f"default_instance '{default_instance_id}' not found in instances list.")
+            raise InstancesConfigError(
+                f"default_instance '{default_instance_id}' not found in instances list."
+            )
         default_instance_id = default_instance_id.strip()
 
     redirect_root_to_default = bool(raw.get("redirect_root_to_default", True))
