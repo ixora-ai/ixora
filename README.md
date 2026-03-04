@@ -226,7 +226,7 @@ python parse_mcp_tools.py
 | `DB2i_USER` | Yes | - | IBM i user profile |
 | `DB2i_PASS` | Yes | - | IBM i password |
 | `EXA_API_KEY` | No | - | Exa API key for web research |
-| `RAG_API_URL` | No | `http://localhost:8003` | RAG API endpoint for documentation retrieval |
+| `RAG_API_URL` | No | `http://localhost:8003` | RAG API endpoint (CLI/local dev). Docker always uses `http://rag-api:8000` internally regardless of this value. |
 | `RAG_API_TIMEOUT` | No | `120` | RAG API request timeout in seconds |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
