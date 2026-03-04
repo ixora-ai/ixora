@@ -15,6 +15,8 @@ from fastapi.responses import RedirectResponse
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
 from app.instances import InstancesConfigError, load_multi_instance_config
+from auth.middleware import APIKeyAuthMiddleware
+from auth.router import auth_router
 
 multi_config_path = getenv(
     "IAASSIST_INSTANCES_CONFIG", str(Path(__file__).parent / "config/instances.yaml")
@@ -31,6 +33,8 @@ app = FastAPI(
     version="1.0.0",
     description="Parent app that mounts multiple AgentOS instances.",
 )
+app.add_middleware(APIKeyAuthMiddleware)
+app.include_router(auth_router)
 
 instance_index: list[dict[str, object]] = []
 _mounted_apps: list[object] = []
