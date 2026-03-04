@@ -72,6 +72,8 @@ compose.override.yaml
 # =========================
 # RAG Integration
 # =========================
-# Exclude large model files and snapshots
+# Exclude large model files and extracted index files
 artifacts/models/
-artifacts/index/
+artifacts/index/*
+# But allow the snapshot tar.gz files (tracked with LFS)
+!artifacts/index/*.tar.gz
