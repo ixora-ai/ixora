@@ -31,16 +31,16 @@ class RAGAPIClient:
         """
         self.base_url = (base_url or os.getenv("RAG_API_URL", "http://rag-api:8000")).rstrip('/')
         self.timeout = timeout or int(os.getenv("RAG_API_TIMEOUT", "30"))
-        self.client = httpx.AsyncClient(
-            base_url=self.base_url,
-            timeout=self.timeout
-        )
         
         logger.info(f"RAG API Client initialized: {self.base_url}")
     
-    async def close(self):
-        """Close the HTTP client"""
-        await self.client.aclose()
+    def _get_client(self) -> httpx.AsyncClient:
+        """Create a fresh HTTP client for each request to avoid connection issues"""
+        return httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=self.timeout,
+            follow_redirects=True
+        )
     
     async def semantic_search(
         self,
@@ -57,16 +57,17 @@ class RAGAPIClient:
         Returns:
             Search results with relevance scores
         """
-        try:
-            response = await self.client.post(
-                "/retrieve",
-                json={"query": query, "top_k": top_k}
-            )
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Semantic search failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.post(
+                    "/retrieve",
+                    json={"query": query, "top_k": top_k}
+                )
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Semantic search failed: {str(e)}")
+                raise
     
     async def search_headings(
         self,
@@ -83,16 +84,17 @@ class RAGAPIClient:
         Returns:
             Heading results with metadata
         """
-        try:
-            response = await self.client.post(
-                "/headings",
-                json={"query": query, "top_k": top_k}
-            )
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Headings search failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.post(
+                    "/headings",
+                    json={"query": query, "top_k": top_k}
+                )
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Headings search failed: {str(e)}")
+                raise
     
     async def get_chunk(
         self,
@@ -107,13 +109,14 @@ class RAGAPIClient:
         Returns:
             Chunk data with metadata
         """
-        try:
-            response = await self.client.get(f"/chunk/{chunk_id}")
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Get chunk failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.get(f"/chunk/{chunk_id}")
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Get chunk failed: {str(e)}")
+                raise
     
     async def get_neighbors(
         self,
@@ -130,16 +133,17 @@ class RAGAPIClient:
         Returns:
             List of neighbor chunks with positions
         """
-        try:
-            response = await self.client.get(
-                f"/chunk/{chunk_id}/neighbors",
-                params={"window": window}
-            )
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Get neighbors failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.get(
+                    f"/chunk/{chunk_id}/neighbors",
+                    params={"window": window}
+                )
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Get neighbors failed: {str(e)}")
+                raise
     
     async def get_section(
         self,
@@ -156,15 +160,16 @@ class RAGAPIClient:
         Returns:
             Section data with all chunks
         """
-        try:
-            response = await self.client.get(
-                f"/document/{doc_id}/section/{section_id}"
-            )
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Get section failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.get(
+                    f"/document/{doc_id}/section/{section_id}"
+                )
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Get section failed: {str(e)}")
+                raise
     
     async def get_outline(
         self,
@@ -179,15 +184,16 @@ class RAGAPIClient:
         Returns:
             Document outline with hierarchical structure
         """
-        try:
-            response = await self.client.get(
-                f"/document/{doc_id}/outline"
-            )
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Get outline failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.get(
+                    f"/document/{doc_id}/outline"
+                )
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Get outline failed: {str(e)}")
+                raise
     
     async def search_in_document(
         self,
@@ -206,16 +212,17 @@ class RAGAPIClient:
         Returns:
             List of matching chunks
         """
-        try:
-            response = await self.client.post(
-                f"/document/{doc_id}/search",
-                json={"keyword": keyword, "top_k": top_k}
-            )
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Document search failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.post(
+                    f"/document/{doc_id}/search",
+                    json={"keyword": keyword, "top_k": top_k}
+                )
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Document search failed: {str(e)}")
+                raise
     
     async def keyword_search(
         self,
@@ -238,20 +245,21 @@ class RAGAPIClient:
         Returns:
             Keyword search results ranked by BM25 score
         """
-        try:
-            payload: Dict[str, Any] = {
-                "query": query,
-                "top_k": top_k,
-                "fields": fields or ["text", "title"],
-                "boost": boost or {},
-                "min_score": min_score,
-            }
-            response = await self.client.post("/search/keyword", json=payload)
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Keyword search failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                payload: Dict[str, Any] = {
+                    "query": query,
+                    "top_k": top_k,
+                    "fields": fields or ["text", "title"],
+                    "boost": boost or {},
+                    "min_score": min_score,
+                }
+                response = await client.post("/search/keyword", json=payload)
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Keyword search failed: {str(e)}")
+                raise
 
     async def hybrid_search(
         self,
@@ -272,19 +280,20 @@ class RAGAPIClient:
         Returns:
             Hybrid search results with normalised combined scores
         """
-        try:
-            payload: Dict[str, Any] = {
-                "query": query,
-                "top_k": top_k,
-                "keyword_weight": keyword_weight,
-                "semantic_weight": semantic_weight,
-            }
-            response = await self.client.post("/search/hybrid", json=payload)
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Hybrid search failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                payload: Dict[str, Any] = {
+                    "query": query,
+                    "top_k": top_k,
+                    "keyword_weight": keyword_weight,
+                    "semantic_weight": semantic_weight,
+                }
+                response = await client.post("/search/hybrid", json=payload)
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Hybrid search failed: {str(e)}")
+                raise
 
     async def advanced_search(
         self,
@@ -303,18 +312,19 @@ class RAGAPIClient:
         Returns:
             Advanced search results
         """
-        try:
-            payload: Dict[str, Any] = {"params": params}
-            if template_id:
-                payload["template_id"] = template_id
-            if source:
-                payload["source"] = source
-            response = await self.client.post("/search/advanced", json=payload)
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Advanced search failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                payload: Dict[str, Any] = {"params": params}
+                if template_id:
+                    payload["template_id"] = template_id
+                if source:
+                    payload["source"] = source
+                response = await client.post("/search/advanced", json=payload)
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Advanced search failed: {str(e)}")
+                raise
 
     async def health_check(self) -> Dict[str, Any]:
         """
@@ -323,12 +333,13 @@ class RAGAPIClient:
         Returns:
             Health status
         """
-        try:
-            response = await self.client.get("/health")
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Health check failed: {str(e)}")
-            raise
+        async with self._get_client() as client:
+            try:
+                response = await client.get("/health")
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                logger.error(f"Health check failed: {str(e)}")
+                raise
 
 
