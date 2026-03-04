@@ -34,7 +34,7 @@ from agents.utils.common import (
     USER_CONTEXT,
 )
 from agents.utils.tools import get_toolsets
-from agents.utils.toolsets import exa_tools, slack_tools
+from agents.utils.toolsets import collect_tools, exa_tools, slack_tools
 from db.session import db_url
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -171,7 +171,7 @@ When answering questions:
 # Tools
 # =============================================================================
 
-tools = [
+tools = collect_tools(
     MCPTools(
         url=MCP_URL,
         transport="streamable-http",
@@ -181,7 +181,7 @@ tools = [
     ),
     exa_tools(),  # Research
     slack_tools(),
-]
+)
 
 # =============================================================================
 # Skills

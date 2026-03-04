@@ -32,7 +32,7 @@ from agents.utils.common import (
     USER_CONTEXT,
 )
 from agents.utils.tools import get_toolsets
-from agents.utils.toolsets import exa_tools, slack_tools
+from agents.utils.toolsets import collect_tools, exa_tools, slack_tools
 from db.session import db_url
 
 # =============================================================================
@@ -134,7 +134,7 @@ Rate every finding using this scale:
 # Tools
 # =============================================================================
 
-tools = [
+tools = collect_tools(
     MCPTools(
         url=MCP_URL,
         transport="streamable-http",
@@ -147,7 +147,7 @@ tools = [
     ),
     exa_tools(),
     slack_tools(),
-]
+)
 
 # =============================================================================
 # Agent Instance

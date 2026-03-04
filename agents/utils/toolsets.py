@@ -8,15 +8,20 @@ from __future__ import annotations
 
 import logging
 from os import getenv
+from collections.abc import Callable
 from typing import Any
 
 from agno.tools import Toolkit
+from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
 from agents.config import EXA_API_KEY, EXA_MCP_URL, MCP_URL
 from agents.utils.tools import get_toolset, get_toolsets
 
 logger = logging.getLogger(__name__)
+
+# Union matching agno's Agent/Team ``tools`` parameter.
+ToolType = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 
 
 def exa_tools() -> MCPTools:
@@ -32,14 +37,16 @@ def exa_tools() -> MCPTools:
     return MCPTools(url=EXA_MCP_URL)
 
 
-def slack_tools() -> Toolkit:
+def slack_tools() -> Toolkit | None:
     """Agno SlackTools for Slack workspace integration.
 
-    Logs a warning if SLACK_TOKEN is not set.
+    Returns ``None`` when *SLACK_TOKEN* is not set so the service can start
+    without Slack credentials.
     """
     token = getenv("SLACK_TOKEN", "")
     if not token:
         logger.warning("SLACK_TOKEN is not set — Slack tools will not be available.")
+        return None
 
     from agno.tools.slack import SlackTools
 
@@ -49,6 +56,11 @@ def slack_tools() -> Toolkit:
         enable_list_channels=True,
         enable_get_channel_history=True,
     )
+
+
+def collect_tools(*tools: ToolType | None) -> list[ToolType]:
+    """Build a tools list, filtering out ``None`` entries from optional tools."""
+    return [t for t in tools if t is not None]
 
 
 def mcp_tools(

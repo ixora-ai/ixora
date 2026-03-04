@@ -16,7 +16,7 @@ from agents.config import DEFAULT_MODEL_ID
 from agents.library_list_security_agent import library_list_team_member
 from agents.security_assessment_agent import security_assessment_team_member
 from agents.security_remediation_agent import security_remediation_team_member
-from agents.utils.toolsets import slack_tools
+from agents.utils.toolsets import collect_tools, slack_tools
 
 security_team = Team(
     name="IBM i Security Team",
@@ -40,9 +40,7 @@ security_team = Team(
         "Only send Slack messages when the user explicitly asks (e.g., 'post findings to #security-alerts'). "
         "Summarize findings by severity when posting — do not dump raw scan results.",
     ],
-    tools=[
-        slack_tools(),
-    ],
+    tools=collect_tools(slack_tools()),
     members=[
         security_assessment_team_member,
         security_remediation_team_member,
