@@ -68,3 +68,10 @@ compose.override.yaml
 .claude
 .playwright-mcp
 .mcp.json
+
+# =========================
+# RAG Integration
+# =========================
+# Exclude large model files and snapshots
+artifacts/models/
+artifacts/index/
