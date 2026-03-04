@@ -2,56 +2,91 @@
 Knowledge Agent
 ===============
 
-An agent that answers questions using a knowledge base.
+An agent that answers IBM i questions using RAG documentation retrieval.
+Uses 10 specialized retrieval tools to search IBM i documentation.
 
 Run:
     python -m agents.knowledge_agent
 """
 
 from agno.agent import Agent
-from agno.knowledge import Knowledge
-from agno.knowledge.embedder.openai import OpenAIEmbedder
-from agno.vectordb.pgvector import PgVector, SearchType
+from agno.models.openai import OpenAIChat
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import DEFAULT_MODEL_ID
-from db import db_url, get_postgres_db
+from db import get_postgres_db
+from tools.rag import (
+    RAGAPIClient,
+    set_rag_client,
+    semantic_search,
+    search_headings,
+    get_chunk,
+    get_neighbors,
+    get_section,
+    get_outline,
+    search_in_document,
+    keyword_search,
+    hybrid_search,
+    advanced_search,
+)
 
 # ============================================================================
 # Setup
 # ============================================================================
 agent_db = get_postgres_db(contents_table="knowledge_agent_contents")
-knowledge = Knowledge(
-    name="Knowledge Agent",
-    vector_db=PgVector(
-        db_url=db_url,
-        table_name="knowledge_agent_docs",
-        search_type=SearchType.hybrid,
-        embedder=OpenAIEmbedder(id="text-embedding-3-small"),
-    ),
-    max_results=10,
-    contents_db=agent_db,
-)
+
+# Initialize RAG client
+rag_client = RAGAPIClient()
+set_rag_client(rag_client)
 
 # ============================================================================
 # Agent Instructions
 # ============================================================================
 instructions = """\
-You are a knowledge assistant. You answer questions by searching your knowledge base.
+You are an IBM i Knowledge Assistant with access to comprehensive IBM i documentation.
 
-## How You Work
+## Your Capabilities
 
-1. Search the knowledge base for relevant information
-2. Answer based on what you find
-3. Cite your sources
-4. If the information isn't in the knowledge base, say so clearly
+You have 10 specialized retrieval tools to search IBM i documentation:
+
+1. **semantic_search** - Natural language search using embeddings (best for conceptual questions)
+2. **keyword_search** - BM25 full-text search (best for exact terms, commands like CRTJOBQ)
+3. **hybrid_search** - Combined semantic + keyword search (best for balanced results)
+4. **search_headings** - Search document headings/table of contents
+5. **get_chunk** - Retrieve specific chunk by ID
+6. **get_neighbors** - Get surrounding chunks for context
+7. **get_section** - Retrieve entire document section
+8. **get_outline** - Get hierarchical table of contents
+9. **search_in_document** - Search within a specific document
+10. **advanced_search** - Custom OpenSearch queries using Mustache templates
+
+## How to Use Your Tools
+
+- Start with **semantic_search** for general questions
+- Use **keyword_search** for specific commands or technical terms
+- Use **hybrid_search** when you want both conceptual and exact matches
+- Use **search_headings** to find relevant sections
+- Use **get_outline** to understand document structure
+- Use **get_section** to read complete sections
+- Use **get_neighbors** to see context around a specific chunk
+- Use **search_in_document** when you know which document to search
 
 ## Guidelines
 
-- Be direct and concise
-- Quote relevant passages when they add value
-- Provide code examples when asked
-- Don't make up information - only use what's in the knowledge base
+1. **Always search first** - Don't answer from memory, use your tools
+2. **Use multiple searches** - Try different tools if first results aren't sufficient
+3. **Cite sources** - Reference chunk IDs and document titles
+4. **Be precise** - Quote relevant passages when they add value
+5. **Admit limitations** - If information isn't in the knowledge base, say so clearly
+6. **Provide context** - Use get_neighbors or get_section for fuller understanding
+
+## Response Format
+
+When answering:
+- Start with a direct answer
+- Support with relevant documentation quotes
+- Cite sources (chunk IDs, document titles)
+- Suggest related topics if helpful
 """
 
 # ============================================================================
@@ -59,44 +94,37 @@ You are a knowledge assistant. You answer questions by searching your knowledge 
 # ============================================================================
 knowledge_agent = Agent(
     id="knowledge-agent",
-    name="Knowledge Agent",
+    name="IBM i Knowledge Agent",
     model=get_model(model_id=DEFAULT_MODEL_ID),
     db=agent_db,
-    knowledge=knowledge,
     instructions=instructions,
-    search_knowledge=True,
+    tools=[
+        semantic_search,
+        keyword_search,
+        hybrid_search,
+        search_headings,
+        get_chunk,
+        get_neighbors,
+        get_section,
+        get_outline,
+        search_in_document,
+        advanced_search,
+    ],
     **{**_AGENT_DEFAULTS, "num_history_runs": 5},
 )
 
-
-def load_default_documents() -> None:
-    """Load default documents into the knowledge base."""
-    knowledge.insert(
-        name="IBM i MCP server architecture",
-        url="https://ibm-d95bab6e.mintlify.app/concepts/architecture.md",
-        skip_if_exists=True,
-    )
-    knowledge.insert(
-        name="SQL tools overview",
-        url="https://ibm-d95bab6e.mintlify.app/sql-tools/overview.md",
-        skip_if_exists=True,
-    )
-    knowledge.insert(
-        name="IBM i MCP Server quick start guide",
-        url="https://ibm-d95bab6e.mintlify.app/quickstart.md",
-        skip_if_exists=True,
-    )
-    knowledge.insert(
-        name="Agno Introduction",
-        url="https://docs.agno.com/introduction.md",
-        skip_if_exists=True,
-    )
-    knowledge.insert(
-        name="Agno First Agent",
-        url="https://docs.agno.com/first-agent.md",
-        skip_if_exists=True,
-    )
+# Attach RAG client to agent for tool access
+knowledge_agent.rag_client = rag_client  # type: ignore
 
 
 if __name__ == "__main__":
-    load_default_documents()
+    # Test the agent
+    print("IBM i Knowledge Agent initialized with RAG tools")
+    print(f"RAG API URL: {rag_client.base_url}")
+    print("\nAvailable tools:")
+    tool_list = knowledge_agent.tools or []
+    for i, tool in enumerate(tool_list, 1):
+        tool_name = getattr(tool, "__name__", str(tool))
+        print(f"  {i}. {tool_name}")
+
+# Made with Bob
