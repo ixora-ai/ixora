@@ -9,8 +9,8 @@
     "sleepApplication": false,
     "useLegacyStacker": false,
     "limits": {
-      "cpu": 2000,
-      "memory": "4Gi"
+      "cpu": 4000,
+      "memory": "8Gi"
     },
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 10

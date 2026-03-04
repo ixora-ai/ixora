@@ -38,4 +38,4 @@ fi
 echo -e "    ${DIM}Starting AgentOS API on :${PORT:-8000}...${NC}"
 echo ""
 
-exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --log-level error
+exec uvicorn ${AGENTOS_APP:-app.main:app} --host 0.0.0.0 --port ${PORT:-8000} --log-level error
