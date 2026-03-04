@@ -21,6 +21,7 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 - **28 agents** spanning database queries, performance monitoring, job management, security auditing, PTF tracking, IFS navigation, spool files, storage, backup/recovery, and more ([Agent Inventory](docs/agents.md))
 - **5 coordinated teams** that automatically route your request to the right specialist — ask anything and the triage team figures out who should handle it ([Team Coordination](docs/teams.md))
 - **3 multi-step workflows** for comprehensive investigations — performance triage, security compliance assessments, and full system health checks ([Workflow Design](docs/workflows.md))
+- **RAG-powered documentation search** — semantic search across 118,000+ IBM i documentation chunks with 10 specialized retrieval tools ([RAG Integration](docs/rag-integration.md))
 - **Shared learning** — agents remember what they discover about your system and build up IBM i knowledge over time ([Learning & Memory](docs/learning.md))
 - **Flexible deployment** — deploy all agents or just the ones you need, with optional multi-instance support ([Deployment Config](docs/deployment.md))
 
@@ -32,6 +33,7 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 | [Agents](docs/agents.md) | Agent pattern, two-variant design, base utilities, and full agent inventory |
 | [Teams](docs/teams.md) | Triage router, 4 sub-teams, coordination model, and deep_copy pattern |
 | [Workflows](docs/workflows.md) | 3 multi-step workflows: performance, security, and health check |
+| [RAG Integration](docs/rag-integration.md) | OpenSearch vector database, RAG API, 10 retrieval tools, and knowledge agent |
 | [Learning](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
 | [Deployment](docs/deployment.md) | Deployable artifact index and dependency-aware deployment configuration |
 | [Instances](docs/instances.md) | Multi-instance AgentOS system: config, routing, lifecycle, and storage |
@@ -86,7 +88,17 @@ workflows: []
 - Full reference: [Deployment Configuration](docs/deployment.md)
 - Multi-instance setup: [Instances System](docs/instances.md)
 
-### 4. Start locally
+### 4. Download RAG models (optional)
+
+If you want to use the knowledge agent with IBM i documentation search:
+
+```sh
+./scripts/download-models.sh
+```
+
+This downloads the embedding model (~90MB) required for semantic search. See [RAG Integration](docs/rag-integration.md) for details.
+
+### 5. Start locally
 ```sh
 docker compose up -d --build
 ```
@@ -94,6 +106,8 @@ docker compose up -d --build
 - **API**: http://localhost:8000
 - **Docs**: http://localhost:8000/docs
 - **Database**: localhost:5432
+- **OpenSearch**: http://localhost:9200 (if RAG enabled)
+- **RAG API**: http://localhost:8003 (if RAG enabled)
 
 Optional multi-instance mode (single API process, multiple mounted AgentOS apps):
 
@@ -104,13 +118,13 @@ docker compose --profile multi up -d --build agentos-api-multi
 - **Multi API**: http://localhost:8100
 - **Instances index**: http://localhost:8100/instances
 
-### 5. Connect to control plane
+### 6. Connect to control plane
 
 1. Open [os.agno.com](https://os.agno.com)
 2. Click "Add OS" > "Local"
 3. Enter `http://localhost:8000`
 
-### 6. Connect to OpenAgent (experimental)
+### 7. Connect to OpenAgent (experimental)
 
 1. Clone [OpenAgent](https://github.com/ajshedivy/openagent)
 2. Follow [Quickstart](https://github.com/ajshedivy/openagent?tab=readme-ov-file#quick-start) to run locally
@@ -212,6 +226,8 @@ python parse_mcp_tools.py
 | `DB2i_USER` | Yes | - | IBM i user profile |
 | `DB2i_PASS` | Yes | - | IBM i password |
 | `EXA_API_KEY` | No | - | Exa API key for web research |
+| `RAG_API_URL` | No | `http://localhost:8003` | RAG API endpoint for documentation retrieval |
+| `RAG_API_TIMEOUT` | No | `120` | RAG API request timeout in seconds |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
 | `DB_USER` | No | `ai` | PostgreSQL user |
