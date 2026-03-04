@@ -135,18 +135,22 @@ Rate every finding using this scale:
 # =============================================================================
 
 tools = [
-    MCPTools(
-        url=MCP_URL,
-        transport="streamable-http",
-        timeout_seconds=30,
-        include_tools=get_toolsets(
-            "security_vulnerability_assessment", "service_discovery"
-        )
-        + SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-    ),
-    exa_tools(),
-    slack_tools(),
+    t
+    for t in [
+        MCPTools(
+            url=MCP_URL,
+            transport="streamable-http",
+            timeout_seconds=30,
+            include_tools=get_toolsets(
+                "security_vulnerability_assessment", "service_discovery"
+            )
+            + SQL_TOOLS,
+            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+        ),
+        exa_tools(),
+        slack_tools(),
+    ]
+    if t is not None
 ]
 
 # =============================================================================

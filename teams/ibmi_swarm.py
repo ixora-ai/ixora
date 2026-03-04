@@ -81,13 +81,17 @@ def _swarm_member(agent: Agent) -> Agent:
 # =============================================================================
 
 leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = [
-    MCPTools(
-        url=MCP_URL,
-        transport="streamable-http",
-        timeout_seconds=30,
-        include_tools=get_toolsets("text2sql", "service_discovery") + SQL_TOOLS,
-    ),
-    slack_tools(),
+    t
+    for t in [
+        MCPTools(
+            url=MCP_URL,
+            transport="streamable-http",
+            timeout_seconds=30,
+            include_tools=get_toolsets("text2sql", "service_discovery") + SQL_TOOLS,
+        ),
+        slack_tools(),
+    ]
+    if t is not None
 ]
 
 # =============================================================================

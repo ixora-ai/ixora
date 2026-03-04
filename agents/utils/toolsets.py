@@ -32,14 +32,16 @@ def exa_tools() -> MCPTools:
     return MCPTools(url=EXA_MCP_URL)
 
 
-def slack_tools() -> Toolkit:
+def slack_tools() -> Toolkit | None:
     """Agno SlackTools for Slack workspace integration.
 
-    Logs a warning if SLACK_TOKEN is not set.
+    Returns ``None`` when *SLACK_TOKEN* is not set so the service can start
+    without Slack credentials.
     """
     token = getenv("SLACK_TOKEN", "")
     if not token:
         logger.warning("SLACK_TOKEN is not set — Slack tools will not be available.")
+        return None
 
     from agno.tools.slack import SlackTools
 

@@ -40,9 +40,7 @@ security_team = Team(
         "Only send Slack messages when the user explicitly asks (e.g., 'post findings to #security-alerts'). "
         "Summarize findings by severity when posting — do not dump raw scan results.",
     ],
-    tools=[
-        slack_tools(),
-    ],
+    tools=[t for t in [slack_tools()] if t is not None],
     members=[
         security_assessment_team_member,
         security_remediation_team_member,

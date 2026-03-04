@@ -127,16 +127,20 @@ then `get_network_attribute_info` for system-wide network settings
 # =============================================================================
 
 tools = [
-    MCPTools(
-        url=MCP_URL,
-        transport="streamable-http",
-        timeout_seconds=30,
-        include_tools=get_toolsets("communication_services", "service_discovery")
-        + SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-    ),
-    exa_tools(),
-    slack_tools(),
+    t
+    for t in [
+        MCPTools(
+            url=MCP_URL,
+            transport="streamable-http",
+            timeout_seconds=30,
+            include_tools=get_toolsets("communication_services", "service_discovery")
+            + SQL_TOOLS,
+            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+        ),
+        exa_tools(),
+        slack_tools(),
+    ]
+    if t is not None
 ]
 
 # =============================================================================

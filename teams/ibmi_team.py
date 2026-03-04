@@ -100,10 +100,14 @@ ibmi_team = Team(
         sample_team_member,
     ],
     tools=[
-        WorkflowTools(workflow=performance_investigation),
-        WorkflowTools(workflow=security_compliance),
-        WorkflowTools(workflow=system_health_check),
-        slack_tools(),
+        t
+        for t in [
+            WorkflowTools(workflow=performance_investigation),
+            WorkflowTools(workflow=security_compliance),
+            WorkflowTools(workflow=system_health_check),
+            slack_tools(),
+        ]
+        if t is not None
     ],
     # Storage
     db=PostgresDb(id="agno-storage", db_url=db_url),
