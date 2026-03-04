@@ -34,7 +34,7 @@ from agents.utils.common import (
     USER_CONTEXT,
 )
 from agents.utils.tools import get_toolsets
-from agents.utils.toolsets import exa_tools, slack_tools
+from agents.utils.toolsets import collect_tools, exa_tools, slack_tools
 from db.session import db_url
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -171,21 +171,17 @@ When answering questions:
 # Tools
 # =============================================================================
 
-tools = [
-    t
-    for t in [
-        MCPTools(
-            url=MCP_URL,
-            transport="streamable-http",
-            timeout_seconds=30,
-            include_tools=get_toolsets("service_discovery") + SQL_TOOLS,
-            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-        ),
-        exa_tools(),  # Research
-        slack_tools(),
-    ]
-    if t is not None
-]
+tools = collect_tools(
+    MCPTools(
+        url=MCP_URL,
+        transport="streamable-http",
+        timeout_seconds=30,
+        include_tools=get_toolsets("service_discovery") + SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+    ),
+    exa_tools(),  # Research
+    slack_tools(),
+)
 
 # =============================================================================
 # Skills

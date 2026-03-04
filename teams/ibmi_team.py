@@ -23,7 +23,7 @@ from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID
 from agents.learn import get_team_learning
 from agents.sample_data_agent import sample_team_member
-from agents.utils.toolsets import slack_tools
+from agents.utils.toolsets import collect_tools, slack_tools
 from db.session import db_url
 from teams.database_team import database_team
 from teams.navigation_team import navigation_team
@@ -99,16 +99,12 @@ ibmi_team = Team(
         navigation_team,
         sample_team_member,
     ],
-    tools=[
-        t
-        for t in [
-            WorkflowTools(workflow=performance_investigation),
-            WorkflowTools(workflow=security_compliance),
-            WorkflowTools(workflow=system_health_check),
-            slack_tools(),
-        ]
-        if t is not None
-    ],
+    tools=collect_tools(
+        WorkflowTools(workflow=performance_investigation),
+        WorkflowTools(workflow=security_compliance),
+        WorkflowTools(workflow=system_health_check),
+        slack_tools(),
+    ),
     # Storage
     db=PostgresDb(id="agno-storage", db_url=db_url),
     # Reliability

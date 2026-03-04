@@ -49,7 +49,7 @@ from agents.system_config_agent import system_config_team_member
 from agents.system_health_agent import system_health_team_member
 from agents.text2sql_agent import text2sql_team_member
 from agents.utils.tools import get_toolsets
-from agents.utils.toolsets import slack_tools
+from agents.utils.toolsets import collect_tools, slack_tools
 from db.session import db_url
 
 # =============================================================================
@@ -80,9 +80,8 @@ def _swarm_member(agent: Agent) -> Agent:
 # Leader Tools — text2sql (no confirmation, see #4)
 # =============================================================================
 
-leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = [
-    t
-    for t in [
+leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = (
+    collect_tools(
         MCPTools(
             url=MCP_URL,
             transport="streamable-http",
@@ -90,9 +89,8 @@ leader_tools: list[Toolkit | Callable[..., Any] | Function | dict[Any, Any]] = [
             include_tools=get_toolsets("text2sql", "service_discovery") + SQL_TOOLS,
         ),
         slack_tools(),
-    ]
-    if t is not None
-]
+    )
+)
 
 # =============================================================================
 # Team Configuration

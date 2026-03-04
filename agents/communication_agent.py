@@ -31,7 +31,7 @@ from agents.utils.common import (
     USER_CONTEXT,
 )
 from agents.utils.tools import get_toolsets
-from agents.utils.toolsets import exa_tools, slack_tools
+from agents.utils.toolsets import collect_tools, exa_tools, slack_tools
 from db.session import db_url
 
 # =============================================================================
@@ -126,22 +126,18 @@ then `get_network_attribute_info` for system-wide network settings
 # Tools
 # =============================================================================
 
-tools = [
-    t
-    for t in [
-        MCPTools(
-            url=MCP_URL,
-            transport="streamable-http",
-            timeout_seconds=30,
-            include_tools=get_toolsets("communication_services", "service_discovery")
-            + SQL_TOOLS,
-            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-        ),
-        exa_tools(),
-        slack_tools(),
-    ]
-    if t is not None
-]
+tools = collect_tools(
+    MCPTools(
+        url=MCP_URL,
+        transport="streamable-http",
+        timeout_seconds=30,
+        include_tools=get_toolsets("communication_services", "service_discovery")
+        + SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+    ),
+    exa_tools(),
+    slack_tools(),
+)
 
 # =============================================================================
 # Agent Instance
