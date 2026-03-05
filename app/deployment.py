@@ -122,7 +122,9 @@ def _workflow_key(module: str, *, fallback: str | None = None) -> str:
 # Agent registry (single source of truth: module AGENT_ID)
 # ---------------------------------------------------------------------------
 
-_AGENT_WITH_EXPLICIT_KEY: tuple[tuple[str, str, str, tuple[ComponentRef, ...]], ...] = ()
+_AGENT_WITH_EXPLICIT_KEY: tuple[
+    tuple[str, str, str, tuple[ComponentRef, ...]], ...
+] = ()
 
 _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.security_researcher", "security_researcher"),
@@ -149,7 +151,9 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
         key = _agent_key(module)
         if key in registry:
             raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        registry[key] = ComponentSpec(key, module, attr, dependencies=(ref("knowledge", "ibmi-knowledge"),))
+        registry[key] = ComponentSpec(
+            key, module, attr, dependencies=(ref("knowledge", "ibmi-knowledge"),)
+        )
         keys_by_module[module] = key
 
     return registry, keys_by_module
@@ -171,7 +175,9 @@ def _agent_ref(module: str) -> ComponentRef:
 # Team/workflow/knowledge registries
 # ---------------------------------------------------------------------------
 
-_WORKFLOW_DEFS: tuple[tuple[str, str, str], ...] = ()
+_WORKFLOW_DEFS: tuple[tuple[str, str, str], ...] = (
+    ("workflows.security_assessment", "security_assessment", "security-assessment-v2"),
+)
 
 WORKFLOWS: dict[str, ComponentSpec] = {}
 _WORKFLOW_KEYS_BY_MODULE: dict[str, str] = {}
@@ -225,7 +231,11 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
     "teams": ["security-team-v2"],
-    "workflows": [],
+    "workflows": [
+        _WORKFLOW_KEYS_BY_MODULE.get(
+            "workflows.security_assessment", "security-assessment-v2"
+        )
+    ],
     "knowledge": ["ibmi-knowledge"],
 }
 

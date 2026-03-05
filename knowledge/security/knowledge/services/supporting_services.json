@@ -1,0 +1,20 @@
+{
+  "category": "SUPPORTING",
+  "description": "Additional SQL services useful for security context",
+  "services": [
+    {"name": "QSYS2.SYSTEM_STATUS_INFO", "type": "VIEW", "description": "System status including security-relevant metrics"},
+    {"name": "QSYS2.SOFTWARE_PRODUCT_INFO", "type": "VIEW", "description": "Installed software for vulnerability cross-reference"},
+    {"name": "QSYS2.PTF_INFO", "type": "FUNCTION", "description": "PTF status for security patch verification"},
+    {"name": "QSYS2.GROUP_PTF_INFO", "type": "FUNCTION", "description": "PTF group currency for security update compliance"},
+    {"name": "QSYS2.IFS_OBJECT_INFO", "type": "FUNCTION", "description": "IFS object authority for web-exposed files"},
+    {"name": "QSYS2.IFS_OBJECT_PRIVILEGES", "type": "FUNCTION", "description": "IFS authority details"},
+    {"name": "QSYS2.DATA_QUEUE_INFO", "type": "VIEW", "description": "Data queue configuration for IPC security"},
+    {"name": "QSYS2.OUTPUT_QUEUE_INFO", "type": "VIEW", "description": "Output queue authority for spool file security"},
+    {"name": "QSYS2.MESSAGE_QUEUE_INFO", "type": "VIEW", "description": "Message queue authority settings"},
+    {"name": "QSYS2.SUBSYSTEM_INFO", "type": "VIEW", "description": "Subsystem configuration for job initiation control"},
+    {"name": "QSYS2.JOB_DESCRIPTION_INFO", "type": "VIEW", "description": "Job description authority and initial library list"},
+    {"name": "QSYS2.SAVE_FILE_INFO", "type": "FUNCTION", "description": "Save file inventory for exfiltration detection"},
+    {"name": "QSYS2.COMMUNICATIONS_ENTRY_INFO", "type": "VIEW", "description": "Communication entries for network access control"},
+    {"name": "QSYS2.SQL_PLAN_CACHE_INFO", "type": "FUNCTION", "description": "SQL plan cache for detecting suspicious queries"}
+  ]
+}

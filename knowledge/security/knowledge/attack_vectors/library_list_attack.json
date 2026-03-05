@@ -1,0 +1,30 @@
+{
+  "id": "library_list_attack",
+  "name": "Library List (Search Path) Attack",
+  "cwe": "CWE-426",
+  "severity_default": "CRITICAL",
+  "description": "If *PUBLIC can create objects in a system library that appears early in the library list, an attacker can place a malicious program or file with the same name as a legitimate one. The system resolves the name to the attacker's version first.",
+  "authority_chain": [
+    "*PUBLIC has *ADD authority on a library in the system library list",
+    "Attacker creates object with same name as a legitimate program",
+    "Library list resolution finds the attacker's object first",
+    "Users unknowingly execute the malicious version"
+  ],
+  "mcp_tool": "list_system_libraries_allowing_table_creation",
+  "sql_services": ["QSYS2.LIBRARY_LIST_INFO", "QSYS2.OBJECT_PRIVILEGES"],
+  "gotchas": [
+    "CHGSYSLIBL command authority is a separate but related risk",
+    "User library list entries are also exploitable",
+    "*ADD on QSYS itself is the highest-severity case"
+  ],
+  "remediation": [
+    "GRTOBJAUT OBJ(library) OBJTYPE(*LIB) USER(*PUBLIC) AUT(*USE)",
+    "GRTOBJAUT OBJ(CHGSYSLIBL) OBJTYPE(*CMD) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "Review library list order to minimize attack surface"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.3 - Library List Security",
+    "nist_sp800_53": "CM-5 - Access Restrictions for Change",
+    "pci_dss": "6.4 - Change control procedures"
+  }
+}

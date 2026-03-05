@@ -1,0 +1,29 @@
+{
+  "id": "public_read",
+  "name": "Unrestricted Public Read Access",
+  "cwe": "CWE-200",
+  "severity_default": "MEDIUM",
+  "description": "Database files where *PUBLIC has read authority (*OBJOPR + *READ) can be accessed by any authenticated user on the system. Sensitive data in these files is exposed to the entire user base.",
+  "authority_chain": [
+    "*PUBLIC has *OBJOPR and *READ on a database file",
+    "Any authenticated user can SELECT from the file",
+    "Data is exposed without additional authorization checks"
+  ],
+  "mcp_tool": "list_db_files_readable_by_any_user",
+  "sql_services": ["QSYS2.OBJECT_PRIVILEGES"],
+  "gotchas": [
+    "Files in QSYS2 and QSYS are system files — exclude from findings",
+    "Severity depends on data classification (PII = HIGH, config = LOW)",
+    "*PUBLIC *CHANGE includes read — check for that too"
+  ],
+  "remediation": [
+    "GRTOBJAUT OBJ(library/file) OBJTYPE(*FILE) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "Use authorization lists for group-based access",
+    "Implement row/column access control (RCAC) for fine-grained security"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.2 - Object Authority",
+    "nist_sp800_53": "AC-3 - Access Enforcement",
+    "pci_dss": "7.1 - Limit access to system components"
+  }
+}

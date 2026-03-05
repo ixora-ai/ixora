@@ -6,6 +6,7 @@ agents:
   - ibmi-security-devils-advocate
 teams:
   - security-team-v2
-workflows: []
+workflows:
+  - security-assessment-v2
 knowledge:
   - ibmi-knowledge

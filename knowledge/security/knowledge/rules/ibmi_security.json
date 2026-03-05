@@ -1,0 +1,44 @@
+{
+  "description": "IBM i security concepts and domain rules for contextual analysis",
+  "security_levels": {
+    "10": {"name": "No security", "description": "No password required, no authority checking. Obsolete."},
+    "20": {"name": "Sign-on security", "description": "Passwords required but no resource security enforcement."},
+    "30": {"name": "Resource security (default)", "description": "Password + default authority checking. *PUBLIC authorities enforced."},
+    "40": {"name": "Enhanced integrity", "description": "Level 30 + integrity protection. Prevents some pointer manipulation."},
+    "50": {"name": "Enhanced integrity + C2", "description": "Level 40 + enhanced C2-level auditing. Highest standard level."}
+  },
+  "special_authorities": {
+    "*ALLOBJ": {"risk": "CRITICAL", "description": "Bypasses all object authority checking. Equivalent to root."},
+    "*SECADM": {"risk": "CRITICAL", "description": "Can manage user profiles and security configuration."},
+    "*SAVSYS": {"risk": "HIGH", "description": "Can save/restore any object. Enables data exfiltration."},
+    "*JOBCTL": {"risk": "HIGH", "description": "Can manage any job on the system. Enables session manipulation."},
+    "*SPLCTL": {"risk": "MEDIUM", "description": "Can manage any spooled file. Potential data exposure."},
+    "*SERVICE": {"risk": "MEDIUM", "description": "Can use service tools. Enables low-level system access."},
+    "*AUDIT": {"risk": "HIGH", "description": "Can manage auditing. Could disable security monitoring."},
+    "*IOSYSCFG": {"risk": "HIGH", "description": "Can change system configuration. Enables security weakening."}
+  },
+  "public_authority_types": {
+    "*ALL": {"risk": "CRITICAL", "description": "Full control — read, write, delete, alter, manage, execute"},
+    "*CHANGE": {"risk": "HIGH", "description": "Read + write + delete + execute. No alter/manage."},
+    "*USE": {"risk": "MEDIUM", "description": "Read + execute only. Minimum useful authority."},
+    "*EXCLUDE": {"risk": "NONE", "description": "No access. The secure default for sensitive objects."}
+  },
+  "key_system_values": {
+    "QSECURITY": {"recommended": "40 or 50", "description": "System security level"},
+    "QPWDLVL": {"recommended": "3", "description": "Password level (3 = case-sensitive, long passwords)"},
+    "QAUDCTL": {"recommended": "*AUDLVL *OBJAUD *NOQTEMP", "description": "Audit control activation"},
+    "QAUDLVL": {"recommended": "*AUTFAIL *CREATE *DELETE *PGMADP *SAVRST *SECURITY *SERVICE *SYSMGT", "description": "System audit level"},
+    "QCRTAUT": {"recommended": "*USE or *EXCLUDE", "description": "Default public authority for new objects"},
+    "QLMTDEVSSN": {"recommended": "1", "description": "Limit device sessions per user"},
+    "QLMTSECOFR": {"recommended": "1", "description": "Limit QSECOFR to specific devices"},
+    "QINACTITV": {"recommended": "15-30", "description": "Inactive job timeout (minutes)"},
+    "QMAXSIGN": {"recommended": "3-5", "description": "Maximum sign-on attempts before disabling"}
+  },
+  "concepts": {
+    "adopted_authority": "When a program runs with USRPRF(*OWNER), it temporarily gains the owner's authority. This is the IBM i equivalent of setuid — powerful but dangerous if *PUBLIC can execute the program.",
+    "authorization_list": "Named lists of users and their authorities. The recommended way to manage group access instead of direct *PUBLIC grants.",
+    "library_list_resolution": "IBM i resolves unqualified object references by searching the library list in order: QSYS → system list → current library → user list. Objects found first in the list take precedence.",
+    "profile_swap": "APIs (QSYGETPH/QWTSETP) allow programs to switch the current thread's identity. If *PUBLIC has *USE on a profile, swapping may not require the password.",
+    "exit_programs": "Registered callback programs that execute at system events (sign-on, network access, etc.). Essential detective control but can be bypassed if not properly secured."
+  }
+}

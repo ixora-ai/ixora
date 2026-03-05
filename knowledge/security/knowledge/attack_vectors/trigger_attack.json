@@ -1,0 +1,30 @@
+{
+  "id": "trigger_attack",
+  "name": "Trigger-Based Attack",
+  "cwe": "CWE-284",
+  "severity_default": "CRITICAL",
+  "description": "Programs that adopt authority can be exploited via triggers. An attacker creates a trigger on a file used by an adopted-authority program, causing the trigger program to run under elevated authority. This allows privilege escalation without direct access to the adopted program.",
+  "authority_chain": [
+    "*PUBLIC has *OBJALTER or *ALL on a file used by an adopted-authority program",
+    "Attacker adds trigger to that file",
+    "Trigger program executes under the adopted authority context",
+    "Attacker gains elevated privileges"
+  ],
+  "mcp_tool": "list_db_files_exposed_to_trigger_attack",
+  "sql_services": ["QSYS2.OBJECT_PRIVILEGES", "QSYS2.TRIGGER_INFO"],
+  "gotchas": [
+    "Disabled user profiles with triggers still pose a risk if the profile owns files",
+    "QTEMP triggers are not persistent but can be recreated per-job",
+    "Check both *OBJALTER and *ALL authority — both allow trigger creation"
+  ],
+  "remediation": [
+    "GRTOBJAUT OBJ(library/file) OBJTYPE(*FILE) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "RMVPFTRG to remove unauthorized triggers",
+    "Review QAUDCTL/QAUDLVL for trigger auditing"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.1 - Adopted Authority Programs",
+    "nist_sp800_53": "AC-6 - Least Privilege",
+    "pci_dss": "7.1 - Limit access to system components"
+  }
+}
