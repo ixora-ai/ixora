@@ -2,6 +2,8 @@
 # Snapshot Restore Script for iAssist RAG PoC
 # Restores OpenSearch index from prebuilt snapshot on first boot
 # Idempotent - safe to run multiple times
+#
+# Prerequisites: download the snapshot with ./scripts/download-kb.sh
 
 set -e  # Exit on any error
 

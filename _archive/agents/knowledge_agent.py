@@ -10,7 +10,6 @@ Run:
 """
 
 from agno.agent import Agent
-from agno.models.openai import OpenAIChat
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import DEFAULT_MODEL_ID

@@ -28,11 +28,13 @@ Contains OpenSearch index snapshots with IBM i documentation.
 
 ### Obtaining Snapshots
 
-Snapshots should be copied from the iAssist_RAG project:
+Download the snapshot from the GitHub Release:
 
 ```bash
-cp -r /path/to/iAssist_RAG/artifacts/index/* artifacts/index/
+./scripts/download-kb.sh
 ```
+
+This fetches `kb-2026-02.tar.gz` (~917 MB) from the `kb-2026-02` release.
 
 **Snapshot Contents:**
 - Pre-indexed IBM i documentation
@@ -41,4 +43,4 @@ cp -r /path/to/iAssist_RAG/artifacts/index/* artifacts/index/
 
 ## Note
 
-These directories are excluded from git via `.gitignore` due to their large size. Make sure to download/copy these files before running the services.
+These directories are excluded from git via `.gitignore` due to their large size. Make sure to download these files before running the services.

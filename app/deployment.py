@@ -132,6 +132,10 @@ _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.security_devils_advocate", "security_devils_advocate"),
 )
 
+_RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = (
+    ("agents.knowledge_agent", "knowledge_agent"),
+)
+
 
 def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
     registry: dict[str, ComponentSpec] = {}
@@ -159,6 +163,18 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
                 ref("knowledge", "ibmi-knowledge"),
                 ref("knowledge", "security-knowledge"),
             ),
+        )
+        keys_by_module[module] = key
+
+    for module, attr in _RAG_AGENT_MODULES:
+        key = _agent_key(module)
+        if key in registry:
+            raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
+        registry[key] = ComponentSpec(
+            key,
+            module,
+            attr,
+            dependencies=(ref("knowledge", "ibmi-knowledge"),),
         )
         keys_by_module[module] = key
 
@@ -236,6 +252,7 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.security_researcher",
     "agents.security_analyst",
     "agents.security_devils_advocate",
+    "agents.knowledge_agent",
 )
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
