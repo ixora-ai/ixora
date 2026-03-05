@@ -1,0 +1,65 @@
+{
+  "description": "Severity classification criteria with context-aware modifiers",
+  "levels": {
+    "CRITICAL": {
+      "label": "Critical — Immediate Action Required",
+      "criteria": [
+        "Actively exploitable privilege escalation path",
+        "Chain of vulnerabilities leading to *ALLOBJ equivalent access",
+        "*PUBLIC *ALL on production data files",
+        "System library vulnerable to search path attack"
+      ],
+      "context_checks": [
+        "Is the vulnerable profile enabled? (disabled = downgrade to HIGH)",
+        "Is the file in a production schema? (test schemas = downgrade)",
+        "Is the command actually accessible via the user's library list?"
+      ]
+    },
+    "HIGH": {
+      "label": "High — Action Within 1 Week",
+      "criteria": [
+        "*PUBLIC write/delete/update on business data",
+        "Adopted authority programs with *PUBLIC *USE",
+        "Impersonation-vulnerable profiles with special authorities",
+        "Attack-vector commands (*PUBLIC *USE)"
+      ],
+      "context_checks": [
+        "How many users can actually reach this object?",
+        "Is there compensating control (exit program, journal auditing)?",
+        "Is the program actively called or legacy/unused?"
+      ]
+    },
+    "MEDIUM": {
+      "label": "Medium — Action Within 1 Month",
+      "criteria": [
+        "*PUBLIC read access on sensitive data",
+        "Excessive special authorities on service accounts",
+        "Missing audit configuration for security events",
+        "Non-standard password policy settings"
+      ],
+      "context_checks": [
+        "What is the data classification?",
+        "Is the account used interactively or only by batch?",
+        "Are compensating detective controls in place?"
+      ]
+    },
+    "LOW": {
+      "label": "Low — Informational / Best Practice",
+      "criteria": [
+        "Default system values not hardened",
+        "Informational deviation from CIS benchmark",
+        "*PUBLIC *USE on non-sensitive utility files",
+        "Missing optional audit journal entries"
+      ],
+      "context_checks": [
+        "Does the deviation actually increase risk in this environment?",
+        "Is there a documented business justification?"
+      ]
+    }
+  },
+  "escalation_rules": [
+    "Two or more HIGH findings that form an attack chain → escalate chain to CRITICAL",
+    "Any finding involving *ALLOBJ profile + exploitable path → CRITICAL",
+    "Disabled profile findings that enable other exploits → keep at original severity"
+  ]
+}

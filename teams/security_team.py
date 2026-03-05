@@ -1,8 +1,8 @@
 """
-IBM i Security Team
+IBM i Security Team v2
 
-Coordinates Security Assessment, Security Remediation, and Library List Security
-agents for comprehensive security analysis. Used as a sub-team in the triage router.
+Coordinated 3-agent security team: Researcher → Analyst → Devil's Advocate.
+Uses coordinate mode for sequential pipeline with optional re-scan loop.
 
 Usage:
     from teams.security_team import security_team
@@ -13,39 +13,49 @@ from agno.team.mode import TeamMode
 
 from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID
-from agents.library_list_security_agent import library_list_team_member
-from agents.security_assessment_agent import security_assessment_team_member
-from agents.security_remediation_agent import security_remediation_team_member
-from agents.utils.toolsets import collect_tools, slack_tools
+from agents.learn import get_team_learning
+from agents.security_analyst import security_analyst_team_member
+from agents.security_devils_advocate import security_devils_advocate_team_member
+from agents.security_researcher import security_researcher_team_member
 
 security_team = Team(
-    name="IBM i Security Team",
+    name="IBM i Security Team v2",
     mode=TeamMode.coordinate,
     model=get_model(model_id=DEFAULT_MODEL_ID),
-    delegate_to_all_members=True,
     description=(
-        "Coordinated security team that combines vulnerability assessment, "
-        "remediation, and library list security analysis for comprehensive "
-        "security evaluations."
+        "Coordinated security team that performs comprehensive IBM i security "
+        "assessments through a researcher → analyst → devil's advocate pipeline "
+        "with adversarial review and optional re-scan."
     ),
     instructions=[
-        "You coordinate three security specialists: Assessment, Remediation, and Library List Security.",
-        "For vulnerability scanning and discovery, delegate to the Security Assessment specialist.",
-        "For remediation actions (lockdown, audit refresh), delegate to the Security Remediation specialist.",
-        "For library list configuration and search path attack questions, "
-        "delegate to the Library List Security specialist.",
-        "For comprehensive security reviews, delegate to ALL members.",
-        "Synthesize findings from all into a unified security assessment.",
-        "You have Slack tools to send messages and read channel history. "
-        "Only send Slack messages when the user explicitly asks (e.g., 'post findings to #security-alerts'). "
-        "Summarize findings by severity when posting — do not dump raw scan results.",
+        "You coordinate three security specialists in a sequential pipeline.",
+        "",
+        "## Pipeline",
+        "1. **Researcher** scans all 10 attack vectors and saves raw findings",
+        "2. **Analyst** interprets findings into severity-rated insights with attack chains",
+        "3. **Devil's Advocate** reviews for false positives, coverage gaps, and assumptions",
+        "",
+        "## Re-scan Protocol",
+        "If the Devil's Advocate verdict is RE-SCAN (coverage gaps found):",
+        "- Send the Researcher back to scan ONLY the missing vectors",
+        "- Then have the Analyst update the assessment",
+        "- Maximum 1 re-scan loop to prevent infinite cycles",
+        "",
+        "## Final Report",
+        "After the pipeline completes (including any re-scan), synthesize all outputs",
+        "into a final security assessment report that includes:",
+        "- Executive summary with security posture rating",
+        "- All findings by severity with compliance mapping",
+        "- Attack chains detected",
+        "- DA review notes and any adjustments made",
+        "- Coverage confirmation (all 10 vectors scanned)",
     ],
-    tools=collect_tools(slack_tools()),
     members=[
-        security_assessment_team_member,
-        security_remediation_team_member,
-        library_list_team_member,
+        security_researcher_team_member,
+        security_analyst_team_member,
+        security_devils_advocate_team_member,
     ],
+    learning=get_team_learning(),
     markdown=True,
     show_members_responses=True,
 )

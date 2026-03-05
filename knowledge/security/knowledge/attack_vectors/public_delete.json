@@ -1,0 +1,29 @@
+{
+  "id": "public_delete",
+  "name": "Unrestricted Public Delete Access",
+  "cwe": "CWE-284",
+  "severity_default": "HIGH",
+  "description": "Database files where *PUBLIC has delete authority (*OBJOPR + *DLT) allow any authenticated user to remove records. This enables denial of service through data destruction and integrity attacks.",
+  "authority_chain": [
+    "*PUBLIC has *OBJOPR and *DLT on a database file",
+    "Any authenticated user can DELETE records",
+    "Data loss or denial of service"
+  ],
+  "mcp_tool": "list_db_files_deletable_by_any_user",
+  "sql_services": ["QSYS2.OBJECT_PRIVILEGES"],
+  "gotchas": [
+    "*PUBLIC *ALL includes delete — common in legacy environments",
+    "CLRPFM (clear physical file member) is even more destructive",
+    "Dependent logical files may prevent some deletes but not all"
+  ],
+  "remediation": [
+    "GRTOBJAUT OBJ(library/file) OBJTYPE(*FILE) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "Implement journaling with IMAGES(*BOTH) for recovery",
+    "Review application-level delete controls"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.2 - Object Authority",
+    "nist_sp800_53": "AC-3 - Access Enforcement",
+    "pci_dss": "7.1 - Limit access to system components"
+  }
+}

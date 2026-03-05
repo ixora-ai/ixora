@@ -1,0 +1,30 @@
+{
+  "id": "adopted_authority",
+  "name": "Adopted Authority Escalation",
+  "cwe": "CWE-269",
+  "severity_default": "HIGH",
+  "description": "Programs compiled with USRPRF(*OWNER) adopt the authority of the program owner during execution. If such programs have *PUBLIC *USE or greater, any user can execute them and temporarily gain the owner's authority — potentially *ALLOBJ.",
+  "authority_chain": [
+    "Program compiled with USRPRF(*OWNER) owned by a powerful profile",
+    "*PUBLIC has *USE or greater on the program",
+    "Any authenticated user can run the program",
+    "While running, the user has the owner's authority"
+  ],
+  "mcp_tool": "list_adopted_authority_programs_with_public_access",
+  "sql_services": ["QSYS2.PROGRAM_INFO", "QSYS2.OBJECT_PRIVILEGES"],
+  "gotchas": [
+    "USRPRF(*OWNER) is the default for ILE programs — many programs adopt unknowingly",
+    "The risk compounds with trigger attacks",
+    "Service programs (*SRVPGM) also adopt authority"
+  ],
+  "remediation": [
+    "CHGPGM PGM(library/program) USRPRF(*USER) where possible",
+    "GRTOBJAUT OBJ(library/program) OBJTYPE(*PGM) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "Use authorization lists for controlled access"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.1 - Adopted Authority Programs",
+    "nist_sp800_53": "AC-6(1) - Authorize Access to Security Functions",
+    "pci_dss": "7.2 - Establish an access control system"
+  }
+}

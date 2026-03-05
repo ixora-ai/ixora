@@ -1,0 +1,29 @@
+{
+  "id": "public_write",
+  "name": "Unrestricted Public Write Access",
+  "cwe": "CWE-284",
+  "severity_default": "HIGH",
+  "description": "Database files where *PUBLIC has write authority (*OBJOPR + *ADD) allow any authenticated user to insert records. This enables data injection, log poisoning, and integrity violations.",
+  "authority_chain": [
+    "*PUBLIC has *OBJOPR and *ADD on a database file",
+    "Any authenticated user can INSERT into the file",
+    "Data integrity is compromised"
+  ],
+  "mcp_tool": "list_db_files_writable_by_any_user",
+  "sql_services": ["QSYS2.OBJECT_PRIVILEGES"],
+  "gotchas": [
+    "Journal files may record the insertion but the damage is already done",
+    "Trigger programs on writable files compound the risk",
+    "*PUBLIC *CHANGE includes *ADD — check for that too"
+  ],
+  "remediation": [
+    "GRTOBJAUT OBJ(library/file) OBJTYPE(*FILE) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "Review application requirements for write access",
+    "Implement journaling for audit trail"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.2 - Object Authority",
+    "nist_sp800_53": "AC-3 - Access Enforcement",
+    "pci_dss": "7.1 - Limit access to system components"
+  }
+}

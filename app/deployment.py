@@ -122,41 +122,15 @@ def _workflow_key(module: str, *, fallback: str | None = None) -> str:
 # Agent registry (single source of truth: module AGENT_ID)
 # ---------------------------------------------------------------------------
 
-_AGENT_WITH_EXPLICIT_KEY: tuple[tuple[str, str, str, tuple[ComponentRef, ...]], ...] = (
-    ("pal", "agents.pal", "pal", (ref("knowledge", "pal-knowledge"),)),
-    ("knowledge-agent", "agents.knowledge_agent", "knowledge_agent", ()),
-)
+_AGENT_WITH_EXPLICIT_KEY: tuple[
+    tuple[str, str, str, tuple[ComponentRef, ...]], ...
+] = ()
 
 _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
-    ("agents.application_agent", "application_agent"),
-    ("agents.backup_agent", "backup_agent"),
-    ("agents.communication_agent", "communication_agent"),
-    ("agents.db_application_agent", "db_application_agent"),
-    ("agents.db_performance_agent", "db_performance_agent"),
-    ("agents.db_utility_agent", "db_utility_agent"),
-    ("agents.ifs_agent", "ifs_agent"),
-    ("agents.job_agent", "job_agent"),
-    ("agents.journal_agent", "journal_agent"),
-    ("agents.message_queue_agent", "message_queue_agent"),
-    ("agents.migration_agent", "migration_agent"),
-    ("agents.mirror_agent", "mirror_agent"),
-    ("agents.object_agent", "object_agent"),
-    ("agents.performance_agent", "performance_agent"),
-    ("agents.ptf_agent", "ptf_agent"),
-    ("agents.sample_data_agent", "sample_agent"),
-    ("agents.security_assessment_agent", "security_assessment_agent"),
-    ("agents.security_remediation_agent", "security_remediation_agent"),
-    ("agents.skills_agent", "skills_agent"),
-    ("agents.spool_agent", "spool_agent"),
-    ("agents.storage_agent", "storage_agent"),
-    ("agents.sysadmin_agent", "sysadmin_agent"),
-    ("agents.system_config_agent", "system_config_agent"),
-    ("agents.system_health_agent", "system_health_agent"),
-    ("agents.text2sql_agent", "text2sql_agent"),
-    ("agents.library_list_security_agent", "library_list_agent"),
+    ("agents.security_researcher", "security_researcher"),
+    ("agents.security_analyst", "security_analyst"),
+    ("agents.security_devils_advocate", "security_devils_advocate"),
 )
-
-_IBMI_AGENTS_WITHOUT_KNOWLEDGE_DEP: set[str] = {"agents.skills_agent"}
 
 
 def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
@@ -177,10 +151,15 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
         key = _agent_key(module)
         if key in registry:
             raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        ibmi_deps: tuple[ComponentRef, ...] = ()
-        if module not in _IBMI_AGENTS_WITHOUT_KNOWLEDGE_DEP:
-            ibmi_deps = (ref("knowledge", "ibmi-knowledge"),)
-        registry[key] = ComponentSpec(key, module, attr, dependencies=ibmi_deps)
+        registry[key] = ComponentSpec(
+            key,
+            module,
+            attr,
+            dependencies=(
+                ref("knowledge", "ibmi-knowledge"),
+                ref("knowledge", "security-knowledge"),
+            ),
+        )
         keys_by_module[module] = key
 
     return registry, keys_by_module
@@ -203,13 +182,7 @@ def _agent_ref(module: str) -> ComponentRef:
 # ---------------------------------------------------------------------------
 
 _WORKFLOW_DEFS: tuple[tuple[str, str, str], ...] = (
-    ("workflows.security_compliance", "security_compliance", "security-compliance"),
-    (
-        "workflows.performance_investigation",
-        "performance_investigation",
-        "performance-investigation",
-    ),
-    ("workflows.system_health_check", "system_health_check", "system-health-check"),
+    ("workflows.security_assessment", "security_assessment", "security-assessment-v2"),
 )
 
 WORKFLOWS: dict[str, ComponentSpec] = {}
@@ -230,101 +203,25 @@ def _workflow_ref(module: str) -> ComponentRef:
 
 
 TEAMS: dict[str, ComponentSpec] = {
-    "ibmi-team": ComponentSpec(
-        "ibmi-team",
-        "teams.ibmi_team",
-        "ibmi_team",
-        dependencies=(
-            ref("teams", "security-team"),
-            ref("teams", "operations-team"),
-            ref("teams", "database-team"),
-            ref("teams", "navigation-team"),
-            _agent_ref("agents.sample_data_agent"),
-            _workflow_ref("workflows.security_compliance"),
-            _workflow_ref("workflows.performance_investigation"),
-            _workflow_ref("workflows.system_health_check"),
-            ref("knowledge", "ibmi-knowledge"),
-        ),
-    ),
-    "security-team": ComponentSpec(
-        "security-team",
+    "security-team-v2": ComponentSpec(
+        "security-team-v2",
         "teams.security_team",
         "security_team",
         dependencies=(
-            _agent_ref("agents.security_assessment_agent"),
-            _agent_ref("agents.security_remediation_agent"),
-            _agent_ref("agents.library_list_security_agent"),
-        ),
-    ),
-    "operations-team": ComponentSpec(
-        "operations-team",
-        "teams.operations_team",
-        "operations_team",
-        dependencies=(
-            _agent_ref("agents.performance_agent"),
-            _agent_ref("agents.ptf_agent"),
-            _agent_ref("agents.job_agent"),
-            _agent_ref("agents.system_health_agent"),
-        ),
-    ),
-    "database-team": ComponentSpec(
-        "database-team",
-        "teams.database_team",
-        "database_team",
-        dependencies=(
-            _agent_ref("agents.text2sql_agent"),
-            _agent_ref("agents.sysadmin_agent"),
-        ),
-    ),
-    "navigation-team": ComponentSpec(
-        "navigation-team",
-        "teams.navigation_team",
-        "navigation_team",
-        dependencies=(
-            _agent_ref("agents.object_agent"),
-            _agent_ref("agents.ifs_agent"),
-            _agent_ref("agents.message_queue_agent"),
-            _agent_ref("agents.journal_agent"),
-        ),
-    ),
-    "ibmi-swarm": ComponentSpec(
-        "ibmi-swarm",
-        "teams.ibmi_swarm",
-        "ibmi_swarm",
-        dependencies=(
-            _agent_ref("agents.application_agent"),
-            _agent_ref("agents.backup_agent"),
-            _agent_ref("agents.communication_agent"),
-            _agent_ref("agents.db_application_agent"),
-            _agent_ref("agents.db_performance_agent"),
-            _agent_ref("agents.db_utility_agent"),
-            _agent_ref("agents.ifs_agent"),
-            _agent_ref("agents.job_agent"),
-            _agent_ref("agents.journal_agent"),
-            _agent_ref("agents.library_list_security_agent"),
-            _agent_ref("agents.message_queue_agent"),
-            _agent_ref("agents.migration_agent"),
-            _agent_ref("agents.mirror_agent"),
-            _agent_ref("agents.object_agent"),
-            _agent_ref("agents.performance_agent"),
-            _agent_ref("agents.ptf_agent"),
-            _agent_ref("agents.sample_data_agent"),
-            _agent_ref("agents.security_assessment_agent"),
-            _agent_ref("agents.security_remediation_agent"),
-            _agent_ref("agents.spool_agent"),
-            _agent_ref("agents.storage_agent"),
-            _agent_ref("agents.sysadmin_agent"),
-            _agent_ref("agents.system_config_agent"),
-            _agent_ref("agents.system_health_agent"),
-            _agent_ref("agents.text2sql_agent"),
+            _agent_ref("agents.security_researcher"),
+            _agent_ref("agents.security_analyst"),
+            _agent_ref("agents.security_devils_advocate"),
             ref("knowledge", "ibmi-knowledge"),
+            ref("knowledge", "security-knowledge"),
         ),
     ),
 }
 
 KNOWLEDGE: dict[str, ComponentSpec] = {
-    "pal-knowledge": ComponentSpec("pal-knowledge", "agents.pal", "pal_knowledge"),
     "ibmi-knowledge": ComponentSpec("ibmi-knowledge", "agents.learn", "ibmi_knowledge"),
+    "security-knowledge": ComponentSpec(
+        "security-knowledge", "knowledge.security.knowledge_base", "security_knowledge"
+    ),
 }
 
 REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
@@ -336,50 +233,20 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
 _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
-    "agents.pal",
-    "agents.knowledge_agent",
-    "agents.application_agent",
-    "agents.backup_agent",
-    "agents.communication_agent",
-    "agents.db_application_agent",
-    "agents.db_performance_agent",
-    "agents.db_utility_agent",
-    "agents.ifs_agent",
-    "agents.job_agent",
-    "agents.journal_agent",
-    "agents.message_queue_agent",
-    "agents.migration_agent",
-    "agents.mirror_agent",
-    "agents.object_agent",
-    "agents.performance_agent",
-    "agents.ptf_agent",
-    "agents.sample_data_agent",
-    "agents.security_assessment_agent",
-    "agents.security_remediation_agent",
-    "agents.skills_agent",
-    "agents.spool_agent",
-    "agents.storage_agent",
-    "agents.sysadmin_agent",
-    "agents.system_config_agent",
-    "agents.system_health_agent",
-    "agents.text2sql_agent",
+    "agents.security_researcher",
+    "agents.security_analyst",
+    "agents.security_devils_advocate",
 )
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
-    "teams": [
-        "ibmi-team",
-        "security-team",
-        "operations-team",
-        "database-team",
-        "navigation-team",
-    ],
+    "teams": ["security-team-v2"],
     "workflows": [
-        _WORKFLOW_KEYS_BY_MODULE["workflows.security_compliance"],
-        _WORKFLOW_KEYS_BY_MODULE["workflows.performance_investigation"],
-        _WORKFLOW_KEYS_BY_MODULE["workflows.system_health_check"],
+        _WORKFLOW_KEYS_BY_MODULE.get(
+            "workflows.security_assessment", "security-assessment-v2"
+        )
     ],
-    "knowledge": ["pal-knowledge", "ibmi-knowledge"],
+    "knowledge": ["ibmi-knowledge", "security-knowledge"],
 }
 
 KIND_ORDER: dict[ComponentKind, list[str]] = {

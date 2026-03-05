@@ -1,0 +1,83 @@
+"""Introspect Security Tool — provides pre-built SQL recipes for security config inspection.
+
+Returns a dictionary of SQL queries the researcher agent can execute via
+execute_sql to gather baseline security configuration data.
+"""
+
+from __future__ import annotations
+
+import json
+
+from agno.tools.function import Function
+
+
+def create_introspect_security_tool() -> Function:
+    """Create a tool that returns security inspection SQL recipes."""
+
+    def introspect_security(category: str = "all") -> str:
+        """Get pre-built SQL recipes for IBM i security configuration inspection.
+
+        Args:
+            category: One of 'security_level', 'password', 'audit', 'authority', 'all'.
+
+        Returns:
+            JSON object with SQL queries and descriptions.
+        """
+        recipes: dict[str, dict[str, str]] = {
+            "security_level": {
+                "description": "Current system security level and related values",
+                "sql": (
+                    "SELECT SYSTEM_VALUE_NAME, CURRENT_CHARACTER_VALUE "
+                    "FROM QSYS2.SYSTEM_VALUE_INFO "
+                    "WHERE SYSTEM_VALUE_NAME IN ('QSECURITY', 'QCRTAUT', 'QPWDLVL', "
+                    "'QLMTDEVSSN', 'QLMTSECOFR', 'QINACTITV', 'QMAXSIGN') "
+                    "ORDER BY SYSTEM_VALUE_NAME"
+                ),
+            },
+            "password": {
+                "description": "Password policy system values",
+                "sql": (
+                    "SELECT SYSTEM_VALUE_NAME, CURRENT_CHARACTER_VALUE "
+                    "FROM QSYS2.SYSTEM_VALUE_INFO "
+                    "WHERE SYSTEM_VALUE_NAME LIKE 'QPWD%' "
+                    "ORDER BY SYSTEM_VALUE_NAME"
+                ),
+            },
+            "audit": {
+                "description": "Audit configuration system values",
+                "sql": (
+                    "SELECT SYSTEM_VALUE_NAME, CURRENT_CHARACTER_VALUE "
+                    "FROM QSYS2.SYSTEM_VALUE_INFO "
+                    "WHERE SYSTEM_VALUE_NAME IN ('QAUDCTL', 'QAUDLVL', 'QAUDLVL2', "
+                    "'QAUDENDACN', 'QAUDFRCLVL', 'QCRTOBJAUD') "
+                    "ORDER BY SYSTEM_VALUE_NAME"
+                ),
+            },
+            "authority": {
+                "description": "Users with special authorities summary",
+                "sql": (
+                    "SELECT SPECIAL_AUTHORITY, COUNT(*) AS USER_COUNT "
+                    "FROM QSYS2.USER_INFO, "
+                    "TABLE(SYSTOOLS.SPLIT(SPECIAL_AUTHORITIES, ' ')) AS T(SPECIAL_AUTHORITY) "
+                    "WHERE STATUS = '*ENABLED' "
+                    "GROUP BY SPECIAL_AUTHORITY "
+                    "ORDER BY USER_COUNT DESC"
+                ),
+            },
+        }
+
+        category = category.strip().lower()
+        if category == "all":
+            result = recipes
+        elif category in recipes:
+            result = {category: recipes[category]}
+        else:
+            return json.dumps(
+                {
+                    "error": f"Unknown category '{category}'. Choose from: {', '.join(sorted(recipes.keys()))}, all"
+                }
+            )
+
+        return json.dumps(result, indent=2)
+
+    return Function.from_callable(introspect_security)

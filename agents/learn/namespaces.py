@@ -35,6 +35,11 @@ class Namespace:
     SYS_CONFIG = "sys_config"
     SYSADMIN = "sysadmin"
 
+    # Security v2 domains
+    SECURITY_RESEARCH = "security_research"
+    SECURITY_ANALYSIS = "security_analysis"
+    SECURITY_REVIEW = "security_review"
+
     # Team domain
     GLOBAL = "global"
 
@@ -65,6 +70,9 @@ class Namespace:
             "Security Remediation",
             "Library List Security",
         ],
+        SECURITY_RESEARCH: ["Security Researcher"],
+        SECURITY_ANALYSIS: ["Security Analyst"],
+        SECURITY_REVIEW: ["Security Devil's Advocate"],
         SKILLS: ["Management Skills"],
         SPOOL: ["Spool File Manager"],
         SQL: ["Text-to-SQL"],
