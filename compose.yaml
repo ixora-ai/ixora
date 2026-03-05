@@ -170,6 +170,32 @@ services:
     networks:
       - agentos
 
+  opensearch-init:
+    image: opensearchproject/opensearch:2.12.0
+    container_name: opensearch-init
+    restart: "no"
+    volumes:
+      - ./artifacts/index:/usr/share/opensearch/snapshots:rw
+      - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro
+    environment:
+      - OPENSEARCH_HOST=opensearch
+      - OPENSEARCH_PORT=9200
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -e
+        cd /usr/share/opensearch/snapshots
+        if [ ! -f index.latest ]; then
+          echo "[INIT] Extracting snapshot archive..."
+          tar -xzf kb-2026-02.tar.gz
+        fi
+        bash /usr/local/bin/restore-snapshot.sh
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - agentos
+
   rag-api:
     image: ixora-rag-api:${IMAGE_TAG:-latest}
     build:
@@ -189,8 +215,8 @@ services:
     volumes:
       - ./artifacts/models:/models:ro
     depends_on:
-      opensearch:
-        condition: service_healthy
+      opensearch-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
       interval: 30s
