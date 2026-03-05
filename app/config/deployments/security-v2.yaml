@@ -10,3 +10,4 @@ workflows:
   - security-assessment-v2
 knowledge:
   - ibmi-knowledge
+  - security-knowledge

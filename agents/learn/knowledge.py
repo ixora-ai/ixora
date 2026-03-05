@@ -7,24 +7,14 @@ domain-specific insights tagged with a namespace; the team reads across all
 namespaces using namespace="global".
 
 Tables (auto-created on first use):
-  - ibmi_learned_knowledge  — PgVector embeddings + metadata
-  - ibmi_learned_contents   — Full document content storage
+  - ibmi_learned_knowledge           — PgVector embeddings + metadata
+  - ibmi_learned_knowledge_contents  — Full document content storage
 """
 
-from agno.knowledge import Knowledge
-from agno.vectordb.pgvector import PgVector, SearchType
+from knowledge.factory import create_knowledge
 
-from agents.base import get_embedder
-from db import db_url, get_postgres_db
-
-ibmi_knowledge = Knowledge(
+ibmi_knowledge = create_knowledge(
     name="IBM i Learned Knowledge",
-    vector_db=PgVector(
-        db_url=db_url,
-        table_name="ibmi_learned_knowledge",
-        search_type=SearchType.hybrid,
-        embedder=get_embedder(),
-    ),
+    table_name="ibmi_learned_knowledge",
     max_results=10,
-    contents_db=get_postgres_db(contents_table="ibmi_learned_contents"),
 )

@@ -24,6 +24,7 @@ from agents.utils.common import (
 from agents.utils.toolsets import collect_tools, exa_tools
 from db.session import db_url
 from knowledge.security.context.security_rules import SECURITY_RULES_CONTEXT
+from knowledge.security.knowledge_base import security_knowledge
 
 # =============================================================================
 # Agent Configuration
@@ -48,8 +49,9 @@ security intelligence.
 ## Workflow
 
 ### 1. Search Knowledge First
-Call `search_learnings` and `search_all_learnings` for past analysis patterns
-and known environment-specific context.
+Your knowledge base is searched automatically before each response. You can also
+call `search_knowledge_base` for severity criteria, compliance mappings, and past
+analysis. Use `search_learnings` for patterns discovered in previous sessions.
 
 ### 2. Severity Classification
 Apply the severity criteria below with CONTEXT CHECKS:
@@ -157,6 +159,8 @@ security_analyst = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
+    knowledge=security_knowledge,
+    search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),
     learning=get_agent_learning(Namespace.SECURITY_ANALYSIS),
     **_AGENT_DEFAULTS,

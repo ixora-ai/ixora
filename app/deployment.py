@@ -152,7 +152,13 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
         if key in registry:
             raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
         registry[key] = ComponentSpec(
-            key, module, attr, dependencies=(ref("knowledge", "ibmi-knowledge"),)
+            key,
+            module,
+            attr,
+            dependencies=(
+                ref("knowledge", "ibmi-knowledge"),
+                ref("knowledge", "security-knowledge"),
+            ),
         )
         keys_by_module[module] = key
 
@@ -206,12 +212,16 @@ TEAMS: dict[str, ComponentSpec] = {
             _agent_ref("agents.security_analyst"),
             _agent_ref("agents.security_devils_advocate"),
             ref("knowledge", "ibmi-knowledge"),
+            ref("knowledge", "security-knowledge"),
         ),
     ),
 }
 
 KNOWLEDGE: dict[str, ComponentSpec] = {
     "ibmi-knowledge": ComponentSpec("ibmi-knowledge", "agents.learn", "ibmi_knowledge"),
+    "security-knowledge": ComponentSpec(
+        "security-knowledge", "knowledge.security.knowledge_base", "security_knowledge"
+    ),
 }
 
 REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
@@ -236,7 +246,7 @@ LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
             "workflows.security_assessment", "security-assessment-v2"
         )
     ],
-    "knowledge": ["ibmi-knowledge"],
+    "knowledge": ["ibmi-knowledge", "security-knowledge"],
 }
 
 KIND_ORDER: dict[ComponentKind, list[str]] = {

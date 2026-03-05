@@ -18,7 +18,7 @@ from agents.config import (
     SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
 )
-from agents.learn import Namespace, get_agent_learning, ibmi_knowledge
+from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
     DATA_HANDLING,
@@ -31,6 +31,7 @@ from agents.utils.common import (
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
 from db.session import db_url
 from knowledge.security.context.security_model import SECURITY_MODEL_STR
+from knowledge.security.knowledge_base import security_knowledge
 from knowledge.security.tools import (
     create_introspect_security_tool,
     create_save_finding_tool,
@@ -58,8 +59,9 @@ to discover and document raw security facts — not to interpret them.
 ## Workflow
 
 ### 1. Search Knowledge First
-Before any scan, call `search_learnings` and `search_all_learnings` for relevant
-past findings. Avoid duplicating work already captured.
+Your knowledge base is searched automatically before each response. You can also
+call `search_knowledge_base` for attack vector details, compliance rules, and past
+findings. Use `search_learnings` for patterns discovered in previous sessions.
 
 ### 2. Baseline Security Configuration
 Use `introspect_security` with category="all" to gather system security values
@@ -118,7 +120,7 @@ tools = collect_tools(
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),
-    create_save_finding_tool(ibmi_knowledge),
+    create_save_finding_tool(security_knowledge),
     create_introspect_security_tool(),
 )
 
@@ -133,6 +135,8 @@ security_researcher = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
+    knowledge=security_knowledge,
+    search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),
     learning=get_agent_learning(Namespace.SECURITY_RESEARCH),
     **_AGENT_DEFAULTS,

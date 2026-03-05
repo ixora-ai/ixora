@@ -1,12 +1,12 @@
 """Save Finding Tool — persists validated security findings to the knowledge base.
 
 Factory function creates a closure-based tool with access to the shared
-Knowledge instance. Pattern adapted from Dash's save_query.py.
+Knowledge instance. Uses the Knowledge.insert() API to ensure findings are
+written to both the vector DB and contents DB.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -85,7 +85,7 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
-        content = (
+        text = (
             f"[{severity}] {title}\n"
             f"Vector: {attack_vector_id}\n"
             f"Description: {description}\n"
@@ -95,16 +95,11 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
         )
 
         try:
-            from agno.knowledge.document import Document
-
-            doc = Document(
-                content=content,
+            knowledge.insert(
                 name=f"finding:{attack_vector_id}:{title[:50]}",
-                meta_data=finding,
+                text_content=text,
+                metadata=finding,
             )
-            content_hash = hashlib.md5(content.encode()).hexdigest()
-            if knowledge.vector_db is not None:
-                knowledge.vector_db.upsert(content_hash=content_hash, documents=[doc])
             logger.info("Saved finding: %s [%s]", title, severity)
             return f"Finding saved: [{severity}] {title}"
         except Exception as e:

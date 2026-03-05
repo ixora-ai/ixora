@@ -24,6 +24,7 @@ from agents.utils.common import (
 from agents.utils.toolsets import collect_tools, exa_tools
 from db.session import db_url
 from knowledge.security.context.security_model import SECURITY_MODEL_STR
+from knowledge.security.knowledge_base import security_knowledge
 
 # =============================================================================
 # Agent Configuration
@@ -162,6 +163,8 @@ security_devils_advocate = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
+    knowledge=security_knowledge,
+    search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),
     learning=get_agent_learning(Namespace.SECURITY_REVIEW),
     **_AGENT_DEFAULTS,
