@@ -1,0 +1,11 @@
+include_dependencies: true
+
+agents:
+  - ibmi-security-researcher
+  - ibmi-security-analyst
+  - ibmi-security-devils-advocate
+teams:
+  - security-team-v2
+workflows: []
+knowledge:
+  - ibmi-knowledge
