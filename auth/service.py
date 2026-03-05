@@ -18,10 +18,10 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from db.url import db_url
+from db.engine import get_engine
 
 logger = logging.getLogger(__name__)
 
@@ -55,15 +55,11 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys (key_hash)
 """)
 
 
-def _get_engine() -> Engine:
-    return create_engine(db_url, pool_pre_ping=True, pool_size=5, max_overflow=2)
-
-
 class AuthService:
     """Manages API key lifecycle — create, verify, revoke, rotate, list."""
 
     def __init__(self, engine: Engine | None = None) -> None:
-        self.engine = engine or _get_engine()
+        self.engine = engine or get_engine()
         self._ensure_table()
 
     def _ensure_table(self) -> None:

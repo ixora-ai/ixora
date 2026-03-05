@@ -11,6 +11,7 @@ Credentials are encrypted at rest and never returned in API responses.
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
@@ -52,10 +53,6 @@ class CreateConnectionRequest(BaseModel):
     password: str = Field(
         ..., min_length=1, max_length=512, description="IBM i password"
     )
-    mcp_server_url: str | None = Field(
-        None,
-        description="Custom MCP server URL (default: shared instance)",
-    )
     is_default: bool = Field(
         False, description="Set as the default connection for this API key"
     )
@@ -67,7 +64,6 @@ class UpdateConnectionRequest(BaseModel):
     port: int | None = Field(None, ge=1, le=65535)
     user: str | None = Field(None, min_length=1, max_length=128)
     password: str | None = Field(None, min_length=1, max_length=512)
-    mcp_server_url: str | None = None
 
 
 class ConnectionResponse(BaseModel):
@@ -76,8 +72,7 @@ class ConnectionResponse(BaseModel):
     name: str
     host: str
     port: int
-    ibmi_user: str  # Decrypted username (not a secret)
-    mcp_server_url: str | None = None
+    ibmi_user: str
     is_default: bool
     is_active: bool
     created_at: Any
@@ -91,25 +86,18 @@ class TestConnectionResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Singleton services (lazy init)
+# Shared service singletons
 # ---------------------------------------------------------------------------
 
-_conn_service: ConnectionsService | None = None
-_token_manager: MCPTokenManager | None = None
 
-
+@lru_cache(maxsize=1)
 def _get_conn_service() -> ConnectionsService:
-    global _conn_service
-    if _conn_service is None:
-        _conn_service = ConnectionsService()
-    return _conn_service
+    return ConnectionsService()
 
 
+@lru_cache(maxsize=1)
 def _get_token_manager() -> MCPTokenManager:
-    global _token_manager
-    if _token_manager is None:
-        _token_manager = MCPTokenManager()
-    return _token_manager
+    return MCPTokenManager()
 
 
 def _get_api_key_id(request: Request) -> UUID:
@@ -133,10 +121,7 @@ async def create_connection(
     body: CreateConnectionRequest,
     request: Request,
 ) -> dict[str, Any]:
-    """Register a new IBM i system connection.
-
-    Credentials are encrypted before storage. The password is never returned.
-    """
+    """Register a new IBM i system connection."""
     api_key_id = _get_api_key_id(request)
     svc = _get_conn_service()
 
@@ -148,7 +133,6 @@ async def create_connection(
             ibmi_user=body.user,
             ibmi_password=body.password,
             port=body.port,
-            mcp_server_url=body.mcp_server_url,
             is_default=body.is_default,
         )
     except Exception as exc:
@@ -197,14 +181,11 @@ async def update_connection(
         port=body.port,
         ibmi_user=body.user,
         ibmi_password=body.password,
-        mcp_server_url=body.mcp_server_url,
     )
     if result is None:
         raise HTTPException(status_code=404, detail="Connection not found")
 
-    # Invalidate cached MCP token since credentials may have changed
     _get_token_manager().invalidate(connection_id)
-
     return result
 
 
@@ -236,11 +217,7 @@ async def set_default_connection(
 
 @connections_router.post("/{connection_id}/test", response_model=TestConnectionResponse)
 async def test_connection(connection_id: UUID, request: Request) -> dict[str, Any]:
-    """Test a connection by attempting MCP server authentication.
-
-    This verifies that the stored credentials can successfully authenticate
-    against the IBM i system via the MCP server's RSA auth flow.
-    """
+    """Test a connection by attempting MCP server authentication."""
     api_key_id = _get_api_key_id(request)
     svc = _get_conn_service()
     tm = _get_token_manager()
@@ -250,19 +227,16 @@ async def test_connection(connection_id: UUID, request: Request) -> dict[str, An
         raise HTTPException(status_code=404, detail="Connection not found")
 
     try:
-        # Attempt to get a token — this exercises the full auth flow
         await tm.get_token(
             connection_id=connection_id,
             host=creds["host"],
             port=creds["port"],
             user=creds["user"],
             password=creds["password"],
-            mcp_server_url=creds.get("mcp_server_url"),
         )
         svc.touch_last_connected(connection_id)
         return {"success": True, "message": "Connection successful"}
     except MCPAuthError as exc:
-        # Invalidate any partial cache
         tm.invalidate(connection_id)
         return {"success": False, "message": str(exc)}
     except Exception as exc:

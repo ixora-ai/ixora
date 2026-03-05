@@ -14,11 +14,11 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from auth.encryption import decrypt_credential, encrypt_credential
-from db.url import db_url
+from db.engine import get_engine
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,6 @@ CREATE TABLE IF NOT EXISTS system_connections (
     port            INTEGER NOT NULL DEFAULT 8076,
     ibmi_user       TEXT NOT NULL,
     ibmi_password   TEXT NOT NULL,
-    mcp_server_url  VARCHAR(512),
     is_default      BOOLEAN NOT NULL DEFAULT FALSE,
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -50,16 +49,17 @@ CREATE INDEX IF NOT EXISTS idx_system_connections_api_key
 ON system_connections (api_key_id)
 """)
 
-
-def _get_engine() -> Engine:
-    return create_engine(db_url, pool_pre_ping=True, pool_size=5, max_overflow=2)
+# Columns returned in non-credential queries
+_SAFE_COLUMNS = (
+    "id, api_key_id, name, host, port, ibmi_user,"
+    " is_default, is_active, created_at, updated_at, last_connected"
+)
 
 
 def _row_to_dict(row: Any) -> dict[str, Any]:
     """Convert a SQLAlchemy row mapping to a dict, excluding encrypted fields."""
     d = dict(row)
     d.pop("ibmi_password", None)
-    # Decrypt user for display (it's not a secret, just encrypted at rest)
     if "ibmi_user" in d:
         try:
             d["ibmi_user"] = decrypt_credential(d["ibmi_user"])
@@ -72,7 +72,7 @@ class ConnectionsService:
     """Manages IBM i system connection records."""
 
     def __init__(self, engine: Engine | None = None) -> None:
-        self.engine = engine or _get_engine()
+        self.engine = engine or get_engine()
         self._ensure_table()
 
     def _ensure_table(self) -> None:
@@ -92,28 +92,31 @@ class ConnectionsService:
         ibmi_user: str,
         ibmi_password: str,
         port: int = 8076,
-        mcp_server_url: str | None = None,
         is_default: bool = False,
     ) -> dict[str, Any]:
         """Register a new IBM i system connection."""
         encrypted_user = encrypt_credential(ibmi_user)
         encrypted_password = encrypt_credential(ibmi_password)
 
-        # If this is set as default, unset any existing default for this key
-        if is_default:
-            self._clear_defaults(api_key_id)
-
         with self.engine.begin() as conn:
+            # Atomically clear existing default + insert in one transaction
+            if is_default:
+                conn.execute(
+                    text("""
+                        UPDATE system_connections
+                        SET is_default = FALSE
+                        WHERE api_key_id = :api_key_id AND is_default = TRUE
+                    """),
+                    {"api_key_id": str(api_key_id)},
+                )
+
             result = conn.execute(
-                text("""
+                text(f"""
                     INSERT INTO system_connections
-                        (api_key_id, name, host, port, ibmi_user, ibmi_password,
-                         mcp_server_url, is_default)
+                        (api_key_id, name, host, port, ibmi_user, ibmi_password, is_default)
                     VALUES
-                        (:api_key_id, :name, :host, :port, :ibmi_user, :ibmi_password,
-                         :mcp_server_url, :is_default)
-                    RETURNING id, api_key_id, name, host, port, ibmi_user,
-                              mcp_server_url, is_default, is_active, created_at
+                        (:api_key_id, :name, :host, :port, :ibmi_user, :ibmi_password, :is_default)
+                    RETURNING {_SAFE_COLUMNS}
                 """),
                 {
                     "api_key_id": str(api_key_id),
@@ -122,7 +125,6 @@ class ConnectionsService:
                     "port": port,
                     "ibmi_user": encrypted_user,
                     "ibmi_password": encrypted_password,
-                    "mcp_server_url": mcp_server_url,
                     "is_default": is_default,
                 },
             )
@@ -130,10 +132,7 @@ class ConnectionsService:
 
         record = _row_to_dict(row) if row else {}
         logger.info(
-            "Connection created: name=%s host=%s api_key_id=%s",
-            name,
-            host,
-            api_key_id,
+            "Connection created: name=%s host=%s api_key_id=%s", name, host, api_key_id
         )
         return record
 
@@ -145,10 +144,8 @@ class ConnectionsService:
         """List all connections for an API key (credentials redacted)."""
         with self.engine.begin() as conn:
             result = conn.execute(
-                text("""
-                    SELECT id, api_key_id, name, host, port, ibmi_user,
-                           mcp_server_url, is_default, is_active,
-                           created_at, updated_at, last_connected
+                text(f"""
+                    SELECT {_SAFE_COLUMNS}
                     FROM system_connections
                     WHERE api_key_id = :api_key_id
                     ORDER BY is_default DESC, created_at DESC
@@ -163,10 +160,8 @@ class ConnectionsService:
         """Get a single connection by ID (scoped to API key)."""
         with self.engine.begin() as conn:
             result = conn.execute(
-                text("""
-                    SELECT id, api_key_id, name, host, port, ibmi_user,
-                           mcp_server_url, is_default, is_active,
-                           created_at, updated_at, last_connected
+                text(f"""
+                    SELECT {_SAFE_COLUMNS}
                     FROM system_connections
                     WHERE id = :id AND api_key_id = :api_key_id
                 """),
@@ -175,14 +170,29 @@ class ConnectionsService:
             row = result.mappings().fetchone()
             return _row_to_dict(row) if row else None
 
+    def get_connection_by_name(
+        self, name: str, api_key_id: UUID
+    ) -> dict[str, Any] | None:
+        """Get a single connection by name (scoped to API key)."""
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text(f"""
+                    SELECT {_SAFE_COLUMNS}
+                    FROM system_connections
+                    WHERE api_key_id = :api_key_id AND name = :name
+                    LIMIT 1
+                """),
+                {"api_key_id": str(api_key_id), "name": name},
+            )
+            row = result.mappings().fetchone()
+            return _row_to_dict(row) if row else None
+
     def get_default_connection(self, api_key_id: UUID) -> dict[str, Any] | None:
         """Get the default connection for an API key."""
         with self.engine.begin() as conn:
             result = conn.execute(
-                text("""
-                    SELECT id, api_key_id, name, host, port, ibmi_user,
-                           mcp_server_url, is_default, is_active,
-                           created_at, updated_at, last_connected
+                text(f"""
+                    SELECT {_SAFE_COLUMNS}
                     FROM system_connections
                     WHERE api_key_id = :api_key_id AND is_default = TRUE AND is_active = TRUE
                     LIMIT 1
@@ -195,11 +205,11 @@ class ConnectionsService:
     def get_connection_credentials(
         self, connection_id: UUID, api_key_id: UUID
     ) -> dict[str, str] | None:
-        """Get decrypted credentials for a connection. Returns host, port, user, password."""
+        """Get decrypted credentials for a connection."""
         with self.engine.begin() as conn:
             result = conn.execute(
                 text("""
-                    SELECT host, port, ibmi_user, ibmi_password, mcp_server_url
+                    SELECT host, port, ibmi_user, ibmi_password
                     FROM system_connections
                     WHERE id = :id AND api_key_id = :api_key_id AND is_active = TRUE
                 """),
@@ -215,7 +225,6 @@ class ConnectionsService:
             "port": str(row["port"]),
             "user": decrypt_credential(row["ibmi_user"]),
             "password": decrypt_credential(row["ibmi_password"]),
-            "mcp_server_url": row["mcp_server_url"],
         }
 
     # ------------------------------------------------------------------
@@ -232,7 +241,6 @@ class ConnectionsService:
         port: int | None = None,
         ibmi_user: str | None = None,
         ibmi_password: str | None = None,
-        mcp_server_url: str | None = None,
     ) -> dict[str, Any] | None:
         """Update a connection's fields. Only non-None fields are updated."""
         sets: list[str] = ["updated_at = now()"]
@@ -256,18 +264,13 @@ class ConnectionsService:
         if ibmi_password is not None:
             sets.append("ibmi_password = :ibmi_password")
             params["ibmi_password"] = encrypt_credential(ibmi_password)
-        if mcp_server_url is not None:
-            sets.append("mcp_server_url = :mcp_server_url")
-            params["mcp_server_url"] = mcp_server_url
 
         sql = f"""
             UPDATE system_connections
             SET {", ".join(sets)}
             WHERE id = :id AND api_key_id = :api_key_id
-            RETURNING id, api_key_id, name, host, port, ibmi_user,
-                      mcp_server_url, is_default, is_active,
-                      created_at, updated_at, last_connected
-        """  # noqa: S608
+            RETURNING {_SAFE_COLUMNS}
+        """  # noqa: S608  — column names are hardcoded literals, not user input
 
         with self.engine.begin() as conn:
             result = conn.execute(text(sql), params)
@@ -275,9 +278,16 @@ class ConnectionsService:
             return _row_to_dict(row) if row else None
 
     def set_default(self, connection_id: UUID, api_key_id: UUID) -> bool:
-        """Set a connection as the default for its API key."""
-        self._clear_defaults(api_key_id)
+        """Set a connection as the default for its API key (atomic)."""
         with self.engine.begin() as conn:
+            conn.execute(
+                text("""
+                    UPDATE system_connections
+                    SET is_default = FALSE
+                    WHERE api_key_id = :api_key_id AND is_default = TRUE
+                """),
+                {"api_key_id": str(api_key_id)},
+            )
             result = conn.execute(
                 text("""
                     UPDATE system_connections
@@ -324,19 +334,3 @@ class ConnectionsService:
         if deleted:
             logger.info("Connection deleted: id=%s", connection_id)
         return deleted
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-
-    def _clear_defaults(self, api_key_id: UUID) -> None:
-        """Unset all default flags for an API key."""
-        with self.engine.begin() as conn:
-            conn.execute(
-                text("""
-                    UPDATE system_connections
-                    SET is_default = FALSE
-                    WHERE api_key_id = :api_key_id AND is_default = TRUE
-                """),
-                {"api_key_id": str(api_key_id)},
-            )

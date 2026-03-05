@@ -5,6 +5,10 @@ MCP Token Manager
 Handles the RSA-encrypted credential exchange with the IBM i MCP server
 (``MCP_AUTH_MODE=ibmi``) and caches Bearer tokens per connection.
 
+Also provides ``mcp_header_provider`` — a sync callback for Agno's
+``MCPTools(header_provider=...)`` that reads the per-request token
+from a context variable set by the auth middleware.
+
 Flow:
 1. Fetch the MCP server's RSA public key (``GET /api/v1/auth/public-key``)
 2. Encrypt IBM i credentials with AES-256-GCM, wrap the AES key with RSA
@@ -20,12 +24,16 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from agents.config import MCP_UPSTREAM_URL
+from auth.context import mcp_auth_token
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +42,19 @@ _REFRESH_FACTOR = 0.8
 
 # Default token expiry (matches MCP server default)
 _DEFAULT_EXPIRY_SECONDS = 3600
+
+
+def mcp_header_provider(**kwargs: Any) -> dict[str, Any]:
+    """Agno MCPTools header_provider callback.
+
+    Reads the per-request MCP Bearer token from the context variable
+    set by the auth middleware. Returns empty dict if no token is set
+    (e.g., when MCP_AUTH_MODE is not 'ibmi' or no connection configured).
+    """
+    token = mcp_auth_token.get()
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    return {}
 
 
 @dataclass
@@ -59,16 +80,20 @@ class MCPTokenManager:
     _cache: dict[UUID, MCPTokenEntry] = field(default_factory=dict)
     _public_key_pem: bytes | None = field(default=None, repr=False)
     _public_key_fetched_at: float = 0.0
+    _client: httpx.AsyncClient | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.mcp_base_url:
-            self.mcp_base_url = os.getenv(
-                "MCP_UPSTREAM_URL", "http://ibmi-mcp-server:3010"
-            )
-        # Strip trailing /mcp if present — we need the base URL for auth endpoints
+            self.mcp_base_url = MCP_UPSTREAM_URL
         self.mcp_base_url = self.mcp_base_url.rstrip("/")
         if self.mcp_base_url.endswith("/mcp"):
             self.mcp_base_url = self.mcp_base_url[:-4]
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        """Return a shared httpx client, creating it on first use."""
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=30.0)
+        return self._client
 
     # ------------------------------------------------------------------
     # Public API
@@ -81,18 +106,13 @@ class MCPTokenManager:
         port: str,
         user: str,
         password: str,
-        mcp_server_url: str | None = None,
     ) -> str:
         """Get a valid MCP Bearer token for a connection, fetching or refreshing as needed."""
         cached = self._cache.get(connection_id)
         if cached and not self._is_near_expiry(cached):
             return cached.token
 
-        base_url = mcp_server_url or self.mcp_base_url
-        if base_url.endswith("/mcp"):
-            base_url = base_url[:-4]
-
-        token = await self._acquire_token(base_url, host, port, user, password)
+        token = await self._acquire_token(self.mcp_base_url, host, port, user, password)
         now = time.time()
         self._cache[connection_id] = MCPTokenEntry(
             token=token,
@@ -104,7 +124,7 @@ class MCPTokenManager:
         return token
 
     def invalidate(self, connection_id: UUID) -> None:
-        """Remove a cached token (e.g., on 401 response)."""
+        """Remove a cached token (e.g., on credential change or 401)."""
         self._cache.pop(connection_id, None)
 
     def invalidate_all(self) -> None:
@@ -130,47 +150,41 @@ class MCPTokenManager:
             public_key_pem, host, port, user, password
         )
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                f"{base_url}/api/v1/auth",
-                json=encrypted_payload,
+        client = await self._get_client()
+        resp = await client.post(f"{base_url}/api/v1/auth", json=encrypted_payload)
+        if resp.status_code != 200:
+            body = resp.text
+            logger.error("MCP auth failed: status=%d body=%s", resp.status_code, body)
+            raise MCPAuthError(
+                f"MCP server auth failed with status {resp.status_code}: {body}"
             )
-            if resp.status_code != 200:
-                body = resp.text
-                logger.error(
-                    "MCP auth failed: status=%d body=%s", resp.status_code, body
-                )
-                raise MCPAuthError(
-                    f"MCP server auth failed with status {resp.status_code}: {body}"
-                )
 
-            data = resp.json()
-            token = data.get("token") or data.get("access_token")
-            if not token:
-                raise MCPAuthError(
-                    f"MCP auth response missing token field: {list(data.keys())}"
-                )
-            return token
+        data = resp.json()
+        token = data.get("token") or data.get("access_token")
+        if not token:
+            raise MCPAuthError(
+                f"MCP auth response missing token field: {list(data.keys())}"
+            )
+        return token
 
     async def _fetch_public_key(self, base_url: str) -> bytes:
-        """Fetch and cache the MCP server's RSA public key."""
-        # Cache public key for 5 minutes
+        """Fetch and cache the MCP server's RSA public key (5-minute TTL)."""
         if self._public_key_pem and (time.time() - self._public_key_fetched_at) < 300:
             return self._public_key_pem
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(f"{base_url}/api/v1/auth/public-key")
-            if resp.status_code != 200:
-                raise MCPAuthError(
-                    f"Failed to fetch MCP public key: status {resp.status_code}"
-                )
+        client = await self._get_client()
+        resp = await client.get(f"{base_url}/api/v1/auth/public-key")
+        if resp.status_code != 200:
+            raise MCPAuthError(
+                f"Failed to fetch MCP public key: status {resp.status_code}"
+            )
 
-            data = resp.json()
-            pem = data.get("publicKey") or data.get("public_key") or data.get("key")
-            if not pem:
-                raise MCPAuthError(
-                    f"MCP public key response missing key field: {list(data.keys())}"
-                )
+        data = resp.json()
+        pem = data.get("publicKey") or data.get("public_key") or data.get("key")
+        if not pem:
+            raise MCPAuthError(
+                f"MCP public key response missing key field: {list(data.keys())}"
+            )
 
         self._public_key_pem = pem.encode() if isinstance(pem, str) else pem
         self._public_key_fetched_at = time.time()
@@ -186,34 +200,24 @@ class MCPTokenManager:
     ) -> dict:
         """Encrypt credentials using RSA + AES-256-GCM (hybrid encryption).
 
-        This matches the encryption scheme expected by the IBM i MCP server:
+        Matches the encryption scheme expected by the IBM i MCP server:
         1. Generate a random 256-bit AES key
         2. Encrypt the credentials JSON with AES-256-GCM
         3. Wrap the AES key with the server's RSA public key (OAEP + SHA-256)
         4. Return the encrypted payload as base64-encoded fields
         """
-        # Load RSA public key
         public_key = serialization.load_pem_public_key(public_key_pem)
 
-        # Credential payload
         cred_json = json.dumps(
-            {
-                "host": host,
-                "port": int(port),
-                "user": user,
-                "password": password,
-            }
+            {"host": host, "port": int(port), "user": user, "password": password}
         ).encode()
 
-        # Generate AES-256 key and nonce
         aes_key = AESGCM.generate_key(bit_length=256)
-        nonce = os.urandom(12)  # 96-bit nonce for GCM
+        nonce = os.urandom(12)
 
-        # Encrypt credentials with AES-256-GCM
         aesgcm = AESGCM(aes_key)
         ciphertext = aesgcm.encrypt(nonce, cred_json, None)
 
-        # Wrap AES key with RSA-OAEP
         encrypted_key = public_key.encrypt(  # type: ignore[union-attr]
             aes_key,
             asym_padding.OAEP(

@@ -17,6 +17,7 @@ from agno.tools.mcp import MCPTools
 
 from agents.config import EXA_API_KEY, EXA_MCP_URL, MCP_URL
 from agents.utils.tools import get_toolset, get_toolsets
+from auth.context import MCP_AUTH_MODE
 
 logger = logging.getLogger(__name__)
 
@@ -93,4 +94,11 @@ def mcp_tools(
     }
     if tool_names:
         mcp_kwargs["include_tools"] = tool_names
+
+    # Inject per-user auth headers when multi-user MCP auth is enabled
+    if MCP_AUTH_MODE == "ibmi" and "header_provider" not in kwargs:
+        from auth.mcp_tokens import mcp_header_provider
+
+        mcp_kwargs["header_provider"] = mcp_header_provider
+
     return MCPTools(**{**mcp_kwargs, **kwargs})
