@@ -27,18 +27,16 @@ def _get_rag_client(agent: Optional[object]) -> Optional[object]:
 
 
 async def semantic_search(
-    query: str,
-    top_k: int = 5,
-    agent: Optional[object] = None
+    query: str, top_k: int = 5, agent: Optional[object] = None
 ) -> str:
     """
     Search IBM i documentation using natural language. Returns the most relevant chunks based on semantic similarity.
-    
+
     Args:
         query: Natural language question or search query
         top_k: Number of results to return (default: 5, max: 20)
         agent: Agent instance (injected automatically by Agno)
-        
+
     Returns:
         Formatted search results with relevance scores
     """
@@ -47,47 +45,47 @@ async def semantic_search(
         rag_client = _get_rag_client(agent)
         if not rag_client:
             return "Error: RAG client not available"
-        
+
         # Validate top_k
         top_k = min(max(1, top_k), 20)
-        
+
         # Call RAG API
         result = await rag_client.semantic_search(query, top_k)
-        
+
         # Format results - return as simple string
         if not result.get("results"):
             return "No results found for query: " + query
-        
+
         parts = [f"Found {result['total_results']} results for: {query}"]
-        
+
         for i, chunk in enumerate(result["results"], 1):
             parts.append(f"\nResult {i} (Score: {chunk['score']:.3f}):")
             parts.append(f"Source: {chunk['metadata'].get('title', 'Unknown')}")
-            if chunk['metadata'].get('heading_path'):
-                parts.append(f"Section: {' > '.join(chunk['metadata']['heading_path'])}")
+            if chunk["metadata"].get("heading_path"):
+                parts.append(
+                    f"Section: {' > '.join(chunk['metadata']['heading_path'])}"
+                )
             parts.append(f"Content: {chunk['text'][:500]}")
             parts.append(f"Chunk ID: {chunk['chunk_id']}")
-        
+
         return "\n".join(parts)
-        
+
     except Exception as e:
         logger.error(f"Semantic search failed: {str(e)}")
         return f"Error performing semantic search: {str(e)}"
 
 
 async def search_headings(
-    query: str,
-    top_k: int = 5,
-    agent: Optional[object] = None
+    query: str, top_k: int = 5, agent: Optional[object] = None
 ) -> str:
     """
     Search document headings/TOC
-    
+
     Args:
         query: Search query for headings
         top_k: Number of results to return
         agent: Agent instance (injected automatically by Agno)
-        
+
     Returns:
         Formatted heading results
     """
@@ -95,39 +93,36 @@ async def search_headings(
         rag_client = _get_rag_client(agent)
         if not rag_client:
             return "Error: RAG client not available"
-        
+
         result = await rag_client.search_headings(query, top_k)
-        
+
         if not result.get("results"):
             return f"No headings found for: {query}"
-        
+
         formatted = f"Found {result['total_results']} headings for: {query}\n\n"
-        
+
         for i, heading in enumerate(result["results"], 1):
             formatted += f"{i}. {heading['heading_text']}\n"
             formatted += f"   Document: {heading['doc_id']}\n"
             formatted += f"   Section ID: {heading['section_id']}\n"
             formatted += f"   Level: {heading['level']}\n"
             formatted += f"   Score: {heading['score']:.3f}\n\n"
-        
+
         return formatted
-        
+
     except Exception as e:
         logger.error(f"Heading search failed: {str(e)}")
         return f"Error searching headings: {str(e)}"
 
 
-async def get_chunk(
-    chunk_id: str,
-    agent: Optional[object] = None
-) -> str:
+async def get_chunk(chunk_id: str, agent: Optional[object] = None) -> str:
     """
     Retrieve a specific chunk by its ID. Use this when you have a chunk_id from previous results and want to see its full content.
-    
+
     Args:
         chunk_id: Unique chunk identifier
         agent: Agent instance (injected automatically by Agno)
-        
+
     Returns:
         Chunk content with metadata
     """
@@ -135,41 +130,39 @@ async def get_chunk(
         rag_client = _get_rag_client(agent)
         if not rag_client:
             return "Error: RAG client not available"
-        
+
         result = await rag_client.get_chunk(chunk_id)
-        
+
         if not result:
             return f"Chunk not found: {chunk_id}"
-        
+
         formatted = f"Chunk: {chunk_id}\n"
         formatted += f"Document: {result['doc_id']}\n"
         formatted += f"Source: {result['source']}\n"
-        if result['metadata'].get('title'):
+        if result["metadata"].get("title"):
             formatted += f"Title: {result['metadata']['title']}\n"
-        if result['metadata'].get('heading_path'):
+        if result["metadata"].get("heading_path"):
             formatted += f"Section: {' > '.join(result['metadata']['heading_path'])}\n"
         formatted += f"\nContent:\n{result['text']}\n"
-        
+
         return formatted
-        
+
     except Exception as e:
         logger.error(f"Get chunk failed: {str(e)}")
         return f"Error retrieving chunk: {str(e)}"
 
 
 async def get_neighbors(
-    chunk_id: str,
-    window: int = 2,
-    agent: Optional[object] = None
+    chunk_id: str, window: int = 2, agent: Optional[object] = None
 ) -> str:
     """
     Get surrounding chunks for context. Use this to see what comes before and after a specific chunk to understand the full context.
-    
+
     Args:
         chunk_id: Center chunk ID
         window: Number of chunks before/after (default: 2)
         agent: Agent instance (injected automatically by Agno)
-        
+
     Returns:
         Neighbor chunks with positions
     """
@@ -177,47 +170,45 @@ async def get_neighbors(
         rag_client = _get_rag_client(agent)
         if not rag_client:
             return "Error: RAG client not available"
-        
+
         result = await rag_client.get_neighbors(chunk_id, window)
-        
+
         if not result.get("neighbors"):
             return f"No neighbors found for chunk: {chunk_id}"
-        
+
         formatted = f"Context for chunk {chunk_id} (window={window}):\n\n"
-        
+
         for neighbor in result["neighbors"]:
             position = neighbor["position"]
             is_center = neighbor["is_center"]
-            
+
             if is_center:
-                formatted += f">>> CENTER CHUNK (position 0) <<<\n"
+                formatted += ">>> CENTER CHUNK (position 0) <<<\n"
             elif position < 0:
                 formatted += f"--- Previous chunk (position {position}) ---\n"
             else:
                 formatted += f"+++ Next chunk (position +{position}) +++\n"
-            
+
             formatted += f"{neighbor['text'][:300]}...\n\n"
-        
+
         return formatted
-        
+
     except Exception as e:
         logger.error(f"Get neighbors failed: {str(e)}")
         return f"Error retrieving neighbors: {str(e)}"
 
 
 async def get_section(
-    doc_id: str,
-    section_id: str,
-    agent: Optional[object] = None
+    doc_id: str, section_id: str, agent: Optional[object] = None
 ) -> str:
     """
     Retrieve all chunks in a document section. Use this to read an entire section or chapter.
-    
+
     Args:
         doc_id: Document identifier
         section_id: Section identifier
         agent: Agent instance (injected automatically by Agno)
-        
+
     Returns:
         Complete section content
     """
@@ -225,39 +216,36 @@ async def get_section(
         rag_client = _get_rag_client(agent)
         if not rag_client:
             return "Error: RAG client not available"
-        
+
         result = await rag_client.get_section(doc_id, section_id)
-        
+
         if not result.get("chunks"):
             return f"Section not found: {doc_id}/{section_id}"
-        
+
         formatted = f"Section: {result['heading']}\n"
         formatted += f"Document: {result['doc_id']}\n"
         formatted += f"Total chunks: {result['total_chunks']}\n\n"
         formatted += "Content:\n"
         formatted += "=" * 80 + "\n"
-        
+
         for chunk in result["chunks"]:
             formatted += f"{chunk['text']}\n\n"
-        
+
         return formatted
-        
+
     except Exception as e:
         logger.error(f"Get section failed: {str(e)}")
         return f"Error retrieving section: {str(e)}"
 
 
-async def get_outline(
-    doc_id: str,
-    agent: Optional[object] = None
-) -> str:
+async def get_outline(doc_id: str, agent: Optional[object] = None) -> str:
     """
     Get the hierarchical table of contents for a document. Use this to understand the structure and find specific sections.
-    
+
     Args:
         doc_id: Document identifier
         agent: Agent instance (injected automatically by Agno)
-        
+
     Returns:
         Document outline with hierarchical structure
     """
@@ -265,15 +253,15 @@ async def get_outline(
         rag_client = _get_rag_client(agent)
         if not rag_client:
             return "Error: RAG client not available"
-        
+
         result = await rag_client.get_outline(doc_id)
-        
+
         if not result.get("outline"):
             return f"Outline not found for document: {doc_id}"
-        
+
         formatted = f"Outline for: {result['title']}\n"
         formatted += f"Document ID: {result['doc_id']}\n\n"
-        
+
         def format_outline(nodes, indent=0):
             text = ""
             for node in nodes:
@@ -282,31 +270,28 @@ async def get_outline(
                 if node.get("children"):
                     text += format_outline(node["children"], indent + 1)
             return text
-        
+
         formatted += format_outline(result["outline"])
-        
+
         return formatted
-        
+
     except Exception as e:
         logger.error(f"Get outline failed: {str(e)}")
         return f"Error retrieving outline: {str(e)}"
 
 
 async def search_in_document(
-    doc_id: str,
-    keyword: str,
-    top_k: int = 10,
-    agent: Optional[object] = None
+    doc_id: str, keyword: str, top_k: int = 10, agent: Optional[object] = None
 ) -> str:
     """
     Search for a keyword within a specific document. Use this when you know which document to search and want to find specific terms.
-    
+
     Args:
         doc_id: Document identifier
         keyword: Keyword to search for
         top_k: Number of results to return
         agent: Agent instance (injected automatically by Agno)
-        
+
     Returns:
         Matching chunks from the document
     """
@@ -314,23 +299,27 @@ async def search_in_document(
         rag_client = _get_rag_client(agent)
         if not rag_client:
             return "Error: RAG client not available"
-        
+
         result = await rag_client.search_in_document(doc_id, keyword, top_k)
-        
+
         if not result.get("results"):
             return f"No matches found for '{keyword}' in document {doc_id}"
-        
-        formatted = f"Found {result['total_results']} matches for '{keyword}' in {doc_id}\n\n"
-        
+
+        formatted = (
+            f"Found {result['total_results']} matches for '{keyword}' in {doc_id}\n\n"
+        )
+
         for i, chunk in enumerate(result["results"], 1):
             formatted += f"Match {i} (Score: {chunk['score']:.3f}):\n"
-            if chunk['metadata'].get('heading_path'):
-                formatted += f"Section: {' > '.join(chunk['metadata']['heading_path'])}\n"
+            if chunk["metadata"].get("heading_path"):
+                formatted += (
+                    f"Section: {' > '.join(chunk['metadata']['heading_path'])}\n"
+                )
             formatted += f"Content: {chunk['text'][:400]}...\n"
             formatted += f"Chunk ID: {chunk['chunk_id']}\n\n"
-        
+
         return formatted
-        
+
     except Exception as e:
         logger.error(f"Document search failed: {str(e)}")
         return f"Error searching document: {str(e)}"
@@ -342,7 +331,7 @@ async def keyword_search(
     fields: Optional[List[str]] = None,
     boost: Optional[Dict[str, float]] = None,
     min_score: float = 0.0,
-    agent: Optional[object] = None
+    agent: Optional[object] = None,
 ) -> str:
     """
     Search IBM i documentation using BM25 full-text keyword matching (no embeddings).
@@ -385,8 +374,10 @@ async def keyword_search(
         for i, chunk in enumerate(result["results"], 1):
             parts.append(f"\nResult {i} (Score: {chunk['score']:.3f}):")
             parts.append(f"Source: {chunk['metadata'].get('title', 'Unknown')}")
-            if chunk['metadata'].get('heading_path'):
-                parts.append(f"Section: {' > '.join(chunk['metadata']['heading_path'])}")
+            if chunk["metadata"].get("heading_path"):
+                parts.append(
+                    f"Section: {' > '.join(chunk['metadata']['heading_path'])}"
+                )
             parts.append(f"Content: {chunk['text'][:500]}")
             parts.append(f"Chunk ID: {chunk['chunk_id']}")
 
@@ -402,7 +393,7 @@ async def hybrid_search(
     top_k: int = 5,
     keyword_weight: float = 0.3,
     semantic_weight: float = 0.7,
-    agent: Optional[object] = None
+    agent: Optional[object] = None,
 ) -> str:
     """
     Search IBM i documentation using hybrid BM25 + semantic (kNN) search.
@@ -445,8 +436,10 @@ async def hybrid_search(
         for i, chunk in enumerate(result["results"], 1):
             parts.append(f"\nResult {i} (Score: {chunk['score']:.3f}):")
             parts.append(f"Source: {chunk['metadata'].get('title', 'Unknown')}")
-            if chunk['metadata'].get('heading_path'):
-                parts.append(f"Section: {' > '.join(chunk['metadata']['heading_path'])}")
+            if chunk["metadata"].get("heading_path"):
+                parts.append(
+                    f"Section: {' > '.join(chunk['metadata']['heading_path'])}"
+                )
             parts.append(f"Content: {chunk['text'][:500]}")
             parts.append(f"Chunk ID: {chunk['chunk_id']}")
 
@@ -461,7 +454,7 @@ async def advanced_search(
     params: Dict[str, Any],
     template_id: Optional[str] = None,
     source: Optional[str] = None,
-    agent: Optional[object] = None
+    agent: Optional[object] = None,
 ) -> str:
     """
     Search IBM i documentation using an OpenSearch Mustache search template.
@@ -506,8 +499,10 @@ async def advanced_search(
         for i, chunk in enumerate(result["results"], 1):
             parts.append(f"\nResult {i} (Score: {chunk['score']:.3f}):")
             parts.append(f"Source: {chunk['metadata'].get('title', 'Unknown')}")
-            if chunk['metadata'].get('heading_path'):
-                parts.append(f"Section: {' > '.join(chunk['metadata']['heading_path'])}")
+            if chunk["metadata"].get("heading_path"):
+                parts.append(
+                    f"Section: {' > '.join(chunk['metadata']['heading_path'])}"
+                )
             parts.append(f"Content: {chunk['text'][:500]}")
             parts.append(f"Chunk ID: {chunk['chunk_id']}")
 
@@ -532,5 +527,3 @@ __all__ = [
     "hybrid_search",
     "advanced_search",
 ]
-
-
