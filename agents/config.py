@@ -46,6 +46,9 @@ EMBEDDING_PROVIDER = getenv(
 
 MCP_URL = getenv("MCP_URL", "http://ibmi-mcp-server:3010/mcp")
 
+# Upstream MCP server URL (used by the auth proxy when MCP_AUTH_MODE=ibmi)
+MCP_UPSTREAM_URL = getenv("MCP_UPSTREAM_URL", "http://ibmi-mcp-server:3010")
+
 # ---------------------------------------------------------------------------
 # Exa search MCP (research capabilities)
 # ---------------------------------------------------------------------------

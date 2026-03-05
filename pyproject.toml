@@ -30,6 +30,9 @@ dependencies = [
   "openinference-instrumentation-agno",
   "anthropic>=0.77.1",
   "fastmcp>=2.14.5",
+  # Multi-user auth
+  "cryptography",
+  "httpx",
 ]
 
 [project.optional-dependencies]
@@ -60,7 +63,7 @@ plugins = ["pydantic.mypy"]
 exclude = [".venv*", "tmp/", "tests/"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*", "yaml", "yaml.*", "slack_sdk.*"]
+module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*", "yaml", "yaml.*", "slack_sdk.*", "cryptography.*"]
 ignore_missing_imports = true
 
 [tool.uv.pip]

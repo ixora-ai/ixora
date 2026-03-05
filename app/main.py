@@ -15,6 +15,7 @@ from fastapi import FastAPI
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
+from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 
@@ -24,6 +25,7 @@ from auth.router import auth_router
 base_app = FastAPI()
 base_app.add_middleware(APIKeyAuthMiddleware)
 base_app.include_router(auth_router)
+base_app.include_router(connections_router)
 
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)
