@@ -36,6 +36,10 @@ AGENTS: dict[str, AgentSpec] = {
         "security_devils_advocate",
         "IBM i Security Devil's Advocate",
     ),
+    # Knowledge / RAG
+    "knowledge": AgentSpec(
+        "agents.knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent (RAG)"
+    ),
     # Teams
     "security-team": AgentSpec(
         "teams.security_team", "security_team", "IBM i Security Team v2"

@@ -1,0 +1,114 @@
+# OpenSearch Configuration for iAssist RAG PoC
+# Optimized for single-node, air-gapped deployment
+
+# Cluster identification - unique name for this OpenSearch cluster
+cluster.name: iassist-rag-cluster
+
+# Node identification - unique name for this node within the cluster
+node.name: iassist-node-1
+
+# ============================================================================
+# Network Settings
+# ============================================================================
+
+# Bind to all network interfaces to allow container access
+network.host: 0.0.0.0
+
+# HTTP API port for REST requests (queries, indexing, admin)
+http.port: 9200
+
+# Transport port for inter-node communication (not used in single-node)
+transport.port: 9300
+
+# ============================================================================
+# Discovery Settings
+# ============================================================================
+
+# Single-node mode - disables cluster formation and discovery
+# Suitable for PoC and development environments
+discovery.type: single-node
+
+# ============================================================================
+# Path Settings
+# ============================================================================
+
+# Directory for indexed data storage (persistent volume)
+path.data: /usr/share/opensearch/data
+
+# Directory for OpenSearch logs
+path.logs: /usr/share/opensearch/logs
+
+# Directory for snapshot repository (mounted from artifacts/index/)
+# Used for backup/restore of indices
+path.repo: /usr/share/opensearch/snapshots
+
+# ============================================================================
+# Security Settings
+# ============================================================================
+
+# Disable security plugin for PoC (no TLS, no authentication)
+# WARNING: Not suitable for production - enables anonymous access
+plugins.security.disabled: true
+
+# ============================================================================
+# kNN Plugin Settings (Vector Search)
+# ============================================================================
+
+# Enable k-Nearest Neighbors plugin for vector similarity search
+knn.plugin.enabled: true
+
+# Number of threads for index building (2 for balanced performance)
+knn.algo_param.index_thread_qty: 2
+
+# Enable circuit breaker to prevent memory exhaustion during kNN operations
+knn.memory.circuit_breaker.enabled: true
+
+# Maximum memory allocation for kNN operations (50% of heap)
+knn.memory.circuit_breaker.limit: 50%
+
+# ============================================================================
+# Index Settings
+# ============================================================================
+
+# Note: index.number_of_shards and index.number_of_replicas are INDEX-level
+# settings and cannot be set in opensearch.yml (node-level config).
+# These should be set when creating indices or via index templates.
+# For single-node deployments, the defaults are appropriate:
+#   - number_of_shards: 1 (set in index creation)
+#   - number_of_replicas: 0 (set in index creation)
+
+# ============================================================================
+# Performance Tuning
+# ============================================================================
+
+# Lock heap memory to prevent swapping (improves performance)
+# Requires ulimit configuration in podman-compose.yml
+bootstrap.memory_lock: true
+
+# Percentage of heap used for indexing buffer (30% for write-heavy workloads)
+# Higher values improve indexing speed but reduce query cache
+indices.memory.index_buffer_size: 30%
+
+# Size of query result cache (10% of heap)
+# Caches frequently accessed query results for faster retrieval
+indices.queries.cache.size: 10%
+
+# ============================================================================
+# Snapshot Settings
+# ============================================================================
+
+# Enable compression for snapshot files to reduce storage
+# Slightly increases CPU usage but significantly reduces disk space
+repositories.fs.compress: true
+
+# ============================================================================
+# Logging
+# ============================================================================
+
+# Default log level for all components
+logger.level: INFO
+
+# Log level specifically for OpenSearch core components
+logger.org.opensearch: INFO
+
+
