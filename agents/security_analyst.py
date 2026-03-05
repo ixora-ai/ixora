@@ -10,9 +10,10 @@ Test: uv run python -m agents.security_analyst
 
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
+from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
-from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
+from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, SKILLS_DIR
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
@@ -23,7 +24,6 @@ from agents.utils.common import (
 )
 from agents.utils.toolsets import collect_tools, exa_tools
 from db.session import db_url
-from knowledge.security.context.security_rules import SECURITY_RULES_CONTEXT
 from knowledge.security.knowledge_base import security_knowledge
 
 # =============================================================================
@@ -137,7 +137,7 @@ INSTRUCTIONS = build_instructions(
     ERROR_HANDLING,
     AUDIT,
     LEARNING,
-    custom_sections=f"{MISSION}\n\n{SECURITY_RULES_CONTEXT}",
+    custom_sections=MISSION,
 )
 
 # =============================================================================
@@ -159,6 +159,7 @@ security_analyst = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
+    skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
     knowledge=security_knowledge,
     search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),

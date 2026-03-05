@@ -66,3 +66,9 @@ EXA_MCP_URL = (
 
 SQL_TOOLS = ["execute_sql", "validate_query", "describe_sql_object"]
 SQL_CONFIRMATION_TOOLS = ["execute_sql"]
+
+# ---------------------------------------------------------------------------
+# Agent skills directory
+# ---------------------------------------------------------------------------
+
+SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"

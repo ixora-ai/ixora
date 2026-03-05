@@ -10,11 +10,13 @@ Test: uv run python -m agents.security_researcher
 
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
+from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
+    SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
 )
@@ -30,7 +32,6 @@ from agents.utils.common import (
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
 from db.session import db_url
-from knowledge.security.context.security_model import SECURITY_MODEL_STR
 from knowledge.security.knowledge_base import security_knowledge
 from knowledge.security.tools import (
     create_introspect_security_tool,
@@ -106,7 +107,7 @@ INSTRUCTIONS = build_instructions(
     AUDIT,
     LEARNING,
     SQL_POLICY,
-    custom_sections=f"{MISSION}\n\n{SECURITY_MODEL_STR}",
+    custom_sections=MISSION,
 )
 
 # =============================================================================
@@ -135,6 +136,7 @@ security_researcher = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
+    skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
     knowledge=security_knowledge,
     search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),
