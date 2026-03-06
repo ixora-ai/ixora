@@ -6,12 +6,8 @@
 #
 #    Usage: ./scripts/railway_multi_up.sh
 #
-#    Deploys AgentOS with all 5 deployment profiles mounted under one app:
-#      /full            → full.yaml (all 24 agents)
-#      /triage          → triage.yaml (master triage team)
-#      /operations      → operations.yaml (ops team + workflows)
-#      /security        → security.yaml (security team)
-#      /data-platform   → data-platform.yaml (database team)
+#    Deploys AgentOS in multi-instance mode. Currently one full instance;
+#    add more instances in app/config/instances.yaml as the agent roster grows.
 #
 #    Prerequisites:
 #      - Railway CLI installed
@@ -26,6 +22,7 @@
 #          AUTH_RATE_LIMIT    - optional, rate limit (default: 100/60)
 #          OPENAI_API_KEY     - optional, used for embeddings
 #          SLACK_TOKEN        - optional, enables Slack tools for agents
+#          DEPLOY_RAG         - set to "true" to deploy OpenSearch + RAG API
 #
 ############################################################################
 
@@ -126,6 +123,52 @@ echo ""
 echo -e "${DIM}Waiting 15s for MCP server...${NC}"
 sleep 15
 
+# ── Deploy OpenSearch + RAG API (optional) ─────────────────────────────────
+if [[ "$DEPLOY_RAG" = "true" ]]; then
+    echo ""
+    echo -e "${BOLD}Creating OpenSearch service...${NC}"
+    echo ""
+
+    OS_VARS=(
+        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.opensearch"
+    )
+
+    railway add --service opensearch "${OS_VARS[@]}"
+
+    echo ""
+    echo -e "${BOLD}Deploying OpenSearch...${NC}"
+    echo ""
+    railway up --service opensearch -d
+
+    echo ""
+    echo -e "${DIM}Waiting 60s for OpenSearch + snapshot restore...${NC}"
+    sleep 60
+
+    echo ""
+    echo -e "${BOLD}Creating RAG API service...${NC}"
+    echo ""
+
+    RAG_VARS=(
+        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.rag"
+        --variables 'OPENSEARCH_HOST=${{opensearch.RAILWAY_PRIVATE_DOMAIN}}'
+        --variables "OPENSEARCH_PORT=9200"
+        --variables "OPENSEARCH_INDEX=ibmi-docs"
+        --variables "MODEL_PATH=/models/all-MiniLM-L6-v2"
+        --variables "LOG_LEVEL=INFO"
+    )
+
+    railway add --service rag-api "${RAG_VARS[@]}"
+
+    echo ""
+    echo -e "${BOLD}Deploying RAG API...${NC}"
+    echo ""
+    railway up --service rag-api -d
+
+    echo ""
+    echo -e "${DIM}Waiting 30s for RAG API...${NC}"
+    sleep 30
+fi
+
 # ── Deploy application service (multi-instance) ─────────────────────────────
 echo ""
 echo -e "${BOLD}Creating application service (multi-instance)...${NC}"
@@ -190,6 +233,11 @@ if [[ -n "$SLACK_TOKEN" ]]; then
     API_VARS+=(--variables "SLACK_TOKEN=${SLACK_TOKEN}")
 fi
 
+# Optional: RAG API (Knowledge Agent)
+if [[ "$DEPLOY_RAG" = "true" ]]; then
+    API_VARS+=(--variables 'RAG_API_URL=http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000')
+fi
+
 railway add --service ixora "${API_VARS[@]}"
 
 echo ""
@@ -206,17 +254,17 @@ echo ""
 echo -e "${BOLD}Done.${NC} Domain may take ~5 minutes."
 echo ""
 echo -e "${BOLD}Multi-instance endpoints:${NC}"
-echo -e "${DIM}  GET /healthz          → Health check (instances_count: 5)${NC}"
+echo -e "${DIM}  GET /healthz          → Health check${NC}"
 echo -e "${DIM}  GET /instances        → List all mounted instances${NC}"
 echo -e "${DIM}  GET /full/agents      → Full deployment agents${NC}"
-echo -e "${DIM}  GET /triage/agents    → Triage team agents${NC}"
-echo -e "${DIM}  GET /operations/agents → Operations team agents${NC}"
-echo -e "${DIM}  GET /security/agents  → Security team agents${NC}"
-echo -e "${DIM}  GET /data-platform/agents → Data platform agents${NC}"
 echo ""
 echo -e "${DIM}Logs:${NC}"
 echo -e "${DIM}  railway logs --service ibmi-mcp-server${NC}"
 echo -e "${DIM}  railway logs --service ixora${NC}"
+if [[ "$DEPLOY_RAG" = "true" ]]; then
+    echo -e "${DIM}  railway logs --service opensearch${NC}"
+    echo -e "${DIM}  railway logs --service rag-api${NC}"
+fi
 if [[ -n "$AUTH_MASTER_KEY" ]]; then
     echo -e "${DIM}Auth: Authorization: Bearer <AUTH_MASTER_KEY>${NC}"
 elif [[ -n "$OS_SECURITY_KEY" ]]; then

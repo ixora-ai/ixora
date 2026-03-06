@@ -82,6 +82,8 @@ services:
       PRINT_ENV_ON_LOAD: "True"
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       EXA_API_KEY: ${EXA_API_KEY:-}
+      RAG_API_URL: http://rag-api:8000
+      RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
       MCP_URL: http://ibmi-mcp-server:3010/mcp
     depends_on:
       agentos-db:
@@ -145,7 +147,7 @@ services:
     environment:
       - discovery.type=single-node
       - bootstrap.memory_lock=true
-      - "OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx2g"
+      - "OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g"
       - DISABLE_SECURITY_PLUGIN=true
       - DISABLE_INSTALL_DEMO_CONFIG=true
       - path.repo=/usr/share/opensearch/snapshots

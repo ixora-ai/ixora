@@ -10,8 +10,10 @@ Railway runs two separate services with independent lifecycles, restart policies
 |---------|------|---------|
 | `ibmi-mcp-server` | 3010 (internal) | IBM i MCP tool server (Node.js) |
 | `ixora` | 8000 (exposed) | AgentOS API (Python/FastAPI) |
+| `opensearch` | 9200 (internal) | OpenSearch with IBM i knowledge base (optional, `DEPLOY_RAG=true`) |
+| `rag-api` | 8000 (internal) | RAG retrieval API with embedding generation (optional, `DEPLOY_RAG=true`) |
 
-The API connects to the MCP server via Railway internal DNS (`http://ibmi-mcp-server.railway.internal:3010/mcp`). If the MCP server crashes, it restarts independently without affecting the API.
+The API connects to the MCP server via Railway internal DNS (`http://ibmi-mcp-server.railway.internal:3010/mcp`). When RAG is deployed, the API also connects to the RAG API (`http://rag-api.railway.internal:8000`). Services restart independently without affecting each other.
 
 ### Deployment Modes
 
@@ -20,17 +22,13 @@ The `ixora` service supports two modes controlled by the `AGENTOS_APP` env var:
 | Mode | `AGENTOS_APP` | Entry Point | Description |
 |------|---------------|-------------|-------------|
 | Single-instance (default) | `app.main:app` | `app/main.py` | One deployment profile (e.g., `full.yaml`) |
-| Multi-instance | `app.multi_main:app` | `app/multi_main.py` | 5 deployment profiles under path-based routing |
+| Multi-instance | `app.multi_main:app` | `app/multi_main.py` | Path-based routing for multiple deployment profiles |
 
-**Multi-instance** mounts all profiles under one process:
+**Multi-instance** mounts deployment profiles under one process. Currently configured with a single full instance. See [Deployment Config > Future: Multiple Deployment Profiles](#future-multiple-deployment-profiles) for how to add more as the agent collection grows.
 
 ```
 https://<domain>.up.railway.app
-├── /full           → full.yaml (all agents, teams, workflows)
-├── /triage         → triage.yaml (master triage team)
-├── /operations     → operations.yaml (ops team + workflows)
-├── /security       → security.yaml (security team)
-└── /data-platform  → data-platform.yaml (database team)
+└── /full           → full.yaml (all agents, teams, workflows)
 ```
 
 ## Prerequisites
@@ -49,9 +47,22 @@ DB2i_PASS=your-ibmi-password
 # Optional
 OS_SECURITY_KEY=your-secret-token   # Secures API with Bearer auth
 EXA_API_KEY=***                     # Exa web research
+DEPLOY_RAG=true                     # Deploy OpenSearch + RAG API for Knowledge Agent
 ```
 
 ## Quick Start
+
+### Enabling RAG (Knowledge Agent)
+
+To deploy the OpenSearch + RAG API stack alongside the core services, set `DEPLOY_RAG=true` before running either deploy script:
+
+```bash
+export DEPLOY_RAG=true
+```
+
+This adds two services: `opensearch` (with the IBM i knowledge base baked into the image) and `rag-api` (with the embedding model baked in). The ixora API is automatically configured with `RAG_API_URL` to connect to the RAG API.
+
+**Note:** The OpenSearch Docker image build downloads ~917 MB of snapshot data and the RAG API image downloads ~90 MB of model weights. First builds will take longer.
 
 ### Single-Instance (default)
 
@@ -81,7 +92,7 @@ The `railway_up.sh` script:
 railway up --service ixora -d
 ```
 
-The `railway_multi_up.sh` script does the same as `railway_up.sh` but sets `AGENTOS_APP=app.multi_main:app` and increases resource limits (4 vCPUs, 8Gi memory) to handle all 5 instances in one process.
+The `railway_multi_up.sh` script does the same as `railway_up.sh` but sets `AGENTOS_APP=app.multi_main:app` for path-based routing.
 
 ### Switching an Existing Deployment to Multi-Instance
 
@@ -91,20 +102,16 @@ If you already have a single-instance Railway deployment, switch to multi-instan
 # 1. Set the entrypoint to multi_main
 railway variables --set "AGENTOS_APP=app.multi_main:app" --service ixora
 
-# 2. Redeploy (picks up code changes + updated railway.json resource limits)
+# 2. Redeploy
 railway up --service ixora -d
 
-# 3. Verify all 5 instances loaded
+# 3. Verify instances loaded
 curl -s https://<domain>.up.railway.app/healthz
-# {"status": "ok", "instances_count": 5}
+# {"status": "ok", "instances_count": 1}
 
 curl -s -H "Authorization: Bearer <AUTH_MASTER_KEY>" \
-  https://<domain>.up.railway.app/instances
-# Returns all 5 mounted instances
-
-curl -s -H "Authorization: Bearer <AUTH_MASTER_KEY>" \
-  https://<domain>.up.railway.app/triage/agents
-# Returns triage team agents
+  https://<domain>.up.railway.app/full/agents
+# Returns all deployed agents
 ```
 
 ### Rollback to Single-Instance
@@ -120,7 +127,10 @@ railway up --service ixora -d
 |------|---------|
 | `Dockerfile.mcp` | MCP server image (extends `ghcr.io/ibm/ibmi-mcp-server`) |
 | `Dockerfile.railway` | API image (Python 3.12) |
+| `Dockerfile.opensearch` | OpenSearch with baked-in knowledge base snapshot |
+| `Dockerfile.rag` | RAG API with baked-in embedding model |
 | `scripts/entrypoint.railway.sh` | Waits for DB, then starts uvicorn |
+| `scripts/entrypoint.opensearch.sh` | Starts OpenSearch, restores snapshot on first boot |
 | `railway.json` | Railway build/deploy config (shared, Dockerfile selected per service via `RAILWAY_DOCKERFILE_PATH`) |
 | `scripts/railway_up.sh` | One-shot deploy script (single-instance) |
 | `scripts/railway_multi_up.sh` | One-shot deploy script (multi-instance) |
@@ -169,9 +179,29 @@ Without the token, the API returns `401 Authorization header required`.
 | `ANTHROPIC_API_KEY` | `.env` | Claude API access |
 | `OS_SECURITY_KEY` | `.env` (optional) | API Bearer token auth |
 | `EXA_API_KEY` | `.env` (optional) | Exa web research |
+| `RAG_API_URL` | Railway reference (optional) | `http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000` (only when `DEPLOY_RAG=true`) |
 | `LOG_LEVEL` | Static (`ERROR`) | Agno + uvicorn log level |
 | `WAIT_FOR_DB` | Static (`True`) | Wait for PostgreSQL before starting |
 | `RUNTIME_ENV` | Static (`prd`) | Production mode |
+
+### OpenSearch (`opensearch`) — optional, `DEPLOY_RAG=true`
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.opensearch`) | Selects OpenSearch Dockerfile |
+
+All OpenSearch configuration is baked into the Docker image via `opensearch.yml`. The knowledge base snapshot is downloaded and embedded during the Docker build. On first boot, the entrypoint script starts OpenSearch and restores the snapshot.
+
+### RAG API (`rag-api`) — optional, `DEPLOY_RAG=true`
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.rag`) | Selects RAG API Dockerfile |
+| `OPENSEARCH_HOST` | Railway reference | `${{opensearch.RAILWAY_PRIVATE_DOMAIN}}` |
+| `OPENSEARCH_PORT` | Static (`9200`) | OpenSearch HTTP port |
+| `OPENSEARCH_INDEX` | Static (`ibmi-docs`) | Index name for document retrieval |
+| `MODEL_PATH` | Static (`/models/all-MiniLM-L6-v2`) | Baked-in embedding model path |
+| `LOG_LEVEL` | Static (`INFO`) | RAG API log level |
 
 ## Logging
 
@@ -189,23 +219,9 @@ railway variables --set "LOG_LEVEL=info" --service ibmi-mcp-server
 
 ## Deployment Config
 
-### Single-Instance
+### Current Setup
 
-By default, Railway uses `app/config/deployments/full.yaml` (full deployment with all agents/teams/workflows). To use a lighter config:
-
-```bash
-railway variables --set "IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/triage.yaml" --service ixora
-```
-
-### Multi-Instance
-
-Multi-instance mode uses `app/config/instances.yaml` which defines all 5 deployment profiles and their mount paths. To override:
-
-```bash
-railway variables --set "IAASSIST_INSTANCES_CONFIG=app/config/instances.custom.yaml" --service ixora
-```
-
-See [deployment.md](deployment.md) for available deployment configs and the component registry.
+The deployment uses a single `app/config/deployments/full.yaml` that loads all registered agents, teams, workflows, and knowledge. This is the only config needed while the agent collection is small.
 
 ### Multi-Instance Endpoints
 
@@ -215,6 +231,60 @@ See [deployment.md](deployment.md) for available deployment configs and the comp
 | `GET /instances` | Yes | List all mounted instances with their configs |
 | `GET /<instance>/agents` | Yes | List agents for a specific instance |
 | `GET /<instance>/teams` | Yes | List teams for a specific instance |
+
+### Future: Multiple Deployment Profiles
+
+As the agent roster grows, you can create focused deployment configs and mount them as separate instances. The multi-instance framework already supports this — just add entries to `app/config/instances.yaml`:
+
+```yaml
+# Example: splitting into domain-specific instances
+instances:
+  - id: full
+    name: Ixora Full
+    mount_path: /full
+    deployment_config: app/config/deployments/full.yaml
+
+  - id: security
+    name: Ixora Security
+    mount_path: /security
+    deployment_config: app/config/deployments/security.yaml
+
+  - id: operations
+    name: Ixora Operations
+    mount_path: /operations
+    deployment_config: app/config/deployments/operations.yaml
+
+  - id: data-platform
+    name: Ixora Data Platform
+    mount_path: /data-platform
+    deployment_config: app/config/deployments/data-platform.yaml
+```
+
+Each deployment config lists specific component keys:
+
+```yaml
+# Example: security.yaml
+include_dependencies: true
+agents:
+  - ibmi-security-researcher
+  - ibmi-security-analyst
+  - ibmi-security-devils-advocate
+teams:
+  - security-team-v2
+workflows:
+  - security-assessment-v2
+knowledge:
+  - ibmi-knowledge
+  - security-knowledge
+```
+
+Override the instances config on Railway:
+
+```bash
+railway variables --set "IAASSIST_INSTANCES_CONFIG=app/config/instances.custom.yaml" --service ixora
+```
+
+See [deployment.md](deployment.md) for the component registry.
 
 ## Updating
 
@@ -247,6 +317,12 @@ railway variables --set "LOG_LEVEL=error" --service ibmi-mcp-server
 
 **MCP server crashing** — Check MCP server logs independently: `railway logs --service ibmi-mcp-server`. The API continues to run; MCP restarts automatically (up to 10 retries).
 
-**Multi-instance slow startup** — Loading all 5 instances takes longer (~60-90s). Railway may return 502 during this window. The `railway.json` limits are set to 4 vCPUs / 8Gi to accommodate all instances; if you see OOM kills, consider increasing memory.
+**Multi-instance slow startup** — Loading multiple instances takes longer. Railway may return 502 during this window. If you see OOM kills, increase the memory limit in `railway.json`.
 
 **Multi-instance rollback** — To revert to single-instance mode: `railway variables --set "AGENTOS_APP=app.main:app" --service ixora && railway up --service ixora -d`.
+
+**OpenSearch OOM** — OpenSearch defaults to 768MB heap in `Dockerfile.opensearch`. Override with `OPENSEARCH_JAVA_OPTS="-Xms4g -Xmx4g"` on the Railway service if you see OOM kills. The 118K-chunk knowledge base needs ~4GB heap to run reliably.
+
+**RAG API can't connect to OpenSearch** — The RAG API depends on OpenSearch being healthy. Check `railway logs --service opensearch` to verify the snapshot restore completed. The restore runs automatically on first boot and is idempotent on restarts.
+
+**Knowledge Agent errors** — If the Knowledge Agent returns errors, verify `RAG_API_URL` is set on the ixora service: `railway variables --service ixora | grep RAG`. If not set, add it: `railway variables --set 'RAG_API_URL=http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000' --service ixora`.

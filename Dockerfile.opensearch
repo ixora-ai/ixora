@@ -1,0 +1,45 @@
+FROM opensearchproject/opensearch:2.12.0
+
+# ---------------------------------------------------------------------------
+# Disable security (Railway handles TLS at the edge)
+# ---------------------------------------------------------------------------
+ENV discovery.type=single-node \
+    bootstrap.memory_lock=false \
+    DISABLE_SECURITY_PLUGIN=true \
+    DISABLE_INSTALL_DEMO_CONFIG=true \
+    DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI=true \
+    OPENSEARCH_JAVA_OPTS="-Xms768m -Xmx768m" \
+    path.repo=/usr/share/opensearch/snapshots
+
+COPY services/opensearch/opensearch-railway.yml /usr/share/opensearch/config/opensearch.yml
+COPY services/opensearch/restore-snapshot.sh /usr/local/bin/restore-snapshot.sh
+
+USER root
+RUN chmod +x /usr/local/bin/restore-snapshot.sh
+
+# Remove heavy plugins not needed for vector search (saves ~200MB RAM)
+RUN /usr/share/opensearch/bin/opensearch-plugin remove opensearch-performance-analyzer || true && \
+    /usr/share/opensearch/bin/opensearch-plugin remove opensearch-security-analytics || true && \
+    /usr/share/opensearch/bin/opensearch-plugin remove opensearch-security || true && \
+    /usr/share/opensearch/bin/opensearch-plugin remove opensearch-ml-commons || true
+
+# ---------------------------------------------------------------------------
+# Download and extract the knowledge base snapshot at build time
+# (~917 MB compressed, hosted on IBM Box)
+# ---------------------------------------------------------------------------
+ARG KB_URL=https://ibm.box.com/shared/static/j7dcmdw4bxpiu58hzix7tm2turdpg938.tar.gz
+
+RUN mkdir -p /usr/share/opensearch/snapshots && \
+    curl -fSL "${KB_URL}" -o /tmp/kb.tar.gz && \
+    tar -xzf /tmp/kb.tar.gz -C /usr/share/opensearch/snapshots && \
+    rm /tmp/kb.tar.gz && \
+    chown -R opensearch:opensearch /usr/share/opensearch/snapshots
+
+COPY scripts/entrypoint.opensearch.sh /usr/local/bin/entrypoint.opensearch.sh
+RUN chmod +x /usr/local/bin/entrypoint.opensearch.sh
+
+USER opensearch
+
+EXPOSE 9200 9600
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.opensearch.sh"]

@@ -35,6 +35,9 @@ class Namespace:
     SYS_CONFIG = "sys_config"
     SYSADMIN = "sysadmin"
 
+    # RAG domains
+    KNOWLEDGE = "knowledge"
+
     # Security v2 domains
     SECURITY_RESEARCH = "security_research"
     SECURITY_ANALYSIS = "security_analysis"
@@ -65,6 +68,7 @@ class Namespace:
         PERF: ["Performance Monitor"],
         PTF: ["PTF Management"],
         SAMPLE: ["Sample Database"],
+        KNOWLEDGE: ["Knowledge Agent"],
         SECURITY: [
             "Security Assessment",
             "Security Remediation",

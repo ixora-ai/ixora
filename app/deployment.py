@@ -132,7 +132,9 @@ _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.security_devils_advocate", "security_devils_advocate"),
 )
 
-_RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = (
+_RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = ()
+
+_STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.knowledge_agent", "knowledge_agent"),
 )
 
@@ -176,6 +178,13 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
             attr,
             dependencies=(ref("knowledge", "ibmi-knowledge"),),
         )
+        keys_by_module[module] = key
+
+    for module, attr in _STANDALONE_AGENT_MODULES:
+        key = _agent_key(module)
+        if key in registry:
+            raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
+        registry[key] = ComponentSpec(key, module, attr)
         keys_by_module[module] = key
 
     return registry, keys_by_module

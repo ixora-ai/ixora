@@ -1,0 +1,31 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Install dependencies (ONNX Runtime, no PyTorch)
+COPY services/rag-api/requirements-railway.txt .
+RUN pip install --no-cache-dir -r requirements-railway.txt
+
+# Copy pre-exported ONNX model + tokenizer (~87 MB)
+COPY services/rag-api/model-onnx /models/all-MiniLM-L6-v2
+ENV MODEL_PATH=/models/all-MiniLM-L6-v2
+
+# Copy application code
+COPY services/rag-api/app/ ./app/
+
+# Swap in ONNX embeddings module for Railway
+COPY services/rag-api/app/embeddings_onnx.py ./app/embeddings.py
+
+USER 1001
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "info"]
