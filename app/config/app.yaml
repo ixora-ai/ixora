@@ -1,50 +1,22 @@
 chat:
   quick_prompts:
-    pal:
-      - "Tell me about yourself"
-      - "Note: decided to use Postgres for the new project"
-      - "Research event sourcing patterns and save the key findings"
-    knowledge-agent:
-      - "What is Agno?"
-      - "How do I create my first agent?"
-      - "What documents are in your knowledge base?"
-    ibmi-job-management:
-      - "Show me active subsystems and their job counts"
-      - "Are there any stuck or held jobs?"
-      - "What's in the job queues right now?"
-    ibmi-object-navigator:
-      - "What libraries are on this system?"
-      - "Show me objects in QGPL library"
-      - "Browse the IFS root directory"
-    ibmi-system-health:
-      - "Give me a full system health check"
-      - "How's disk and ASP utilization looking?"
-      - "Show me system health with Red/Yellow/Green status"
-    ibmi-performance-monitor:
-      - "What is the current system status?"
-      - "Show me memory pool utilization"
-      - "Which jobs are consuming the most CPU?"
-    ibmi-ptf-management:
-      - "What is the PTF status of this system?"
-      - "Are there any critical PTF updates needed?"
-      - "Show me outdated PTF groups"
-    ibmi-sample:
-      - "Show me employees in the SAMPLE database"
-      - "Find employees in the Operations department"
-      - "What projects is employee 000010 working on?"
-    ibmi-security-audit:
-      - "Perform a security audit of user privileges"
-      - "List files readable by any user"
-      - "Check for impersonation vulnerabilities"
-    ibmi-text2sql:
-      - "Show me the structure of the QCUSTCDT table"
-      - "Get statistics for tables in SAMPLE schema"
-    security-compliance:
-      - "Run a full security compliance assessment"
+    ibmi-knowledge-agent:
+      - "What is a job queue in IBM i?"
+      - "How does QSECURITY work?"
+      - "Explain the differences between *PUBLIC authority types"
+    ibmi-security-researcher:
+      - "Scan this system for trigger attack vulnerabilities"
+      - "Gather security baseline for all 10 attack vectors"
+      - "Check for default password profiles"
+    ibmi-security-analyst:
+      - "Analyze the security researcher's findings and prioritize risks"
+      - "What are the most critical security issues on this system?"
+    ibmi-security-devils-advocate:
+      - "Challenge the analyst's security assessment"
+      - "What risks might we be overlooking?"
+    security-team-v2:
+      - "Run a full security assessment of this system"
       - "Check my system for security vulnerabilities"
-    performance-investigation:
-      - "The system is slow, investigate"
-      - "Run a performance triage"
-    system-health-check:
-      - "Run a full system health check"
-      - "Give me a Red/Yellow/Green health report card"
+    security-assessment-v2:
+      - "Run the security assessment workflow"
+      - "Perform a comprehensive security audit"

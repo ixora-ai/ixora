@@ -1,9 +1,0 @@
-include_dependencies: true
-
-agents: []
-teams:
-  - operations-team
-workflows:
-  - system-health-check
-  - performance-investigation
-knowledge: []

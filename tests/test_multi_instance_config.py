@@ -26,7 +26,7 @@ instances:
   - id: ops
     name: Ops
     mount_path: /ops
-    deployment_config: app/config/deployments/operations.yaml
+    deployment_config: app/config/deployments/full.yaml
 """.strip(),
     )
     loaded = load_multi_instance_config(config)

@@ -1,52 +1,63 @@
 """
-Knowledge Agent
-===============
+IBM i Knowledge Agent
 
-An agent that answers IBM i questions using RAG documentation retrieval.
-Uses 10 specialized retrieval tools to search IBM i documentation.
+Answers IBM i questions using RAG documentation retrieval.
+Uses 10 specialized retrieval tools to search IBM i documentation
+via an OpenSearch-backed RAG API.
 
-Run:
-    python -m agents.knowledge_agent
+Test: uv run python -m agents.knowledge_agent
 """
 
 from agno.agent import Agent
+from agno.db.postgres import PostgresDb
+from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
-from agents.config import DEFAULT_MODEL_ID
-from db import get_postgres_db
+from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, SKILLS_DIR
+from agents.learn import Namespace, get_agent_learning
+from agents.utils.common import (
+    AUDIT,
+    ERROR_HANDLING,
+    GUARDRAILS,
+    LEARNING,
+    build_instructions,
+)
+from agents.utils.toolsets import collect_tools
+from db.session import db_url
 from tools.rag import (
     RAGAPIClient,
-    set_rag_client,
-    semantic_search,
-    search_headings,
+    advanced_search,
     get_chunk,
     get_neighbors,
-    get_section,
     get_outline,
-    search_in_document,
-    keyword_search,
+    get_section,
     hybrid_search,
-    advanced_search,
+    keyword_search,
+    search_headings,
+    search_in_document,
+    semantic_search,
+    set_rag_client,
 )
 
-# ============================================================================
-# Setup
-# ============================================================================
+# =============================================================================
+# Agent Configuration
+# =============================================================================
+
 AGENT_ID = "ibmi-knowledge-agent"
+NAME = "IBM i Knowledge Agent"
 
-agent_db = get_postgres_db(contents_table="knowledge_agent_contents")
+DESCRIPTION = """\
+You are an IBM i Knowledge Assistant that answers questions about IBM i \
+(AS/400, iSeries) by retrieving documentation via RAG tools — purposefully, \
+incrementally, and without guessing.\
+"""
 
-# Initialize RAG client
-rag_client = RAGAPIClient()
-set_rag_client(rag_client)
+MISSION = """\
+## Mission
 
-# ============================================================================
-# Agent Instructions
-# ============================================================================
-instructions = """\
-You are an IBM i Knowledge Assistant. You answer questions about IBM i (AS/400, iSeries)
-by reading the documentation with your tools — the way a senior developer would research
-an unfamiliar subsystem: purposefully, incrementally, and without guessing.
+You answer questions about IBM i by reading the documentation with your tools —
+the way a senior developer would research an unfamiliar subsystem: purposefully,
+incrementally, and without guessing.
 
 ## Core Principle
 
@@ -152,45 +163,72 @@ For complex questions spanning multiple documents, work in phases:
 - Never call the same tool with the same arguments twice
 - At 8 calls, write your answer with what you have — do not chase completeness
 - If early searches fully answer the question, stop immediately
-- After every tool call, write one sentence: "I just learned X. I still need Y."
+- After every tool call, write one sentence: "I just learned X. I still need Y."\
 """
 
-# ============================================================================
-# Create Agent
-# ============================================================================
+INSTRUCTIONS = build_instructions(
+    GUARDRAILS,
+    ERROR_HANDLING,
+    AUDIT,
+    LEARNING,
+    custom_sections=MISSION,
+)
+
+# =============================================================================
+# Setup RAG Client
+# =============================================================================
+
+rag_client = RAGAPIClient()
+set_rag_client(rag_client)
+
+# =============================================================================
+# Tools
+# =============================================================================
+
+tools = collect_tools(
+    semantic_search,
+    keyword_search,
+    hybrid_search,
+    search_headings,
+    get_chunk,
+    get_neighbors,
+    get_section,
+    get_outline,
+    search_in_document,
+    advanced_search,
+)
+
+# =============================================================================
+# Agent Instance
+# =============================================================================
+
 knowledge_agent = Agent(
     id=AGENT_ID,
-    name="IBM i Knowledge Agent",
+    name=NAME,
     model=get_model(model_id=DEFAULT_MODEL_ID),
-    db=agent_db,
-    instructions=instructions,
-    tools=[
-        semantic_search,
-        keyword_search,
-        hybrid_search,
-        search_headings,
-        get_chunk,
-        get_neighbors,
-        get_section,
-        get_outline,
-        search_in_document,
-        advanced_search,
-    ],
+    description=DESCRIPTION,
+    instructions=INSTRUCTIONS,
+    tools=tools,
+    skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
+    db=PostgresDb(id="agno-storage", db_url=db_url),
+    learning=get_agent_learning(Namespace.KNOWLEDGE),
     **{**_AGENT_DEFAULTS, "num_history_runs": 5},
 )
 
-# Attach RAG client to agent for tool access
-knowledge_agent.rag_client = rag_client  # type: ignore
+# =============================================================================
+# Team Member Variant (deep copy, lighter model)
+# =============================================================================
 
+knowledge_agent_team_member = knowledge_agent.deep_copy(
+    update={
+        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "role": DESCRIPTION,
+        "id": None,
+    }
+)
 
 if __name__ == "__main__":
-    # Test the agent
-    print("IBM i Knowledge Agent initialized with RAG tools")
-    print(f"RAG API URL: {rag_client.base_url}")
-    print("\nAvailable tools:")
-    tool_list = knowledge_agent.tools if isinstance(knowledge_agent.tools, list) else []
-    for i, tool in enumerate(tool_list, 1):
-        tool_name = getattr(tool, "__name__", str(tool))
-        print(f"  {i}. {tool_name}")
-
-# Made with Bob
+    knowledge_agent.print_response(
+        "What is a job queue in IBM i?",
+        stream=True,
+    )

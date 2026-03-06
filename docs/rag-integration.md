@@ -367,6 +367,64 @@ curl http://localhost:9200/ibmi-docs/_stats
 4. Restrict network access
 5. Enable audit logging
 
+## Embedding Model: PyTorch vs ONNX
+
+The RAG API uses `all-MiniLM-L6-v2` (384-dim) for query embeddings. Two implementations exist with identical interfaces:
+
+| | PyTorch (`embeddings.py`) | ONNX (`embeddings_onnx.py`) |
+|---|---|---|
+| **Dependencies** | `torch` + `sentence-transformers` (~2GB) | `onnxruntime` + `tokenizers` (~100MB) |
+| **Model size** | ~200MB (downloaded by `download-models.sh`) | ~88MB (pre-exported to `services/rag-api/model-onnx/`) |
+| **Used by** | Local dev / Docker Compose (`services/rag-api/Dockerfile`) | Railway (`Dockerfile.rag`) |
+| **GPU support** | Yes (CUDA) | CPU only |
+
+### Why ONNX for Railway
+
+Railway allocates 8GB total across all services. OpenSearch alone needs 4GB heap for the 118K-chunk knowledge base. The ONNX image (~350MB) vs PyTorch (~2GB) frees ~1.6GB of headroom for the API and MCP server.
+
+### How the Swap Works
+
+`Dockerfile.rag` replaces the embeddings module at build time:
+
+```dockerfile
+# Install ONNX deps (not PyTorch)
+COPY services/rag-api/requirements-railway.txt .
+RUN pip install -r requirements-railway.txt
+
+# Bake in the pre-exported ONNX model
+COPY services/rag-api/model-onnx /models/all-MiniLM-L6-v2
+
+# Swap the embeddings implementation
+COPY services/rag-api/app/embeddings_onnx.py ./app/embeddings.py
+```
+
+No code changes needed — `main.py` imports `from .embeddings import ...` and gets the ONNX version.
+
+### Exporting the ONNX Model
+
+The ONNX model files are **not** generated automatically. If you need to re-export (e.g., after changing the embedding model):
+
+```bash
+# Install export dependencies (one-time)
+uv pip install optimum[exporters] sentence-transformers
+
+# Export to ONNX format
+uv run python scripts/export_onnx_model.py
+
+# Or with custom model/output
+uv run python scripts/export_onnx_model.py \
+    --model sentence-transformers/all-MiniLM-L6-v2 \
+    --output services/rag-api/model-onnx
+```
+
+This uses HuggingFace `optimum` to convert the PyTorch model to ONNX. The output directory (`services/rag-api/model-onnx/`) is gitignored since the model binary is 88MB. It must be present locally before building `Dockerfile.rag`.
+
+### When to Re-export
+
+- **Changing the embedding model**: If you switch from `all-MiniLM-L6-v2` to another model, re-run the export script and update `DIMENSION` constants in both `embeddings_onnx.py` and the OpenSearch index mapping.
+- **Upgrading model version**: If the upstream model releases a new version.
+- **Never needed for normal development**: The ONNX model is only used for Railway. Local dev uses PyTorch directly.
+
 ## References
 
 - [OpenSearch Documentation](https://opensearch.org/docs/latest/)

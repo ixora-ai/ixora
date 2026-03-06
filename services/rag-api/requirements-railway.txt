@@ -1,0 +1,24 @@
+# RAG API — Railway deployment (ONNX Runtime, no PyTorch)
+# ~100MB total vs ~2GB+ with PyTorch
+
+# Web Framework
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+pydantic==2.10.3
+pydantic-settings==2.6.1
+
+# OpenSearch Client
+opensearch-py==2.7.1
+
+# Embedding Model (ONNX Runtime — CPU inference only)
+onnxruntime==1.21.1
+tokenizers==0.20.3
+numpy<2
+
+# Utilities
+python-multipart==0.0.17
+httpx==0.27.2
+tenacity==9.0.0
+
+# Logging
+python-json-logger==3.2.1
