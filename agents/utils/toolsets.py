@@ -103,4 +103,6 @@ def mcp_tools(
 
         mcp_kwargs["header_provider"] = mcp_header_provider
 
-    return LazyMCPTools(**{**mcp_kwargs, **kwargs})
+    if MCP_AUTH_MODE == "ibmi":
+        return LazyMCPTools(**{**mcp_kwargs, **kwargs})
+    return MCPTools(**{**mcp_kwargs, **kwargs})
