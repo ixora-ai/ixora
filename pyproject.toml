@@ -41,6 +41,7 @@ dev = ["mypy", "ruff", "pytest", "jsonschema"]
 [project.scripts]
 learnings = "learnings.cli:main"
 apikeys = "auth.cli:main"
+connections = "auth.connections_cli:main"
 setup-auth = "scripts.setup_multi_auth:main"
 
 [build-system]

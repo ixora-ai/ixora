@@ -69,6 +69,7 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 | [`docs/teams.md`](docs/teams.md) | Triage router, 4 sub-teams, coordination model, deep_copy pattern |
 | [`docs/workflows.md`](docs/workflows.md) | 3 multi-step workflows: performance, security, health check |
 | [`docs/learning.md`](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
+| [`auth/README.md`](auth/README.md) | Authentication: API keys, multi-user IBM i auth, connection management |
 | [`docs/changelog.md`](docs/changelog.md) | What changed on the `feat/more-agents-and-workflows` branch |
 
 ### Quick Summary
@@ -88,6 +89,27 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 | `agentos-api` | 8000 | FastAPI/AgentOS backend |
 | `ibmi-mcp-server` | 3010 | IBM i MCP tool server (Node.js) |
 | `agent-ui` | 3000 | Next.js frontend |
+
+## Authentication
+
+Auth is **off by default**. For local agent development, no auth configuration is needed.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `AUTH_ENABLED` | `false` | When `false`, all API requests pass through without authentication |
+| `MCP_AUTH_MODE` | `none` | When `none`, agents use shared MCP credentials from `.env` (single-user) |
+
+To enable multi-user auth: `AUTH_ENABLED=true` + `MCP_AUTH_MODE=ibmi`, or run `uv run setup-auth`.
+
+### Auth CLIs
+```bash
+uv run apikeys list                  # Manage API keys
+uv run connections list              # Manage IBM i connections
+uv run connections create --name "Production" --host ibmi.example.com --user MYUSER --default
+uv run setup-auth                    # One-command full auth setup
+```
+
+Full documentation: [`auth/README.md`](auth/README.md)
 
 ## Key Conventions
 

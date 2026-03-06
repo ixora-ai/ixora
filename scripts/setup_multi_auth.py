@@ -256,24 +256,19 @@ def main() -> None:
     print("     docker compose up -d --build")
     print()
     print("  2. Register your first IBM i connection:")
-    key_preview = master_key[:16]
-    print("     curl -X POST http://localhost:8000/auth/connections \\")
-    print(f'       -H "Authorization: Bearer {key_preview}..." \\')
-    print('       -H "Content-Type: application/json" \\')
-    print('       -d \'{"name": "my-system", "host": "YOUR_IBMI_HOST", ')
-    print('            "user": "YOUR_USER", "password": "YOUR_PASS", ')
-    print('            "is_default": true}\'')
+    print("     uv run connections create \\")
+    print('         --name "my-system" \\')
+    print("         --host YOUR_IBMI_HOST \\")
+    print("         --user YOUR_USER \\")
+    print("         --default")
     print()
     print("  3. Test the connection:")
-    print(
-        "     curl -X POST http://localhost:8000/auth/connections/CONNECTION_ID/test \\"
-    )
-    print(f'       -H "Authorization: Bearer {key_preview}..."')
+    print("     uv run connections test <connection-id>")
     print()
     print("  4. Start using agents — they will automatically use your")
     print("     default IBM i connection for MCP tool calls.")
     print()
-    print("  For more details, see docs/auth.md")
+    print("  For more details, see auth/README.md")
 
 
 if __name__ == "__main__":
