@@ -16,7 +16,7 @@ from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
 from agents.config import EXA_API_KEY, EXA_MCP_URL, MCP_URL
-from agents.utils.filtered_mcp_tools import FilteredMCPTools
+from agents.utils.lazy_mcp import LazyMCPTools
 from agents.utils.tools import get_toolset, get_toolsets
 from auth.context import MCP_AUTH_MODE
 
@@ -92,6 +92,7 @@ def mcp_tools(
         "url": url or MCP_URL,
         "transport": transport,
         "timeout_seconds": timeout_seconds,
+        "refresh_connection": MCP_AUTH_MODE == "ibmi",
     }
     if tool_names:
         mcp_kwargs["include_tools"] = tool_names
@@ -102,4 +103,4 @@ def mcp_tools(
 
         mcp_kwargs["header_provider"] = mcp_header_provider
 
-    return FilteredMCPTools(**{**mcp_kwargs, **kwargs})
+    return LazyMCPTools(**{**mcp_kwargs, **kwargs})

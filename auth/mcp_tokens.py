@@ -59,7 +59,9 @@ def mcp_header_provider(**kwargs: Any) -> dict[str, Any]:
     if token:
         logger.debug("header_provider: injecting Bearer token (%s...)", token[:20])
         return {"Authorization": f"Bearer {token}"}
-    logger.warning("header_provider: no MCP auth token in context — request will be unauthenticated")
+    logger.warning(
+        "header_provider: no MCP auth token in context — request will be unauthenticated"
+    )
     return {}
 
 

@@ -146,15 +146,28 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         conn_svc = self._conn_service
 
         # Check for explicit connection selection via header
-        conn_header = request.headers.get("x-system-connection", "")
+        conn_header_raw = request.headers.get("x-system-connection")
 
         conn = None
-        if conn_header:
+        if conn_header_raw is not None:
+            conn_header = conn_header_raw.strip()
+            if not conn_header:
+                request.state.mcp_auth_status = "invalid-connection"
+                logger.warning("X-System-Connection header is empty")
+                return
+
             try:
                 conn_id = UUID(conn_header)
                 conn = conn_svc.get_connection(conn_id, api_key_id)
             except ValueError:
                 conn = conn_svc.get_connection_by_name(conn_header, api_key_id)
+
+            if conn is None:
+                request.state.mcp_auth_status = "invalid-connection"
+                logger.warning(
+                    "X-System-Connection header value not found: %s", conn_header
+                )
+                return
         else:
             conn = conn_svc.get_default_connection(api_key_id)
 
@@ -187,7 +200,10 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             request.state.mcp_auth_status = "ok"
             logger.warning(
                 "MCP connection resolved: connection=%s host=%s user=%s token=%s...",
-                connection_id, creds["host"], creds["user"], token[:20],
+                connection_id,
+                creds["host"],
+                creds["user"],
+                token[:20],
             )
 
             # Throttled touch — only write if >5 minutes since last
@@ -267,6 +283,18 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
 
                 if MCP_AUTH_MODE == "ibmi":
                     await self._resolve_mcp_connection(request)
+                    if (
+                        getattr(request.state, "mcp_auth_status", None)
+                        == "invalid-connection"
+                    ):
+                        conn_val = request.headers.get("x-system-connection", "")
+                        return JSONResponse(
+                            status_code=400,
+                            content={
+                                "detail": f"Connection not found: {conn_val}",
+                                "x_mcp_auth_status": "invalid-connection",
+                            },
+                        )
 
                 logger.info(
                     "auth_success key_prefix=%s key_name=%s method=%s path=%s",

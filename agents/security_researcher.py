@@ -117,7 +117,9 @@ INSTRUCTIONS = build_instructions(
 tools = collect_tools(
     mcp_tools(
         ["security_all", "service_discovery"],
-        include_tools=SQL_TOOLS,
+        include_tools=[
+            t for t in SQL_TOOLS if t != "execute_sql"
+        ],  # allow execute_sql but not as a baseline tool
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),

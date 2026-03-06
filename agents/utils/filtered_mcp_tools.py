@@ -137,41 +137,6 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             prefix = "[FilteredMCPTools] "
             log_debug(prefix + message)
 
-    def _inject_auth_headers(self) -> None:
-        """Inject current auth token into server_params for initial MCP connection.
-
-        Agno's MCPTools only applies header_provider during agent runs (via
-        _get_session with run_context), not during _connect(). When the MCP
-        server requires auth on all requests (including tools/list), we need
-        to inject the token into server_params.headers before connecting.
-        """
-        header_provider = getattr(self, "header_provider", None)
-        if not header_provider:
-            return
-
-        try:
-            headers = header_provider()
-        except Exception:
-            return
-
-        if not headers:
-            return
-
-        if self.transport == "streamable-http":
-            if self.server_params is None:
-                from agno.tools.mcp import StreamableHTTPClientParams
-                self.server_params = StreamableHTTPClientParams(url=self.url or "", headers=headers)
-            else:
-                existing = getattr(self.server_params, "headers", None) or {}
-                self.server_params.headers = {**existing, **headers}  # type: ignore[union-attr]
-        elif self.transport == "sse":
-            if self.server_params is None:
-                from agno.tools.mcp import SSEClientParams
-                self.server_params = SSEClientParams(url=self.url or "", headers=headers)
-            else:
-                existing = getattr(self.server_params, "headers", None) or {}
-                self.server_params.headers = {**existing, **headers}  # type: ignore[union-attr]
-
     async def connect(self, force: bool = False) -> None:  # type: ignore[override]
         """
         Connect to the MCP server with lazy connection support.
@@ -192,10 +157,6 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             self.log("Lazy connect enabled - deferring MCP connection until first use")
             return
 
-        # Inject auth headers from header_provider into server_params
-        # so the initial _connect() handshake is authenticated
-        self._inject_auth_headers()
-
         # Proceed with actual connection using parent's _connect method
         try:
             await self._connect()
@@ -214,12 +175,34 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             )
             self._lazy_connect_pending = True
 
+    async def _connect(self) -> None:
+        """Override to inject auth headers before transport creation.
+
+        Agno's header_provider only applies during agent runs (via
+        get_session_for_run), not during the initial _connect(). When the MCP
+        server requires auth on all requests (including tools/list), we inject
+        the current token into server_params.headers before connecting.
+        """
+        if not self._initialized and self.header_provider:
+            headers = self._call_header_provider()
+            if headers and self.transport in ("streamable-http", "sse"):
+                ParamsCls = (
+                    StreamableHTTPClientParams
+                    if self.transport == "streamable-http"
+                    else SSEClientParams
+                )
+                if self.server_params is None:
+                    self.server_params = ParamsCls(url=self.url or "", headers=headers)
+                else:
+                    existing = getattr(self.server_params, "headers", None) or {}
+                    self.server_params.headers = {**existing, **headers}  # type: ignore[union-attr]
+        await super()._connect()
+
     async def _ensure_connected(self) -> None:
         """Ensure connection is established before tool use."""
         if self._lazy_connect_pending and not self._initialized:
             self._lazy_connect_pending = False
             self.log("Lazy connect: establishing MCP connection on first use")
-            self._inject_auth_headers()
             await self._connect()
 
     def _get_annotation_value(self, tool, annotation_key: str) -> Any:
@@ -398,9 +381,8 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
         if self._lazy_connect_pending:
             self._lazy_connect_pending = False
             self.log("Lazy connect: establishing MCP connection during initialize")
-            # Need to set up the transport context before we can initialize
-            # This calls the parent's _connect which sets up session
-            await super()._connect()
+            # Use our _connect override to inject auth headers before transport setup
+            await self._connect()
             return  # _connect already called initialize
 
         try:
