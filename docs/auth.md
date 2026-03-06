@@ -94,7 +94,7 @@ Then restart and register your first connection:
 ```bash
 docker compose up -d --build
 
-uv run python scripts/register_connection.py \
+./scripts/register_connection.sh \
     --host my-ibmi.example.com \
     --user MYUSER \
     --default
@@ -144,7 +144,7 @@ docker compose up -d --build
 **Step 5: Register a connection**
 
 ```bash
-uv run python scripts/register_connection.py \
+./scripts/register_connection.sh \
     --host my-ibmi.example.com \
     --user MYUSER \
     --token ixr_your-master-key \
@@ -280,5 +280,5 @@ Credentials are encrypted using RSA+AES-256-GCM before being sent to the MCP ser
 | Script | Description |
 |--------|-------------|
 | `scripts/setup_multi_auth.py` | One-command setup: generates all keys, updates `.env` |
-| `scripts/register_connection.py` | Register and test an IBM i connection from the CLI |
+| `scripts/register_connection.sh` | Register and test an IBM i connection (no repo clone needed) |
 | `scripts/generate_mcp_keys.sh` | Generate RSA keypair only (called by setup script) |
