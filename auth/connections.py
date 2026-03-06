@@ -299,20 +299,20 @@ class ConnectionsService:
             )
             return result.fetchone() is not None
 
-    def touch_last_connected(self, connection_id: UUID) -> None:
+    def touch_last_connected(
+        self, connection_id: UUID, api_key_id: UUID | None = None
+    ) -> None:
         """Update the last_connected timestamp."""
         try:
+            sql = "UPDATE system_connections SET last_connected = now() WHERE id = :id"
+            params: dict[str, str] = {"id": str(connection_id)}
+            if api_key_id is not None:
+                sql += " AND api_key_id = :api_key_id"
+                params["api_key_id"] = str(api_key_id)
             with self.engine.begin() as conn:
-                conn.execute(
-                    text("""
-                        UPDATE system_connections
-                        SET last_connected = now()
-                        WHERE id = :id
-                    """),
-                    {"id": str(connection_id)},
-                )
+                conn.execute(text(sql), params)
         except Exception:
-            pass  # Non-critical
+            logger.debug("Failed to update last_connected for %s", connection_id)
 
     # ------------------------------------------------------------------
     # Delete

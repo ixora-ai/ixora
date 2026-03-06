@@ -24,6 +24,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
@@ -42,6 +43,9 @@ _REFRESH_FACTOR = 0.8
 
 # Default token expiry (matches MCP server default)
 _DEFAULT_EXPIRY_SECONDS = 3600
+
+# Maximum number of cached tokens (prevents unbounded memory growth)
+_MAX_CACHE_SIZE = 500
 
 
 def mcp_header_provider(**kwargs: Any) -> dict[str, Any]:
@@ -114,6 +118,11 @@ class MCPTokenManager:
 
         token = await self._acquire_token(self.mcp_base_url, host, port, user, password)
         now = time.time()
+
+        # Evict expired entries before adding new ones to bound memory
+        if len(self._cache) >= _MAX_CACHE_SIZE:
+            self._evict_expired()
+
         self._cache[connection_id] = MCPTokenEntry(
             token=token,
             created_at=now,
@@ -243,6 +252,25 @@ class MCPTokenManager:
         threshold = entry.created_at + (lifetime * _REFRESH_FACTOR)
         return time.time() >= threshold
 
+    def _evict_expired(self) -> None:
+        """Remove expired entries from the cache to bound memory growth."""
+        now = time.time()
+        expired = [cid for cid, entry in self._cache.items() if entry.expires_at <= now]
+        for cid in expired:
+            del self._cache[cid]
+        if expired:
+            logger.debug("Evicted %d expired MCP token cache entries", len(expired))
+
 
 class MCPAuthError(Exception):
     """Raised when MCP server authentication fails."""
+
+
+@lru_cache(maxsize=1)
+def get_token_manager() -> MCPTokenManager:
+    """Return a process-wide singleton MCPTokenManager.
+
+    All callers (middleware, router, etc.) MUST use this function
+    to ensure token invalidation propagates everywhere.
+    """
+    return MCPTokenManager()

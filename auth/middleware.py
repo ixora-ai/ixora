@@ -56,6 +56,8 @@ EXEMPT_PREFIXES = (
 
 # Throttle touch_last_connected to at most once per 5 minutes per connection
 _TOUCH_INTERVAL_SECONDS = 300
+# Bound _last_touch dict to prevent unbounded memory growth
+_MAX_TOUCH_ENTRIES = 1000
 
 
 class APIKeyAuthMiddleware(BaseHTTPMiddleware):
@@ -98,11 +100,23 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 self._auth_service.bootstrap_from_env(master_key)
 
             if MCP_AUTH_MODE == "ibmi":
+                # Validate required config before initializing
+                if not getenv("AUTH_ENCRYPTION_KEY", ""):
+                    logger.error(
+                        "MCP_AUTH_MODE=ibmi requires AUTH_ENCRYPTION_KEY. "
+                        "Generate one with: python -c "
+                        '"from cryptography.fernet import Fernet; '
+                        'print(Fernet.generate_key().decode())"'
+                    )
+                    raise RuntimeError(
+                        "AUTH_ENCRYPTION_KEY is required when MCP_AUTH_MODE=ibmi"
+                    )
+
                 from auth.connections import ConnectionsService
-                from auth.mcp_tokens import MCPTokenManager
+                from auth.mcp_tokens import get_token_manager
 
                 self._conn_service = ConnectionsService()
-                self._token_manager = MCPTokenManager()
+                self._token_manager = get_token_manager()
                 logger.info("Multi-user MCP auth enabled (MCP_AUTH_MODE=ibmi)")
 
             self._initialized = True
@@ -116,6 +130,10 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         """Resolve the user's IBM i connection and acquire an MCP token.
 
         Sets context variables for the MCPTools header_provider.
+        Also sets ``request.state.mcp_auth_status`` so downstream handlers
+        and response middleware can surface connection state to clients.
+
+        Status values: "ok", "no-connection", "credential-error", "auth-failed"
         """
         if not self._conn_service or not self._token_manager:
             return
@@ -141,6 +159,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             conn = conn_svc.get_default_connection(api_key_id)
 
         if conn is None:
+            request.state.mcp_auth_status = "no-connection"
             return
 
         connection_id = UUID(str(conn["id"]))
@@ -149,6 +168,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             logger.warning(
                 "Could not decrypt credentials for connection %s", connection_id
             )
+            request.state.mcp_auth_status = "credential-error"
             return
 
         try:
@@ -164,6 +184,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
 
             request.state.mcp_token = token
             request.state.mcp_connection_id = str(connection_id)
+            request.state.mcp_auth_status = "ok"
 
             # Throttled touch — only write if >5 minutes since last
             now = time.time()
@@ -171,11 +192,17 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             if now - last > _TOUCH_INTERVAL_SECONDS:
                 conn_svc.touch_last_connected(connection_id)
                 self._last_touch[connection_id] = now
+                # Prune oldest entries if dict grows too large
+                if len(self._last_touch) > _MAX_TOUCH_ENTRIES:
+                    oldest = sorted(self._last_touch, key=self._last_touch.get)[:100]  # type: ignore[arg-type]
+                    for k in oldest:
+                        del self._last_touch[k]
 
         except Exception:
             logger.exception(
                 "Failed to acquire MCP token for connection %s", connection_id
             )
+            request.state.mcp_auth_status = "auth-failed"
 
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
         if not self._enabled:
@@ -244,7 +271,11 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                     request.method,
                     path,
                 )
-                return await call_next(request)
+                response = await call_next(request)
+                mcp_status = getattr(request.state, "mcp_auth_status", None)
+                if mcp_status:
+                    response.headers["X-MCP-Auth-Status"] = mcp_status
+                return response
 
         # 2. Fall back to OS_SECURITY_KEY
         if self._os_security_key and AuthService.verify_legacy_key(

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -20,7 +20,10 @@ from pydantic import BaseModel, Field
 
 from auth.connections import ConnectionsService
 from auth.dependencies import require_auth
-from auth.mcp_tokens import MCPAuthError, MCPTokenManager
+from auth.mcp_tokens import MCPAuthError, get_token_manager
+
+if TYPE_CHECKING:
+    from auth.mcp_tokens import MCPTokenManager
 
 logger = logging.getLogger(__name__)
 
@@ -95,9 +98,8 @@ def _get_conn_service() -> ConnectionsService:
     return ConnectionsService()
 
 
-@lru_cache(maxsize=1)
-def _get_token_manager() -> MCPTokenManager:
-    return MCPTokenManager()
+def _get_token_manager() -> "MCPTokenManager":
+    return get_token_manager()
 
 
 def _get_api_key_id(request: Request) -> UUID:
@@ -238,8 +240,15 @@ async def test_connection(connection_id: UUID, request: Request) -> dict[str, An
         return {"success": True, "message": "Connection successful"}
     except MCPAuthError as exc:
         tm.invalidate(connection_id)
-        return {"success": False, "message": str(exc)}
+        logger.warning("Connection test auth failed for %s: %s", connection_id, exc)
+        return {
+            "success": False,
+            "message": "MCP server authentication failed. Check credentials and server configuration.",
+        }
     except Exception as exc:
         tm.invalidate(connection_id)
-        logger.exception("Connection test failed: %s", exc)
-        return {"success": False, "message": f"Connection failed: {exc}"}
+        logger.exception("Connection test failed for %s: %s", connection_id, exc)
+        return {
+            "success": False,
+            "message": "Connection failed. Check host, port, and server availability.",
+        }

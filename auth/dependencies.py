@@ -33,12 +33,9 @@ def require_scope(scope: str):
 def require_auth(request: Request) -> None:
     """FastAPI dependency that requires the request to be authenticated.
 
-    This is a no-op when AUTH_ENABLED is false (middleware won't set state).
-    Use on routes that must always require auth regardless of global setting.
+    Always rejects unauthenticated requests, even when AUTH_ENABLED is false.
+    This protects sensitive endpoints (like connection management) that should
+    never be accessible without authentication.
     """
     if not getattr(request.state, "authenticated", False):
-        # If middleware didn't authenticate, check if auth is even enabled
-        from os import getenv
-
-        if getenv("AUTH_ENABLED", "").lower() == "true":
-            raise HTTPException(status_code=401, detail="Authentication required")
+        raise HTTPException(status_code=401, detail="Authentication required")
