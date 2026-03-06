@@ -2,7 +2,7 @@
 Auth Module
 ===========
 
-API key authentication for AgentOS.
+API key authentication and multi-user IBM i connection management for AgentOS.
 """
 
 from auth.middleware import APIKeyAuthMiddleware

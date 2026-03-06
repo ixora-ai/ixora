@@ -40,6 +40,7 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
 | [Teams](teams.md) | Triage router, 4 sub-teams, coordination model, and deep_copy pattern |
 | [Workflows](workflows.md) | 3 multi-step workflows: performance, security, and health check |
 | [Learning](learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
+| [Authentication](../auth/README.md) | API key auth, multi-user IBM i auth, connection management |
 | [Changelog](changelog.md) | What changed on the `feat/more-agents-and-workflows` branch |
 
 ## Getting Started

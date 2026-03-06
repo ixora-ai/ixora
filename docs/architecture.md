@@ -73,6 +73,25 @@ Connection is built from `DB_*` env vars in `db/url.py`, with a factory in `db/s
 
 **DuckDB** — Used only by the Pal agent for local structured data (`/data/pal.db`).
 
+## Authentication
+
+Auth is off by default — no configuration needed for local development. Two independent layers:
+
+1. **API Key Auth** (`AUTH_ENABLED=true`) — Requires `Authorization: Bearer ixr_<token>` on every request. Keys are SHA-256 hashed in PostgreSQL.
+2. **Multi-User IBM i Auth** (`MCP_AUTH_MODE=ibmi`) — Each API key holder registers their own IBM i connections. The middleware resolves credentials per request, acquires MCP Bearer tokens via RSA+AES-256-GCM encrypted exchange, and injects them into tool calls via context variables.
+
+```
+Request --> APIKeyAuthMiddleware --> Resolve Connection --> MCP Token --> Agent
+              |                           |
+              +-- AUTH_ENABLED=false?      +-- MCP_AUTH_MODE=none?
+              |   pass through            |   use shared .env creds
+              +-- validate key            +-- decrypt, encrypt, POST /api/v1/auth
+```
+
+Key modules: `auth/middleware.py` (orchestration), `auth/mcp_tokens.py` (RSA flow), `auth/connections.py` (CRUD), `agents/utils/lazy_mcp.py` (deferred MCP connect).
+
+Full documentation: [`auth/README.md`](../auth/README.md)
+
 ## Entry Points
 
 ### `app/main.py` — AgentOS API
@@ -137,6 +156,15 @@ ixora/
 │           ├── operations.yaml         # Operations instance deployment
 │           ├── security.yaml           # Security instance deployment
 │           └── data-platform.yaml      # Data Platform instance deployment
+├── auth/
+│   ├── middleware.py                    # API key + MCP connection resolution
+│   ├── service.py                      # API key CRUD
+│   ├── connections.py                  # IBM i connection CRUD
+│   ├── mcp_tokens.py                   # RSA+AES credential exchange
+│   ├── encryption.py                   # Fernet credential encryption
+│   ├── cli.py                          # uv run apikeys
+│   ├── connections_cli.py              # uv run connections
+│   └── docs/                           # Auth documentation
 ├── db/
 │   ├── url.py                          # Connection URL builder
 │   └── session.py                      # PostgresDb factory

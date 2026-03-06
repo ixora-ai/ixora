@@ -37,6 +37,7 @@ env/
 ENV/
 .env
 .envrc
+secrets/
 
 # =========================
 # Jupyter / notebooks

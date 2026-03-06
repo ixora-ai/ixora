@@ -30,6 +30,9 @@ dependencies = [
   "openinference-instrumentation-agno",
   "anthropic>=0.77.1",
   "fastmcp>=2.14.5",
+  # Multi-user auth
+  "cryptography",
+  "httpx",
 ]
 
 [project.optional-dependencies]
@@ -38,12 +41,15 @@ dev = ["mypy", "ruff", "pytest", "jsonschema"]
 [project.scripts]
 learnings = "learnings.cli:main"
 apikeys = "auth.cli:main"
+connections = "auth.connections_cli:main"
+setup-auth = "scripts.setup_multi_auth:main"
 
 [build-system]
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
+include = ["app*", "agents*", "auth*", "db*", "knowledge*", "scripts*", "teams*", "tools*", "workflows*"]
 
 [tool.ruff]
 line-length = 88
@@ -60,7 +66,7 @@ plugins = ["pydantic.mypy"]
 exclude = [".venv*", "tmp/", "tests/", "_archive/", "services/"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*", "yaml", "yaml.*", "slack_sdk.*"]
+module = ["pgvector.*", "setuptools.*", "agno.*", "duckdb.*", "yaml", "yaml.*", "slack_sdk.*", "cryptography.*", "optimum.*", "transformers.*", "opensearchpy.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

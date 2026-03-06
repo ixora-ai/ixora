@@ -1,128 +1,68 @@
-# Auth Module
+# Authentication
 
-API key authentication for Ixora AgentOS. Keys are SHA-256 hashed in PostgreSQL — plaintext is never stored.
+Ixora supports two authentication layers that can be used independently or together:
+
+1. **API Key Auth** — Protects the AgentOS API with bearer tokens
+2. **Multi-User IBM i Auth** — Each user brings their own IBM i credentials
+
+Both are **off by default**. For local agent development, no auth configuration is needed — just leave `AUTH_ENABLED` unset (or `false`) and agents connect to the MCP server using the shared credentials in `.env`.
+
+## Turning Auth On and Off
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `AUTH_ENABLED` | `false` | When `false`, all API requests pass through without authentication |
+| `MCP_AUTH_MODE` | `none` | When `none`, agents use shared MCP credentials from `.env` (single-user) |
+
+To enable everything: set `AUTH_ENABLED=true` and `MCP_AUTH_MODE=ibmi`.
+To disable everything: unset both (or set to `false` / `none`).
+
+`AUTH_ENABLED=true` is a prerequisite for `MCP_AUTH_MODE=ibmi` — multi-user auth requires API key auth to identify callers.
 
 ## Quick Start
 
-```bash
-# 1. Enable auth (add to .env)
-AUTH_ENABLED=true
-AUTH_MASTER_KEY=ixr_<your-key-here>
-
-# 2. Generate a master key
-python -c "from auth.service import AuthService; print(AuthService.generate_key())"
-
-# 3. Start the app — master key is auto-registered on first boot
-uv run python -m app.main
-```
-
-## Environment Variables
-
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `AUTH_ENABLED` | No | `false` | Set to `true` to enable auth |
-| `AUTH_MASTER_KEY` | No | - | Bootstrap key with `admin` scope (registered on first boot) |
-| `AUTH_RATE_LIMIT` | No | `100/60` | Rate limit as `requests/seconds` |
-| `OS_SECURITY_KEY` | No | - | Legacy single-token fallback (still works) |
-
-## CLI
+The fastest path to a fully configured multi-user setup:
 
 ```bash
-# List all keys
-uv run apikeys list
+# 1. Generate all keys and update .env
+uv run setup-auth
 
-# Create a key
-uv run apikeys create --name "ci-pipeline" --scopes agents:run
-uv run apikeys create --name "adam-dev"
+# 2. Start services
+docker compose up -d --build
 
-# Inspect a key
-uv run apikeys get <uuid>
+# 3. Register your first IBM i connection
+uv run connections create \
+    --name "my-system" \
+    --host my-ibmi.example.com \
+    --user MYUSER \
+    --default
 
-# Revoke a key
-uv run apikeys revoke <uuid>
-
-# Rotate (revoke old, create new with same config)
-uv run apikeys rotate <uuid>
-
-# JSON output for scripting
-uv run apikeys --json list
+# 4. Test it
+uv run connections test <connection-id>
 ```
 
-The CLI reads `AUTH_MASTER_KEY` and `IXORA_URL` (default `http://localhost:8000`) from env vars or `.env`.
+## Documentation
 
-## API Endpoints
-
-All require `admin` scope.
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/auth/keys` | Create key (returns plaintext once) |
-| `GET` | `/auth/keys` | List keys (metadata only) |
-| `GET` | `/auth/keys/{id}` | Get key details |
-| `DELETE` | `/auth/keys/{id}` | Revoke key |
-| `POST` | `/auth/keys/{id}/rotate` | Rotate key |
-
-### Create a key
-
-```bash
-curl -X POST -H "Authorization: Bearer $MASTER_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "my-app", "scopes": ["agents:run", "teams:run"]}' \
-  http://localhost:8000/auth/keys
-```
-
-## How It Works
-
-```
-Request → APIKeyAuthMiddleware → AgentOS routes
-            │
-            ├─ Exempt path (/health, /docs)? → pass through
-            ├─ AUTH_ENABLED=false? → pass through
-            ├─ No Bearer token? → 401
-            ├─ Hash token, lookup in api_keys table → set request.state, continue
-            ├─ Try OS_SECURITY_KEY fallback → continue
-            └─ Nothing matched → 401
-```
-
-### Key format
-
-Keys use the prefix `ixr_` followed by 32 bytes of `secrets.token_urlsafe` (~43 characters):
-
-```
-ixr_A7bC9dEfGhIjKlMnOpQrStUvWxYz0123456789-_ab
-```
-
-Only the SHA-256 hash is stored. The prefix (`ixr_A7bC9dEf`) is stored separately for identification in logs and listings.
-
-### Scopes
-
-| Scope | Grants |
-|-------|--------|
-| `admin` | Full access including key management |
-| `agents:run` | Run agents |
-| `teams:run` | Run teams |
-| `workflows:run` | Run workflows |
-
-The `admin` scope bypasses all scope checks. Keys created without explicit scopes get `["agents:run", "teams:run", "workflows:run"]`.
-
-### Exempt paths
-
-These never require authentication: `/health`, `/healthz`, `/status`, `/docs`, `/redoc`, `/openapi.json`
-
-## agent-ui Integration
-
-The frontend already sends `Authorization: Bearer <token>` on every request. To use with auth enabled:
-
-- **Local dev**: Paste your API key into the AgentOS endpoint selector's "Auth token" field
-- **Or**: Set `NEXT_PUBLIC_OS_SECURITY_KEY=ixr_<key>` in agent-ui's environment
+| Document | Description |
+|----------|-------------|
+| [API Keys](docs/api-keys.md) | Key format, lifecycle, scopes, CLI, and REST API |
+| [Multi-User Auth](docs/multi-user-auth.md) | IBM i connection management, credential flow, architecture |
+| [Environment Variables](docs/env-reference.md) | Complete reference for all auth-related env vars |
+| [Security](docs/security.md) | Credential storage, tenant isolation, encryption details |
 
 ## Module Structure
 
 | File | Purpose |
 |------|---------|
-| `service.py` | Key generation, SHA-256 hashing, CRUD, bootstrap |
-| `middleware.py` | Starlette middleware — token validation, rate limiting, exempt paths |
+| `service.py` | API key generation, SHA-256 hashing, CRUD, bootstrap |
+| `middleware.py` | Starlette middleware — token validation, rate limiting, MCP connection resolution |
 | `router.py` | `/auth/keys` management endpoints |
+| `connections.py` | `system_connections` table CRUD |
+| `connections_router.py` | `/auth/connections` REST API |
+| `connections_cli.py` | `uv run connections` admin CLI |
+| `cli.py` | `uv run apikeys` admin CLI |
 | `dependencies.py` | `require_scope()` and `require_auth()` FastAPI dependencies |
+| `encryption.py` | Fernet encryption for credentials at rest |
+| `mcp_tokens.py` | RSA+AES-256-GCM credential exchange and token caching |
+| `context.py` | Per-request context variables (`mcp_auth_token`, `mcp_connection_id`) |
 | `rate_limit.py` | In-memory sliding-window rate limiter |
-| `cli.py` | `apikeys` admin CLI |

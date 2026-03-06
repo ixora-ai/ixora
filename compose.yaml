@@ -113,8 +113,18 @@ services:
       - MCP_RATE_LIMIT_MAX_REQUESTS=5000
       - MCP_RATE_LIMIT_WINDOW_MS=60000
       - MCP_RATE_LIMIT_SKIP_DEV=true
+      # Multi-user auth (set MCP_AUTH_MODE=ibmi in .env to enable)
+      - MCP_AUTH_MODE=${MCP_AUTH_MODE:-none}
+      - IBMI_HTTP_AUTH_ENABLED=${IBMI_HTTP_AUTH_ENABLED:-false}
+      - IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}
+      - IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem
+      - IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem
+      - IBMI_AUTH_ALLOW_HTTP=${IBMI_AUTH_ALLOW_HTTP:-true}
+      - IBMI_AUTH_TOKEN_EXPIRY_SECONDS=${IBMI_AUTH_TOKEN_EXPIRY_SECONDS:-3600}
+      - IBMI_AUTH_MAX_CONCURRENT_SESSIONS=${IBMI_AUTH_MAX_CONCURRENT_SESSIONS:-100}
     volumes:
       - ./tools:/usr/src/app/tools:rw
+      - ./secrets:/secrets:ro
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3010/healthz').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
       interval: 30s

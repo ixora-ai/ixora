@@ -9,13 +9,11 @@ Test: python -m agents.journal_agent
 
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
-from agno.tools.mcp import MCPTools
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
-    MCP_URL,
     SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
 )
@@ -30,7 +28,7 @@ from agents.utils.common import (
     USER_CONTEXT,
 )
 from agents.utils.tools import get_toolsets
-from agents.utils.toolsets import exa_tools
+from agents.utils.toolsets import exa_tools, mcp_tools
 from db.session import db_url
 
 # =============================================================================
@@ -120,10 +118,7 @@ this approach:
 # =============================================================================
 
 tools = [
-    MCPTools(
-        url=MCP_URL,
-        transport="streamable-http",
-        timeout_seconds=30,
+    mcp_tools(
         include_tools=get_toolsets("journal_management", "service_discovery")
         + SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,

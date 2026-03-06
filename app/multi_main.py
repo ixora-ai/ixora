@@ -15,6 +15,7 @@ from fastapi.responses import RedirectResponse
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
 from app.instances import InstancesConfigError, load_multi_instance_config
+from auth.context import MCP_AUTH_MODE
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 
@@ -35,6 +36,12 @@ app = FastAPI(
 )
 app.add_middleware(APIKeyAuthMiddleware)
 app.include_router(auth_router)
+
+# Only expose connection management endpoints when multi-user auth is enabled
+if MCP_AUTH_MODE == "ibmi":
+    from auth.connections_router import connections_router
+
+    app.include_router(connections_router)
 
 instance_index: list[dict[str, object]] = []
 _mounted_apps: list[object] = []
