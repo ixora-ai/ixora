@@ -80,7 +80,7 @@ Request → API Key Auth → Resolve Connection → Decrypt Credentials
 The fastest way to set up multi-user auth:
 
 ```bash
-uv run python scripts/setup_multi_auth.py
+uv run setup-auth
 ```
 
 This single command:
@@ -277,8 +277,8 @@ Credentials are encrypted using RSA+AES-256-GCM before being sent to the MCP ser
 
 ## Scripts
 
-| Script | Description |
-|--------|-------------|
-| `scripts/setup_multi_auth.py` | One-command setup: generates all keys, updates `.env` |
+| Command / Script | Description |
+|------------------|-------------|
+| `uv run setup-auth` | One-command setup: generates all keys, updates `.env` |
 | `scripts/register_connection.sh` | Register and test an IBM i connection (no repo clone needed) |
 | `scripts/generate_mcp_keys.sh` | Generate RSA keypair only (called by setup script) |

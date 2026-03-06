@@ -41,12 +41,14 @@ dev = ["mypy", "ruff", "pytest", "jsonschema"]
 [project.scripts]
 learnings = "learnings.cli:main"
 apikeys = "auth.cli:main"
+setup-auth = "scripts.setup_multi_auth:main"
 
 [build-system]
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
+include = ["app*", "agents*", "auth*", "db*", "knowledge*", "scripts*", "teams*", "tools*", "workflows*"]
 
 [tool.ruff]
 line-length = 88

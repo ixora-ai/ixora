@@ -185,6 +185,10 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             request.state.mcp_token = token
             request.state.mcp_connection_id = str(connection_id)
             request.state.mcp_auth_status = "ok"
+            logger.warning(
+                "MCP connection resolved: connection=%s host=%s user=%s token=%s...",
+                connection_id, creds["host"], creds["user"], token[:20],
+            )
 
             # Throttled touch — only write if >5 minutes since last
             now = time.time()

@@ -57,7 +57,9 @@ def mcp_header_provider(**kwargs: Any) -> dict[str, Any]:
     """
     token = mcp_auth_token.get()
     if token:
+        logger.debug("header_provider: injecting Bearer token (%s...)", token[:20])
         return {"Authorization": f"Bearer {token}"}
+    logger.warning("header_provider: no MCP auth token in context — request will be unauthenticated")
     return {}
 
 
@@ -161,7 +163,7 @@ class MCPTokenManager:
 
         client = await self._get_client()
         resp = await client.post(f"{base_url}/api/v1/auth", json=encrypted_payload)
-        if resp.status_code != 200:
+        if resp.status_code not in (200, 201):
             body = resp.text
             logger.error("MCP auth failed: status=%d body=%s", resp.status_code, body)
             raise MCPAuthError(
@@ -218,14 +220,27 @@ class MCPTokenManager:
         public_key = serialization.load_pem_public_key(public_key_pem)
 
         cred_json = json.dumps(
-            {"host": host, "port": int(port), "user": user, "password": password}
+            {
+                "credentials": {
+                    "username": user,
+                    "password": password,
+                },
+                "request": {
+                    "host": host,
+                    "port": int(port),
+                },
+            }
         ).encode()
 
         aes_key = AESGCM.generate_key(bit_length=256)
         nonce = os.urandom(12)
 
         aesgcm = AESGCM(aes_key)
-        ciphertext = aesgcm.encrypt(nonce, cred_json, None)
+        ciphertext_with_tag = aesgcm.encrypt(nonce, cred_json, None)
+
+        # AES-GCM appends a 16-byte auth tag; MCP server expects them separate
+        ciphertext = ciphertext_with_tag[:-16]
+        auth_tag = ciphertext_with_tag[-16:]
 
         encrypted_key = public_key.encrypt(  # type: ignore[union-attr]
             aes_key,
@@ -236,10 +251,14 @@ class MCPTokenManager:
             ),
         )
 
+        key_id = os.getenv("IBMI_AUTH_KEY_ID", "ixora")
+
         return {
-            "encryptedKey": base64.b64encode(encrypted_key).decode(),
-            "encryptedData": base64.b64encode(ciphertext).decode(),
+            "keyId": key_id,
+            "encryptedSessionKey": base64.b64encode(encrypted_key).decode(),
             "iv": base64.b64encode(nonce).decode(),
+            "authTag": base64.b64encode(auth_tag).decode(),
+            "ciphertext": base64.b64encode(ciphertext).decode(),
         }
 
     # ------------------------------------------------------------------

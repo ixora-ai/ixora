@@ -7,9 +7,9 @@ One-command setup for multi-user MCP auth. Generates all required keys,
 updates .env, and prints next steps.
 
 Usage:
-    uv run python scripts/setup_multi_auth.py
-    uv run python scripts/setup_multi_auth.py --rsa-bits 4096
-    uv run python scripts/setup_multi_auth.py --env-file .env.production
+    uv run setup-auth
+    uv run setup-auth --rsa-bits 4096
+    uv run setup-auth --env-file .env.production
 """
 
 from __future__ import annotations

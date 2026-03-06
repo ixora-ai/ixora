@@ -16,6 +16,7 @@ from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
 from agents.config import EXA_API_KEY, EXA_MCP_URL, MCP_URL
+from agents.utils.filtered_mcp_tools import FilteredMCPTools
 from agents.utils.tools import get_toolset, get_toolsets
 from auth.context import MCP_AUTH_MODE
 
@@ -101,4 +102,4 @@ def mcp_tools(
 
         mcp_kwargs["header_provider"] = mcp_header_provider
 
-    return MCPTools(**{**mcp_kwargs, **kwargs})
+    return FilteredMCPTools(**{**mcp_kwargs, **kwargs})
