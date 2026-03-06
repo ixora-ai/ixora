@@ -118,13 +118,13 @@ class LazyMCPTools(MCPTools):
                     self._real_connected = True
                     # Retry with real entrypoint
                     fn = self.functions.get(tool_name)
-                    if fn:
+                    if fn and fn.entrypoint is not None:
                         return await fn.entrypoint(**kwargs)
                 raise RuntimeError(
                     f"Tool {tool_name} unavailable — no MCP auth token in context"
                 )
             fn = self.functions.get(tool_name)
-            if fn:
+            if fn and fn.entrypoint is not None:
                 return await fn.entrypoint(**kwargs)
             raise RuntimeError(f"Tool {tool_name} not found after MCP connect")
 
