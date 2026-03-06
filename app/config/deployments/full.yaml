@@ -1,12 +1,8 @@
-# iAssist deployment selection for AgentOS.
+# Ixora full deployment — all registered agents, teams, workflows, and knowledge.
 #
-# Edit these sections to choose what is deployed.
-# Dependencies are added automatically when include_dependencies=true.
-#
-# Valid values per section:
-# - list of keys (explicit selection)
-# - "all" (everything available in that category)
-# - null (nothing in that category)
+# This is the only deployment config needed for the current agent collection.
+# As the agent roster grows, create focused configs (e.g., security.yaml)
+# by listing specific component keys instead of "all".
 
 include_dependencies: true
 

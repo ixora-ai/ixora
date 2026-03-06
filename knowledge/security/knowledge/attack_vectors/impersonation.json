@@ -1,0 +1,30 @@
+{
+  "id": "impersonation",
+  "name": "User Profile Impersonation",
+  "cwe": "CWE-287",
+  "severity_default": "HIGH",
+  "description": "Profiles where *PUBLIC has *USE authority and the password is not *NOPWD can be targets for swap-profile attacks. An attacker can impersonate these profiles through profile swapping APIs without knowing the password.",
+  "authority_chain": [
+    "*PUBLIC has *USE on a user profile",
+    "Profile has a usable password (not *NOPWD)",
+    "Attacker uses QSYGETPH/QWTSETP APIs to swap profiles",
+    "Attacker operates under the impersonated identity"
+  ],
+  "mcp_tool": "list_user_profiles_vulnerable_to_impersonation",
+  "sql_services": ["QSYS2.USER_INFO"],
+  "gotchas": [
+    "Even disabled profiles with *USE *PUBLIC are exploitable if the password is set",
+    "Group profile membership can compound the risk",
+    "Special authorities (*ALLOBJ, *SECADM) make this critical severity"
+  ],
+  "remediation": [
+    "CHGUSRPRF USRPRF(profile) PASSWORD(*NOPWD) for service accounts",
+    "GRTOBJAUT OBJ(profile) OBJTYPE(*USRPRF) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "generate_impersonation_lockdown_commands for automated remediation"
+  ],
+  "compliance": {
+    "cis_ibmi": "4.1 - User Profile Configuration",
+    "nist_sp800_53": "IA-2 - Identification and Authentication",
+    "pci_dss": "8.1 - Assign unique ID to each person"
+  }
+}

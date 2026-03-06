@@ -1,0 +1,30 @@
+{
+  "id": "rename_attack",
+  "name": "Rename-Based Attack",
+  "cwe": "CWE-284",
+  "severity_default": "CRITICAL",
+  "description": "An attacker renames a legitimate object and replaces it with a malicious one. When a program references the object by name, it uses the attacker's replacement instead. Particularly dangerous in system libraries where programs resolve objects by name.",
+  "authority_chain": [
+    "*PUBLIC has *OBJMGT or *ALL on an object in a search path library",
+    "Attacker renames the legitimate object",
+    "Attacker creates a replacement with the original name",
+    "Programs referencing the name now execute the malicious replacement"
+  ],
+  "mcp_tool": "list_files_exposed_to_rename_attack",
+  "sql_services": ["QSYS2.OBJECT_PRIVILEGES"],
+  "gotchas": [
+    "This affects *FILE, *PGM, *SRVPGM, and *CMD object types",
+    "Objects in QSYS are especially high-risk due to universal search path resolution",
+    "*OBJMGT alone (without *OBJOPR) is still sufficient for RNMOBJ"
+  ],
+  "remediation": [
+    "GRTOBJAUT OBJ(library/object) OBJTYPE(*FILE) USER(*PUBLIC) AUT(*USE)",
+    "Remove *OBJMGT from *PUBLIC for sensitive objects",
+    "Enable object auditing via CHGOBJAUD"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.2 - Object Authority",
+    "nist_sp800_53": "AC-6 - Least Privilege",
+    "pci_dss": "7.1 - Limit access to system components"
+  }
+}

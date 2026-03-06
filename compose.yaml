@@ -42,6 +42,8 @@ services:
       PRINT_ENV_ON_LOAD: "True"
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       EXA_API_KEY: ${EXA_API_KEY:-}
+      RAG_API_URL: http://rag-api:8000
+      RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
       MCP_URL: http://ibmi-mcp-server:3010/mcp
     depends_on:
       agentos-db:
@@ -80,6 +82,8 @@ services:
       PRINT_ENV_ON_LOAD: "True"
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       EXA_API_KEY: ${EXA_API_KEY:-}
+      RAG_API_URL: http://rag-api:8000
+      RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
       MCP_URL: http://ibmi-mcp-server:3010/mcp
     depends_on:
       agentos-db:
@@ -142,9 +146,102 @@ services:
     networks:
       - agentos
 
+  opensearch:
+    image: opensearchproject/opensearch:2.12.0
+    container_name: opensearch
+    hostname: opensearch
+    restart: unless-stopped
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    environment:
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - "OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g"
+      - DISABLE_SECURITY_PLUGIN=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+      - path.repo=/usr/share/opensearch/snapshots
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+      - ./artifacts/index:/usr/share/opensearch/snapshots:rw
+      - ./services/opensearch/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - agentos
+
+  opensearch-init:
+    image: opensearchproject/opensearch:2.12.0
+    container_name: opensearch-init
+    restart: "no"
+    volumes:
+      - ./artifacts/index:/usr/share/opensearch/snapshots:rw
+      - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro
+    environment:
+      - OPENSEARCH_HOST=opensearch
+      - OPENSEARCH_PORT=9200
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -e
+        cd /usr/share/opensearch/snapshots
+        if [ ! -f index.latest ]; then
+          echo "[INIT] Extracting snapshot archive..."
+          tar -xzf kb-2026-02.tar.gz
+        fi
+        bash /usr/local/bin/restore-snapshot.sh
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - agentos
+
+  rag-api:
+    image: ixora-rag-api:${IMAGE_TAG:-latest}
+    build:
+      context: ./services/rag-api
+      dockerfile: Dockerfile
+    container_name: rag-api
+    hostname: rag-api
+    restart: unless-stopped
+    ports:
+      - "8003:8000"
+    environment:
+      - OPENSEARCH_HOST=opensearch
+      - OPENSEARCH_PORT=9200
+      - OPENSEARCH_INDEX=ibmi-docs
+      - MODEL_PATH=/models/all-MiniLM-L6-v2
+      - LOG_LEVEL=INFO
+    volumes:
+      - ./artifacts/models:/models:ro
+    depends_on:
+      opensearch-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - agentos
+
 networks:
   agentos:
 
 volumes:
   pgdata:
   agentos-data:
+  opensearch-data:

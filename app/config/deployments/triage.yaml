@@ -1,8 +1,0 @@
-include_dependencies: true
-
-agents: []
-teams:
-  - ibmi-team
-  - ibmi-swarm
-workflows: []
-knowledge: []

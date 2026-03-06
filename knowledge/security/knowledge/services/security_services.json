@@ -1,0 +1,28 @@
+{
+  "category": "SECURITY",
+  "description": "QSYS2 SQL services providing security-relevant system information",
+  "services": [
+    {"name": "QSYS2.USER_INFO", "type": "VIEW", "description": "User profile attributes, status, special authorities, password settings"},
+    {"name": "QSYS2.USER_INFO_BASIC", "type": "VIEW", "description": "Lightweight user profile summary"},
+    {"name": "QSYS2.GROUP_PROFILE_ENTRIES", "type": "VIEW", "description": "Group profile membership mapping"},
+    {"name": "QSYS2.FUNCTION_USAGE", "type": "VIEW", "description": "Function usage settings (*ALLOBJ, SQL admin, etc.)"},
+    {"name": "QSYS2.OBJECT_PRIVILEGES", "type": "VIEW", "description": "Object-level authority details for all object types"},
+    {"name": "QSYS2.AUTHORITY_COLLECTION", "type": "VIEW", "description": "Results from authority collection for least-privilege analysis"},
+    {"name": "QSYS2.SPECIAL_AUTHORITY_INFO", "type": "TABLE", "description": "Users with each special authority (*ALLOBJ, *SECADM, *AUDIT, etc.)"},
+    {"name": "QSYS2.PASSWORD_INFO", "type": "VIEW", "description": "Password policy compliance details"},
+    {"name": "QSYS2.PROGRAM_INFO", "type": "VIEW", "description": "Program attributes including USRPRF(*OWNER/*USER) setting"},
+    {"name": "QSYS2.TRIGGER_INFO", "type": "VIEW", "description": "Trigger definitions on physical files"},
+    {"name": "QSYS2.LIBRARY_LIST_INFO", "type": "FUNCTION", "description": "Current library list composition and order"},
+    {"name": "QSYS2.EXIT_PROGRAM_INFO", "type": "VIEW", "description": "Registered exit programs for audit trail"},
+    {"name": "QSYS2.SYSTEM_VALUE_INFO", "type": "VIEW", "description": "System security values (QSECURITY, QPWDLVL, QAUDCTL, etc.)"},
+    {"name": "QSYS2.ACTIVE_JOB_INFO", "type": "FUNCTION", "description": "Active jobs for session monitoring"},
+    {"name": "QSYS2.NETSTAT_INFO", "type": "FUNCTION", "description": "Network connections for exposure analysis"},
+    {"name": "QSYS2.HTTP_SERVER_INFO", "type": "VIEW", "description": "HTTP server configuration and status"},
+    {"name": "QSYS2.SERVICES_INFO", "type": "VIEW", "description": "TCP/IP services configuration"},
+    {"name": "QSYS2.AUTHORIZATION_LIST_INFO", "type": "VIEW", "description": "Authorization list definitions"},
+    {"name": "QSYS2.AUTHORIZATION_LIST_USER_INFO", "type": "VIEW", "description": "Users on each authorization list"},
+    {"name": "QSYS2.JOURNAL_INFO", "type": "VIEW", "description": "Journal configuration for audit completeness"},
+    {"name": "QSYS2.OBJECT_LOCK_INFO", "type": "FUNCTION", "description": "Object locks for concurrent access analysis"},
+    {"name": "QSYS2.COMMAND_INFO", "type": "VIEW", "description": "Command attributes and allowed-to-run settings"}
+  ]
+}

@@ -35,6 +35,14 @@ class Namespace:
     SYS_CONFIG = "sys_config"
     SYSADMIN = "sysadmin"
 
+    # RAG domains
+    KNOWLEDGE = "knowledge"
+
+    # Security v2 domains
+    SECURITY_RESEARCH = "security_research"
+    SECURITY_ANALYSIS = "security_analysis"
+    SECURITY_REVIEW = "security_review"
+
     # Team domain
     GLOBAL = "global"
 
@@ -60,11 +68,15 @@ class Namespace:
         PERF: ["Performance Monitor"],
         PTF: ["PTF Management"],
         SAMPLE: ["Sample Database"],
+        KNOWLEDGE: ["Knowledge Agent"],
         SECURITY: [
             "Security Assessment",
             "Security Remediation",
             "Library List Security",
         ],
+        SECURITY_RESEARCH: ["Security Researcher"],
+        SECURITY_ANALYSIS: ["Security Analyst"],
+        SECURITY_REVIEW: ["Security Devil's Advocate"],
         SKILLS: ["Management Skills"],
         SPOOL: ["Spool File Manager"],
         SQL: ["Text-to-SQL"],

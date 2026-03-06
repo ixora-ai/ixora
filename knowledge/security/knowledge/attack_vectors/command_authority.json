@@ -1,0 +1,29 @@
+{
+  "id": "command_authority",
+  "name": "Dangerous Command Public Authority",
+  "cwe": "CWE-284",
+  "severity_default": "HIGH",
+  "description": "Security-sensitive commands (ADDPFTRG, CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF) with excessive *PUBLIC authority enable unauthorized system modifications. These commands are the building blocks of most IBM i attack chains.",
+  "authority_chain": [
+    "*PUBLIC has *USE or greater on attack-vector commands",
+    "Any user can execute dangerous system modification commands",
+    "Commands enable trigger creation, program replacement, data exfiltration"
+  ],
+  "mcp_tool": "list_public_authority_on_attack_vector_commands",
+  "sql_services": ["QSYS2.OBJECT_PRIVILEGES"],
+  "gotchas": [
+    "ADDPFTRG with *PUBLIC *USE is the #1 enabler of trigger attacks",
+    "SAVOBJ/SAVLIB enable data exfiltration even without direct file access",
+    "CRTDUPOBJ can copy restricted objects to accessible libraries"
+  ],
+  "remediation": [
+    "GRTOBJAUT OBJ(ADDPFTRG) OBJTYPE(*CMD) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "GRTOBJAUT OBJ(CRTPGM) OBJTYPE(*CMD) USER(*PUBLIC) AUT(*EXCLUDE)",
+    "Create an authorization list for developers who need these commands"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.4 - Command Security",
+    "nist_sp800_53": "CM-5 - Access Restrictions for Change",
+    "pci_dss": "7.2 - Establish an access control system"
+  }
+}
