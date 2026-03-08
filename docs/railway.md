@@ -4,15 +4,15 @@ Deploy Ixora to Railway. Supports single-instance, multi-instance, and optional 
 
 ## Architecture
 
-Railway runs two separate services with independent lifecycles, restart policies, and logs:
+Railway runs separate services with independent lifecycles, restart policies, and logs:
 
 | Service | Port | Purpose |
 |---------|------|---------|
 | `ibmi-mcp-server` | 3010 (internal) | IBM i MCP tool server (Node.js) |
 | `ixora` | 8000 (exposed) | AgentOS API (Python/FastAPI) |
-| `system-ui` | 80 (exposed) | Admin dashboard — connection & API key management |
-| `opensearch` | 9200 (internal) | OpenSearch with IBM i knowledge base (optional, `DEPLOY_RAG=true`) |
-| `rag-api` | 8000 (internal) | RAG retrieval API with embedding generation (optional, `DEPLOY_RAG=true`) |
+| `system-ui` | 80 (exposed) | Admin dashboard — connection & API key management (optional) |
+| `opensearch` | 9200 (internal) | OpenSearch with IBM i knowledge base (optional) |
+| `rag-api` | 8000 (internal) | RAG retrieval API with embedding generation (optional) |
 
 Services communicate via Railway internal DNS (e.g., `http://ibmi-mcp-server.railway.internal:3010/mcp`). Each service restarts independently without affecting others.
 
@@ -25,7 +25,7 @@ The `ixora` service supports two modes controlled by the `AGENTOS_APP` env var:
 | Single-instance (default) | `app.main:app` | `app/main.py` | One deployment profile (e.g., `full.yaml`) |
 | Multi-instance | `app.multi_main:app` | `app/multi_main.py` | Path-based routing for multiple deployment profiles |
 
-**Multi-instance** mounts deployment profiles under one process. Currently configured with a single full instance. See [Deployment Config > Future: Multiple Deployment Profiles](#future-multiple-deployment-profiles) for how to add more as the agent collection grows.
+**Multi-instance** mounts deployment profiles under one process. Currently configured with a single full instance at `/full`:
 
 ```
 https://<domain>.up.railway.app
@@ -45,378 +45,218 @@ DB2i_HOST=your-ibmi-hostname
 DB2i_USER=your-ibmi-user
 DB2i_PASS=your-ibmi-password
 
-# Optional
-OS_SECURITY_KEY=your-secret-token   # Secures API with Bearer auth
-EXA_API_KEY=***                     # Exa web research
-DEPLOY_RAG=true                     # Deploy OpenSearch + RAG API for Knowledge Agent
+# Authentication (recommended)
+AUTH_MASTER_KEY=ixr_***              # Admin API key
+AUTH_ENCRYPTION_KEY=***              # Fernet key for credential encryption
+
+# Multi-user auth (optional — per-user IBM i connections)
+MCP_AUTH_MODE=ibmi
+IBMI_AUTH_PRIVATE_KEY_B64=***        # Base64-encoded RSA private key
+IBMI_AUTH_PUBLIC_KEY_B64=***         # Base64-encoded RSA public key
+
+# Optional features
+EXA_API_KEY=***                      # Exa web research
+SLACK_TOKEN=***                      # Slack integration
+DEPLOY_RAG=true                      # Deploy OpenSearch + RAG API
+DEPLOY_SYSTEM_UI=true                # Deploy admin dashboard
 ```
 
 ## Quick Start
 
-### Enabling RAG (Knowledge Agent)
-
-To deploy the OpenSearch + RAG API stack alongside the core services, set `DEPLOY_RAG=true` before running either deploy script:
+### Single-Instance
 
 ```bash
-export DEPLOY_RAG=true
-```
-
-This adds two services: `opensearch` (with the IBM i knowledge base baked into the image) and `rag-api` (with the embedding model baked in). The ixora API is automatically configured with `RAG_API_URL` to connect to the RAG API.
-
-**Note:** The OpenSearch Docker image build downloads ~917 MB of snapshot data and the RAG API image downloads ~90 MB of model weights. First builds will take longer.
-
-### Single-Instance (default)
-
-```bash
-# First-time deploy (creates project, database, MCP server, API, domain)
 ./scripts/railway_up.sh
-
-# Subsequent deploys
-railway up --service ixora -d              # API only
-railway up --service ibmi-mcp-server -d    # MCP server only
 ```
 
-The `railway_up.sh` script:
+The script:
 1. Initializes a Railway project named `ixora`
 2. Deploys a PgVector database
-3. Creates and deploys the MCP server service with IBM i credentials and rate limiting
-4. Creates and deploys the API service with database and MCP connection variables
+3. Creates and deploys the MCP server service
+4. Creates and deploys the API service
 5. Creates a public domain for the API
+6. Optionally deploys System UI and/or RAG services
 
 ### Multi-Instance
 
 ```bash
-# Fresh deploy (creates project with multi-instance mode from scratch)
 ./scripts/railway_multi_up.sh
-
-# Subsequent deploys
-railway up --service ixora -d
 ```
 
-The `railway_multi_up.sh` script does the same as `railway_up.sh` but sets `AGENTOS_APP=app.multi_main:app` for path-based routing.
+Same as `railway_up.sh` but sets `AGENTOS_APP=app.multi_main:app` for path-based routing.
 
-### Switching an Existing Deployment to Multi-Instance
-
-If you already have a single-instance Railway deployment, switch to multi-instance in place:
+### Subsequent Deploys
 
 ```bash
-# 1. Set the entrypoint to multi_main
+railway up --service ixora -d              # API only
+railway up --service ibmi-mcp-server -d    # MCP server only
+```
+
+### Switching Between Modes
+
+```bash
+# Single → Multi
 railway variables --set "AGENTOS_APP=app.multi_main:app" --service ixora
-
-# 2. Redeploy
 railway up --service ixora -d
 
-# 3. Verify instances loaded
-curl -s https://<domain>.up.railway.app/healthz
-# {"status": "ok", "instances_count": 1}
-
-curl -s -H "Authorization: Bearer <AUTH_MASTER_KEY>" \
-  https://<domain>.up.railway.app/full/agents
-# Returns all deployed agents
-```
-
-### Rollback to Single-Instance
-
-```bash
+# Multi → Single
 railway variables --set "AGENTOS_APP=app.main:app" --service ixora
 railway up --service ixora -d
 ```
 
-## Files
+## Authentication
 
-| File | Purpose |
-|------|---------|
-| `Dockerfile.mcp` | MCP server image (extends `ghcr.io/ibm/ibmi-mcp-server`) |
-| `Dockerfile.railway` | API image (Python 3.12) |
-| `Dockerfile.system-ui` | System UI image (Node build → nginx) |
-| `Dockerfile.opensearch` | OpenSearch with baked-in knowledge base snapshot |
-| `Dockerfile.rag` | RAG API with baked-in embedding model |
-| `scripts/entrypoint.railway.sh` | Waits for DB, then starts uvicorn |
-| `scripts/entrypoint.opensearch.sh` | Starts OpenSearch, restores snapshot on first boot |
-| `railway.json` | Railway build/deploy config (shared, Dockerfile selected per service via `RAILWAY_DOCKERFILE_PATH`) |
-| `scripts/railway_up.sh` | One-shot deploy script (single-instance) |
-| `scripts/railway_multi_up.sh` | One-shot deploy script (multi-instance) |
-| `scripts/railway_redeploy.sh` | Redeploy one or more services from local code |
+### API Key Auth
 
-## API Authentication
-
-When `OS_SECURITY_KEY` is set, all API endpoints require a Bearer token:
+When `AUTH_MASTER_KEY` is set, the deploy scripts enable API key authentication:
 
 ```bash
-# Health check
-curl -s -H "Authorization: Bearer <OS_SECURITY_KEY>" \
-  https://<your-domain>.up.railway.app/health
+# Health check (no auth required)
+curl -s https://<domain>.up.railway.app/healthz
 
-# List teams
-curl -s -H "Authorization: Bearer <OS_SECURITY_KEY>" \
-  https://<your-domain>.up.railway.app/teams \
-  | python3 -c "import sys,json; [print(t['id'], '-', t['name']) for t in json.load(sys.stdin)]"
+# List agents (requires auth)
+curl -s -H "Authorization: Bearer <AUTH_MASTER_KEY>" \
+  https://<domain>.up.railway.app/full/agents
 ```
 
-Without the token, the API returns `401 Authorization header required`.
+The master key is registered on first boot with `admin` scope. Use the System UI or CLI to create additional keys with limited scopes.
 
-## Environment Variables
+### Multi-User IBM i Auth
 
-### MCP Server (`ibmi-mcp-server`)
+By default, agents use shared IBM i credentials (`DB2i_HOST`/`DB2i_USER`/`DB2i_PASS`). Multi-user auth upgrades this so each API request uses its own IBM i connection via encrypted credential exchange.
 
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.mcp`) | Selects MCP Dockerfile |
-| `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`, `DB2_PORT` | `.env` | IBM i connection |
-| `MCP_TRANSPORT_TYPE` | Static (`http`) | HTTP transport mode |
-| `TOOLS_YAML_PATH` | Static (`/usr/src/app/tools`) | Tool definitions directory |
-| `MCP_RATE_LIMIT_ENABLED` | Static (`true`) | Rate limiting on |
-| `MCP_RATE_LIMIT_MAX_REQUESTS` | Static (`5000`) | Max requests per window |
-| `MCP_RATE_LIMIT_WINDOW_MS` | Static (`60000`) | Rate limit window (ms) |
-| `LOG_LEVEL` | Static (`error`) | MCP server log level |
-
-### API (`ixora`)
-
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.railway`) | Selects API Dockerfile |
-| `AGENTOS_APP` | Static (optional) | Uvicorn app target. Default: `app.main:app`. Set to `app.multi_main:app` for multi-instance mode |
-| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE` | Railway pgvector | PostgreSQL connection |
-| `DB_DRIVER` | Static | `postgresql+psycopg` |
-| `MCP_URL` | Railway reference | `http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010/mcp` |
-| `ANTHROPIC_API_KEY` | `.env` | Claude API access |
-| `OS_SECURITY_KEY` | `.env` (optional) | API Bearer token auth |
-| `EXA_API_KEY` | `.env` (optional) | Exa web research |
-| `RAG_API_URL` | Railway reference (optional) | `http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000` (only when `DEPLOY_RAG=true`) |
-| `LOG_LEVEL` | Static (`ERROR`) | Agno + uvicorn log level |
-| `WAIT_FOR_DB` | Static (`True`) | Wait for PostgreSQL before starting |
-| `RUNTIME_ENV` | Static (`prd`) | Production mode |
-
-### System UI (`system-ui`) — optional, `DEPLOY_SYSTEM_UI=true`
-
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.system-ui`) | Selects System UI Dockerfile |
-| `VITE_API_URL` | Manual (build-time) | AgentOS API URL (e.g., `https://ixora.up.railway.app`). Baked into the SPA at build time. |
-
-The System UI is a static SPA served by nginx. After the initial deploy, set `VITE_API_URL` to the ixora API's public domain and redeploy:
-
-```bash
-railway variables --set "VITE_API_URL=https://<ixora-domain>.up.railway.app" --service system-ui
-./scripts/railway_redeploy.sh system-ui
-```
-
-### OpenSearch (`opensearch`) — optional, `DEPLOY_RAG=true`
-
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.opensearch`) | Selects OpenSearch Dockerfile |
-
-All OpenSearch configuration is baked into the Docker image via `opensearch.yml`. The knowledge base snapshot is downloaded and embedded during the Docker build. On first boot, the entrypoint script starts OpenSearch and restores the snapshot.
-
-### RAG API (`rag-api`) — optional, `DEPLOY_RAG=true`
-
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.rag`) | Selects RAG API Dockerfile |
-| `OPENSEARCH_HOST` | Railway reference | `${{opensearch.RAILWAY_PRIVATE_DOMAIN}}` |
-| `OPENSEARCH_PORT` | Static (`9200`) | OpenSearch HTTP port |
-| `OPENSEARCH_INDEX` | Static (`ibmi-docs`) | Index name for document retrieval |
-| `MODEL_PATH` | Static (`/models/all-MiniLM-L6-v2`) | Baked-in embedding model path |
-| `LOG_LEVEL` | Static (`INFO`) | RAG API log level |
-
-## Multi-User IBM i Authentication
-
-By default, agents use shared IBM i credentials (`DB2i_HOST`/`DB2i_USER`/`DB2i_PASS`). Multi-user auth upgrades this so each API request can use its own IBM i connection via encrypted credential exchange.
-
-### How It Works
+**How it works:**
 
 1. User authenticates with an **API key** (`Authorization: Bearer <key>`)
-2. Request includes an **IBM i connection** (`X-System-Connection: <name>=<uuid>`)
-3. API encrypts connection credentials and exchanges them with the MCP server via RSA+AES-256-GCM
+2. Request includes an **IBM i connection ID** (`X-System-Connection: <uuid>`)
+3. API encrypts the connection's stored credentials and exchanges them with the MCP server via RSA+AES-256-GCM
 4. MCP server decrypts and uses those credentials for the duration of the request
 
-### Setup (Existing Deployment)
+#### Setup
 
 ```bash
-# 1. Generate RSA keys + encryption key with Railway output
+# 1. Generate RSA keys + encryption key
 uv run setup-auth --railway
 
 # 2. Copy the printed Railway CLI commands to set variables on both services
-#    (or set the env vars in .env and re-run railway_up.sh / railway_multi_up.sh)
 
 # 3. Redeploy both services
 ./scripts/railway_redeploy.sh mcp api
 ```
 
-The `--railway` flag outputs:
-- Base64-encoded RSA keys (`IBMI_AUTH_PRIVATE_KEY_B64`, `IBMI_AUTH_PUBLIC_KEY_B64`)
-- Railway CLI commands for both `ibmi-mcp-server` and `ixora` services
+The `--railway` flag outputs base64-encoded RSA keys and Railway CLI commands for both services.
 
-### Required Environment Variables
-
-#### MCP Server (`ibmi-mcp-server`)
-
-| Variable | Value | Purpose |
-|----------|-------|---------|
-| `IBMI_HTTP_AUTH_ENABLED` | `true` | Enable per-request auth |
-| `IBMI_AUTH_KEY_ID` | `ixora` | Key identifier for token verification |
-| `IBMI_AUTH_PRIVATE_KEY_PATH` | `/secrets/private.pem` | RSA private key (decoded from B64 at startup) |
-| `IBMI_AUTH_PUBLIC_KEY_PATH` | `/secrets/public.pem` | RSA public key (decoded from B64 at startup) |
-| `IBMI_AUTH_ALLOW_HTTP` | `true` | Allow HTTP (Railway internal traffic) |
-| `IBMI_AUTH_PRIVATE_KEY_B64` | (generated) | Base64-encoded private key for entrypoint decoding |
-| `IBMI_AUTH_PUBLIC_KEY_B64` | (generated) | Base64-encoded public key for entrypoint decoding |
-
-The `Dockerfile.mcp` entrypoint decodes the B64 env vars to files at `/secrets/` before starting the MCP server. Verify with: `railway logs --service ibmi-mcp-server` — look for `[entrypoint] RSA keys decoded to /secrets/`.
-
-#### API Server (`ixora`)
-
-| Variable | Value | Purpose |
-|----------|-------|---------|
-| `MCP_AUTH_MODE` | `ibmi` | Enable per-request credential exchange |
-| `AUTH_ENCRYPTION_KEY` | (generated) | Fernet key for encrypting stored credentials |
-| `IBMI_AUTH_KEY_ID` | `ixora` | Must match MCP server's key ID |
-| `MCP_UPSTREAM_URL` | `http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010` | Token exchange endpoint (critical — without this, defaults to Docker Compose hostname) |
-
-### Fresh Deployment with Multi-User Auth
-
-Set these in `.env` before running `railway_up.sh` or `railway_multi_up.sh`:
+For a fresh deployment, set the variables in `.env` before running the deploy script:
 
 ```bash
-# Run setup first
-uv run setup-auth --railway
-
-# Then set in .env (or export):
 MCP_AUTH_MODE=ibmi
 IBMI_AUTH_PRIVATE_KEY_B64=<from setup output>
 IBMI_AUTH_PUBLIC_KEY_B64=<from setup output>
 AUTH_ENCRYPTION_KEY=<from setup output>
-IBMI_AUTH_KEY_ID=ixora
-
-# Deploy
 ./scripts/railway_up.sh
 ```
 
-The deploy scripts detect `MCP_AUTH_MODE=ibmi` and automatically configure both services.
+#### RSA Key Injection on Railway
 
-### Deploying System UI
+Railway can't mount volumes, so the `Dockerfile.mcp` includes an entrypoint script that decodes base64-encoded RSA keys from env vars to files at container startup:
+
+1. Checks for `IBMI_AUTH_PRIVATE_KEY_B64` env var
+2. Decodes to `/tmp/secrets/private.pem` and `/tmp/secrets/public.pem`
+3. Exports `IBMI_AUTH_PRIVATE_KEY_PATH` and `IBMI_AUTH_PUBLIC_KEY_PATH` pointing to the decoded files
+4. Falls through to the MCP server CMD
+
+The base image runs as non-root, so the entrypoint writes to `/tmp/secrets` (writable) and uses `COPY --chmod=755` instead of `RUN chmod`.
+
+Verify with: `railway logs --service ibmi-mcp-server` — look for `[entrypoint] RSA keys decoded to /tmp/secrets/`.
+
+#### Required Variables
+
+**MCP Server (`ibmi-mcp-server`):**
+
+| Variable | Value |
+|----------|-------|
+| `IBMI_HTTP_AUTH_ENABLED` | `true` |
+| `IBMI_AUTH_KEY_ID` | `ixora` |
+| `IBMI_AUTH_ALLOW_HTTP` | `true` |
+| `IBMI_AUTH_PRIVATE_KEY_B64` | Base64-encoded RSA private key |
+| `IBMI_AUTH_PUBLIC_KEY_B64` | Base64-encoded RSA public key |
+
+**API Server (`ixora`):**
+
+| Variable | Value |
+|----------|-------|
+| `MCP_AUTH_MODE` | `ibmi` |
+| `AUTH_ENCRYPTION_KEY` | Fernet key for encrypting stored credentials |
+| `IBMI_AUTH_KEY_ID` | `ixora` (must match MCP server) |
+| `MCP_UPSTREAM_URL` | `http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010` |
+
+> **Critical:** `MCP_UPSTREAM_URL` must be set. Without it, the token manager defaults to `http://ibmi-mcp-server:3010` (Docker Compose hostname) which doesn't resolve on Railway.
+
+## System UI
 
 The System UI provides a web dashboard for managing API keys and IBM i connections.
 
+### Deploying
+
 ```bash
-# 1. Deploy (set DEPLOY_SYSTEM_UI=true before running railway_up.sh, or manually):
+# Via deploy script (set before running railway_up.sh):
+export DEPLOY_SYSTEM_UI=true
+
+# Or manually:
 railway add --service system-ui --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.system-ui"
 railway up --service system-ui -d
 railway domain --service system-ui
+```
 
-# 2. Set VITE_API_URL to the ixora API domain (build-time variable):
+After deploying, set `VITE_API_URL` (build-time variable baked into the SPA) and add CORS:
+
+```bash
+# Point system-ui at the ixora API
 railway variables --set "VITE_API_URL=https://<ixora-domain>.up.railway.app" --service system-ui
 ./scripts/railway_redeploy.sh system-ui
 
-# 3. Add system-ui domain to CORS on the API:
+# Allow system-ui domain in CORS
 railway variables --set "CORS_ORIGINS=https://<system-ui-domain>.up.railway.app" --service ixora
 ./scripts/railway_redeploy.sh api
 ```
 
-### Verification
+## RAG (Knowledge Agent)
+
+To deploy the OpenSearch + RAG API stack:
 
 ```bash
-# 1. Check MCP server entrypoint decoded keys
-railway logs --service ibmi-mcp-server | grep "entrypoint"
+export DEPLOY_RAG=true
+./scripts/railway_up.sh
+```
 
-# 2. Login to System UI with AUTH_MASTER_KEY
-#    → Create an API key with agents:run scope
-#    → Create an IBM i connection (host, user, password)
+This adds `opensearch` (IBM i knowledge base baked into the image) and `rag-api` (embedding model baked in). The ixora API is automatically configured with `RAG_API_URL`.
 
-# 3. Test with curl
-curl -N -X POST https://<ixora-domain>.up.railway.app/agents/ibmi-security-researcher/runs \
+**Note:** First builds are large — OpenSearch downloads ~917 MB of snapshot data and RAG API downloads ~90 MB of model weights.
+
+## Verification
+
+```bash
+# 1. Health check
+curl -s https://<domain>.up.railway.app/healthz
+# {"status":"ok","instances_count":1}
+
+# 2. List agents
+curl -s -H "Authorization: Bearer <api-key>" \
+  https://<domain>.up.railway.app/full/agents
+
+# 3. Run an agent (form data, not JSON)
+curl -N -X POST https://<domain>.up.railway.app/full/agents/ibmi-security-researcher/runs \
   -H "Authorization: Bearer <api-key>" \
-  -H "X-System-Connection: <connection-name>=<connection-id>" \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Are there any vulnerable profiles on my system?"}'
+  -H "X-System-Connection: <connection-uuid>" \
+  -F "message=Are there any vulnerable profiles on my system?"
+
+# 4. Check MCP auth is working
+railway logs --service ibmi-mcp-server | grep "entrypoint"
 ```
 
-## Logging
-
-Railway has a 500 logs/sec rate limit. Both services are configured to minimize log output:
-
-- API: `LOG_LEVEL=ERROR` + `--log-level error` for uvicorn
-- MCP server: `LOG_LEVEL=error`
-
-To change the log level:
-
-```bash
-railway variables --set "LOG_LEVEL=INFO" --service ixora
-railway variables --set "LOG_LEVEL=info" --service ibmi-mcp-server
-```
-
-## Deployment Config
-
-### Current Setup
-
-The deployment uses a single `app/config/deployments/full.yaml` that loads all registered agents, teams, workflows, and knowledge. This is the only config needed while the agent collection is small.
-
-### Multi-Instance Endpoints
-
-| Endpoint | Auth | Description |
-|----------|------|-------------|
-| `GET /healthz` | No | Health check, returns `instances_count` |
-| `GET /instances` | Yes | List all mounted instances with their configs |
-| `GET /<instance>/agents` | Yes | List agents for a specific instance |
-| `GET /<instance>/teams` | Yes | List teams for a specific instance |
-
-### Future: Multiple Deployment Profiles
-
-As the agent roster grows, you can create focused deployment configs and mount them as separate instances. The multi-instance framework already supports this — just add entries to `app/config/instances.yaml`:
-
-```yaml
-# Example: splitting into domain-specific instances
-instances:
-  - id: full
-    name: Ixora Full
-    mount_path: /full
-    deployment_config: app/config/deployments/full.yaml
-
-  - id: security
-    name: Ixora Security
-    mount_path: /security
-    deployment_config: app/config/deployments/security.yaml
-
-  - id: operations
-    name: Ixora Operations
-    mount_path: /operations
-    deployment_config: app/config/deployments/operations.yaml
-
-  - id: data-platform
-    name: Ixora Data Platform
-    mount_path: /data-platform
-    deployment_config: app/config/deployments/data-platform.yaml
-```
-
-Each deployment config lists specific component keys:
-
-```yaml
-# Example: security.yaml
-include_dependencies: true
-agents:
-  - ibmi-security-researcher
-  - ibmi-security-analyst
-  - ibmi-security-devils-advocate
-teams:
-  - security-team-v2
-workflows:
-  - security-assessment-v2
-knowledge:
-  - ibmi-knowledge
-  - security-knowledge
-```
-
-Override the instances config on Railway:
-
-```bash
-railway variables --set "IAASSIST_INSTANCES_CONFIG=app/config/instances.custom.yaml" --service ixora
-```
-
-See [deployment.md](deployment.md) for the component registry.
+> **Note:** The agent run endpoint expects `multipart/form-data` (use `-F`), not JSON (not `-d`).
 
 ## Redeploying Services
-
-Use the redeploy script to rebuild and push one or more services:
 
 ```bash
 ./scripts/railway_redeploy.sh api              # Redeploy API only
@@ -446,28 +286,178 @@ railway logs --service ixora
 railway domain --service ixora
 ```
 
+## Files
+
+| File | Purpose |
+|------|---------|
+| `Dockerfile.mcp` | MCP server image (extends `ghcr.io/ibm/ibmi-mcp-server`, adds RSA key entrypoint) |
+| `Dockerfile.railway` | API image (Python 3.12) |
+| `Dockerfile.system-ui` | System UI image (Node build → nginx) |
+| `Dockerfile.opensearch` | OpenSearch with baked-in knowledge base snapshot |
+| `Dockerfile.rag` | RAG API with baked-in embedding model |
+| `scripts/entrypoint.mcp.sh` | Decodes base64 RSA keys from env vars to files at startup |
+| `scripts/entrypoint.railway.sh` | Waits for DB, then starts uvicorn |
+| `scripts/entrypoint.opensearch.sh` | Starts OpenSearch, restores snapshot on first boot |
+| `railway.json` | Railway build/deploy config (Dockerfile selected per service via `RAILWAY_DOCKERFILE_PATH`) |
+| `scripts/railway_up.sh` | One-shot deploy script (single-instance) |
+| `scripts/railway_multi_up.sh` | One-shot deploy script (multi-instance) |
+| `scripts/railway_redeploy.sh` | Redeploy one or more services from local code |
+
+## Environment Variables Reference
+
+### MCP Server (`ibmi-mcp-server`)
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.mcp`) | Selects MCP Dockerfile |
+| `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`, `DB2_PORT` | `.env` | IBM i connection (shared mode) |
+| `MCP_TRANSPORT_TYPE` | Static (`http`) | HTTP transport mode |
+| `TOOLS_YAML_PATH` | Static (`/usr/src/app/tools`) | Tool definitions directory |
+| `MCP_RATE_LIMIT_ENABLED` | Static (`true`) | Rate limiting on |
+| `MCP_RATE_LIMIT_MAX_REQUESTS` | Static (`5000`) | Max requests per window |
+| `MCP_RATE_LIMIT_WINDOW_MS` | Static (`60000`) | Rate limit window (ms) |
+| `LOG_LEVEL` | Static (`error`) | MCP server log level |
+| `IBMI_HTTP_AUTH_ENABLED` | Conditional | `true` when `MCP_AUTH_MODE=ibmi` |
+| `IBMI_AUTH_KEY_ID` | Conditional | Key ID for token verification (default: `ixora`) |
+| `IBMI_AUTH_PRIVATE_KEY_B64` | Conditional | Base64 RSA private key (decoded by entrypoint) |
+| `IBMI_AUTH_PUBLIC_KEY_B64` | Conditional | Base64 RSA public key (decoded by entrypoint) |
+
+### API (`ixora`)
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.railway`) | Selects API Dockerfile |
+| `AGENTOS_APP` | Static (optional) | Uvicorn app target. Default: `app.main:app`. Set to `app.multi_main:app` for multi-instance |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE` | Railway pgvector | PostgreSQL connection |
+| `DB_DRIVER` | Static | `postgresql+psycopg` |
+| `MCP_URL` | Railway reference | `http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010/mcp` |
+| `MCP_UPSTREAM_URL` | Railway reference | `http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010` |
+| `ANTHROPIC_API_KEY` | `.env` | Claude API access |
+| `AUTH_ENABLED` | `.env` (optional) | Enable API key authentication |
+| `AUTH_MASTER_KEY` | `.env` (optional) | Admin API key |
+| `AUTH_ENCRYPTION_KEY` | `.env` (optional) | Fernet key for credential encryption |
+| `MCP_AUTH_MODE` | `.env` (optional) | `ibmi` for per-user credential exchange |
+| `CORS_ORIGINS` | `.env` (optional) | Comma-separated allowed origins |
+| `EXA_API_KEY` | `.env` (optional) | Exa web research |
+| `SLACK_TOKEN` | `.env` (optional) | Slack integration |
+| `RAG_API_URL` | Railway reference (optional) | `http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000` |
+| `LOG_LEVEL` | Static (`ERROR`) | Agno + uvicorn log level |
+| `WAIT_FOR_DB` | Static (`True`) | Wait for PostgreSQL before starting |
+| `RUNTIME_ENV` | Static (`prd`) | Production mode |
+
+### System UI (`system-ui`)
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.system-ui`) | Selects System UI Dockerfile |
+| `VITE_API_URL` | Manual (build-time) | AgentOS API URL — baked into the SPA at build time |
+
+### OpenSearch (`opensearch`) — `DEPLOY_RAG=true`
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.opensearch`) | Selects OpenSearch Dockerfile |
+
+### RAG API (`rag-api`) — `DEPLOY_RAG=true`
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.rag`) | Selects RAG API Dockerfile |
+| `OPENSEARCH_HOST` | Railway reference | `${{opensearch.RAILWAY_PRIVATE_DOMAIN}}` |
+| `OPENSEARCH_PORT` | Static (`9200`) | OpenSearch HTTP port |
+| `OPENSEARCH_INDEX` | Static (`ibmi-docs`) | Index name for document retrieval |
+| `MODEL_PATH` | Static (`/models/all-MiniLM-L6-v2`) | Baked-in embedding model path |
+
+## Multi-Instance Endpoints
+
+| Endpoint | Auth | Description |
+|----------|------|-------------|
+| `GET /healthz` | No | Health check, returns `instances_count` |
+| `GET /instances` | Yes | List all mounted instances with their configs |
+| `GET /<instance>/agents` | Yes | List agents for a specific instance |
+| `GET /<instance>/teams` | Yes | List teams for a specific instance |
+
+## Logging
+
+Railway has a 500 logs/sec rate limit. Both services are configured to minimize log output:
+
+- API: `LOG_LEVEL=ERROR` + `--log-level error` for uvicorn
+- MCP server: `LOG_LEVEL=error`
+
+To change temporarily:
+
+```bash
+railway variables --set "LOG_LEVEL=INFO" --service ixora
+railway variables --set "LOG_LEVEL=info" --service ibmi-mcp-server
+```
+
 ## Troubleshooting
 
 **502 Bad Gateway** — API still starting. Wait ~30s for database connection and agent initialization.
 
-**MCP toolkit initialization errors** — Some tools in `tools/*.yaml` may not exist in the current `@ibm/ibmi-mcp-server` npm release. These are non-blocking; affected agents just won't have those specific tools.
+**Build succeeds but container unchanged** — Check `railway deployment list --service <name>`. If builds show `FAILED`, check build logs: `railway logs --build <deployment-id> --lines 50`. Common causes: `chmod` fails on non-root images (`Operation not permitted`), `mkdir` fails on root-owned directories (`Permission denied`).
 
-**Rate limit warnings** — If you see `Railway rate limit of 500 logs/sec reached`, lower the log level:
-```bash
-railway variables --set "LOG_LEVEL=ERROR" --service ixora
-railway variables --set "LOG_LEVEL=error" --service ibmi-mcp-server
+**MCP auth 404 (`/api/v1/auth/public-key`)** — RSA keys not decoded. Check entrypoint ran: `railway logs --service ibmi-mcp-server | grep entrypoint`. If missing, the `Dockerfile.mcp` build may have failed — check `railway deployment list --service ibmi-mcp-server` for `FAILED` status.
+
+**Connection not found** — The `X-System-Connection` header should contain just the connection UUID, not `name=uuid`. Example: `-H "X-System-Connection: cbe12237-645a-4ec1-9adc-8eb6a96f5a7e"`.
+
+**System UI "Failed to connect"** — Two common causes: (1) `CORS_ORIGINS` on the ixora service doesn't include the system-ui domain, or (2) `VITE_API_URL` on system-ui points to the wrong domain. Both are build-time issues requiring redeploy after fixing.
+
+**MCP toolkit initialization errors** — Some tools in `tools/*.yaml` may not exist in the current `@ibm/ibmi-mcp-server` release. Non-blocking; affected agents just won't have those tools.
+
+**Rate limit warnings** — If you see `Railway rate limit of 500 logs/sec reached`, lower the log level (see Logging section above).
+
+**MCP server not connecting to IBM i** — Verify `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` are correct and that Mapepire is running on port 8076.
+
+**OpenSearch OOM** — Override heap with `OPENSEARCH_JAVA_OPTS="-Xms4g -Xmx4g"`. The 118K-chunk knowledge base needs ~4GB heap.
+
+**RAG API can't connect to OpenSearch** — Check `railway logs --service opensearch` to verify snapshot restore completed. Runs automatically on first boot.
+
+**Multi-instance slow startup** — Loading multiple instances takes longer. Railway may return 502 during this window. Increase memory in `railway.json` if needed.
+
+## Deployment Config
+
+### Current Setup
+
+The deployment uses `app/config/deployments/full.yaml` which loads all registered agents, teams, workflows, and knowledge. This is the only config needed while the agent collection is small.
+
+### Future: Multiple Deployment Profiles
+
+As the agent roster grows, create focused deployment configs and mount them as separate instances by adding entries to `app/config/instances.yaml`:
+
+```yaml
+instances:
+  - id: full
+    name: Ixora Full
+    mount_path: /full
+    deployment_config: app/config/deployments/full.yaml
+
+  - id: security
+    name: Ixora Security
+    mount_path: /security
+    deployment_config: app/config/deployments/security.yaml
 ```
 
-**MCP server not connecting to IBM i** — Verify `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` are correct and that Mapepire is running on port 8076 on the target system.
+Each deployment config lists specific component keys:
 
-**MCP server crashing** — Check MCP server logs independently: `railway logs --service ibmi-mcp-server`. The API continues to run; MCP restarts automatically (up to 10 retries).
+```yaml
+# security.yaml
+include_dependencies: true
+agents:
+  - ibmi-security-researcher
+  - ibmi-security-analyst
+teams:
+  - security-team-v2
+workflows:
+  - security-assessment-v2
+knowledge:
+  - ibmi-knowledge
+```
 
-**Multi-instance slow startup** — Loading multiple instances takes longer. Railway may return 502 during this window. If you see OOM kills, increase the memory limit in `railway.json`.
+Override the instances config on Railway:
 
-**Multi-instance rollback** — To revert to single-instance mode: `railway variables --set "AGENTOS_APP=app.main:app" --service ixora && railway up --service ixora -d`.
+```bash
+railway variables --set "IAASSIST_INSTANCES_CONFIG=app/config/instances.custom.yaml" --service ixora
+```
 
-**OpenSearch OOM** — OpenSearch defaults to 768MB heap in `Dockerfile.opensearch`. Override with `OPENSEARCH_JAVA_OPTS="-Xms4g -Xmx4g"` on the Railway service if you see OOM kills. The 118K-chunk knowledge base needs ~4GB heap to run reliably.
-
-**RAG API can't connect to OpenSearch** — The RAG API depends on OpenSearch being healthy. Check `railway logs --service opensearch` to verify the snapshot restore completed. The restore runs automatically on first boot and is idempotent on restarts.
-
-**Knowledge Agent errors** — If the Knowledge Agent returns errors, verify `RAG_API_URL` is set on the ixora service: `railway variables --service ixora | grep RAG`. If not set, add it: `railway variables --set 'RAG_API_URL=http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000' --service ixora`.
+See [deployment.md](deployment.md) for the component registry.
