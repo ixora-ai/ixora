@@ -240,6 +240,15 @@ TEAMS: dict[str, ComponentSpec] = {
             ref("knowledge", "security-knowledge"),
         ),
     ),
+    "multi-system-security": ComponentSpec(
+        "multi-system-security",
+        "teams.multi_system_security",
+        "multi_system_security_team",
+        dependencies=(
+            _agent_ref("agents.security_researcher"),
+            ref("knowledge", "security-knowledge"),
+        ),
+    ),
 }
 
 KNOWLEDGE: dict[str, ComponentSpec] = {
@@ -266,7 +275,7 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
-    "teams": ["security-team-v2"],
+    "teams": ["security-team-v2", "multi-system-security"],
     "workflows": [
         _WORKFLOW_KEYS_BY_MODULE.get(
             "workflows.security_assessment", "security-assessment-v2"

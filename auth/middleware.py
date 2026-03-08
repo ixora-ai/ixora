@@ -29,7 +29,12 @@ if TYPE_CHECKING:
     from auth.mcp_tokens import MCPTokenManager
     from starlette.types import ASGIApp
 
-from auth.context import MCP_AUTH_MODE, mcp_auth_token, mcp_connection_id
+from auth.context import (
+    MCP_AUTH_MODE,
+    current_api_key_id,
+    mcp_auth_token,
+    mcp_connection_id,
+)
 from auth.rate_limit import RateLimiter
 from auth.service import AuthService
 
@@ -280,6 +285,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 request.state.auth_key = key_meta
                 request.state.user_id = str(key_meta["id"])
                 request.state.scopes = key_meta.get("scopes", [])
+                current_api_key_id.set(UUID(str(key_meta["id"])))
 
                 if MCP_AUTH_MODE == "ibmi":
                     await self._resolve_mcp_connection(request)
