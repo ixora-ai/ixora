@@ -1,0 +1,57 @@
+# =============================================================================
+# Ixora System UI — Railway Dockerfile
+# =============================================================================
+#
+# Build:
+#   VITE_API_URL must be set at build time (baked into the static SPA).
+#   Railway sets PORT at runtime; nginx reads it via envsubst.
+#
+# Usage:
+#   Set RAILWAY_DOCKERFILE_PATH=Dockerfile.system-ui on the Railway service.
+#   Set VITE_API_URL=https://<ixora-api-domain> as a build-time variable.
+#
+# =============================================================================
+
+# -- Stage 1: Build the SPA ---------------------------------------------------
+FROM node:20-alpine AS builder
+WORKDIR /app
+
+ARG VITE_API_URL
+ENV VITE_API_URL=${VITE_API_URL}
+
+RUN corepack enable
+
+COPY system-ui/package.json system-ui/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY system-ui/ .
+RUN pnpm build
+
+# -- Stage 2: Serve with nginx ------------------------------------------------
+FROM nginx:alpine
+
+# Railway injects PORT at runtime; default to 80 for local testing
+ENV PORT=80
+
+# Template that substitutes $PORT at startup
+COPY <<'NGINX_CONF' /etc/nginx/templates/default.conf.template
+server {
+    listen ${PORT};
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+}
+NGINX_CONF
+
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+EXPOSE 80

@@ -1,6 +1,6 @@
 # Railway Deployment
 
-Deploy Ixora as two independent Railway services: an IBM i MCP server (Node.js) and the AgentOS API (Python/FastAPI). Supports both single-instance and multi-instance deployment modes.
+Deploy Ixora to Railway. Supports single-instance, multi-instance, and optional RAG and System UI services.
 
 ## Architecture
 
@@ -10,10 +10,11 @@ Railway runs two separate services with independent lifecycles, restart policies
 |---------|------|---------|
 | `ibmi-mcp-server` | 3010 (internal) | IBM i MCP tool server (Node.js) |
 | `ixora` | 8000 (exposed) | AgentOS API (Python/FastAPI) |
+| `system-ui` | 80 (exposed) | Admin dashboard — connection & API key management |
 | `opensearch` | 9200 (internal) | OpenSearch with IBM i knowledge base (optional, `DEPLOY_RAG=true`) |
 | `rag-api` | 8000 (internal) | RAG retrieval API with embedding generation (optional, `DEPLOY_RAG=true`) |
 
-The API connects to the MCP server via Railway internal DNS (`http://ibmi-mcp-server.railway.internal:3010/mcp`). When RAG is deployed, the API also connects to the RAG API (`http://rag-api.railway.internal:8000`). Services restart independently without affecting each other.
+Services communicate via Railway internal DNS (e.g., `http://ibmi-mcp-server.railway.internal:3010/mcp`). Each service restarts independently without affecting others.
 
 ### Deployment Modes
 
@@ -127,6 +128,7 @@ railway up --service ixora -d
 |------|---------|
 | `Dockerfile.mcp` | MCP server image (extends `ghcr.io/ibm/ibmi-mcp-server`) |
 | `Dockerfile.railway` | API image (Python 3.12) |
+| `Dockerfile.system-ui` | System UI image (Node build → nginx) |
 | `Dockerfile.opensearch` | OpenSearch with baked-in knowledge base snapshot |
 | `Dockerfile.rag` | RAG API with baked-in embedding model |
 | `scripts/entrypoint.railway.sh` | Waits for DB, then starts uvicorn |
@@ -134,6 +136,7 @@ railway up --service ixora -d
 | `railway.json` | Railway build/deploy config (shared, Dockerfile selected per service via `RAILWAY_DOCKERFILE_PATH`) |
 | `scripts/railway_up.sh` | One-shot deploy script (single-instance) |
 | `scripts/railway_multi_up.sh` | One-shot deploy script (multi-instance) |
+| `scripts/railway_redeploy.sh` | Redeploy one or more services from local code |
 
 ## API Authentication
 
@@ -184,6 +187,20 @@ Without the token, the API returns `401 Authorization header required`.
 | `WAIT_FOR_DB` | Static (`True`) | Wait for PostgreSQL before starting |
 | `RUNTIME_ENV` | Static (`prd`) | Production mode |
 
+### System UI (`system-ui`) — optional, `DEPLOY_SYSTEM_UI=true`
+
+| Variable | Source | Purpose |
+|----------|--------|---------|
+| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.system-ui`) | Selects System UI Dockerfile |
+| `VITE_API_URL` | Manual (build-time) | AgentOS API URL (e.g., `https://ixora.up.railway.app`). Baked into the SPA at build time. |
+
+The System UI is a static SPA served by nginx. After the initial deploy, set `VITE_API_URL` to the ixora API's public domain and redeploy:
+
+```bash
+railway variables --set "VITE_API_URL=https://<ixora-domain>.up.railway.app" --service system-ui
+./scripts/railway_redeploy.sh system-ui
+```
+
 ### OpenSearch (`opensearch`) — optional, `DEPLOY_RAG=true`
 
 | Variable | Source | Purpose |
@@ -202,6 +219,117 @@ All OpenSearch configuration is baked into the Docker image via `opensearch.yml`
 | `OPENSEARCH_INDEX` | Static (`ibmi-docs`) | Index name for document retrieval |
 | `MODEL_PATH` | Static (`/models/all-MiniLM-L6-v2`) | Baked-in embedding model path |
 | `LOG_LEVEL` | Static (`INFO`) | RAG API log level |
+
+## Multi-User IBM i Authentication
+
+By default, agents use shared IBM i credentials (`DB2i_HOST`/`DB2i_USER`/`DB2i_PASS`). Multi-user auth upgrades this so each API request can use its own IBM i connection via encrypted credential exchange.
+
+### How It Works
+
+1. User authenticates with an **API key** (`Authorization: Bearer <key>`)
+2. Request includes an **IBM i connection** (`X-System-Connection: <name>=<uuid>`)
+3. API encrypts connection credentials and exchanges them with the MCP server via RSA+AES-256-GCM
+4. MCP server decrypts and uses those credentials for the duration of the request
+
+### Setup (Existing Deployment)
+
+```bash
+# 1. Generate RSA keys + encryption key with Railway output
+uv run setup-auth --railway
+
+# 2. Copy the printed Railway CLI commands to set variables on both services
+#    (or set the env vars in .env and re-run railway_up.sh / railway_multi_up.sh)
+
+# 3. Redeploy both services
+./scripts/railway_redeploy.sh mcp api
+```
+
+The `--railway` flag outputs:
+- Base64-encoded RSA keys (`IBMI_AUTH_PRIVATE_KEY_B64`, `IBMI_AUTH_PUBLIC_KEY_B64`)
+- Railway CLI commands for both `ibmi-mcp-server` and `ixora` services
+
+### Required Environment Variables
+
+#### MCP Server (`ibmi-mcp-server`)
+
+| Variable | Value | Purpose |
+|----------|-------|---------|
+| `IBMI_HTTP_AUTH_ENABLED` | `true` | Enable per-request auth |
+| `IBMI_AUTH_KEY_ID` | `ixora` | Key identifier for token verification |
+| `IBMI_AUTH_PRIVATE_KEY_PATH` | `/secrets/private.pem` | RSA private key (decoded from B64 at startup) |
+| `IBMI_AUTH_PUBLIC_KEY_PATH` | `/secrets/public.pem` | RSA public key (decoded from B64 at startup) |
+| `IBMI_AUTH_ALLOW_HTTP` | `true` | Allow HTTP (Railway internal traffic) |
+| `IBMI_AUTH_PRIVATE_KEY_B64` | (generated) | Base64-encoded private key for entrypoint decoding |
+| `IBMI_AUTH_PUBLIC_KEY_B64` | (generated) | Base64-encoded public key for entrypoint decoding |
+
+The `Dockerfile.mcp` entrypoint decodes the B64 env vars to files at `/secrets/` before starting the MCP server. Verify with: `railway logs --service ibmi-mcp-server` — look for `[entrypoint] RSA keys decoded to /secrets/`.
+
+#### API Server (`ixora`)
+
+| Variable | Value | Purpose |
+|----------|-------|---------|
+| `MCP_AUTH_MODE` | `ibmi` | Enable per-request credential exchange |
+| `AUTH_ENCRYPTION_KEY` | (generated) | Fernet key for encrypting stored credentials |
+| `IBMI_AUTH_KEY_ID` | `ixora` | Must match MCP server's key ID |
+| `MCP_UPSTREAM_URL` | `http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010` | Token exchange endpoint (critical — without this, defaults to Docker Compose hostname) |
+
+### Fresh Deployment with Multi-User Auth
+
+Set these in `.env` before running `railway_up.sh` or `railway_multi_up.sh`:
+
+```bash
+# Run setup first
+uv run setup-auth --railway
+
+# Then set in .env (or export):
+MCP_AUTH_MODE=ibmi
+IBMI_AUTH_PRIVATE_KEY_B64=<from setup output>
+IBMI_AUTH_PUBLIC_KEY_B64=<from setup output>
+AUTH_ENCRYPTION_KEY=<from setup output>
+IBMI_AUTH_KEY_ID=ixora
+
+# Deploy
+./scripts/railway_up.sh
+```
+
+The deploy scripts detect `MCP_AUTH_MODE=ibmi` and automatically configure both services.
+
+### Deploying System UI
+
+The System UI provides a web dashboard for managing API keys and IBM i connections.
+
+```bash
+# 1. Deploy (set DEPLOY_SYSTEM_UI=true before running railway_up.sh, or manually):
+railway add --service system-ui --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.system-ui"
+railway up --service system-ui -d
+railway domain --service system-ui
+
+# 2. Set VITE_API_URL to the ixora API domain (build-time variable):
+railway variables --set "VITE_API_URL=https://<ixora-domain>.up.railway.app" --service system-ui
+./scripts/railway_redeploy.sh system-ui
+
+# 3. Add system-ui domain to CORS on the API:
+railway variables --set "CORS_ORIGINS=https://<system-ui-domain>.up.railway.app" --service ixora
+./scripts/railway_redeploy.sh api
+```
+
+### Verification
+
+```bash
+# 1. Check MCP server entrypoint decoded keys
+railway logs --service ibmi-mcp-server | grep "entrypoint"
+
+# 2. Login to System UI with AUTH_MASTER_KEY
+#    → Create an API key with agents:run scope
+#    → Create an IBM i connection (host, user, password)
+
+# 3. Test with curl
+curl -N -X POST https://<ixora-domain>.up.railway.app/agents/ibmi-security-researcher/runs \
+  -H "Authorization: Bearer <api-key>" \
+  -H "X-System-Connection: <connection-name>=<connection-id>" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Are there any vulnerable profiles on my system?"}'
+```
 
 ## Logging
 
@@ -286,18 +414,35 @@ railway variables --set "IAASSIST_INSTANCES_CONFIG=app/config/instances.custom.y
 
 See [deployment.md](deployment.md) for the component registry.
 
-## Updating
+## Redeploying Services
+
+Use the redeploy script to rebuild and push one or more services:
 
 ```bash
-# Push latest code (both services)
-railway up --service ibmi-mcp-server -d
+./scripts/railway_redeploy.sh api              # Redeploy API only
+./scripts/railway_redeploy.sh mcp              # Redeploy MCP server only
+./scripts/railway_redeploy.sh mcp api          # Redeploy MCP + API
+./scripts/railway_redeploy.sh system-ui        # Redeploy System UI
+./scripts/railway_redeploy.sh all              # Redeploy everything
+./scripts/railway_redeploy.sh api --restart    # Restart without rebuilding
+```
+
+Service name mapping:
+
+| Friendly Name | Railway Service |
+|---------------|-----------------|
+| `api` | `ixora` |
+| `mcp` | `ibmi-mcp-server` |
+| `system-ui` | `system-ui` |
+| `opensearch` | `opensearch` |
+| `rag` | `rag-api` |
+
+Or use Railway CLI directly:
+
+```bash
 railway up --service ixora -d
-
-# View logs
-railway logs --service ibmi-mcp-server
+railway up --service ibmi-mcp-server -d
 railway logs --service ixora
-
-# Check domain
 railway domain --service ixora
 ```
 
