@@ -122,9 +122,8 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             self._initialized = True
         except Exception:
             logger.exception(
-                "Failed to initialize auth service — auth will reject all requests"
+                "Failed to initialize auth service — will retry on next request"
             )
-            self._initialized = True
 
     async def _resolve_mcp_connection(self, request: Request) -> None:
         """Resolve the user's IBM i connection and acquire an MCP token.
@@ -236,6 +235,12 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         self._lazy_init()
+
+        if self._auth_service is None:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Auth service unavailable — try again shortly"},
+            )
 
         auth_header = request.headers.get("authorization", "")
         if not auth_header.lower().startswith("bearer "):
