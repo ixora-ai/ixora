@@ -1,9 +1,9 @@
 FROM ghcr.io/ibm/ibmi-mcp-server:latest
+
 COPY tools/ /usr/src/app/tools/
 
 # Entrypoint: decode base64 RSA keys from env vars to files (for Railway,
 # which can't mount volumes). Falls through to original CMD if no keys set.
-COPY scripts/entrypoint.mcp.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+COPY --chmod=755 scripts/entrypoint.mcp.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["npx", "ibmi-mcp-server"]

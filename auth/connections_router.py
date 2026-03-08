@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from auth.connections import ConnectionsService
-from auth.dependencies import require_auth
+from auth.dependencies import require_auth, require_scope
 from auth.mcp_tokens import MCPAuthError, get_token_manager
 
 if TYPE_CHECKING:
@@ -116,6 +116,20 @@ def _get_api_key_id(request: Request) -> UUID:
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
+
+class AdminConnectionResponse(ConnectionResponse):
+    api_key_name: str | None = None
+
+
+@connections_router.get(
+    "/admin/all",
+    response_model=list[AdminConnectionResponse],
+    dependencies=[Depends(require_scope("admin"))],
+)
+async def list_all_connections(api_key_id: UUID | None = None) -> list[dict[str, Any]]:
+    """List all connections across all API keys (admin only)."""
+    return _get_conn_service().list_all_connections(api_key_id)
 
 
 @connections_router.post("", response_model=ConnectionResponse, status_code=201)

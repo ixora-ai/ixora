@@ -1,4 +1,28 @@
+# =============================================================================
+# Ixora Docker Compose
+# =============================================================================
+#
+# Profiles:
+#   (default)  Quick agent testing — no auth, no system-ui
+#   auth       Full auth stack — system-ui + API key auth + per-user connections
+#   multi      Multi-instance API server (port 8100)
+#   rag        OpenSearch + RAG API for knowledge base
+#
+# Usage:
+#   docker compose up -d                          # No auth (agent testing)
+#   docker compose --profile auth up -d           # With auth + system-ui
+#   docker compose --profile rag up -d            # With knowledge base
+#   docker compose --profile auth --profile rag up -d  # Everything
+#   docker compose down                           # Stop all
+#
+# =============================================================================
+
 services:
+
+  # ---------------------------------------------------------------------------
+  # Core infrastructure (always starts)
+  # ---------------------------------------------------------------------------
+
   agentos-db:
     image: agnohq/pgvector:18
     container_name: agentos-db
@@ -13,6 +37,50 @@ services:
       POSTGRES_DB: ${DB_DATABASE:-ai}
     networks:
       - agentos
+
+  ibmi-mcp-server:
+    image: ghcr.io/ibm/ibmi-mcp-server:v0.3.2
+    container_name: ibmi-mcp-server
+    restart: unless-stopped
+    ports:
+      - "3010:3010"
+    networks:
+      - agentos
+    env_file:
+      - .env
+    environment:
+      - MCP_TRANSPORT_TYPE=http
+      - MCP_SESSION_MODE=stateless
+      - YAML_AUTO_RELOAD=true
+      - TOOLS_YAML_PATH=/usr/src/app/tools
+      - YAML_ALLOW_DUPLICATE_SOURCES=true
+      - IBMI_ENABLE_EXECUTE_SQL=true
+      - MCP_RATE_LIMIT_ENABLED=true
+      - MCP_RATE_LIMIT_MAX_REQUESTS=5000
+      - MCP_RATE_LIMIT_WINDOW_MS=60000
+      - MCP_RATE_LIMIT_SKIP_DEV=true
+      # Multi-user auth (set MCP_AUTH_MODE=ibmi in .env to enable)
+      - MCP_AUTH_MODE=${MCP_AUTH_MODE:-none}
+      - IBMI_HTTP_AUTH_ENABLED=${IBMI_HTTP_AUTH_ENABLED:-false}
+      - IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}
+      - IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem
+      - IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem
+      - IBMI_AUTH_ALLOW_HTTP=${IBMI_AUTH_ALLOW_HTTP:-true}
+      - IBMI_AUTH_TOKEN_EXPIRY_SECONDS=${IBMI_AUTH_TOKEN_EXPIRY_SECONDS:-3600}
+      - IBMI_AUTH_MAX_CONCURRENT_SESSIONS=${IBMI_AUTH_MAX_CONCURRENT_SESSIONS:-100}
+    volumes:
+      - ./tools:/usr/src/app/tools:rw
+      - ./secrets:/secrets:ro
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3010/healthz').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
+  # API + UI (always starts)
+  # ---------------------------------------------------------------------------
 
   agentos-api:
     container_name: agentos-api
@@ -33,7 +101,9 @@ services:
       DATA_DIR: /data
       RUNTIME_ENV: dev
       AGNO_DEBUG: "True"
-      AUTH_ENABLED: "false"
+      AUTH_ENABLED: "${AUTH_ENABLED:-false}"
+      AUTH_MASTER_KEY: ${AUTH_MASTER_KEY:-}
+      AUTH_ENCRYPTION_KEY: ${AUTH_ENCRYPTION_KEY:-}
       DB_HOST: agentos-db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ai}
@@ -46,6 +116,7 @@ services:
       RAG_API_URL: http://rag-api:8000
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
       MCP_URL: http://ibmi-mcp-server:3010/mcp
+      CORS_ORIGINS: "${CORS_ORIGINS:-}"
     depends_on:
       agentos-db:
         condition: service_started
@@ -53,6 +124,42 @@ services:
         condition: service_healthy
     networks:
       - agentos
+
+  agent-ui:
+    container_name: agent-ui
+    build:
+      context: ./agent-ui
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      - agentos-api
+    networks:
+      - agentos
+
+  # ---------------------------------------------------------------------------
+  # Auth profile — system-ui for connection & key management
+  # ---------------------------------------------------------------------------
+
+  system-ui:
+    container_name: system-ui
+    build:
+      context: ./system-ui
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    profiles: ["auth"]
+    ports:
+      - "3001:80"
+    depends_on:
+      - agentos-api
+    networks:
+      - agentos
+
+  # ---------------------------------------------------------------------------
+  # Multi profile — multi-instance API server
+  # ---------------------------------------------------------------------------
+
   agentos-api-multi:
     container_name: agentos-api-multi
     build:
@@ -94,65 +201,17 @@ services:
         condition: service_healthy
     networks:
       - agentos
-  ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:v0.3.2
-    container_name: ibmi-mcp-server
-    restart: unless-stopped
-    ports:
-      - "3010:3010"
-    networks:
-      - agentos
-    env_file:
-      - .env
-    environment:
-      - MCP_TRANSPORT_TYPE=http
-      - MCP_SESSION_MODE=stateless
-      - YAML_AUTO_RELOAD=true
-      - TOOLS_YAML_PATH=/usr/src/app/tools
-      - YAML_ALLOW_DUPLICATE_SOURCES=true
-      - IBMI_ENABLE_EXECUTE_SQL=true
-      - MCP_RATE_LIMIT_ENABLED=true
-      - MCP_RATE_LIMIT_MAX_REQUESTS=5000
-      - MCP_RATE_LIMIT_WINDOW_MS=60000
-      - MCP_RATE_LIMIT_SKIP_DEV=true
-      # Multi-user auth (set MCP_AUTH_MODE=ibmi in .env to enable)
-      - MCP_AUTH_MODE=${MCP_AUTH_MODE:-none}
-      - IBMI_HTTP_AUTH_ENABLED=${IBMI_HTTP_AUTH_ENABLED:-false}
-      - IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}
-      - IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem
-      - IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem
-      - IBMI_AUTH_ALLOW_HTTP=${IBMI_AUTH_ALLOW_HTTP:-true}
-      - IBMI_AUTH_TOKEN_EXPIRY_SECONDS=${IBMI_AUTH_TOKEN_EXPIRY_SECONDS:-3600}
-      - IBMI_AUTH_MAX_CONCURRENT_SESSIONS=${IBMI_AUTH_MAX_CONCURRENT_SESSIONS:-100}
-    volumes:
-      - ./tools:/usr/src/app/tools:rw
-      - ./secrets:/secrets:ro
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3010/healthz').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 20s
 
-
-  agent-ui:
-    container_name: agent-ui
-    build:
-      context: ./agent-ui
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
-    depends_on:
-      - agentos-api
-    networks:
-      - agentos
+  # ---------------------------------------------------------------------------
+  # RAG profile — OpenSearch + RAG API for knowledge base
+  # ---------------------------------------------------------------------------
 
   opensearch:
     image: opensearchproject/opensearch:2.12.0
     container_name: opensearch
     hostname: opensearch
     restart: unless-stopped
+    profiles: ["rag"]
     ports:
       - "9200:9200"
       - "9600:9600"
@@ -188,6 +247,7 @@ services:
     image: opensearchproject/opensearch:2.12.0
     container_name: opensearch-init
     restart: "no"
+    profiles: ["rag"]
     volumes:
       - ./artifacts/index:/usr/share/opensearch/snapshots:rw
       - ./services/opensearch/restore-snapshot.sh:/usr/local/bin/restore-snapshot.sh:ro
@@ -218,6 +278,7 @@ services:
     container_name: rag-api
     hostname: rag-api
     restart: unless-stopped
+    profiles: ["rag"]
     ports:
       - "8003:8000"
     environment:
