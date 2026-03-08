@@ -12,10 +12,11 @@ from os import getenv
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
-from auth.context import MCP_AUTH_MODE
+from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 
@@ -23,14 +24,22 @@ from auth.router import auth_router
 # Build base FastAPI app with auth middleware
 # ============================================================================
 base_app = FastAPI()
+
+# CORS — must be added before auth middleware so preflight requests pass through
+_cors_origins = [o.strip() for o in getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins:
+    base_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
 base_app.add_middleware(APIKeyAuthMiddleware)
 base_app.include_router(auth_router)
 
-# Only expose connection management endpoints when multi-user auth is enabled
-if MCP_AUTH_MODE == "ibmi":
-    from auth.connections_router import connections_router
-
-    base_app.include_router(connections_router)
+base_app.include_router(connections_router)
 
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)
