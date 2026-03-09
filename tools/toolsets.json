@@ -443,16 +443,5 @@
     "source": "system-health.yaml",
     "title": "System Health Tools",
     "description": "Tools for monitoring IBM i system health including disk, ASP, system values, and network status."
-  },
-  "text2sql": {
-    "tools": [
-      "list_tables_in_schema",
-      "validate_query",
-      "sample_rows",
-      "get_table_statistics"
-    ],
-    "source": "text2sql.yaml",
-    "title": "Text-to-SQL Development Tools",
-    "description": "Toolset for AI agents to discover schemas, validate queries, sample data, and execute SQL on IBM i. Supports the full text-to-SQL workflow."
   }
 }
