@@ -27,8 +27,8 @@ The fastest path to a fully configured multi-user setup:
 # 1. Generate all keys and update .env
 uv run setup-auth
 
-# 2. Start services
-docker compose up -d --build
+# 2. Start services (auth profile includes system-ui)
+docker compose --profile auth up -d
 
 # 3. Register your first IBM i connection
 uv run connections create \
@@ -64,5 +64,5 @@ uv run connections test <connection-id>
 | `dependencies.py` | `require_scope()` and `require_auth()` FastAPI dependencies |
 | `encryption.py` | Fernet encryption for credentials at rest |
 | `mcp_tokens.py` | RSA+AES-256-GCM credential exchange and token caching |
-| `context.py` | Per-request context variables (`mcp_auth_token`, `mcp_connection_id`) |
+| `context.py` | Per-request context variables (`mcp_auth_token`, `mcp_connection_id`, `current_api_key_id`) |
 | `rate_limit.py` | In-memory sliding-window rate limiter |

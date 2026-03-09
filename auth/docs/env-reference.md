@@ -8,6 +8,7 @@
 | `AUTH_MASTER_KEY` | No | — | Bootstrap admin key on first boot (format: `ixr_<token>`) |
 | `AUTH_RATE_LIMIT` | No | `100/60` | Rate limit as `requests/window_seconds` |
 | `OS_SECURITY_KEY` | No | — | Legacy single shared token (still supported, API keys take precedence) |
+| `CORS_ORIGINS` | No | — | Comma-separated allowed origins (e.g. `http://localhost:3001,https://os.agno.com`) |
 
 ## Multi-User IBM i Auth
 
