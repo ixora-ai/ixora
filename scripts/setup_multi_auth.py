@@ -10,11 +10,13 @@ Usage:
     uv run setup-auth
     uv run setup-auth --rsa-bits 4096
     uv run setup-auth --env-file .env.production
+    uv run setup-auth --railway          # Output Railway CLI commands
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import subprocess
 import sys
 from pathlib import Path
@@ -165,6 +167,11 @@ def main() -> None:
         action="store_true",
         help="Skip updating .env file (just generate keys and print values)",
     )
+    parser.add_argument(
+        "--railway",
+        action="store_true",
+        help="Output base64-encoded RSA keys and Railway CLI commands for deployment",
+    )
     args = parser.parse_args()
 
     env_file: Path = args.env_file
@@ -249,26 +256,75 @@ def main() -> None:
     print("=" * 60)
     print("Setup complete!")
     print("=" * 60)
-    print()
-    print("Next steps:")
-    print()
-    print("  1. Start services:")
-    print("     docker compose up -d --build")
-    print()
-    print("  2. Register your first IBM i connection:")
-    print("     uv run connections create \\")
-    print('         --name "my-system" \\')
-    print("         --host YOUR_IBMI_HOST \\")
-    print("         --user YOUR_USER \\")
-    print("         --default")
-    print()
-    print("  3. Test the connection:")
-    print("     uv run connections test <connection-id>")
-    print()
-    print("  4. Start using agents — they will automatically use your")
-    print("     default IBM i connection for MCP tool calls.")
-    print()
-    print("  For more details, see auth/README.md")
+
+    if args.railway:
+        # Base64-encode the RSA keys for Railway env vars
+        private_key_path = SECRETS_DIR / "private.pem"
+        public_key_path = SECRETS_DIR / "public.pem"
+        private_b64 = base64.b64encode(private_key_path.read_bytes()).decode()
+        public_b64 = base64.b64encode(public_key_path.read_bytes()).decode()
+
+        print()
+        print("=" * 60)
+        print("Railway Deployment Commands")
+        print("=" * 60)
+        print()
+        print("Set these in your .env (or export before running railway_up.sh):")
+        print()
+        print(f"  IBMI_AUTH_PRIVATE_KEY_B64={private_b64}")
+        print(f"  IBMI_AUTH_PUBLIC_KEY_B64={public_b64}")
+        print("  MCP_AUTH_MODE=ibmi")
+        print(f"  AUTH_ENCRYPTION_KEY={encryption_key}")
+        print("  IBMI_AUTH_KEY_ID=ixora")
+        print()
+        print("── MCP Server (ibmi-mcp-server) ──")
+        print()
+        print("  railway variables --set \\")
+        print('    "IBMI_HTTP_AUTH_ENABLED=true" \\')
+        print('    "IBMI_AUTH_KEY_ID=ixora" \\')
+        print('    "IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem" \\')
+        print('    "IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem" \\')
+        print('    "IBMI_AUTH_ALLOW_HTTP=true" \\')
+        print(f'    "IBMI_AUTH_PRIVATE_KEY_B64={private_b64}" \\')
+        print(f'    "IBMI_AUTH_PUBLIC_KEY_B64={public_b64}" \\')
+        print("    --service ibmi-mcp-server")
+        print()
+        print("── API Server (ixora) ──")
+        print()
+        print("  railway variables --set \\")
+        print('    "MCP_AUTH_MODE=ibmi" \\')
+        print(f'    "AUTH_ENCRYPTION_KEY={encryption_key}" \\')
+        print('    "IBMI_AUTH_KEY_ID=ixora" \\')
+        print(
+            "    'MCP_UPSTREAM_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010' \\"
+        )
+        print("    --service ixora")
+        print()
+        print("── Redeploy ──")
+        print()
+        print("  ./scripts/railway_redeploy.sh mcp api")
+        print()
+    else:
+        print()
+        print("Next steps:")
+        print()
+        print("  1. Start services:")
+        print("     docker compose up -d --build")
+        print()
+        print("  2. Register your first IBM i connection:")
+        print("     uv run connections create \\")
+        print('         --name "my-system" \\')
+        print("         --host YOUR_IBMI_HOST \\")
+        print("         --user YOUR_USER \\")
+        print("         --default")
+        print()
+        print("  3. Test the connection:")
+        print("     uv run connections test <connection-id>")
+        print()
+        print("  4. Start using agents — they will automatically use your")
+        print("     default IBM i connection for MCP tool calls.")
+        print()
+        print("  For more details, see auth/README.md")
 
 
 if __name__ == "__main__":

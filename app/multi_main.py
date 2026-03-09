@@ -10,6 +10,7 @@ from os import getenv
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
@@ -34,6 +35,18 @@ app = FastAPI(
     version="1.0.0",
     description="Parent app that mounts multiple AgentOS instances.",
 )
+
+# CORS — must be added before auth middleware so preflight requests pass through
+_cors_origins = [o.strip() for o in getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
 app.add_middleware(APIKeyAuthMiddleware)
 app.include_router(auth_router)
 

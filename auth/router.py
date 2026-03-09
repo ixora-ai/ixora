@@ -17,7 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from auth.dependencies import require_scope
+from auth.dependencies import require_auth, require_scope
 from auth.service import AuthService
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,17 @@ class CreateKeyRequest(BaseModel):
     )
 
 
+class MeResponse(BaseModel):
+    id: UUID
+    name: str
+    key_prefix: str
+    scopes: list[str]
+    is_active: bool
+    created_at: datetime
+    expires_at: datetime | None = None
+    last_used_at: datetime | None = None
+
+
 class KeyResponse(BaseModel):
     id: UUID
     name: str
@@ -55,6 +66,7 @@ class KeyResponse(BaseModel):
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
     last_used_at: datetime | None = None
+    connection_count: int = 0
 
 
 class CreateKeyResponse(KeyResponse):
@@ -80,6 +92,18 @@ def _get_service() -> AuthService:
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
+
+@auth_router.get("/me", response_model=MeResponse)
+async def get_me(
+    request: Request,
+    _: None = Depends(require_auth),
+) -> dict[str, Any]:
+    """Return metadata about the currently authenticated API key."""
+    auth_key = getattr(request.state, "auth_key", None)
+    if not auth_key:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return auth_key
 
 
 @auth_router.post("/keys", response_model=CreateKeyResponse, status_code=201)

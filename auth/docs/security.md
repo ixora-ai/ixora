@@ -21,6 +21,16 @@ Every database query for connections includes `WHERE api_key_id = :api_key_id`, 
 
 Credentials are encrypted using RSA+AES-256-GCM before being sent to the MCP server. Inside the Docker network, communication uses HTTP (set `IBMI_AUTH_ALLOW_HTTP=true`). For production deployments outside Docker, configure TLS between the AgentOS API and MCP server.
 
+## Multi-System Teams
+
+When the multi-system security team scans across IBM i systems, it creates per-system agents at team creation time. Each agent receives a pre-acquired MCP Bearer token baked into its `MCPTools` headers — tokens are not passed via contextvars to avoid cross-task cancel scope issues. The team factory fetches all connections for the authenticated API key using `current_api_key_id` from the request context, maintaining tenant isolation.
+
+## System UI (Admin Dashboard)
+
+The system-ui is a React SPA served via nginx (`auth` Docker Compose profile, port 3001). It stores the API key in browser `localStorage` for session persistence. Since React escapes output by default, XSS risk is minimal. The dashboard communicates with the AgentOS API over the same network — configure `CORS_ORIGINS` to restrict allowed origins.
+
+All admin operations (key management, cross-user connection listing) are enforced server-side via `require_scope("admin")`. The system-ui is a convenience layer — it cannot bypass server-side authorization.
+
 ## Rate Limiting
 
 In-memory sliding-window rate limiter keyed by API key hash (or IP for unauthenticated requests). Configurable via `AUTH_RATE_LIMIT` (default: `100/60` = 100 requests per 60 seconds). Resets on container restart — this is abuse prevention, not a security guarantee.

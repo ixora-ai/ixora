@@ -103,15 +103,16 @@ uv run connections --json list
 
 All endpoints require authentication and are scoped to the caller's API key. One user cannot see or modify another user's connections.
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/auth/connections` | Register a new IBM i connection |
-| `GET` | `/auth/connections` | List all connections (credentials redacted) |
-| `GET` | `/auth/connections/{id}` | Get a single connection |
-| `PUT` | `/auth/connections/{id}` | Update connection settings or credentials |
-| `DELETE` | `/auth/connections/{id}` | Delete a connection |
-| `PUT` | `/auth/connections/{id}/default` | Set as default connection |
-| `POST` | `/auth/connections/{id}/test` | Test the connection (attempts MCP auth) |
+| Method | Path | Scope | Description |
+|--------|------|-------|-------------|
+| `POST` | `/auth/connections` | any valid key | Register a new IBM i connection |
+| `GET` | `/auth/connections` | any valid key | List your connections (credentials redacted) |
+| `GET` | `/auth/connections/{id}` | any valid key | Get a single connection |
+| `PUT` | `/auth/connections/{id}` | any valid key | Update connection settings or credentials |
+| `DELETE` | `/auth/connections/{id}` | any valid key | Delete a connection |
+| `PUT` | `/auth/connections/{id}/default` | any valid key | Set as default connection |
+| `POST` | `/auth/connections/{id}/test` | any valid key | Test the connection (attempts MCP auth) |
+| `GET` | `/auth/connections/admin/all` | `admin` | List all connections across all API keys |
 
 ### Shell Script
 
@@ -161,7 +162,7 @@ Request --> API Key Auth --> Resolve Connection --> Decrypt Credentials
 
 | Module | Purpose |
 |--------|---------|
-| `auth/context.py` | Per-request context variables (`mcp_auth_token`, `mcp_connection_id`) |
+| `auth/context.py` | Per-request context variables (`mcp_auth_token`, `mcp_connection_id`, `current_api_key_id`) |
 | `auth/encryption.py` | Fernet encryption for credentials stored in PostgreSQL |
 | `auth/connections.py` | CRUD for the `system_connections` table |
 | `auth/connections_router.py` | REST API for connection management |
@@ -188,7 +189,7 @@ Tokens are cached in memory by connection ID with proactive refresh at 80% of li
 
 When `MCP_AUTH_MODE` is not set (or set to `none`):
 
-- No connection services are initialized
+- No connection services are initialized in the middleware
 - No `header_provider` is injected into MCPTools
-- The `/auth/connections` endpoints are not mounted
+- The `/auth/connections` endpoints exist but require authentication (protected by `require_auth`)
 - All agents work exactly as before using the MCP server's default credentials from `.env`

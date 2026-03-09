@@ -67,15 +67,14 @@ The CLI reads `AUTH_MASTER_KEY` and `IXORA_URL` (default `http://localhost:8000`
 
 ## REST API
 
-All endpoints require `admin` scope.
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/auth/keys` | Create key (returns plaintext once) |
-| `GET` | `/auth/keys` | List keys (metadata only) |
-| `GET` | `/auth/keys/{id}` | Get key details |
-| `DELETE` | `/auth/keys/{id}` | Revoke key |
-| `POST` | `/auth/keys/{id}/rotate` | Rotate key |
+| Method | Path | Scope | Description |
+|--------|------|-------|-------------|
+| `GET` | `/auth/me` | any valid key | Metadata about the authenticated API key |
+| `POST` | `/auth/keys` | `admin` | Create key (returns plaintext once) |
+| `GET` | `/auth/keys` | `admin` | List keys (metadata only, includes `connection_count`) |
+| `GET` | `/auth/keys/{id}` | `admin` | Get key details |
+| `DELETE` | `/auth/keys/{id}` | `admin` | Revoke key |
+| `POST` | `/auth/keys/{id}/rotate` | `admin` | Rotate key |
 
 ### Example: Create a key
 

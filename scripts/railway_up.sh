@@ -17,9 +17,15 @@
 #          OS_SECURITY_KEY    - optional, legacy single-token auth
 #          AUTH_MASTER_KEY    - optional, bootstraps API key auth (recommended)
 #          AUTH_RATE_LIMIT    - optional, rate limit (default: 100/60)
+#          MCP_AUTH_MODE      - set to "ibmi" for multi-user IBM i auth
+#          AUTH_ENCRYPTION_KEY - required when MCP_AUTH_MODE=ibmi
+#          IBMI_AUTH_KEY_ID   - optional, key ID for MCP auth (default: ixora)
+#          IBMI_AUTH_PRIVATE_KEY_B64 - required when MCP_AUTH_MODE=ibmi
+#          IBMI_AUTH_PUBLIC_KEY_B64  - required when MCP_AUTH_MODE=ibmi
 #          OPENAI_API_KEY     - optional, used for embeddings
 #          SLACK_TOKEN        - optional, enables Slack tools for agents
 #          DEPLOY_RAG         - set to "true" to deploy OpenSearch + RAG API
+#          DEPLOY_SYSTEM_UI   - set to "true" to deploy System UI dashboard
 #
 ############################################################################
 
@@ -107,6 +113,18 @@ MCP_VARS=(
     --variables "LOG_LEVEL=error"
 )
 
+# Optional: Multi-user IBM i auth (per-request credentials)
+if [[ "$MCP_AUTH_MODE" = "ibmi" ]]; then
+    MCP_VARS+=(--variables "IBMI_HTTP_AUTH_ENABLED=true")
+    MCP_VARS+=(--variables "IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}")
+    MCP_VARS+=(--variables "IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem")
+    MCP_VARS+=(--variables "IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem")
+    MCP_VARS+=(--variables "IBMI_AUTH_ALLOW_HTTP=true")
+    MCP_VARS+=(--variables "IBMI_AUTH_PRIVATE_KEY_B64=${IBMI_AUTH_PRIVATE_KEY_B64}")
+    MCP_VARS+=(--variables "IBMI_AUTH_PUBLIC_KEY_B64=${IBMI_AUTH_PUBLIC_KEY_B64}")
+    echo -e "${DIM}MCP server configured for multi-user auth${NC}"
+fi
+
 railway add --service ibmi-mcp-server "${MCP_VARS[@]}"
 
 echo ""
@@ -184,6 +202,7 @@ API_VARS=(
 
     # MCP server (Railway service reference)
     --variables 'MCP_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010/mcp'
+    --variables 'MCP_UPSTREAM_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010'
 
     # API keys
     --variables "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
@@ -208,6 +227,14 @@ if [[ -n "$AUTH_MASTER_KEY" ]]; then
         API_VARS+=(--variables "AUTH_RATE_LIMIT=${AUTH_RATE_LIMIT}")
     fi
     echo -e "${DIM}API secured with API key auth${NC}"
+fi
+
+# Optional: Multi-user IBM i auth (per-request credentials)
+if [[ "$MCP_AUTH_MODE" = "ibmi" ]]; then
+    API_VARS+=(--variables "MCP_AUTH_MODE=ibmi")
+    API_VARS+=(--variables "AUTH_ENCRYPTION_KEY=${AUTH_ENCRYPTION_KEY}")
+    API_VARS+=(--variables "IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}")
+    echo -e "${DIM}API configured for multi-user IBM i auth${NC}"
 fi
 
 # Optional: OpenAI (embeddings)
@@ -242,11 +269,43 @@ echo -e "${BOLD}Creating domain...${NC}"
 echo ""
 railway domain --service ixora
 
+# ── Deploy System UI (optional) ───────────────────────────────────────────
+if [[ "$DEPLOY_SYSTEM_UI" = "true" ]]; then
+    echo ""
+    echo -e "${BOLD}Creating System UI service...${NC}"
+    echo ""
+
+    # VITE_API_URL will be set manually after the ixora domain is known
+    SUI_VARS=(
+        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.system-ui"
+    )
+
+    railway add --service system-ui "${SUI_VARS[@]}"
+
+    echo ""
+    echo -e "${BOLD}Deploying System UI...${NC}"
+    echo ""
+    railway up --service system-ui -d
+
+    echo ""
+    echo -e "${BOLD}Creating System UI domain...${NC}"
+    echo ""
+    railway domain --service system-ui
+
+    echo ""
+    echo -e "${DIM}Set VITE_API_URL on system-ui to point at the ixora API domain:${NC}"
+    echo -e "${DIM}  railway variables --set \"VITE_API_URL=https://<ixora-domain>.up.railway.app\" --service system-ui${NC}"
+    echo -e "${DIM}  railway up --service system-ui -d${NC}"
+fi
+
 echo ""
 echo -e "${BOLD}Done.${NC} Domain may take ~5 minutes."
 echo -e "${DIM}Logs:${NC}"
 echo -e "${DIM}  railway logs --service ibmi-mcp-server${NC}"
 echo -e "${DIM}  railway logs --service ixora${NC}"
+if [[ "$DEPLOY_SYSTEM_UI" = "true" ]]; then
+    echo -e "${DIM}  railway logs --service system-ui${NC}"
+fi
 if [[ "$DEPLOY_RAG" = "true" ]]; then
     echo -e "${DIM}  railway logs --service opensearch${NC}"
     echo -e "${DIM}  railway logs --service rag-api${NC}"

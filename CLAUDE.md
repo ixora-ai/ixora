@@ -16,11 +16,29 @@ cp example.env .env            # Configure required env vars
 docker compose up -d agentos-db ibmi-mcp-server  # Start dependencies
 ```
 
-### Running
+### Running (Docker)
 ```bash
-# Full stack (Docker)
-docker compose up -d --build
+# Quick agent testing — no auth, no system-ui
+docker compose up -d
 
+# Full auth stack — with system-ui + API key auth
+docker compose --profile auth up -d
+
+# With knowledge base (RAG)
+docker compose --profile rag up -d
+
+# Everything
+docker compose --profile auth --profile rag up -d
+
+# Multi-instance API server (port 8100)
+docker compose --profile multi up -d
+
+# Stop all
+docker compose down
+```
+
+### Running (Local)
+```bash
 # API only (local dev)
 uv run python -m app.main
 
@@ -83,23 +101,48 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 
 ### Docker Compose Services
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| `agentos-db` | 5432 | PostgreSQL with pgvector |
-| `agentos-api` | 8000 | FastAPI/AgentOS backend |
-| `ibmi-mcp-server` | 3010 | IBM i MCP tool server (Node.js) |
-| `agent-ui` | 3000 | Next.js frontend |
+| Service | Port | Profile | Purpose |
+|---------|------|---------|---------|
+| `agentos-db` | 5432 | — | PostgreSQL with pgvector |
+| `ibmi-mcp-server` | 3010 | — | IBM i MCP tool server (Node.js) |
+| `agentos-api` | 8000 | — | FastAPI/AgentOS backend |
+| `agent-ui` | 3000 | — | Next.js frontend |
+| `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
+| `agentos-api-multi` | 8100 | `multi` | Multi-instance API server |
+| `opensearch` | 9200 | `rag` | OpenSearch for knowledge base |
+| `rag-api` | 8003 | `rag` | RAG API for document search |
 
 ## Authentication
 
-Auth is **off by default**. For local agent development, no auth configuration is needed.
+Auth is controlled by the `auth` Docker Compose profile and `.env` variables.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `AUTH_ENABLED` | `false` | When `false`, all API requests pass through without authentication |
 | `MCP_AUTH_MODE` | `none` | When `none`, agents use shared MCP credentials from `.env` (single-user) |
+| `AUTH_MASTER_KEY` | — | Admin API key (required when auth enabled) |
+| `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials (required when auth enabled) |
+| `CORS_ORIGINS` | — | Comma-separated allowed origins (e.g. `http://localhost:3001,https://os.agno.com`) |
 
-To enable multi-user auth: `AUTH_ENABLED=true` + `MCP_AUTH_MODE=ibmi`, or run `uv run setup-auth`.
+### No auth (default)
+```bash
+docker compose up -d    # AUTH_ENABLED defaults to false
+```
+MCP server uses shared credentials from `IBMI_HOST`/`IBMI_USER`/`IBMI_PASSWORD` in `.env`.
+
+### With auth
+Set these in `.env`:
+```
+AUTH_ENABLED=true
+AUTH_MASTER_KEY=ixr_...
+AUTH_ENCRYPTION_KEY=...
+MCP_AUTH_MODE=ibmi
+IBMI_HTTP_AUTH_ENABLED=true
+CORS_ORIGINS=http://localhost:3001,https://os.agno.com
+```
+Then: `docker compose --profile auth up -d`
+
+Or run `uv run setup-auth` to generate keys and configure `.env` interactively.
 
 ### Auth CLIs
 ```bash

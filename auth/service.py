@@ -63,10 +63,16 @@ class AuthService:
         self._ensure_table()
 
     def _ensure_table(self) -> None:
-        """Create the api_keys table if it doesn't exist."""
+        """Create the api_keys table if it doesn't exist.
+
+        Also ensures system_connections exists since list_keys() joins it.
+        """
+        from auth.connections import ConnectionsService
+
         with self.engine.begin() as conn:
             conn.execute(_CREATE_TABLE_SQL)
             conn.execute(_CREATE_INDEX_SQL)
+        ConnectionsService(engine=self.engine)
 
     # ------------------------------------------------------------------
     # Key generation
@@ -143,7 +149,8 @@ class AuthService:
         with self.engine.begin() as conn:
             result = conn.execute(
                 text("""
-                    SELECT id, name, key_prefix, scopes, is_active, expires_at, revoked_at
+                    SELECT id, name, key_prefix, scopes, is_active,
+                           created_at, expires_at, revoked_at, last_used_at
                     FROM api_keys
                     WHERE key_hash = :key_hash
                 """),
@@ -187,14 +194,20 @@ class AuthService:
             pass  # Non-critical — don't break auth if this fails
 
     def list_keys(self) -> list[dict[str, Any]]:
-        """List all API keys (metadata only — never returns hashes or plaintext)."""
+        """List all API keys (metadata only — never returns hashes or plaintext).
+
+        Includes ``connection_count`` via LEFT JOIN on system_connections.
+        """
         with self.engine.begin() as conn:
             result = conn.execute(
                 text("""
-                    SELECT id, name, key_prefix, scopes, is_active,
-                           created_at, expires_at, revoked_at, last_used_at
-                    FROM api_keys
-                    ORDER BY created_at DESC
+                    SELECT k.id, k.name, k.key_prefix, k.scopes, k.is_active,
+                           k.created_at, k.expires_at, k.revoked_at, k.last_used_at,
+                           COALESCE(COUNT(sc.id), 0) AS connection_count
+                    FROM api_keys k
+                    LEFT JOIN system_connections sc ON sc.api_key_id = k.id
+                    GROUP BY k.id
+                    ORDER BY k.created_at DESC
                 """)
             )
             return [dict(r) for r in result.mappings().fetchall()]

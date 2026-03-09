@@ -140,6 +140,34 @@ class ConnectionsService:
     # Read
     # ------------------------------------------------------------------
 
+    def list_all_connections(
+        self, api_key_id: UUID | None = None
+    ) -> list[dict[str, Any]]:
+        """List all connections across all API keys (admin view).
+
+        Includes ``api_key_name`` via LEFT JOIN on api_keys.
+        Optionally filtered by *api_key_id*.
+        """
+        where = ""
+        params: dict[str, str] = {}
+        if api_key_id is not None:
+            where = "WHERE sc.api_key_id = :api_key_id"
+            params["api_key_id"] = str(api_key_id)
+
+        sql = f"""
+            SELECT sc.id, sc.api_key_id, sc.name, sc.host, sc.port, sc.ibmi_user,
+                   sc.is_default, sc.is_active, sc.created_at, sc.updated_at,
+                   sc.last_connected, k.name AS api_key_name
+            FROM system_connections sc
+            LEFT JOIN api_keys k ON k.id = sc.api_key_id
+            {where}
+            ORDER BY sc.created_at DESC
+        """  # noqa: S608
+
+        with self.engine.begin() as conn:
+            result = conn.execute(text(sql), params)
+            return [_row_to_dict(r) for r in result.mappings().fetchall()]
+
     def list_connections(self, api_key_id: UUID) -> list[dict[str, Any]]:
         """List all connections for an API key (credentials redacted)."""
         with self.engine.begin() as conn:
