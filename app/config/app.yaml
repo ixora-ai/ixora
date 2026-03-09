@@ -4,10 +4,10 @@ chat:
       - "What is a job queue in IBM i?"
       - "How does QSECURITY work?"
       - "Explain the differences between *PUBLIC authority types"
-    ibmi-security-researcher:
-      - "Scan this system for trigger attack vulnerabilities"
-      - "Gather security baseline for all 10 attack vectors"
-      - "Check for default password profiles"
+    ibmi-security-assistant:
+      - "What user profiles have *ALLOBJ authority?"
+      - "Check the security configuration for PRODLIB"
+      - "Show me profiles that haven't signed on in 90 days"
     ibmi-security-analyst:
       - "Analyze the security researcher's findings and prioritize risks"
       - "What are the most critical security issues on this system?"
