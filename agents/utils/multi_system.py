@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
+from agno.tools.mcp import MCPTools, StreamableHTTPClientParams
+
 from agents.config import MCP_URL
-from agents.utils.lazy_mcp import LazyMCPTools
 from agents.utils.tools import get_toolsets
 from auth.connections import ConnectionsService
 from auth.mcp_tokens import get_token_manager
@@ -58,37 +58,40 @@ async def acquire_system_tokens(
     return {r[0]: r[1] for r in results if r is not None}
 
 
-def create_system_header_provider(token: str) -> Callable[..., dict[str, str]]:
-    """Create a closure-based header provider bound to a specific MCP token."""
-
-    def _provider(**kwargs: Any) -> dict[str, str]:  # noqa: ARG001
-        return {"Authorization": f"Bearer {token}"}
-
-    return _provider
-
-
 def create_system_mcp_tools(
     token: str,
     toolsets: list[str],
     *,
     include_tools: list[str] | None = None,
     requires_confirmation_tools: list[str] | None = None,
-) -> LazyMCPTools:
-    """Create LazyMCPTools bound to a specific system via its pre-acquired token."""
+) -> MCPTools:
+    """Create MCPTools bound to a specific system via its pre-acquired token.
+
+    Uses plain MCPTools (not LazyMCPTools) because the token is already known
+    at member-creation time.  Headers are baked into ``server_params`` so the
+    transport doesn't need a header_provider / contextvar dance.
+
+    ``refresh_connection=True`` ensures a fresh connection per agent run,
+    which keeps each connection's anyio cancel-scope inside a single task
+    and avoids the cross-task RuntimeError that the streamable-http transport
+    hits when the team coordinator delegates across asyncio tasks.
+    """
     tool_names = get_toolsets(*toolsets)
     if include_tools:
         tool_names.extend(include_tools)
 
-    kwargs: dict[str, Any] = {}
+    mcp_kwargs: dict[str, Any] = {}
     if requires_confirmation_tools:
-        kwargs["requires_confirmation_tools"] = requires_confirmation_tools
+        mcp_kwargs["requires_confirmation_tools"] = requires_confirmation_tools
 
-    return LazyMCPTools(
-        url=MCP_URL,
+    return MCPTools(
+        server_params=StreamableHTTPClientParams(
+            url=MCP_URL,
+            headers={"Authorization": f"Bearer {token}"},
+        ),
         transport="streamable-http",
         timeout_seconds=30,
         include_tools=tool_names,
-        header_provider=create_system_header_provider(token),
         refresh_connection=True,
-        **kwargs,
+        **mcp_kwargs,
     )

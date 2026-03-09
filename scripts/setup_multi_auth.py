@@ -295,7 +295,9 @@ def main() -> None:
         print('    "MCP_AUTH_MODE=ibmi" \\')
         print(f'    "AUTH_ENCRYPTION_KEY={encryption_key}" \\')
         print('    "IBMI_AUTH_KEY_ID=ixora" \\')
-        print("    'MCP_UPSTREAM_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010' \\")
+        print(
+            "    'MCP_UPSTREAM_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010' \\"
+        )
         print("    --service ixora")
         print()
         print("── Redeploy ──")
