@@ -18,17 +18,17 @@ docker compose up -d agentos-db ibmi-mcp-server  # Start dependencies
 
 ### Running (Docker)
 ```bash
-# Quick agent testing — no auth, no system-ui
+# Quick agent testing — no auth
 docker compose up -d
 
-# Full auth stack — with system-ui + API key auth
-docker compose --profile auth up -d
+# With auth (API keys + per-user MCP connections)
+docker compose -f compose.yaml -f compose.auth.yaml up -d
+
+# With auth + system-ui (admin dashboard)
+docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
 
 # With knowledge base (RAG)
 docker compose --profile rag up -d
-
-# Everything
-docker compose --profile auth --profile rag up -d
 
 # Multi-instance API server (port 8100)
 docker compose --profile multi up -d
@@ -114,7 +114,7 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 
 ## Authentication
 
-Auth is controlled by the `auth` Docker Compose profile and `.env` variables.
+Auth is controlled by a two-file Docker Compose approach. The base `compose.yaml` defaults to **no auth**. To enable auth, layer `compose.auth.yaml` on top.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
@@ -126,23 +126,18 @@ Auth is controlled by the `auth` Docker Compose profile and `.env` variables.
 
 ### No auth (default)
 ```bash
-docker compose up -d    # AUTH_ENABLED defaults to false
+docker compose up -d    # Auth disabled in compose.yaml
 ```
-MCP server uses shared credentials from `IBMI_HOST`/`IBMI_USER`/`IBMI_PASSWORD` in `.env`.
+MCP server uses shared credentials from `DB2i_HOST`/`DB2i_USER`/`DB2i_PASS` in `.env`.
 
 ### With auth
-Set these in `.env`:
-```
-AUTH_ENABLED=true
-AUTH_MASTER_KEY=ixr_...
-AUTH_ENCRYPTION_KEY=...
-MCP_AUTH_MODE=ibmi
-IBMI_HTTP_AUTH_ENABLED=true
-CORS_ORIGINS=http://localhost:3001,https://os.agno.com
-```
-Then: `docker compose --profile auth up -d`
+Set auth keys in `.env` (or run `uv run setup-auth`), then use the auth compose file:
+```bash
+docker compose -f compose.yaml -f compose.auth.yaml up -d
 
-Or run `uv run setup-auth` to generate keys and configure `.env` interactively.
+# With system-ui admin dashboard
+docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
+```
 
 ### Auth CLIs
 ```bash

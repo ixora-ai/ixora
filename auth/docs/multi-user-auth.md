@@ -18,8 +18,8 @@ Multi-user auth requires API key auth (`AUTH_ENABLED=true`) to identify callers.
 # One-command setup: generates RSA keys, Fernet key, master API key, updates .env
 uv run setup-auth
 
-# Restart services
-docker compose up -d --build
+# Start services with auth enabled
+docker compose -f compose.yaml -f compose.auth.yaml up -d --build
 ```
 
 ### What `setup-auth` does
@@ -60,10 +60,10 @@ IBMI_AUTH_KEY_ID=ixora
 IBMI_AUTH_ALLOW_HTTP=true    # Required for local Docker (non-TLS)
 ```
 
-**Step 4: Restart and register a connection**
+**Step 4: Start with auth and register a connection**
 
 ```bash
-docker compose up -d --build
+docker compose -f compose.yaml -f compose.auth.yaml up -d --build
 
 uv run connections create \
     --name "my-system" \
