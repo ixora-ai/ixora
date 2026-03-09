@@ -1,4 +1,4 @@
-FROM ghcr.io/ibm/ibmi-mcp-server:latest
+FROM ghcr.io/ibm/ibmi-mcp-server:v0.4.2
 
 COPY tools/ /usr/src/app/tools/
 
