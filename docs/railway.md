@@ -215,8 +215,8 @@ After deploying, set `VITE_API_URL` (build-time variable baked into the SPA) and
 railway variables --set "VITE_API_URL=https://<ixora-domain>.up.railway.app" --service system-ui
 ./scripts/railway_redeploy.sh system-ui
 
-# Allow system-ui domain in CORS
-railway variables --set "CORS_ORIGINS=https://<system-ui-domain>.up.railway.app" --service ixora
+# Allow system-ui and Agno UI domains in CORS
+railway variables --set "CORS_ORIGINS=https://<system-ui-domain>.up.railway.app,https://os.agno.com" --service ixora
 ./scripts/railway_redeploy.sh api
 ```
 
@@ -337,7 +337,7 @@ railway domain --service ixora
 | `AUTH_MASTER_KEY` | `.env` (optional) | Admin API key |
 | `AUTH_ENCRYPTION_KEY` | `.env` (optional) | Fernet key for credential encryption |
 | `MCP_AUTH_MODE` | `.env` (optional) | `ibmi` for per-user credential exchange |
-| `CORS_ORIGINS` | `.env` (optional) | Comma-separated allowed origins |
+| `CORS_ORIGINS` | `.env` (optional) | Comma-separated allowed origins (include `https://os.agno.com` for Agno UI) |
 | `EXA_API_KEY` | `.env` (optional) | Exa web research |
 | `SLACK_TOKEN` | `.env` (optional) | Slack integration |
 | `RAG_API_URL` | Railway reference (optional) | `http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000` |
@@ -401,7 +401,7 @@ railway variables --set "LOG_LEVEL=info" --service ibmi-mcp-server
 
 **Connection not found** — The `X-System-Connection` header should contain just the connection UUID, not `name=uuid`. Example: `-H "X-System-Connection: cbe12237-645a-4ec1-9adc-8eb6a96f5a7e"`.
 
-**System UI "Failed to connect"** — Two common causes: (1) `CORS_ORIGINS` on the ixora service doesn't include the system-ui domain, or (2) `VITE_API_URL` on system-ui points to the wrong domain. Both are build-time issues requiring redeploy after fixing.
+**System UI / Agno UI "Failed to connect"** — CORS preflight returns 400. Ensure `CORS_ORIGINS` on the ixora service includes all UI origins (system-ui domain + `https://os.agno.com`). For system-ui, also check `VITE_API_URL` points to the correct domain. CORS variable changes trigger auto-redeploy.
 
 **MCP toolkit initialization errors** — Some tools in `tools/*.yaml` may not exist in the current `@ibm/ibmi-mcp-server` release. Non-blocking; affected agents just won't have those tools.
 

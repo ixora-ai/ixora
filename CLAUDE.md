@@ -122,7 +122,7 @@ Auth is controlled by the `auth` Docker Compose profile and `.env` variables.
 | `MCP_AUTH_MODE` | `none` | When `none`, agents use shared MCP credentials from `.env` (single-user) |
 | `AUTH_MASTER_KEY` | — | Admin API key (required when auth enabled) |
 | `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials (required when auth enabled) |
-| `CORS_ORIGINS` | — | Comma-separated allowed origins (set to `http://localhost:3001` for system-ui) |
+| `CORS_ORIGINS` | — | Comma-separated allowed origins (e.g. `http://localhost:3001,https://os.agno.com`) |
 
 ### No auth (default)
 ```bash
@@ -138,7 +138,7 @@ AUTH_MASTER_KEY=ixr_...
 AUTH_ENCRYPTION_KEY=...
 MCP_AUTH_MODE=ibmi
 IBMI_HTTP_AUTH_ENABLED=true
-CORS_ORIGINS=http://localhost:3001
+CORS_ORIGINS=http://localhost:3001,https://os.agno.com
 ```
 Then: `docker compose --profile auth up -d`
 
