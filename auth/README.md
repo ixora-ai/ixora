@@ -45,6 +45,7 @@ uv run connections test <connection-id>
 
 | Document | Description |
 |----------|-------------|
+| [Auth Spec](docs/AUTH_SPEC.md) | Complete technical specification — cryptography, request lifecycle, tenant isolation |
 | [API Keys](docs/api-keys.md) | Key format, lifecycle, scopes, CLI, and REST API |
 | [Multi-User Auth](docs/multi-user-auth.md) | IBM i connection management, credential flow, architecture |
 | [Environment Variables](docs/env-reference.md) | Complete reference for all auth-related env vars |
