@@ -2,18 +2,17 @@
 # Ixora Docker Compose
 # =============================================================================
 #
+# Usage:
+#   docker compose up -d                                        # No auth (quick testing)
+#   docker compose -f compose.yaml -f compose.auth.yaml up -d   # With auth
+#   docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d  # Auth + system-ui
+#   docker compose --profile rag up -d                          # With knowledge base
+#   docker compose down                                         # Stop all
+#
 # Profiles:
-#   (default)  Quick agent testing — no auth, no system-ui
-#   auth       Full auth stack — system-ui + API key auth + per-user connections
+#   auth       system-ui for connection & key management (use with compose.auth.yaml)
 #   multi      Multi-instance API server (port 8100)
 #   rag        OpenSearch + RAG API for knowledge base
-#
-# Usage:
-#   docker compose up -d                          # No auth (agent testing)
-#   docker compose --profile auth up -d           # With auth + system-ui
-#   docker compose --profile rag up -d            # With knowledge base
-#   docker compose --profile auth --profile rag up -d  # Everything
-#   docker compose down                           # Stop all
 #
 # =============================================================================
 
@@ -39,7 +38,7 @@ services:
       - agentos
 
   ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:v0.3.2
+    image: ghcr.io/ibm/ibmi-mcp-server:v0.4.2
     container_name: ibmi-mcp-server
     restart: unless-stopped
     ports:
@@ -59,9 +58,10 @@ services:
       - MCP_RATE_LIMIT_MAX_REQUESTS=5000
       - MCP_RATE_LIMIT_WINDOW_MS=60000
       - MCP_RATE_LIMIT_SKIP_DEV=true
-      # Multi-user auth (set MCP_AUTH_MODE=ibmi in .env to enable)
-      - MCP_AUTH_MODE=${MCP_AUTH_MODE:-none}
-      - IBMI_HTTP_AUTH_ENABLED=${IBMI_HTTP_AUTH_ENABLED:-false}
+      # Auth disabled by default; use --profile auth to enable
+      - IBMI_ENABLE_DEFAULT_TOOLS=true
+      - MCP_AUTH_MODE=none
+      - IBMI_HTTP_AUTH_ENABLED=false
       - IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}
       - IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem
       - IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem
@@ -101,9 +101,9 @@ services:
       DATA_DIR: /data
       RUNTIME_ENV: dev
       AGNO_DEBUG: "True"
-      AUTH_ENABLED: "${AUTH_ENABLED:-false}"
-      AUTH_MASTER_KEY: ${AUTH_MASTER_KEY:-}
-      AUTH_ENCRYPTION_KEY: ${AUTH_ENCRYPTION_KEY:-}
+      AUTH_ENABLED: "false"
+      MCP_AUTH_MODE: "none"
+      IBMI_HTTP_AUTH_ENABLED: "false"
       DB_HOST: agentos-db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ai}
