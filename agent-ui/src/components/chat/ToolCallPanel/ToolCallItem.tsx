@@ -35,12 +35,12 @@ export function ToolCallItem({ toolCall, index, isInProgress = false }: ToolCall
         onClick={() => setIsExpanded(!isExpanded)}
         className="flex w-full items-center justify-between p-3 text-left transition-colors hover:bg-background-secondary/80"
       >
-        <div className="flex items-center gap-3">
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent text-xs font-medium text-primary">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent text-xs font-medium text-primary">
             {index + 1}
           </span>
-          <div className="flex flex-col">
-            <span className="font-dmmono text-sm font-medium uppercase text-primary">
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate font-dmmono text-sm font-medium uppercase text-primary">
               {toolCall.tool_name}
             </span>
             {executionTime && (
@@ -48,7 +48,7 @@ export function ToolCallItem({ toolCall, index, isInProgress = false }: ToolCall
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {hasError ? (
             <span className="rounded-full bg-destructive/20 px-2 py-0.5 text-xs text-destructive">
               Error
