@@ -1,9 +1,9 @@
 """
 Multi-System Security Team
 
-Fans out security scans across ALL connected IBM i systems in parallel.
+Fans out security investigations across ALL connected IBM i systems in parallel.
 Uses a callable member factory to dynamically create per-system security
-researcher agents based on the user's registered connections.
+assistant agents based on the user's registered connections.
 
 Usage:
     from teams.multi_system_security import multi_system_security_team
@@ -22,10 +22,9 @@ from agents.base import get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
-    SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
 )
-from agents.security_researcher import security_researcher
+from agents.security_assistant import security_assistant
 from agents.utils.multi_system import (
     acquire_system_tokens,
     create_system_mcp_tools,
@@ -43,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
-    """Callable member factory: creates one security researcher per connected system.
+    """Callable member factory: creates one security assistant per connected system.
 
     Runs at team invocation time (not import time), so the auth middleware
     has already set the current_api_key_id contextvar.
@@ -77,22 +76,22 @@ async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
             create_system_mcp_tools(
                 token=token,
                 toolsets=["security_all", "service_discovery"],
-                include_tools=[t for t in SQL_TOOLS if t != "execute_sql"],
-                requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+                include_tools=SQL_TOOLS,
+                # requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
             ),
             exa_tools(),
             create_save_finding_tool(security_knowledge),
             create_introspect_security_tool(),
         )
 
-        agent = security_researcher.deep_copy(
+        agent = security_assistant.deep_copy(
             update={
-                "name": f"Security Researcher ({system_name})",
+                "name": f"Security Assistant ({system_name})",
                 "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
                 "role": (
-                    f"Security researcher targeting IBM i system '{system_name}' "
-                    f"at host {host}. Scan all 10 attack vectors on THIS system "
-                    "and report raw findings."
+                    f"Security assistant targeting IBM i system '{system_name}' "
+                    f"at host {host}. Investigate security data on THIS system "
+                    "and report findings with correlations."
                 ),
                 "tools": system_tools,
                 "id": None,
@@ -115,27 +114,27 @@ multi_system_security_team = Team(
         "comparison report."
     ),
     instructions=[
-        "You coordinate security scans across multiple IBM i systems simultaneously.",
+        "You coordinate security investigations across multiple IBM i systems simultaneously.",
         "",
         "## Workflow",
-        "1. You have N security researcher agents — one per connected IBM i system",
-        "2. Delegate a full security scan to EACH researcher in parallel",
-        "3. Each researcher scans all 10 attack vectors on its assigned system",
-        "4. Once all researchers report back, synthesize a cross-system comparison",
+        "1. You have N security assistant agents — one per connected IBM i system",
+        "2. Delegate the user's request to EACH assistant in parallel",
+        "3. Each assistant investigates its assigned system and reports findings",
+        "4. Once all assistants report back, synthesize a cross-system comparison",
         "",
         "## Cross-System Report",
-        "After all scans complete, produce a unified report that includes:",
-        "- **Executive Summary**: overall security posture across all systems",
+        "After all investigations complete, produce a unified report that includes:",
+        "- **Summary**: security posture across all systems",
         "- **Per-System Findings**: key findings organized by system",
-        "- **Cross-System Comparison**: which systems are stronger/weaker and why",
-        "- **Common Vulnerabilities**: issues found on multiple systems",
-        "- **System-Specific Risks**: unique risks per system",
-        "- **Priority Recommendations**: ranked by cross-system impact",
+        "- **Cross-System Comparison**: differences and commonalities across systems",
+        "- **Correlations**: patterns that appear across multiple systems — note these",
+        "  as observations, not conclusions",
         "",
         "## Guidelines",
-        "- Task each researcher with the SAME scan scope for fair comparison",
-        "- If a researcher fails, note the failure and continue with others",
-        "- Always report which systems were scanned and which were skipped",
+        "- Task each assistant with the SAME scope for fair comparison",
+        "- If an assistant fails, note the failure and continue with others",
+        "- Always report which systems were investigated and which were skipped",
+        "- Do not prescribe remediation — surface data and correlations",
     ],
     members=_build_members,  # type: ignore[arg-type]  # async callable resolved at runtime
     cache_callables=False,

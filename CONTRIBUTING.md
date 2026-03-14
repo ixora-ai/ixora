@@ -103,34 +103,24 @@ pnpm dev
 
 Dev server on http://localhost:3000. Change the endpoint URL in the sidebar to `http://localhost:8000`.
 
-## 4. Auth (disabled locally)
+## 4. Auth (disabled by default)
 
-`compose.override.yaml` sets `AUTH_ENABLED=false` for local Docker development. No API keys or tokens needed. Create the file if it doesn't exist:
+The base `compose.yaml` hardcodes auth off — no API keys or tokens needed for local testing.
 
-```yaml
-# compose.override.yaml
-services:
-  agentos-api:
-    environment:
-      AUTH_ENABLED: "false"
-
-  agentos-api-multi:
-    environment:
-      AUTH_ENABLED: "false"
-```
-
-If you need to test auth locally:
+To test auth locally, use the two-file approach:
 
 ```bash
-# Generate a key
-uv run python -c "from auth.service import AuthService; print(AuthService.generate_key())"
+# 1. Generate all keys and configure .env
+uv run setup-auth
 
-# Set in .env
-AUTH_ENABLED=true
-AUTH_MASTER_KEY=ixr_<the-key-you-generated>
+# 2. Start with auth enabled
+docker compose -f compose.yaml -f compose.auth.yaml up -d
 
-# Restart the API — the master key is registered on first boot
+# 3. With system-ui admin dashboard (port 3001)
+docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
 ```
+
+`compose.auth.yaml` overrides `AUTH_ENABLED`, `MCP_AUTH_MODE`, and `IBMI_HTTP_AUTH_ENABLED` on both the API and MCP server, using the keys from your `.env`.
 
 Manage keys with the CLI:
 
@@ -241,8 +231,8 @@ ixora/
 ├── scripts/             # Dev scripts (setup, format, validate, etc.)
 ├── cli.py               # Interactive CLI agent runner
 ├── parse_mcp_tools.py   # YAML-to-JSON tool compiler
-├── compose.yaml         # Docker Compose (all services)
-├── compose.override.yaml # Local overrides (auth disabled) — git-ignored
+├── compose.yaml         # Docker Compose — auth disabled by default
+├── compose.auth.yaml    # Auth overrides — layer on top to enable auth
 ├── example.env          # Template for .env
 └── docs/                # Architecture, agents, teams, workflows docs
 ```
@@ -255,7 +245,7 @@ ixora/
 | MCP server unhealthy | Check IBM i credentials in `.env` (`DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`) |
 | `agentos-api` can't reach DB | Ensure `agentos-db` is running: `docker compose up -d agentos-db` |
 | Agent UI shows no agents | Set endpoint to `http://localhost:8000` in the sidebar (default is `7777`) |
-| `AUTH_ENABLED` errors locally | Verify `compose.override.yaml` exists — it disables auth for local dev |
+| `AUTH_ENABLED` errors locally | Make sure you're using base `compose.yaml` (auth off by default) |
 | Port already in use | Stop conflicting process or change port in `compose.yaml` |
 | Python version mismatch | Project requires 3.12+. Check with `python --version` |
 

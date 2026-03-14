@@ -112,6 +112,7 @@ MCP_VARS=(
     --variables "TOOLS_YAML_PATH=/usr/src/app/tools"
     --variables "YAML_ALLOW_DUPLICATE_SOURCES=true"
     --variables "IBMI_ENABLE_EXECUTE_SQL=true"
+    --variables "IBMI_ENABLE_DEFAULT_TOOLS=true"
     --variables "MCP_RATE_LIMIT_ENABLED=true"
     --variables "MCP_RATE_LIMIT_MAX_REQUESTS=5000"
     --variables "MCP_RATE_LIMIT_WINDOW_MS=60000"

@@ -64,10 +64,18 @@ EXA_MCP_URL = (
 )
 
 # ---------------------------------------------------------------------------
-# SQL tool lists (text2sql capabilities)
+# SQL tool lists (built-in to ibmi-mcp-server v0.4.1+)
 # ---------------------------------------------------------------------------
 
-SQL_TOOLS = ["execute_sql", "validate_query", "describe_sql_object"]
+SQL_TOOLS = [
+    "execute_sql",
+    "validate_query",
+    "describe_sql_object",
+    "list_schemas",
+    "list_tables_in_schema",
+    "get_table_columns",
+    "get_related_objects",
+]
 SQL_CONFIRMATION_TOOLS = ["execute_sql"]
 
 # ---------------------------------------------------------------------------

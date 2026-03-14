@@ -127,7 +127,7 @@ _AGENT_WITH_EXPLICIT_KEY: tuple[
 ] = ()
 
 _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
-    ("agents.security_researcher", "security_researcher"),
+    ("agents.security_assistant", "security_assistant"),
     ("agents.security_analyst", "security_analyst"),
     ("agents.security_devils_advocate", "security_devils_advocate"),
 )
@@ -233,7 +233,7 @@ TEAMS: dict[str, ComponentSpec] = {
         "teams.security_team",
         "security_team",
         dependencies=(
-            _agent_ref("agents.security_researcher"),
+            _agent_ref("agents.security_assistant"),
             _agent_ref("agents.security_analyst"),
             _agent_ref("agents.security_devils_advocate"),
             ref("knowledge", "ibmi-knowledge"),
@@ -245,7 +245,7 @@ TEAMS: dict[str, ComponentSpec] = {
         "teams.multi_system_security",
         "multi_system_security_team",
         dependencies=(
-            _agent_ref("agents.security_researcher"),
+            _agent_ref("agents.security_assistant"),
             ref("knowledge", "security-knowledge"),
         ),
     ),
@@ -267,7 +267,7 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
 _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
-    "agents.security_researcher",
+    "agents.security_assistant",
     "agents.security_analyst",
     "agents.security_devils_advocate",
     "agents.knowledge_agent",

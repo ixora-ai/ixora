@@ -74,7 +74,7 @@ class Namespace:
             "Security Remediation",
             "Library List Security",
         ],
-        SECURITY_RESEARCH: ["Security Researcher"],
+        SECURITY_RESEARCH: ["Security Assistant"],
         SECURITY_ANALYSIS: ["Security Analyst"],
         SECURITY_REVIEW: ["Security Devil's Advocate"],
         SKILLS: ["Management Skills"],

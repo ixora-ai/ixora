@@ -25,8 +25,8 @@ class AgentSpec:
 
 AGENTS: dict[str, AgentSpec] = {
     # Security agents
-    "security-researcher": AgentSpec(
-        "agents.security_researcher", "security_researcher", "IBM i Security Researcher"
+    "security-assistant": AgentSpec(
+        "agents.security_assistant", "security_assistant", "IBM i Security Assistant"
     ),
     "security-analyst": AgentSpec(
         "agents.security_analyst", "security_analyst", "IBM i Security Analyst"

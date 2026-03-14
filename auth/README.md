@@ -27,8 +27,8 @@ The fastest path to a fully configured multi-user setup:
 # 1. Generate all keys and update .env
 uv run setup-auth
 
-# 2. Start services (auth profile includes system-ui)
-docker compose --profile auth up -d
+# 2. Start services with auth enabled (add --profile auth for system-ui)
+docker compose -f compose.yaml -f compose.auth.yaml up -d
 
 # 3. Register your first IBM i connection
 uv run connections create \

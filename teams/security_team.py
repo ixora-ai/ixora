@@ -16,7 +16,7 @@ from agents.config import DEFAULT_MODEL_ID
 from agents.learn import get_team_learning
 from agents.security_analyst import security_analyst_team_member
 from agents.security_devils_advocate import security_devils_advocate_team_member
-from agents.security_researcher import security_researcher_team_member
+from agents.security_assistant import security_assistant_team_member
 
 security_team = Team(
     name="IBM i Security Team v2",
@@ -51,7 +51,7 @@ security_team = Team(
         "- Coverage confirmation (all 10 vectors scanned)",
     ],
     members=[
-        security_researcher_team_member,
+        security_assistant_team_member,
         security_analyst_team_member,
         security_devils_advocate_team_member,
     ],

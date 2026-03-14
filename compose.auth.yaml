@@ -1,0 +1,19 @@
+# Auth overrides — enables authentication on API + MCP server.
+#
+# Usage:
+#   docker compose -f compose.yaml -f compose.auth.yaml up -d
+#   docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d  # + system-ui
+services:
+  agentos-api:
+    environment:
+      AUTH_ENABLED: "true"
+      AUTH_MASTER_KEY: ${AUTH_MASTER_KEY:-}
+      AUTH_ENCRYPTION_KEY: ${AUTH_ENCRYPTION_KEY:-}
+      MCP_AUTH_MODE: "ibmi"
+      IBMI_HTTP_AUTH_ENABLED: "true"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:3001}"
+
+  ibmi-mcp-server:
+    environment:
+      - MCP_AUTH_MODE=ibmi
+      - IBMI_HTTP_AUTH_ENABLED=true
