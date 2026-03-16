@@ -12,7 +12,7 @@ Combines tools from multiple toolsets:
   - troubleshooting    (object_lock_info, job_info, stack_info, sqlstate/sqlcode)
   - spool_basic        (output_queue_entries, old_spool_files)
   - database_investigation (object_statistics, compare_file, validate_data)
-  - text2sql           (list_tables_in_schema, validate_query, sample_rows)
+  - SQL_TOOLS          (built-in: list_tables_in_schema, validate_query, execute_sql, etc.)
   - sysadmin_*         (SQL Service discovery, browse, search)
   - system_actions     (execute_cl_command — requires confirmation)
   - Exa MCP            (web search for IBM i documentation and troubleshooting)
@@ -100,7 +100,7 @@ For exploring objects, comparing environments, checking data:
 - `validate_data` — check for invalid numeric data in files
 - `find_unused_objects` — find objects not used in N days
 
-### 5. Schema Discovery & SQL (text2sql toolset + built-in tools)
+### 5. Schema Discovery & SQL (built-in MCP server tools)
 For exploring database schemas and running ad-hoc queries:
 - `list_tables_in_schema` — list tables/views in a schema with row counts
 - `validate_query` — validate SQL syntax via QSYS2.PARSE_STATEMENT before executing
@@ -208,7 +208,7 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Tools — IBM i MCP tools (8 toolsets) + Exa web search
+# Tools — IBM i MCP tools (7 toolsets + built-in SQL) + Exa web search
 # =============================================================================
 
 # Write tools that require confirmation
@@ -223,7 +223,6 @@ tools = collect_tools(
             "spool_basic",
             "database_investigation",
             "db_utility",
-            "text2sql",
             "sysadmin_discovery",
             "sysadmin_browse",
             "sysadmin_search",
