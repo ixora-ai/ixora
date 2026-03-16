@@ -5,7 +5,7 @@ Interprets raw security findings into severity-rated insights with attack chain
 detection, compliance mapping, and business impact framing. Has NO MCP data
 tools — works only from researcher findings and knowledge base.
 
-Test: uv run python -m agents.security_analyst
+Test: uv run python -m workflows.agents.security_analyst
 """
 
 from agno.agent import Agent
