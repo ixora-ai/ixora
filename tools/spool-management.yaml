@@ -1,0 +1,96 @@
+# IBM i Spool File Management Tools (Basic)
+# SQL Services for managing spooled files and output queues
+# Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
+# Note: Uses OUTPUT_QUEUE_ENTRIES_BASIC for better performance (14 cols vs 51)
+#
+# Toolset name: spool_basic (avoids collision with spool_management from spool.yaml)
+
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  output_queue_entries:
+    source: ibmi-system
+    description: "List spooled files (output queue entries) for a user. Shows spool file name, job, creation timestamp, size, and status. Uses the BASIC view for performance. Useful for managing print output and finding old spool files."
+    statement: |
+      SELECT SPOOLED_FILE_NAME, JOB_NAME, USER_NAME,
+             CREATE_TIMESTAMP, SIZE, STATUS,
+             OUTPUT_QUEUE_NAME, OUTPUT_QUEUE_LIBRARY_NAME,
+             FORM_TYPE, TOTAL_PAGES
+      FROM QSYS2.OUTPUT_QUEUE_ENTRIES_BASIC
+      WHERE (:user_filter = '*ALL' OR USER_NAME = UPPER(:user_filter))
+        AND (:status_filter = '*ALL' OR STATUS = :status_filter)
+      ORDER BY CREATE_TIMESTAMP DESC
+      FETCH FIRST :row_limit ROWS ONLY
+    parameters:
+      - name: user_filter
+        type: string
+        description: "User profile to filter by (e.g., 'MYUSER', 'QSECOFR') or '*ALL' for all users"
+        default: "*ALL"
+      - name: status_filter
+        type: string
+        description: "Filter by status: 'READY', 'HELD', 'SAVED', 'PRINTING', or '*ALL'"
+        default: "*ALL"
+      - name: row_limit
+        type: integer
+        description: "Maximum number of spool files to return (1-500)"
+        default: 50
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "operations"
+      category: "spool_management"
+
+  old_spool_files:
+    source: ibmi-system
+    description: "Find spool files older than a specified number of days. Useful for identifying cleanup candidates."
+    statement: |
+      SELECT SPOOLED_FILE_NAME, JOB_NAME, USER_NAME,
+             CREATE_TIMESTAMP, SIZE, STATUS,
+             OUTPUT_QUEUE_NAME, TOTAL_PAGES
+      FROM QSYS2.OUTPUT_QUEUE_ENTRIES_BASIC
+      WHERE CREATE_TIMESTAMP < CURRENT_TIMESTAMP - :days_old DAYS
+        AND (:user_filter = '*ALL' OR USER_NAME = UPPER(:user_filter))
+      ORDER BY CREATE_TIMESTAMP ASC
+      FETCH FIRST :row_limit ROWS ONLY
+    parameters:
+      - name: days_old
+        type: integer
+        description: "Find spool files older than this many days (e.g., 30, 60, 90)"
+        required: true
+      - name: user_filter
+        type: string
+        description: "User profile to filter by, or '*ALL'"
+        default: "*ALL"
+      - name: row_limit
+        type: integer
+        description: "Maximum number of results"
+        default: 100
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "operations"
+      category: "spool_management"
+
+toolsets:
+  spool_basic:
+    title: "Spool File Management Tools (Basic)"
+    description: "Lightweight tools for listing and analyzing spooled files using the BASIC output queue view"
+    tools:
+      - output_queue_entries
+      - old_spool_files
+
+metadata:
+  version: "1.0.0"
+  description: "Spool file management tools based on Vern Hamberg's SQL Services session"
+  domain: "operations"
+  category: "spool_management"

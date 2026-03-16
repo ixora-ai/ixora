@@ -136,6 +136,7 @@ _RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = ()
 
 _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.knowledge_agent", "knowledge_agent"),
+    ("agents.ibmi_services", "ibmi_services_agent"),
 )
 
 
@@ -271,6 +272,7 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.security_analyst",
     "agents.security_devils_advocate",
     "agents.knowledge_agent",
+    "agents.ibmi_services",
 )
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {

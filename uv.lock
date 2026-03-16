@@ -38,7 +38,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agno", specifier = ">=2.5.6" },
+    { name = "agno", specifier = ">=2.5.9" },
     { name = "agno-infra" },
     { name = "anthropic", specifier = ">=0.77.1" },
     { name = "cryptography" },
@@ -66,7 +66,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "agno"
-version = "2.5.6"
+version = "2.5.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docstring-parser" },
@@ -83,9 +83,9 @@ dependencies = [
     { name = "typer" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/69/8a/d895e291b4404b22ef645acd40944fc6bc4d1e77a1c8bfba7098fa1ad648/agno-2.5.6.tar.gz", hash = "sha256:394f104c070c1be8dfff7494e6d7ba79d35f718af1351ce8b12ac524f3cadfad", size = 1745754, upload-time = "2026-03-02T20:21:03.343Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4a/ad/accb1cf3063fe1efffe9b41a37cccfa3b81c35486022d5b932668613df68/agno-2.5.9.tar.gz", hash = "sha256:e7a8b713bb49b79fd3b69ae70b3228321f753fd8c28fe0fcf72bcf435db14554", size = 1768973, upload-time = "2026-03-10T15:33:48.854Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/71/37/f68c93153c1da33958c77f6925c4397e624beccecc0acff1b78e0574149d/agno-2.5.6-py3-none-any.whl", hash = "sha256:8fc6415664405731619ea056bef8236f2af144ac10c0f99176eeca2c4f1c46c3", size = 2084652, upload-time = "2026-03-02T20:21:01.347Z" },
+    { url = "https://files.pythonhosted.org/packages/58/c2/ce5a1f02b2def0b50b37a5477bc9e979438b1aceef1d1d8ed3a6a2ab12f6/agno-2.5.9-py3-none-any.whl", hash = "sha256:78161e918a8e0a762da1b5d3e4ee82edb148cd454d710bf52442e5e15e8e6233", size = 2108165, upload-time = "2026-03-10T15:33:46.88Z" },
 ]
 
 [[package]]

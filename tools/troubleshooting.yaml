@@ -1,0 +1,162 @@
+# IBM i Troubleshooting Tools
+# SQL Services for investigating problems — locks, jobs, call stacks, SQL errors
+# Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
+
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  object_lock_info:
+    source: ibmi-system
+    description: "Show who has locks on a specific object. Returns lock type, state, status, scope, and the job holding each lock. IMPORTANT: Always filter by object name — never query without a WHERE clause to avoid excessive resource usage."
+    statement: |
+      SELECT SYSTEM_OBJECT_SCHEMA, SYSTEM_OBJECT_NAME, OBJECT_TYPE,
+             MEMBER_LOCK_TYPE, LOCK_STATE, LOCK_STATUS,
+             LOCK_SCOPE, LOCK_TYPE,
+             JOB_NAME
+      FROM QSYS2.OBJECT_LOCK_INFO
+      WHERE SYSTEM_OBJECT_NAME = UPPER(:object_name)
+        AND (:schema_filter = '*ALL'
+             OR SYSTEM_OBJECT_SCHEMA = UPPER(:schema_filter))
+      FETCH FIRST 50 ROWS ONLY
+    parameters:
+      - name: object_name
+        type: string
+        description: "Object name to check locks for (e.g., 'CUSTMAST', 'ORDHDR')"
+        required: true
+      - name: schema_filter
+        type: string
+        description: "Schema/library to filter by, or '*ALL' for all schemas"
+        default: "*ALL"
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "operations"
+      category: "troubleshooting"
+
+  job_info:
+    source: ibmi-system
+    description: "Get detailed job attributes for active jobs filtered by user, status, or subsystem. Returns job name, status, type, subsystem, logging level, priority, and more. Useful for investigating specific jobs or finding all jobs for a user."
+    statement: |
+      SELECT JOB_NAME, JOB_STATUS, JOB_TYPE, JOB_TYPE_ENHANCED,
+             JOB_SUBSYSTEM, AUTHORIZATION_NAME,
+             FUNCTION_TYPE, FUNCTION,
+             MESSAGE_LOGGING_LEVEL, MESSAGE_LOGGING_SEVERITY,
+             MESSAGE_LOGGING_TEXT, RUN_PRIORITY,
+             CPU_TIME, TEMPORARY_STORAGE,
+             ELAPSED_INTERACTION_COUNT, ELAPSED_CPU_TIME
+      FROM TABLE(QSYS2.JOB_INFO(
+        JOB_STATUS_FILTER => :status_filter,
+        JOB_USER_FILTER => :user_filter
+      )) X
+      FETCH FIRST :row_limit ROWS ONLY
+    parameters:
+      - name: status_filter
+        type: string
+        description: "Job status filter: '*ACTIVE', '*JOBQ', '*OUTQ', or '*ALL'"
+        default: "*ACTIVE"
+      - name: user_filter
+        type: string
+        description: "User profile to filter by (e.g., 'DEVUSER', 'QSECOFR') or '*ALL'"
+        default: "*ALL"
+      - name: row_limit
+        type: integer
+        description: "Maximum number of jobs to return (1-200)"
+        default: 50
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "operations"
+      category: "troubleshooting"
+
+  stack_info:
+    source: ibmi-system
+    description: "Display the call stack for a specific job. Shows program name, module, procedure, statement identifiers, and activation group. Similar to DSPJOB option 11. Useful for debugging hung or long-running jobs."
+    statement: |
+      SELECT ORDINAL_POSITION,
+             PROGRAM_NAME, PROGRAM_LIBRARY_NAME,
+             MODULE_NAME, PROCEDURE_NAME,
+             STATEMENT_IDENTIFIERS,
+             ACTIVATION_GROUP_NAME,
+             REQUEST_LEVEL
+      FROM TABLE(QSYS2.STACK_INFO(:job_name))
+      ORDER BY ORDINAL_POSITION
+    parameters:
+      - name: job_name
+        type: string
+        description: "Qualified job name (e.g., '123456/MYUSER/MYJOB')"
+        required: true
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "operations"
+      category: "troubleshooting"
+
+  sqlstate_info:
+    source: ibmi-system
+    description: "Decode an SQLSTATE value into its meaning and corresponding SQLCODE(s). Use this to understand SQL errors returned by queries or programs."
+    statement: |
+      SELECT SQLSTATE_VALUE, SQLCODE_VALUE, MEANING
+      FROM QSYS2.SQLSTATE_INFO
+      WHERE SQLSTATE_VALUE = :sqlstate
+    parameters:
+      - name: sqlstate
+        type: string
+        description: "5-character SQLSTATE value to look up (e.g., '42601', '42704')"
+        required: true
+        minLength: 5
+        maxLength: 5
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "development"
+      category: "troubleshooting"
+
+  sqlcode_info:
+    source: ibmi-system
+    description: "Get the full message text for an SQLCODE. Combine with sqlstate_info for complete SQL error context."
+    statement: |
+      SELECT *
+      FROM TABLE(SYSTOOLS.SQLCODE_INFO(:sqlcode))
+    parameters:
+      - name: sqlcode
+        type: integer
+        description: "SQLCODE value to look up (e.g., -104, -204, -811)"
+        required: true
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "development"
+      category: "troubleshooting"
+
+toolsets:
+  troubleshooting:
+    title: "Troubleshooting Tools"
+    description: "Tools for investigating problems — object locks, job details, call stacks, and SQL error decoding"
+    tools:
+      - object_lock_info
+      - job_info
+      - stack_info
+      - sqlstate_info
+      - sqlcode_info
+
+metadata:
+  version: "1.0.0"
+  description: "Troubleshooting tools based on Vern Hamberg's SQL Services session"
+  domain: "operations"
+  category: "troubleshooting"

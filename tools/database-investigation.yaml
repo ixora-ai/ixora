@@ -1,0 +1,102 @@
+# IBM i Database Investigation Tools
+# SQL Services for exploring objects, comparing files, and validating data
+# Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
+
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  object_statistics:
+    source: ibmi-system
+    description: "Get object statistics for a library — names, types, owner, creation date, last used, size, and description text. Supports filtering by object type. Use '*ALL' for all types, '*PGM' for programs, '*FILE' for files, '*SRVPGM' for service programs, '*LIB' for libraries. Use '*ALLSIMPLE' for fast name-only listing."
+    statement: |
+      SELECT OBJNAME, OBJTYPE, OBJOWNER, OBJDEFINER,
+             OBJCREATED, LAST_USED_TIMESTAMP, DAYS_USED_COUNT,
+             OBJSIZE, OBJTEXT,
+             SOURCE_FILE_LIBRARY, SOURCE_FILE, SOURCE_FILE_MEMBER,
+             SOURCE_FILE_UPDATED_TIMESTAMP
+      FROM TABLE(QSYS2.OBJECT_STATISTICS(:library_name, :object_type))
+      WHERE (:name_filter = '*ALL'
+             OR OBJNAME LIKE UPPER(:name_filter))
+      ORDER BY LAST_USED_TIMESTAMP DESC NULLS LAST
+      FETCH FIRST :row_limit ROWS ONLY
+    parameters:
+      - name: library_name
+        type: string
+        description: "Library name to list objects from (e.g., 'MYLIB', 'QGPL'). Use '*ALLSIMPLE' with object_type '*LIB' for fast library listing."
+        required: true
+      - name: object_type
+        type: string
+        description: "Object type filter: '*ALL', '*PGM', '*FILE', '*SRVPGM', '*MODULE', '*DTAARA', '*CMD', '*LIB', '*ALLSIMPLE' (fast, name/type only)"
+        default: "*ALL"
+      - name: name_filter
+        type: string
+        description: "Filter object names by pattern (e.g., 'CUST%', 'ORD%') or '*ALL'"
+        default: "*ALL"
+      - name: row_limit
+        type: integer
+        description: "Maximum number of objects to return (1-500)"
+        default: 100
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "development"
+      category: "database_investigation"
+
+  find_unused_objects:
+    source: ibmi-system
+    description: "Find objects in a library that haven't been used in a specified number of days. Useful for cleanup and identifying dead code."
+    statement: |
+      SELECT OBJNAME, OBJTYPE, OBJOWNER,
+             OBJCREATED, LAST_USED_TIMESTAMP, DAYS_USED_COUNT,
+             OBJSIZE, OBJTEXT
+      FROM TABLE(QSYS2.OBJECT_STATISTICS(:library_name, :object_type))
+      WHERE (LAST_USED_TIMESTAMP IS NULL
+             OR LAST_USED_TIMESTAMP < CURRENT_TIMESTAMP - :unused_days DAYS)
+      ORDER BY LAST_USED_TIMESTAMP ASC NULLS FIRST
+      FETCH FIRST :row_limit ROWS ONLY
+    parameters:
+      - name: library_name
+        type: string
+        description: "Library to search for unused objects"
+        required: true
+      - name: object_type
+        type: string
+        description: "Object type: '*ALL', '*PGM', '*FILE', '*SRVPGM', etc."
+        default: "*ALL"
+      - name: unused_days
+        type: integer
+        description: "Number of days since last use to consider 'unused' (e.g., 365, 730)"
+        default: 365
+      - name: row_limit
+        type: integer
+        description: "Maximum results to return"
+        default: 100
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "development"
+      category: "database_investigation"
+
+toolsets:
+  database_investigation:
+    title: "Database Investigation Tools"
+    description: "Tools for exploring objects, comparing files across environments, validating data integrity, and finding unused objects"
+    tools:
+      - object_statistics
+      - find_unused_objects
+
+metadata:
+  version: "1.0.0"
+  description: "Database investigation tools based on Vern Hamberg's SQL Services session"
+  domain: "development"
+  category: "database_investigation"

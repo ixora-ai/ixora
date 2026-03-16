@@ -20,6 +20,7 @@ class Namespace:
     DB_PERF = "db_perf"
     DB_UTIL = "db_util"
     HEALTH = "health"
+    IBMI_SERVICES = "ibmi_services"
     JOBS = "jobs"
     MIGRATION = "migration"
     MIRROR = "mirror"
@@ -56,6 +57,7 @@ class Namespace:
         DB_UTIL: ["Database Utility"],
         GLOBAL: ["IBM i Team (cross-domain)"],
         HEALTH: ["System Health"],
+        IBMI_SERVICES: ["IBM i SQL Services"],
         JOBS: ["Job Management"],
         MIGRATION: ["Migration Monitor"],
         MIRROR: ["Db2 Mirror Monitor"],

@@ -41,6 +41,24 @@
     "title": "Communication & Network Services",
     "description": "Read-only tools for querying network connections, interfaces, routing, HTTP servers, and TCP/IP configuration."
   },
+  "daily_health": {
+    "tools": [
+      "joblog_info",
+      "system_value_lookup"
+    ],
+    "source": "daily-health.yaml",
+    "title": "Daily Health Check Tools",
+    "description": "Job log and system value tools for daily IBM i health monitoring. Use with 'performance' toolset for complete coverage."
+  },
+  "database_investigation": {
+    "tools": [
+      "object_statistics",
+      "find_unused_objects"
+    ],
+    "source": "database-investigation.yaml",
+    "title": "Database Investigation Tools",
+    "description": "Tools for exploring objects, comparing files across environments, validating data integrity, and finding unused objects"
+  },
   "db_application": {
     "tools": [
       "list_sql_error_log",
@@ -354,6 +372,15 @@
     "title": "SQL Service Discovery",
     "description": "Tools for discovering available IBM i SQL Services by category."
   },
+  "spool_basic": {
+    "tools": [
+      "output_queue_entries",
+      "old_spool_files"
+    ],
+    "source": "spool-management.yaml",
+    "title": "Spool File Management Tools (Basic)",
+    "description": "Lightweight tools for listing and analyzing spooled files using the BASIC output queue view"
+  },
   "spool_management": {
     "tools": [
       "list_output_queues",
@@ -416,6 +443,15 @@
     "title": "Sys Admin Search",
     "description": "Search capabilities for service names and example usage."
   },
+  "system_actions": {
+    "tools": [
+      "execute_cl_command",
+      "execute_pase_command"
+    ],
+    "source": "system-actions.yaml",
+    "title": "System Action Tools",
+    "description": "Tools that execute CL commands and PASE shell commands. ALWAYS require human confirmation before use."
+  },
   "system_configuration": {
     "tools": [
       "get_hardware_resources",
@@ -443,5 +479,17 @@
     "source": "system-health.yaml",
     "title": "System Health Tools",
     "description": "Tools for monitoring IBM i system health including disk, ASP, system values, and network status."
+  },
+  "troubleshooting": {
+    "tools": [
+      "object_lock_info",
+      "job_info",
+      "stack_info",
+      "sqlstate_info",
+      "sqlcode_info"
+    ],
+    "source": "troubleshooting.yaml",
+    "title": "Troubleshooting Tools",
+    "description": "Tools for investigating problems \u2014 object locks, job details, call stacks, and SQL error decoding"
   }
 }

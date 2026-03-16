@@ -1,0 +1,73 @@
+# IBM i System Actions (Write Tools)
+# CL command execution via QCMDEXC and PASE shell commands — require human confirmation
+# Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
+#
+# WARNING: This file contains tools that MODIFY system state.
+# All tools here should be listed in requires_confirmation_tools
+# in the agent definition.
+
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  execute_cl_command:
+    source: ibmi-system
+    description: "Execute a CL command on IBM i via QCMDEXC. Returns 1 if successful, -1 if failed. USE WITH EXTREME CAUTION — this can modify system state. Always explain what the command does and get user confirmation before executing. Common uses: CRTLIB, DLTOBJ, CHGJOB, SNDMSG, CLROUTQ, CRTBNDRPG."
+    statement: |
+      SELECT QSYS2.QCMDEXC(:cl_command) AS RESULT
+    parameters:
+      - name: cl_command
+        type: string
+        description: "CL command to execute (e.g., 'CRTLIB LIB(MYLIB)', 'SNDMSG MSG(''Test'') TOUSR(MYUSER)')"
+        required: true
+        minLength: 3
+        maxLength: 5000
+    security:
+      readOnly: false
+    annotations:
+      readOnlyHint: false
+      idempotentHint: false
+      destructiveHint: true
+      domain: "operations"
+      category: "system_actions"
+
+  execute_pase_command:
+    source: ibmi-system
+    description: "Execute a PASE (AIX/Linux) shell command on IBM i via the sample.pase_call UDTF. Returns stdout output from the command. USE WITH CAUTION — this can run any command in the PASE environment. Always explain what the command does and get user confirmation before executing. Common uses: checking open-source packages (yum, rpm), running shell scripts, checking PASE services, Node.js/Python operations."
+    statement: |
+      SELECT *
+      FROM TABLE(sample.pase_call(:pase_command))
+    parameters:
+      - name: pase_command
+        type: string
+        description: "Full path to the PASE command to execute (e.g., '/QOpenSys/pkgs/bin/yum list installed', '/QOpenSys/pkgs/bin/node --version', '/QOpenSys/usr/bin/ls /QOpenSys/pkgs/bin')"
+        required: true
+        minLength: 1
+        maxLength: 5000
+    security:
+      readOnly: false
+    annotations:
+      readOnlyHint: false
+      idempotentHint: false
+      destructiveHint: true
+      domain: "operations"
+      category: "system_actions"
+
+toolsets:
+  system_actions:
+    title: "System Action Tools"
+    description: "Tools that execute CL commands and PASE shell commands. ALWAYS require human confirmation before use."
+    tools:
+      - execute_cl_command
+      - execute_pase_command
+
+metadata:
+  version: "1.0.0"
+  description: "System action tools (write operations) — CL via QCMDEXC and PASE via sample.pase_call"
+  domain: "operations"
+  category: "system_actions"
