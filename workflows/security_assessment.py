@@ -147,7 +147,7 @@ Include:
 
 security_assessment = Workflow(
     id=WORKFLOW_ID,
-    name="Security Assessment v2",
+    name="Security Assessment Workflow",
     description=(
         "Comprehensive security assessment workflow with researcher → analyst → "
         "devil's advocate pipeline, optional re-scan, and final report synthesis."
