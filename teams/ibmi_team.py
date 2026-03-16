@@ -13,6 +13,7 @@ from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.team import Team
 from agno.team.mode import TeamMode
+from agno.tools.mcp import MCPTools
 
 from agents.base import _TEAM_DEFAULTS, get_model
 from agents.ibmi_services import ibmi_services_agent
@@ -29,8 +30,18 @@ MEMBER_MODEL = get_model(model_id="anthropic:claude-sonnet-4-6")
 
 
 def _team_member(agent: Agent) -> Agent:
-    """Create a team-variant: Sonnet 4.6 model, no ID conflicts."""
-    return agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
+    """Create a team-variant: Sonnet 4.6, no ID conflicts, no tool confirmations.
+
+    Disables requires_confirmation_tools as workaround for os.agno.com routing
+    team continuations to /agents/ (404). See #4.
+    Members already validate SQL via validate_query before execute_sql.
+    """
+    copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
+    if copy.tools and isinstance(copy.tools, list):
+        for tool in copy.tools:
+            if isinstance(tool, MCPTools):
+                tool.requires_confirmation_tools = []
+    return copy
 
 
 # =============================================================================
