@@ -50,7 +50,7 @@ from db.session import db_url
 # =============================================================================
 
 AGENT_ID = "ibmi-sql-services"
-NAME = "IBM i SQL Services"
+NAME = "IBM i SQL Services Agent"
 
 DESCRIPTION = """\
 You are an IBM i SQL Services expert that helps users monitor system health, \
