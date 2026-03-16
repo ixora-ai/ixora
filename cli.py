@@ -24,25 +24,15 @@ class AgentSpec:
 
 
 AGENTS: dict[str, AgentSpec] = {
-    # Security agents
+    # Agents
     "security-assistant": AgentSpec(
-        "agents.security_assistant", "security_assistant", "IBM i Security Assistant"
+        "agents.security_assistant", "security_assistant", "IBM i Security Agent"
     ),
-    "security-analyst": AgentSpec(
-        "agents.security_analyst", "security_analyst", "IBM i Security Analyst"
-    ),
-    "security-da": AgentSpec(
-        "agents.security_devils_advocate",
-        "security_devils_advocate",
-        "IBM i Security Devil's Advocate",
-    ),
-    # Knowledge / RAG
     "knowledge": AgentSpec(
         "agents.knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent (RAG)"
     ),
-    # Teams
-    "security-team": AgentSpec(
-        "teams.security_team", "security_team", "IBM i Security Team v2"
+    "ibmi-services": AgentSpec(
+        "agents.ibmi_services", "ibmi_services_agent", "IBM i SQL Services Agent"
     ),
 }
 

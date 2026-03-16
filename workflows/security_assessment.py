@@ -4,6 +4,10 @@ Security Assessment Workflow v2
 Multi-step pipeline: Researcher scans → Analyst interprets → DA reviews →
 optional re-scan → final report.
 
+Steps 2 (Analyst) and 3 (DA) use the module-level agents from agents/, which
+have knowledge base access, exa tools, learning, and comprehensive instructions.
+Steps 1, 4, and 5 use workflow-specific inline agents.
+
 Usage:
     from workflows.security_assessment import security_assessment
 """
@@ -13,15 +17,16 @@ from agno.workflow import Condition, Step, StepInput, Workflow
 
 from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID, SQL_CONFIRMATION_TOOLS, SQL_TOOLS
+from workflows.agents.security_analyst import security_analyst
+from workflows.agents.security_devils_advocate import security_devils_advocate
 from agents.utils.common import GUARDRAILS
 from agents.utils.toolsets import mcp_tools
 from knowledge.security.context.security_model import SECURITY_MODEL_STR
-from knowledge.security.context.security_rules import SECURITY_RULES_CONTEXT
 
 WORKFLOW_ID = "security-assessment-v2"
 
 # =============================================================================
-# Step 1: Researcher scans all 10 vectors
+# Step 1: Researcher scans all 10 vectors (inline — workflow-specific)
 # =============================================================================
 
 researcher_agent = Agent(
@@ -68,68 +73,21 @@ Present results in a structured format per vector.
 )
 
 # =============================================================================
-# Step 2: Analyst interprets findings
+# Step 2: Analyst interprets findings (module-level agent)
 # =============================================================================
-
-analyst_agent = Agent(
-    name="Security Analyst",
-    description="Interprets raw findings into severity-rated insights with attack chains.",
-    instructions=f"""\
-Analyze the researcher's raw findings and produce a severity-rated assessment.
-
-## Your Tasks
-1. Classify each finding using severity criteria WITH context checks
-2. Detect attack chains (combinations that create exploitable paths)
-3. Map findings to compliance frameworks (CIS, NIST, PCI DSS)
-4. Frame impact in business terms
-
-## Output Format
-- Executive Summary (posture rating, finding counts)
-- Attack Chains Detected (if any)
-- Findings by Severity (CRITICAL → LOW)
-- Compliance Summary table
-- Security Posture Rating
-
-{SECURITY_RULES_CONTEXT}
-
-{GUARDRAILS}\
-""",
-    model=get_model(model_id=DEFAULT_MODEL_ID),
-    markdown=True,
-)
+# Uses security_analyst from agents/security_analyst.py — has knowledge base
+# with severity rules, compliance mappings, and attack vector definitions;
+# exa tools for web research; and learning from previous assessments.
 
 # =============================================================================
-# Step 3: Devil's Advocate reviews
+# Step 3: Devil's Advocate reviews (module-level agent)
 # =============================================================================
-
-da_agent = Agent(
-    name="Security Devil's Advocate",
-    description="Adversarially reviews the assessment for accuracy and completeness.",
-    instructions=f"""\
-Review the security assessment for false positives, coverage gaps, and assumptions.
-
-## Checklist
-1. Verify all 10 vectors were scanned (flag any missing)
-2. Challenge CRITICAL/HIGH findings — were context checks applied?
-3. Check for false positives (disabled profiles, system files, test schemas)
-4. Validate attack chains (are all components actually present?)
-5. Flag missing context (baseline values, audit config, profile counts)
-
-## Output
-- Coverage Report (X/10 vectors, list gaps)
-- Challenges (at least 1 per assessment)
-- False Positive Candidates
-- Missing Context items
-- Verdict: APPROVE / REVISE / RE-SCAN
-
-{SECURITY_MODEL_STR}\
-""",
-    model=get_model(model_id=DEFAULT_MODEL_ID),
-    markdown=True,
-)
+# Uses security_devils_advocate from agents/security_devils_advocate.py — has
+# knowledge base with attack vector definitions for coverage verification;
+# exa tools for reference lookups; and learning from previous reviews.
 
 # =============================================================================
-# Step 4: Conditional re-scan
+# Step 4: Conditional re-scan (inline — workflow-specific)
 # =============================================================================
 
 
@@ -160,7 +118,7 @@ Report the new findings in the same structured format as the original scan.\
 )
 
 # =============================================================================
-# Step 5: Final report synthesis
+# Step 5: Final report synthesis (inline — workflow-specific)
 # =============================================================================
 
 synthesis_agent = Agent(
@@ -189,15 +147,15 @@ Include:
 
 security_assessment = Workflow(
     id=WORKFLOW_ID,
-    name="Security Assessment v2",
+    name="Security Assessment Workflow",
     description=(
         "Comprehensive security assessment workflow with researcher → analyst → "
         "devil's advocate pipeline, optional re-scan, and final report synthesis."
     ),
     steps=[
         Step(name="Scan All Attack Vectors", agent=researcher_agent),
-        Step(name="Analyze Findings", agent=analyst_agent),
-        Step(name="Adversarial Review", agent=da_agent),
+        Step(name="Analyze Findings", agent=security_analyst),
+        Step(name="Adversarial Review", agent=security_devils_advocate),
         Condition(
             name="Re-scan Check",
             evaluator=needs_rescan,

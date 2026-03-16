@@ -5,7 +5,7 @@ Adversarial reviewer that challenges assumptions, checks for false positives,
 verifies all 10 attack vectors were covered, and flags missing context.
 Has NO MCP data tools — reviews analyst output only.
 
-Test: uv run python -m agents.security_devils_advocate
+Test: uv run python -m workflows.agents.security_devils_advocate
 """
 
 from agno.agent import Agent

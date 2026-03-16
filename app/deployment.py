@@ -128,8 +128,6 @@ _AGENT_WITH_EXPLICIT_KEY: tuple[
 
 _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.security_assistant", "security_assistant"),
-    ("agents.security_analyst", "security_analyst"),
-    ("agents.security_devils_advocate", "security_devils_advocate"),
 )
 
 _RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = ()
@@ -229,14 +227,14 @@ def _workflow_ref(module: str) -> ComponentRef:
 
 
 TEAMS: dict[str, ComponentSpec] = {
-    "security-team-v2": ComponentSpec(
-        "security-team-v2",
-        "teams.security_team",
-        "security_team",
+    "ibmi-team": ComponentSpec(
+        "ibmi-team",
+        "teams.ibmi_team",
+        "ibmi_team",
         dependencies=(
             _agent_ref("agents.security_assistant"),
-            _agent_ref("agents.security_analyst"),
-            _agent_ref("agents.security_devils_advocate"),
+            _agent_ref("agents.ibmi_services"),
+            _agent_ref("agents.knowledge_agent"),
             ref("knowledge", "ibmi-knowledge"),
             ref("knowledge", "security-knowledge"),
         ),
@@ -269,15 +267,13 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
 _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.security_assistant",
-    "agents.security_analyst",
-    "agents.security_devils_advocate",
     "agents.knowledge_agent",
     "agents.ibmi_services",
 )
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
-    "teams": ["security-team-v2", "multi-system-security"],
+    "teams": ["ibmi-team", "multi-system-security"],
     "workflows": [
         _WORKFLOW_KEYS_BY_MODULE.get(
             "workflows.security_assessment", "security-assessment-v2"
