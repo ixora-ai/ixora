@@ -87,6 +87,7 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 | [`docs/teams.md`](docs/teams.md) | Triage router, 4 sub-teams, coordination model, deep_copy pattern |
 | [`docs/workflows.md`](docs/workflows.md) | 3 multi-step workflows: performance, security, health check |
 | [`docs/learning.md`](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
+| [`docs/knowledge.md`](docs/knowledge.md) | Curated knowledge bases: loading, Railway deployment, adding new domains |
 | [`auth/README.md`](auth/README.md) | Authentication: API keys, multi-user IBM i auth, connection management |
 | [`docs/changelog.md`](docs/changelog.md) | What changed on the `feat/more-agents-and-workflows` branch |
 
