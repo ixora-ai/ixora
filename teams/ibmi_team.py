@@ -35,12 +35,29 @@ def _team_member(agent: Agent) -> Agent:
     Disables requires_confirmation_tools as workaround for os.agno.com routing
     team continuations to /agents/ (404). See #4.
     Members already validate SQL via validate_query before execute_sql.
+
+    NOTE: deep_copy shares MCPTools objects with the original agent. We must
+    replace the tools list with new MCPTools instances to avoid mutating the
+    original agent's confirmation config.
     """
     copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
     if copy.tools and isinstance(copy.tools, list):
+        new_tools = []
         for tool in copy.tools:
             if isinstance(tool, MCPTools):
-                tool.requires_confirmation_tools = []
+                new_mcp = MCPTools(
+                    url=tool.url,
+                    transport=tool.transport,
+                    timeout_seconds=tool.timeout_seconds,
+                    include_tools=list(tool.include_tools)
+                    if tool.include_tools
+                    else None,
+                    requires_confirmation_tools=[],
+                )
+                new_tools.append(new_mcp)
+            else:
+                new_tools.append(tool)
+        copy.tools = new_tools
     return copy
 
 
