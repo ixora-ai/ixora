@@ -38,7 +38,7 @@ services:
       - agentos
 
   ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:v0.4.2
+    image: ghcr.io/ibm/ibmi-mcp-server:v0.4.4
     container_name: ibmi-mcp-server
     restart: unless-stopped
     ports:

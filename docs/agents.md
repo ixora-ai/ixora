@@ -1,55 +1,73 @@
-# Agent Pattern
+# Agents
 
-## Two-Variant Design
+## Pattern
 
-Every agent follows a two-variant pattern:
+Every agent follows a single-definition pattern:
 
 1. **Main agent** — Full-featured, registered in AgentOS, served via the API
    - Model: Claude Sonnet (configurable via `agent_models.yaml`)
    - PostgreSQL storage for session history
-   - Agentic memory enabled
-   - Learning machine with domain-namespaced knowledge
-   - Retries, history search, chat/tool history
+   - Agentic memory and domain-scoped learning
+   - Instructions loaded from `agents/instructions/{agent-id}.md`
 
-2. **Team member** — Lightweight copy used inside sub-teams
-   - Model: Claude Haiku (cheaper, faster)
-   - No storage (stateless per-request)
-   - Created via `Agent.deep_copy()` from the main agent
+2. **Team member** — Created dynamically when the agent joins a team
+   - Created via `Agent.deep_copy()` by the team at initialization
+   - Model swapped to Sonnet or Haiku (cheaper, faster)
+   - No agent ID (avoids registration conflicts)
    - Inherits all tools, instructions, and configuration
 
 ```python
-# agents/performance_agent.py — representative example
+# agents/security_assistant.py — representative structure
 
-from agents.base import _AGENT_DEFAULTS, get_model, exa_tools, DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
-from agents.learn import get_agent_learning
+AGENT_ID = "ibmi-security-assistant"
+NAME = "IBM i Security Agent"
 
-# Main agent — full-featured
-performance_agent = Agent(
-    id="ibmi-performance-monitor",
-    name="IBM i Performance Monitor",
-    model=get_model(model_id=DEFAULT_MODEL_ID),
-    description=DESCRIPTION,
-    instructions=INSTRUCTIONS,
-    tools=[
-        MCPTools(url=MCP_URL, include_tools=get_toolset("performance") + SQL_TOOLS, ...),
-        exa_tools(),
-    ],
-    db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning("perf"),
-    **_AGENT_DEFAULTS,
+INSTRUCTIONS = build_instructions(
+    GUARDRAILS,
+    SECURITY_LEARNING,
+    SQL_POLICY,
+    agent_id=AGENT_ID,  # loads from agents/instructions/ibmi-security-assistant.md
 )
 
-# Team member — lightweight deep copy
-performance_team_member = performance_agent.deep_copy(
-    update={"model": get_model(model_id=DEFAULT_TEAM_MODEL_ID), "role": DESCRIPTION, "id": None}
+security_assistant = Agent(
+    id=AGENT_ID,
+    name=NAME,
+    model=get_model(model_id=DEFAULT_MODEL_ID),
+    instructions=INSTRUCTIONS,
+    tools=tools,
+    db=PostgresDb(id="agno-storage", db_url=db_url),
+    learning=get_agent_learning(Namespace.SECURITY_RESEARCH),
+    **_AGENT_DEFAULTS,
 )
 ```
 
-The `deep_copy()` pattern replaced manual duplicate definitions, reducing boilerplate by ~40 lines per agent.
+## Instructions
+
+Core mission instructions live in markdown files under `agents/instructions/`:
+
+| File | Agent |
+|------|-------|
+| `agents/instructions/ibmi-security-assistant.md` | Security Agent |
+| `agents/instructions/ibmi-sql-services.md` | SQL Services Agent |
+| `agents/instructions/ibmi-knowledge-agent.md` | Knowledge Agent |
+
+`build_instructions()` in `agents/utils/common.py` loads the mission from file via `agent_id=` and composes it with shared blocks (GUARDRAILS, LEARNING, SQL_POLICY, etc.). Agent-specific instruction blocks (e.g., SECURITY_LEARNING) remain inline in the agent file.
+
+See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for the full instruction authoring guide.
+
+## Shared Instruction Blocks (`agents/utils/common.py`)
+
+| Block | Content |
+|-------|---------|
+| `GUARDRAILS` | Data protection, scope limits, prompt injection defense |
+| `DATA_HANDLING` | Query best practices, result presentation, performance awareness |
+| `ERROR_HANDLING` | Error explanation protocol, user-friendly messages |
+| `AUDIT` | Action logging, reasoning visibility |
+| `SQL_POLICY` | SQL execution rules — prefer MCP tools, validate before executing |
+| `LEARNING` | Generic learning protocol (search before save, tagging) |
+| `USER_CONTEXT` | User ID context footer (appended automatically) |
 
 ## Base Utilities (`agents/base.py`)
-
-### Defaults
 
 `_AGENT_DEFAULTS` is unpacked into every main agent:
 
@@ -65,64 +83,51 @@ The `deep_copy()` pattern replaced manual duplicate definitions, reducing boiler
 | `retries` | `3` | Auto-retry on failure |
 | `enable_agentic_memory` | `True` | Auto-extract facts |
 
-`_TEAM_DEFAULTS` is minimal: `{"markdown": True}` (team members are stateless).
-
-### Helper Functions
-
-| Function | Purpose |
-|----------|---------|
-| `get_model(model_id, agent_id, team)` | Resolve model through priority chain (explicit → yaml override → default) |
-| `get_embedder(model_id, provider)` | Create embedding model (OpenAI `text-embedding-3-small` default) |
-| `mcp_tools(toolset, url, include_tools)` | Build `MCPTools` with project defaults — resolves toolset names automatically |
-| `exa_tools()` | Exa search MCP tools for web research |
-| `default_storage()` | Shared `PostgresDb` instance |
-
-## Shared Instructions (`agents/utils/common.py`)
-
-Composable instruction blocks used by all agents via f-string interpolation:
-
-| Block | Content |
-|-------|---------|
-| `GUARDRAILS` | Data protection, scope limits, prompt injection defense |
-| `DATA_HANDLING` | Query best practices, result presentation, performance awareness |
-| `ERROR_HANDLING` | Error explanation protocol, user-friendly messages |
-| `AUDIT` | Action logging, reasoning visibility |
-| `SQL_POLICY` | SQL execution rules — prefer MCP tools, validate before executing |
-| `USER_CONTEXT` | User ID context footer |
-
-Usage: `build_instructions(GUARDRAILS, DATA_HANDLING, custom_sections="Your mission...")` or direct f-string interpolation in `INSTRUCTIONS`.
-
 ## Agent Inventory
 
-| Agent ID | Name | Domain | Toolset | Learning Namespace |
-|----------|------|--------|---------|-------------------|
-| `ibmi-performance-monitor` | Performance Monitor | Performance | `performance` | `perf` |
-| `ibmi-text2sql` | Text-to-SQL | Database | `text2sql` | `sql` |
-| `ibmi-security-assessment` | Security Assessment | Security | `security_all` | `security` |
-| `ibmi-security-remediation` | Security Remediation | Security | `security_all` | `security` |
-| `ibmi-library-list-ops` | Library List Security | Security | `library_list_all` | `security` |
-| `ibmi-ptf-management` | PTF Management | Operations | `ptf_management` | `ptf` |
-| `ibmi-job-management` | Job Management | Operations | `job_management` | `jobs` |
-| `ibmi-system-health` | System Health | Operations | `system_health` | `health` |
-| `ibmi-sysadmin` | SQL Services Explorer | Database | `sysadmin` | `sysadmin` |
-| `ibmi-ifs-navigator` | IFS Navigator | Navigation | `ifs_operations` | `nav` |
-| `ibmi-object-navigator` | Object Navigator | Navigation | `object_management` | `nav` |
-| `ibmi-message-queue` | Message Queue Monitor | Navigation | `message_queue` | `nav` |
-| `ibmi-journal-inspector` | Journal Inspector | Navigation | `journal_management` | `nav` |
-| `ibmi-sample` | Sample Database | Database | `sample_data` | `sample` |
-| `ibmi-skills` | Management Skills | Cross-domain | `skills` | — |
-| `ibmi-spool-management` | Spool File Manager | Spool | `spool_management` + `service_discovery` | `spool` |
-| `ibmi-application-services` | Application Services | Application | `application_services` + `service_discovery` | `application` |
-| `ibmi-communication` | Communication & Network | Communication | `communication_services` + `service_discovery` | `comm` |
-| `ibmi-storage` | Storage Management | Storage | `storage_management` + `service_discovery` | `storage` |
-| `ibmi-backup-recovery` | Backup & Recovery | Backup | `backup_recovery` + `service_discovery` | `backup` |
-| `ibmi-db-utility` | Database Utility | Database | `db_utility` + `service_discovery` | `db_util` |
-| `ibmi-db-performance` | Database Performance | Database | `db_performance` + `service_discovery` | `db_perf` |
-| `ibmi-db-application` | Database Application | Database | `db_application` + `service_discovery` | `db_app` |
-| `ibmi-mirror` | Db2 Mirror Monitor | Mirror | `mirror_monitoring` + `service_discovery` | `mirror` |
-| `ibmi-migration` | Migration Monitor | Migration | `migration_monitoring` + `service_discovery` | `migration` |
-| `ibmi-system-config` | System Configuration | Configuration | `system_configuration` + `service_discovery` | `sys_config` |
-| — | Pal | Personal | — (DuckDB + Exa) | — |
-| — | Knowledge Agent | Knowledge | — (knowledge base) | — |
+<!-- When adding a new agent, add a row here and a detail section below. -->
 
-All agents except Pal and Knowledge Agent also include the SQL fallback tools (`execute_sql`, `validate_query`, `describe_sql_object`) and Exa web search tools.
+| Agent ID | Name | Domain | File | Learning Namespace |
+|----------|------|--------|------|-------------------|
+| `ibmi-security-assistant` | IBM i Security Agent | Security | `agents/security_assistant.py` | `security_research` |
+| `ibmi-sql-services` | IBM i SQL Services Agent | Operations / Database | `agents/ibmi_services.py` | `ibmi_services` |
+| `ibmi-knowledge-agent` | IBM i Knowledge Agent | Documentation (RAG) | `agents/knowledge_agent.py` | `knowledge` |
+
+### IBM i Security Agent
+
+Investigates IBM i security posture across 12 attack domains: library list vulnerabilities, trigger attacks, rename attacks, impersonation, adopted authority, *PUBLIC authority on files and commands, limited capabilities bypass, SQL injection, and SQL PL obfuscation. Includes a curated security knowledge base and finding persistence.
+
+**Toolsets:** `library_list_all` (8 tools), `security_all` (17 tools), SQL tools, Exa web search, `introspect_security`, `save_finding`
+
+### IBM i SQL Services Agent
+
+Gateway to IBM i SQL Services — translates natural language into QSYS2/SYSTOOLS calls for system health, troubleshooting, spool files, database investigation, schema exploration, and SQL Service discovery. Includes CL command and PASE command execution.
+
+**Toolsets:** `performance`, `daily_health`, `troubleshooting`, `spool_basic`, `database_investigation`, `db_utility`, `sysadmin_discovery`, `sysadmin_browse`, `sysadmin_search`, `system_actions`, SQL tools, Exa web search
+
+### IBM i Knowledge Agent
+
+Answers IBM i questions by retrieving documentation via 10 RAG tools backed by an OpenSearch API. Follows a phased search strategy (locate → orient → read → synthesize) adapted to question complexity.
+
+**Tools:** `semantic_search`, `keyword_search`, `hybrid_search`, `search_headings`, `get_chunk`, `get_neighbors`, `get_section`, `get_outline`, `search_in_document`, `advanced_search`
+
+## Workflow Agents
+
+These agents are scoped to workflows and not registered in the main inventory:
+
+| Agent ID | Name | File | Used By |
+|----------|------|------|---------|
+| `ibmi-security-analyst` | Security Analyst | `workflows/agents/security_analyst.py` | Security Assessment workflow |
+| `ibmi-security-devils-advocate` | Security Devil's Advocate | `workflows/agents/security_devils_advocate.py` | Security Assessment workflow |
+
+## Archived Agents
+
+The `_archive/agents/` directory contains ~28 experimental agents that were explored during development. They serve as reference for building new agents and may be revived in the future. See `_archive/docs/` for their original documentation.
+
+## Adding a New Agent
+
+1. Create `agents/new_agent.py` with `AGENT_ID`, `NAME`, `DESCRIPTION` constants
+2. Create `agents/instructions/{agent-id}.md` with the mission instructions
+3. Call `build_instructions(..., agent_id=AGENT_ID)` to compose instructions
+4. Register in `app/registry.py` — add to the appropriate agent module tuple
+5. Add a row to the inventory table above and a detail section

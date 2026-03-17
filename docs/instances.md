@@ -18,13 +18,9 @@ Configuration: `app/config/instances.yaml`
 
 Each instance is mounted at a unique `mount_path`.
 
-Example:
+Currently one instance is configured:
 
-- `/triage` -> Triage instance
-- `/operations` -> Operations instance
-- `/security` -> Security instance
-- `/data-platform` -> Data Platform instance
-- `/full` -> Full instance
+- `/full` -> Full instance (all agents, teams, workflows)
 
 The parent app also exposes:
 
@@ -57,15 +53,13 @@ Validation enforced by `app/instances.py`:
 - invalid `default_instance` rejected
 - missing/empty required fields rejected
 
-## Current Default Instances
+## Current Instances
 
 Configured in `app/config/instances.yaml`:
 
 1. `full` -> `app/config/deployments/full.yaml`
-2. `triage` -> `app/config/deployments/triage.yaml`
-3. `operations` -> `app/config/deployments/operations.yaml`
-4. `security` -> `app/config/deployments/security.yaml`
-5. `data-platform` -> `app/config/deployments/data-platform.yaml`
+
+Additional instances can be added by creating a deployment YAML in `app/config/deployments/` and adding an entry to `instances.yaml`.
 
 This keeps a stable 5-bucket model that can evolve by changing deployment YAMLs without changing runtime code.
 

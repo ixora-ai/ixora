@@ -5,6 +5,17 @@ These blocks implement defense-in-depth patterns that are genuinely reused
 by ALL agents. Import and compose them in each agent's instructions.
 """
 
+from pathlib import Path
+
+INSTRUCTIONS_DIR = Path(__file__).resolve().parent.parent / "instructions"
+
+
+def load_instructions(agent_id: str) -> str:
+    """Load core mission instructions from agents/instructions/{agent_id}.md."""
+    path = INSTRUCTIONS_DIR / f"{agent_id}.md"
+    return path.read_text()
+
+
 # =============================================================================
 # Safety & Guardrails
 # =============================================================================
@@ -181,13 +192,16 @@ if needed and add it to your memory if they share it with you.\
 """
 
 
-def build_instructions(*sections: str, custom_sections: str = "") -> str:
+def build_instructions(
+    *sections: str, agent_id: str = "", custom_sections: str = ""
+) -> str:
     """
     Compose agent instructions from shared blocks and custom content.
 
     Args:
         *sections: Variable number of shared instruction blocks to include
-        custom_sections: Agent-specific instruction content
+        agent_id: Agent ID to load mission from agents/instructions/{agent_id}.md
+        custom_sections: Agent-specific instruction content (fallback if no agent_id)
 
     Returns:
         Composed instruction string
@@ -195,10 +209,11 @@ def build_instructions(*sections: str, custom_sections: str = "") -> str:
     Example:
         instructions = build_instructions(
             GUARDRAILS, DATA_HANDLING, ERROR_HANDLING,
-            custom_sections="Your specific mission..."
+            agent_id="ibmi-security-assistant",
         )
     """
-    parts = [custom_sections] if custom_sections else []
+    mission = load_instructions(agent_id) if agent_id else custom_sections
+    parts = [mission] if mission else []
     parts.extend(sections)
     parts.append(USER_CONTEXT)
     return "\n\n".join(parts)

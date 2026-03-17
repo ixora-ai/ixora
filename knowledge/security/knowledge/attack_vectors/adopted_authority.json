@@ -26,5 +26,14 @@
     "cis_ibmi": "5.1 - Adopted Authority Programs",
     "nist_sp800_53": "AC-6(1) - Authorize Access to Security Functions",
     "pci_dss": "7.2 - Establish an access control system"
-  }
+  },
+  "exploitation_steps": [
+    "1. Find programs with adopted authority + *PUBLIC access: use list_adopted_authority_programs_with_public_access",
+    "2. Check SET OPTION settings: SELECT program_library, program_name, user_profile, dynamic_user_profile FROM qsys2.program_info WHERE user_profile = '*OWNER'",
+    "3. Key: NAMING(*SQL) defaults to USRPRF(*OWNER) for BOTH static AND dynamic SQL — many programs adopt authority unknowingly",
+    "4. If DYNUSRPRF=*OWNER, any dynamic SQL in the program runs under the owner's authority",
+    "5. Attacker exploits by finding an adopted-authority program with a trigger, SQL injection, or input manipulation vector",
+    "6. Quick mitigation: CALL QSYS2.SWAP_DYNUSRPRF('library', 'program', '*PGM') — swaps DYNUSRPRF without rebuild",
+    "7. Best practice: Always explicitly set USRPRF and DYNUSRPRF via SET OPTION in all SQL procedures/functions"
+  ]
 }

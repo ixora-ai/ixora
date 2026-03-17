@@ -1,96 +1,94 @@
-# Team Coordination
+# Teams
 
 ## Architecture
 
-The IBM i Team is a two-tier triage system. A Sonnet-powered leader classifies incoming requests and delegates to specialized sub-teams, each of which has its own Sonnet coordinator managing Haiku specialists.
+Teams use Agno's `TeamMode.coordinate` — a leader model triages requests to specialist agents and synthesizes cross-domain responses.
 
 ```
-                    +---------------------+
-                    |    IBM i Team       |
-                    |  (Triage Leader)    |
-                    |  Sonnet · coordinate|
-                    +---------------------+
-                     /    |     |    \    \
-                    /     |     |     \    \
-    +-----------+ +------+ +------+ +------+ +---------+
-    | Security  | | Ops  | | DB   | | Nav  | | Sample  |
-    | Team      | | Team | | Team | | Team | | (direct)|
-    +-----------+ +------+ +------+ +------+ +---------+
-    |           | |      | |      | |      |
-    | Assessment| | Perf | |Text2 | |Object|
-    | Remediate | | PTF  | |SQL   | |IFS   |
-    | LibList   | | Job  | |Sysadm| |MsgQ  |
-    |           | |Health| |      | |Journl|
-    +-----------+ +------+ +------+ +------+
+                +---------------------+
+                |    IBM i Team       |
+                |  (Coordinator)      |
+                |  Opus 4.6 leader    |
+                +---------------------+
+                 /        |         \
+    +-----------+   +-----------+   +-----------+
+    | Security  |   | SQL Svcs  |   | Knowledge |
+    | Agent     |   | Agent     |   | Agent     |
+    | (Sonnet)  |   | (Sonnet)  |   | (Sonnet)  |
+    +-----------+   +-----------+   +-----------+
+
+    +-------------------------------+
+    | Multi-System Security Team    |
+    | (Dynamic per-user connections)|
+    +-------------------------------+
 ```
 
-## Triage Leader (`teams/ibmi_team.py`)
+## Team Inventory
+
+<!-- When adding a new team, add a row here and a detail section below. -->
+
+| Team ID | Name | File | Members |
+|---------|------|------|---------|
+| `ibmi-team` | IBM i Team | `teams/ibmi_team.py` | Security, SQL Services, Knowledge |
+| `multi-system-security` | Multi-System Security | `teams/multi_system_security.py` | Dynamic (one Security Agent per connected system) |
+
+### IBM i Team
+
+The primary team. Routes requests to the right specialist based on domain.
 
 | Setting | Value |
 |---------|-------|
-| ID | `ibmi-team` |
+| File | `teams/ibmi_team.py` |
+| Leader Model | Claude Opus 4.6 |
+| Member Model | Claude Sonnet 4.6 |
 | Mode | `TeamMode.coordinate` |
-| Model | Claude Sonnet |
-| Members | 4 sub-teams + sample agent (direct) |
-| Tools | 3 `WorkflowTools` (performance, security, health) |
 | Storage | PostgreSQL |
-| Learning | Full team learning suite (see [learning.md](learning.md)) |
+| Learning | Full team learning suite |
 
-The leader's instructions define routing rules:
+**Routing rules:**
+- Security questions (authorities, vulnerabilities, compliance) → Security Agent
+- Operational questions (health, jobs, performance, spool, schemas, troubleshooting) → SQL Services Agent
+- "What is..." / "How does..." questions → Knowledge Agent
+- Cross-domain requests → multiple specialists, synthesized response
 
-- **Security Team** — audits, vulnerabilities, user privileges, library list security
-- **Operations Team** — performance, CPU/memory, jobs, PTFs, system health
-- **Database Team** — SQL queries, schema exploration, SQL service discovery
-- **Navigation Team** — objects, IFS, message queues, journals
-- **Sample Data** — direct member for SAMPLE database queries
-- **Workflows** — for comprehensive investigations (see [workflows.md](workflows.md))
+### Multi-System Security Team
 
-For cross-domain requests, the leader delegates to multiple sub-teams and synthesizes findings.
+Fans out security investigations across ALL connected IBM i systems in parallel. Uses a callable member factory (`_build_members`) that creates one Security Agent per registered connection at invocation time.
 
-## Sub-Teams
+| Setting | Value |
+|---------|-------|
+| File | `teams/multi_system_security.py` |
+| Leader Model | Claude Opus 4.6 |
+| Member Model | Claude Sonnet 4.6 |
+| Mode | `TeamMode.coordinate` |
+| Auth | Requires `MCP_AUTH_MODE=ibmi` and registered connections |
 
-All sub-teams use `TeamMode.coordinate` with a Sonnet leader managing Haiku specialists.
-
-### Security Team
-
-| File | `teams/security_team.py` |
-|------|--------------------------|
-| Members | Security Assessment, Security Remediation, Library List Security |
-| Routing | Assessment for scanning, Remediation for lockdown, Library List for search path attacks |
-
-### Operations Team
-
-| File | `teams/operations_team.py` |
-|------|----------------------------|
-| Members | Performance Monitor, PTF Management, Job Management, System Health |
-| Routing | Health+Performance for "how is my system", Job for stuck jobs, PTF for patches, Performance for metrics |
-
-### Database Team
-
-| File | `teams/database_team.py` |
-|------|--------------------------|
-| Members | Text-to-SQL, SQL Services Explorer (Sysadmin) |
-| Routing | Text2SQL for queries/data, Sysadmin for service discovery/metadata |
-
-### Navigation Team
-
-| File | `teams/navigation_team.py` |
-|------|----------------------------|
-| Members | Object Navigator, IFS Navigator, Message Queue Monitor, Journal Inspector |
-| Routing | Object for libraries/locks, IFS for files, MsgQ for QSYSOPR/history, Journal for receivers |
+**How it works:**
+1. At invocation, reads `current_api_key_id` from auth context
+2. Queries registered IBM i connections for that API key
+3. Acquires per-system MCP Bearer tokens via RSA+AES encrypted exchange
+4. Creates one Security Agent per system with isolated MCP tools
+5. Leader coordinates parallel investigation and synthesizes findings
 
 ## The `deep_copy` Pattern
 
 Team members are created from their main agent using `Agent.deep_copy()`:
 
 ```python
-performance_team_member = performance_agent.deep_copy(
-    update={
-        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),  # Haiku
-        "role": DESCRIPTION,                                   # Used by team leader
-        "id": None,                                            # No registration
-    }
-)
+def _team_member(agent: Agent) -> Agent:
+    copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
+    # Disable tool confirmations for team context
+    for tool in copy.tools:
+        if isinstance(tool, MCPTools):
+            tool.requires_confirmation_tools = []
+    return copy
 ```
 
-This ensures team members inherit all tools, instructions, and configuration from the main agent while swapping in the cheaper model and removing storage. Changes to the main agent automatically propagate to the team member.
+This ensures team members inherit all tools, instructions, and configuration while swapping the model and removing the agent ID (prevents registration conflicts). Changes to the main agent automatically propagate.
+
+## Adding a New Team
+
+1. Create `teams/new_team.py` with `TEAM_ID`, `NAME`, `DESCRIPTION` constants
+2. Define members using `deep_copy()` from existing agents
+3. Register in `app/registry.py` — add to `TEAMS` dict with `ComponentSpec` and dependencies
+4. Add a row to the inventory table above and a detail section

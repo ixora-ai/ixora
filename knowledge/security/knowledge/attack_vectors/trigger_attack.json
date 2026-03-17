@@ -26,5 +26,13 @@
     "cis_ibmi": "5.1 - Adopted Authority Programs",
     "nist_sp800_53": "AC-6 - Least Privilege",
     "pci_dss": "7.1 - Limit access to system components"
-  }
+  },
+  "exploitation_steps": [
+    "1. Find exposed files: use list_db_files_exposed_to_trigger_attack — looks for *PUBLIC with *READ + *OBJOPR + (*OBJALTER or *ALL) on physical files",
+    "2. Deploy trigger: ADDPFTRG or CREATE TRIGGER on an exposed file — trigger can call any program",
+    "3. Trigger executes when the file is accessed by an adopted-authority program",
+    "4. If trigger program calls qsys2.qcmdexc('CHGUSRPRF USRPRF(target) USRCLS(*SECOFR) SPCAUT(*USRCLS)'), attacker gains elevated authority",
+    "5. Key: trigger programs execute under the adopted authority context, not the trigger creator's authority",
+    "6. Check ADDPFTRG command authority: SELECT object_authority FROM qsys2.object_privileges WHERE system_object_schema='QSYS' AND object_name='ADDPFTRG' AND user_name='*PUBLIC'"
+  ]
 }

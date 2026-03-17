@@ -5,11 +5,10 @@ from pathlib import Path
 import pytest
 
 from app.deployment import (
-    AGENTS,
     DeploymentConfigError,
-    _extract_string_constant,
     resolve_deployment_plan,
 )
+from app.registry import AGENTS, _extract_string_constant
 
 
 def _write(path: Path, body: str) -> Path:
@@ -20,8 +19,8 @@ def _write(path: Path, body: str) -> Path:
 def test_resolve_defaults_when_config_missing(tmp_path: Path) -> None:
     plan = resolve_deployment_plan(tmp_path / "missing.yaml")
     assert "ibmi-team" in plan.selected_keys["teams"]
-    assert "ibmi-text2sql" in plan.selected_keys["agents"]
-    assert "performance-investigation" in plan.selected_keys["workflows"]
+    assert "ibmi-security-assistant" in plan.selected_keys["agents"]
+    assert "security-assessment-v2" in plan.selected_keys["workflows"]
 
 
 def test_team_selection_auto_adds_dependencies(tmp_path: Path) -> None:
@@ -31,17 +30,18 @@ def test_team_selection_auto_adds_dependencies(tmp_path: Path) -> None:
 include_dependencies: true
 agents: []
 teams:
-  - security-team
+  - ibmi-team
 workflows: []
 knowledge: []
 """.strip(),
     )
     plan = resolve_deployment_plan(config)
-    assert "security-team" in plan.selected_keys["teams"]
-    assert "ibmi-security-assessment" in plan.selected_keys["agents"]
-    assert "ibmi-security-remediation" in plan.selected_keys["agents"]
-    assert "ibmi-library-list-ops" in plan.selected_keys["agents"]
+    assert "ibmi-team" in plan.selected_keys["teams"]
+    assert "ibmi-security-assistant" in plan.selected_keys["agents"]
+    assert "ibmi-sql-services" in plan.selected_keys["agents"]
+    assert "ibmi-knowledge-agent" in plan.selected_keys["agents"]
     assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
+    assert "security-knowledge" in plan.selected_keys["knowledge"]
 
 
 def test_missing_dependencies_fail_when_auto_resolve_disabled(tmp_path: Path) -> None:
@@ -51,7 +51,7 @@ def test_missing_dependencies_fail_when_auto_resolve_disabled(tmp_path: Path) ->
 include_dependencies: false
 agents: []
 teams:
-  - security-team
+  - ibmi-team
 workflows: []
 knowledge: []
 """.strip(),
@@ -77,7 +77,7 @@ knowledge: []
 
 
 def test_registry_keys_follow_agent_id_constant() -> None:
-    job_agent_id = _extract_string_constant("agents.job_agent", "AGENT_ID")
-    assert job_agent_id is not None
-    assert job_agent_id in AGENTS
-    assert AGENTS[job_agent_id].module == "agents.job_agent"
+    agent_id = _extract_string_constant("agents.security_assistant", "AGENT_ID")
+    assert agent_id is not None
+    assert agent_id in AGENTS
+    assert AGENTS[agent_id].module == "agents.security_assistant"
