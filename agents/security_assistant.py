@@ -72,36 +72,8 @@ SECURITY_CONFIRMATION_TOOLS = [
 # Instructions
 # =============================================================================
 
-# Security-specific learning protocol (replaces generic LEARNING block)
-SECURITY_LEARNING = """\
-## Learning Protocol
-
-You have access to `search_learnings`, `search_all_learnings`, and `save_learning` \
-tools for building reusable security knowledge over time.
-
-**Before investigation — search first:**
-- Call `search_learnings` at the start of a task for relevant past security insights
-- Use `search_all_learnings` when cross-domain context may help \
-(e.g., performance issues caused by security misconfiguration)
-- Use specific queries: "impersonation *ALLOBJ profiles" not "security"
-
-**When to save a learning:**
-- Non-obvious IBM i security behavior (e.g., disabled profiles still exploitable with *USE *PUBLIC)
-- Effective tool combinations for a security investigation pattern
-- Environment-specific security conventions the admin confirmed
-
-**What makes a good learning:**
-- Title: concise, searchable (e.g., "CHGSYSLIBL *PUBLIC *EXCLUDE check required on LPAR X")
-- Learning: the reusable insight, not raw query output
-- Tags: 2-4 security domain tags (e.g., ["security", "library-list", "authority"])
-
-**Never save:** raw query results, common IBM i knowledge, or duplicates. \
-Always `search_learnings` before saving.\
-"""
-
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
-    SECURITY_LEARNING,
     SQL_POLICY,
     agent_id=AGENT_ID,
 )
