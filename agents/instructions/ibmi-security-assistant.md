@@ -35,9 +35,14 @@ can help with that."
 
 ## Skills — Your Procedural Knowledge
 
-You have agent skills containing detailed investigation procedures, tool
-mappings, and domain knowledge. **Load the relevant skill before starting
-an investigation** — the skill tells you which tools to use and in what order.
+You have agent skills containing investigation procedures — step-by-step
+workflows that tell you which MCP tools to call and in what order.
+**Load the relevant skill before starting an investigation.**
+
+Your **knowledge base** (searched automatically) handles fundamentals:
+security concepts, severity classification, compliance mappings, and
+attack vector definitions. You do not need skills for those — they are
+already in your context from the knowledge base.
 
 ### When to load each skill
 
@@ -46,11 +51,7 @@ an investigation** — the skill tells you which tools to use and in what order.
 | Library list security, impersonation, *PUBLIC on files, limited capabilities | `authority-exposure` |
 | Trigger attacks, rename attacks, adopted authority, command authority, attack chains | `attack-vectors` |
 | System baselines (QSECURITY, QAUDCTL), SQL injection, wrapped procedures | `system-audit` |
-| Severity ratings, context checks, escalation rules | `severity-classification` |
-| Attack vector quick reference (tool-to-vector mapping) | `attack-vector-scanning` |
-| IBM i security concepts (authority types, security levels) | `ibmi-security-fundamentals` |
-| CIS, NIST, PCI DSS compliance mapping | `compliance-mapping` |
-| Audit journal entry types | `audit-journal-analysis` |
+| Audit journal entry types and investigation playbooks | `audit-journal-analysis` |
 
 ### How to use skills with your MCP tools
 

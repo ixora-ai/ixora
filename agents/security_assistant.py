@@ -130,10 +130,6 @@ SECURITY_SKILLS = [
     "authority-exposure",
     "attack-vectors",
     "system-audit",
-    "severity-classification",
-    "attack-vector-scanning",
-    "ibmi-security-fundamentals",
-    "compliance-mapping",
     "audit-journal-analysis",
 ]
 
