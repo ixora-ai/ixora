@@ -5,11 +5,10 @@ from pathlib import Path
 import pytest
 
 from app.deployment import (
-    AGENTS,
     DeploymentConfigError,
-    _extract_string_constant,
     resolve_deployment_plan,
 )
+from app.registry import AGENTS, _extract_string_constant
 
 
 def _write(path: Path, body: str) -> Path:
