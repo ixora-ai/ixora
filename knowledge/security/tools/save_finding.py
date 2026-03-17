@@ -31,6 +31,8 @@ VALID_ATTACK_VECTOR_IDS = {
     "public_delete",
     "public_update",
     "command_authority",
+    "limited_capabilities",
+    "sql_injection",
 }
 
 
@@ -50,7 +52,7 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
 
         Args:
             title: Short, searchable title for the finding.
-            attack_vector_id: One of the 10 known vector IDs (e.g., 'trigger_attack').
+            attack_vector_id: One of the 12 known vector IDs (e.g., 'trigger_attack').
             severity: CRITICAL, HIGH, MEDIUM, or LOW.
             description: Detailed description of the finding.
             affected_objects: Comma-separated list of affected objects/profiles.

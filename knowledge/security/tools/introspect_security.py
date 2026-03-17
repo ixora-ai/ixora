@@ -18,7 +18,8 @@ def create_introspect_security_tool() -> Function:
         """Get pre-built SQL recipes for IBM i security configuration inspection.
 
         Args:
-            category: One of 'security_level', 'password', 'audit', 'authority', 'all'.
+            category: One of 'security_level', 'password', 'audit', 'authority',
+                'wrapped_procedures', or 'all'.
 
         Returns:
             JSON object with SQL queries and descriptions.
@@ -62,6 +63,20 @@ def create_introspect_security_tool() -> Function:
                     "WHERE STATUS = '*ENABLED' "
                     "GROUP BY SPECIAL_AUTHORITY "
                     "ORDER BY USER_COUNT DESC"
+                ),
+            },
+            "wrapped_procedures": {
+                "description": "SQL PL procedures with obfuscated (wrapped) source code",
+                "sql": (
+                    "SELECT ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE, "
+                    "  ROUTINE_CREATED, ROUTINE_DEFINER "
+                    "FROM QSYS2.SYSROUTINES "
+                    "WHERE ROUTINE_BODY = 'SQL' "
+                    "  AND (ROUTINE_DEFINITION LIKE '%WRAPPED%' "
+                    "    OR ROUTINE_DEFINITION LIKE 'QSQ%') "
+                    "  AND ROUTINE_SCHEMA NOT LIKE 'Q%' "
+                    "  AND ROUTINE_SCHEMA NOT LIKE 'SYS%' "
+                    "FETCH FIRST 100 ROWS ONLY"
                 ),
             },
         }
