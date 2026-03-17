@@ -18,7 +18,7 @@ agent_models.yaml (per-agent overrides)
         ↓ fallback
 Environment variables (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL)
         ↓ fallback
-Hardcoded defaults (claude-sonnet-4-6, claude-haiku-4-5)
+Hardcoded defaults (claude-sonnet-4-5, claude-haiku-4-5)
 ```
 
 **`agent_models.yaml`** — Central config at the project root:
@@ -31,8 +31,8 @@ defaults:
   embedding_provider: "openai"
 
 agents:                    # Per-agent overrides (optional)
-  ibmi-text2sql:
-    model: "openai:gpt-4o"
+  ibmi-security-assistant:
+    model: "anthropic:claude-opus-4-6"
 ```
 
 The `get_model()` function in `agents/base.py` resolves this chain. Pass `team=True` to get the team model variant.
@@ -49,7 +49,7 @@ parse_mcp_tools.py        # YAML → JSON compiler (run manually after edits)
 tools/toolsets.json        # Machine-readable toolset registry
        |
        v
-get_toolset("perf")        # agents/utils/tools.py — returns tool name list
+mcp_tools(["performance"]) # agents/utils/toolsets.py — returns MCPTools
        |
        v
 MCPTools(url=..., include_tools=[...])   # Agno MCP client
@@ -71,7 +71,7 @@ Tool YAML files define toolsets by domain (e.g., `performance`, `security_all`, 
 
 Connection is built from `DB_*` env vars in `db/url.py`, with a factory in `db/session.py`. Each agent/knowledge base uses isolated table names sharing the same PostgreSQL instance.
 
-**DuckDB** — Used only by the Pal agent for local structured data (`/data/pal.db`).
+**DuckDB** — Previously used by the Pal agent (now archived).
 
 ## Authentication
 
@@ -96,16 +96,23 @@ Full documentation: [`auth/README.md`](../auth/README.md)
 
 ### `app/main.py` — AgentOS API
 
-Creates an `AgentOS` instance from `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) with dependency-aware selection of agents, teams, workflows, and knowledge bases. Exposes them as a FastAPI app with tracing and an MCP server endpoint.
+Creates an `AgentOS` instance from `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) via `app/factory.py`. Exposes agents, teams, and workflows as a FastAPI app with tracing and an MCP server endpoint.
+
+### `app/registry.py` — Component Registry
+
+Single source of truth for what deployable components exist — agent/team/workflow/knowledge specs with module paths, export attributes, and dependency relationships. Used by `app/deployment.py` for selection and loading.
+
+### `app/deployment.py` — Deployment Selection
+
+Handles YAML config parsing, dependency resolution, and dynamic loading of components defined in `app/registry.py`.
 
 ### `cli.py` — Interactive CLI
 
 Provides a REPL and one-shot mode for running any agent locally. Overrides `MCP_URL` to `http://localhost:3010/mcp` for local development.
 
 ```bash
-python cli.py --list                    # List all agents/teams/workflows
-python cli.py --agent text2sql          # Interactive REPL
-python cli.py --agent wf-performance    # Run a workflow
+uv run python cli.py --list              # List all agents/teams/workflows
+uv run python cli.py --agent text2sql    # Interactive REPL
 ```
 
 ### `app/config/app.yaml` — UI Configuration
@@ -121,53 +128,45 @@ Defines which agents, teams, and workflows are deployed to AgentOS. Dependencies
 ```
 ixora/
 ├── agents/
-│   ├── base.py                         # Defaults, model config, tool helpers
+│   ├── base.py                         # Defaults, model config helpers
+│   ├── config.py                       # Agent constants (model IDs, tool lists)
+│   ├── instructions/                   # Markdown mission files per agent
+│   │   ├── ibmi-security-assistant.md
+│   │   ├── ibmi-sql-services.md
+│   │   └── ibmi-knowledge-agent.md
 │   ├── utils/
-│   │   ├── common.py                   # Shared instruction blocks
-│   │   └── tools.py                    # get_toolset() / get_toolsets()
-│   ├── learn/
-│   │   ├── helpers.py                  # get_agent_learning(), get_team_learning()
-│   │   ├── knowledge.py                # Shared PgVector knowledge base
-│   │   └── system_profile_store.py     # IBMiSystemProfileStore
-│   ├── performance_agent.py            # Example: one agent file
-│   └── ...                             # 15 more agent files
+│   │   ├── common.py                   # Shared instruction blocks, build_instructions()
+│   │   └── toolsets.py                 # mcp_tools(), exa_tools(), collect_tools()
+│   ├── learn/                          # Learning infrastructure
+│   ├── security_assistant.py           # IBM i Security Agent
+│   ├── ibmi_services.py                # IBM i SQL Services Agent
+│   └── knowledge_agent.py             # IBM i Knowledge Agent
 ├── teams/
-│   ├── ibmi_team.py                    # Master triage team
-│   ├── security_team.py                # Sub-team: security
-│   ├── operations_team.py              # Sub-team: operations
-│   ├── database_team.py                # Sub-team: database
-│   └── navigation_team.py             # Sub-team: navigation
+│   ├── ibmi_team.py                    # Coordinator team (3 specialists)
+│   └── multi_system_security.py        # Dynamic multi-system security team
 ├── workflows/
-│   ├── performance_investigation.py    # 4-step bottleneck triage
-│   ├── security_compliance.py          # Parallel audit + remediation
-│   └── system_health_check.py          # Parallel health → report card
+│   ├── security_assessment.py          # 5-step security assessment pipeline
+│   └── agents/                         # Workflow-scoped agents
+│       ├── security_analyst.py
+│       └── security_devils_advocate.py
+├── knowledge/
+│   └── security/                       # Curated security knowledge base
 ├── tools/
 │   ├── *.yaml                          # MCP tool definitions
 │   └── toolsets.json                   # Compiled tool registry
 ├── app/
 │   ├── main.py                         # AgentOS entry point
-│   ├── deployment.py                   # Deployment registry + dependency resolver
+│   ├── factory.py                      # create_agent_os() factory
+│   ├── registry.py                     # Component specs + dependency graph
+│   ├── deployment.py                   # YAML config parsing + loading
 │   └── config/
 │       ├── app.yaml                    # UI prompt suggestions
 │       ├── instances.yaml              # Multi-instance mount config
 │       └── deployments/
-│           ├── full.yaml               # Admin-selected deployed components (all)
-│           ├── triage.yaml             # Triage instance deployment
-│           ├── operations.yaml         # Operations instance deployment
-│           ├── security.yaml           # Security instance deployment
-│           └── data-platform.yaml      # Data Platform instance deployment
-├── auth/
-│   ├── middleware.py                    # API key + MCP connection resolution
-│   ├── service.py                      # API key CRUD
-│   ├── connections.py                  # IBM i connection CRUD
-│   ├── mcp_tokens.py                   # RSA+AES credential exchange
-│   ├── encryption.py                   # Fernet credential encryption
-│   ├── cli.py                          # uv run apikeys
-│   ├── connections_cli.py              # uv run connections
-│   └── docs/                           # Auth documentation
-├── db/
-│   ├── url.py                          # Connection URL builder
-│   └── session.py                      # PostgresDb factory
+│           └── full.yaml               # Deployed component selection
+├── auth/                               # API key + multi-user IBM i auth
+├── db/                                 # PostgreSQL connection management
+├── _archive/                           # Experimental agents, teams, workflows
 ├── agent_models.yaml                   # Model configuration
 ├── cli.py                              # CLI runner
 └── agent-ui/                           # Next.js frontend

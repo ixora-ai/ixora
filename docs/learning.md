@@ -60,21 +60,18 @@ LearningMachine(
 )
 ```
 
-**Domain namespaces in use:**
+**Active domain namespaces:**
 
 | Namespace | Agents |
 |-----------|--------|
-| `perf` | Performance Monitor |
-| `sql` | Text-to-SQL |
-| `security` | Security Assessment, Security Remediation, Library List Security |
-| `ptf` | PTF Management |
-| `jobs` | Job Management |
-| `health` | System Health |
-| `sysadmin` | SQL Services Explorer |
-| `nav` | IFS Navigator, Object Navigator, Message Queue Monitor, Journal Inspector |
-| `sample` | Sample Database |
+| `security_research` | IBM i Security Agent |
+| `ibmi_services` | IBM i SQL Services Agent |
+| `knowledge` | IBM i Knowledge Agent |
+| `security_analysis` | Security Analyst (workflow) |
+| `security_review` | Security Devil's Advocate (workflow) |
+| `global` | IBM i Team (cross-domain) |
 
-Agents sharing a namespace (e.g., all security agents share `security`) can see each other's learned insights.
+Additional namespaces exist in `agents/learn/namespaces.py` for archived agents. Agents sharing a namespace can see each other's learned insights.
 
 #### Dual Search Capability
 

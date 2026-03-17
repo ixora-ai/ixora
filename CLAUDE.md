@@ -83,22 +83,26 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 | Document | Description |
 |----------|-------------|
 | [`docs/architecture.md`](docs/architecture.md) | System architecture, services, model config, tool pipeline, storage |
-| [`docs/agents.md`](docs/agents.md) | Agent pattern, two-variant design, base utilities, full agent inventory |
-| [`docs/teams.md`](docs/teams.md) | Triage router, 4 sub-teams, coordination model, deep_copy pattern |
-| [`docs/workflows.md`](docs/workflows.md) | 3 multi-step workflows: performance, security, health check |
+| [`docs/agents.md`](docs/agents.md) | Agent pattern, instructions, base utilities, agent inventory |
+| [`docs/teams.md`](docs/teams.md) | Team coordination, deep_copy pattern, routing rules |
+| [`docs/workflows.md`](docs/workflows.md) | Multi-step workflow pipelines |
 | [`docs/learning.md`](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
 | [`docs/knowledge.md`](docs/knowledge.md) | Curated knowledge bases: loading, Railway deployment, adding new domains |
 | [`auth/README.md`](auth/README.md) | Authentication: API keys, multi-user IBM i auth, connection management |
-| [`docs/changelog.md`](docs/changelog.md) | What changed on the `feat/more-agents-and-workflows` branch |
+
+### Archived agents
+
+The `_archive/` directory contains agents that were experimented with but ultimately not included in the main inventory. They may be resurrected in the future or serve as reference for new agent development.
 
 ### Quick Summary
 
-- **16 agents** in `agents/` — each exports a main agent (Sonnet, full storage) and a team member (Haiku via `deep_copy`)
-- **4 sub-teams** in `teams/` — Security, Operations, Database, Navigation — coordinated by a master triage team
-- **3 workflows** in `workflows/` — Performance Investigation, Security Compliance, System Health Check
+- **3 agents** in `agents/` — Security, SQL Services, Knowledge — instructions in `agents/instructions/*.md`
+- **2 teams** in `teams/` — IBM i Team (coordinator with 3 specialists) + Multi-System Security (dynamic)
+- **1 workflow** in `workflows/` — Security Assessment (5-step pipeline)
+- **Component registry** in `app/registry.py` — single source of truth for specs and dependencies
 - **MCP tools** defined in `tools/*.yaml`, compiled to `tools/toolsets.json`, served by `ibmi-mcp-server:3010`
 - **Entry points**: `app/main.py` (AgentOS API), `cli.py` (interactive CLI)
-- **Storage**: PostgreSQL + pgvector for sessions/memory/knowledge, DuckDB for Pal agent
+- **Storage**: PostgreSQL + pgvector for sessions/memory/knowledge
 
 ### Docker Compose Services
 
