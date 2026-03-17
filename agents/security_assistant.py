@@ -18,11 +18,13 @@ Test: uv run python -m agents.security_assistant
 
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
+from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
+    SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
 )
@@ -121,6 +123,27 @@ tools = collect_tools(
 )
 
 # =============================================================================
+# Skills — Security-scoped procedural knowledge (loaded on demand)
+# =============================================================================
+
+SECURITY_SKILLS = [
+    "authority-exposure",
+    "attack-vectors",
+    "system-audit",
+    "severity-classification",
+    "attack-vector-scanning",
+    "ibmi-security-fundamentals",
+    "compliance-mapping",
+    "audit-journal-analysis",
+]
+
+skills = Skills(
+    loaders=[
+        LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in SECURITY_SKILLS
+    ]
+)
+
+# =============================================================================
 # Agent Instance
 # =============================================================================
 
@@ -131,6 +154,7 @@ security_assistant = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
+    skills=skills,
     knowledge=security_knowledge,
     search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),
