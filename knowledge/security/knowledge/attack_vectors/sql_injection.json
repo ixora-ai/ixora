@@ -1,0 +1,43 @@
+{
+  "id": "sql_injection",
+  "name": "SQL Injection via Dynamic SQL",
+  "cwe": "CWE-89",
+  "severity_default": "CRITICAL",
+  "description": "SQL procedures and applications using dynamic SQL with string concatenation or accepting user input in predicates or select lists are vulnerable to injection attacks. An attacker can embed qsys2.qcmdexc() calls to execute arbitrary CL commands under the authority of the procedure owner, especially when DYNUSRPRF=*OWNER.",
+  "authority_chain": [
+    "Application accepts user-supplied text in SQL predicates, select lists, or FROM clause",
+    "Input is concatenated into a dynamic SQL string without parameterization",
+    "Attacker injects qsys2.qcmdexc('malicious CL command') into the SQL",
+    "If DYNUSRPRF=*OWNER, the command executes under the program owner's authority",
+    "Attacker gains the ability to run arbitrary CL commands with elevated privileges"
+  ],
+  "mcp_tool": "execute_sql",
+  "sql_services": ["QSYS2.PARSE_STATEMENT", "QSYS2.SYSROUTINES", "QSYS2.SYSPROGRAMSTMT"],
+  "gotchas": [
+    "Three injection surfaces: predicate (WHERE clause), select list, and table-driven SQL construction",
+    "Navigator for i (QNEWNAVSRV.NEWNAV) was historically vulnerable — uses PREPARE/EXECUTE with user-supplied SQL",
+    "SQL PL obfuscation via SYSIBMADM.WRAP can hide injected code in procedure definitions",
+    "NAMING(*SQL) defaults to DYNUSRPRF=*OWNER, meaning injected SQL runs under the procedure owner's authority",
+    "Even SELECT statements can be dangerous if they contain embedded function calls to qsys2.qcmdexc"
+  ],
+  "remediation": [
+    "Use parameterized queries (parameter markers) instead of string concatenation",
+    "Validate and sanitize all user input before including in SQL",
+    "Use qsys2.parse_statement() to analyze SQL statements for embedded function calls",
+    "Set DYNUSRPRF=*USER to prevent privilege escalation via injected SQL",
+    "Restrict *PUBLIC authority on qsys2.qcmdexc function",
+    "Review procedures for PREPARE/EXECUTE patterns with concatenated user input"
+  ],
+  "compliance": {
+    "cis_ibmi": "5.2 - Application Security",
+    "nist_sp800_53": "SI-10 - Information Input Validation",
+    "pci_dss": "6.4 - Change control procedures"
+  },
+  "exploitation_steps": [
+    "1. Predicate injection: SELECT * FROM table WHERE col = (SELECT 'value' FROM sysibm.sysdummy1 WHERE 1 = qsys2.qcmdexc('DLTLIB TOYSTORE'))",
+    "2. Select list injection: SELECT col1, qsys2.qcmdexc('DLTLIB TOYSTORE') AS gotcha FROM table",
+    "3. Detection via parse_statement: SELECT * FROM TABLE(qsys2.parse_statement('suspicious SQL'))",
+    "4. Check for vulnerable procedures: look for PREPARE/EXECUTE with concatenated input in QSYS2.SYSROUTINES",
+    "5. Obfuscation check: SELECT routine_schema, routine_name FROM QSYS2.SYSROUTINES WHERE ROUTINE_DEFINITION LIKE '%WRAPPED%'"
+  ]
+}

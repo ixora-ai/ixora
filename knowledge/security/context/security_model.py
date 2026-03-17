@@ -55,6 +55,10 @@ def format_security_model() -> str:
         parts.append("**Gotchas:**")
         for g in v["gotchas"]:
             parts.append(f"  - {g}")
+        if "exploitation_steps" in v:
+            parts.append("**Exploitation Steps:**")
+            for step in v["exploitation_steps"]:
+                parts.append(f"  - {step}")
         parts.append("")
 
     # SQL services

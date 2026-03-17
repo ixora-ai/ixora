@@ -1,0 +1,37 @@
+{
+  "id": "limited_capabilities",
+  "name": "Limited Capabilities Bypass",
+  "cwe": "CWE-269",
+  "severity_default": "MEDIUM",
+  "description": "Users configured with limited capabilities (*YES) may still execute dangerous commands if those commands have allow_limited_user='YES' in QSYS2.COMMAND_INFO. The limited capability setting provides a false sense of security when the allowed command set includes attack-vector commands like ADDPFTRG, CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, or CPYF.",
+  "authority_chain": [
+    "User profile configured with LMTCPB(*YES)",
+    "QSYS2.COMMAND_INFO shows attack vector commands with ALLOW_LIMITED_USER='YES'",
+    "Limited-capability user can execute commands that enable trigger deployment, program creation, or data exfiltration",
+    "Combined with other vulnerabilities (e.g., *PUBLIC authority on files), this enables attack chains"
+  ],
+  "mcp_tool": "users_with_limited_capabilities",
+  "sql_services": ["QSYS2.USER_INFO_BASIC", "QSYS2.COMMAND_INFO"],
+  "gotchas": [
+    "Limited capabilities is often treated as a security control but only restricts the command line, not SQL or API access",
+    "ACS 1.1.9.9 introduced visibility into this exposure",
+    "The allow_limited_user setting on commands is checked at runtime, not profile creation time",
+    "Users with limited capabilities can still use SQL-based interfaces that bypass command restrictions"
+  ],
+  "remediation": [
+    "Review commands with ALLOW_LIMITED_USER='YES' and restrict dangerous ones",
+    "Do not rely solely on limited capabilities for security — use object-level authority",
+    "Consider using function usage (QIBM_* function IDs) for finer-grained control"
+  ],
+  "compliance": {
+    "cis_ibmi": "1.1 - Account and Authentication",
+    "nist_sp800_53": "AC-6 - Least Privilege",
+    "pci_dss": "7.1 - Limit access to system components"
+  },
+  "exploitation_steps": [
+    "1. Identify limited-capability users: SELECT * FROM QSYS2.USER_INFO_BASIC WHERE LIMIT_CAPABILITIES = '*YES'",
+    "2. Check which commands they can run: SELECT * FROM QSYS2.COMMAND_INFO WHERE ALLOW_LIMITED_USER = 'YES'",
+    "3. Cross-reference: if ADDPFTRG, CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF are in the allowed list, limited capability is ineffective for security",
+    "4. Check if limited-cap users also have special authorities that compound the risk"
+  ]
+}
