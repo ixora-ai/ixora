@@ -31,38 +31,14 @@ The security knowledge base provides agents with curated IBM i security domain k
 
 ```
 knowledge/security/
-├── knowledge_base.py              # security_knowledge instance
-├── paths.py                       # Path constants
-├── scripts/
-│   └── load_knowledge.py          # CLI loader
-├── knowledge/                     # Source files (loaded into DB)
-│   ├── attack_vectors/            # 12 JSON files — one per attack vector
-│   │   ├── adopted_authority.json
-│   │   ├── command_authority.json
-│   │   ├── impersonation.json
-│   │   ├── library_list_attack.json
-│   │   ├── limited_capabilities.json
-│   │   ├── public_delete.json
-│   │   ├── public_read.json
-│   │   ├── public_update.json
-│   │   ├── public_write.json
-│   │   ├── rename_attack.json
-│   │   ├── sql_injection.json
-│   │   └── trigger_attack.json
-│   ├── rules/                     # Severity criteria, compliance, IBM i concepts
-│   │   ├── compliance.json
-│   │   ├── ibmi_security.json
-│   │   └── severity.json
-│   └── services/                  # QSYS2/SYSTOOLS SQL service metadata
-│       ├── audit_journal.json
-│       ├── security_services.json
-│       └── supporting_services.json
-├── context/                       # Prompt injection (not loaded into DB)
-│   ├── security_model.py          # SECURITY_MODEL_STR — attack vectors as prompt text
-│   └── security_rules.py          # SECURITY_RULES_CONTEXT — rules as prompt text
-└── tools/
-    ├── introspect_security.py     # SQL recipe tool
-    └── save_finding.py            # Persist findings to knowledge base
+├── knowledge_base.py       # security_knowledge instance
+├── scripts/                # CLI loader
+├── knowledge/              # Source files (loaded into DB)
+│   ├── attack_vectors/     # 12 JSON — one per attack vector
+│   ├── rules/              # Severity criteria, compliance mappings, IBM i concepts
+│   └── services/           # QSYS2/SYSTOOLS SQL service metadata
+├── context/                # Prompt injection (not loaded into DB)
+└── tools/                  # introspect_security, save_finding
 ```
 
 ### How It Works
