@@ -9,10 +9,17 @@ Usage:
     from teams.ibmi_team import ibmi_team
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.team import Team
 from agno.team.mode import TeamMode
+from agno.tools import Toolkit
+from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
 from agents.base import _TEAM_DEFAULTS, get_model
@@ -42,7 +49,7 @@ def _team_member(agent: Agent) -> Agent:
     """
     copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
     if copy.tools and isinstance(copy.tools, list):
-        new_tools = []
+        new_tools: list[Toolkit | Callable[..., Any] | Function | dict[str, Any]] = []
         for tool in copy.tools:
             if isinstance(tool, MCPTools):
                 new_mcp = MCPTools(
