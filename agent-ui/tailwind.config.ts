@@ -11,20 +11,38 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary: 'rgb(var(--primary) / <alpha-value>)',
-        primaryAccent: 'rgb(var(--primary-accent) / <alpha-value>)',
-        brand: 'rgb(var(--brand) / <alpha-value>)',
         background: {
           DEFAULT: 'rgb(var(--background) / <alpha-value>)',
           secondary: 'rgb(var(--background-secondary) / <alpha-value>)'
         },
-        secondary: 'rgb(var(--secondary) / <alpha-value>)',
+        foreground: 'rgb(var(--foreground) / <alpha-value>)',
+        primary: {
+          DEFAULT: 'rgb(var(--primary) / <alpha-value>)',
+          foreground: 'rgb(var(--primary-foreground) / <alpha-value>)'
+        },
+        primaryAccent: 'rgb(var(--primary-accent) / <alpha-value>)',
+        secondary: {
+          DEFAULT: 'rgb(var(--secondary) / <alpha-value>)',
+          foreground: 'rgb(var(--secondary-foreground) / <alpha-value>)'
+        },
         border: 'rgb(var(--border))',
-        accent: 'rgb(var(--accent) / <alpha-value>)',
-        muted: 'rgb(var(--muted) / <alpha-value>)',
-        destructive: 'rgb(var(--destructive) / <alpha-value>)',
+        input: 'rgb(var(--input) / <alpha-value>)',
+        ring: 'rgb(var(--ring) / <alpha-value>)',
+        accent: {
+          DEFAULT: 'rgb(var(--accent) / <alpha-value>)',
+          foreground: 'rgb(var(--accent-foreground) / <alpha-value>)'
+        },
+        muted: {
+          DEFAULT: 'rgb(var(--muted) / <alpha-value>)',
+          foreground: 'rgb(var(--muted-foreground) / <alpha-value>)'
+        },
+        destructive: {
+          DEFAULT: 'rgb(var(--destructive) / <alpha-value>)',
+          foreground: 'rgb(var(--destructive-foreground) / <alpha-value>)'
+        },
         positive: 'rgb(var(--positive) / <alpha-value>)',
-        warning: 'rgb(var(--warning) / <alpha-value>)'
+        warning: 'rgb(var(--warning) / <alpha-value>)',
+        brand: 'rgb(var(--brand) / <alpha-value>)'
       },
       fontFamily: {
         geist: 'var(--font-geist-sans)',
