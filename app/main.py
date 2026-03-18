@@ -25,16 +25,18 @@ from auth.router import auth_router
 # ============================================================================
 base_app = FastAPI()
 
-# CORS — must be added before auth middleware so preflight requests pass through
-_cors_origins = [o.strip() for o in getenv("CORS_ORIGINS", "").split(",") if o.strip()]
-if _cors_origins:
-    base_app.add_middleware(
-        CORSMiddleware,
-        allow_origins=_cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+# CORS — must be added before auth middleware so preflight requests pass through.
+# Default to "*" so the API is accessible from any UI (local dev, os.agno.com, etc.).
+# API key auth already protects endpoints; CORS_ORIGINS can restrict if needed.
+_cors_env = getenv("CORS_ORIGINS", "*")
+_cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env != "*" else ["*"]
+base_app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=_cors_env != "*",
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 base_app.add_middleware(APIKeyAuthMiddleware)
 base_app.include_router(auth_router)
