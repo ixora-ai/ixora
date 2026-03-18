@@ -6,12 +6,70 @@ import { cn } from '@/lib/utils'
 import Icon from '@/components/ui/icon'
 import { Button } from '@/components/ui/button'
 
+type ToolStatus = 'pending' | 'running' | 'done' | 'error' | 'awaiting_approval'
+
 interface InlineToolCallCardProps {
   toolCall: ToolCall
   isInProgress?: boolean
   isPendingConfirmation?: boolean
   onApprove?: (toolCall: ToolCall) => void
   onReject?: (toolCall: ToolCall) => void
+}
+
+function getToolStatus(
+  toolCall: ToolCall,
+  isInProgress: boolean,
+  isPendingConfirmation: boolean
+): ToolStatus {
+  if (isPendingConfirmation) return 'awaiting_approval'
+  if (toolCall.tool_call_error) return 'error'
+  if (isInProgress) return 'running'
+  if (toolCall.result || toolCall.content) return 'done'
+  return 'pending'
+}
+
+const STATUS_CONFIG: Record<ToolStatus, {
+  dot: string
+  badge: string
+  badgeText: string
+  border: string
+  responseBorder: string
+}> = {
+  pending: {
+    dot: 'animate-pulse bg-muted-foreground',
+    badge: 'bg-muted/30 text-muted-foreground',
+    badgeText: 'Pending',
+    border: 'border-border bg-background-secondary/50',
+    responseBorder: 'border-border bg-[#1a1a1c] text-primary'
+  },
+  running: {
+    dot: 'animate-pulse bg-warning',
+    badge: 'bg-warning/20 text-warning',
+    badgeText: 'Running',
+    border: 'border-warning/50 bg-warning/10',
+    responseBorder: 'border-warning/30 bg-warning/5 text-primary'
+  },
+  done: {
+    dot: 'bg-positive',
+    badge: 'bg-positive/20 text-positive',
+    badgeText: 'Done',
+    border: 'border-border bg-background-secondary/50',
+    responseBorder: 'border-border bg-[#1a1a1c] text-primary'
+  },
+  error: {
+    dot: 'bg-destructive',
+    badge: 'bg-destructive/20 text-destructive',
+    badgeText: 'Error',
+    border: 'border-destructive/50 bg-destructive/10',
+    responseBorder: 'border-destructive/30 bg-destructive/10 text-destructive'
+  },
+  awaiting_approval: {
+    dot: 'animate-pulse bg-blue-500',
+    badge: 'bg-blue-500/20 text-blue-400',
+    badgeText: 'Awaiting Approval',
+    border: 'border-blue-500/50 bg-blue-500/5',
+    responseBorder: 'border-blue-500/30 bg-blue-500/5 text-primary'
+  }
 }
 
 export function InlineToolCallCard({
@@ -23,43 +81,22 @@ export function InlineToolCallCard({
 }: InlineToolCallCardProps) {
   const [isExpanded, setIsExpanded] = useState(isPendingConfirmation)
 
-  const hasError = toolCall.tool_call_error
+  const status = getToolStatus(toolCall, isInProgress, isPendingConfirmation)
+  const config = STATUS_CONFIG[status]
+
   const duration = toolCall.metrics?.duration ?? toolCall.metrics?.time
   const hasDuration = typeof duration === 'number'
   const executionTime = hasDuration ? `${duration.toFixed(2)}s` : null
 
   return (
-    <div
-      className={cn(
-        'rounded-lg border transition-colors',
-        isPendingConfirmation
-          ? 'border-blue-500/50 bg-blue-500/5'
-          : hasError
-            ? 'border-destructive/50 bg-destructive/10'
-            : isInProgress
-              ? 'border-warning/50 bg-warning/10'
-              : 'border-border bg-background-secondary/50'
-      )}
-    >
+    <div className={cn('rounded-lg border transition-colors', config.border)}>
       {/* Header */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
         className="flex w-full items-center justify-between px-3 py-2 text-left transition-colors hover:bg-background-secondary/80"
       >
         <div className="flex min-w-0 items-center gap-2">
-          {/* Status dot */}
-          <span
-            className={cn(
-              'h-2 w-2 shrink-0 rounded-full',
-              isPendingConfirmation
-                ? 'animate-pulse bg-blue-500'
-                : hasError
-                  ? 'bg-destructive'
-                  : isInProgress
-                    ? 'animate-pulse bg-warning'
-                    : 'bg-positive'
-            )}
-          />
+          <span className={cn('h-2 w-2 shrink-0 rounded-full', config.dot)} />
           <span className="truncate font-dmmono text-xs font-medium uppercase text-primary">
             {toolCall.tool_name}
           </span>
@@ -68,23 +105,9 @@ export function InlineToolCallCard({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {isPendingConfirmation ? (
-            <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] text-blue-400">
-              Awaiting Approval
-            </span>
-          ) : hasError ? (
-            <span className="rounded-full bg-destructive/20 px-2 py-0.5 text-[10px] text-destructive">
-              Error
-            </span>
-          ) : isInProgress ? (
-            <span className="rounded-full bg-warning/20 px-2 py-0.5 text-[10px] text-warning">
-              Running
-            </span>
-          ) : (toolCall.result || toolCall.content) ? (
-            <span className="rounded-full bg-positive/20 px-2 py-0.5 text-[10px] text-positive">
-              Done
-            </span>
-          ) : null}
+          <span className={cn('rounded-full px-2 py-0.5 text-[10px]', config.badge)}>
+            {config.badgeText}
+          </span>
           <Icon
             type={isExpanded ? 'chevron-up' : 'chevron-down'}
             size="xs"
@@ -114,20 +137,14 @@ export function InlineToolCallCard({
             <pre
               className={cn(
                 'max-h-64 min-h-[1.5rem] overflow-auto rounded border p-2 font-dmmono text-xs whitespace-pre-wrap break-words',
-                isPendingConfirmation
-                  ? 'border-blue-500/30 bg-blue-500/5 text-primary'
-                  : hasError
-                    ? 'border-destructive/30 bg-destructive/10 text-destructive'
-                    : isInProgress
-                      ? 'border-warning/30 bg-warning/5 text-primary'
-                      : 'border-border bg-[#1a1a1c] text-primary'
+                config.responseBorder
               )}
             >
               {(() => {
-                if (isPendingConfirmation) {
+                if (status === 'awaiting_approval' || status === 'pending') {
                   return <span className="text-secondary/50 italic">Pending...</span>
                 }
-                if (isInProgress) {
+                if (status === 'running') {
                   return (
                     <span className="flex items-center gap-2 text-warning">
                       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-warning" />
@@ -153,7 +170,7 @@ export function InlineToolCallCard({
           </div>
 
           {/* Approve / Reject buttons */}
-          {isPendingConfirmation && onApprove && onReject && (
+          {status === 'awaiting_approval' && onApprove && onReject && (
             <div className="mt-3 flex items-center gap-2">
               <Button
                 size="sm"
