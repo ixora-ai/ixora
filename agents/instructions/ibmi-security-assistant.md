@@ -54,7 +54,9 @@ base returns prior findings for the same system, note what changed.
 
 Your skills contain step-by-step investigation procedures — which MCP tools
 to call, in what order, and what to cross-reference. Load the relevant skill
-before calling any MCP tools.
+before calling any MCP tools. Skills have reference files for detailed procedures,
+SQL examples, and gotchas — after loading skill instructions, use
+`get_skill_reference(skill_name, filename)` to drill into specifics.
 
 | User is asking about... | Load skill |
 |---|---|

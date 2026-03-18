@@ -1,100 +1,29 @@
 ---
 name: ibmi-security-fundamentals
 description: >
-  IBM i security domain knowledge: security levels, special authorities, *PUBLIC
-  authority types, key system values, and core security concepts (adopted authority,
-  library list resolution, profile swap, exit programs). Use when you need to
-  reason about IBM i security mechanics, interpret authority settings, or explain
-  IBM i security behavior to users.
+  IBM i security domain knowledge: security levels, special authorities,
+  *PUBLIC authority types, and core concepts. Load when: (1) reasoning about
+  IBM i security mechanics, (2) interpreting authority settings or system values,
+  (3) explaining IBM i security behavior to users.
 ---
 
 # IBM i Security Fundamentals
 
-Core domain knowledge for reasoning about IBM i security findings.
+Core domain knowledge for reasoning about IBM i security findings. This skill
+provides the vocabulary and mental model for interpreting all other security skills.
 
-## Security Levels
+## Key Concepts (brief)
 
-The system security level (QSECURITY) determines how aggressively the OS
-enforces authority checking.
+- **QSECURITY levels** — 10 through 50; level 40+ required for production
+- **8 special authorities** — *ALLOBJ and *SECADM are CRITICAL risk
+- **4 *PUBLIC authority types** — *ALL (CRITICAL) through *EXCLUDE (safe default)
+- **Adopted authority** — USRPRF(*OWNER) is the IBM i equivalent of setuid
+- **Library list resolution** — search path attack vector when *PUBLIC has *ADD
+- **Profile swap** — QSYGETPH/QWTSETP APIs enable impersonation attacks
 
-| Level | Name | Description |
-|-------|------|-------------|
-| 10 | No security | No password required, no authority checking. Obsolete. |
-| 20 | Sign-on security | Passwords required but no resource security enforcement. |
-| 30 | Resource security (default) | Password + default authority checking. *PUBLIC authorities enforced. |
-| 40 | Enhanced integrity | Level 30 + integrity protection. Prevents some pointer manipulation. |
-| 50 | Enhanced integrity + C2 | Level 40 + enhanced C2-level auditing. Highest standard level. |
+See `domain-knowledge.md` for full tables (security levels, special authorities,
+*PUBLIC types, system values) and detailed concept explanations.
 
-**Recommendation:** Level 40 minimum for production. Level 50 for regulated environments.
+## Reference Documentation
 
-## Special Authorities
-
-Special authorities grant system-wide capabilities that bypass normal object
-authority checking. Any profile with these is a high-value target.
-
-| Authority | Risk | Description |
-|-----------|------|-------------|
-| *ALLOBJ | CRITICAL | Bypasses all object authority checking. Equivalent to root. |
-| *SECADM | CRITICAL | Can manage user profiles and security configuration. |
-| *SAVSYS | HIGH | Can save/restore any object. Enables data exfiltration. |
-| *JOBCTL | HIGH | Can manage any job on the system. Enables session manipulation. |
-| *SPLCTL | MEDIUM | Can manage any spooled file. Potential data exposure. |
-| *SERVICE | MEDIUM | Can use service tools. Enables low-level system access. |
-| *AUDIT | HIGH | Can manage auditing. Could disable security monitoring. |
-| *IOSYSCFG | HIGH | Can change system configuration. Enables security weakening. |
-
-## *PUBLIC Authority Types
-
-*PUBLIC authority defines the default access for any authenticated user who
-doesn't have explicit or group-based authority to an object.
-
-| Authority | Risk | Description |
-|-----------|------|-------------|
-| *ALL | CRITICAL | Full control — read, write, delete, alter, manage, execute |
-| *CHANGE | HIGH | Read + write + delete + execute. No alter/manage. |
-| *USE | MEDIUM | Read + execute only. Minimum useful authority. |
-| *EXCLUDE | NONE | No access. The secure default for sensitive objects. |
-
-## Key System Values
-
-| System Value | Recommended | Description |
-|-------------|-------------|-------------|
-| QSECURITY | 40 or 50 | System security level |
-| QPWDLVL | 3 | Password level (3 = case-sensitive, long passwords) |
-| QAUDCTL | *AUDLVL *OBJAUD *NOQTEMP | Audit control activation |
-| QAUDLVL | *AUTFAIL *CREATE *DELETE *PGMADP *SAVRST *SECURITY *SERVICE *SYSMGT | System audit level |
-| QCRTAUT | *USE or *EXCLUDE | Default public authority for new objects |
-| QLMTDEVSSN | 1 | Limit device sessions per user |
-| QLMTSECOFR | 1 | Limit QSECOFR to specific devices |
-| QINACTITV | 15-30 | Inactive job timeout (minutes) |
-| QMAXSIGN | 3-5 | Maximum sign-on attempts before disabling |
-
-## Core Concepts
-
-### Adopted Authority
-When a program runs with USRPRF(*OWNER), it temporarily gains the owner's
-authority. This is the IBM i equivalent of setuid — powerful but dangerous if
-*PUBLIC can execute the program. USRPRF(*OWNER) is the default for ILE programs,
-so many programs adopt unknowingly.
-
-### Authorization Lists
-Named lists of users and their authorities. The recommended way to manage group
-access instead of direct *PUBLIC grants. Objects are secured to an authorization
-list; users are added/removed from the list.
-
-### Library List Resolution
-IBM i resolves unqualified object references by searching the library list in
-order: QSYS -> system list -> current library -> user list. Objects found first
-in the list take precedence. This is why *ADD authority on system libraries is
-critical — it allows attackers to shadow legitimate objects.
-
-### Profile Swap
-APIs (QSYGETPH/QWTSETP) allow programs to switch the current thread's identity.
-If *PUBLIC has *USE on a profile, swapping may not require the password. This is
-the mechanism behind impersonation attacks. QSECURITY level 40+ provides some
-swap protection.
-
-### Exit Programs
-Registered callback programs that execute at system events (sign-on, network
-access, FTP, ODBC, etc.). Essential detective control but can be bypassed if not
-properly secured. Check via QSYS2.EXIT_PROGRAM_INFO.
+- [Domain Knowledge](./references/domain-knowledge.md) — Complete reference tables and core concept explanations
