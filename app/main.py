@@ -25,9 +25,11 @@ from auth.router import auth_router
 # ============================================================================
 base_app = FastAPI()
 
-# CORS — must be added before auth middleware so preflight requests pass through.
-# Default to "*" so the API is accessible from any UI (local dev, os.agno.com, etc.).
-# API key auth already protects endpoints; CORS_ORIGINS can restrict if needed.
+# Middleware execution order in Starlette is LIFO — last added runs first.
+# Auth must be added BEFORE CORS so that CORS runs first and adds headers
+# to all responses (including 401s), otherwise browsers block error responses.
+base_app.add_middleware(APIKeyAuthMiddleware)
+
 _cors_env = getenv("CORS_ORIGINS", "*")
 _cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env != "*" else ["*"]
 base_app.add_middleware(
@@ -37,8 +39,6 @@ base_app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-base_app.add_middleware(APIKeyAuthMiddleware)
 base_app.include_router(auth_router)
 
 base_app.include_router(connections_router)
