@@ -485,10 +485,14 @@ const useAIChatStreamHandler = () => {
         }
       } finally {
         focusChatInput()
-        setIsStreaming(false)
-        setIsPaused(false)
-        useStore.getState().setCurrentRunId(null)
-        useStore.getState().setAbortController(null)
+        // If run is paused (awaiting tool confirmation), keep streaming/pause state
+        // so the UI shows approve/reject buttons. Only clean up on actual completion.
+        const { isPaused } = useStore.getState()
+        if (!isPaused) {
+          setIsStreaming(false)
+          useStore.getState().setCurrentRunId(null)
+          useStore.getState().setAbortController(null)
+        }
       }
     },
     [
@@ -654,11 +658,13 @@ const useAIChatStreamHandler = () => {
         onComplete: () => {}
       })
     } finally {
-      if (!useStore.getState().isPaused) {
+      const stillPaused = useStore.getState().isPaused
+      if (!stillPaused) {
         setIsStreaming(false)
+        useStore.getState().setCurrentRunId(null)
       }
-      focusChatInput()
       useStore.getState().setAbortController(null)
+      focusChatInput()
     }
   }, [
     selectedEndpoint, authToken, agentId, teamId, sessionId, mode,
