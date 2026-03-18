@@ -26,7 +26,7 @@ export function SidebarNavItem({
         className={`flex h-9 w-full items-center justify-between rounded-lg px-3 text-xs font-medium uppercase transition-colors ${
           isActive
             ? 'bg-primary/10 text-primary'
-            : 'text-muted hover:bg-accent hover:text-foreground'
+            : 'text-muted-foreground hover:bg-accent hover:text-foreground'
         }`}
         whileTap={{ scale: 0.98 }}
         title={isCollapsed ? label : undefined}

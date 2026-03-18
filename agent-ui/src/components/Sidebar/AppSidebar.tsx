@@ -104,7 +104,7 @@ export default function AppSidebar() {
           variant="ghost"
           size="icon"
           onClick={toggleTheme}
-          className="size-9 w-full justify-start gap-2 px-3 text-muted hover:bg-accent hover:text-foreground"
+          className="size-9 w-full justify-start gap-2 px-3 text-muted-foreground hover:bg-accent hover:text-foreground"
           title={isCollapsed ? 'Toggle theme' : undefined}
         >
           {mounted && resolvedTheme === 'dark' ? (
