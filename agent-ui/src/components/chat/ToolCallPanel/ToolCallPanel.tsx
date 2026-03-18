@@ -15,9 +15,10 @@ export function ToolCallPanel() {
 
   // Use streaming tool calls when streaming is active and there are any,
   // otherwise fall back to selected tool calls
-  const toolCalls = isStreaming && streamingToolCalls.length > 0
-    ? streamingToolCalls
-    : selectedToolCalls
+  const toolCalls =
+    isStreaming && streamingToolCalls.length > 0
+      ? streamingToolCalls
+      : selectedToolCalls
 
   if (!toolCallPanelOpen) return null
 
@@ -25,7 +26,7 @@ export function ToolCallPanel() {
     <div
       className={cn(
         'flex h-full w-[400px] flex-shrink-0 flex-col border-l border-border bg-background',
-        'animate-in slide-in-from-right duration-200'
+        'duration-200 animate-in slide-in-from-right'
       )}
     >
       {/* Header */}
@@ -73,7 +74,8 @@ export function ToolCallPanel() {
         ) : (
           <div className="flex flex-col gap-3">
             {toolCalls.map((toolCall, index) => {
-              const toolCallId = toolCall.tool_call_id ||
+              const toolCallId =
+                toolCall.tool_call_id ||
                 `${toolCall.tool_name}-${toolCall.created_at}`
               const isInProgress = inProgressToolCallIds.has(toolCallId)
               return (

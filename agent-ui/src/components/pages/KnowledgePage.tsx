@@ -13,7 +13,10 @@ import { KnowledgeDetailPanel } from '@/components/knowledge/KnowledgeDetailPane
 import { AddContentDialog } from '@/components/knowledge/AddContentDialog'
 import { useStore } from '@/store'
 import { getKnowledgeConfigAPI, listKnowledgeContentAPI } from '@/api/knowledge'
-import type { KnowledgeContent, KnowledgeDatabaseConfig } from '@/types/knowledge'
+import type {
+  KnowledgeContent,
+  KnowledgeDatabaseConfig
+} from '@/types/knowledge'
 import type { PaginationInfo } from '@/types/os'
 
 const ITEMS_PER_PAGE = 20
@@ -30,11 +33,14 @@ export default function KnowledgePage() {
   const authToken = useStore((state) => state.authToken)
   const knowledgeSortOrder = useStore((state) => state.knowledgeSortOrder)
 
-  const [databases, setDatabases] = React.useState<KnowledgeDatabaseConfig[]>([])
+  const [databases, setDatabases] = React.useState<KnowledgeDatabaseConfig[]>(
+    []
+  )
   const [selectedDbId, setSelectedDbId] = React.useState<string>('')
   const [currentPage, setCurrentPage] = React.useState(1)
   const [content, setContent] = React.useState<KnowledgeContent[]>([])
-  const [paginationMeta, setPaginationMeta] = React.useState<PaginationInfo | null>(null)
+  const [paginationMeta, setPaginationMeta] =
+    React.useState<PaginationInfo | null>(null)
   const [loading, setLoading] = React.useState(false)
   const [configLoaded, setConfigLoaded] = React.useState(false)
   const [addDialogOpen, setAddDialogOpen] = React.useState(false)
@@ -82,7 +88,13 @@ export default function KnowledgePage() {
       setPaginationMeta(null)
     }
     setLoading(false)
-  }, [selectedDbId, currentPage, knowledgeSortOrder, selectedEndpoint, authToken])
+  }, [
+    selectedDbId,
+    currentPage,
+    knowledgeSortOrder,
+    selectedEndpoint,
+    authToken
+  ])
 
   // Only fetch content once config has loaded and we have a dbId
   React.useEffect(() => {
@@ -104,8 +116,8 @@ export default function KnowledgePage() {
 
   return (
     <div className="flex h-full">
-      <div className="flex-1 flex flex-col min-h-0 min-w-0">
-        <div className="flex flex-1 min-h-0 flex-col p-6 overflow-auto">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-6">
           {/* Header */}
           <div className="mb-6 flex items-center justify-between">
             <h1 className="text-2xl font-semibold">Knowledge</h1>
@@ -127,7 +139,9 @@ export default function KnowledgePage() {
                 disabled={loading}
                 className="gap-2 text-xs uppercase text-muted-foreground"
               >
-                <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+                <RefreshCw
+                  className={cn('h-4 w-4', loading && 'animate-spin')}
+                />
                 Refresh
               </Button>
             </div>

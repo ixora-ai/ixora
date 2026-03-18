@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { ArrowLeft, Copy, Check } from 'lucide-react'
 
+import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
@@ -27,16 +28,12 @@ function CopyChip({ label, value }: { label: string; value: string }) {
   return (
     <button
       onClick={handleCopy}
-      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2 py-1 text-xs text-muted-foreground hover:text-primary transition-colors"
+      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-primary"
       title={`Copy ${label}: ${value}`}
     >
       <span className="font-dmmono uppercase">{label}</span>
-      <span className="font-mono max-w-[100px] truncate">{value}</span>
-      {copied ? (
-        <Check className="h-3 w-3" />
-      ) : (
-        <Copy className="h-3 w-3" />
-      )}
+      <span className="max-w-[100px] truncate font-mono">{value}</span>
+      {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
     </button>
   )
 }
@@ -64,14 +61,10 @@ function findNodeById(nodes: TraceNode[], id: string): TraceNode | null {
 export function TraceDetailView({ dbId }: TraceDetailViewProps) {
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
-  const tracesActiveSessionId = useStore(
-    (state) => state.tracesActiveSessionId
-  )
+  const tracesActiveSessionId = useStore((state) => state.tracesActiveSessionId)
   const tracesActiveSpanId = useStore((state) => state.tracesActiveSpanId)
   const setTracesView = useStore((state) => state.setTracesView)
-  const setTracesActiveSpanId = useStore(
-    (state) => state.setTracesActiveSpanId
-  )
+  const setTracesActiveSpanId = useStore((state) => state.setTracesActiveSpanId)
 
   const [traceDetails, setTraceDetails] = React.useState<TraceDetail[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -120,8 +113,11 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
     setTracesActiveSpanId
   ])
 
+  const router = useRouter()
+
   const handleBack = () => {
     setTracesView('sessions')
+    router.push('/traces?group_by=sessions')
   }
 
   // Combine all trace trees into one list for the span tree
@@ -145,9 +141,7 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
   }, [traceDetails, tracesActiveSpanId])
 
   const statusOk =
-    activeTrace &&
-    !activeTrace.error &&
-    activeTrace.status !== 'ERROR'
+    activeTrace && !activeTrace.error && activeTrace.status !== 'ERROR'
 
   const formatDate = (timestamp?: string | null) => {
     if (!timestamp) return '-'
@@ -171,14 +165,16 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-muted-foreground">Loading trace details...</p>
+        <p className="text-sm text-muted-foreground">
+          Loading trace details...
+        </p>
       </div>
     )
   }
 
   if (traceDetails.length === 0) {
     return (
-      <div className="flex flex-col h-full">
+      <div className="flex h-full flex-col">
         <div className="border-b border-border px-4 py-3">
           <Button
             variant="ghost"
@@ -198,23 +194,23 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full flex-col">
       {/* Header bar */}
       <div className="border-b border-border px-4 py-3">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3 flex-1 min-w-0">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <Button
               variant="ghost"
               size="sm"
               onClick={handleBack}
-              className="gap-2 text-xs shrink-0"
+              className="shrink-0 gap-2 text-xs"
             >
               <ArrowLeft className="h-4 w-4" />
               Sessions
             </Button>
 
             {activeTrace && (
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-muted-foreground">
                   {formatDate(activeTrace.created_at)}
                 </span>
@@ -229,7 +225,7 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex shrink-0 items-center gap-3">
             <span className="text-xs text-muted-foreground">
               {activeTrace ? formatDuration(activeTrace.duration) : '-'}
             </span>
@@ -237,8 +233,8 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
               className={cn(
                 'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium',
                 statusOk
-                  ? 'bg-green-500/10 text-green-400'
-                  : 'bg-red-500/10 text-red-400'
+                  ? 'bg-positive/10 text-positive'
+                  : 'bg-destructive/10 text-destructive'
               )}
             >
               {statusOk ? '✓ OK' : '✗ ERROR'}
@@ -248,13 +244,10 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
       </div>
 
       {/* Content: span tree + detail panel */}
-      <div className="flex flex-1 min-h-0">
+      <div className="flex min-h-0 flex-1">
         {/* Left: Span Tree */}
-        <div className="w-[45%] border-r border-border overflow-auto">
-          <TraceSpanTree
-            tree={combinedTree}
-            traceCount={traceDetails.length}
-          />
+        <div className="w-[45%] overflow-auto border-r border-border">
+          <TraceSpanTree tree={combinedTree} traceCount={traceDetails.length} />
         </div>
 
         {/* Right: Span Detail */}

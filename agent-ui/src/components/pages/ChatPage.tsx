@@ -7,14 +7,20 @@ import { useStore } from '@/store'
 import useChatActions from '@/hooks/useChatActions'
 import { useChatSessions } from '@/hooks/useChatSessions'
 
-export default function ChatPage({
-  hasEnvToken,
-  envToken
-}: {
-  hasEnvToken?: boolean
-  envToken?: string
-}) {
-  const { selectedEndpoint, hydrated, mode, authToken, setAuthToken, savedEndpoints, setSavedEndpoints, activeEndpointId } = useStore()
+export default function ChatPage() {
+  const hasEnvToken = !!process.env.NEXT_PUBLIC_OS_SECURITY_KEY
+  const envToken = process.env.NEXT_PUBLIC_OS_SECURITY_KEY || ''
+
+  const {
+    selectedEndpoint,
+    hydrated,
+    mode,
+    authToken,
+    setAuthToken,
+    savedEndpoints,
+    setSavedEndpoints,
+    activeEndpointId
+  } = useStore()
   const { initialize } = useChatActions()
 
   // Initialize endpoint on mount/change (moved from Sidebar)

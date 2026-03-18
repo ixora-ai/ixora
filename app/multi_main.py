@@ -36,18 +36,22 @@ app = FastAPI(
     description="Parent app that mounts multiple AgentOS instances.",
 )
 
-# CORS — must be added before auth middleware so preflight requests pass through
-_cors_origins = [o.strip() for o in getenv("CORS_ORIGINS", "").split(",") if o.strip()]
-if _cors_origins:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=_cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
+# Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 app.add_middleware(APIKeyAuthMiddleware)
+
+_cors_env = getenv("CORS_ORIGINS", "*")
+_cors_origins = (
+    [o.strip() for o in _cors_env.split(",") if o.strip()]
+    if _cors_env != "*"
+    else ["*"]
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(auth_router)
 
 # Only expose connection management endpoints when multi-user auth is enabled

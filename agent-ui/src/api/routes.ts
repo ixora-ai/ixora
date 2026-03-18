@@ -32,6 +32,12 @@ export const APIRoutes = {
   CancelTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
     `${agentOSUrl}/teams/${teamId}/runs/${runId}/cancel`,
 
+  // Continue (approve) paused run
+  ContinueAgentRun: (agentOSUrl: string, agentId: string, runId: string) =>
+    `${agentOSUrl}/agents/${agentId}/runs/${runId}/continue`,
+  ContinueTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
+    `${agentOSUrl}/teams/${teamId}/runs/${runId}/continue`,
+
   // Traces
   GetConfig: (agentOSUrl: string) => `${agentOSUrl}/config`,
   GetTraceSessionStats: (agentOSUrl: string) =>
@@ -41,8 +47,7 @@ export const APIRoutes = {
     `${agentOSUrl}/traces/${traceId}`,
 
   // Knowledge
-  GetKnowledgeConfig: (agentOSUrl: string) =>
-    `${agentOSUrl}/knowledge/config`,
+  GetKnowledgeConfig: (agentOSUrl: string) => `${agentOSUrl}/knowledge/config`,
   ListKnowledgeContent: (agentOSUrl: string) =>
     `${agentOSUrl}/knowledge/content`,
   GetKnowledgeContent: (agentOSUrl: string, contentId: string) =>

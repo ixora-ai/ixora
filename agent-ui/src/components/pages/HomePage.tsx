@@ -7,7 +7,8 @@ import { CollapsibleSection } from '@/components/home/CollapsibleSection'
 import { EntityTile } from '@/components/home/EntityTile'
 
 export default function HomePage() {
-  const { agents, teams, hydrated, selectedEndpoint, isEndpointLoading } = useStore()
+  const { agents, teams, hydrated, selectedEndpoint, isEndpointLoading } =
+    useStore()
   const { initialize } = useChatActions()
 
   useEffect(() => {
@@ -34,7 +35,8 @@ export default function HomePage() {
         <div className="text-center">
           <h1 className="text-2xl font-semibold">Home</h1>
           <p className="mt-2 text-sm text-muted">
-            No agents or teams found. Connect an AgentOS endpoint to get started.
+            No agents or teams found. Connect an AgentOS endpoint to get
+            started.
           </p>
         </div>
       </div>
@@ -48,11 +50,7 @@ export default function HomePage() {
           <CollapsibleSection title="Agents" count={agents.length}>
             <div className="grid grid-cols-1 gap-3 pt-2 md:grid-cols-2 lg:grid-cols-3">
               {agents.map((agent) => (
-                <EntityTile
-                  key={agent.id}
-                  entity={agent}
-                  entityType="agent"
-                />
+                <EntityTile key={agent.id} entity={agent} entityType="agent" />
               ))}
             </div>
           </CollapsibleSection>
@@ -62,11 +60,7 @@ export default function HomePage() {
           <CollapsibleSection title="Teams" count={teams.length}>
             <div className="grid grid-cols-1 gap-3 pt-2 md:grid-cols-2 lg:grid-cols-3">
               {teams.map((team) => (
-                <EntityTile
-                  key={team.id}
-                  entity={team}
-                  entityType="team"
-                />
+                <EntityTile key={team.id} entity={team} entityType="team" />
               ))}
             </div>
           </CollapsibleSection>

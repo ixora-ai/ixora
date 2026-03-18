@@ -100,16 +100,16 @@ export default function StudioPage() {
   return (
     <div className="flex h-full flex-col">
       {/* Header bar */}
-      <div className="flex items-center gap-3 border-b border-white/10 px-4 py-2">
+      <div className="flex items-center gap-3 border-b border-border px-4 py-2">
         <span className="font-dmmono text-xs text-muted">Studio</span>
 
         {/* Mode toggle */}
-        <div className="flex rounded border border-white/10">
+        <div className="flex rounded border border-border">
           <button
             className={`px-3 py-1 font-dmmono text-xs transition-colors ${
               mode === 'agent'
-                ? 'bg-white/10 text-white'
-                : 'text-muted hover:text-white'
+                ? 'bg-primary/10 text-primary'
+                : 'text-muted hover:text-primary'
             }`}
             onClick={() => {
               setMode('agent')
@@ -122,8 +122,8 @@ export default function StudioPage() {
           <button
             className={`px-3 py-1 font-dmmono text-xs transition-colors ${
               mode === 'team'
-                ? 'bg-white/10 text-white'
-                : 'text-muted hover:text-white'
+                ? 'bg-primary/10 text-primary'
+                : 'text-muted hover:text-primary'
             }`}
             onClick={() => {
               setMode('team')
@@ -142,7 +142,7 @@ export default function StudioPage() {
             if (mode === 'agent') setSelectedAgentId(e.target.value)
             else setSelectedTeamId(e.target.value)
           }}
-          className="rounded border border-white/10 bg-[#27272A] px-3 py-1 font-dmmono text-xs text-white outline-none"
+          className="rounded border border-border bg-background-secondary px-3 py-1 font-dmmono text-xs text-primary outline-none"
         >
           {entityList.map((entity) => (
             <option key={entity.id} value={entity.id}>
@@ -173,9 +173,9 @@ export default function StudioPage() {
         {/* Drag handle */}
         <div
           onMouseDown={handleMouseDown}
-          className="group flex w-1.5 shrink-0 cursor-col-resize items-center justify-center hover:bg-white/5"
+          className="group flex w-1.5 shrink-0 cursor-col-resize items-center justify-center hover:bg-primary/5"
         >
-          <div className="h-8 w-0.5 rounded-full bg-white/20 transition-colors group-hover:bg-white/40 group-active:bg-purple-500" />
+          <div className="h-8 w-0.5 rounded-full bg-primary/20 transition-colors group-hover:bg-primary/40 group-active:bg-purple-500" />
         </div>
 
         {/* Right: Chat */}

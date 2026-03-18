@@ -30,7 +30,10 @@ const useAIChatStreamHandler = () => {
 
   // Streaming tool call state
   const setStreamingToolCalls = useStore((state) => state.setStreamingToolCalls)
-  const setInProgressToolCallIds = useStore((state) => state.setInProgressToolCallIds)
+  const setInProgressToolCallIds = useStore(
+    (state) => state.setInProgressToolCallIds
+  )
+  const setIsPaused = useStore((state) => state.setIsPaused)
 
   const updateMessagesWithErrorState = useCallback(() => {
     setMessages((prevMessages) => {
@@ -107,6 +110,7 @@ const useAIChatStreamHandler = () => {
   const handleStreamResponse = useCallback(
     async (input: string | FormData) => {
       setIsStreaming(true)
+      setIsPaused(false)
       // Clear streaming tool call state at start
       setStreamingToolCalls([])
       setInProgressToolCallIds(new Set<string>())
@@ -224,10 +228,12 @@ const useAIChatStreamHandler = () => {
               chunk.event === RunEvent.ToolCallCompleted ||
               chunk.event === RunEvent.TeamToolCallCompleted
             ) {
-              const isStarted = chunk.event === RunEvent.ToolCallStarted ||
-                               chunk.event === RunEvent.TeamToolCallStarted
-              const toolCallId = chunk.tool?.tool_call_id ||
-                                `${chunk.tool?.tool_name}-${chunk.tool?.created_at}`
+              const isStarted =
+                chunk.event === RunEvent.ToolCallStarted ||
+                chunk.event === RunEvent.TeamToolCallStarted
+              const toolCallId =
+                chunk.tool?.tool_call_id ||
+                `${chunk.tool?.tool_name}-${chunk.tool?.created_at}`
 
               // Track in-progress tool calls
               setInProgressToolCallIds((prevIds: Set<string>) => {
@@ -357,6 +363,26 @@ const useAIChatStreamHandler = () => {
                 }
                 return newMessages
               })
+            } else if (chunk.event === RunEvent.RunPaused) {
+              // Run paused — tool(s) need user confirmation before execution
+              setIsPaused(true)
+
+              // Update tool calls with confirmation data from the paused tools
+              setMessages((prevMessages) => {
+                const newMessages = [...prevMessages]
+                const lastMessage = newMessages[newMessages.length - 1]
+                if (lastMessage && lastMessage.role === 'agent') {
+                  lastMessage.tool_calls = processChunkToolCalls(
+                    chunk,
+                    lastMessage.tool_calls
+                  )
+                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
+                }
+                return newMessages
+              })
+            } else if (chunk.event === RunEvent.RunContinued) {
+              // Run resumed after approval — clear pause state
+              setIsPaused(false)
             } else if (
               chunk.event === RunEvent.RunError ||
               chunk.event === RunEvent.TeamRunError ||
@@ -459,9 +485,14 @@ const useAIChatStreamHandler = () => {
         }
       } finally {
         focusChatInput()
-        setIsStreaming(false)
-        useStore.getState().setCurrentRunId(null)
-        useStore.getState().setAbortController(null)
+        // If run is paused (awaiting tool confirmation), keep streaming/pause state
+        // so the UI shows approve/reject buttons. Only clean up on actual completion.
+        const { isPaused } = useStore.getState()
+        if (!isPaused) {
+          setIsStreaming(false)
+          useStore.getState().setCurrentRunId(null)
+          useStore.getState().setAbortController(null)
+        }
       }
     },
     [
@@ -482,7 +513,233 @@ const useAIChatStreamHandler = () => {
       setSessionId,
       processChunkToolCalls,
       setStreamingToolCalls,
-      setInProgressToolCallIds
+      setInProgressToolCallIds,
+      setIsPaused
+    ]
+  )
+
+  /**
+   * Continue a paused run after tool confirmation.
+   * Sends approved/rejected tools to the backend and resumes streaming.
+   */
+  const continueRun = useCallback(
+    async (approvedTools: ToolCall[]) => {
+      const { currentRunId, mode } = useStore.getState()
+      if (!currentRunId) return
+
+      const endpointUrl = constructEndpointUrl(selectedEndpoint)
+      let continueUrl: string | null = null
+
+      if (mode === 'agent' && agentId) {
+        continueUrl = APIRoutes.ContinueAgentRun(
+          endpointUrl,
+          agentId,
+          currentRunId
+        )
+      } else if (mode === 'team' && teamId) {
+        continueUrl = APIRoutes.ContinueTeamRun(
+          endpointUrl,
+          teamId,
+          currentRunId
+        )
+      }
+
+      if (!continueUrl) return
+
+      setIsPaused(false)
+
+      // Build tool executions for the continue request
+      const toolExecutions = approvedTools.map((tc) => ({
+        tool_call_id: tc.tool_call_id,
+        tool_name: tc.tool_name,
+        tool_args: tc.tool_args,
+        confirmed: tc.confirmed,
+        confirmation_note: tc.confirmation_note,
+        requires_confirmation: tc.requires_confirmation,
+        approval_id: tc.approval_id
+      }))
+
+      const formData = new FormData()
+      formData.append('session_id', sessionId ?? '')
+      formData.append('stream', 'true')
+      formData.append('tools', JSON.stringify(toolExecutions))
+
+      const headers: Record<string, string> = {}
+      if (authToken) {
+        headers['Authorization'] = `Bearer ${authToken}`
+      }
+
+      // Create new AbortController for the continued stream
+      const controller = new AbortController()
+      useStore.getState().setAbortController(controller)
+
+      try {
+        await streamResponse({
+          apiUrl: continueUrl,
+          headers,
+          requestBody: formData,
+          signal: controller.signal,
+          onChunk: (chunk: RunResponse) => {
+            if (chunk.event === RunEvent.RunContinued) {
+              setIsPaused(false)
+            } else if (
+              chunk.event === RunEvent.ToolCallStarted ||
+              chunk.event === RunEvent.ToolCallCompleted ||
+              chunk.event === RunEvent.TeamToolCallStarted ||
+              chunk.event === RunEvent.TeamToolCallCompleted
+            ) {
+              const isStarted =
+                chunk.event === RunEvent.ToolCallStarted ||
+                chunk.event === RunEvent.TeamToolCallStarted
+              const toolCallId =
+                chunk.tool?.tool_call_id ||
+                `${chunk.tool?.tool_name}-${chunk.tool?.created_at}`
+
+              setInProgressToolCallIds((prevIds: Set<string>) => {
+                const newIds = new Set(prevIds)
+                if (isStarted && toolCallId) newIds.add(toolCallId)
+                else if (toolCallId) newIds.delete(toolCallId)
+                return newIds
+              })
+
+              setMessages((prevMessages) => {
+                const newMessages = [...prevMessages]
+                const lastMessage = newMessages[newMessages.length - 1]
+                if (lastMessage && lastMessage.role === 'agent') {
+                  lastMessage.tool_calls = processChunkToolCalls(
+                    chunk,
+                    lastMessage.tool_calls
+                  )
+                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
+                }
+                return newMessages
+              })
+            } else if (
+              chunk.event === RunEvent.RunContent ||
+              chunk.event === RunEvent.TeamRunContent
+            ) {
+              setMessages((prevMessages) => {
+                const newMessages = [...prevMessages]
+                const lastMessage = newMessages[newMessages.length - 1]
+                if (
+                  lastMessage &&
+                  lastMessage.role === 'agent' &&
+                  typeof chunk.content === 'string'
+                ) {
+                  lastMessage.content = chunk.content
+                  lastMessage.tool_calls = processChunkToolCalls(
+                    chunk,
+                    lastMessage.tool_calls
+                  )
+                  lastMessage.created_at =
+                    chunk.created_at ?? lastMessage.created_at
+                }
+                return newMessages
+              })
+            } else if (chunk.event === RunEvent.RunPaused) {
+              // Paused again (another confirmation needed)
+              setIsPaused(true)
+              setMessages((prevMessages) => {
+                const newMessages = [...prevMessages]
+                const lastMessage = newMessages[newMessages.length - 1]
+                if (lastMessage && lastMessage.role === 'agent') {
+                  lastMessage.tool_calls = processChunkToolCalls(
+                    chunk,
+                    lastMessage.tool_calls
+                  )
+                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
+                }
+                return newMessages
+              })
+            } else if (
+              chunk.event === RunEvent.RunCompleted ||
+              chunk.event === RunEvent.TeamRunCompleted
+            ) {
+              setMessages((prevMessages) => {
+                const newMessages = prevMessages.map((message, index) => {
+                  if (
+                    index === prevMessages.length - 1 &&
+                    message.role === 'agent'
+                  ) {
+                    return {
+                      ...message,
+                      content:
+                        typeof chunk.content === 'string'
+                          ? chunk.content
+                          : JSON.stringify(chunk.content),
+                      tool_calls: processChunkToolCalls(
+                        chunk,
+                        message.tool_calls
+                      ),
+                      created_at: chunk.created_at ?? message.created_at,
+                      extra_data: {
+                        reasoning_steps:
+                          chunk.extra_data?.reasoning_steps ??
+                          message.extra_data?.reasoning_steps,
+                        references:
+                          chunk.extra_data?.references ??
+                          message.extra_data?.references
+                      }
+                    }
+                  }
+                  return message
+                })
+                return newMessages
+              })
+            } else if (
+              chunk.event === RunEvent.RunError ||
+              chunk.event === RunEvent.TeamRunError ||
+              chunk.event === RunEvent.TeamRunCancelled
+            ) {
+              setMessages((prevMessages) => {
+                const newMessages = [...prevMessages]
+                const lastMessage = newMessages[newMessages.length - 1]
+                if (lastMessage && lastMessage.role === 'agent') {
+                  lastMessage.streamingError = true
+                }
+                return newMessages
+              })
+              setStreamingErrorMessage(
+                typeof chunk.content === 'string'
+                  ? chunk.content
+                  : chunk.event === RunEvent.TeamRunCancelled
+                    ? 'Run cancelled'
+                    : 'Error during run'
+              )
+            }
+          },
+          onError: (error) => {
+            setIsPaused(true)
+            setStreamingErrorMessage(error?.message || 'Failed to continue run')
+          },
+          onComplete: () => {}
+        })
+      } finally {
+        const stillPaused = useStore.getState().isPaused
+        if (!stillPaused) {
+          setIsStreaming(false)
+          useStore.getState().setCurrentRunId(null)
+        }
+        useStore.getState().setAbortController(null)
+        focusChatInput()
+      }
+    },
+    [
+      selectedEndpoint,
+      authToken,
+      agentId,
+      teamId,
+      sessionId,
+      mode,
+      streamResponse,
+      setMessages,
+      setIsStreaming,
+      setIsPaused,
+      processChunkToolCalls,
+      setStreamingToolCalls,
+      setInProgressToolCallIds,
+      setStreamingErrorMessage,
+      focusChatInput
     ]
   )
 
@@ -533,15 +790,24 @@ const useAIChatStreamHandler = () => {
         if (!lastMessage.content || lastMessage.content.trim() === '') {
           lastMessage.content = '(Run cancelled)'
         }
-        lastMessage.streamingError = false  // Not an error — intentional cancel
+        lastMessage.streamingError = false // Not an error — intentional cancel
       }
       return newMessages
     })
 
     focusChatInput()
-  }, [agentId, teamId, selectedEndpoint, authToken, setIsStreaming, setStreamingErrorMessage, setMessages, focusChatInput])
+  }, [
+    agentId,
+    teamId,
+    selectedEndpoint,
+    authToken,
+    setIsStreaming,
+    setStreamingErrorMessage,
+    setMessages,
+    focusChatInput
+  ])
 
-  return { handleStreamResponse, cancelRun }
+  return { handleStreamResponse, cancelRun, continueRun }
 }
 
 export default useAIChatStreamHandler

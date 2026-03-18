@@ -116,6 +116,11 @@ export function TracesSessionsTable({
   const handleRowClick = (session: TraceSessionStats) => {
     setTracesActiveSessionId(session.session_id)
     setTracesView('detail')
+    window.history.replaceState(
+      null,
+      '',
+      `/traces/${session.session_id}?group_by=sessions`
+    )
   }
 
   return (

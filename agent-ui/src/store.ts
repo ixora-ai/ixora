@@ -46,6 +46,12 @@ interface Store {
   ) => void
   isStreaming: boolean
   setIsStreaming: (isStreaming: boolean) => void
+  isPaused: boolean
+  setIsPaused: (isPaused: boolean) => void
+  continueRunFn: ((approvedTools: ToolCall[]) => Promise<void>) | null
+  setContinueRunFn: (
+    fn: ((approvedTools: ToolCall[]) => Promise<void>) | null
+  ) => void
   isEndpointActive: boolean
   setIsEndpointActive: (isActive: boolean) => void
   isEndpointLoading: boolean
@@ -86,10 +92,6 @@ interface Store {
   isSessionsLoading: boolean
   setIsSessionsLoading: (isSessionsLoading: boolean) => void
 
-  // Navigation state
-  activeSection: string
-  setActiveSection: (section: string) => void
-
   // Sessions page state (separate from existing sidebar sessions)
   sessionsPageData: SessionEntry[] | null
   setSessionsPageData: (
@@ -107,13 +109,6 @@ interface Store {
   setSessionDetailOpen: (open: boolean) => void
   activeSessionId: string | null
   setActiveSessionId: (id: string | null) => void
-  sessionsFilterType: 'agent' | 'team' | 'workflow'
-  setSessionsFilterType: (type: 'agent' | 'team' | 'workflow') => void
-  sessionsSortOrder: 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc'
-  setSessionsSortOrder: (
-    order: 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc'
-  ) => void
-
   // Config page state
   configEntityId: string | null
   setConfigEntityId: (id: string | null) => void
@@ -162,10 +157,12 @@ export const useStore = create<Store>()(
           ...(open ? { chatSessionsPanelOpen: false } : {})
         })),
       selectedToolCalls: [],
-      setSelectedToolCalls: (toolCalls) => set({ selectedToolCalls: toolCalls }),
+      setSelectedToolCalls: (toolCalls) =>
+        set({ selectedToolCalls: toolCalls }),
       // Streaming tool calls (live updates during streaming)
       streamingToolCalls: [],
-      setStreamingToolCalls: (toolCalls) => set({ streamingToolCalls: toolCalls }),
+      setStreamingToolCalls: (toolCalls) =>
+        set({ streamingToolCalls: toolCalls }),
       // Track which tool calls are in progress (started but not completed)
       inProgressToolCallIds: new Set<string>(),
       setInProgressToolCallIds: (ids) =>
@@ -183,6 +180,10 @@ export const useStore = create<Store>()(
       setEndpoints: (endpoints) => set(() => ({ endpoints })),
       isStreaming: false,
       setIsStreaming: (isStreaming) => set(() => ({ isStreaming })),
+      isPaused: false,
+      setIsPaused: (isPaused) => set(() => ({ isPaused })),
+      continueRunFn: null,
+      setContinueRunFn: (fn) => set(() => ({ continueRunFn: fn })),
       isEndpointActive: false,
       setIsEndpointActive: (isActive) =>
         set(() => ({ isEndpointActive: isActive })),
@@ -246,10 +247,6 @@ export const useStore = create<Store>()(
       setIsSessionsLoading: (isSessionsLoading) =>
         set(() => ({ isSessionsLoading })),
 
-      // Navigation
-      activeSection: 'chat',
-      setActiveSection: (section) => set({ activeSection: section }),
-
       // Sessions page
       sessionsPageData: null,
       setSessionsPageData: (data) =>
@@ -270,11 +267,6 @@ export const useStore = create<Store>()(
       setSessionDetailOpen: (open) => set({ sessionDetailOpen: open }),
       activeSessionId: null,
       setActiveSessionId: (id) => set({ activeSessionId: id }),
-      sessionsFilterType: 'agent',
-      setSessionsFilterType: (type) => set({ sessionsFilterType: type }),
-      sessionsSortOrder: 'date_desc',
-      setSessionsSortOrder: (order) => set({ sessionsSortOrder: order }),
-
       // Config page state
       configEntityId: null,
       setConfigEntityId: (id) => set({ configEntityId: id }),

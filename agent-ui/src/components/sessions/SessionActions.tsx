@@ -21,7 +21,10 @@ interface SessionActionsProps {
   onDeleteComplete: () => void
 }
 
-export function SessionActions({ sessionData, onDeleteComplete }: SessionActionsProps) {
+export function SessionActions({
+  sessionData,
+  onDeleteComplete
+}: SessionActionsProps) {
   const [deleteDialogOpen, setDeleteDialogOpen] = React.useState(false)
   const [isDeleting, setIsDeleting] = React.useState(false)
 
@@ -96,7 +99,8 @@ export function SessionActions({ sessionData, onDeleteComplete }: SessionActions
           <DialogHeader>
             <DialogTitle>Delete Session</DialogTitle>
             <DialogDescription>
-              Are you sure you want to delete this session? This action cannot be undone.
+              Are you sure you want to delete this session? This action cannot
+              be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

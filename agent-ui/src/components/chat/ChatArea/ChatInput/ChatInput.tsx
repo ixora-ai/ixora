@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { toast } from 'sonner'
 import { TextArea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,16 @@ import { X } from 'lucide-react'
 const ChatInput = () => {
   const { chatInputRef } = useStore()
 
-  const { handleStreamResponse, cancelRun } = useAIChatStreamHandler()
+  const { handleStreamResponse, cancelRun, continueRun } =
+    useAIChatStreamHandler()
+
+  // Register continueRun in store so InlineToolCalls can access it
+  useEffect(() => {
+    useStore.getState().setContinueRunFn(continueRun)
+    return () => {
+      useStore.getState().setContinueRunFn(null)
+    }
+  }, [continueRun])
   const [selectedAgent] = useQueryState('agent')
   const [teamId] = useQueryState('team')
   const [inputMessage, setInputMessage] = useState('')
@@ -68,9 +77,7 @@ const ChatInput = () => {
       ) : (
         <Button
           onClick={handleSubmit}
-          disabled={
-            !(selectedAgent || teamId) || !inputMessage.trim()
-          }
+          disabled={!(selectedAgent || teamId) || !inputMessage.trim()}
           size="icon"
           className="rounded-xl bg-primary p-5 text-primaryAccent"
         >

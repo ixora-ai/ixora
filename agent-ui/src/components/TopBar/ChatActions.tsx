@@ -8,11 +8,8 @@ import Icon from '@/components/ui/icon'
 import { AgentConfigDialog } from '@/components/chat/AgentConfigDialog'
 
 export function ChatActions() {
-  const {
-    chatSessionsPanelOpen,
-    setChatSessionsPanelOpen,
-    isEndpointActive
-  } = useStore()
+  const { chatSessionsPanelOpen, setChatSessionsPanelOpen, isEndpointActive } =
+    useStore()
   const { clearChat, focusChatInput } = useChatActions()
   const [configOpen, setConfigOpen] = useState(false)
 

@@ -3,7 +3,10 @@ import { toast } from 'sonner'
 import { APIRoutes } from './routes'
 
 import type { PaginatedResponse } from '@/types/os'
-import type { KnowledgeContent, KnowledgeDatabaseConfig } from '@/types/knowledge'
+import type {
+  KnowledgeContent,
+  KnowledgeDatabaseConfig
+} from '@/types/knowledge'
 
 const createHeaders = (authToken?: string): HeadersInit => {
   const headers: HeadersInit = {
@@ -133,7 +136,11 @@ export const updateKnowledgeContentAPI = async (
   endpoint: string,
   contentId: string,
   dbId: string,
-  data: { name?: string; description?: string; metadata?: Record<string, unknown> },
+  data: {
+    name?: string
+    description?: string
+    metadata?: Record<string, unknown>
+  },
   authToken?: string
 ): Promise<KnowledgeContent | null> => {
   try {

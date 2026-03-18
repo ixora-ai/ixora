@@ -12,7 +12,11 @@ interface SessionsTableProps {
   totalCount?: number
 }
 
-export function SessionsTable({ sessions, loading, totalCount }: SessionsTableProps) {
+export function SessionsTable({
+  sessions,
+  loading,
+  totalCount
+}: SessionsTableProps) {
   const selectedSessionIds = useStore((state) => state.selectedSessionIds)
   const setSelectedSessionIds = useStore((state) => state.setSelectedSessionIds)
   const setActiveSessionId = useStore((state) => state.setActiveSessionId)
@@ -22,23 +26,25 @@ export function SessionsTable({ sessions, loading, totalCount }: SessionsTablePr
 
   const formatDate = (timestamp?: number | string) => {
     if (!timestamp) return '-'
-    // Handle both seconds and milliseconds epoch, and string dates
     let date: Date
     if (typeof timestamp === 'string') {
       date = new Date(timestamp)
     } else {
-      // If timestamp is in seconds (< year 2100 in seconds), convert to ms
       date = new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp)
     }
     if (isNaN(date.getTime())) return '-'
-    return date.toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }) + ', ' + date.toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit'
-    })
+    return (
+      date.toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      }) +
+      ', ' +
+      date.toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    )
   }
 
   const columns: Column<SessionEntry>[] = [
@@ -54,7 +60,9 @@ export function SessionsTable({ sessions, loading, totalCount }: SessionsTablePr
       header: 'UPDATED AT',
       render: (session) => (
         <div className="text-muted-foreground">
-          {formatDate((session.updated_at || session.created_at) as number | string)}
+          {formatDate(
+            (session.updated_at || session.created_at) as number | string
+          )}
         </div>
       ),
       align: 'right',
@@ -65,6 +73,12 @@ export function SessionsTable({ sessions, loading, totalCount }: SessionsTablePr
   const handleRowClick = (session: SessionEntry) => {
     setActiveSessionId(session.session_id)
     setSessionDetailOpen(true)
+    // Update URL without navigation (shallow) so the session ID is in the URL
+    window.history.replaceState(
+      null,
+      '',
+      `/sessions/${session.session_id}${window.location.search}`
+    )
   }
 
   return (

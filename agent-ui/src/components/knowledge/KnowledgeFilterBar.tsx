@@ -52,7 +52,10 @@ export function KnowledgeFilterBar({
   }, [])
 
   const selectedDb = databases.find((db) => db.db_id === selectedDbId)
-  const dbDisplayName = selectedDb?.domain_config?.display_name || selectedDb?.db_id || 'No database'
+  const dbDisplayName =
+    selectedDb?.domain_config?.display_name ||
+    selectedDb?.db_id ||
+    'No database'
 
   return (
     <div className="flex items-center justify-between pb-4">
@@ -61,7 +64,7 @@ export function KnowledgeFilterBar({
           <div className="relative" ref={dbDropdownRef}>
             <button
               onClick={() => setDbDropdownOpen(!dbDropdownOpen)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-dmmono"
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 font-dmmono text-xs"
             >
               <span className="text-muted-foreground">Database:</span>
               <span>{dbDisplayName}</span>
@@ -70,7 +73,7 @@ export function KnowledgeFilterBar({
               )}
             </button>
             {dbDropdownOpen && databases.length > 1 && (
-              <div className="absolute top-full left-0 mt-1 z-50 min-w-[200px] rounded-lg border border-border bg-background shadow-lg">
+              <div className="absolute left-0 top-full z-50 mt-1 min-w-[200px] rounded-lg border border-border bg-background shadow-lg">
                 {databases.map((db) => (
                   <button
                     key={db.db_id}
@@ -79,7 +82,7 @@ export function KnowledgeFilterBar({
                       setDbDropdownOpen(false)
                     }}
                     className={cn(
-                      'block w-full px-3 py-2 text-left text-sm hover:bg-accent/50 transition-colors',
+                      'block w-full px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50',
                       db.db_id === selectedDbId && 'bg-accent/30'
                     )}
                   >

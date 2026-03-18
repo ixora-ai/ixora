@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
+import { useRouter } from 'next/navigation'
 import { useStore } from '@/store'
-import { useQueryState } from 'nuqs'
 import { getAgentConfigAPI } from '@/api/os'
 import { AgentFullConfig } from '@/types/os'
 import { ConfigBreadcrumb } from '@/components/config/ConfigBreadcrumb'
@@ -13,6 +13,7 @@ import { getProviderIcon } from '@/lib/modelProvider'
 import { ExternalLink } from 'lucide-react'
 
 export default function ConfigPage() {
+  const router = useRouter()
   const {
     configEntityId,
     configEntityType,
@@ -21,13 +22,9 @@ export default function ConfigPage() {
     agents,
     teams,
     setMode,
-    setActiveSection,
     setMessages,
     setSelectedModel
   } = useStore()
-  const [, setAgentId] = useQueryState('agent')
-  const [, setTeamId] = useQueryState('team')
-  const [, setSessionId] = useQueryState('session')
 
   const [config, setConfig] = useState<AgentFullConfig | null>(null)
   const [loading, setLoading] = useState(true)
@@ -38,7 +35,11 @@ export default function ConfigPage() {
   const fetchConfig = useCallback(async () => {
     if (!configEntityId) return
     setLoading(true)
-    const data = await getAgentConfigAPI(selectedEndpoint, configEntityId, authToken)
+    const data = await getAgentConfigAPI(
+      selectedEndpoint,
+      configEntityId,
+      authToken
+    )
     setConfig(data)
     setLoading(false)
   }, [configEntityId, selectedEndpoint, authToken])
@@ -50,17 +51,10 @@ export default function ConfigPage() {
   const handleOpenInChat = () => {
     if (!configEntityId) return
     setMode(configEntityType === 'team' ? 'team' : 'agent')
-    if (configEntityType === 'team') {
-      setTeamId(configEntityId)
-      setAgentId(null)
-    } else {
-      setAgentId(configEntityId)
-      setTeamId(null)
-    }
     setSelectedModel(currentEntity?.model?.model || '')
     setMessages([])
-    setSessionId(null)
-    setActiveSection('chat')
+    const param = configEntityType === 'team' ? 'team' : 'agent'
+    router.push(`/chat?${param}=${encodeURIComponent(configEntityId)}`)
   }
 
   if (!configEntityId) {
@@ -87,7 +81,9 @@ export default function ConfigPage() {
     )
   }
 
-  const providerIcon = config?.model ? getProviderIcon(config.model.model) : null
+  const providerIcon = config?.model
+    ? getProviderIcon(config.model.model)
+    : null
   const toolsList = config?.tools?.tools || []
   const defaultTools = config?.default_tools || {}
   const defaultToolsEntries = Object.entries(defaultTools)
@@ -137,13 +133,19 @@ export default function ConfigPage() {
           <div className="space-y-1">
             <ConfigRow label="ID" value={config?.id || configEntityId} />
             {config?.name && <ConfigRow label="Name" value={config.name} />}
-            {config?.db_id && <ConfigRow label="Database ID" value={config.db_id} />}
+            {config?.db_id && (
+              <ConfigRow label="Database ID" value={config.db_id} />
+            )}
           </div>
         </ConfigSection>
 
         {/* Model */}
         {config?.model && (
-          <ConfigSection title="Model" badge={config.model.provider} defaultOpen>
+          <ConfigSection
+            title="Model"
+            badge={config.model.provider}
+            defaultOpen
+          >
             <div className="space-y-1">
               <div className="flex items-start justify-between gap-4 py-1.5">
                 <span className="shrink-0 text-xs font-medium uppercase text-muted">
@@ -158,7 +160,10 @@ export default function ConfigPage() {
                   </span>
                 </div>
               </div>
-              <ConfigRow label="Provider" value={config.model.provider || '-'} />
+              <ConfigRow
+                label="Provider"
+                value={config.model.provider || '-'}
+              />
               {config.model.name && (
                 <ConfigRow label="Name" value={config.model.name} />
               )}
@@ -171,10 +176,14 @@ export default function ConfigPage() {
           <ConfigSection title="Tools" badge={toolsList.length}>
             <div className="space-y-2">
               {toolsList.map((tool, i) => (
-                <div key={i} className="rounded border border-border/50 px-3 py-2">
-                  <p className="text-xs font-medium text-primary">{tool.name}</p>
+                <div key={i} className="rounded border border-border px-3 py-2">
+                  <p className="text-xs font-medium text-primary">
+                    {tool.name}
+                  </p>
                   {tool.description && (
-                    <p className="mt-0.5 text-xs text-muted">{tool.description}</p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {tool.description}
+                    </p>
                   )}
                 </div>
               ))}
@@ -187,7 +196,10 @@ export default function ConfigPage() {
           <ConfigSection title="Sessions">
             <div className="space-y-1">
               {config.sessions.session_table && (
-                <ConfigRow label="Table" value={config.sessions.session_table} />
+                <ConfigRow
+                  label="Table"
+                  value={config.sessions.session_table}
+                />
               )}
               <ConfigRow
                 label="History in Context"
@@ -211,7 +223,10 @@ export default function ConfigPage() {
                 <ConfigRow label="Database ID" value={config.knowledge.db_id} />
               )}
               {config.knowledge.knowledge_table && (
-                <ConfigRow label="Table" value={config.knowledge.knowledge_table} />
+                <ConfigRow
+                  label="Table"
+                  value={config.knowledge.knowledge_table}
+                />
               )}
             </div>
           </ConfigSection>
@@ -223,14 +238,21 @@ export default function ConfigPage() {
             <div className="space-y-1">
               <ConfigRow
                 label="Agentic Memory"
-                value={config.memory.enable_agentic_memory ? 'Enabled' : 'Disabled'}
+                value={
+                  config.memory.enable_agentic_memory ? 'Enabled' : 'Disabled'
+                }
               />
               <ConfigRow
                 label="User Memories"
-                value={config.memory.enable_user_memories ? 'Enabled' : 'Disabled'}
+                value={
+                  config.memory.enable_user_memories ? 'Enabled' : 'Disabled'
+                }
               />
               {config.memory.model && (
-                <ConfigRow label="Memory Model" value={config.memory.model.model || '-'} />
+                <ConfigRow
+                  label="Memory Model"
+                  value={config.memory.model.model || '-'}
+                />
               )}
             </div>
           </ConfigSection>
@@ -238,10 +260,17 @@ export default function ConfigPage() {
 
         {/* Default Tools */}
         {defaultToolsEntries.length > 0 && (
-          <ConfigSection title="Default Tools" badge={defaultToolsEntries.length}>
+          <ConfigSection
+            title="Default Tools"
+            badge={defaultToolsEntries.length}
+          >
             <div className="space-y-1">
               {defaultToolsEntries.map(([key, value]) => (
-                <ConfigRow key={key} label={key} value={value ? 'Enabled' : 'Disabled'} />
+                <ConfigRow
+                  key={key}
+                  label={key}
+                  value={value ? 'Enabled' : 'Disabled'}
+                />
               ))}
             </div>
           </ConfigSection>
@@ -256,7 +285,7 @@ export default function ConfigPage() {
                   <span className="text-xs font-medium uppercase text-muted">
                     Instructions
                   </span>
-                  <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded border border-border/50 bg-background p-3 text-xs text-primary">
+                  <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded border border-border bg-background p-3 text-xs text-primary">
                     {config.system_message.instructions}
                   </pre>
                 </div>
@@ -270,7 +299,9 @@ export default function ConfigPage() {
               {config.system_message.add_datetime_to_context !== undefined && (
                 <ConfigRow
                   label="DateTime in Context"
-                  value={config.system_message.add_datetime_to_context ? 'Yes' : 'No'}
+                  value={
+                    config.system_message.add_datetime_to_context ? 'Yes' : 'No'
+                  }
                 />
               )}
             </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useStore } from '@/store'
 import {
   Select,
@@ -12,22 +13,17 @@ import Icon from '@/components/ui/icon'
 import { ArrowLeft } from 'lucide-react'
 
 export function ConfigBreadcrumb() {
-  const {
-    configEntityId,
-    configEntityType,
-    setConfigEntityId,
-    setActiveSection,
-    agents,
-    teams
-  } = useStore()
+  const router = useRouter()
+  const { configEntityId, configEntityType, setConfigEntityId, agents, teams } =
+    useStore()
 
   const entities = configEntityType === 'team' ? teams : agents
   const currentEntity = entities.find((e) => e.id === configEntityId)
   const entityLabel = currentEntity?.name || currentEntity?.id || 'Unknown'
 
   const handleBack = () => {
-    setActiveSection('home')
     setConfigEntityId(null)
+    router.push('/')
   }
 
   const handleEntityChange = (value: string) => {

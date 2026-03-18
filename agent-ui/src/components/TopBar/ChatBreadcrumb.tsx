@@ -121,10 +121,7 @@ export function ChatBreadcrumb() {
 
       {/* Entity selector */}
       {currentEntities.length > 0 ? (
-        <Select
-          value={currentValue || ''}
-          onValueChange={handleEntityChange}
-        >
+        <Select value={currentValue || ''} onValueChange={handleEntityChange}>
           <SelectTrigger className="h-7 w-auto gap-1 border-none bg-transparent px-2 text-xs font-medium uppercase text-primary shadow-none hover:text-primary/80">
             <SelectValue>{entityLabel}</SelectValue>
           </SelectTrigger>

@@ -57,6 +57,13 @@ secrets/
 Thumbs.db
 
 # =========================
+# Next.js
+# =========================
+.next/
+agent-ui/.next/
+agent-ui/test-results/
+
+# =========================
 # Project-specific
 # =========================
 tmp

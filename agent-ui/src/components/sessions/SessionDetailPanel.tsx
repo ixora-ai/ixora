@@ -23,7 +23,10 @@ interface SessionDetailPanelProps {
   onDeleteComplete: () => void
 }
 
-export function SessionDetailPanel({ sessions, onDeleteComplete }: SessionDetailPanelProps) {
+export function SessionDetailPanel({
+  sessions,
+  onDeleteComplete
+}: SessionDetailPanelProps) {
   const [activeTab, setActiveTab] = React.useState('runs')
   const [panelWidth, setPanelWidth] = React.useState(DEFAULT_WIDTH)
   const [isResizing, setIsResizing] = React.useState(false)
@@ -38,7 +41,10 @@ export function SessionDetailPanel({ sessions, onDeleteComplete }: SessionDetail
     [sessions, activeSessionId]
   )
 
-  const { sessionData, loading, refetch } = useSessionDetail(activeSessionId, activeSessionEntry)
+  const { sessionData, loading, refetch } = useSessionDetail(
+    activeSessionId,
+    activeSessionEntry
+  )
 
   // Reset tab when panel closes/opens
   React.useEffect(() => {
@@ -48,31 +54,37 @@ export function SessionDetailPanel({ sessions, onDeleteComplete }: SessionDetail
   }, [sessionDetailOpen])
 
   // Resize drag handler
-  const handleMouseDown = React.useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    setIsResizing(true)
-    const startX = e.clientX
-    const startWidth = panelWidth
+  const handleMouseDown = React.useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault()
+      setIsResizing(true)
+      const startX = e.clientX
+      const startWidth = panelWidth
 
-    const handleMouseMove = (e: MouseEvent) => {
-      const delta = startX - e.clientX
-      const newWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + delta))
-      setPanelWidth(newWidth)
-    }
+      const handleMouseMove = (e: MouseEvent) => {
+        const delta = startX - e.clientX
+        const newWidth = Math.min(
+          MAX_WIDTH,
+          Math.max(MIN_WIDTH, startWidth + delta)
+        )
+        setPanelWidth(newWidth)
+      }
 
-    const handleMouseUp = () => {
-      setIsResizing(false)
-      document.removeEventListener('mousemove', handleMouseMove)
-      document.removeEventListener('mouseup', handleMouseUp)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-    }
+      const handleMouseUp = () => {
+        setIsResizing(false)
+        document.removeEventListener('mousemove', handleMouseMove)
+        document.removeEventListener('mouseup', handleMouseUp)
+        document.body.style.cursor = ''
+        document.body.style.userSelect = ''
+      }
 
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-    document.addEventListener('mousemove', handleMouseMove)
-    document.addEventListener('mouseup', handleMouseUp)
-  }, [panelWidth])
+      document.body.style.cursor = 'col-resize'
+      document.body.style.userSelect = 'none'
+      document.addEventListener('mousemove', handleMouseMove)
+      document.addEventListener('mouseup', handleMouseUp)
+    },
+    [panelWidth]
+  )
 
   const tabs = [
     { id: 'runs', label: 'RUNS' },
@@ -89,7 +101,11 @@ export function SessionDetailPanel({ sessions, onDeleteComplete }: SessionDetail
           initial={{ width: 0 }}
           animate={{ width: panelWidth }}
           exit={{ width: 0 }}
-          transition={isResizing ? { duration: 0 } : { type: 'spring', damping: 25, stiffness: 300 }}
+          transition={
+            isResizing
+              ? { duration: 0 }
+              : { type: 'spring', damping: 25, stiffness: 300 }
+          }
           className="relative h-full flex-shrink-0 overflow-hidden border-l border-border"
         >
           {/* Resize handle */}
@@ -109,19 +125,36 @@ export function SessionDetailPanel({ sessions, onDeleteComplete }: SessionDetail
           </div>
 
           <div className="flex h-full flex-col" style={{ width: panelWidth }}>
-            <SessionDetailHeader sessionData={sessionData} onRefetch={refetch} />
+            <SessionDetailHeader
+              sessionData={sessionData}
+              onRefetch={refetch}
+            />
 
             <div className="px-4 py-2">
-              <Tabs tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} variant="underline" />
+              <Tabs
+                tabs={tabs}
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                variant="underline"
+              />
             </div>
 
             <div className="flex-1 overflow-auto">
-              {activeTab === 'runs' && <RunsTab sessionData={sessionData} loading={loading} />}
-              {activeTab === 'metrics' && <MetricsTab sessionData={sessionData} />}
-              {activeTab === 'details' && <DetailsTab sessionData={sessionData} />}
+              {activeTab === 'runs' && (
+                <RunsTab sessionData={sessionData} loading={loading} />
+              )}
+              {activeTab === 'metrics' && (
+                <MetricsTab sessionData={sessionData} />
+              )}
+              {activeTab === 'details' && (
+                <DetailsTab sessionData={sessionData} />
+              )}
             </div>
 
-            <SessionActions sessionData={sessionData} onDeleteComplete={onDeleteComplete} />
+            <SessionActions
+              sessionData={sessionData}
+              onDeleteComplete={onDeleteComplete}
+            />
           </div>
         </motion.div>
       )}

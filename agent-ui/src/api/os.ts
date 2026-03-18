@@ -2,7 +2,13 @@ import { toast } from 'sonner'
 
 import { APIRoutes } from './routes'
 
-import { AgentDetails, AgentFullConfig, SessionEntry, Sessions, TeamDetails } from '@/types/os'
+import {
+  AgentDetails,
+  AgentFullConfig,
+  SessionEntry,
+  Sessions,
+  TeamDetails
+} from '@/types/os'
 
 // Helper function to create headers with optional auth token
 const createHeaders = (authToken?: string): HeadersInit => {
@@ -296,13 +302,10 @@ export const cancelAgentRunAPI = async (
   runId: string,
   authToken?: string
 ): Promise<Response> => {
-  const response = await fetch(
-    APIRoutes.CancelAgentRun(base, agentId, runId),
-    {
-      method: 'POST',
-      headers: createHeaders(authToken)
-    }
-  )
+  const response = await fetch(APIRoutes.CancelAgentRun(base, agentId, runId), {
+    method: 'POST',
+    headers: createHeaders(authToken)
+  })
 
   return response
 }

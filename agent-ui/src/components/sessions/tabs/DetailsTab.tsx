@@ -16,7 +16,7 @@ export function DetailsTab({ sessionData }: DetailsTabProps) {
   if (!sessionData) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-muted-foreground text-sm">No session selected</p>
+        <p className="text-sm text-muted-foreground">No session selected</p>
       </div>
     )
   }
@@ -25,14 +25,18 @@ export function DetailsTab({ sessionData }: DetailsTabProps) {
     if (!timestamp) return '-'
     const date = new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp)
     if (isNaN(date.getTime())) return '-'
-    return date.toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }) + ', ' + date.toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit'
-    })
+    return (
+      date.toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      }) +
+      ', ' +
+      date.toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    )
   }
 
   const handleCopySessionId = async () => {
@@ -102,7 +106,7 @@ export function DetailsTab({ sessionData }: DetailsTabProps) {
           <tbody className="divide-y divide-border">
             {rows.map((row) => (
               <tr key={row.key}>
-                <td className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground whitespace-nowrap align-top">
+                <td className="whitespace-nowrap px-4 py-3 align-top text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   {row.key}
                 </td>
                 <td className="px-4 py-3 text-sm text-foreground">
@@ -111,11 +115,11 @@ export function DetailsTab({ sessionData }: DetailsTabProps) {
                     {row.copyable && (
                       <button
                         onClick={handleCopySessionId}
-                        className="shrink-0 p-1 hover:bg-muted rounded transition-colors"
+                        className="shrink-0 rounded p-1 transition-colors hover:bg-muted"
                         aria-label="Copy session ID"
                       >
                         {copied ? (
-                          <Check className="h-3 w-3 text-green-500" />
+                          <Check className="h-3 w-3 text-positive" />
                         ) : (
                           <Copy className="h-3 w-3 text-muted-foreground" />
                         )}
