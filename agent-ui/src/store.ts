@@ -86,10 +86,6 @@ interface Store {
   isSessionsLoading: boolean
   setIsSessionsLoading: (isSessionsLoading: boolean) => void
 
-  // Navigation state
-  activeSection: string
-  setActiveSection: (section: string) => void
-
   // Sessions page state (separate from existing sidebar sessions)
   sessionsPageData: SessionEntry[] | null
   setSessionsPageData: (
@@ -245,10 +241,6 @@ export const useStore = create<Store>()(
       isSessionsLoading: false,
       setIsSessionsLoading: (isSessionsLoading) =>
         set(() => ({ isSessionsLoading })),
-
-      // Navigation
-      activeSection: 'chat',
-      setActiveSection: (section) => set({ activeSection: section }),
 
       // Sessions page
       sessionsPageData: null,

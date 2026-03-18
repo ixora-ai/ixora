@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
   Home,
@@ -13,7 +14,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-react'
-import { useStore } from '@/store'
 import Icon from '@/components/ui/icon'
 import { SidebarNavItem } from './SidebarNavItem'
 import { Button } from '@/components/ui/button'
@@ -30,19 +30,24 @@ const SidebarHeader = ({ isCollapsed }: { isCollapsed: boolean }) => (
 )
 
 export default function AppSidebar() {
-  const { activeSection, setActiveSection } = useStore()
+  const pathname = usePathname()
   const [isCollapsed, setIsCollapsed] = useState(false)
 
   const navItems = [
-    { icon: Home, label: 'Home', sectionId: 'home' },
-    { icon: MessageSquare, label: 'Chat', sectionId: 'chat' },
-    { icon: Workflow, label: 'Studio', sectionId: 'studio' },
-    { icon: BookOpen, label: 'Knowledge', sectionId: 'knowledge' },
-    { icon: Brain, label: 'Memory', sectionId: 'memory' },
-    { icon: History, label: 'Sessions', sectionId: 'sessions' },
-    { icon: Activity, label: 'Traces', sectionId: 'traces' },
-    { icon: BarChart3, label: 'Metrics', sectionId: 'metrics' }
+    { icon: Home, label: 'Home', href: '/' },
+    { icon: MessageSquare, label: 'Chat', href: '/chat' },
+    { icon: Workflow, label: 'Studio', href: '/studio' },
+    { icon: BookOpen, label: 'Knowledge', href: '/knowledge' },
+    { icon: Brain, label: 'Memory', href: '/memory' },
+    { icon: History, label: 'Sessions', href: '/sessions' },
+    { icon: Activity, label: 'Traces', href: '/traces' },
+    { icon: BarChart3, label: 'Metrics', href: '/metrics' }
   ]
+
+  const isActive = (href: string) => {
+    if (href === '/') return pathname === '/'
+    return pathname === href || pathname.startsWith(href + '/')
+  }
 
   return (
     <motion.aside
@@ -73,12 +78,11 @@ export default function AppSidebar() {
         <nav className="flex flex-col gap-1 overflow-y-auto">
           {navItems.map((item) => (
             <SidebarNavItem
-              key={item.sectionId}
+              key={item.href}
               icon={item.icon}
               label={item.label}
-              sectionId={item.sectionId}
-              isActive={activeSection === item.sectionId}
-              onClick={() => setActiveSection(item.sectionId)}
+              href={item.href}
+              isActive={isActive(item.href)}
               isCollapsed={isCollapsed}
             />
           ))}

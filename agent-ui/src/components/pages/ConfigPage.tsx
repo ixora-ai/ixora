@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
+import { useRouter } from 'next/navigation'
 import { useStore } from '@/store'
-import { useQueryState } from 'nuqs'
 import { getAgentConfigAPI } from '@/api/os'
 import { AgentFullConfig } from '@/types/os'
 import { ConfigBreadcrumb } from '@/components/config/ConfigBreadcrumb'
@@ -13,6 +13,7 @@ import { getProviderIcon } from '@/lib/modelProvider'
 import { ExternalLink } from 'lucide-react'
 
 export default function ConfigPage() {
+  const router = useRouter()
   const {
     configEntityId,
     configEntityType,
@@ -21,13 +22,9 @@ export default function ConfigPage() {
     agents,
     teams,
     setMode,
-    setActiveSection,
     setMessages,
     setSelectedModel
   } = useStore()
-  const [, setAgentId] = useQueryState('agent')
-  const [, setTeamId] = useQueryState('team')
-  const [, setSessionId] = useQueryState('session')
 
   const [config, setConfig] = useState<AgentFullConfig | null>(null)
   const [loading, setLoading] = useState(true)
@@ -50,17 +47,10 @@ export default function ConfigPage() {
   const handleOpenInChat = () => {
     if (!configEntityId) return
     setMode(configEntityType === 'team' ? 'team' : 'agent')
-    if (configEntityType === 'team') {
-      setTeamId(configEntityId)
-      setAgentId(null)
-    } else {
-      setAgentId(configEntityId)
-      setTeamId(null)
-    }
     setSelectedModel(currentEntity?.model?.model || '')
     setMessages([])
-    setSessionId(null)
-    setActiveSection('chat')
+    const param = configEntityType === 'team' ? 'team' : 'agent'
+    router.push(`/chat?${param}=${encodeURIComponent(configEntityId)}`)
   }
 
   if (!configEntityId) {

@@ -1,7 +1,7 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useStore } from '@/store'
-import { useQueryState } from 'nuqs'
 import { AgentDetails, TeamDetails } from '@/types/os'
 import { Button } from '@/components/ui/button'
 import Icon from '@/components/ui/icon'
@@ -13,39 +13,29 @@ interface EntityTileProps {
 }
 
 export function EntityTile({ entity, entityType }: EntityTileProps) {
+  const router = useRouter()
   const {
     setMode,
-    setActiveSection,
     setConfigEntityId,
     setConfigEntityType,
     setSelectedModel,
     setMessages
   } = useStore()
-  const [, setAgentId] = useQueryState('agent')
-  const [, setTeamId] = useQueryState('team')
-  const [, setSessionId] = useQueryState('session')
 
   const providerIcon = entity.model ? getProviderIcon(entity.model.model) : null
 
   const handleChat = () => {
     setMode(entityType === 'team' ? 'team' : 'agent')
-    if (entityType === 'team') {
-      setTeamId(entity.id)
-      setAgentId(null)
-    } else {
-      setAgentId(entity.id)
-      setTeamId(null)
-    }
     setSelectedModel(entity.model?.model || '')
     setMessages([])
-    setSessionId(null)
-    setActiveSection('chat')
+    const param = entityType === 'team' ? 'team' : 'agent'
+    router.push(`/chat?${param}=${encodeURIComponent(entity.id)}`)
   }
 
   const handleConfig = () => {
     setConfigEntityId(entity.id)
     setConfigEntityType(entityType)
-    setActiveSection('config')
+    router.push('/config')
   }
 
   return (

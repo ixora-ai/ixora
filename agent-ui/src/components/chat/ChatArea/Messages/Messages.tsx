@@ -1,10 +1,8 @@
-import type { ChatMessage, ToolCall } from '@/types/os'
+import type { ChatMessage } from '@/types/os'
 
 import { AgentMessage, UserMessage } from './MessageItem'
 import Tooltip from '@/components/ui/tooltip'
-import { memo } from 'react'
 import {
-  ToolCallProps,
   ReasoningStepProps,
   ReasoningProps,
   ReferenceData,
@@ -14,7 +12,7 @@ import React, { type FC } from 'react'
 
 import Icon from '@/components/ui/icon'
 import ChatBlankState from './ChatBlankState'
-import { useStore } from '@/store'
+import { InlineToolCalls } from './InlineToolCalls'
 
 interface MessageListProps {
   messages: ChatMessage[]
@@ -95,7 +93,7 @@ const AgentMessageWrapper = ({ message }: MessageWrapperProps) => {
           </div>
         )}
       {message.tool_calls && message.tool_calls.length > 0 && (
-        <ToolCallsSection toolCalls={message.tool_calls} />
+        <InlineToolCalls toolCalls={message.tool_calls} />
       )}
       <AgentMessage message={message} />
     </div>
@@ -121,70 +119,6 @@ const Reasonings: FC<ReasoningProps> = ({ reasoning }) => (
   </div>
 )
 
-const ToolComponent = memo(({ tools }: ToolCallProps) => (
-  <div className="cursor-default rounded-full bg-accent px-2 py-1.5 text-xs">
-    <p className="font-dmmono uppercase text-primary/80">{tools.tool_name}</p>
-  </div>
-))
-ToolComponent.displayName = 'ToolComponent'
-
-interface ToolCallsSectionProps {
-  toolCalls: ToolCall[]
-}
-
-const ToolCallsSection: FC<ToolCallsSectionProps> = ({ toolCalls }) => {
-  const setToolCallPanelOpen = useStore((state) => state.setToolCallPanelOpen)
-  const setSelectedToolCalls = useStore((state) => state.setSelectedToolCalls)
-  const setStreamingToolCalls = useStore((state) => state.setStreamingToolCalls)
-  const isStreaming = useStore((state) => state.isStreaming)
-
-  const handleOpenToolPanel = () => {
-    // Deep copy tool calls to preserve data when panel is reopened
-    const toolCallsCopy = JSON.parse(JSON.stringify(toolCalls))
-    setSelectedToolCalls(toolCallsCopy)
-    // Also sync to streaming tool calls if currently streaming
-    if (isStreaming) {
-      setStreamingToolCalls(toolCallsCopy)
-    }
-    setToolCallPanelOpen(true)
-  }
-
-  return (
-    <div className="flex items-start gap-3">
-      <Tooltip
-        delayDuration={0}
-        content={<p className="text-accent">Click to view tool calls</p>}
-        side="top"
-        asChild
-      >
-        <button
-          onClick={handleOpenToolPanel}
-          className="rounded-lg bg-background-secondary p-1 transition-colors hover:bg-background-secondary/80"
-          aria-label="View tool calls"
-        >
-          <Icon type="hammer" size="sm" color="secondary" />
-        </button>
-      </Tooltip>
-
-      <div className="flex flex-wrap gap-2">
-        {toolCalls.map((toolCall, index) => (
-          <button
-            key={
-              toolCall.tool_call_id ||
-              `${toolCall.tool_name}-${toolCall.created_at}-${index}`
-            }
-            onClick={handleOpenToolPanel}
-            className="cursor-pointer rounded-full bg-accent px-2 py-1.5 text-xs transition-colors hover:bg-accent/80"
-          >
-            <span className="font-dmmono uppercase text-primary/80">
-              {toolCall.tool_name}
-            </span>
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
 const Messages = ({ messages }: MessageListProps) => {
   if (messages.length === 0) {
     return <ChatBlankState />
