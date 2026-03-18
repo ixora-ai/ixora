@@ -103,13 +103,6 @@ interface Store {
   setSessionDetailOpen: (open: boolean) => void
   activeSessionId: string | null
   setActiveSessionId: (id: string | null) => void
-  sessionsFilterType: 'agent' | 'team' | 'workflow'
-  setSessionsFilterType: (type: 'agent' | 'team' | 'workflow') => void
-  sessionsSortOrder: 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc'
-  setSessionsSortOrder: (
-    order: 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc'
-  ) => void
-
   // Config page state
   configEntityId: string | null
   setConfigEntityId: (id: string | null) => void
@@ -262,11 +255,6 @@ export const useStore = create<Store>()(
       setSessionDetailOpen: (open) => set({ sessionDetailOpen: open }),
       activeSessionId: null,
       setActiveSessionId: (id) => set({ activeSessionId: id }),
-      sessionsFilterType: 'agent',
-      setSessionsFilterType: (type) => set({ sessionsFilterType: type }),
-      sessionsSortOrder: 'date_desc',
-      setSessionsSortOrder: (order) => set({ sessionsSortOrder: order }),
-
       // Config page state
       configEntityId: null,
       setConfigEntityId: (id) => set({ configEntityId: id }),

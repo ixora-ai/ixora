@@ -33,16 +33,6 @@ export default function SessionsPage() {
   const authToken = useStore((state) => state.authToken)
   const agents = useStore((state) => state.agents)
   const teams = useStore((state) => state.teams)
-  // Sync URL params to store for components that still read from store
-  const setSessionsFilterType = useStore((state) => state.setSessionsFilterType)
-  const setSessionsSortOrder = useStore((state) => state.setSessionsSortOrder)
-  React.useEffect(() => {
-    setSessionsFilterType(filterType)
-  }, [filterType, setSessionsFilterType])
-  React.useEffect(() => {
-    setSessionsSortOrder(sortBy)
-  }, [sortBy, setSessionsSortOrder])
-
   // Fetch sessions from all agents and teams
   const fetchAllSessions = React.useCallback(async () => {
     setSessionsPageLoading(true)
@@ -145,8 +135,14 @@ export default function SessionsPage() {
   )
 
   // Reset to page 1 when filter or sort changes
+  const filterTypeRef = React.useRef(filterType)
+  const sortByRef = React.useRef(sortBy)
   React.useEffect(() => {
-    setCurrentPage(1)
+    if (filterTypeRef.current !== filterType || sortByRef.current !== sortBy) {
+      filterTypeRef.current = filterType
+      sortByRef.current = sortBy
+      setCurrentPage(1)
+    }
   }, [filterType, sortBy, setCurrentPage])
 
   const handleDeleteComplete = () => {

@@ -54,7 +54,8 @@ export default function TracesPage() {
   const authToken = useStore((state) => state.authToken)
   const tracesView = useStore((state) => state.tracesView)
 
-  const [groupBy] = useQueryState('group_by', parseAsStringLiteral(GROUP_BY_OPTIONS).withDefault('sessions'))
+  // group_by param kept in URL for bookmarkability but not used for logic yet (only 'sessions' view exists)
+  useQueryState('group_by', parseAsStringLiteral(GROUP_BY_OPTIONS).withDefault('sessions'))
   const [currentPage, setCurrentPage] = useQueryState('page', parseAsInteger.withDefault(1))
 
   const [databases, setDatabases] = React.useState<TracesDatabaseConfig[]>([])
@@ -134,8 +135,14 @@ export default function TracesPage() {
   }, [fetchSessions])
 
   // Reset page when filters change
+  const dbIdRef = React.useRef(selectedDbId)
+  const timeRangeRef = React.useRef(timeRange)
   React.useEffect(() => {
-    setCurrentPage(1)
+    if (dbIdRef.current !== selectedDbId || timeRangeRef.current !== timeRange) {
+      dbIdRef.current = selectedDbId
+      timeRangeRef.current = timeRange
+      setCurrentPage(1)
+    }
   }, [selectedDbId, timeRange, setCurrentPage])
 
   const totalPages = paginationMeta?.total_pages ?? 1
