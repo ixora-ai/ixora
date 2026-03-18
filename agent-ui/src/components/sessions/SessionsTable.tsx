@@ -1,7 +1,6 @@
 'use client'
 
 import * as React from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
 
 import { DataTable, type Column } from '@/components/ui/data-table'
 import { useStore } from '@/store'
@@ -14,21 +13,19 @@ interface SessionsTableProps {
 }
 
 export function SessionsTable({ sessions, loading, totalCount }: SessionsTableProps) {
-  const router = useRouter()
-  const searchParams = useSearchParams()
   const selectedSessionIds = useStore((state) => state.selectedSessionIds)
   const setSelectedSessionIds = useStore((state) => state.setSelectedSessionIds)
+  const setActiveSessionId = useStore((state) => state.setActiveSessionId)
+  const setSessionDetailOpen = useStore((state) => state.setSessionDetailOpen)
   const activeSessionId = useStore((state) => state.activeSessionId)
   const sessionDetailOpen = useStore((state) => state.sessionDetailOpen)
 
   const formatDate = (timestamp?: number | string) => {
     if (!timestamp) return '-'
-    // Handle both seconds and milliseconds epoch, and string dates
     let date: Date
     if (typeof timestamp === 'string') {
       date = new Date(timestamp)
     } else {
-      // If timestamp is in seconds (< year 2100 in seconds), convert to ms
       date = new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp)
     }
     if (isNaN(date.getTime())) return '-'
@@ -63,15 +60,11 @@ export function SessionsTable({ sessions, loading, totalCount }: SessionsTablePr
     }
   ]
 
-  const setActiveSessionId = useStore((state) => state.setActiveSessionId)
-  const setSessionDetailOpen = useStore((state) => state.setSessionDetailOpen)
-
   const handleRowClick = (session: SessionEntry) => {
     setActiveSessionId(session.session_id)
     setSessionDetailOpen(true)
-    // Preserve existing query params and navigate to session detail route
-    const params = new URLSearchParams(searchParams.toString())
-    router.push(`/sessions/${session.session_id}?${params.toString()}`)
+    // Update URL without navigation (shallow) so the session ID is in the URL
+    window.history.pushState(null, '', `/sessions/${session.session_id}${window.location.search}`)
   }
 
   return (
