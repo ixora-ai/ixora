@@ -25,9 +25,7 @@ from auth.router import auth_router
 # ============================================================================
 base_app = FastAPI()
 
-# Middleware execution order in Starlette is LIFO — last added runs first.
-# Auth must be added BEFORE CORS so that CORS runs first and adds headers
-# to all responses (including 401s), otherwise browsers block error responses.
+# Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 base_app.add_middleware(APIKeyAuthMiddleware)
 
 _cors_env = getenv("CORS_ORIGINS", "*")

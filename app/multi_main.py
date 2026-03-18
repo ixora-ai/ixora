@@ -36,7 +36,7 @@ app = FastAPI(
     description="Parent app that mounts multiple AgentOS instances.",
 )
 
-# Middleware execution order in Starlette is LIFO — last added runs first.
+# Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 app.add_middleware(APIKeyAuthMiddleware)
 
 _cors_env = getenv("CORS_ORIGINS", "*")
