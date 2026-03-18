@@ -22,8 +22,8 @@ const SORT_OPTIONS = ['date_desc', 'date_asc', 'name_asc', 'name_desc'] as const
 const TYPE_OPTIONS = ['agent', 'team', 'workflow'] as const
 
 export default function SessionsPage() {
-  const [sortBy, setSortBy] = useQueryState('sort_by', parseAsStringLiteral(SORT_OPTIONS).withDefault('date_desc'))
-  const [filterType, setFilterType] = useQueryState('type', parseAsStringLiteral(TYPE_OPTIONS).withDefault('agent'))
+  const [sortBy] = useQueryState('sort_by', parseAsStringLiteral(SORT_OPTIONS).withDefault('date_desc'))
+  const [filterType] = useQueryState('type', parseAsStringLiteral(TYPE_OPTIONS).withDefault('agent'))
   const [currentPage, setCurrentPage] = useQueryState('page', parseAsInteger.withDefault(1))
   const [allSessions, setAllSessions] = React.useState<SessionEntry[]>([])
 
