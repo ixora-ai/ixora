@@ -26,7 +26,7 @@ const SidebarHeader = ({ isCollapsed }: { isCollapsed: boolean }) => (
     <Icon type="agno" size="xs" />
     {!isCollapsed && (
       <span className="text-xs font-medium uppercase text-primary">
-        iAssist UI
+        iXora
       </span>
     )}
   </div>
