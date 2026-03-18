@@ -3,8 +3,8 @@ Retrieval Tools for IBM i Knowledge Assistant
 All 10 tools that interact with RAG API
 """
 
-from typing import Optional, Dict, Any, List
 import logging
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 

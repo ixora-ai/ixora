@@ -135,6 +135,13 @@ multi_system_security_team = Team(
         "- If an assistant fails, note the failure and continue with others",
         "- Always report which systems were investigated and which were skipped",
         "- Do not prescribe remediation — surface data and correlations",
+        "",
+        "## Response Formatting",
+        "",
+        "- Never use emojis in markdown headings (h1-h4) or bold section titles",
+        "- Status indicators are fine inline: checkmarks, warning signs, Xs for pass/fail/caution",
+        "- Do not scatter decorative emojis throughout the response",
+        "- Responses should be clean, structured, and professionally readable",
     ],
     members=_build_members,  # type: ignore[arg-type]  # async callable resolved at runtime
     cache_callables=False,

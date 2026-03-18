@@ -4,13 +4,15 @@ Handles kNN queries and result formatting
 """
 
 import logging
-from typing import List, Dict, Any, Optional
-from opensearchpy import OpenSearch, exceptions as opensearch_exceptions
+from typing import Any, Dict, List, Optional
+
+from opensearchpy import OpenSearch
+from opensearchpy import exceptions as opensearch_exceptions
 from tenacity import (
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
 )
 
 from .config import settings

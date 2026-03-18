@@ -5,39 +5,39 @@ Provides document retrieval endpoints with embedding-based vector search
 
 import logging
 from contextlib import asynccontextmanager
-from typing import Dict, Any
+from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException, status
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .config import settings
+from .embeddings import get_embedding_generator, initialize_embedding_generator
 from .models import (
-    RetrieveRequest,
-    RetrieveResponse,
-    HealthResponse,
-    ErrorResponse,
-    DocumentChunk,
-    HeadingsRequest,
-    HeadingsResponse,
-    HeadingResult,
-    ChunkResponse,
-    NeighborsResponse,
-    NeighborChunk,
-    SectionResponse,
-    OutlineResponse,
-    OutlineNode,
-    DocumentSearchRequest,
-    DocumentSearchResponse,
-    KeywordSearchRequest,
-    KeywordSearchResponse,
-    HybridSearchRequest,
-    HybridSearchResponse,
     AdvancedSearchRequest,
     AdvancedSearchResponse,
+    ChunkResponse,
+    DocumentChunk,
+    DocumentSearchRequest,
+    DocumentSearchResponse,
+    ErrorResponse,
+    HeadingResult,
+    HeadingsRequest,
+    HeadingsResponse,
+    HealthResponse,
+    HybridSearchRequest,
+    HybridSearchResponse,
+    KeywordSearchRequest,
+    KeywordSearchResponse,
+    NeighborChunk,
+    NeighborsResponse,
+    OutlineNode,
+    OutlineResponse,
+    RetrieveRequest,
+    RetrieveResponse,
+    SectionResponse,
 )
-from .embeddings import initialize_embedding_generator, get_embedding_generator
-from .retrieval import initialize_opensearch_client, get_opensearch_client
+from .retrieval import get_opensearch_client, initialize_opensearch_client
 
 # Configure logging
 logging.basicConfig(

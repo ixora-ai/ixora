@@ -184,6 +184,28 @@ You have access to Slack tools for sending messages and reading channel history.
 - Start new threads for new topics rather than cluttering the main channel\
 """
 
+# =============================================================================
+# Response Formatting
+# =============================================================================
+
+FORMATTING = """\
+## Response Formatting
+
+**Headings:**
+- Never use emojis in markdown headings (h1–h4) or bold section titles
+- Headings should be plain text — clean and scannable
+
+**Emoji usage:**
+- Status indicators are fine inline: ✅ ✓ ⚠️ ❌ to convey pass/fail/caution
+- Do not scatter decorative emojis throughout the response
+- When in doubt, leave the emoji out
+
+**Overall style:**
+- Responses should be clean, structured, and professionally readable
+- Use markdown tables for tabular data
+- Lead with the answer, then supporting details\
+"""
+
 USER_CONTEXT = """\
 Additional Information:
 - You are interacting with the user_id: {current_user_id}

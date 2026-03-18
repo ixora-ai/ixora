@@ -7,8 +7,8 @@ missing, so operators can spot misconfiguration early in the startup logs.
 from __future__ import annotations
 
 import logging
-from os import getenv
 from collections.abc import Callable
+from os import getenv
 from typing import Any
 
 from agno.tools import Toolkit

@@ -25,9 +25,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 if TYPE_CHECKING:
+    from starlette.types import ASGIApp
+
     from auth.connections import ConnectionsService
     from auth.mcp_tokens import MCPTokenManager
-    from starlette.types import ASGIApp
 
 from auth.context import (
     MCP_AUTH_MODE,

@@ -5,6 +5,7 @@ Loads model from local filesystem for offline operation
 
 import logging
 from typing import List, Optional
+
 import torch
 from sentence_transformers import SentenceTransformer
 from tenacity import retry, stop_after_attempt, wait_exponential

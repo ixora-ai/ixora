@@ -17,11 +17,11 @@ from agno.workflow import Condition, Step, StepInput, Workflow
 
 from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID, SQL_CONFIRMATION_TOOLS, SQL_TOOLS
-from workflows.agents.security_analyst import security_analyst
-from workflows.agents.security_devils_advocate import security_devils_advocate
 from agents.utils.common import GUARDRAILS
 from agents.utils.toolsets import mcp_tools
 from knowledge.security.context.security_model import SECURITY_MODEL_STR
+from workflows.agents.security_analyst import security_analyst
+from workflows.agents.security_devils_advocate import security_devils_advocate
 
 WORKFLOW_ID = "security-assessment-v2"
 

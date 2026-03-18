@@ -14,13 +14,13 @@ from typing import Any
 import yaml
 
 from app.registry import (
+    KIND_ORDER,
+    LEGACY_DEFAULT_SELECTION,
+    REGISTRY,
     ComponentKind,
     ComponentRef,
     ComponentSpec,
     DeploymentConfigError,
-    KIND_ORDER,
-    LEGACY_DEFAULT_SELECTION,
-    REGISTRY,
     ref,
 )
 

@@ -18,6 +18,7 @@ from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,
+    FORMATTING,
     GUARDRAILS,
     LEARNING,
     build_instructions,
@@ -57,6 +58,7 @@ INSTRUCTIONS = build_instructions(
     ERROR_HANDLING,
     AUDIT,
     LEARNING,
+    FORMATTING,
     agent_id=AGENT_ID,
 )
 

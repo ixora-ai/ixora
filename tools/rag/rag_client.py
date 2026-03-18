@@ -3,10 +3,11 @@ RAG API Client
 Wraps all RAG API endpoints for the Knowledge Assistant
 """
 
-import httpx
 import logging
 import os
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
+import httpx
 
 logger = logging.getLogger(__name__)
 

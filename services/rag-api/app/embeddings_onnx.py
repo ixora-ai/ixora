@@ -10,8 +10,8 @@ from typing import List, Optional
 
 import numpy as np
 import onnxruntime as ort
-from tokenizers import Tokenizer
 from tenacity import retry, stop_after_attempt, wait_exponential
+from tokenizers import Tokenizer
 
 from .config import settings
 

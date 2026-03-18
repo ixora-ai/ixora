@@ -16,17 +16,17 @@ from agents.config import DEFAULT_MODEL_ID
 from db import get_postgres_db
 from tools.rag import (
     RAGAPIClient,
-    set_rag_client,
-    semantic_search,
-    search_headings,
+    advanced_search,
     get_chunk,
     get_neighbors,
-    get_section,
     get_outline,
-    search_in_document,
-    keyword_search,
+    get_section,
     hybrid_search,
-    advanced_search,
+    keyword_search,
+    search_headings,
+    search_in_document,
+    semantic_search,
+    set_rag_client,
 )
 
 # ============================================================================

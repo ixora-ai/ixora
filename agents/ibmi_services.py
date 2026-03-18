@@ -34,6 +34,7 @@ from agents.config import (
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
+    FORMATTING,
     GUARDRAILS,
     build_instructions,
 )
@@ -87,6 +88,7 @@ Always `search_learnings` before saving.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     SERVICES_LEARNING,
+    FORMATTING,
     agent_id=AGENT_ID,
 )
 

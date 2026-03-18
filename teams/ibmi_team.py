@@ -123,6 +123,13 @@ INSTRUCTIONS = [
     "- If only one specialist is needed, pass through their response directly —",
     "  do not add a wrapper summary that repeats what they said",
     "- If a specialist reports an error or empty results, include that transparently",
+    "",
+    "## Response Formatting",
+    "",
+    "- Never use emojis in markdown headings (h1-h4) or bold section titles",
+    "- Status indicators are fine inline: checkmarks, warning signs, Xs for pass/fail/caution",
+    "- Do not scatter decorative emojis throughout the response",
+    "- Responses should be clean, structured, and professionally readable",
 ]
 
 # =============================================================================

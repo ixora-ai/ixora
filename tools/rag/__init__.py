@@ -3,21 +3,20 @@ RAG Tools Package
 Contains 10 retrieval tools for IBM i documentation search
 """
 
+from .rag_client import RAGAPIClient
 from .rag_tools import (
-    set_rag_client,
-    semantic_search,
-    search_headings,
+    advanced_search,
     get_chunk,
     get_neighbors,
-    get_section,
     get_outline,
-    search_in_document,
-    keyword_search,
+    get_section,
     hybrid_search,
-    advanced_search,
+    keyword_search,
+    search_headings,
+    search_in_document,
+    semantic_search,
+    set_rag_client,
 )
-
-from .rag_client import RAGAPIClient
 
 __all__ = [
     "RAGAPIClient",
