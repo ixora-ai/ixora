@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { useQueryState, parseAsInteger, parseAsStringLiteral } from 'nuqs'
 import { RefreshCw, ChevronDown } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
@@ -46,17 +47,21 @@ function getTimeRangeParams(range: TimeRange) {
 
 const ITEMS_PER_PAGE = 20
 
+const GROUP_BY_OPTIONS = ['sessions'] as const
+
 export default function TracesPage() {
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
   const tracesView = useStore((state) => state.tracesView)
+
+  const [groupBy] = useQueryState('group_by', parseAsStringLiteral(GROUP_BY_OPTIONS).withDefault('sessions'))
+  const [currentPage, setCurrentPage] = useQueryState('page', parseAsInteger.withDefault(1))
 
   const [databases, setDatabases] = React.useState<TracesDatabaseConfig[]>([])
   const [selectedDbId, setSelectedDbId] = React.useState<string>('')
   const [timeRange, setTimeRange] = React.useState<TimeRange>('all')
   const [timeDropdownOpen, setTimeDropdownOpen] = React.useState(false)
   const [dbDropdownOpen, setDbDropdownOpen] = React.useState(false)
-  const [currentPage, setCurrentPage] = React.useState(1)
   const [sessions, setSessions] = React.useState<TraceSessionStats[]>([])
   const [paginationMeta, setPaginationMeta] =
     React.useState<PaginationInfo | null>(null)
@@ -131,7 +136,7 @@ export default function TracesPage() {
   // Reset page when filters change
   React.useEffect(() => {
     setCurrentPage(1)
-  }, [selectedDbId, timeRange])
+  }, [selectedDbId, timeRange, setCurrentPage])
 
   const totalPages = paginationMeta?.total_pages ?? 1
 

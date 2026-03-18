@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { useRouter } from 'next/navigation'
 
 import { DataTable, type Column } from '@/components/ui/data-table'
 import { useStore } from '@/store'
@@ -113,9 +114,12 @@ export function TracesSessionsTable({
     })
   }, [sessions])
 
+  const router = useRouter()
+
   const handleRowClick = (session: TraceSessionStats) => {
     setTracesActiveSessionId(session.session_id)
     setTracesView('detail')
+    router.push(`/traces/${session.session_id}?group_by=sessions`)
   }
 
   return (

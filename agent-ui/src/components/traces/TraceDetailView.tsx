@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { ArrowLeft, Copy, Check } from 'lucide-react'
 
+import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
@@ -120,8 +121,11 @@ export function TraceDetailView({ dbId }: TraceDetailViewProps) {
     setTracesActiveSpanId
   ])
 
+  const router = useRouter()
+
   const handleBack = () => {
     setTracesView('sessions')
+    router.push('/traces?group_by=sessions')
   }
 
   // Combine all trace trees into one list for the span tree
