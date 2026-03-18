@@ -46,6 +46,10 @@ interface Store {
   ) => void
   isStreaming: boolean
   setIsStreaming: (isStreaming: boolean) => void
+  isPaused: boolean
+  setIsPaused: (isPaused: boolean) => void
+  continueRunFn: ((approvedTools: ToolCall[]) => Promise<void>) | null
+  setContinueRunFn: (fn: ((approvedTools: ToolCall[]) => Promise<void>) | null) => void
   isEndpointActive: boolean
   setIsEndpointActive: (isActive: boolean) => void
   isEndpointLoading: boolean
@@ -172,6 +176,10 @@ export const useStore = create<Store>()(
       setEndpoints: (endpoints) => set(() => ({ endpoints })),
       isStreaming: false,
       setIsStreaming: (isStreaming) => set(() => ({ isStreaming })),
+      isPaused: false,
+      setIsPaused: (isPaused) => set(() => ({ isPaused })),
+      continueRunFn: null,
+      setContinueRunFn: (fn) => set(() => ({ continueRunFn: fn })),
       isEndpointActive: false,
       setIsEndpointActive: (isActive) =>
         set(() => ({ isEndpointActive: isActive })),

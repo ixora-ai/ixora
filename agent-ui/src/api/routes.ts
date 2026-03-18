@@ -32,6 +32,12 @@ export const APIRoutes = {
   CancelTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
     `${agentOSUrl}/teams/${teamId}/runs/${runId}/cancel`,
 
+  // Continue (approve) paused run
+  ContinueAgentRun: (agentOSUrl: string, agentId: string, runId: string) =>
+    `${agentOSUrl}/agents/${agentId}/runs/${runId}/continue`,
+  ContinueTeamRun: (agentOSUrl: string, teamId: string, runId: string) =>
+    `${agentOSUrl}/teams/${teamId}/runs/${runId}/continue`,
+
   // Traces
   GetConfig: (agentOSUrl: string) => `${agentOSUrl}/config`,
   GetTraceSessionStats: (agentOSUrl: string) =>

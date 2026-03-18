@@ -11,6 +11,11 @@ export interface ToolCall {
     duration?: number
   }
   created_at: number
+  // HITL confirmation fields (from ToolExecution)
+  requires_confirmation?: boolean
+  confirmed?: boolean
+  confirmation_note?: string
+  approval_id?: string
 }
 
 export interface ReasoningSteps {

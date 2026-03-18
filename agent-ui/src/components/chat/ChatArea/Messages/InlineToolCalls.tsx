@@ -11,6 +11,8 @@ interface InlineToolCallsProps {
 
 export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
   const inProgressToolCallIds = useStore((state) => state.inProgressToolCallIds)
+  const isPaused = useStore((state) => state.isPaused)
+  const continueRunFn = useStore((state) => state.continueRunFn)
   const setToolCallPanelOpen = useStore((state) => state.setToolCallPanelOpen)
   const setSelectedToolCalls = useStore((state) => state.setSelectedToolCalls)
   const setStreamingToolCalls = useStore((state) => state.setStreamingToolCalls)
@@ -23,6 +25,24 @@ export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
       setStreamingToolCalls(toolCallsCopy)
     }
     setToolCallPanelOpen(true)
+  }
+
+  const handleApprove = () => {
+    if (!continueRunFn) return
+    const approvedTools = toolCalls.map((tc) => ({
+      ...tc,
+      confirmed: true
+    }))
+    continueRunFn(approvedTools)
+  }
+
+  const handleReject = (toolCall: ToolCall) => {
+    if (!continueRunFn) return
+    const tools = toolCalls.map((tc) => ({
+      ...tc,
+      confirmed: tc.tool_call_id !== toolCall.tool_call_id
+    }))
+    continueRunFn(tools)
   }
 
   return (
@@ -50,11 +70,15 @@ export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
           const toolCallId =
             toolCall.tool_call_id || `${toolCall.tool_name}-${toolCall.created_at}`
           const isInProgress = inProgressToolCallIds.has(toolCallId)
+          const isPendingConfirmation = isPaused && !!toolCall.requires_confirmation && !toolCall.confirmed
           return (
             <InlineToolCallCard
               key={toolCallId || `${toolCall.tool_name}-${index}`}
               toolCall={toolCall}
               isInProgress={isInProgress}
+              isPendingConfirmation={isPendingConfirmation}
+              onApprove={handleApprove}
+              onReject={handleReject}
             />
           )
         })}

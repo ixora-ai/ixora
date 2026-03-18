@@ -4,14 +4,24 @@ import { useState } from 'react'
 import { ToolCall } from '@/types/os'
 import { cn } from '@/lib/utils'
 import Icon from '@/components/ui/icon'
+import { Button } from '@/components/ui/button'
 
 interface InlineToolCallCardProps {
   toolCall: ToolCall
   isInProgress?: boolean
+  isPendingConfirmation?: boolean
+  onApprove?: (toolCall: ToolCall) => void
+  onReject?: (toolCall: ToolCall) => void
 }
 
-export function InlineToolCallCard({ toolCall, isInProgress = false }: InlineToolCallCardProps) {
-  const [isExpanded, setIsExpanded] = useState(false)
+export function InlineToolCallCard({
+  toolCall,
+  isInProgress = false,
+  isPendingConfirmation = false,
+  onApprove,
+  onReject
+}: InlineToolCallCardProps) {
+  const [isExpanded, setIsExpanded] = useState(isPendingConfirmation)
 
   const hasError = toolCall.tool_call_error
   const duration = toolCall.metrics?.duration ?? toolCall.metrics?.time
@@ -22,11 +32,13 @@ export function InlineToolCallCard({ toolCall, isInProgress = false }: InlineToo
     <div
       className={cn(
         'rounded-lg border transition-colors',
-        hasError
-          ? 'border-destructive/50 bg-destructive/10'
-          : isInProgress
-            ? 'border-warning/50 bg-warning/10'
-            : 'border-border bg-background-secondary/50'
+        isPendingConfirmation
+          ? 'border-blue-500/50 bg-blue-500/5'
+          : hasError
+            ? 'border-destructive/50 bg-destructive/10'
+            : isInProgress
+              ? 'border-warning/50 bg-warning/10'
+              : 'border-border bg-background-secondary/50'
       )}
     >
       {/* Header */}
@@ -39,11 +51,13 @@ export function InlineToolCallCard({ toolCall, isInProgress = false }: InlineToo
           <span
             className={cn(
               'h-2 w-2 shrink-0 rounded-full',
-              hasError
-                ? 'bg-destructive'
-                : isInProgress
-                  ? 'animate-pulse bg-warning'
-                  : 'bg-positive'
+              isPendingConfirmation
+                ? 'animate-pulse bg-blue-500'
+                : hasError
+                  ? 'bg-destructive'
+                  : isInProgress
+                    ? 'animate-pulse bg-warning'
+                    : 'bg-positive'
             )}
           />
           <span className="truncate font-dmmono text-xs font-medium uppercase text-primary">
@@ -54,7 +68,11 @@ export function InlineToolCallCard({ toolCall, isInProgress = false }: InlineToo
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {hasError ? (
+          {isPendingConfirmation ? (
+            <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] text-blue-400">
+              Awaiting Approval
+            </span>
+          ) : hasError ? (
             <span className="rounded-full bg-destructive/20 px-2 py-0.5 text-[10px] text-destructive">
               Error
             </span>
@@ -96,14 +114,19 @@ export function InlineToolCallCard({ toolCall, isInProgress = false }: InlineToo
             <pre
               className={cn(
                 'max-h-64 min-h-[1.5rem] overflow-auto rounded border p-2 font-dmmono text-xs whitespace-pre-wrap break-words',
-                hasError
-                  ? 'border-destructive/30 bg-destructive/10 text-destructive'
-                  : isInProgress
-                    ? 'border-warning/30 bg-warning/5 text-primary'
-                    : 'border-border bg-[#1a1a1c] text-primary'
+                isPendingConfirmation
+                  ? 'border-blue-500/30 bg-blue-500/5 text-primary'
+                  : hasError
+                    ? 'border-destructive/30 bg-destructive/10 text-destructive'
+                    : isInProgress
+                      ? 'border-warning/30 bg-warning/5 text-primary'
+                      : 'border-border bg-[#1a1a1c] text-primary'
               )}
             >
               {(() => {
+                if (isPendingConfirmation) {
+                  return <span className="text-secondary/50 italic">Pending...</span>
+                }
                 if (isInProgress) {
                   return (
                     <span className="flex items-center gap-2 text-warning">
@@ -128,6 +151,35 @@ export function InlineToolCallCard({ toolCall, isInProgress = false }: InlineToo
               })()}
             </pre>
           </div>
+
+          {/* Approve / Reject buttons */}
+          {isPendingConfirmation && onApprove && onReject && (
+            <div className="mt-3 flex items-center gap-2">
+              <Button
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onApprove(toolCall)
+                }}
+                className="h-7 gap-1.5 bg-positive/90 text-xs font-medium uppercase text-white hover:bg-positive"
+              >
+                <Icon type="check" size="xxs" />
+                Approve
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onReject(toolCall)
+                }}
+                className="h-7 gap-1.5 border-destructive/50 text-xs font-medium uppercase text-destructive hover:bg-destructive/10"
+              >
+                <Icon type="x" size="xxs" />
+                Reject
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>
