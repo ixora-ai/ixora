@@ -127,7 +127,7 @@ const Messages = ({ messages }: MessageListProps) => {
   return (
     <>
       {messages.map((message, index) => {
-        const key = `${message.role}-${message.created_at}-${index}`
+        const key = `${message.role}-${index}`
         const isLastMessage = index === messages.length - 1
 
         if (message.role === 'agent') {
