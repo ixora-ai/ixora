@@ -42,6 +42,7 @@ export default {
         },
         positive: 'rgb(var(--positive) / <alpha-value>)',
         warning: 'rgb(var(--warning) / <alpha-value>)',
+        info: 'rgb(var(--info) / <alpha-value>)',
         brand: 'rgb(var(--brand) / <alpha-value>)'
       },
       fontFamily: {

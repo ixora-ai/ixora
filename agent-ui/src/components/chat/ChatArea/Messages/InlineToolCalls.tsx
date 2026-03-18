@@ -27,13 +27,13 @@ export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
     setToolCallPanelOpen(true)
   }
 
-  const handleApprove = () => {
+  const handleApprove = (toolCall: ToolCall) => {
     if (!continueRunFn) return
-    const approvedTools = toolCalls.map((tc) => ({
+    const tools = toolCalls.map((tc) => ({
       ...tc,
-      confirmed: true
+      confirmed: tc.tool_call_id === toolCall.tool_call_id
     }))
-    continueRunFn(approvedTools)
+    continueRunFn(tools)
   }
 
   const handleReject = (toolCall: ToolCall) => {

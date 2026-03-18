@@ -584,9 +584,13 @@ const useAIChatStreamHandler = () => {
               setIsPaused(false)
             } else if (
               chunk.event === RunEvent.ToolCallStarted ||
-              chunk.event === RunEvent.ToolCallCompleted
+              chunk.event === RunEvent.ToolCallCompleted ||
+              chunk.event === RunEvent.TeamToolCallStarted ||
+              chunk.event === RunEvent.TeamToolCallCompleted
             ) {
-              const isStarted = chunk.event === RunEvent.ToolCallStarted
+              const isStarted =
+                chunk.event === RunEvent.ToolCallStarted ||
+                chunk.event === RunEvent.TeamToolCallStarted
               const toolCallId =
                 chunk.tool?.tool_call_id ||
                 `${chunk.tool?.tool_name}-${chunk.tool?.created_at}`
@@ -610,7 +614,10 @@ const useAIChatStreamHandler = () => {
                 }
                 return newMessages
               })
-            } else if (chunk.event === RunEvent.RunContent) {
+            } else if (
+              chunk.event === RunEvent.RunContent ||
+              chunk.event === RunEvent.TeamRunContent
+            ) {
               setMessages((prevMessages) => {
                 const newMessages = [...prevMessages]
                 const lastMessage = newMessages[newMessages.length - 1]
@@ -644,7 +651,10 @@ const useAIChatStreamHandler = () => {
                 }
                 return newMessages
               })
-            } else if (chunk.event === RunEvent.RunCompleted) {
+            } else if (
+              chunk.event === RunEvent.RunCompleted ||
+              chunk.event === RunEvent.TeamRunCompleted
+            ) {
               setMessages((prevMessages) => {
                 const newMessages = prevMessages.map((message, index) => {
                   if (
@@ -676,7 +686,11 @@ const useAIChatStreamHandler = () => {
                 })
                 return newMessages
               })
-            } else if (chunk.event === RunEvent.RunError) {
+            } else if (
+              chunk.event === RunEvent.RunError ||
+              chunk.event === RunEvent.TeamRunError ||
+              chunk.event === RunEvent.TeamRunCancelled
+            ) {
               setMessages((prevMessages) => {
                 const newMessages = [...prevMessages]
                 const lastMessage = newMessages[newMessages.length - 1]
@@ -685,9 +699,19 @@ const useAIChatStreamHandler = () => {
                 }
                 return newMessages
               })
+              setStreamingErrorMessage(
+                typeof chunk.content === 'string'
+                  ? chunk.content
+                  : chunk.event === RunEvent.TeamRunCancelled
+                    ? 'Run cancelled'
+                    : 'Error during run'
+              )
             }
           },
-          onError: () => {},
+          onError: (error) => {
+            setIsPaused(true)
+            setStreamingErrorMessage(error?.message || 'Failed to continue run')
+          },
           onComplete: () => {}
         })
       } finally {
@@ -714,6 +738,7 @@ const useAIChatStreamHandler = () => {
       processChunkToolCalls,
       setStreamingToolCalls,
       setInProgressToolCallIds,
+      setStreamingErrorMessage,
       focusChatInput
     ]
   )

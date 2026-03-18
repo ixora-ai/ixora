@@ -17,12 +17,13 @@
     --ring: 24 24 27;
     --accent: 228 228 231;
     --accent-foreground: 24 24 27;
-    --muted: 113 113 122;
+    --muted: 161 161 170;
     --muted-foreground: 113 113 122;
     --destructive: 229 57 53;
     --destructive-foreground: 250 250 250;
     --positive: 34 197 94;
     --warning: 234 179 8;
+    --info: 37 99 235;
     --brand: 255 64 23;
     --scrollbar-width: 0.1rem;
   }
@@ -41,12 +42,13 @@
     --ring: 212 212 216;
     --accent: 39 39 42;
     --accent-foreground: 250 250 250;
-    --muted: 161 161 170;
+    --muted: 113 113 122;
     --muted-foreground: 161 161 170;
     --destructive: 229 57 53;
     --destructive-foreground: 250 250 250;
     --positive: 34 197 94;
     --warning: 234 179 8;
+    --info: 59 130 246;
     --brand: 255 64 23;
   }
 

@@ -176,10 +176,7 @@ export default function ConfigPage() {
           <ConfigSection title="Tools" badge={toolsList.length}>
             <div className="space-y-2">
               {toolsList.map((tool, i) => (
-                <div
-                  key={i}
-                  className="rounded border border-border/50 px-3 py-2"
-                >
+                <div key={i} className="rounded border border-border px-3 py-2">
                   <p className="text-xs font-medium text-primary">
                     {tool.name}
                   </p>
@@ -288,7 +285,7 @@ export default function ConfigPage() {
                   <span className="text-xs font-medium uppercase text-muted">
                     Instructions
                   </span>
-                  <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded border border-border/50 bg-background p-3 text-xs text-primary">
+                  <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded border border-border bg-background p-3 text-xs text-primary">
                     {config.system_message.instructions}
                   </pre>
                 </div>

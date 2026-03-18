@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { motion } from 'framer-motion'
@@ -33,7 +33,10 @@ const SidebarHeader = ({ isCollapsed }: { isCollapsed: boolean }) => (
 export default function AppSidebar() {
   const pathname = usePathname()
   const [isCollapsed, setIsCollapsed] = useState(false)
-  const { theme, setTheme } = useTheme()
+  const { resolvedTheme, setTheme } = useTheme()
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => setMounted(true), [])
 
   const navItems = [
     { icon: Home, label: 'Home', href: '/' },
@@ -52,7 +55,7 @@ export default function AppSidebar() {
   }
 
   const toggleTheme = () => {
-    setTheme(theme === 'dark' ? 'light' : 'dark')
+    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')
   }
 
   return (
@@ -104,14 +107,16 @@ export default function AppSidebar() {
           className="size-9 w-full justify-start gap-2 px-3 text-muted hover:bg-accent hover:text-foreground"
           title={isCollapsed ? 'Toggle theme' : undefined}
         >
-          {theme === 'dark' ? (
+          {mounted && resolvedTheme === 'dark' ? (
             <Sun className="size-4 shrink-0" />
-          ) : (
+          ) : mounted ? (
             <Moon className="size-4 shrink-0" />
+          ) : (
+            <div className="size-4 shrink-0" />
           )}
-          {!isCollapsed && (
+          {!isCollapsed && mounted && (
             <span className="text-xs font-medium uppercase">
-              {theme === 'dark' ? 'Light' : 'Dark'}
+              {resolvedTheme === 'dark' ? 'Light' : 'Dark'}
             </span>
           )}
         </Button>

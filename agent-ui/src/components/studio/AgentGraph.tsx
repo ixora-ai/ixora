@@ -29,7 +29,7 @@ function PillNode({ data }: NodeProps) {
     <div
       className={`flex items-center justify-center rounded-full border-2 px-6 py-2 font-dmmono text-xs transition-all duration-300 ${
         isActive
-          ? 'border-primary/60 bg-background-secondary text-primary shadow-[0_0_15px_rgba(255,255,255,0.2)]'
+          ? 'border-primary/60 bg-background-secondary text-primary shadow-[0_0_15px_rgb(var(--primary)/0.2)]'
           : isCompleted
             ? 'border-positive/50 bg-positive/10 text-positive'
             : 'border-border bg-background-secondary text-muted'

@@ -15,21 +15,21 @@ function StatusBadge({ status }: { status: string }) {
   switch (status) {
     case 'completed':
       return (
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-green-500/10 px-2.5 py-0.5 text-xs font-medium text-green-500">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-positive/10 px-2.5 py-0.5 text-xs font-medium text-positive">
           <CheckCircle2 className="h-3 w-3" />
           COMPLETED
         </div>
       )
     case 'processing':
       return (
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-yellow-500/10 px-2.5 py-0.5 text-xs font-medium text-yellow-500">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning">
           <Loader2 className="h-3 w-3 animate-spin" />
           PROCESSING
         </div>
       )
     case 'failed':
       return (
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-red-500/10 px-2.5 py-0.5 text-xs font-medium text-red-500">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive">
           <XCircle className="h-3 w-3" />
           FAILED
         </div>

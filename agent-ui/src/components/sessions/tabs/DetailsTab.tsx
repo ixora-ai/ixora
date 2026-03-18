@@ -119,7 +119,7 @@ export function DetailsTab({ sessionData }: DetailsTabProps) {
                         aria-label="Copy session ID"
                       >
                         {copied ? (
-                          <Check className="h-3 w-3 text-green-500" />
+                          <Check className="h-3 w-3 text-positive" />
                         ) : (
                           <Copy className="h-3 w-3 text-muted-foreground" />
                         )}

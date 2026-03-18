@@ -74,7 +74,7 @@ export function SessionsTable({
     setActiveSessionId(session.session_id)
     setSessionDetailOpen(true)
     // Update URL without navigation (shallow) so the session ID is in the URL
-    window.history.pushState(
+    window.history.replaceState(
       null,
       '',
       `/sessions/${session.session_id}${window.location.search}`

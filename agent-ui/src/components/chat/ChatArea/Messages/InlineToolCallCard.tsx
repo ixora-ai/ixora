@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { ToolCall } from '@/types/os'
 import { cn } from '@/lib/utils'
 import Icon from '@/components/ui/icon'
@@ -67,11 +67,11 @@ const STATUS_CONFIG: Record<
     responseBorder: 'border-destructive/30 bg-destructive/10 text-destructive'
   },
   awaiting_approval: {
-    dot: 'animate-pulse bg-blue-500',
-    badge: 'bg-blue-500/20 text-blue-400',
+    dot: 'animate-pulse bg-info',
+    badge: 'bg-info/20 text-info',
     badgeText: 'Awaiting Approval',
-    border: 'border-blue-500/50 bg-blue-500/5',
-    responseBorder: 'border-blue-500/30 bg-blue-500/5 text-primary'
+    border: 'border-info/50 bg-info/5',
+    responseBorder: 'border-info/30 bg-info/5 text-primary'
   }
 }
 
@@ -83,6 +83,11 @@ export function InlineToolCallCard({
   onReject
 }: InlineToolCallCardProps) {
   const [isExpanded, setIsExpanded] = useState(isPendingConfirmation)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (isPendingConfirmation) setIsExpanded(true)
+  }, [isPendingConfirmation])
 
   const status = getToolStatus(toolCall, isInProgress, isPendingConfirmation)
   const config = STATUS_CONFIG[status]
@@ -96,6 +101,7 @@ export function InlineToolCallCard({
       {/* Header */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
+        aria-expanded={isExpanded}
         className="flex w-full items-center justify-between px-3 py-2 text-left transition-colors hover:bg-background-secondary/80"
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -185,11 +191,13 @@ export function InlineToolCallCard({
             <div className="mt-3 flex items-center gap-2">
               <Button
                 size="sm"
+                disabled={isSubmitting}
                 onClick={(e) => {
                   e.stopPropagation()
+                  setIsSubmitting(true)
                   onApprove(toolCall)
                 }}
-                className="h-7 gap-1.5 bg-positive/90 text-xs font-medium uppercase text-primary hover:bg-positive"
+                className="h-7 gap-1.5 bg-positive/90 text-xs font-medium uppercase text-primary hover:bg-positive disabled:opacity-50"
               >
                 <Icon type="check" size="xxs" />
                 Approve
@@ -197,11 +205,13 @@ export function InlineToolCallCard({
               <Button
                 size="sm"
                 variant="outline"
+                disabled={isSubmitting}
                 onClick={(e) => {
                   e.stopPropagation()
+                  setIsSubmitting(true)
                   onReject(toolCall)
                 }}
-                className="h-7 gap-1.5 border-destructive/50 text-xs font-medium uppercase text-destructive hover:bg-destructive/10"
+                className="h-7 gap-1.5 border-destructive/50 text-xs font-medium uppercase text-destructive hover:bg-destructive/10 disabled:opacity-50"
               >
                 <Icon type="x" size="xxs" />
                 Reject

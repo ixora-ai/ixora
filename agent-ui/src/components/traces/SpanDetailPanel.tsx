@@ -340,8 +340,8 @@ export function SpanDetailPanel({ span }: SpanDetailPanelProps) {
               className={cn(
                 'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium',
                 statusOk
-                  ? 'bg-green-500/10 text-green-400'
-                  : 'bg-red-500/10 text-red-400'
+                  ? 'bg-positive/10 text-positive'
+                  : 'bg-destructive/10 text-destructive'
               )}
             >
               {statusOk ? '✓ OK' : '✗ ERROR'}

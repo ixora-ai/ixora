@@ -137,7 +137,7 @@ function ToolCallItem({ tool, index }: { tool: ToolCallEntry; index: number }) {
             <p className="mb-1 font-dmmono text-[10px] font-medium uppercase text-muted">
               Arguments
             </p>
-            <pre className="max-h-48 overflow-auto rounded bg-black/30 p-2 font-dmmono text-[11px] text-primary/80">
+            <pre className="max-h-48 overflow-auto rounded bg-background-secondary p-2 font-dmmono text-[11px] text-primary/80">
               {JSON.stringify(tool.args, null, 2)}
             </pre>
           </div>
@@ -148,7 +148,7 @@ function ToolCallItem({ tool, index }: { tool: ToolCallEntry; index: number }) {
               <p className="mb-1 font-dmmono text-[10px] font-medium uppercase text-muted">
                 Duration
               </p>
-              <div className="flex items-center gap-2 rounded bg-black/30 px-2 py-1.5">
+              <div className="flex items-center gap-2 rounded bg-background-secondary px-2 py-1.5">
                 <span className="text-xs text-primary">
                   {tool.duration.toFixed(3)}s
                 </span>
@@ -170,7 +170,7 @@ function ToolCallItem({ tool, index }: { tool: ToolCallEntry; index: number }) {
                   ? 'border-destructive/30 bg-destructive/10 text-destructive'
                   : isRunning
                     ? 'border-amber-500/30 bg-amber-500/5 text-primary'
-                    : 'border-border bg-black/30 text-primary/80'
+                    : 'border-border bg-background-secondary text-primary/80'
               }`}
             >
               {isRunning ? (
@@ -250,7 +250,7 @@ export default function StudioChat({
 
         {/* Streamed content */}
         {content && (
-          <div className="prose prose-invert max-w-none text-sm">
+          <div className="prose dark:prose-invert max-w-none text-sm">
             <MarkdownRenderer>{content}</MarkdownRenderer>
           </div>
         )}

@@ -18,6 +18,9 @@ const ChatInput = () => {
   // Register continueRun in store so InlineToolCalls can access it
   useEffect(() => {
     useStore.getState().setContinueRunFn(continueRun)
+    return () => {
+      useStore.getState().setContinueRunFn(null)
+    }
   }, [continueRun])
   const [selectedAgent] = useQueryState('agent')
   const [teamId] = useQueryState('team')
