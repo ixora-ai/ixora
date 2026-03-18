@@ -37,11 +37,23 @@ export function useSessionDetail(
     setError(null)
 
     try {
+      // Look up agent/team from store to get model info and db_id
+      const agent = sessionEntry?.agent_id
+        ? agents.find((a) => a.id === sessionEntry.agent_id)
+        : undefined
+      const team = sessionEntry?.team_id
+        ? teams.find((t) => t.id === sessionEntry.team_id)
+        : undefined
+
+      // Derive db_id: URL param takes priority, then agent/team db_id from store
+      const effectiveDbId = dbId || agent?.db_id || team?.db_id || undefined
+      const effectiveMode = sessionEntry?.team_id ? 'team' : 'agent'
+
       const response = await getSessionAPI(
         selectedEndpoint,
-        mode,
+        effectiveMode,
         sessionId,
-        dbId || undefined,
+        effectiveDbId,
         authToken
       )
 
@@ -60,14 +72,6 @@ export function useSessionDetail(
         },
         { input_tokens: 0, output_tokens: 0, total_tokens: 0 } as RunMetrics
       )
-
-      // Look up agent/team from store to get model info
-      const agent = sessionEntry?.agent_id
-        ? agents.find((a) => a.id === sessionEntry.agent_id)
-        : undefined
-      const team = sessionEntry?.team_id
-        ? teams.find((t) => t.id === sessionEntry.team_id)
-        : undefined
       const model = agent?.model || team?.model
 
       const sessionDetail: SessionDetail = {
