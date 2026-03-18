@@ -22,13 +22,24 @@ const SORT_OPTIONS = ['date_desc', 'date_asc', 'name_asc', 'name_desc'] as const
 const TYPE_OPTIONS = ['agent', 'team', 'workflow'] as const
 
 export default function SessionsPage() {
-  const [sortBy] = useQueryState('sort_by', parseAsStringLiteral(SORT_OPTIONS).withDefault('date_desc'))
-  const [filterType] = useQueryState('type', parseAsStringLiteral(TYPE_OPTIONS).withDefault('agent'))
-  const [currentPage, setCurrentPage] = useQueryState('page', parseAsInteger.withDefault(1))
+  const [sortBy] = useQueryState(
+    'sort_by',
+    parseAsStringLiteral(SORT_OPTIONS).withDefault('date_desc')
+  )
+  const [filterType] = useQueryState(
+    'type',
+    parseAsStringLiteral(TYPE_OPTIONS).withDefault('agent')
+  )
+  const [currentPage, setCurrentPage] = useQueryState(
+    'page',
+    parseAsInteger.withDefault(1)
+  )
   const [allSessions, setAllSessions] = React.useState<SessionEntry[]>([])
 
   const sessionsPageLoading = useStore((state) => state.sessionsPageLoading)
-  const setSessionsPageLoading = useStore((state) => state.setSessionsPageLoading)
+  const setSessionsPageLoading = useStore(
+    (state) => state.setSessionsPageLoading
+  )
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
   const agents = useStore((state) => state.agents)
@@ -51,7 +62,9 @@ export default function SessionsPage() {
               authToken
             )
             if (response.data && Array.isArray(response.data)) {
-              allSessionsData.push(...response.data.map((s) => ({ ...s, agent_id: agent.id })))
+              allSessionsData.push(
+                ...response.data.map((s) => ({ ...s, agent_id: agent.id }))
+              )
             }
           }
         }
@@ -68,7 +81,9 @@ export default function SessionsPage() {
               authToken
             )
             if (response.data && Array.isArray(response.data)) {
-              allSessionsData.push(...response.data.map((s) => ({ ...s, team_id: team.id })))
+              allSessionsData.push(
+                ...response.data.map((s) => ({ ...s, team_id: team.id }))
+              )
             }
           }
         }
@@ -107,7 +122,8 @@ export default function SessionsPage() {
   // Use updated_at (falling back to created_at) to match the displayed date column
   const sortedSessions = React.useMemo(() => {
     const sessions = [...allSessions]
-    const getDate = (s: SessionEntry) => toMs(s.updated_at) || toMs(s.created_at)
+    const getDate = (s: SessionEntry) =>
+      toMs(s.updated_at) || toMs(s.created_at)
 
     switch (sortBy) {
       case 'date_desc':
@@ -151,8 +167,8 @@ export default function SessionsPage() {
 
   return (
     <div className="flex h-full">
-      <div className="flex-1 flex flex-col min-h-0 min-w-0">
-        <div className="flex flex-1 min-h-0 flex-col p-6 overflow-auto">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-6">
           <div className="mb-6 flex items-center justify-between">
             <h1 className="text-2xl font-semibold">Sessions</h1>
             <Button
@@ -162,7 +178,9 @@ export default function SessionsPage() {
               disabled={sessionsPageLoading}
               className="gap-2 text-xs uppercase text-muted-foreground"
             >
-              <RefreshCw className={cn('h-4 w-4', sessionsPageLoading && 'animate-spin')} />
+              <RefreshCw
+                className={cn('h-4 w-4', sessionsPageLoading && 'animate-spin')}
+              />
               Refresh
             </Button>
           </div>
@@ -186,7 +204,10 @@ export default function SessionsPage() {
           </div>
         </div>
       </div>
-      <SessionDetailPanel sessions={allSessions} onDeleteComplete={handleDeleteComplete} />
+      <SessionDetailPanel
+        sessions={allSessions}
+        onDeleteComplete={handleDeleteComplete}
+      />
     </div>
   )
 }

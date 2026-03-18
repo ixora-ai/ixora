@@ -52,9 +52,7 @@ export function ConfigSection({
             transition={{ duration: 0.2, ease: 'easeInOut' }}
             className="overflow-hidden"
           >
-            <div className="border-t border-border px-4 py-3">
-              {children}
-            </div>
+            <div className="border-t border-border px-4 py-3">{children}</div>
           </motion.div>
         )}
       </AnimatePresence>

@@ -26,10 +26,30 @@ interface AddContentDialogProps {
 const inputClassName =
   'w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm text-primary placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring'
 
-const CONTENT_TYPES: { id: ContentTypeOption; label: string; icon: React.ElementType; description: string }[] = [
-  { id: 'file', label: 'File', icon: FileText, description: 'Upload a document or file' },
-  { id: 'web', label: 'Web', icon: Globe, description: 'Add content from a URL' },
-  { id: 'text', label: 'Text', icon: Type, description: 'Add text content directly' }
+const CONTENT_TYPES: {
+  id: ContentTypeOption
+  label: string
+  icon: React.ElementType
+  description: string
+}[] = [
+  {
+    id: 'file',
+    label: 'File',
+    icon: FileText,
+    description: 'Upload a document or file'
+  },
+  {
+    id: 'web',
+    label: 'Web',
+    icon: Globe,
+    description: 'Add content from a URL'
+  },
+  {
+    id: 'text',
+    label: 'Text',
+    icon: Type,
+    description: 'Add text content directly'
+  }
 ]
 
 export function AddContentDialog({
@@ -39,7 +59,8 @@ export function AddContentDialog({
   onUploadComplete
 }: AddContentDialogProps) {
   const [step, setStep] = React.useState<'select' | 'form'>('select')
-  const [contentType, setContentType] = React.useState<ContentTypeOption>('file')
+  const [contentType, setContentType] =
+    React.useState<ContentTypeOption>('file')
   const [isUploading, setIsUploading] = React.useState(false)
 
   // Form fields
@@ -126,7 +147,9 @@ export function AddContentDialog({
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
           <DialogTitle>
-            {step === 'select' ? 'Add Content' : `Add ${contentType.charAt(0).toUpperCase() + contentType.slice(1)} Content`}
+            {step === 'select'
+              ? 'Add Content'
+              : `Add ${contentType.charAt(0).toUpperCase() + contentType.slice(1)} Content`}
           </DialogTitle>
         </DialogHeader>
 
@@ -222,10 +245,7 @@ export function AddContentDialog({
             </div>
 
             <div className="flex justify-between pt-2">
-              <Button
-                variant="ghost"
-                onClick={() => setStep('select')}
-              >
+              <Button variant="ghost" onClick={() => setStep('select')}>
                 Back
               </Button>
               <Button

@@ -51,7 +51,9 @@ export function EntityTile({ entity, entityType }: EntityTileProps) {
           {entity.model && (
             <div className="flex items-center gap-1.5 text-xs text-muted">
               {providerIcon && <Icon type={providerIcon} size="xxs" />}
-              <span className="truncate">{entity.model.model || entity.model.provider}</span>
+              <span className="truncate">
+                {entity.model.model || entity.model.provider}
+              </span>
             </div>
           )}
         </div>

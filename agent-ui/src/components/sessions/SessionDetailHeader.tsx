@@ -14,7 +14,10 @@ interface SessionDetailHeaderProps {
   onRefetch: () => void
 }
 
-export function SessionDetailHeader({ sessionData, onRefetch }: SessionDetailHeaderProps) {
+export function SessionDetailHeader({
+  sessionData,
+  onRefetch
+}: SessionDetailHeaderProps) {
   const [isEditing, setIsEditing] = React.useState(false)
   const [editedName, setEditedName] = React.useState('')
   const inputRef = React.useRef<HTMLInputElement>(null)
@@ -36,11 +39,13 @@ export function SessionDetailHeader({ sessionData, onRefetch }: SessionDetailHea
     const month = date.toLocaleDateString('en-US', { month: 'short' })
     const day = date.getDate()
     const year = date.getFullYear()
-    const time = date.toLocaleTimeString('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true
-    }).toLowerCase()
+    const time = date
+      .toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      })
+      .toLowerCase()
     return `${month} ${day}, ${year}, ${time}`
   }
 

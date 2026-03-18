@@ -34,7 +34,9 @@ export function KnowledgeDetailPanel({
   // Form state
   const [editedName, setEditedName] = React.useState('')
   const [editedDescription, setEditedDescription] = React.useState('')
-  const [editedMetadata, setEditedMetadata] = React.useState<[string, string][]>([])
+  const [editedMetadata, setEditedMetadata] = React.useState<
+    [string, string][]
+  >([])
 
   const knowledgeDetailOpen = useStore((state) => state.knowledgeDetailOpen)
   const activeKnowledgeId = useStore((state) => state.activeKnowledgeId)
@@ -134,10 +136,7 @@ export function KnowledgeDetailPanel({
             </div>
           </div>
 
-          <div
-            className="flex h-full flex-col"
-            style={{ width: panelWidth }}
-          >
+          <div className="flex h-full flex-col" style={{ width: panelWidth }}>
             <KnowledgeDetailHeader content={content} />
 
             <div className="flex-1 overflow-auto">

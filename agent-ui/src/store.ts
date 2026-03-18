@@ -49,7 +49,9 @@ interface Store {
   isPaused: boolean
   setIsPaused: (isPaused: boolean) => void
   continueRunFn: ((approvedTools: ToolCall[]) => Promise<void>) | null
-  setContinueRunFn: (fn: ((approvedTools: ToolCall[]) => Promise<void>) | null) => void
+  setContinueRunFn: (
+    fn: ((approvedTools: ToolCall[]) => Promise<void>) | null
+  ) => void
   isEndpointActive: boolean
   setIsEndpointActive: (isActive: boolean) => void
   isEndpointLoading: boolean
@@ -155,10 +157,12 @@ export const useStore = create<Store>()(
           ...(open ? { chatSessionsPanelOpen: false } : {})
         })),
       selectedToolCalls: [],
-      setSelectedToolCalls: (toolCalls) => set({ selectedToolCalls: toolCalls }),
+      setSelectedToolCalls: (toolCalls) =>
+        set({ selectedToolCalls: toolCalls }),
       // Streaming tool calls (live updates during streaming)
       streamingToolCalls: [],
-      setStreamingToolCalls: (toolCalls) => set({ streamingToolCalls: toolCalls }),
+      setStreamingToolCalls: (toolCalls) =>
+        set({ streamingToolCalls: toolCalls }),
       // Track which tool calls are in progress (started but not completed)
       inProgressToolCallIds: new Set<string>(),
       setInProgressToolCallIds: (ids) =>

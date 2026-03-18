@@ -3,7 +3,12 @@ import { useQueryState } from 'nuqs'
 
 import { getSessionAPI } from '@/api/os'
 import { useStore } from '@/store'
-import type { SessionDetail, SessionEntry, RunDetail, RunMetrics } from '@/types/os'
+import type {
+  SessionDetail,
+  SessionEntry,
+  RunDetail,
+  RunMetrics
+} from '@/types/os'
 
 interface UseSessionDetailReturn {
   sessionData: SessionDetail | null
@@ -16,7 +21,9 @@ export function useSessionDetail(
   sessionId: string | null,
   sessionEntry: SessionEntry | null
 ): UseSessionDetailReturn {
-  const [sessionData, setSessionData] = React.useState<SessionDetail | null>(null)
+  const [sessionData, setSessionData] = React.useState<SessionDetail | null>(
+    null
+  )
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState<Error | null>(null)
 
@@ -64,9 +71,12 @@ export function useSessionDetail(
       const aggregatedMetrics: RunMetrics = runs.reduce(
         (acc, run) => {
           if (run.metrics) {
-            acc.input_tokens = (acc.input_tokens || 0) + (run.metrics.input_tokens || 0)
-            acc.output_tokens = (acc.output_tokens || 0) + (run.metrics.output_tokens || 0)
-            acc.total_tokens = (acc.total_tokens || 0) + (run.metrics.total_tokens || 0)
+            acc.input_tokens =
+              (acc.input_tokens || 0) + (run.metrics.input_tokens || 0)
+            acc.output_tokens =
+              (acc.output_tokens || 0) + (run.metrics.output_tokens || 0)
+            acc.total_tokens =
+              (acc.total_tokens || 0) + (run.metrics.total_tokens || 0)
           }
           return acc
         },
@@ -90,11 +100,22 @@ export function useSessionDetail(
 
       setSessionData(sessionDetail)
     } catch (err) {
-      setError(err instanceof Error ? err : new Error('Failed to fetch session'))
+      setError(
+        err instanceof Error ? err : new Error('Failed to fetch session')
+      )
     } finally {
       setLoading(false)
     }
-  }, [sessionId, sessionEntry, selectedEndpoint, authToken, mode, dbId, agents, teams])
+  }, [
+    sessionId,
+    sessionEntry,
+    selectedEndpoint,
+    authToken,
+    mode,
+    dbId,
+    agents,
+    teams
+  ])
 
   React.useEffect(() => {
     fetchSession()

@@ -15,7 +15,13 @@ export interface TabsProps {
   className?: string
 }
 
-export function Tabs({ tabs, activeTab, onTabChange, variant = 'pill', className }: TabsProps) {
+export function Tabs({
+  tabs,
+  activeTab,
+  onTabChange,
+  variant = 'pill',
+  className
+}: TabsProps) {
   if (variant === 'underline') {
     return (
       <div className={cn('inline-flex h-9 items-center', className)}>
@@ -24,7 +30,7 @@ export function Tabs({ tabs, activeTab, onTabChange, variant = 'pill', className
             key={tab.id}
             onClick={() => onTabChange(tab.id)}
             className={cn(
-              'px-5 py-2 text-xs font-normal uppercase font-dmmono transition-colors hover:text-primary',
+              'px-5 py-2 font-dmmono text-xs font-normal uppercase transition-colors hover:text-primary',
               activeTab === tab.id
                 ? 'border-b border-primary text-primary'
                 : 'text-muted'
@@ -38,13 +44,18 @@ export function Tabs({ tabs, activeTab, onTabChange, variant = 'pill', className
   }
 
   return (
-    <div className={cn('inline-flex items-center gap-1 rounded-[10px] bg-accent p-1 h-9', className)}>
+    <div
+      className={cn(
+        'inline-flex h-9 items-center gap-1 rounded-[10px] bg-accent p-1',
+        className
+      )}
+    >
       {tabs.map((tab) => (
         <button
           key={tab.id}
           onClick={() => onTabChange(tab.id)}
           className={cn(
-            'px-4 py-1.5 text-xs font-medium uppercase font-dmmono rounded-lg transition-colors',
+            'rounded-lg px-4 py-1.5 font-dmmono text-xs font-medium uppercase transition-colors',
             activeTab === tab.id
               ? 'bg-background text-primary shadow-sm'
               : 'bg-transparent text-primary/80 hover:text-primary'

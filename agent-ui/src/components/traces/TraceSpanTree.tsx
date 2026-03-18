@@ -44,7 +44,11 @@ interface TraceSpanNodeProps {
   defaultExpanded?: boolean
 }
 
-function TraceSpanNode({ node, depth, defaultExpanded = true }: TraceSpanNodeProps) {
+function TraceSpanNode({
+  node,
+  depth,
+  defaultExpanded = true
+}: TraceSpanNodeProps) {
   const [expanded, setExpanded] = React.useState(defaultExpanded)
   const tracesActiveSpanId = useStore((state) => state.tracesActiveSpanId)
   const setTracesActiveSpanId = useStore((state) => state.setTracesActiveSpanId)
@@ -64,8 +68,7 @@ function TraceSpanNode({ node, depth, defaultExpanded = true }: TraceSpanNodePro
       return total > 0 ? total : null
     }
     // Child node — use per-step output tokens, fall back to total
-    const val =
-      node.metadata.output_tokens ?? node.metadata.total_output_tokens
+    const val = node.metadata.output_tokens ?? node.metadata.total_output_tokens
     return val ? Number(val) : null
   })()
 
@@ -73,7 +76,7 @@ function TraceSpanNode({ node, depth, defaultExpanded = true }: TraceSpanNodePro
     <div>
       <div
         className={cn(
-          'flex items-center gap-2 px-3 py-2 text-sm cursor-pointer transition-colors hover:bg-accent/20',
+          'flex cursor-pointer items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent/20',
           isActive && 'bg-brand/10'
         )}
         style={{ paddingLeft: `${depth * 20 + 12}px` }}
@@ -100,15 +103,15 @@ function TraceSpanNode({ node, depth, defaultExpanded = true }: TraceSpanNodePro
 
         {getNodeIcon(node.type)}
 
-        <span className="truncate flex-1">{node.name}</span>
+        <span className="flex-1 truncate">{node.name}</span>
 
         {outputTokens !== null && (
-          <span className="text-xs text-muted-foreground shrink-0">
+          <span className="shrink-0 text-xs text-muted-foreground">
             ⊙ {outputTokens.toLocaleString()}
           </span>
         )}
 
-        <span className="text-xs text-muted-foreground shrink-0 ml-2">
+        <span className="ml-2 shrink-0 text-xs text-muted-foreground">
           {formatDuration(node.duration)}
         </span>
       </div>
@@ -116,7 +119,7 @@ function TraceSpanNode({ node, depth, defaultExpanded = true }: TraceSpanNodePro
       {hasChildren && expanded && (
         <div className="relative">
           <div
-            className="absolute top-0 bottom-0 border-l border-border"
+            className="absolute bottom-0 top-0 border-l border-border"
             style={{ left: `${depth * 20 + 20}px` }}
           />
           {node.spans.map((child) => (
@@ -130,15 +133,20 @@ function TraceSpanNode({ node, depth, defaultExpanded = true }: TraceSpanNodePro
 
 export function TraceSpanTree({ tree, traceCount }: TraceSpanTreeProps) {
   return (
-    <div className="flex flex-col h-full">
-      <div className="px-4 py-3 border-b border-border">
-        <span className="text-xs font-dmmono uppercase text-muted-foreground">
+    <div className="flex h-full flex-col">
+      <div className="border-b border-border px-4 py-3">
+        <span className="font-dmmono text-xs uppercase text-muted-foreground">
           {traceCount} {traceCount === 1 ? 'trace' : 'traces'}
         </span>
       </div>
       <div className="flex-1 overflow-auto">
         {tree.map((node, index) => (
-          <TraceSpanNode key={node.id} node={node} depth={0} defaultExpanded={index === 0} />
+          <TraceSpanNode
+            key={node.id}
+            node={node}
+            depth={0}
+            defaultExpanded={index === 0}
+          />
         ))}
       </div>
     </div>

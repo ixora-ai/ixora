@@ -3,7 +3,11 @@ import AppSidebar from '@/components/Sidebar/AppSidebar'
 import { TopBar } from '@/components/TopBar/TopBar'
 import { Suspense } from 'react'
 
-export default function AppShellLayout({ children }: { children: React.ReactNode }) {
+export default function AppShellLayout({
+  children
+}: {
+  children: React.ReactNode
+}) {
   return (
     <Suspense fallback={<div className="flex h-screen bg-background" />}>
       <div className="flex h-screen bg-background py-3 pr-3">

@@ -14,13 +14,8 @@ import { ArrowLeft } from 'lucide-react'
 
 export function ConfigBreadcrumb() {
   const router = useRouter()
-  const {
-    configEntityId,
-    configEntityType,
-    setConfigEntityId,
-    agents,
-    teams
-  } = useStore()
+  const { configEntityId, configEntityType, setConfigEntityId, agents, teams } =
+    useStore()
 
   const entities = configEntityType === 'team' ? teams : agents
   const currentEntity = entities.find((e) => e.id === configEntityId)

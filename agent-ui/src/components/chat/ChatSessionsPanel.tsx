@@ -47,7 +47,9 @@ export function ChatSessionsPanel() {
 
   const { getSessions } = useSessionLoader()
 
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
+    null
+  )
   const [isScrolling, setIsScrolling] = useState(false)
   const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout>>(null)
 
@@ -87,7 +89,7 @@ export function ChatSessionsPanel() {
     <div
       className={cn(
         'flex h-full w-[320px] flex-shrink-0 flex-col border-l border-border bg-background',
-        'animate-in slide-in-from-right duration-200'
+        'duration-200 animate-in slide-in-from-right'
       )}
     >
       {/* Header */}
@@ -98,7 +100,9 @@ export function ChatSessionsPanel() {
             size="sm"
             className="rounded-lg bg-background-secondary p-1"
           />
-          <h2 className="text-sm font-medium uppercase text-primary">Sessions</h2>
+          <h2 className="text-sm font-medium uppercase text-primary">
+            Sessions
+          </h2>
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -135,7 +139,8 @@ export function ChatSessionsPanel() {
         {loading ? (
           <SkeletonList count={5} />
         ) : !isEndpointActive ||
-          (!isSessionsLoading && (!sessionsData || sessionsData.length === 0)) ? (
+          (!isSessionsLoading &&
+            (!sessionsData || sessionsData.length === 0)) ? (
           <SessionBlankState />
         ) : (
           <div className="flex flex-col gap-y-1">

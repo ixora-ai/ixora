@@ -15,7 +15,10 @@ const ChatBlankState = () => {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.2 }}
         >
-          <MessageSquareShare className="h-10 w-10 text-muted-foreground" strokeWidth={1.5} />
+          <MessageSquareShare
+            className="h-10 w-10 text-muted-foreground"
+            strokeWidth={1.5}
+          />
         </motion.div>
         <motion.h1
           initial={{ opacity: 0, y: 10 }}

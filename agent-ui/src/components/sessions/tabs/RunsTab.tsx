@@ -16,7 +16,7 @@ export function RunsTab({ sessionData, loading }: RunsTabProps) {
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-muted-foreground text-sm">Loading...</p>
+        <p className="text-sm text-muted-foreground">Loading...</p>
       </div>
     )
   }
@@ -24,7 +24,7 @@ export function RunsTab({ sessionData, loading }: RunsTabProps) {
   if (!sessionData) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-muted-foreground text-sm">No session selected</p>
+        <p className="text-sm text-muted-foreground">No session selected</p>
       </div>
     )
   }
@@ -34,7 +34,7 @@ export function RunsTab({ sessionData, loading }: RunsTabProps) {
   if (runs.length === 0) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-muted-foreground text-sm">No runs in this session</p>
+        <p className="text-sm text-muted-foreground">No runs in this session</p>
       </div>
     )
   }
@@ -42,7 +42,7 @@ export function RunsTab({ sessionData, loading }: RunsTabProps) {
   return (
     <div>
       <div className="border-b border-border px-4 py-3">
-        <p className="text-muted-foreground text-sm font-medium">
+        <p className="text-sm font-medium text-muted-foreground">
           {runs.length} Run{runs.length !== 1 ? 's' : ''}
         </p>
       </div>
@@ -54,7 +54,9 @@ export function RunsTab({ sessionData, loading }: RunsTabProps) {
             run={run}
             index={index}
             isExpanded={expandedRunId === run.run_id}
-            onToggle={() => setExpandedRunId(expandedRunId === run.run_id ? null : run.run_id)}
+            onToggle={() =>
+              setExpandedRunId(expandedRunId === run.run_id ? null : run.run_id)
+            }
           />
         ))}
       </div>

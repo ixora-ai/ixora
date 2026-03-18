@@ -160,7 +160,10 @@ export const MistralLogo: FC = ({ ...props }) => (
       d="M17.5454 4.31165H13.8052V8.05191H17.5454V4.31165Z"
       fill="currentColor"
     />
-    <path d="M10.065 4.31165H6.32471V8.05191H10.065V4.31165Z" fill="currentColor" />
+    <path
+      d="M10.065 4.31165H6.32471V8.05191H10.065V4.31165Z"
+      fill="currentColor"
+    />
     <path
       d="M13.8052 8.05188H10.0649V11.7921H13.8052V8.05188Z"
       fill="currentColor"
@@ -169,7 +172,10 @@ export const MistralLogo: FC = ({ ...props }) => (
       d="M17.5454 8.05188H13.8052V11.7921H17.5454V8.05188Z"
       fill="currentColor"
     />
-    <path d="M10.065 8.05188H6.32471V11.7921H10.065V8.05188Z" fill="currentColor" />
+    <path
+      d="M10.065 8.05188H6.32471V11.7921H10.065V8.05188Z"
+      fill="currentColor"
+    />
     <path
       opacity="0.7"
       d="M11.9351 11.7922H8.19482V15.5325H11.9351V11.7922Z"
@@ -723,7 +729,14 @@ export const TailwindTag: FC = ({ ...props }) => (
         fill="currentColor"
         shapeRendering="crispEdges"
       />
-      <rect x="16.1167" y="6" width="20" height="20" rx="5" fill="currentColor" />
+      <rect
+        x="16.1167"
+        y="6"
+        width="20"
+        height="20"
+        rx="5"
+        fill="currentColor"
+      />
       <mask
         id="mask0_2859_5313"
         // style="mask-type:luminance"

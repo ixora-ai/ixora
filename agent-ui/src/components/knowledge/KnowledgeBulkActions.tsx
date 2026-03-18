@@ -13,9 +13,14 @@ interface KnowledgeBulkActionsProps {
   onDeleteComplete: () => void
 }
 
-export function KnowledgeBulkActions({ dbId, onDeleteComplete }: KnowledgeBulkActionsProps) {
+export function KnowledgeBulkActions({
+  dbId,
+  onDeleteComplete
+}: KnowledgeBulkActionsProps) {
   const selectedKnowledgeIds = useStore((state) => state.selectedKnowledgeIds)
-  const setSelectedKnowledgeIds = useStore((state) => state.setSelectedKnowledgeIds)
+  const setSelectedKnowledgeIds = useStore(
+    (state) => state.setSelectedKnowledgeIds
+  )
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
 

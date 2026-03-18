@@ -12,7 +12,8 @@ import { X } from 'lucide-react'
 const ChatInput = () => {
   const { chatInputRef } = useStore()
 
-  const { handleStreamResponse, cancelRun, continueRun } = useAIChatStreamHandler()
+  const { handleStreamResponse, cancelRun, continueRun } =
+    useAIChatStreamHandler()
 
   // Register continueRun in store so InlineToolCalls can access it
   useEffect(() => {
@@ -73,9 +74,7 @@ const ChatInput = () => {
       ) : (
         <Button
           onClick={handleSubmit}
-          disabled={
-            !(selectedAgent || teamId) || !inputMessage.trim()
-          }
+          disabled={!(selectedAgent || teamId) || !inputMessage.trim()}
           size="icon"
           className="rounded-xl bg-primary p-5 text-primaryAccent"
         >

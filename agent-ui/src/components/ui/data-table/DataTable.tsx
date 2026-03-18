@@ -85,7 +85,7 @@ export function DataTable<T>({
     <div className="w-full">
       <div className="rounded-xl border border-border bg-primaryAccent">
         {itemCount !== undefined && (
-          <div className="px-4 pt-3 pb-1 text-sm text-muted-foreground">
+          <div className="px-4 pb-1 pt-3 text-sm text-muted-foreground">
             {itemCount} {itemCount === 1 ? 'item' : 'items'} in table
           </div>
         )}

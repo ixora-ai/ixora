@@ -47,8 +47,7 @@ export const APIRoutes = {
     `${agentOSUrl}/traces/${traceId}`,
 
   // Knowledge
-  GetKnowledgeConfig: (agentOSUrl: string) =>
-    `${agentOSUrl}/knowledge/config`,
+  GetKnowledgeConfig: (agentOSUrl: string) => `${agentOSUrl}/knowledge/config`,
   ListKnowledgeContent: (agentOSUrl: string) =>
     `${agentOSUrl}/knowledge/content`,
   GetKnowledgeContent: (agentOSUrl: string, contentId: string) =>

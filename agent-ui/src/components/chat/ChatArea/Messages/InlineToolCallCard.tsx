@@ -28,13 +28,16 @@ function getToolStatus(
   return 'pending'
 }
 
-const STATUS_CONFIG: Record<ToolStatus, {
-  dot: string
-  badge: string
-  badgeText: string
-  border: string
-  responseBorder: string
-}> = {
+const STATUS_CONFIG: Record<
+  ToolStatus,
+  {
+    dot: string
+    badge: string
+    badgeText: string
+    border: string
+    responseBorder: string
+  }
+> = {
   pending: {
     dot: 'animate-pulse bg-muted-foreground',
     badge: 'bg-muted/30 text-muted-foreground',
@@ -101,11 +104,15 @@ export function InlineToolCallCard({
             {toolCall.tool_name}
           </span>
           {executionTime && (
-            <span className="shrink-0 text-xs text-secondary">{executionTime}</span>
+            <span className="shrink-0 text-xs text-secondary">
+              {executionTime}
+            </span>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <span className={cn('rounded-full px-2 py-0.5 text-[10px]', config.badge)}>
+          <span
+            className={cn('rounded-full px-2 py-0.5 text-[10px]', config.badge)}
+          >
             {config.badgeText}
           </span>
           <Icon
@@ -136,13 +143,15 @@ export function InlineToolCallCard({
             </p>
             <pre
               className={cn(
-                'max-h-64 min-h-[1.5rem] overflow-auto rounded border p-2 font-dmmono text-xs whitespace-pre-wrap break-words',
+                'max-h-64 min-h-[1.5rem] overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-dmmono text-xs',
                 config.responseBorder
               )}
             >
               {(() => {
                 if (status === 'awaiting_approval' || status === 'pending') {
-                  return <span className="text-secondary/50 italic">Pending...</span>
+                  return (
+                    <span className="italic text-secondary/50">Pending...</span>
+                  )
                 }
                 if (status === 'running') {
                   return (
@@ -154,7 +163,9 @@ export function InlineToolCallCard({
                 }
                 const response = toolCall.result || toolCall.content
                 if (!response) {
-                  return <span className="text-secondary/50 italic">Pending...</span>
+                  return (
+                    <span className="italic text-secondary/50">Pending...</span>
+                  )
                 }
                 if (typeof response === 'string') {
                   try {

@@ -28,8 +28,14 @@ const SORT_VALUES = ['date_desc', 'date_asc', 'name_asc', 'name_desc'] as const
 const TYPE_VALUES = ['agent', 'team', 'workflow'] as const
 
 export function SessionsFilterBar() {
-  const [sortBy, setSortBy] = useQueryState('sort_by', parseAsStringLiteral(SORT_VALUES).withDefault('date_desc'))
-  const [filterType, setFilterType] = useQueryState('type', parseAsStringLiteral(TYPE_VALUES).withDefault('agent'))
+  const [sortBy, setSortBy] = useQueryState(
+    'sort_by',
+    parseAsStringLiteral(SORT_VALUES).withDefault('date_desc')
+  )
+  const [filterType, setFilterType] = useQueryState(
+    'type',
+    parseAsStringLiteral(TYPE_VALUES).withDefault('agent')
+  )
 
   return (
     <div className="flex items-center justify-between pb-4">
@@ -38,7 +44,7 @@ export function SessionsFilterBar() {
         <Select
           value={sortBy}
           onValueChange={(value) =>
-            setSortBy(value as typeof SORT_VALUES[number])
+            setSortBy(value as (typeof SORT_VALUES)[number])
           }
         >
           <SelectTrigger className="w-[180px]">
@@ -56,7 +62,7 @@ export function SessionsFilterBar() {
       <Tabs
         tabs={TYPE_TABS}
         activeTab={filterType}
-        onTabChange={(id) => setFilterType(id as typeof TYPE_VALUES[number])}
+        onTabChange={(id) => setFilterType(id as (typeof TYPE_VALUES)[number])}
       />
     </div>
   )

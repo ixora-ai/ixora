@@ -68,9 +68,11 @@ export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
       <div className="flex flex-col gap-1.5">
         {toolCalls.map((toolCall, index) => {
           const toolCallId =
-            toolCall.tool_call_id || `${toolCall.tool_name}-${toolCall.created_at}`
+            toolCall.tool_call_id ||
+            `${toolCall.tool_name}-${toolCall.created_at}`
           const isInProgress = inProgressToolCallIds.has(toolCallId)
-          const isPendingConfirmation = isPaused && !!toolCall.requires_confirmation && !toolCall.confirmed
+          const isPendingConfirmation =
+            isPaused && !!toolCall.requires_confirmation && !toolCall.confirmed
           return (
             <InlineToolCallCard
               key={toolCallId || `${toolCall.tool_name}-${index}`}

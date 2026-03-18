@@ -25,9 +25,7 @@ const SidebarHeader = ({ isCollapsed }: { isCollapsed: boolean }) => (
   <div className="flex items-center gap-2">
     <Icon type="agno" size="xs" />
     {!isCollapsed && (
-      <span className="text-xs font-medium uppercase text-primary">
-        iXora
-      </span>
+      <span className="text-xs font-medium uppercase text-primary">iXora</span>
     )}
   </div>
 )

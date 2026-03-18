@@ -1,7 +1,14 @@
 'use client'
 
 import * as React from 'react'
-import { Globe, FileText, Type, CheckCircle2, XCircle, Loader2 } from 'lucide-react'
+import {
+  Globe,
+  FileText,
+  Type,
+  CheckCircle2,
+  XCircle,
+  Loader2
+} from 'lucide-react'
 
 import { DataTable, type Column } from '@/components/ui/data-table'
 import { useStore } from '@/store'
@@ -13,7 +20,13 @@ interface KnowledgeTableProps {
   totalCount?: number
 }
 
-function ContentTypeCell({ type, linkedTo }: { type: string | null; linkedTo: string | null }) {
+function ContentTypeCell({
+  type,
+  linkedTo
+}: {
+  type: string | null
+  linkedTo: string | null
+}) {
   if (linkedTo) {
     return (
       <div className="flex items-center gap-2 text-muted-foreground">
@@ -86,11 +99,19 @@ function formatDate(dateStr: string) {
   )
 }
 
-export function KnowledgeTable({ content, loading, totalCount }: KnowledgeTableProps) {
+export function KnowledgeTable({
+  content,
+  loading,
+  totalCount
+}: KnowledgeTableProps) {
   const selectedKnowledgeIds = useStore((state) => state.selectedKnowledgeIds)
-  const setSelectedKnowledgeIds = useStore((state) => state.setSelectedKnowledgeIds)
+  const setSelectedKnowledgeIds = useStore(
+    (state) => state.setSelectedKnowledgeIds
+  )
   const setActiveKnowledgeId = useStore((state) => state.setActiveKnowledgeId)
-  const setKnowledgeDetailOpen = useStore((state) => state.setKnowledgeDetailOpen)
+  const setKnowledgeDetailOpen = useStore(
+    (state) => state.setKnowledgeDetailOpen
+  )
   const activeKnowledgeId = useStore((state) => state.activeKnowledgeId)
   const knowledgeDetailOpen = useStore((state) => state.knowledgeDetailOpen)
 
@@ -105,7 +126,9 @@ export function KnowledgeTable({ content, loading, totalCount }: KnowledgeTableP
     {
       key: 'type',
       header: 'CONTENT TYPE',
-      render: (item) => <ContentTypeCell type={item.type} linkedTo={item.linked_to} />,
+      render: (item) => (
+        <ContentTypeCell type={item.type} linkedTo={item.linked_to} />
+      ),
       width: '140px'
     },
     {
@@ -118,7 +141,9 @@ export function KnowledgeTable({ content, loading, totalCount }: KnowledgeTableP
       key: 'updated_at',
       header: 'UPDATED AT',
       render: (item) => (
-        <div className="text-muted-foreground">{formatDate(item.updated_at)}</div>
+        <div className="text-muted-foreground">
+          {formatDate(item.updated_at)}
+        </div>
       ),
       align: 'right',
       width: '200px'

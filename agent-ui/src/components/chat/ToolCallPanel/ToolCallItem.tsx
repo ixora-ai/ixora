@@ -11,7 +11,11 @@ interface ToolCallItemProps {
   isInProgress?: boolean
 }
 
-export function ToolCallItem({ toolCall, index, isInProgress = false }: ToolCallItemProps) {
+export function ToolCallItem({
+  toolCall,
+  index,
+  isInProgress = false
+}: ToolCallItemProps) {
   const [isExpanded, setIsExpanded] = useState(false)
 
   const hasError = toolCall.tool_call_error
@@ -58,7 +62,7 @@ export function ToolCallItem({ toolCall, index, isInProgress = false }: ToolCall
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-warning" />
               Running
             </span>
-          ) : (toolCall.result || toolCall.content) ? (
+          ) : toolCall.result || toolCall.content ? (
             <span className="rounded-full bg-positive/20 px-2 py-0.5 text-xs text-positive">
               Success
             </span>
@@ -120,7 +124,7 @@ export function ToolCallItem({ toolCall, index, isInProgress = false }: ToolCall
             </p>
             <pre
               className={cn(
-                'max-h-64 min-h-[2rem] overflow-auto rounded border p-2 font-dmmono text-xs whitespace-pre-wrap break-words',
+                'max-h-64 min-h-[2rem] overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-dmmono text-xs',
                 hasError
                   ? 'border-destructive/30 bg-destructive/10 text-destructive'
                   : isInProgress
@@ -141,7 +145,11 @@ export function ToolCallItem({ toolCall, index, isInProgress = false }: ToolCall
                 // Check result field first (API response), then content field (legacy)
                 const response = toolCall.result || toolCall.content
                 if (!response) {
-                  return <span className="text-secondary/50 italic">Pending response...</span>
+                  return (
+                    <span className="italic text-secondary/50">
+                      Pending response...
+                    </span>
+                  )
                 }
                 // Try to parse and pretty-print JSON
                 if (typeof response === 'string') {

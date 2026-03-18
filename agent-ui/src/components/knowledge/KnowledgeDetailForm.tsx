@@ -63,7 +63,9 @@ function ContentTypeDisplay({ content }: { content: KnowledgeContent }) {
       <FileText className="h-4 w-4 text-muted-foreground" />
       <span>File</span>
       {content.type && (
-        <span className="ml-2 text-xs text-muted-foreground">{content.type}</span>
+        <span className="ml-2 text-xs text-muted-foreground">
+          {content.type}
+        </span>
       )}
     </div>
   )

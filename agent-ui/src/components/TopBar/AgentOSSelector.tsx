@@ -54,13 +54,16 @@ export function AgentOSSelector() {
       setSavedEndpoints([initial])
       setActiveEndpointId(id)
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMounted])
 
   // Click-outside handler
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target as Node)
+      ) {
         setIsOpen(false)
         setEditingId(null)
         setIsAdding(false)
@@ -87,7 +90,16 @@ export function AgentOSSelector() {
       setMessages([])
       setIsOpen(false)
     },
-    [setActiveEndpointId, setSelectedEndpoint, setAuthToken, setAgentId, setSessionId, setAgents, setSessionsData, setMessages]
+    [
+      setActiveEndpointId,
+      setSelectedEndpoint,
+      setAuthToken,
+      setAgentId,
+      setSessionId,
+      setAgents,
+      setSessionsData,
+      setMessages
+    ]
   )
 
   const handleStartEdit = (ep: EndpointConfig, e: React.MouseEvent) => {
@@ -186,7 +198,9 @@ export function AgentOSSelector() {
         <div className="absolute left-0 top-full z-50 mt-1 w-72 rounded-lg border border-border bg-background shadow-lg">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
-            <span className="text-xs font-medium uppercase text-muted">AgentOS</span>
+            <span className="text-xs font-medium uppercase text-muted">
+              AgentOS
+            </span>
             <Button
               variant="ghost"
               size="icon"
@@ -210,7 +224,9 @@ export function AgentOSSelector() {
                     <input
                       type="text"
                       value={editForm.name}
-                      onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                      onChange={(e) =>
+                        setEditForm((f) => ({ ...f, name: e.target.value }))
+                      }
                       onKeyDown={handleEditKeyDown}
                       placeholder="Name"
                       className="h-7 rounded border border-border bg-background px-2 text-xs text-primary"
@@ -219,7 +235,9 @@ export function AgentOSSelector() {
                     <input
                       type="text"
                       value={editForm.url}
-                      onChange={(e) => setEditForm((f) => ({ ...f, url: e.target.value }))}
+                      onChange={(e) =>
+                        setEditForm((f) => ({ ...f, url: e.target.value }))
+                      }
                       onKeyDown={handleEditKeyDown}
                       placeholder="URL (e.g. http://localhost:7777)"
                       className="h-7 rounded border border-border bg-background px-2 text-xs text-primary"
@@ -227,7 +245,12 @@ export function AgentOSSelector() {
                     <input
                       type="password"
                       value={editForm.authToken}
-                      onChange={(e) => setEditForm((f) => ({ ...f, authToken: e.target.value }))}
+                      onChange={(e) =>
+                        setEditForm((f) => ({
+                          ...f,
+                          authToken: e.target.value
+                        }))
+                      }
                       onKeyDown={handleEditKeyDown}
                       placeholder="Auth token (optional)"
                       className="h-7 rounded border border-border bg-background px-2 text-xs text-primary"
@@ -282,7 +305,11 @@ export function AgentOSSelector() {
                     </div>
                     <div className="flex items-center gap-1">
                       {ep.id === activeEndpointId && (
-                        <Icon type="check" size="xxs" className="text-primary" />
+                        <Icon
+                          type="check"
+                          size="xxs"
+                          className="text-primary"
+                        />
                       )}
                       <button
                         className="rounded p-0.5 transition-colors hover:bg-background"
@@ -302,7 +329,9 @@ export function AgentOSSelector() {
                 <input
                   type="text"
                   value={editForm.name}
-                  onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                  onChange={(e) =>
+                    setEditForm((f) => ({ ...f, name: e.target.value }))
+                  }
                   onKeyDown={handleEditKeyDown}
                   placeholder="Name (e.g. My AgentOS)"
                   className="h-7 rounded border border-border bg-background px-2 text-xs text-primary"
@@ -311,7 +340,9 @@ export function AgentOSSelector() {
                 <input
                   type="text"
                   value={editForm.url}
-                  onChange={(e) => setEditForm((f) => ({ ...f, url: e.target.value }))}
+                  onChange={(e) =>
+                    setEditForm((f) => ({ ...f, url: e.target.value }))
+                  }
                   onKeyDown={handleEditKeyDown}
                   placeholder="URL (e.g. http://localhost:7777)"
                   className="h-7 rounded border border-border bg-background px-2 text-xs text-primary"
@@ -319,7 +350,9 @@ export function AgentOSSelector() {
                 <input
                   type="password"
                   value={editForm.authToken}
-                  onChange={(e) => setEditForm((f) => ({ ...f, authToken: e.target.value }))}
+                  onChange={(e) =>
+                    setEditForm((f) => ({ ...f, authToken: e.target.value }))
+                  }
                   onKeyDown={handleEditKeyDown}
                   placeholder="Auth token (optional)"
                   className="h-7 rounded border border-border bg-background px-2 text-xs text-primary"

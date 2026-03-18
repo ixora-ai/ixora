@@ -40,7 +40,9 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export function KnowledgeDetailHeader({ content }: KnowledgeDetailHeaderProps) {
-  const setKnowledgeDetailOpen = useStore((state) => state.setKnowledgeDetailOpen)
+  const setKnowledgeDetailOpen = useStore(
+    (state) => state.setKnowledgeDetailOpen
+  )
   const setActiveKnowledgeId = useStore((state) => state.setActiveKnowledgeId)
 
   const handleClose = () => {

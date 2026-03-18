@@ -135,7 +135,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       onClick={handleCopy}
-      className="p-1 text-muted-foreground hover:text-primary transition-colors"
+      className="p-1 text-muted-foreground transition-colors hover:text-primary"
       title="Copy to clipboard"
     >
       {copied ? (
@@ -188,16 +188,16 @@ function ContentSection({
       <div className="flex items-center justify-between px-4 py-2">
         <button
           onClick={() => setCollapsed(!collapsed)}
-          className="text-xs font-dmmono uppercase text-muted-foreground hover:text-primary transition-colors"
+          className="font-dmmono text-xs uppercase text-muted-foreground transition-colors hover:text-primary"
         >
           {collapsed ? '▸' : '▾'} {label}
         </button>
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-[10px] bg-accent p-1 h-7">
+          <div className="inline-flex h-7 items-center gap-1 rounded-[10px] bg-accent p-1">
             <button
               onClick={() => setDisplayMode('text')}
               className={cn(
-                'px-2 py-1 text-[10px] font-normal uppercase font-dmmono rounded-lg transition-colors',
+                'rounded-lg px-2 py-1 font-dmmono text-[10px] font-normal uppercase transition-colors',
                 displayMode === 'text'
                   ? 'bg-background text-primary shadow-sm'
                   : 'text-primary/80 hover:text-primary'
@@ -208,7 +208,7 @@ function ContentSection({
             <button
               onClick={() => setDisplayMode('formatted')}
               className={cn(
-                'px-2 py-1 text-[10px] font-normal uppercase font-dmmono rounded-lg transition-colors',
+                'rounded-lg px-2 py-1 font-dmmono text-[10px] font-normal uppercase transition-colors',
                 displayMode === 'formatted'
                   ? 'bg-background text-primary shadow-sm'
                   : 'text-primary/80 hover:text-primary'
@@ -221,17 +221,17 @@ function ContentSection({
       </div>
       {!collapsed && (
         <div className="px-4 pb-3">
-          <div className="rounded-lg bg-accent/50 p-4 relative">
+          <div className="relative rounded-lg bg-accent/50 p-4">
             {useMarkdown ? (
-              <div className="text-sm pr-8">
+              <div className="pr-8 text-sm">
                 <MarkdownRenderer>{displayContent}</MarkdownRenderer>
               </div>
             ) : (
-              <pre className="text-sm overflow-auto whitespace-pre-wrap break-words pr-8">
+              <pre className="overflow-auto whitespace-pre-wrap break-words pr-8 text-sm">
                 {displayContent}
               </pre>
             )}
-            <div className="absolute top-3 right-3">
+            <div className="absolute right-3 top-3">
               <CopyButton text={displayContent} />
             </div>
           </div>
@@ -264,16 +264,14 @@ function MetadataPanel({ span }: { span: TraceNode }) {
   }
 
   const formatKey = (key: string) =>
-    key
-      .replace(/_/g, ' ')
-      .replace(/\b\w/g, (c) => c.toUpperCase())
+    key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
   return (
     <div className="rounded-xl border border-border bg-primaryAccent">
       <table className="w-full border-collapse">
         <thead>
           <tr>
-            <th className="border-b border-border px-4 py-3 text-left font-dmmono text-xs font-normal uppercase text-muted w-1/3">
+            <th className="w-1/3 border-b border-border px-4 py-3 text-left font-dmmono text-xs font-normal uppercase text-muted">
               Key
             </th>
             <th className="border-b border-border px-4 py-3 text-left font-dmmono text-xs font-normal uppercase text-muted">
@@ -293,7 +291,7 @@ function MetadataPanel({ span }: { span: TraceNode }) {
               <td className="px-4 py-3 text-sm text-muted-foreground">
                 {formatKey(key)}
               </td>
-              <td className="px-4 py-3 text-sm font-mono">
+              <td className="px-4 py-3 font-mono text-sm">
                 {typeof value === 'object'
                   ? JSON.stringify(value)
                   : String(value ?? '-')}
@@ -312,7 +310,9 @@ export function SpanDetailPanel({ span }: SpanDetailPanelProps) {
   if (!span) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-muted-foreground">Select a span to view details</p>
+        <p className="text-sm text-muted-foreground">
+          Select a span to view details
+        </p>
       </div>
     )
   }
@@ -327,12 +327,12 @@ export function SpanDetailPanel({ span }: SpanDetailPanelProps) {
     span.output || (isRootSpan ? synthesizeRootContent(span, 'Output') : null)
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full flex-col">
       {/* Header */}
       <div className="border-b border-border px-4 py-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium truncate">{span.name}</h3>
-          <div className="flex items-center gap-3 shrink-0">
+          <h3 className="truncate text-sm font-medium">{span.name}</h3>
+          <div className="flex shrink-0 items-center gap-3">
             <span className="text-xs text-muted-foreground">
               LATENCY {formatDuration(span.duration)}
             </span>
@@ -367,9 +367,23 @@ export function SpanDetailPanel({ span }: SpanDetailPanelProps) {
       <div className="flex-1 overflow-auto">
         {activeTab === 'info' && (
           <div>
-            <ContentSection label="Input" content={inputContent} isRootSpan={isRootSpan} />
-            <ContentSection label="Output" content={outputContent} isRootSpan={isRootSpan} />
-            {span.error && <ContentSection label="Error" content={span.error} isRootSpan={isRootSpan} />}
+            <ContentSection
+              label="Input"
+              content={inputContent}
+              isRootSpan={isRootSpan}
+            />
+            <ContentSection
+              label="Output"
+              content={outputContent}
+              isRootSpan={isRootSpan}
+            />
+            {span.error && (
+              <ContentSection
+                label="Error"
+                content={span.error}
+                isRootSpan={isRootSpan}
+              />
+            )}
           </div>
         )}
         {activeTab === 'metadata' && (

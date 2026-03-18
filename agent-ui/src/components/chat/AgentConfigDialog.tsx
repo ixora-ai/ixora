@@ -17,7 +17,10 @@ interface AgentConfigDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-export function AgentConfigDialog({ open, onOpenChange }: AgentConfigDialogProps) {
+export function AgentConfigDialog({
+  open,
+  onOpenChange
+}: AgentConfigDialogProps) {
   const { mode, agents, teams } = useStore()
   const [agentId] = useQueryState('agent')
   const [teamId] = useQueryState('team')
@@ -73,10 +76,15 @@ export function AgentConfigDialog({ open, onOpenChange }: AgentConfigDialogProps
                   </span>
                 </div>
               </div>
-              <ConfigRow label="Provider" value={entity.model.provider || '-'} />
+              <ConfigRow
+                label="Provider"
+                value={entity.model.provider || '-'}
+              />
             </>
           )}
-          {entity.db_id && <ConfigRow label="Database ID" value={entity.db_id} />}
+          {entity.db_id && (
+            <ConfigRow label="Database ID" value={entity.db_id} />
+          )}
         </div>
       </DialogContent>
     </Dialog>
