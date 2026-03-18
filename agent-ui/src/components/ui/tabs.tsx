@@ -26,7 +26,7 @@ export function Tabs({ tabs, activeTab, onTabChange, variant = 'pill', className
             className={cn(
               'px-5 py-2 text-xs font-normal uppercase font-dmmono transition-colors hover:text-primary',
               activeTab === tab.id
-                ? 'border-b border-white text-white'
+                ? 'border-b border-primary text-primary'
                 : 'text-muted'
             )}
           >
@@ -46,8 +46,8 @@ export function Tabs({ tabs, activeTab, onTabChange, variant = 'pill', className
           className={cn(
             'px-4 py-1.5 text-xs font-medium uppercase font-dmmono rounded-lg transition-colors',
             activeTab === tab.id
-              ? 'bg-background text-white shadow-sm'
-              : 'bg-transparent text-white/80 hover:text-white'
+              ? 'bg-background text-primary shadow-sm'
+              : 'bg-transparent text-primary/80 hover:text-primary'
           )}
         >
           {tab.label}

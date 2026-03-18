@@ -104,7 +104,7 @@ export function SessionDetailHeader({ sessionData, onRefetch }: SessionDetailHea
               onChange={(e) => setEditedName(e.target.value)}
               onBlur={handleSaveName}
               onKeyDown={handleKeyDown}
-              className="mt-1 w-full border-b border-border bg-transparent p-2 text-[26px] font-semibold text-primary focus:border-white focus:outline-none"
+              className="mt-1 w-full border-b border-border bg-transparent p-2 text-[26px] font-semibold text-primary focus:border-primary focus:outline-none"
             />
           ) : (
             <h2

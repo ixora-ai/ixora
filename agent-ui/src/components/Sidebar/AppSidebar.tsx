@@ -1,6 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { usePathname } from 'next/navigation'
+import { useTheme } from 'next-themes'
 import { motion } from 'framer-motion'
 import {
   Home,
@@ -12,7 +13,9 @@ import {
   BarChart3,
   Workflow,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Sun,
+  Moon
 } from 'lucide-react'
 import Icon from '@/components/ui/icon'
 import { SidebarNavItem } from './SidebarNavItem'
@@ -22,7 +25,7 @@ const SidebarHeader = ({ isCollapsed }: { isCollapsed: boolean }) => (
   <div className="flex items-center gap-2">
     <Icon type="agno" size="xs" />
     {!isCollapsed && (
-      <span className="text-xs font-medium uppercase text-white">
+      <span className="text-xs font-medium uppercase text-primary">
         iAssist UI
       </span>
     )}
@@ -32,6 +35,7 @@ const SidebarHeader = ({ isCollapsed }: { isCollapsed: boolean }) => (
 export default function AppSidebar() {
   const pathname = usePathname()
   const [isCollapsed, setIsCollapsed] = useState(false)
+  const { theme, setTheme } = useTheme()
 
   const navItems = [
     { icon: Home, label: 'Home', href: '/' },
@@ -49,9 +53,13 @@ export default function AppSidebar() {
     return pathname === href || pathname.startsWith(href + '/')
   }
 
+  const toggleTheme = () => {
+    setTheme(theme === 'dark' ? 'light' : 'dark')
+  }
+
   return (
     <motion.aside
-      className="relative flex h-screen shrink-0 flex-col overflow-hidden bg-background px-2 py-3 font-dmmono"
+      className="relative flex h-screen shrink-0 flex-col justify-between overflow-hidden bg-background px-2 py-3 font-dmmono"
       initial={{ width: '16rem' }}
       animate={{ width: isCollapsed ? '4rem' : '16rem' }}
       transition={{ type: 'spring', stiffness: 300, damping: 30 }}
@@ -87,6 +95,28 @@ export default function AppSidebar() {
             />
           ))}
         </nav>
+      </div>
+
+      {/* Theme Toggle */}
+      <div className="px-1 pb-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggleTheme}
+          className="size-9 w-full justify-start gap-2 px-3 text-muted hover:bg-accent hover:text-foreground"
+          title={isCollapsed ? 'Toggle theme' : undefined}
+        >
+          {theme === 'dark' ? (
+            <Sun className="size-4 shrink-0" />
+          ) : (
+            <Moon className="size-4 shrink-0" />
+          )}
+          {!isCollapsed && (
+            <span className="text-xs font-medium uppercase">
+              {theme === 'dark' ? 'Light' : 'Dark'}
+            </span>
+          )}
+        </Button>
       </div>
     </motion.aside>
   )

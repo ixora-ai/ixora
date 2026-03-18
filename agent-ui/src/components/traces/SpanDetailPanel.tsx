@@ -199,8 +199,8 @@ function ContentSection({
               className={cn(
                 'px-2 py-1 text-[10px] font-normal uppercase font-dmmono rounded-lg transition-colors',
                 displayMode === 'text'
-                  ? 'bg-background text-white shadow-sm'
-                  : 'text-white/80 hover:text-white'
+                  ? 'bg-background text-primary shadow-sm'
+                  : 'text-primary/80 hover:text-primary'
               )}
             >
               TEXT
@@ -210,8 +210,8 @@ function ContentSection({
               className={cn(
                 'px-2 py-1 text-[10px] font-normal uppercase font-dmmono rounded-lg transition-colors',
                 displayMode === 'formatted'
-                  ? 'bg-background text-white shadow-sm'
-                  : 'text-white/80 hover:text-white'
+                  ? 'bg-background text-primary shadow-sm'
+                  : 'text-primary/80 hover:text-primary'
               )}
             >
               FORMATTED

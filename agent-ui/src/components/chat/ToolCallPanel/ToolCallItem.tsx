@@ -125,7 +125,7 @@ export function ToolCallItem({ toolCall, index, isInProgress = false }: ToolCall
                   ? 'border-destructive/30 bg-destructive/10 text-destructive'
                   : isInProgress
                     ? 'border-warning/30 bg-warning/5 text-primary'
-                    : 'border-border bg-[#1a1a1c] text-primary'
+                    : 'border-border bg-background text-primary'
               )}
             >
               {(() => {

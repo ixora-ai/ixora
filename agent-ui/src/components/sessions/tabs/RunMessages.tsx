@@ -80,7 +80,7 @@ export function RunMessages({ run, mode }: RunMessagesProps) {
           </div>
           <div className="flex flex-wrap gap-2 pl-6">
             {run.tools.map((tool, idx) => (
-              <div key={idx} className="rounded-lg bg-accent px-2 py-0.5 text-xs text-white/80">
+              <div key={idx} className="rounded-lg bg-accent px-2 py-0.5 text-xs text-primary/80">
                 {tool.tool_name}
               </div>
             ))}

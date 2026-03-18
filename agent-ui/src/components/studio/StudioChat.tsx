@@ -77,16 +77,16 @@ function ToolCallItem({ tool, index }: { tool: ToolCallEntry; index: number }) {
           ? 'border-destructive/50 bg-destructive/10'
           : isRunning
             ? 'border-amber-500/50 bg-amber-500/10'
-            : 'border-white/10 bg-[#1a1a1e]'
+            : 'border-border bg-background'
       }`}
     >
       {/* Header — click to expand */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
-        className="flex w-full items-center justify-between p-3 text-left transition-colors hover:bg-white/5"
+        className="flex w-full items-center justify-between p-3 text-left transition-colors hover:bg-primary/5"
       >
         <div className="flex items-center gap-3">
-          <span className="flex h-5 w-5 items-center justify-center rounded bg-white/10 font-dmmono text-[10px] text-muted">
+          <span className="flex h-5 w-5 items-center justify-center rounded bg-primary/10 font-dmmono text-[10px] text-muted">
             {index + 1}
           </span>
           <div className="flex flex-col">
@@ -131,7 +131,7 @@ function ToolCallItem({ tool, index }: { tool: ToolCallEntry; index: number }) {
 
       {/* Expanded detail */}
       {isExpanded && (
-        <div className="space-y-3 border-t border-white/10 p-3">
+        <div className="space-y-3 border-t border-border p-3">
           {/* Arguments */}
           <div>
             <p className="mb-1 font-dmmono text-[10px] font-medium uppercase text-muted">
@@ -170,7 +170,7 @@ function ToolCallItem({ tool, index }: { tool: ToolCallEntry; index: number }) {
                   ? 'border-destructive/30 bg-destructive/10 text-destructive'
                   : isRunning
                     ? 'border-amber-500/30 bg-amber-500/5 text-primary'
-                    : 'border-white/10 bg-black/30 text-primary/80'
+                    : 'border-border bg-black/30 text-primary/80'
               }`}
             >
               {isRunning ? (
@@ -219,7 +219,7 @@ export default function StudioChat({
   return (
     <div className="flex h-full flex-col">
       {/* Status bar */}
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-2">
+      <div className="flex items-center justify-between border-b border-border px-4 py-2">
         <span className="text-xs font-medium text-muted">Output</span>
         <StatusBadge status={status} detail={statusDetail} />
       </div>
@@ -264,7 +264,7 @@ export default function StudioChat({
       </div>
 
       {/* Input area */}
-      <div className="border-t border-white/10 p-3">
+      <div className="border-t border-border p-3">
         <div className="flex items-end gap-2">
           <TextArea
             placeholder="Ask anything..."

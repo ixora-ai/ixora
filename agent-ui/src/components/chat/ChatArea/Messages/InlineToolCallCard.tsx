@@ -40,7 +40,7 @@ const STATUS_CONFIG: Record<ToolStatus, {
     badge: 'bg-muted/30 text-muted-foreground',
     badgeText: 'Pending',
     border: 'border-border bg-background-secondary/50',
-    responseBorder: 'border-border bg-[#1a1a1c] text-primary'
+    responseBorder: 'border-border bg-background text-primary'
   },
   running: {
     dot: 'animate-pulse bg-warning',
@@ -54,7 +54,7 @@ const STATUS_CONFIG: Record<ToolStatus, {
     badge: 'bg-positive/20 text-positive',
     badgeText: 'Done',
     border: 'border-border bg-background-secondary/50',
-    responseBorder: 'border-border bg-[#1a1a1c] text-primary'
+    responseBorder: 'border-border bg-background text-primary'
   },
   error: {
     dot: 'bg-destructive',
@@ -178,7 +178,7 @@ export function InlineToolCallCard({
                   e.stopPropagation()
                   onApprove(toolCall)
                 }}
-                className="h-7 gap-1.5 bg-positive/90 text-xs font-medium uppercase text-white hover:bg-positive"
+                className="h-7 gap-1.5 bg-positive/90 text-xs font-medium uppercase text-primary hover:bg-positive"
               >
                 <Icon type="check" size="xxs" />
                 Approve
