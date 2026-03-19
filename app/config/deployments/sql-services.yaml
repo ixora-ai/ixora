@@ -1,0 +1,11 @@
+# SQL Services agent — lightweight profile for database queries and performance monitoring.
+#
+# Resolves: ibmi-sql-services agent + ibmi-knowledge (auto-dependency)
+
+include_dependencies: true
+
+agents:
+  - ibmi-sql-services
+teams: []
+workflows: []
+knowledge: []
