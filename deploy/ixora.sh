@@ -7,6 +7,9 @@
 
 set -e
 
+# Restore terminal echo on exit (in case we die during a password prompt)
+trap 'stty echo 2>/dev/null || true' EXIT
+
 IXORA_DIR="$HOME/.ixora"
 COMPOSE_FILE="$IXORA_DIR/docker-compose.yml"
 ENV_FILE="$IXORA_DIR/.env"
@@ -66,7 +69,12 @@ detect_compose_cmd() {
 # Compose runner — always operates in ~/.ixora with the right files
 # ---------------------------------------------------------------------------
 run_compose() {
-    $COMPOSE_CMD -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+    $COMPOSE_CMD -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@" || {
+        _rc=$?
+        error "Command failed: $COMPOSE_CMD $*"
+        printf "  Check ${BOLD}ixora logs${RESET} for details.\n" >&2
+        exit $_rc
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -730,6 +738,10 @@ cmd_logs() {
 # ---------------------------------------------------------------------------
 _mask_value() {
     _val="$1"
+    if [ -z "$_val" ]; then
+        printf "${DIM}(not set)${RESET}"
+        return
+    fi
     _len=${#_val}
     if [ "$_len" -le 4 ]; then
         printf '****'
@@ -1014,7 +1026,11 @@ main() {
                 shift 2
                 ;;
             --version)
-                [ -n "${2:-}" ] || die "--version requires a value"
+                # If no value follows (end of args or next flag), treat as version command
+                if [ -z "${2:-}" ] || case "${2:-}" in -*) true ;; *) false ;; esac; then
+                    cmd_version
+                    exit 0
+                fi
                 OPT_VERSION="$2"
                 shift 2
                 ;;
