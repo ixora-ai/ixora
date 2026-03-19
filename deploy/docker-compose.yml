@@ -84,7 +84,11 @@ services:
     ports:
       - "8000:8000"
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      IXORA_AGENT_MODEL: ${IXORA_AGENT_MODEL:-anthropic:claude-sonnet-4-6}
+      IXORA_TEAM_MODEL: ${IXORA_TEAM_MODEL:-anthropic:claude-haiku-4-5}
       DB_HOST: agentos-db
       DB_PORT: "5432"
       DB_USER: ${DB_USER:-ai}

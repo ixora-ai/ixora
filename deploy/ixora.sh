@@ -123,7 +123,11 @@ services:
     ports:
       - "8000:8000"
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      IXORA_AGENT_MODEL: ${IXORA_AGENT_MODEL:-anthropic:claude-sonnet-4-6}
+      IXORA_TEAM_MODEL: ${IXORA_TEAM_MODEL:-anthropic:claude-haiku-4-5}
       DB_HOST: agentos-db
       DB_PORT: "5432"
       DB_USER: ${DB_USER:-ai}
@@ -180,29 +184,37 @@ env_get() {
 # to preserve. Arguments are passed as the new values.
 # ---------------------------------------------------------------------------
 write_env_file() {
-    _api_key="$1"
-    _db2_host="$2"
-    _db2_user="$3"
-    _db2_pass="$4"
-    _profile="$5"
-    _version="$6"
-
     mkdir -p "$IXORA_DIR"
 
     # Preserve any extra keys the user may have added manually
+    _known_keys="ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_API_KEY|DB2i_HOST|DB2i_USER|DB2i_PASS|IXORA_PROFILE|IXORA_VERSION|IXORA_AGENT_MODEL|IXORA_TEAM_MODEL"
     _extra=""
     if [ -f "$ENV_FILE" ]; then
-        _extra=$(grep -vE '^(ANTHROPIC_API_KEY|DB2i_HOST|DB2i_USER|DB2i_PASS|IXORA_PROFILE|IXORA_VERSION)=' "$ENV_FILE" \
+        _extra=$(grep -vE "^(${_known_keys})=" "$ENV_FILE" \
                  | grep -vE '^\s*#' | grep -vE '^\s*$' || true)
     fi
 
     cat > "$ENV_FILE" <<EOF
-ANTHROPIC_API_KEY=${_api_key}
-DB2i_HOST=${_db2_host}
-DB2i_USER=${_db2_user}
-DB2i_PASS=${_db2_pass}
-IXORA_PROFILE=${_profile}
-IXORA_VERSION=${_version}
+# Model provider
+IXORA_AGENT_MODEL=${CFG_AGENT_MODEL}
+IXORA_TEAM_MODEL=${CFG_TEAM_MODEL}
+EOF
+
+    # Write the API key for the selected provider
+    if [ -n "$CFG_API_KEY_VAR" ] && [ -n "$CFG_API_KEY_VALUE" ]; then
+        echo "${CFG_API_KEY_VAR}=${CFG_API_KEY_VALUE}" >> "$ENV_FILE"
+    fi
+
+    cat >> "$ENV_FILE" <<EOF
+
+# IBM i connection
+DB2i_HOST=${CFG_DB2_HOST}
+DB2i_USER=${CFG_DB2_USER}
+DB2i_PASS=${CFG_DB2_PASS}
+
+# Deployment
+IXORA_PROFILE=${CFG_PROFILE}
+IXORA_VERSION=${_env_version}
 EOF
 
     if [ -n "$_extra" ]; then
@@ -248,17 +260,105 @@ prompt_value() {
     printf '%s' "$_input"
 }
 
-prompt_config() {
-    info "Configuring Ixora"
+prompt_model_provider() {
+    _cur_agent_model=$(env_get IXORA_AGENT_MODEL)
+
+    # Detect current provider from existing model string
+    _cur_provider="anthropic"
+    case "$_cur_agent_model" in
+        openai:*)    _cur_provider="openai" ;;
+        google:*)    _cur_provider="google" ;;
+        ollama:*)    _cur_provider="ollama" ;;
+    esac
+
+    info "Select a model provider"
+    printf '\n'
+    printf "  ${BOLD}1)${RESET} Anthropic     Claude Sonnet 4.6 / Haiku 4.5 ${DIM}(recommended)${RESET}\n"
+    printf "  ${BOLD}2)${RESET} OpenAI        GPT-4o / GPT-4o-mini\n"
+    printf "  ${BOLD}3)${RESET} Google        Gemini 2.5 Pro / Gemini 2.5 Flash\n"
+    printf "  ${BOLD}4)${RESET} Ollama        Local models via Ollama ${DIM}(no API key needed)${RESET}\n"
+    printf "  ${BOLD}5)${RESET} Custom        Enter provider:model strings\n"
     printf '\n'
 
-    _cur_api_key=$(env_get ANTHROPIC_API_KEY)
+    case "$_cur_provider" in
+        anthropic) _def_num=1 ;;
+        openai)    _def_num=2 ;;
+        google)    _def_num=3 ;;
+        ollama)    _def_num=4 ;;
+        *)         _def_num=1 ;;
+    esac
+
+    printf "${CYAN}  Choose provider${RESET} [%s]: " "$_def_num"
+    read -r _choice
+    _choice="${_choice:-$_def_num}"
+
+    case "$_choice" in
+        1)
+            CFG_PROVIDER="anthropic"
+            CFG_AGENT_MODEL="anthropic:claude-sonnet-4-6"
+            CFG_TEAM_MODEL="anthropic:claude-haiku-4-5"
+            CFG_API_KEY_VAR="ANTHROPIC_API_KEY"
+            ;;
+        2)
+            CFG_PROVIDER="openai"
+            CFG_AGENT_MODEL="openai:gpt-4o"
+            CFG_TEAM_MODEL="openai:gpt-4o-mini"
+            CFG_API_KEY_VAR="OPENAI_API_KEY"
+            ;;
+        3)
+            CFG_PROVIDER="google"
+            CFG_AGENT_MODEL="google:gemini-2.5-pro"
+            CFG_TEAM_MODEL="google:gemini-2.5-flash"
+            CFG_API_KEY_VAR="GOOGLE_API_KEY"
+            ;;
+        4)
+            CFG_PROVIDER="ollama"
+            CFG_AGENT_MODEL="ollama:llama3.1"
+            CFG_TEAM_MODEL="ollama:llama3.1"
+            CFG_API_KEY_VAR=""
+            ;;
+        5)
+            CFG_PROVIDER="custom"
+            _cur_am=$(env_get IXORA_AGENT_MODEL)
+            _cur_tm=$(env_get IXORA_TEAM_MODEL)
+            CFG_AGENT_MODEL=$(prompt_value "Agent model (provider:model)" "${_cur_am:-anthropic:claude-sonnet-4-6}" "no")
+            CFG_TEAM_MODEL=$(prompt_value "Team model (provider:model)" "${_cur_tm:-anthropic:claude-haiku-4-5}" "no")
+            _custom_key_var=$(prompt_value "API key env var name (e.g., ANTHROPIC_API_KEY)" "" "no")
+            CFG_API_KEY_VAR="$_custom_key_var"
+            ;;
+        *)
+            warn "Invalid choice, defaulting to Anthropic"
+            CFG_PROVIDER="anthropic"
+            CFG_AGENT_MODEL="anthropic:claude-sonnet-4-6"
+            CFG_TEAM_MODEL="anthropic:claude-haiku-4-5"
+            CFG_API_KEY_VAR="ANTHROPIC_API_KEY"
+            ;;
+    esac
+
+    printf '\n'
+    success "Provider: $CFG_PROVIDER ($CFG_AGENT_MODEL)"
+}
+
+prompt_api_key() {
+    if [ -z "$CFG_API_KEY_VAR" ]; then
+        # No API key needed (e.g., Ollama)
+        CFG_API_KEY_VALUE=""
+        return
+    fi
+
+    _cur_key=$(env_get "$CFG_API_KEY_VAR")
+    CFG_API_KEY_VALUE=$(prompt_value "$CFG_API_KEY_VAR" "$_cur_key" "yes")
+    [ -z "$CFG_API_KEY_VALUE" ] && die "$CFG_API_KEY_VAR is required"
+    printf '\n'
+}
+
+prompt_ibmi_connection() {
+    info "IBM i Connection"
+    printf '\n'
+
     _cur_host=$(env_get DB2i_HOST)
     _cur_user=$(env_get DB2i_USER)
     _cur_pass=$(env_get DB2i_PASS)
-
-    CFG_API_KEY=$(prompt_value "Anthropic API key" "$_cur_api_key" "yes")
-    [ -z "$CFG_API_KEY" ] && die "Anthropic API key is required"
 
     CFG_DB2_HOST=$(prompt_value "IBM i hostname" "$_cur_host" "no")
     [ -z "$CFG_DB2_HOST" ] && die "IBM i hostname is required"
@@ -354,14 +454,16 @@ cmd_install() {
     info "Using: $COMPOSE_CMD"
     printf '\n'
 
-    prompt_config
+    prompt_model_provider
+    prompt_api_key
+    prompt_ibmi_connection
     prompt_profile
 
-    _version="${OPT_VERSION:-$(env_get IXORA_VERSION)}"
-    _version="${_version:-latest}"
+    _env_version="${OPT_VERSION:-$(env_get IXORA_VERSION)}"
+    _env_version="${_env_version:-latest}"
 
     write_compose_file
-    write_env_file "$CFG_API_KEY" "$CFG_DB2_HOST" "$CFG_DB2_USER" "$CFG_DB2_PASS" "$CFG_PROFILE" "$_version"
+    write_env_file
 
     if [ "$OPT_NO_PULL" != "yes" ]; then
         info "Pulling images..."
@@ -548,32 +650,46 @@ _config_show() {
     printf "  ${BOLD}Configuration${RESET}  %s\n" "$ENV_FILE"
     printf '\n'
 
-    # Required
-    printf "  ${DIM}── Required ──────────────────────────────────────${RESET}\n"
-    _api_key=$(env_get ANTHROPIC_API_KEY)
+    # Model
+    printf "  ${DIM}── Model ─────────────────────────────────────────${RESET}\n"
+    _agent_model=$(env_get IXORA_AGENT_MODEL)
+    _team_model=$(env_get IXORA_TEAM_MODEL)
+    _anth_key=$(env_get ANTHROPIC_API_KEY)
+    _oai_key=$(env_get OPENAI_API_KEY)
+    _goog_key=$(env_get GOOGLE_API_KEY)
+
+    printf "  ${CYAN}IXORA_AGENT_MODEL${RESET}   %s\n" "${_agent_model:-anthropic:claude-sonnet-4-6}"
+    printf "  ${CYAN}IXORA_TEAM_MODEL${RESET}    %s\n" "${_team_model:-anthropic:claude-haiku-4-5}"
+    [ -n "$_anth_key" ] && printf "  ${CYAN}ANTHROPIC_API_KEY${RESET}   %s\n" "$(_mask_value "$_anth_key")"
+    [ -n "$_oai_key" ]  && printf "  ${CYAN}OPENAI_API_KEY${RESET}      %s\n" "$(_mask_value "$_oai_key")"
+    [ -n "$_goog_key" ] && printf "  ${CYAN}GOOGLE_API_KEY${RESET}      %s\n" "$(_mask_value "$_goog_key")"
+    printf '\n'
+
+    # IBM i Connection
+    printf "  ${DIM}── IBM i Connection ──────────────────────────────${RESET}\n"
     _db2_host=$(env_get DB2i_HOST)
     _db2_user=$(env_get DB2i_USER)
     _db2_pass=$(env_get DB2i_PASS)
+    _db2_port=$(env_get DB2_PORT)
 
-    printf "  ${CYAN}ANTHROPIC_API_KEY${RESET}  %s\n" "$(_mask_value "$_api_key")"
-    printf "  ${CYAN}DB2i_HOST${RESET}         %s\n" "${_db2_host:-${DIM}(not set)${RESET}}"
-    printf "  ${CYAN}DB2i_USER${RESET}         %s\n" "${_db2_user:-${DIM}(not set)${RESET}}"
-    printf "  ${CYAN}DB2i_PASS${RESET}         %s\n" "$(_mask_value "$_db2_pass")"
+    printf "  ${CYAN}DB2i_HOST${RESET}           %s\n" "${_db2_host:-${DIM}(not set)${RESET}}"
+    printf "  ${CYAN}DB2i_USER${RESET}           %s\n" "${_db2_user:-${DIM}(not set)${RESET}}"
+    printf "  ${CYAN}DB2i_PASS${RESET}           %s\n" "$(_mask_value "$_db2_pass")"
+    printf "  ${CYAN}DB2_PORT${RESET}            %s\n" "${_db2_port:-8076}"
     printf '\n'
 
-    # Profile & Version
+    # Deployment
     printf "  ${DIM}── Deployment ────────────────────────────────────${RESET}\n"
     _profile=$(env_get IXORA_PROFILE)
     _version=$(env_get IXORA_VERSION)
-    _db2_port=$(env_get DB2_PORT)
 
-    printf "  ${CYAN}IXORA_PROFILE${RESET}     %s\n" "${_profile:-full}"
-    printf "  ${CYAN}IXORA_VERSION${RESET}     %s\n" "${_version:-latest}"
-    printf "  ${CYAN}DB2_PORT${RESET}          %s\n" "${_db2_port:-8076}"
+    printf "  ${CYAN}IXORA_PROFILE${RESET}       %s\n" "${_profile:-full}"
+    printf "  ${CYAN}IXORA_VERSION${RESET}       %s\n" "${_version:-latest}"
     printf '\n'
 
     # Any extra user-added keys
-    _extra=$(grep -vE '^(ANTHROPIC_API_KEY|DB2i_HOST|DB2i_USER|DB2i_PASS|IXORA_PROFILE|IXORA_VERSION|DB2_PORT)=' "$ENV_FILE" \
+    _known_keys="ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_API_KEY|DB2i_HOST|DB2i_USER|DB2i_PASS|DB2_PORT|IXORA_PROFILE|IXORA_VERSION|IXORA_AGENT_MODEL|IXORA_TEAM_MODEL"
+    _extra=$(grep -vE "^(${_known_keys})=" "$ENV_FILE" \
              | grep -vE '^\s*#' | grep -vE '^\s*$' || true)
     if [ -n "$_extra" ]; then
         printf "  ${DIM}── Other ─────────────────────────────────────────${RESET}\n"
