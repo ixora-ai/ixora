@@ -855,16 +855,16 @@ ${BOLD}Options:${RESET}
   --help             Show this help
 
 ${BOLD}Examples:${RESET}
-  ixora.sh                                   # Run install (interactive)
-  ixora.sh start --profile security          # Start with security profile
-  ixora.sh upgrade --version v2.0.0          # Upgrade and pin version
-  ixora.sh restart                            # Restart all services
-  ixora.sh restart ixora-api                 # Restart just the API
-  ixora.sh config                            # Show current configuration
-  ixora.sh config set DB2i_HOST myibmi.com   # Update a config value
-  ixora.sh config edit                       # Open config in editor
-  ixora.sh logs ixora-api                    # Tail API logs
-  ixora.sh status                            # Show running services
+  ixora install                              # First-time setup (interactive)
+  ixora start --profile security             # Start with security profile
+  ixora upgrade --version v2.0.0             # Upgrade and pin version
+  ixora restart                              # Restart all services
+  ixora restart ixora-api                    # Restart just the API
+  ixora config                               # Show current configuration
+  ixora config set DB2i_HOST myibmi.com      # Update a config value
+  ixora config edit                          # Open config in editor
+  ixora logs ixora-api                       # Tail API logs
+  ixora status                               # Show running services
 
 ${BOLD}Config:${RESET}
   ~/.ixora/docker-compose.yml       # Compose file
