@@ -806,12 +806,14 @@ _config_set() {
 _config_edit() {
     _editor="${EDITOR:-${VISUAL:-}}"
     if [ -z "$_editor" ]; then
-        if command -v nano >/dev/null 2>&1; then
-            _editor="nano"
+        if command -v vim >/dev/null 2>&1; then
+            _editor="vim"
         elif command -v vi >/dev/null 2>&1; then
             _editor="vi"
+        elif command -v nano >/dev/null 2>&1; then
+            _editor="nano"
         else
-            die "No editor found. Set \$EDITOR or install nano/vi."
+            die "No editor found. Set \$EDITOR or install vim/nano."
         fi
     fi
 
