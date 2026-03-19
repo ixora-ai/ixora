@@ -53,6 +53,9 @@ services:
       DB2_PORT: ${DB2_PORT:-8076}
       MCP_TRANSPORT_TYPE: http
       MCP_SESSION_MODE: stateless
+      YAML_AUTO_RELOAD: "true"
+      TOOLS_YAML_PATH: /usr/src/app/tools
+      YAML_ALLOW_DUPLICATE_SOURCES: "true"
       IBMI_ENABLE_EXECUTE_SQL: "true"
       IBMI_ENABLE_DEFAULT_TOOLS: "true"
       MCP_AUTH_MODE: "none"
@@ -60,6 +63,7 @@ services:
       MCP_RATE_LIMIT_ENABLED: "true"
       MCP_RATE_LIMIT_MAX_REQUESTS: "5000"
       MCP_RATE_LIMIT_WINDOW_MS: "60000"
+      MCP_RATE_LIMIT_SKIP_DEV: "true"
     depends_on:
       agentos-db:
         condition: service_healthy
