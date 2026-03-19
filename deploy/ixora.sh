@@ -657,10 +657,11 @@ cmd_uninstall() {
     detect_compose_cmd
 
     if [ "$OPT_PURGE" = "yes" ]; then
-        printf "${YELLOW}This will stop all services, remove containers, images, volumes, and %s${RESET}\n" "$IXORA_DIR"
+        printf "${YELLOW}This will remove all containers, images, volumes, and configuration.${RESET}\n"
         printf "${YELLOW}All agent data (sessions, memory) will be permanently deleted.${RESET}\n"
     else
-        printf "${YELLOW}This will stop all services and remove %s${RESET}\n" "$IXORA_DIR"
+        printf "${YELLOW}This will stop and remove all containers.${RESET}\n"
+        printf "${DIM}Configuration in %s will be preserved.${RESET}\n" "$IXORA_DIR"
     fi
     printf "Continue? [y/N]: "
     read -r _confirm
@@ -678,13 +679,16 @@ cmd_uninstall() {
         fi
     fi
 
-    info "Removing $IXORA_DIR..."
-    rm -rf "$IXORA_DIR"
+    if [ "$OPT_PURGE" = "yes" ]; then
+        info "Removing $IXORA_DIR..."
+        rm -rf "$IXORA_DIR"
+    fi
 
     success "iXora has been uninstalled"
     if [ "$OPT_PURGE" != "yes" ]; then
-        printf "  Docker images and volumes are still on disk.\n"
-        printf "  Run ${BOLD}ixora uninstall --purge${RESET} to remove everything.\n"
+        printf "  Configuration preserved in ${DIM}%s${RESET}\n" "$IXORA_DIR"
+        printf "  Images and volumes are still on disk.\n"
+        printf "  Run ${BOLD}ixora install${RESET} to reinstall, or ${BOLD}ixora uninstall --purge${RESET} to remove everything.\n"
     fi
 
     _bin_path="$HOME/.local/bin/ixora"
