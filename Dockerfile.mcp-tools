@@ -1,0 +1,5 @@
+FROM ghcr.io/ibm/ibmi-mcp-server:v0.4.4
+
+# Copy custom Ixora tool definitions into the MCP server's tools directory
+COPY tools/*.yaml /usr/src/app/tools/
+COPY tools/toolsets.json /usr/src/app/tools/

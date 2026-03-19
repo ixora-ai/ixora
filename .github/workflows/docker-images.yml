@@ -36,6 +36,9 @@ jobs:
           - image: ixora-ui
             dockerfile: agent-ui/Dockerfile
             context: agent-ui
+          - image: ixora-mcp-server
+            dockerfile: Dockerfile.mcp-tools
+            context: .
     steps:
       - name: Checkout
         uses: actions/checkout@v4

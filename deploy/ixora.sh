@@ -84,7 +84,7 @@ services:
       retries: 5
 
   ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.4.4}
+    image: ghcr.io/ibmi-agi/ixora-mcp-server:${IXORA_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "3010:3010"
