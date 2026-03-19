@@ -41,6 +41,16 @@ die()     { error "$*"; exit 1; }
 COMPOSE_CMD=""
 
 detect_compose_cmd() {
+    # If --runtime was specified, use that directly
+    if [ -n "$OPT_RUNTIME" ]; then
+        case "$OPT_RUNTIME" in
+            docker)  COMPOSE_CMD="docker compose" ;;
+            podman)  COMPOSE_CMD="podman compose" ;;
+            *)       die "Unknown runtime: $OPT_RUNTIME (choose: docker, podman)" ;;
+        esac
+        return
+    fi
+
     if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
         COMPOSE_CMD="docker compose"
     elif command -v podman >/dev/null 2>&1 && podman compose version >/dev/null 2>&1; then
@@ -937,6 +947,7 @@ ${BOLD}Options:${RESET}
   --version <tag>    Pin image version (e.g., v1.2.0)
   --no-pull          Skip pulling images
   --purge            Remove images and volumes (use with uninstall)
+  --runtime <name>   Force container runtime (docker or podman)
   --help             Show this help
 
 ${BOLD}Examples:${RESET}
@@ -967,6 +978,7 @@ main() {
     OPT_VERSION=""
     OPT_NO_PULL="no"
     OPT_PURGE="no"
+    OPT_RUNTIME=""
     LOG_SERVICE=""
     RESTART_SERVICE=""
     CONFIG_ARGS=""
@@ -994,6 +1006,11 @@ main() {
             --purge)
                 OPT_PURGE="yes"
                 shift
+                ;;
+            --runtime)
+                [ -n "${2:-}" ] || die "--runtime requires a value (docker or podman)"
+                OPT_RUNTIME="$2"
+                shift 2
                 ;;
             --help|-h)
                 usage
