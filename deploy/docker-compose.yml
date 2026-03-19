@@ -1,5 +1,5 @@
 # =============================================================================
-# Ixora — Standalone Deployment
+# iXora — Standalone Deployment
 # =============================================================================
 #
 # Pre-built images, no source code required.
@@ -75,7 +75,7 @@ services:
       start_period: 20s
 
   # ---------------------------------------------------------------------------
-  # Ixora API (AgentOS)
+  # iXora API (AgentOS)
   # ---------------------------------------------------------------------------
   ixora-api:
     image: ghcr.io/ibmi-agi/ixora-api:${IXORA_VERSION:-latest}
@@ -113,7 +113,7 @@ services:
         condition: service_started
 
   # ---------------------------------------------------------------------------
-  # Ixora UI (Agent Frontend)
+  # iXora UI (Agent Frontend)
   # ---------------------------------------------------------------------------
   ixora-ui:
     image: ghcr.io/ibmi-agi/ixora-ui:${IXORA_VERSION:-latest}
