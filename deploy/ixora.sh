@@ -515,6 +515,22 @@ cmd_install() {
     info "Using: $COMPOSE_CMD"
     printf '\n'
 
+    # Check for existing installation
+    if [ -d "$IXORA_DIR" ]; then
+        warn "Existing installation found at $IXORA_DIR"
+        printf "  ${CYAN}1)${RESET} Reconfigure  — re-run setup prompts (overwrites current config)\n"
+        printf "  ${CYAN}2)${RESET} Cancel        — keep existing installation\n"
+        printf '\n'
+        printf "${CYAN}  Choose${RESET} [1]: "
+        read -r _choice
+        _choice="${_choice:-1}"
+        case "$_choice" in
+            1) info "Reconfiguring..." ;;
+            *) info "Cancelled"; exit 0 ;;
+        esac
+        printf '\n'
+    fi
+
     prompt_model_provider
     prompt_api_key
     prompt_ibmi_connection
