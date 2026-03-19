@@ -102,8 +102,6 @@ services:
       WAIT_FOR_DB: "True"
       AUTH_ENABLED: "false"
       MCP_AUTH_MODE: "none"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - agentos-data:/data
     depends_on:
