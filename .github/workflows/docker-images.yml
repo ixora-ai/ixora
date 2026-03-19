@@ -22,7 +22,7 @@ jobs:
             dockerfile: Dockerfile
             context: .
           - image: ixora-ui
-            dockerfile: Dockerfile
+            dockerfile: agent-ui/Dockerfile
             context: agent-ui
     steps:
       - name: Checkout
