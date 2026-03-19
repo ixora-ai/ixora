@@ -139,6 +139,8 @@ services:
       DATA_DIR: /data
       RUNTIME_ENV: docker
       WAIT_FOR_DB: "True"
+      RAG_API_URL: ${RAG_API_URL:-}
+      RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
       AUTH_ENABLED: "false"
       MCP_AUTH_MODE: "none"
     volumes:
