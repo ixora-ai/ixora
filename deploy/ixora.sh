@@ -928,8 +928,11 @@ main() {
         esac
     done
 
-    # Default command is install
-    COMMAND="${COMMAND:-install}"
+    # Default command is help
+    if [ -z "$COMMAND" ]; then
+        usage
+        exit 0
+    fi
 
     case "$COMMAND" in
         install)   cmd_install ;;
