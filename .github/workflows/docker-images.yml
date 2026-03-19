@@ -22,8 +22,8 @@ jobs:
             dockerfile: Dockerfile
             context: .
           - image: ixora-ui
-            dockerfile: agent-ui/Dockerfile
-            context: .
+            dockerfile: Dockerfile
+            context: agent-ui
     steps:
       - name: Checkout
         uses: actions/checkout@v4
