@@ -10,7 +10,7 @@ set -e
 IXORA_DIR="$HOME/.ixora"
 COMPOSE_FILE="$IXORA_DIR/docker-compose.yml"
 ENV_FILE="$IXORA_DIR/.env"
-SCRIPT_VERSION="0.0.2"
+SCRIPT_VERSION="0.0.3"
 HEALTH_TIMEOUT=30
 
 # ---------------------------------------------------------------------------
@@ -518,7 +518,7 @@ cmd_install() {
     # Check for existing installation
     if [ -d "$IXORA_DIR" ]; then
         warn "Existing installation found at $IXORA_DIR"
-        printf "  ${CYAN}1)${RESET} Reconfigure  — re-run setup prompts (overwrites current config)\n"
+        printf "  ${CYAN}1)${RESET} Reconfigure   — re-run setup prompts (overwrites current config)\n"
         printf "  ${CYAN}2)${RESET} Cancel        — keep existing installation\n"
         printf '\n'
         printf "${CYAN}  Choose${RESET} [1]: "
