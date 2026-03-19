@@ -10,7 +10,7 @@ set -e
 IXORA_DIR="$HOME/.ixora"
 COMPOSE_FILE="$IXORA_DIR/docker-compose.yml"
 ENV_FILE="$IXORA_DIR/.env"
-SCRIPT_VERSION="0.0.1"
+SCRIPT_VERSION="0.0.2"
 HEALTH_TIMEOUT=30
 
 # ---------------------------------------------------------------------------
@@ -126,6 +126,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
       IXORA_AGENT_MODEL: ${IXORA_AGENT_MODEL:-anthropic:claude-sonnet-4-6}
       IXORA_TEAM_MODEL: ${IXORA_TEAM_MODEL:-anthropic:claude-haiku-4-5}
       DB_HOST: agentos-db
@@ -140,6 +141,8 @@ services:
       WAIT_FOR_DB: "True"
       AUTH_ENABLED: "false"
       MCP_AUTH_MODE: "none"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - agentos-data:/data
     depends_on:
@@ -214,7 +217,7 @@ DB2i_PASS=${CFG_DB2_PASS}
 
 # Deployment
 IXORA_PROFILE=${CFG_PROFILE}
-IXORA_VERSION=${_env_version}
+IXORA_VERSION=${CFG_VERSION}
 EOF
 
     if [ -n "$_extra" ]; then
@@ -459,8 +462,8 @@ cmd_install() {
     prompt_ibmi_connection
     prompt_profile
 
-    _env_version="${OPT_VERSION:-$(env_get IXORA_VERSION)}"
-    _env_version="${_env_version:-latest}"
+    CFG_VERSION="${OPT_VERSION:-$(env_get IXORA_VERSION)}"
+    CFG_VERSION="${CFG_VERSION:-latest}"
 
     write_compose_file
     write_env_file
@@ -500,20 +503,17 @@ cmd_start() {
         _update_profile "$OPT_PROFILE"
     fi
 
-    if [ "$OPT_NO_PULL" != "yes" ]; then
-        info "Pulling images..."
-        run_compose pull
-    fi
-
     info "Starting Ixora services..."
     run_compose up -d
 
     wait_for_healthy
 
+    _profile=$(env_get IXORA_PROFILE)
     printf '\n'
     success "Ixora is running!"
-    printf "  ${BOLD}UI:${RESET}   http://localhost:3000\n"
-    printf "  ${BOLD}API:${RESET}  http://localhost:8000\n"
+    printf "  ${BOLD}UI:${RESET}      http://localhost:3000\n"
+    printf "  ${BOLD}API:${RESET}     http://localhost:8000\n"
+    printf "  ${BOLD}Profile:${RESET} %s\n" "${_profile:-full}"
     printf '\n'
 }
 
@@ -598,7 +598,12 @@ cmd_upgrade() {
 cmd_uninstall() {
     detect_compose_cmd
 
-    printf "${YELLOW}This will stop all Ixora services and remove %s${RESET}\n" "$IXORA_DIR"
+    if [ "$OPT_PURGE" = "yes" ]; then
+        printf "${YELLOW}This will stop all services, remove containers, images, volumes, and %s${RESET}\n" "$IXORA_DIR"
+        printf "${YELLOW}All agent data (sessions, memory) will be permanently deleted.${RESET}\n"
+    else
+        printf "${YELLOW}This will stop all services and remove %s${RESET}\n" "$IXORA_DIR"
+    fi
     printf "Continue? [y/N]: "
     read -r _confirm
     case "$_confirm" in
@@ -608,15 +613,28 @@ cmd_uninstall() {
 
     if [ -f "$COMPOSE_FILE" ]; then
         info "Stopping services..."
-        run_compose down -v 2>/dev/null || true
+        if [ "$OPT_PURGE" = "yes" ]; then
+            run_compose down --rmi all -v 2>/dev/null || true
+        else
+            run_compose down 2>/dev/null || true
+        fi
     fi
 
     info "Removing $IXORA_DIR..."
     rm -rf "$IXORA_DIR"
 
+    # Remove the 'ixora' command alias if installed
+    _bin_path="$HOME/.local/bin/ixora"
+    if [ -f "$_bin_path" ]; then
+        rm -f "$_bin_path"
+        info "Removed $_bin_path"
+    fi
+
     success "Ixora has been uninstalled"
-    printf "  Docker volumes (pgdata, agentos-data) may still exist.\n"
-    printf "  Remove them with: ${BOLD}docker volume prune${RESET}\n"
+    if [ "$OPT_PURGE" != "yes" ]; then
+        printf "  Docker images and volumes are still on disk.\n"
+        printf "  Run ${BOLD}ixora uninstall --purge${RESET} to remove everything.\n"
+    fi
 }
 
 cmd_logs() {
@@ -828,6 +846,19 @@ _update_profile() {
 }
 
 # ---------------------------------------------------------------------------
+# Version command
+# ---------------------------------------------------------------------------
+cmd_version() {
+    printf "ixora %s\n" "$SCRIPT_VERSION"
+    if [ -f "$ENV_FILE" ]; then
+        _version=$(env_get IXORA_VERSION)
+        _agent_model=$(env_get IXORA_AGENT_MODEL)
+        printf "  images:  %s\n" "${_version:-latest}"
+        printf "  model:   %s\n" "${_agent_model:-anthropic:claude-sonnet-4-6}"
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # Usage
 # ---------------------------------------------------------------------------
 usage() {
@@ -847,11 +878,13 @@ ${BOLD}Commands:${RESET}
   config      View and edit deployment configuration
   uninstall   Stop services and remove ~/.ixora/
   logs        Tail service logs (optional service name argument)
+  version     Show script and image versions
 
 ${BOLD}Options:${RESET}
   --profile <name>   Set agent profile (full|sql-services|security|knowledge)
   --version <tag>    Pin image version (e.g., v1.2.0)
   --no-pull          Skip pulling images
+  --purge            Remove images and volumes (use with uninstall)
   --help             Show this help
 
 ${BOLD}Examples:${RESET}
@@ -881,13 +914,14 @@ main() {
     OPT_PROFILE=""
     OPT_VERSION=""
     OPT_NO_PULL="no"
+    OPT_PURGE="no"
     LOG_SERVICE=""
     RESTART_SERVICE=""
     CONFIG_ARGS=""
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            install|start|stop|restart|status|upgrade|uninstall|logs|config)
+            install|start|stop|restart|status|upgrade|uninstall|logs|config|version)
                 COMMAND="$1"
                 shift
                 ;;
@@ -903,6 +937,10 @@ main() {
                 ;;
             --no-pull)
                 OPT_NO_PULL="yes"
+                shift
+                ;;
+            --purge)
+                OPT_PURGE="yes"
                 shift
                 ;;
             --help|-h)
@@ -944,6 +982,7 @@ main() {
         uninstall) cmd_uninstall ;;
         logs)      cmd_logs "$LOG_SERVICE" ;;
         config)    cmd_config $CONFIG_ARGS ;;
+        version)   cmd_version ;;
         *)         die "Unknown command: $COMMAND" ;;
     esac
 }

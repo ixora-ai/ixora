@@ -87,6 +87,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
       IXORA_AGENT_MODEL: ${IXORA_AGENT_MODEL:-anthropic:claude-sonnet-4-6}
       IXORA_TEAM_MODEL: ${IXORA_TEAM_MODEL:-anthropic:claude-haiku-4-5}
       DB_HOST: agentos-db
@@ -101,6 +102,8 @@ services:
       WAIT_FOR_DB: "True"
       AUTH_ENABLED: "false"
       MCP_AUTH_MODE: "none"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - agentos-data:/data
     depends_on:
