@@ -219,19 +219,19 @@ prompt_value() {
     if [ -n "$_default" ]; then
         if [ "$_secret" = "yes" ]; then
             _display="$(printf '%s' "$_default" | sed 's/./*/g' | tail -c 8)"
-            printf "${CYAN}  %s${RESET} [****%s]: " "$_prompt_label" "$_display"
+            printf "${CYAN}  %s${RESET} [****%s]: " "$_prompt_label" "$_display" >&2
         else
-            printf "${CYAN}  %s${RESET} [%s]: " "$_prompt_label" "$_default"
+            printf "${CYAN}  %s${RESET} [%s]: " "$_prompt_label" "$_default" >&2
         fi
     else
-        printf "${CYAN}  %s${RESET}: " "$_prompt_label"
+        printf "${CYAN}  %s${RESET}: " "$_prompt_label" >&2
     fi
 
     if [ "$_secret" = "yes" ]; then
         stty -echo 2>/dev/null || true
         read -r _input
         stty echo 2>/dev/null || true
-        printf '\n'
+        printf '\n' >&2
     else
         read -r _input
     fi
@@ -452,8 +452,10 @@ cmd_upgrade() {
         _update_profile "$OPT_PROFILE"
     fi
 
-    info "Pulling latest images..."
-    run_compose pull
+    if [ "$OPT_NO_PULL" != "yes" ]; then
+        info "Pulling latest images..."
+        run_compose pull
+    fi
 
     info "Restarting services..."
     run_compose up -d
