@@ -1,0 +1,15 @@
+# Security stack — security agent, multi-system team, and assessment workflow.
+#
+# Resolves: ibmi-security-assistant + multi-system-security team
+#           + security-assessment-v2 workflow
+#           + ibmi-knowledge + security-knowledge (auto-dependencies)
+
+include_dependencies: true
+
+agents:
+  - ibmi-security-assistant
+teams:
+  - multi-system-security
+workflows:
+  - security-assessment-v2
+knowledge: []
