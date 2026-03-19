@@ -10,7 +10,7 @@ set -e
 IXORA_DIR="$HOME/.ixora"
 COMPOSE_FILE="$IXORA_DIR/docker-compose.yml"
 ENV_FILE="$IXORA_DIR/.env"
-SCRIPT_VERSION="1.0.0"
+SCRIPT_VERSION="0.0.1"
 HEALTH_TIMEOUT=30
 
 # ---------------------------------------------------------------------------
