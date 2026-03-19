@@ -523,6 +523,23 @@ cmd_stop() {
     success "Services stopped"
 }
 
+cmd_restart() {
+    detect_compose_cmd
+    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+
+    if [ -n "$1" ]; then
+        info "Restarting $1..."
+        run_compose up -d --force-recreate --no-deps "$1"
+        success "Restarted $1"
+    else
+        info "Restarting all services..."
+        run_compose up -d --force-recreate
+        wait_for_healthy
+        printf '\n'
+        success "All services restarted"
+    fi
+}
+
 cmd_status() {
     detect_compose_cmd
     [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
@@ -776,6 +793,7 @@ ${BOLD}Commands:${RESET}
   install     First-time setup (default if no command given)
   start       Start services
   stop        Stop services
+  restart     Restart all services, or a specific service by name
   status      Show service status and deployed profile
   upgrade     Pull latest images and restart
   config      View and edit deployment configuration
@@ -792,6 +810,8 @@ ${BOLD}Examples:${RESET}
   ixora.sh                                   # Run install (interactive)
   ixora.sh start --profile security          # Start with security profile
   ixora.sh upgrade --version v2.0.0          # Upgrade and pin version
+  ixora.sh restart                            # Restart all services
+  ixora.sh restart ixora-api                 # Restart just the API
   ixora.sh config                            # Show current configuration
   ixora.sh config set DB2i_HOST myibmi.com   # Update a config value
   ixora.sh config edit                       # Open config in editor
@@ -814,11 +834,12 @@ main() {
     OPT_VERSION=""
     OPT_NO_PULL="no"
     LOG_SERVICE=""
+    RESTART_SERVICE=""
     CONFIG_ARGS=""
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            install|start|stop|status|upgrade|uninstall|logs|config)
+            install|start|stop|restart|status|upgrade|uninstall|logs|config)
                 COMMAND="$1"
                 shift
                 ;;
@@ -844,9 +865,11 @@ main() {
                 die "Unknown option: $1 (see --help)"
                 ;;
             *)
-                # Positional arg — for logs and config commands
+                # Positional arg — for logs, restart, and config commands
                 if [ "$COMMAND" = "logs" ]; then
                     LOG_SERVICE="$1"
+                elif [ "$COMMAND" = "restart" ]; then
+                    RESTART_SERVICE="$1"
                 elif [ "$COMMAND" = "config" ]; then
                     CONFIG_ARGS="${CONFIG_ARGS:-} $1"
                 else
@@ -864,6 +887,7 @@ main() {
         install)   cmd_install ;;
         start)     cmd_start ;;
         stop)      cmd_stop ;;
+        restart)   cmd_restart "$RESTART_SERVICE" ;;
         status)    cmd_status ;;
         upgrade)   cmd_upgrade ;;
         uninstall) cmd_uninstall ;;
