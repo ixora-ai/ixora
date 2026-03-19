@@ -1,3 +1,20 @@
+# Dependencies
 node_modules
+
+# Build outputs
 dist
+
+# Environment
+.env
+.env*.local
+
+# Git & Docker
 .git
+.gitignore
+Dockerfile
+.dockerignore
+
+# IDE
+.vscode
+.idea
+.DS_Store
