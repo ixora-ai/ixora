@@ -482,7 +482,11 @@ cmd_install() {
     printf "  ${BOLD}API:${RESET}  http://localhost:8000\n"
     printf "  ${BOLD}Profile:${RESET} %s\n" "$CFG_PROFILE"
     printf '\n'
-    printf "  Manage with: ${BOLD}ixora.sh start|stop|status|upgrade|logs${RESET}\n"
+
+    # Offer to install the 'ixora' command
+    _install_command
+
+    printf "  Manage with: ${BOLD}ixora start|stop|restart|status|upgrade|config|logs${RESET}\n"
     printf "  Config dir:  ${DIM}%s${RESET}\n" "$IXORA_DIR"
     printf '\n'
 }
@@ -751,6 +755,50 @@ _config_edit() {
     printf '\n'
     success "Config saved"
     printf "  Restart to apply: ${BOLD}ixora.sh start${RESET}\n"
+}
+
+# ---------------------------------------------------------------------------
+# Install 'ixora' command to PATH
+# ---------------------------------------------------------------------------
+_install_command() {
+    _bin_dir="$HOME/.local/bin"
+    _bin_path="$_bin_dir/ixora"
+    _script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+
+    # Skip if already installed and pointing to the same script
+    if [ -f "$_bin_path" ]; then
+        return
+    fi
+
+    printf "${CYAN}  Install 'ixora' command to %s?${RESET} [Y/n]: " "$_bin_dir" >&2
+    read -r _confirm
+    case "$_confirm" in
+        n|N|no|NO) return ;;
+    esac
+
+    mkdir -p "$_bin_dir"
+    cp "$_script_path" "$_bin_path"
+    chmod +x "$_bin_path"
+
+    # Check if ~/.local/bin is in PATH
+    case ":$PATH:" in
+        *":$_bin_dir:"*) ;;
+        *)
+            warn "$_bin_dir is not in your PATH"
+            # Detect shell and suggest the right rc file
+            _shell_name="$(basename "${SHELL:-/bin/sh}")"
+            case "$_shell_name" in
+                zsh)  _rc_file="~/.zshrc" ;;
+                bash) _rc_file="~/.bashrc" ;;
+                *)    _rc_file="~/.profile" ;;
+            esac
+            printf "  Add it with: ${BOLD}echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> %s${RESET}\n" "$_rc_file"
+            printf "  Then restart your shell or run: ${BOLD}source %s${RESET}\n\n" "$_rc_file"
+            ;;
+    esac
+
+    success "Installed 'ixora' command"
+    printf '\n'
 }
 
 # ---------------------------------------------------------------------------
