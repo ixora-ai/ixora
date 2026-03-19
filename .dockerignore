@@ -1,31 +1,49 @@
-.DS_Store
+# =============================================================================
+# .dockerignore — Only include what the API image needs to run
+# =============================================================================
 
-docs
+# --- Secrets & credentials (never ship these) ---
+secrets/
+.env
+.envrc
+*.pem
+
+# --- Separate services (built as their own images) ---
+agent-ui/
+system-ui/
+services/
+
+# --- Deployment & CI (not needed at runtime) ---
+deploy/
+.github/
+compose*.yaml
+Dockerfile*
+railway.json
+
+# --- Development & docs ---
+docs/
+tests/
+_archive/
+tmp/
+Users/
+artifacts/
+.worktrees/
+
+# --- Build artifacts & caches ---
 .git
-
-# Cache
+.DS_Store
 .mypy_cache
 .ruff_cache
 .pytest_cache
 *__pycache__*
 *.egg-info
 *.pyc
+.ipynb_checkpoints
 
-# Machine specific
+# --- IDE & environment ---
 .idea
 .vscode
-
-# Ignore .env files
-.env
-.envrc
-
-# ignore virtualenvs
 .venv
 venv*
 aienv*
-
-.ipynb_checkpoints
-
-# Frontend build artifacts (not needed by API image)
-agent-ui/node_modules
-agent-ui/.next
+.claude/
