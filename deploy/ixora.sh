@@ -114,6 +114,7 @@ services:
 
   ixora-api:
     image: ghcr.io/ibmi-agi/ixora-api:${IXORA_VERSION:-latest}
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     restart: unless-stopped
     ports:
       - "8000:8000"
@@ -313,9 +314,9 @@ wait_for_healthy() {
     while [ "$_elapsed" -lt "$HEALTH_TIMEOUT" ]; do
         # Try the healthcheck endpoint
         if command -v curl >/dev/null 2>&1; then
-            _status=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/v1/playground/status 2>/dev/null || echo "000")
+            _status=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/agents 2>/dev/null || echo "000")
         elif command -v wget >/dev/null 2>&1; then
-            _status=$(wget -q -O /dev/null --server-response http://localhost:8000/v1/playground/status 2>&1 | sed -n 's/.*HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1)
+            _status=$(wget -q -O /dev/null --server-response http://localhost:8000/agents 2>&1 | sed -n 's/.*HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1)
             _status="${_status:-000}"
         else
             warn "Neither curl nor wget available — skipping health check"
