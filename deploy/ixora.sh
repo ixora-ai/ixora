@@ -734,7 +734,7 @@ _config_set() {
     _update_env_key "$_key" "$_val"
     success "Set ${_key}"
 
-    printf "  Restart to apply: ${BOLD}ixora.sh start${RESET}\n"
+    printf "  Restart to apply: ${BOLD}ixora restart${RESET}\n"
 }
 
 _config_edit() {
@@ -754,7 +754,7 @@ _config_edit() {
 
     printf '\n'
     success "Config saved"
-    printf "  Restart to apply: ${BOLD}ixora.sh start${RESET}\n"
+    printf "  Restart to apply: ${BOLD}ixora restart${RESET}\n"
 }
 
 # ---------------------------------------------------------------------------
