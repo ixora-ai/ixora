@@ -188,7 +188,7 @@ write_env_file() {
     mkdir -p "$IXORA_DIR"
 
     # Preserve any extra keys the user may have added manually
-    _known_keys="ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_API_KEY|DB2i_HOST|DB2i_USER|DB2i_PASS|IXORA_PROFILE|IXORA_VERSION|IXORA_AGENT_MODEL|IXORA_TEAM_MODEL"
+    _known_keys="ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_API_KEY|OLLAMA_HOST|DB2i_HOST|DB2i_USER|DB2i_PASS|IXORA_PROFILE|IXORA_VERSION|IXORA_AGENT_MODEL|IXORA_TEAM_MODEL"
     _extra=""
     if [ -f "$ENV_FILE" ]; then
         _extra=$(grep -vE "^(${_known_keys})=" "$ENV_FILE" \
@@ -204,6 +204,11 @@ EOF
     # Write the API key for the selected provider
     if [ -n "$CFG_API_KEY_VAR" ] && [ -n "$CFG_API_KEY_VALUE" ]; then
         echo "${CFG_API_KEY_VAR}=${CFG_API_KEY_VALUE}" >> "$ENV_FILE"
+    fi
+
+    # Write Ollama host if configured
+    if [ -n "${CFG_OLLAMA_HOST:-}" ]; then
+        echo "OLLAMA_HOST=${CFG_OLLAMA_HOST}" >> "$ENV_FILE"
     fi
 
     cat >> "$ENV_FILE" <<EOF
@@ -261,6 +266,50 @@ prompt_value() {
     printf '%s' "$_input"
 }
 
+_prompt_ollama_setup() {
+    printf '\n'
+    info "Ollama Setup"
+    printf '\n'
+    printf "  ${DIM}Ollama must be running on your machine and listening on all interfaces.${RESET}\n"
+    printf "  ${DIM}If Ollama only accepts local connections, set OLLAMA_HOST=0.0.0.0${RESET}\n"
+    printf "  ${DIM}before starting Ollama.${RESET}\n"
+    printf '\n'
+    printf "  ${DIM}Default URL works for macOS and Windows (Docker Desktop).${RESET}\n"
+    printf "  ${DIM}Linux users: use your host IP (e.g., http://172.17.0.1:11434).${RESET}\n"
+    printf '\n'
+
+    _cur_ollama_host=$(env_get OLLAMA_HOST)
+    CFG_OLLAMA_HOST=$(prompt_value "Ollama URL" "${_cur_ollama_host:-http://host.docker.internal:11434}" "no")
+
+    _cur_model=$(env_get IXORA_AGENT_MODEL)
+    _cur_model_name=""
+    case "$_cur_model" in
+        ollama:*) _cur_model_name="${_cur_model#ollama:}" ;;
+    esac
+
+    _ollama_model=$(prompt_value "Model name" "${_cur_model_name:-llama3.1}" "no")
+    CFG_AGENT_MODEL="ollama:${_ollama_model}"
+    CFG_TEAM_MODEL="ollama:${_ollama_model}"
+
+    printf '\n'
+
+    # Test connectivity
+    if command -v curl >/dev/null 2>&1; then
+        # Resolve host.docker.internal to localhost for host-side check
+        _test_url="$CFG_OLLAMA_HOST"
+        case "$_test_url" in
+            *host.docker.internal*) _test_url=$(echo "$_test_url" | sed 's/host\.docker\.internal/localhost/') ;;
+        esac
+        _status=$(curl -s -o /dev/null -w '%{http_code}' "${_test_url}/api/tags" 2>/dev/null || echo "000")
+        if [ "$_status" = "200" ]; then
+            success "Ollama is reachable"
+        else
+            warn "Could not reach Ollama at ${_test_url}"
+            printf "  Make sure Ollama is running and accessible from Docker containers.\n"
+        fi
+    fi
+}
+
 prompt_model_provider() {
     _cur_agent_model=$(env_get IXORA_AGENT_MODEL)
 
@@ -314,9 +363,8 @@ prompt_model_provider() {
             ;;
         4)
             CFG_PROVIDER="ollama"
-            CFG_AGENT_MODEL="ollama:llama3.1"
-            CFG_TEAM_MODEL="ollama:llama3.1"
             CFG_API_KEY_VAR=""
+            _prompt_ollama_setup
             ;;
         5)
             CFG_PROVIDER="custom"
@@ -694,11 +742,13 @@ _config_show() {
     _anth_key=$(env_get ANTHROPIC_API_KEY)
     _oai_key=$(env_get OPENAI_API_KEY)
     _goog_key=$(env_get GOOGLE_API_KEY)
+    _ollama_host=$(env_get OLLAMA_HOST)
 
     printf "  ${CYAN}IXORA_AGENT_MODEL${RESET}   %s\n" "${_agent_model:-anthropic:claude-sonnet-4-6}"
     printf "  ${CYAN}IXORA_TEAM_MODEL${RESET}    %s\n" "${_team_model:-anthropic:claude-haiku-4-5}"
-    [ -n "$_anth_key" ] && printf "  ${CYAN}ANTHROPIC_API_KEY${RESET}   %s\n" "$(_mask_value "$_anth_key")"
-    [ -n "$_oai_key" ]  && printf "  ${CYAN}OPENAI_API_KEY${RESET}      %s\n" "$(_mask_value "$_oai_key")"
+    [ -n "$_anth_key" ]    && printf "  ${CYAN}ANTHROPIC_API_KEY${RESET}   %s\n" "$(_mask_value "$_anth_key")"
+    [ -n "$_oai_key" ]     && printf "  ${CYAN}OPENAI_API_KEY${RESET}      %s\n" "$(_mask_value "$_oai_key")"
+    [ -n "$_ollama_host" ] && printf "  ${CYAN}OLLAMA_HOST${RESET}         %s\n" "$_ollama_host"
     [ -n "$_goog_key" ] && printf "  ${CYAN}GOOGLE_API_KEY${RESET}      %s\n" "$(_mask_value "$_goog_key")"
     printf '\n'
 
@@ -725,7 +775,7 @@ _config_show() {
     printf '\n'
 
     # Any extra user-added keys
-    _known_keys="ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_API_KEY|DB2i_HOST|DB2i_USER|DB2i_PASS|DB2_PORT|IXORA_PROFILE|IXORA_VERSION|IXORA_AGENT_MODEL|IXORA_TEAM_MODEL"
+    _known_keys="ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_API_KEY|OLLAMA_HOST|DB2i_HOST|DB2i_USER|DB2i_PASS|DB2_PORT|IXORA_PROFILE|IXORA_VERSION|IXORA_AGENT_MODEL|IXORA_TEAM_MODEL"
     _extra=$(grep -vE "^(${_known_keys})=" "$ENV_FILE" \
              | grep -vE '^\s*#' | grep -vE '^\s*$' || true)
     if [ -n "$_extra" ]; then
