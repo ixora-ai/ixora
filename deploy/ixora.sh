@@ -660,8 +660,8 @@ cmd_uninstall() {
         printf "${YELLOW}This will remove all containers, images, volumes, and configuration.${RESET}\n"
         printf "${YELLOW}All agent data (sessions, memory) will be permanently deleted.${RESET}\n"
     else
-        printf "${YELLOW}This will stop and remove all containers.${RESET}\n"
-        printf "${DIM}Configuration in %s will be preserved.${RESET}\n" "$IXORA_DIR"
+        printf "${YELLOW}This will stop containers and remove images.${RESET}\n"
+        printf "${DIM}Configuration in %s will be preserved. Run 'ixora start' to re-pull and restart.${RESET}\n" "$IXORA_DIR"
     fi
     printf "Continue? [y/N]: "
     read -r _confirm
@@ -671,11 +671,11 @@ cmd_uninstall() {
     esac
 
     if [ -f "$COMPOSE_FILE" ]; then
-        info "Stopping services..."
+        info "Stopping services and removing images..."
         if [ "$OPT_PURGE" = "yes" ]; then
             run_compose down --rmi all -v 2>/dev/null || true
         else
-            run_compose down 2>/dev/null || true
+            run_compose down --rmi all 2>/dev/null || true
         fi
     fi
 
@@ -687,8 +687,8 @@ cmd_uninstall() {
     success "iXora has been uninstalled"
     if [ "$OPT_PURGE" != "yes" ]; then
         printf "  Configuration preserved in ${DIM}%s${RESET}\n" "$IXORA_DIR"
-        printf "  Images and volumes are still on disk.\n"
-        printf "  Run ${BOLD}ixora install${RESET} to reinstall, or ${BOLD}ixora uninstall --purge${RESET} to remove everything.\n"
+        printf "  Run ${BOLD}ixora start${RESET} to re-pull images and restart.\n"
+        printf "  Run ${BOLD}ixora uninstall --purge${RESET} to remove everything.\n"
     fi
 
     _bin_path="$HOME/.local/bin/ixora"
@@ -941,7 +941,7 @@ ${BOLD}Commands:${RESET}
   status      Show service status and deployed profile
   upgrade     Pull latest images and restart
   config      View and edit deployment configuration
-  uninstall   Stop services and remove ~/.ixora/
+  uninstall   Stop services and remove images (config preserved)
   logs        Tail service logs (optional service name argument)
   version     Show script and image versions
 
