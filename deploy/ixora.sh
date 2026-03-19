@@ -681,17 +681,16 @@ cmd_uninstall() {
     info "Removing $IXORA_DIR..."
     rm -rf "$IXORA_DIR"
 
-    # Remove the 'ixora' command alias if installed
-    _bin_path="$HOME/.local/bin/ixora"
-    if [ -f "$_bin_path" ]; then
-        rm -f "$_bin_path"
-        info "Removed $_bin_path"
-    fi
-
     success "iXora has been uninstalled"
     if [ "$OPT_PURGE" != "yes" ]; then
         printf "  Docker images and volumes are still on disk.\n"
         printf "  Run ${BOLD}ixora uninstall --purge${RESET} to remove everything.\n"
+    fi
+
+    _bin_path="$HOME/.local/bin/ixora"
+    if [ -f "$_bin_path" ]; then
+        printf "  The ${BOLD}ixora${RESET} command is still available at ${DIM}%s${RESET}\n" "$_bin_path"
+        printf "  To remove it: ${BOLD}rm %s${RESET}\n" "$_bin_path"
     fi
 }
 
