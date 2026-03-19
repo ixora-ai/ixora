@@ -838,7 +838,7 @@ ${BOLD}Usage:${RESET}
   ixora.sh [command] [options]
 
 ${BOLD}Commands:${RESET}
-  install     First-time setup (default if no command given)
+  install     First-time setup
   start       Start services
   stop        Stop services
   restart     Restart all services, or a specific service by name
