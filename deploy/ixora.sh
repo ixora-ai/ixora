@@ -508,6 +508,119 @@ cmd_logs() {
 }
 
 # ---------------------------------------------------------------------------
+# Config command — view and edit deployment configuration
+# ---------------------------------------------------------------------------
+_mask_value() {
+    _val="$1"
+    _len=${#_val}
+    if [ "$_len" -le 4 ]; then
+        printf '****'
+    else
+        printf '%s****' "$(printf '%s' "$_val" | cut -c1-4)"
+    fi
+}
+
+cmd_config() {
+    [ -f "$ENV_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+
+    _subcmd="${1:-show}"
+
+    case "$_subcmd" in
+        show)
+            _config_show
+            ;;
+        set)
+            [ -n "${2:-}" ] || die "Usage: ixora.sh config set KEY VALUE"
+            [ -n "${3:-}" ] || die "Usage: ixora.sh config set KEY VALUE"
+            _config_set "$2" "$3"
+            ;;
+        edit)
+            _config_edit
+            ;;
+        *)
+            die "Unknown config subcommand: $_subcmd (use: show, set, edit)"
+            ;;
+    esac
+}
+
+_config_show() {
+    printf '\n'
+    printf "  ${BOLD}Configuration${RESET}  %s\n" "$ENV_FILE"
+    printf '\n'
+
+    # Required
+    printf "  ${DIM}── Required ──────────────────────────────────────${RESET}\n"
+    _api_key=$(env_get ANTHROPIC_API_KEY)
+    _db2_host=$(env_get DB2i_HOST)
+    _db2_user=$(env_get DB2i_USER)
+    _db2_pass=$(env_get DB2i_PASS)
+
+    printf "  ${CYAN}ANTHROPIC_API_KEY${RESET}  %s\n" "$(_mask_value "$_api_key")"
+    printf "  ${CYAN}DB2i_HOST${RESET}         %s\n" "${_db2_host:-${DIM}(not set)${RESET}}"
+    printf "  ${CYAN}DB2i_USER${RESET}         %s\n" "${_db2_user:-${DIM}(not set)${RESET}}"
+    printf "  ${CYAN}DB2i_PASS${RESET}         %s\n" "$(_mask_value "$_db2_pass")"
+    printf '\n'
+
+    # Profile & Version
+    printf "  ${DIM}── Deployment ────────────────────────────────────${RESET}\n"
+    _profile=$(env_get IXORA_PROFILE)
+    _version=$(env_get IXORA_VERSION)
+    _db2_port=$(env_get DB2_PORT)
+
+    printf "  ${CYAN}IXORA_PROFILE${RESET}     %s\n" "${_profile:-full}"
+    printf "  ${CYAN}IXORA_VERSION${RESET}     %s\n" "${_version:-latest}"
+    printf "  ${CYAN}DB2_PORT${RESET}          %s\n" "${_db2_port:-8076}"
+    printf '\n'
+
+    # Any extra user-added keys
+    _extra=$(grep -vE '^(ANTHROPIC_API_KEY|DB2i_HOST|DB2i_USER|DB2i_PASS|IXORA_PROFILE|IXORA_VERSION|DB2_PORT)=' "$ENV_FILE" \
+             | grep -vE '^\s*#' | grep -vE '^\s*$' || true)
+    if [ -n "$_extra" ]; then
+        printf "  ${DIM}── Other ─────────────────────────────────────────${RESET}\n"
+        echo "$_extra" | while IFS= read -r _line; do
+            _key=$(printf '%s' "$_line" | cut -d= -f1)
+            _val=$(printf '%s' "$_line" | cut -d= -f2-)
+            printf "  ${CYAN}%s${RESET}  %s\n" "$_key" "$_val"
+        done
+        printf '\n'
+    fi
+
+    printf "  ${DIM}Edit with: ixora.sh config edit${RESET}\n"
+    printf "  ${DIM}Set a value: ixora.sh config set KEY VALUE${RESET}\n"
+    printf '\n'
+}
+
+_config_set() {
+    _key="$1"
+    _val="$2"
+
+    _update_env_key "$_key" "$_val"
+    success "Set ${_key}"
+
+    printf "  Restart to apply: ${BOLD}ixora.sh start${RESET}\n"
+}
+
+_config_edit() {
+    _editor="${EDITOR:-${VISUAL:-}}"
+    if [ -z "$_editor" ]; then
+        if command -v nano >/dev/null 2>&1; then
+            _editor="nano"
+        elif command -v vi >/dev/null 2>&1; then
+            _editor="vi"
+        else
+            die "No editor found. Set \$EDITOR or install nano/vi."
+        fi
+    fi
+
+    info "Opening $_editor..."
+    $_editor "$ENV_FILE"
+
+    printf '\n'
+    success "Config saved"
+    printf "  Restart to apply: ${BOLD}ixora.sh start${RESET}\n"
+}
+
+# ---------------------------------------------------------------------------
 # Helpers for updating .env in place
 # ---------------------------------------------------------------------------
 _update_env_key() {
@@ -549,6 +662,7 @@ ${BOLD}Commands:${RESET}
   stop        Stop services
   status      Show service status and deployed profile
   upgrade     Pull latest images and restart
+  config      View and edit deployment configuration
   uninstall   Stop services and remove ~/.ixora/
   logs        Tail service logs (optional service name argument)
 
@@ -559,11 +673,14 @@ ${BOLD}Options:${RESET}
   --help             Show this help
 
 ${BOLD}Examples:${RESET}
-  ixora.sh                          # Run install (interactive)
-  ixora.sh start --profile security # Start with security profile
-  ixora.sh upgrade --version v2.0.0 # Upgrade and pin version
-  ixora.sh logs ixora-api           # Tail API logs
-  ixora.sh status                   # Show running services
+  ixora.sh                                   # Run install (interactive)
+  ixora.sh start --profile security          # Start with security profile
+  ixora.sh upgrade --version v2.0.0          # Upgrade and pin version
+  ixora.sh config                            # Show current configuration
+  ixora.sh config set DB2i_HOST myibmi.com   # Update a config value
+  ixora.sh config edit                       # Open config in editor
+  ixora.sh logs ixora-api                    # Tail API logs
+  ixora.sh status                            # Show running services
 
 ${BOLD}Config:${RESET}
   ~/.ixora/docker-compose.yml       # Compose file
@@ -581,10 +698,11 @@ main() {
     OPT_VERSION=""
     OPT_NO_PULL="no"
     LOG_SERVICE=""
+    CONFIG_ARGS=""
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            install|start|stop|status|upgrade|uninstall|logs)
+            install|start|stop|status|upgrade|uninstall|logs|config)
                 COMMAND="$1"
                 shift
                 ;;
@@ -610,9 +728,11 @@ main() {
                 die "Unknown option: $1 (see --help)"
                 ;;
             *)
-                # Positional arg — for logs command, this is the service name
+                # Positional arg — for logs and config commands
                 if [ "$COMMAND" = "logs" ]; then
                     LOG_SERVICE="$1"
+                elif [ "$COMMAND" = "config" ]; then
+                    CONFIG_ARGS="${CONFIG_ARGS:-} $1"
                 else
                     die "Unknown argument: $1 (see --help)"
                 fi
@@ -632,6 +752,7 @@ main() {
         upgrade)   cmd_upgrade ;;
         uninstall) cmd_uninstall ;;
         logs)      cmd_logs "$LOG_SERVICE" ;;
+        config)    cmd_config $CONFIG_ARGS ;;
         *)         die "Unknown command: $COMMAND" ;;
     esac
 }
