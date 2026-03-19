@@ -10,6 +10,18 @@ env:
   NAMESPACE: ${{ github.repository_owner }}
 
 jobs:
+  attach-script:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Attach ixora.sh to release
+        run: gh release upload "${{ github.event.release.tag_name }}" deploy/ixora.sh --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   build-and-push:
     runs-on: ubuntu-latest
     permissions:
