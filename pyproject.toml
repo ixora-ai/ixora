@@ -33,6 +33,7 @@ dependencies = [
   # Multi-user auth
   "cryptography",
   "httpx",
+  "ollama>=0.6.1",
 ]
 
 [project.optional-dependencies]
