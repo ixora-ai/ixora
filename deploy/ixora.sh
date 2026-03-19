@@ -440,7 +440,7 @@ wait_for_healthy() {
 
     printf '\n'
     warn "API did not become healthy within ${HEALTH_TIMEOUT}s — services may still be starting"
-    printf "  Run ${BOLD}ixora.sh logs ixora-api${RESET} to investigate.\n"
+    printf "  Run ${BOLD}ixora logs ixora-api${RESET} to investigate.\n"
 }
 
 # ---------------------------------------------------------------------------
@@ -493,7 +493,7 @@ cmd_install() {
 
 cmd_start() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora install"
 
     # If --profile was provided, update it in .env before starting
     if [ -n "$OPT_PROFILE" ]; then
@@ -519,7 +519,7 @@ cmd_start() {
 
 cmd_stop() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora install"
 
     info "Stopping Ixora services..."
     run_compose down
@@ -529,7 +529,7 @@ cmd_stop() {
 
 cmd_restart() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora install"
 
     if [ -n "$1" ]; then
         info "Restarting $1..."
@@ -546,7 +546,7 @@ cmd_restart() {
 
 cmd_status() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora install"
 
     _profile=$(env_get IXORA_PROFILE)
     _profile="${_profile:-full}"
@@ -564,7 +564,7 @@ cmd_status() {
 
 cmd_upgrade() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora install"
 
     info "Upgrading Ixora..."
 
@@ -621,7 +621,7 @@ cmd_uninstall() {
 
 cmd_logs() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+    [ -f "$COMPOSE_FILE" ] || die "Ixora is not installed. Run: ixora install"
 
     if [ -n "$1" ]; then
         run_compose logs -f "$1"
@@ -644,7 +644,7 @@ _mask_value() {
 }
 
 cmd_config() {
-    [ -f "$ENV_FILE" ] || die "Ixora is not installed. Run: ixora.sh install"
+    [ -f "$ENV_FILE" ] || die "Ixora is not installed. Run: ixora install"
 
     _subcmd="${1:-show}"
 
@@ -653,8 +653,8 @@ cmd_config() {
             _config_show
             ;;
         set)
-            [ -n "${2:-}" ] || die "Usage: ixora.sh config set KEY VALUE"
-            [ -n "${3:-}" ] || die "Usage: ixora.sh config set KEY VALUE"
+            [ -n "${2:-}" ] || die "Usage: ixora config set KEY VALUE"
+            [ -n "${3:-}" ] || die "Usage: ixora config set KEY VALUE"
             _config_set "$2" "$3"
             ;;
         edit)
@@ -722,8 +722,8 @@ _config_show() {
         printf '\n'
     fi
 
-    printf "  ${DIM}Edit with: ixora.sh config edit${RESET}\n"
-    printf "  ${DIM}Set a value: ixora.sh config set KEY VALUE${RESET}\n"
+    printf "  ${DIM}Edit with: ixora config edit${RESET}\n"
+    printf "  ${DIM}Set a value: ixora config set KEY VALUE${RESET}\n"
     printf '\n'
 }
 
@@ -832,10 +832,10 @@ _update_profile() {
 # ---------------------------------------------------------------------------
 usage() {
     cat <<USAGE
-${BOLD}ixora.sh${RESET} — Manage Ixora AI agent deployments
+${BOLD}ixora${RESET} — Manage Ixora AI agent deployments
 
 ${BOLD}Usage:${RESET}
-  ixora.sh [command] [options]
+  ixora [command] [options]
 
 ${BOLD}Commands:${RESET}
   install     First-time setup
