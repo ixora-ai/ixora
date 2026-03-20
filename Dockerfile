@@ -29,9 +29,10 @@ WORKDIR ${APP_DIR}
 # Install dependencies first (better layer caching)
 # Build tools needed for packages without pre-built ppc64le wheels (httptools, etc.)
 COPY requirements.txt ./
-RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc g++ python3-dev make autoconf automake libtool \
     && uv pip sync requirements.txt --system \
-    && apt-get purge -y gcc python3-dev \
+    && apt-get purge -y gcc g++ python3-dev make autoconf automake libtool \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
