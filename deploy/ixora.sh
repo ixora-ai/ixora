@@ -520,22 +520,23 @@ prompt_profile() {
 # ---------------------------------------------------------------------------
 wait_for_healthy() {
     info "Waiting for services to become healthy (up to ${HEALTH_TIMEOUT}s)"
+    _runtime="${COMPOSE_CMD%% *}"
     _elapsed=0
     while [ "$_elapsed" -lt "$HEALTH_TIMEOUT" ]; do
-        # Check container health via compose
-        _health=$($COMPOSE_CMD -p ixora -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --format json 2>/dev/null || echo "")
+        # Check API container state directly (works on both docker and podman)
+        _state=$($_runtime inspect --format '{{.State.Status}}' ixora-api-1 2>/dev/null || echo "")
+        _health=$($_runtime inspect --format '{{.State.Health.Status}}' ixora-api-1 2>/dev/null || echo "")
 
-        # Check for any exited/dead containers
-        if printf '%s' "$_health" | grep -qi '"exited"\|"dead"' 2>/dev/null; then
-            printf '\n'
-            error "One or more services failed to start"
-            $COMPOSE_CMD -p ixora -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
-            printf "\n  Run ${BOLD}ixora logs${RESET} to investigate.\n"
-            return 1
-        fi
+        case "$_state" in
+            exited|dead)
+                printf '\n'
+                error "API container failed to start"
+                run_compose ps
+                printf "\n  Run ${BOLD}ixora logs api${RESET} to investigate.\n"
+                return 1 ;;
+        esac
 
-        # Check if API is healthy (container-level healthcheck)
-        if printf '%s' "$_health" | grep -qi 'ixora-api.*healthy' 2>/dev/null; then
+        if [ "$_health" = "healthy" ]; then
             printf '\n'
             success "Services are healthy"
             return 0
