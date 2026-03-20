@@ -72,7 +72,7 @@ detect_compose_cmd() {
 # Compose runner — always operates in ~/.ixora with the right files
 # ---------------------------------------------------------------------------
 run_compose() {
-    $COMPOSE_CMD -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@" || {
+    $COMPOSE_CMD -p ixora-deploy -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@" || {
         _rc=$?
         error "Command failed: $COMPOSE_CMD $*"
         printf "  Check ${BOLD}ixora logs${RESET} for details.\n" >&2
@@ -523,13 +523,13 @@ wait_for_healthy() {
     _elapsed=0
     while [ "$_elapsed" -lt "$HEALTH_TIMEOUT" ]; do
         # Check container health via compose
-        _health=$($COMPOSE_CMD -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --format json 2>/dev/null || echo "")
+        _health=$($COMPOSE_CMD -p ixora-deploy -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --format json 2>/dev/null || echo "")
 
         # Check for any exited/dead containers
         if printf '%s' "$_health" | grep -qi '"exited"\|"dead"' 2>/dev/null; then
             printf '\n'
             error "One or more services failed to start"
-            $COMPOSE_CMD -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
+            $COMPOSE_CMD -p ixora-deploy -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
             printf "\n  Run ${BOLD}ixora logs${RESET} to investigate.\n"
             return 1
         fi
