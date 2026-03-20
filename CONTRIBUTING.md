@@ -233,3 +233,70 @@ Open `http://localhost:3001` to manage API keys and IBM i connections through a 
 - [`auth/README.md`](auth/README.md) — full authentication documentation
 
 </details>
+
+---
+
+## Testing the RAG Pipeline
+
+The RAG (Retrieval-Augmented Generation) pipeline adds a curated IBM i knowledge base that agents can query for documentation context. It runs OpenSearch with vector embeddings and a retrieval API.
+
+### Setup and Verification
+
+```bash
+# 1. Download the knowledge base snapshot (~917 MB)
+./scripts/download-kb.sh
+
+# 2. Start RAG services alongside the core stack
+docker compose --profile rag up -d
+
+# 3. Wait for OpenSearch initialization to complete
+docker compose logs -f opensearch-init
+
+# 4. Check RAG API health
+curl http://localhost:8003/health
+
+# 5. Test retrieval
+curl -X POST http://localhost:8003/retrieve \
+  -H "Content-Type: application/json" \
+  -d '{"query": "What is a job queue?", "top_k": 3}'
+
+# 6. Test in UI: select the IBM i Knowledge Agent and ask a question
+```
+
+<details>
+<summary>RAG API endpoints, troubleshooting, architecture</summary>
+
+### RAG API Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/retrieve` | Primary retrieval — semantic search with top_k results |
+| `POST` | `/search/keyword` | Keyword-based full-text search |
+| `POST` | `/search/hybrid` | Combined semantic + keyword search |
+| `POST` | `/headings` | List all document headings/sections |
+| `GET` | `/document/{id}/outline` | Get document structure outline |
+| `GET` | `/chunk/{id}` | Retrieve a specific chunk by ID |
+| `GET` | `/chunk/{id}/neighbors` | Get surrounding chunks for context |
+| `GET` | `/document/{id}/section/{section_id}` | Retrieve a specific document section |
+| `POST` | `/document/{id}/search` | Search within a specific document |
+| `POST` | `/search/advanced` | Advanced search with filters and options |
+| `GET` | `/health` | Health check |
+
+### Troubleshooting
+
+**Snapshot not found**: Run `./scripts/download-kb.sh` to download the pre-built OpenSearch snapshot. The index is restored automatically on first startup.
+
+**OpenSearch unhealthy**: Check `docker compose logs opensearch` for errors. OpenSearch requires at least 2 GB of available memory. On macOS, increase Docker Desktop memory allocation if needed.
+
+**RAG API cannot connect to OpenSearch**: Ensure OpenSearch is fully healthy before the RAG API starts. Run `docker compose logs opensearch-init` to verify the initialization completed. If the RAG API started before OpenSearch was ready, restart it: `docker compose restart rag-api`.
+
+### Architecture
+
+The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L6-v2** embedding model (384 dimensions). Documents are chunked, embedded, and stored in the `ibmi-docs` index. The RAG API provides a retrieval interface that agents call to augment their responses with IBM i documentation context.
+
+### Further Reading
+
+- [`docs/knowledge.md`](docs/knowledge.md) — knowledge base loading and management
+- [`docs/rag-integration.md`](docs/rag-integration.md) — RAG integration details
+
+</details>
