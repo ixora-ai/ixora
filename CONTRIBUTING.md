@@ -1,263 +1,72 @@
 # Contributing to Ixora
 
-Local development setup guide. This is the single source of truth for getting the project running on your machine.
+This guide is written for internal IBM team members and AI agents working on the ixora codebase. It covers architecture orientation, local setup, testing, and development conventions.
 
-## Prerequisites
+---
 
-| Tool | Version | Install |
-|------|---------|---------|
-| Python | 3.12+ | [python.org](https://www.python.org/downloads/) |
-| uv | latest | [docs.astral.sh/uv](https://docs.astral.sh/uv/) |
-| Docker + Compose | latest | [docker.com](https://docs.docker.com/get-docker/) |
-| Node.js | 20+ | [nodejs.org](https://nodejs.org/) |
-| pnpm | latest | `npm install -g pnpm` |
+## Architecture Overview
 
-You also need:
-- An **Anthropic API key** (`ANTHROPIC_API_KEY`)
-- Access to an **IBM i system** (hostname, user, password) for the MCP server
+Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is Python 3.12+ (FastAPI backend via AgentOS), a Next.js 15 frontend, PostgreSQL with pgvector for session storage and embeddings, and an IBM i MCP tool server.
 
-## 1. Clone and configure environment
+Services connect in a linear pipeline: the browser-based **agent-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
 
-```bash
-git clone <repo-url> && cd ixora
-cp example.env .env
-```
+Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-sql-services`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are registered in `app/registry.py`, which the deployment system reads to resolve dependencies and load components into AgentOS at startup.
 
-Edit `.env` with your credentials:
-
-```bash
-# Required
-ANTHROPIC_API_KEY=sk-ant-...
-
-# Required — IBM i connection (used by the MCP server)
-DB2i_HOST=your-ibm-i-hostname
-DB2i_USER=your-user
-DB2i_PASS=your-password
-```
-
-Everything else has working defaults. Optional additions:
-
-| Variable | Purpose |
-|----------|---------|
-| `OPENAI_API_KEY` | Embeddings (used by some agents) |
-| `EXA_API_KEY` | Web research tools (Pal agent) |
-| `SLACK_TOKEN` | Slack integration for agents |
-
-Database credentials default to `ai`/`ai`/`ai` and match the Docker Compose Postgres service out of the box.
-
-## 2. Python environment
-
-```bash
-./scripts/venv_setup.sh
-source .venv/bin/activate
-```
-
-This creates a `.venv` with Python 3.12, installs all dependencies from `requirements.txt`, and installs the project in editable mode with dev tools (ruff, mypy, pytest).
-
-**Convention:** Always run Python commands via `uv run` (e.g., `uv run python`, `uv run ruff`, `uv run mypy`). Never invoke them directly.
-
-## 3. Start services
-
-### Option A: Full stack in Docker (recommended first run)
-
-```bash
-docker compose up -d --build
-```
-
-This starts all four services:
-
-| Service | Port | What it does |
-|---------|------|-------------|
-| `agentos-db` | 5432 | PostgreSQL + pgvector (sessions, memory, knowledge) |
-| `ibmi-mcp-server` | 3010 | IBM i MCP tool server (connects to your IBM i) |
-| `agentos-api` | 8000 | FastAPI backend (agents, teams, workflows) |
-| `agent-ui` | 3000 | Next.js chat frontend |
-
-Open http://localhost:3000, set the endpoint to `http://localhost:8000`, and start chatting.
-
-### Option B: API locally + dependencies in Docker (faster iteration)
-
-Start only the database and MCP server in Docker:
-
-```bash
-docker compose up -d agentos-db ibmi-mcp-server
-```
-
-Run the API with hot reload on your host:
-
-```bash
-uv run python -m app.main
-```
-
-The API starts on http://localhost:8000. The CLI automatically sets `MCP_URL=http://localhost:3010/mcp` for local dev.
-
-### Option C: Frontend locally
-
-If you're working on the frontend:
-
-```bash
-cd agent-ui
-pnpm install
-pnpm dev
-```
-
-Dev server on http://localhost:3000. Change the endpoint URL in the sidebar to `http://localhost:8000`.
-
-## 4. Auth (disabled by default)
-
-The base `compose.yaml` hardcodes auth off — no API keys or tokens needed for local testing.
-
-To test auth locally, use the two-file approach:
-
-```bash
-# 1. Generate all keys and configure .env
-uv run setup-auth
-
-# 2. Start with auth enabled
-docker compose -f compose.yaml -f compose.auth.yaml up -d
-
-# 3. With system-ui admin dashboard (port 3001)
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
-```
-
-`compose.auth.yaml` overrides `AUTH_ENABLED`, `MCP_AUTH_MODE`, and `IBMI_HTTP_AUTH_ENABLED` on both the API and MCP server, using the keys from your `.env`.
-
-Manage keys with the CLI:
-
-```bash
-export AUTH_MASTER_KEY=ixr_...
-uv run apikeys list
-uv run apikeys create --name "dev-key"
-uv run apikeys revoke <key-id>
-```
-
-## 5. Using the CLI
-
-The CLI lets you interact with agents directly without the frontend:
-
-```bash
-# List all available agents, teams, and workflows
-uv run python cli.py --list
-
-# Interactive REPL with an agent
-uv run python cli.py --agent text2sql
-
-# One-shot prompt
-uv run python cli.py --agent text2sql --prompt "What tables are in QIWS?"
-
-# Run a workflow
-uv run python cli.py --agent wf-performance
-
-# Run the triage team (routes to sub-teams automatically)
-uv run python cli.py --agent ibmi-team
-```
-
-REPL commands: `/help`, `/agents`, `/use <agent-key>`, `/quit`
-
-## 6. Code quality
-
-Run before every commit:
-
-```bash
-./scripts/format.sh      # ruff format + import sorting
-./scripts/validate.sh    # ruff check + mypy type checking
-```
-
-Or individually:
-
-```bash
-uv run ruff format .
-uv run ruff check .
-uv run mypy . --config-file pyproject.toml
-```
-
-Frontend:
-
-```bash
-cd agent-ui && pnpm validate    # lint + format check + typecheck
-```
-
-CI (GitHub Actions) runs `ruff format --check`, `ruff check`, and `mypy` on every push and PR.
-
-**Style rules:**
-- Line length: 120 characters
-- No commented-out code
-- Match existing patterns in the file you're editing
-
-## 7. Dependency management
-
-Python dependencies are declared in `pyproject.toml` and compiled to a pinned `requirements.txt`:
-
-```bash
-# After editing pyproject.toml:
-./scripts/generate_requirements.sh
-
-# To upgrade all deps to latest compatible versions:
-./scripts/generate_requirements.sh upgrade
-```
-
-Never edit `requirements.txt` directly.
-
-## 8. MCP tool changes
-
-Agent tools are defined as YAML in `tools/*.yaml` and compiled to `tools/toolsets.json`. After editing any YAML tool file:
-
-```bash
-uv run python parse_mcp_tools.py
-```
-
-This regenerates `toolsets.json`, which agents use to select their tool sets.
-
-## Project structure
+### Service Flow
 
 ```
-ixora/
-├── agents/              # 28 specialized agents (one file each)
-│   ├── base.py          # Shared defaults, model config, tool helpers
-│   ├── utils/           # Common instructions, toolset loader
-│   └── learn/           # Shared knowledge base, learning machines
-├── teams/               # 5 teams (master triage + 4 sub-teams)
-├── workflows/           # 3 multi-step workflows
-├── tools/               # MCP tool definitions (YAML) + compiled toolsets.json
-├── app/
-│   ├── main.py          # FastAPI/AgentOS entry point
-│   ├── multi_main.py    # Multi-instance variant (port 8100)
-│   ├── deployment.yaml  # Which agents/teams/workflows to deploy
-│   └── factory.py       # App creation, middleware wiring
-├── auth/                # API key auth (service, middleware, router, CLI)
-├── db/                  # Database URL builder, session factory
-├── learnings/           # CLI tool for inspecting agent learnings
-├── agent-ui/            # Next.js 15 frontend
-├── scripts/             # Dev scripts (setup, format, validate, etc.)
-├── cli.py               # Interactive CLI agent runner
-├── parse_mcp_tools.py   # YAML-to-JSON tool compiler
-├── compose.yaml         # Docker Compose — auth disabled by default
-├── compose.auth.yaml    # Auth overrides — layer on top to enable auth
-├── example.env          # Template for .env
-└── docs/                # Architecture, agents, teams, workflows docs
+agent-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
+                       |         |
+                  agentos-db   rag-api (8003) --> opensearch (9200)
+                    (5432)
 ```
 
-## Common issues
+### Services
 
-| Problem | Fix |
-|---------|-----|
-| `uv not found` | Install uv: `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
-| MCP server unhealthy | Check IBM i credentials in `.env` (`DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`) |
-| `agentos-api` can't reach DB | Ensure `agentos-db` is running: `docker compose up -d agentos-db` |
-| Agent UI shows no agents | Set endpoint to `http://localhost:8000` in the sidebar (default is `7777`) |
-| `AUTH_ENABLED` errors locally | Make sure you're using base `compose.yaml` (auth off by default) |
-| Port already in use | Stop conflicting process or change port in `compose.yaml` |
-| Python version mismatch | Project requires 3.12+. Check with `python --version` |
+| Service | Port | Profile | Purpose |
+|---------|------|---------|---------|
+| `agentos-db` | 5432 | — | PostgreSQL + pgvector (sessions, memory, embeddings) |
+| `ibmi-mcp-server` | 3010 | — | IBM i MCP tool server (Node.js) |
+| `agentos-api` | 8000 | — | FastAPI/AgentOS backend |
+| `agent-ui` | 3000 | — | Next.js frontend |
+| `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
+| `opensearch` | 9200 | `rag` | Full-text + vector search engine |
+| `rag-api` | 8003 | `rag` | RAG retrieval API |
 
-## Further reading
+<details>
+<summary>Internals: registry, model config, tool pipeline</summary>
 
-Detailed architecture and design docs live in [`docs/`](docs/):
+### Component Registry
 
-| Doc | Covers |
-|-----|--------|
-| [`architecture.md`](docs/architecture.md) | System design, services, model config, tool pipeline |
-| [`agents.md`](docs/agents.md) | Agent pattern, two-variant design, full inventory |
-| [`teams.md`](docs/teams.md) | Triage router, 4 sub-teams, coordination model |
-| [`workflows.md`](docs/workflows.md) | Performance, security, and health check workflows |
-| [`learning.md`](docs/learning.md) | Two-tier learning system |
-| [`auth/README.md`](auth/README.md) | Auth module details, API endpoints, scopes |
+The **component registry** (`app/registry.py`) is the single source of truth for what deployable components exist. The deployment config (`app/config/deployments/full.yaml`) controls which components are loaded at startup. When `agents: all` is set, every registered agent is loaded; otherwise, only the listed agents (plus their dependency closures) are activated.
+
+The registry tracks four component kinds: `agents`, `teams`, `workflows`, and `knowledge`. Each has a `ComponentSpec` containing its key, module path, export attribute, and dependency references. Dependencies are resolved transitively at startup — if you deploy a team, all its member agents and their knowledge bases are loaded automatically.
+
+### Model Configuration Hierarchy
+
+Model selection follows a three-tier priority:
+
+1. **Per-agent override** — `app/config/agent_models.yaml` can specify `model` and `team_model` for any agent by its `AGENT_ID`
+2. **Environment variables** — `DEFAULT_MODEL_ID` and `DEFAULT_TEAM_MODEL_ID` (defaults: `anthropic:claude-sonnet-4-5` and `anthropic:claude-haiku-4-5`)
+3. **Hardcoded defaults** in `agents/base.py` — used when neither of the above is set
+
+The `get_model()` function in `agents/base.py` resolves this chain and returns an Agno model instance.
+
+### Tool Pipeline
+
+Tools flow through a compile-and-serve pipeline:
+
+1. **YAML definitions** in `tools/*.yaml` — human-readable tool specifications organized by domain
+2. **`parse_mcp_tools.py`** compiles all YAML files into `tools/toolsets.json` — the machine-readable tool registry
+3. **`mcp_tools()` factory** in `agents/utils/toolsets.py` — agents reference toolsets by name or individual tools by name; the factory reads `toolsets.json` and creates MCP tool connections
+4. **`collect_tools()`** — aggregates multiple tool sources and filters out `None` entries (so optional tools like Exa are safe to include unconditionally)
+
+After editing any `tools/*.yaml` file, always run: `uv run python parse_mcp_tools.py`
+
+### Further Reading
+
+- [`docs/architecture.md`](docs/architecture.md) — full system architecture
+- [`docs/agents.md`](docs/agents.md) — agent pattern, instructions, inventory
+- [`docs/teams.md`](docs/teams.md) — team coordination and routing
+
+</details>
