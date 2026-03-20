@@ -18,12 +18,13 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 
 **What's included:**
 
-- **28 agents** spanning database queries, performance monitoring, job management, security auditing, PTF tracking, IFS navigation, spool files, storage, backup/recovery, and more ([Agent Inventory](docs/agents.md))
-- **5 coordinated teams** that automatically route your request to the right specialist — ask anything and the triage team figures out who should handle it ([Team Coordination](docs/teams.md))
-- **3 multi-step workflows** for comprehensive investigations — performance triage, security compliance assessments, and full system health checks ([Workflow Design](docs/workflows.md))
-- **RAG-powered documentation search** — semantic search across 118,000+ IBM i documentation chunks with 10 specialized retrieval tools ([RAG Integration](docs/rag-integration.md))
-- **Shared learning** — agents remember what they discover about your system and build up IBM i knowledge over time ([Learning & Memory](docs/learning.md))
-- **Flexible deployment** — deploy all agents or just the ones you need, with optional multi-instance support ([Deployment Config](docs/deployment.md))
+- **3 agents** for security auditing, SQL Services operations, and RAG-powered documentation search — plus archived experimental agents in `_archive/` ([Agent Inventory](docs/agents.md))
+- **2 coordinated teams** that route requests to the right specialist ([Team Coordination](docs/teams.md))
+- **1 multi-step workflow** for comprehensive security assessments ([Workflow Design](docs/workflows.md))
+- **RAG-powered documentation search** across 118,000+ IBM i documentation chunks with 11 retrieval endpoints ([RAG Integration](docs/rag-integration.md))
+- **Two-tier learning system** — agents remember discoveries and build IBM i knowledge over time ([Learning & Memory](docs/learning.md))
+- **Optional authentication** — API keys + per-user IBM i connections ([Auth](auth/README.md))
+- **Flexible deployment** — Docker Compose profiles for auth, RAG, and multi-instance ([Deployment Config](docs/deployment.md))
 
 ## Documentation
 
@@ -44,176 +45,31 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 
 ### Prerequisites
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop)
+- [Docker](https://www.docker.com/products/docker-desktop) or [Podman](https://podman.io/)
 - [Anthropic API key](https://console.anthropic.com/settings/keys)
-- An IBM i user profile with [Mapepire](https://ibm-d95bab6e.mintlify.app/quickstart) database server installed
+- IBM i system with [Mapepire](https://mapepire.github.io/)
 
-### 1. Clone and configure
-```sh
-git clone https://github.com/ibmi-agi/ixora.git
-cd ixora
-cp example.env .env
-```
+### Get running
 
-### 2. Configure `.env`
+1. **Clone and configure**
+   ```sh
+   git clone https://github.com/ibmi-agi/ixora.git && cd ixora
+   cp example.env .env
+   # Edit .env — set ANTHROPIC_API_KEY, DB2i_HOST, DB2i_USER, DB2i_PASS
+   ```
 
-Add your API keys and IBM i connection details:
-```sh
-# Required
-ANTHROPIC_API_KEY=sk-ant-***
+2. **Start the stack**
+   ```sh
+   docker compose up -d
+   ```
 
-# IBM i connection
-DB2i_HOST=your-ibmi-hostname
-DB2i_USER=your-ibmi-user
-DB2i_PASS=your-ibmi-password
+3. **Open the UI** at [localhost:3000](http://localhost:3000) — add endpoint `localhost:8000`
 
-# Optional
-EXA_API_KEY=***          # Exa API key for web research (used by Pal)
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for connecting os.agno.com, enabling auth, the RAG pipeline, and extending the stack.
 
-### 3. Choose what gets deployed
+## Contributing
 
-Edit `app/config/deployments/full.yaml` to control what is registered in AgentOS:
-
-```yaml
-include_dependencies: true
-agents:
-  - ibmi-job-management
-teams:
-  - operations-team
-workflows: []
-```
-
-- With `include_dependencies: true`, required dependencies are added automatically.
-- Full reference: [Deployment Configuration](docs/deployment.md)
-- Multi-instance setup: [Instances System](docs/instances.md)
-
-### 4. Download RAG models (optional)
-
-If you want to use the knowledge agent with IBM i documentation search:
-
-```sh
-./scripts/download-models.sh
-```
-
-This downloads the embedding model (~90MB) required for semantic search. See [RAG Integration](docs/rag-integration.md) for details.
-
-### 5. Start locally
-```sh
-docker compose up -d --build
-```
-
-- **API**: http://localhost:8000
-- **Docs**: http://localhost:8000/docs
-- **Database**: localhost:5432
-- **OpenSearch**: http://localhost:9200 (if RAG enabled)
-- **RAG API**: http://localhost:8003 (if RAG enabled)
-
-Optional multi-instance mode (single API process, multiple mounted AgentOS apps):
-
-```sh
-docker compose --profile multi up -d --build agentos-api-multi
-```
-
-- **Multi API**: http://localhost:8100
-- **Instances index**: http://localhost:8100/instances
-
-### 6. Connect to control plane
-
-1. Open [os.agno.com](https://os.agno.com)
-2. Click "Add OS" > "Local"
-3. Enter `http://localhost:8000`
-
-### 7. Connect to OpenAgent (experimental)
-
-1. Clone [OpenAgent](https://github.com/ajshedivy/openagent)
-2. Follow [Quickstart](https://github.com/ajshedivy/openagent?tab=readme-ov-file#quick-start) to run locally
-3. Add the AgentOS endpoint to `opencode.json`:
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "agentos": {
-      "name": "AgentOS",
-      "options": {
-        "baseURL": "http://localhost:8000"
-      }
-    }
-  }
-}
-```
-
-![OpenAgent](docs/images/openagent.png)
-
----
-
-## Common Tasks
-
-### Add your own agent
-
-1. Create `agents/my_agent.py`:
-```python
-from agno.agent import Agent
-from agno.models.anthropic import Claude
-from db.session import get_postgres_db
-
-my_agent = Agent(
-    id="my-agent",
-    name="My Agent",
-    model=Claude(id="claude-sonnet-4-5"),
-    db=get_postgres_db(),
-    instructions="You are a helpful assistant.",
-)
-```
-
-2. Register in `app/deployment.py` + `app/config/deployments/full.yaml` to make it selectable for deployment.
-
-3. Restart: `docker compose restart`
-
-### Add tools to an agent
-
-Agno includes 100+ tool integrations. See the [full list](https://docs.agno.com/tools/toolkits).
-```python
-from agno.tools.slack import SlackTools
-
-my_agent = Agent(
-    ...
-    tools=[SlackTools()],
-)
-```
-
-### Add dependencies
-
-1. Edit `pyproject.toml`
-2. Regenerate requirements: `./scripts/generate_requirements.sh`
-3. Rebuild: `docker compose up -d --build`
-
----
-
-## Local Development
-
-```sh
-# Install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Setup environment
-./scripts/venv_setup.sh
-source .venv/bin/activate
-
-# Start PostgreSQL (required)
-docker compose up -d agentos-db
-
-# Run the app
-python -m app.main
-```
-
-### Regenerate toolsets.json
-
-After adding or editing tool YAML files in `tools/`, regenerate the consolidated toolset mapping:
-
-```sh
-python parse_mcp_tools.py
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — architecture overview, auth testing, RAG pipeline, adding agents/tools/teams, and development workflow.
 
 ---
 
