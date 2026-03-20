@@ -300,3 +300,209 @@ The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L
 - [`docs/rag-integration.md`](docs/rag-integration.md) — RAG integration details
 
 </details>
+
+---
+
+## Extending the Stack
+
+### Adding an Agent
+
+| Step | File | Action |
+|------|------|--------|
+| 1 | `agents/your_agent.py` | Create agent module with `AGENT_ID` constant |
+| 2 | `agents/instructions/{agent-id}.md` | Create mission/instructions markdown |
+| 3 | `agents/learn/namespaces.py` | Add namespace constant to `Namespace` class |
+| 4 | `app/registry.py` | Add `(module, export)` tuple to the correct list |
+| 5 | `app/config/deployments/full.yaml` | Add to agents list (or leave `agents: all`) |
+| 6 | `docs/agents.md` | Add row to agent inventory table |
+| 7 | `docs/deployment.md` | Add row to artifact index table |
+
+### Key Patterns
+
+**`collect_tools()` + `mcp_tools()`:**
+
+```python
+from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+
+tools = collect_tools(
+    mcp_tools(["performance", "daily_health"]),           # By toolset name
+    mcp_tools(include_tools=["execute_sql"]),              # By individual tool name
+    exa_tools(),                                           # Optional — returns None if no EXA_API_KEY
+)
+```
+
+`collect_tools()` filters out `None` entries, so optional tools are safe to include unconditionally.
+
+**`build_instructions()`:**
+
+```python
+from agents.utils.common import GUARDRAILS, FORMATTING, build_instructions
+
+INSTRUCTIONS = build_instructions(
+    GUARDRAILS,
+    FORMATTING,
+    agent_id=AGENT_ID,  # Loads mission from agents/instructions/{AGENT_ID}.md
+)
+```
+
+Shared instruction blocks: `GUARDRAILS`, `DATA_HANDLING`, `ERROR_HANDLING`, `AUDIT`, `SQL_POLICY`, `LEARNING`, `FORMATTING`. The `USER_CONTEXT` block is auto-appended by `build_instructions()`.
+
+**`AGENT_ID` is the deployment key.** It is extracted via AST from the module source file — the module is never imported during registration. This means the constant must be a simple string assignment at module level.
+
+**Registry list selection:**
+
+- `_STANDALONE_AGENT_MODULES` — no auto-injected dependencies (most agents)
+- `_IBMI_AGENT_MODULES` — auto-injects `ibmi-knowledge` + `security-knowledge` dependencies
+- `_RAG_AGENT_MODULES` — auto-injects `ibmi-knowledge` dependency
+
+**Team member variant:**
+
+```python
+your_agent_team_member = your_agent.deep_copy(
+    update={
+        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "role": DESCRIPTION,
+        "id": None,  # Critical: prevents AgentOS registration conflicts
+    }
+)
+```
+
+### Adding Tools
+
+1. Create or edit `tools/{domain}.yaml`
+2. Run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`
+3. Reference in your agent: `mcp_tools(["your-domain"])`
+
+### Adding Teams
+
+Teams use `deep_copy()` of existing agents as members. Register in the `TEAMS` dict in `app/registry.py` with appropriate dependency references. See [`docs/teams.md`](docs/teams.md) for coordination patterns and routing rules.
+
+<details>
+<summary>Full agent template, namespace setup, deployment resolution, instruction blocks</summary>
+
+### Agent Module Template
+
+Based on the pattern in `agents/ibmi_services.py`:
+
+```python
+"""
+Your Agent Name
+
+Brief description of what this agent does and its domain focus.
+
+Test: uv run python -m agents.your_agent
+"""
+
+from agno.agent import Agent
+from agno.db.postgres import PostgresDb
+
+from agents.base import _AGENT_DEFAULTS, get_model
+from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
+from agents.learn import Namespace, get_agent_learning
+from agents.utils.common import FORMATTING, GUARDRAILS, build_instructions
+from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from db.session import db_url
+
+# =============================================================================
+# Agent Configuration
+# =============================================================================
+
+AGENT_ID = "your-agent-id"
+NAME = "Your Agent Name"
+
+DESCRIPTION = """\
+One-paragraph description of what this agent does and what it does NOT handle.\
+"""
+
+# =============================================================================
+# Instructions
+# =============================================================================
+
+INSTRUCTIONS = build_instructions(
+    GUARDRAILS,
+    FORMATTING,
+    agent_id=AGENT_ID,
+)
+
+# =============================================================================
+# Tools
+# =============================================================================
+
+tools = collect_tools(
+    mcp_tools(["your_toolset"]),
+    exa_tools(),  # Optional — safely returns None if EXA_API_KEY not set
+)
+
+# =============================================================================
+# Agent Instance
+# =============================================================================
+
+your_agent = Agent(
+    id=AGENT_ID,
+    name=NAME,
+    model=get_model(model_id=DEFAULT_MODEL_ID),
+    description=DESCRIPTION,
+    instructions=INSTRUCTIONS,
+    tools=tools,
+    db=PostgresDb(id="agno-storage", db_url=db_url),
+    learning=get_agent_learning(Namespace.YOUR_NAMESPACE),
+    **_AGENT_DEFAULTS,
+)
+
+# =============================================================================
+# Team Member Variant (deep copy, lighter model)
+# =============================================================================
+
+your_agent_team_member = your_agent.deep_copy(
+    update={
+        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "role": DESCRIPTION,
+        "id": None,
+    }
+)
+
+if __name__ == "__main__":
+    your_agent.print_response(
+        "Test prompt for your agent.",
+        stream=True,
+    )
+```
+
+### Namespace Setup
+
+In `agents/learn/namespaces.py`, add a constant to the `Namespace` class and a corresponding entry in the `AGENTS` dict:
+
+```python
+class Namespace:
+    # ... existing namespaces ...
+    YOUR_NAMESPACE = "your_namespace"
+
+    AGENTS: dict[str, list[str]] = {
+        # ... existing entries ...
+        YOUR_NAMESPACE: ["Your Agent Name"],
+    }
+```
+
+### Deployment Resolution Flow
+
+1. `app/config/deployments/full.yaml` declares which components to load (or `all`)
+2. `app/deployment.py` reads the YAML config and resolves it against `app/registry.py`
+3. Dependencies are expanded transitively — if agent A depends on knowledge base K, K is included automatically
+4. Components are loaded via `importlib` in dependency order
+5. Loaded agents, teams, and workflows are registered with AgentOS
+
+### Shared Instruction Blocks
+
+All blocks are defined in `agents/utils/common.py`:
+
+| Block | Purpose |
+|-------|---------|
+| `GUARDRAILS` | Safety boundaries — data protection, scope limits, prompt injection defense |
+| `DATA_HANDLING` | Query best practices — parameterized queries, result presentation, performance |
+| `ERROR_HANDLING` | Error explanation protocol — user-friendly messages, suggestions, no silent failures |
+| `AUDIT` | Action logging and reasoning visibility |
+| `SQL_POLICY` | SQL execution rules — prefer MCP tools, validate before executing, use FETCH FIRST |
+| `LEARNING` | Knowledge persistence — search before save, structured learnings with tags |
+| `FORMATTING` | Markdown style — no emojis in headings, clean tables, lead with the answer |
+
+</details>
