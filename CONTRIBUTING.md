@@ -156,3 +156,80 @@ docker compose --profile rag --profile auth up -d
 ```
 
 </details>
+
+---
+
+## Testing with Auth
+
+By default, ixora runs with **no authentication** — all API requests pass through without credentials, and agents use the shared IBM i connection from `.env`. To test with authentication (API keys and per-user IBM i connections), layer the auth compose file on top.
+
+### Enable Auth
+
+```bash
+# 1. Generate RSA keys, Fernet encryption key, and master API key
+uv run setup-auth
+
+# 2. Start with auth enabled
+docker compose -f compose.yaml -f compose.auth.yaml up -d
+
+# 3. Create a dev API key
+uv run apikeys create --name "dev"
+# Save the ixr_... token from the output
+
+# 4. Test authenticated access
+curl -H "Authorization: Bearer ixr_XXX..." http://localhost:8000/health
+
+# 5. Verify unauthenticated requests are rejected (expect 401)
+curl http://localhost:8000/health
+```
+
+<details>
+<summary>Multi-user connections, system-ui, auth env vars, comparison table</summary>
+
+### Multi-User IBM i Connections
+
+When `MCP_AUTH_MODE=ibmi`, each user can have their own IBM i connection. Credentials are encrypted at rest (AES-256-GCM) and transmitted to the MCP server via RSA-encrypted tokens.
+
+```bash
+# Create a named connection
+uv run connections create --name "Production" --host ibmi.example.com --user MYUSER --default
+
+# Test connectivity
+uv run connections test <connection-id>
+```
+
+Per-request connection selection is done via the `X-System-Connection` header containing a connection ID.
+
+### System UI (Admin Dashboard)
+
+```bash
+docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
+```
+
+Open `http://localhost:3001` to manage API keys and IBM i connections through a web interface.
+
+### Auth Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUTH_ENABLED` | `false` | Enable API key authentication |
+| `AUTH_MASTER_KEY` | — | Admin API key (required when auth enabled) |
+| `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials |
+| `MCP_AUTH_MODE` | `none` | `none` = shared creds from `.env`; `ibmi` = per-user connections |
+| `IBMI_HTTP_AUTH_ENABLED` | `false` | Enable HTTP-level auth on MCP server |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
+
+### Auth Mode Comparison
+
+| | No Auth | API Key Only | Multi-User |
+|---|---------|-------------|------------|
+| **Setup** | `docker compose up -d` | `uv run setup-auth` + auth compose | + `uv run connections create` |
+| **Request header** | None | `Authorization: Bearer ixr_...` | + `X-System-Connection: <id>` |
+| **MCP credentials** | Shared from `.env` | Shared from `.env` | Per-user encrypted connections |
+| **Use case** | Local dev, demos | Shared team server | Production multi-tenant |
+
+### Further Reading
+
+- [`auth/README.md`](auth/README.md) — full authentication documentation
+
+</details>
