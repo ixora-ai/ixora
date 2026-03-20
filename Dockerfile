@@ -1,20 +1,22 @@
-# Builder stage — full image with all build tools for source compilation
-# (needed on ppc64le where pre-built wheels don't exist for many packages)
+# Builder stage — bookworm has build tools as fallback for source compilation
 FROM python:3.12-bookworm AS builder
 
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:$PATH"
 
+ARG PPC64LE_WHEELS=""
+
 WORKDIR /build
 COPY requirements.txt ./
-# Install primp from IBM's ppc64le wheel index (no PyPI wheel for Power), then the rest
-RUN uv pip install primp --extra-index-url=https://wheels.developerfirst.ibm.com/ppc64le/linux-1.0.0 --system \
-    && uv pip sync requirements.txt --system
+RUN if [ -n "$PPC64LE_WHEELS" ]; then \
+      uv pip sync requirements.txt --extra-index-url="$PPC64LE_WHEELS" --system; \
+    else \
+      uv pip sync requirements.txt --system; \
+    fi
 
 # Runtime stage — slim image with only what's needed to run
 FROM python:3.12-slim-bookworm
 
-# Copy installed packages from builder
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
@@ -33,7 +35,6 @@ RUN groupadd -g 61000 ${USER} \
 
 WORKDIR ${APP_DIR}
 
-# Copy app code
 COPY --chown=${USER}:${USER} . .
 
 USER ${USER}
