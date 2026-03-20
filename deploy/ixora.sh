@@ -1,5 +1,5 @@
 #!/bin/sh
-# ixora.sh — Self-contained deployment script for iXora AI agents on IBM i
+# ixora.sh — Self-contained deployment script for ixora AI agents on IBM i
 # https://github.com/ibmi-agi/ixora
 #
 # Usage: ixora.sh [command] [options]
@@ -482,7 +482,7 @@ prompt_profile() {
 # Wait for the API to become healthy
 # ---------------------------------------------------------------------------
 wait_for_healthy() {
-    info "Waiting for iXora API to become healthy (up to ${HEALTH_TIMEOUT}s)"
+    info "Waiting for ixora API to become healthy (up to ${HEALTH_TIMEOUT}s)"
     _elapsed=0
     while [ "$_elapsed" -lt "$HEALTH_TIMEOUT" ]; do
         # Try the healthcheck endpoint
@@ -498,7 +498,7 @@ wait_for_healthy() {
 
         if [ "$_status" = "200" ]; then
             printf '\n'
-            success "iXora API is healthy"
+            success "ixora API is healthy"
             return 0
         fi
 
@@ -516,7 +516,7 @@ wait_for_healthy() {
 # Commands
 # ---------------------------------------------------------------------------
 cmd_install() {
-    info "Installing iXora (v${SCRIPT_VERSION})"
+    info "Installing ixora (v${SCRIPT_VERSION})"
     printf '\n'
 
     detect_compose_cmd
@@ -561,7 +561,7 @@ cmd_install() {
     wait_for_healthy
 
     printf '\n'
-    success "iXora is running!"
+    success "ixora is running!"
     printf '\n'
     printf "  ${BOLD}UI:${RESET}   http://localhost:3000\n"
     printf "  ${BOLD}API:${RESET}  http://localhost:8000\n"
@@ -578,21 +578,21 @@ cmd_install() {
 
 cmd_start() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "iXora is not installed. Run: ixora install"
+    [ -f "$COMPOSE_FILE" ] || die "ixora is not installed. Run: ixora install"
 
     # If --profile was provided, update it in .env before starting
     if [ -n "$OPT_PROFILE" ]; then
         _update_profile "$OPT_PROFILE"
     fi
 
-    info "Starting iXora services..."
+    info "Starting ixora services..."
     run_compose up -d
 
     wait_for_healthy
 
     _profile=$(env_get IXORA_PROFILE)
     printf '\n'
-    success "iXora is running!"
+    success "ixora is running!"
     printf "  ${BOLD}UI:${RESET}      http://localhost:3000\n"
     printf "  ${BOLD}API:${RESET}     http://localhost:8000\n"
     printf "  ${BOLD}Profile:${RESET} %s\n" "${_profile:-full}"
@@ -601,9 +601,9 @@ cmd_start() {
 
 cmd_stop() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "iXora is not installed. Run: ixora install"
+    [ -f "$COMPOSE_FILE" ] || die "ixora is not installed. Run: ixora install"
 
-    info "Stopping iXora services..."
+    info "Stopping ixora services..."
     run_compose down
 
     success "Services stopped"
@@ -611,7 +611,7 @@ cmd_stop() {
 
 cmd_restart() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "iXora is not installed. Run: ixora install"
+    [ -f "$COMPOSE_FILE" ] || die "ixora is not installed. Run: ixora install"
 
     if [ -n "$1" ]; then
         info "Restarting $1..."
@@ -628,7 +628,7 @@ cmd_restart() {
 
 cmd_status() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "iXora is not installed. Run: ixora install"
+    [ -f "$COMPOSE_FILE" ] || die "ixora is not installed. Run: ixora install"
 
     _profile=$(env_get IXORA_PROFILE)
     _profile="${_profile:-full}"
@@ -646,9 +646,9 @@ cmd_status() {
 
 cmd_upgrade() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "iXora is not installed. Run: ixora install"
+    [ -f "$COMPOSE_FILE" ] || die "ixora is not installed. Run: ixora install"
 
-    info "Upgrading iXora..."
+    info "Upgrading ixora..."
 
     # Update the embedded compose file in case the script has a newer version
     write_compose_file
@@ -708,7 +708,7 @@ cmd_uninstall() {
         rm -rf "$IXORA_DIR"
     fi
 
-    success "iXora has been uninstalled"
+    success "ixora has been uninstalled"
     if [ "$OPT_PURGE" != "yes" ]; then
         printf "  Configuration preserved in ${DIM}%s${RESET}\n" "$IXORA_DIR"
         printf "  Run ${BOLD}ixora start${RESET} to re-pull images and restart.\n"
@@ -724,7 +724,7 @@ cmd_uninstall() {
 
 cmd_logs() {
     detect_compose_cmd
-    [ -f "$COMPOSE_FILE" ] || die "iXora is not installed. Run: ixora install"
+    [ -f "$COMPOSE_FILE" ] || die "ixora is not installed. Run: ixora install"
 
     if [ -n "$1" ]; then
         run_compose logs -f "$1"
@@ -751,7 +751,7 @@ _mask_value() {
 }
 
 cmd_config() {
-    [ -f "$ENV_FILE" ] || die "iXora is not installed. Run: ixora install"
+    [ -f "$ENV_FILE" ] || die "ixora is not installed. Run: ixora install"
 
     _subcmd="${1:-show}"
 
@@ -956,7 +956,7 @@ cmd_version() {
 # ---------------------------------------------------------------------------
 usage() {
     cat <<USAGE
-${BOLD}ixora${RESET} — Manage iXora AI agent deployments
+${BOLD}ixora${RESET} — Manage ixora AI agent deployments
 
 ${BOLD}Usage:${RESET}
   ixora [command] [options]
