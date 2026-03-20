@@ -207,9 +207,13 @@ _sq_escape() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 env_get() {
     _key="$1"
     if [ -f "$ENV_FILE" ]; then
-        # Match KEY=value using fixed-string grep to avoid regex injection
-        _val=$(grep -F "${_key}=" "$ENV_FILE" | grep "^${_key}=" | head -1)
-        _val="${_val#"${_key}="}"
+        # Use case pattern matching to avoid regex injection from key names
+        _val=""
+        while IFS= read -r _line; do
+            case "$_line" in
+                "${_key}="*) _val="${_line#"${_key}="}"; break ;;
+            esac
+        done < "$ENV_FILE"
         # Strip surrounding quotes (matched pairs only)
         case "$_val" in
             \"*\") _val="${_val#\"}"; _val="${_val%\"}" ;;
@@ -861,7 +865,8 @@ _config_show() {
         echo "$_extra" | while IFS= read -r _line; do
             _key=$(printf '%s' "$_line" | cut -d= -f1)
             _val=$(printf '%s' "$_line" | cut -d= -f2- | sed "s/^[\"']//;s/[\"']$//")
-            case "$_key" in
+            _key_upper=$(printf '%s' "$_key" | tr '[:lower:]' '[:upper:]')
+            case "$_key_upper" in
                 *KEY*|*TOKEN*|*PASS*|*SECRET*|*ENCRYPT*)
                     printf "  ${CYAN}%s${RESET}  %s\n" "$_key" "$(_mask_value "$_val")" ;;
                 *)
@@ -973,15 +978,14 @@ _update_env_key() {
     _k="$1"
     _v=$(_sq_escape "$2")
     if [ -f "$ENV_FILE" ] && grep -Fq "${_k}=" "$ENV_FILE" && grep -q "^${_k}=" "$ENV_FILE"; then
-        # Remove old line, append new one using fixed-string match per line
+        # Replace in-place to preserve line ordering
         _tmp="$ENV_FILE.tmp.$$"
         while IFS= read -r _line; do
             case "$_line" in
-                "${_k}="*) ;;  # skip matching line
+                "${_k}="*) printf "%s='%s'\n" "$_k" "$_v" ;;
                 *) printf '%s\n' "$_line" ;;
             esac
         done < "$ENV_FILE" > "$_tmp"
-        printf "%s='%s'\n" "$_k" "$_v" >> "$_tmp"
         mv "$_tmp" "$ENV_FILE"
     else
         # Ensure trailing newline before appending
