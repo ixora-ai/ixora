@@ -13,7 +13,7 @@ trap 'stty echo 2>/dev/null || true' EXIT
 IXORA_DIR="$HOME/.ixora"
 COMPOSE_FILE="$IXORA_DIR/docker-compose.yml"
 ENV_FILE="$IXORA_DIR/.env"
-SCRIPT_VERSION="0.0.3"
+SCRIPT_VERSION="0.0.5"
 HEALTH_TIMEOUT=30
 
 # ---------------------------------------------------------------------------
@@ -51,10 +51,7 @@ detect_compose_cmd() {
             podman)  COMPOSE_CMD="podman compose" ;;
             *)       die "Unknown runtime: $OPT_RUNTIME (choose: docker, podman)" ;;
         esac
-        return
-    fi
-
-    if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
         COMPOSE_CMD="docker compose"
     elif command -v podman >/dev/null 2>&1 && podman compose version >/dev/null 2>&1; then
         COMPOSE_CMD="podman compose"
@@ -63,6 +60,12 @@ detect_compose_cmd() {
     else
         die "Neither 'docker compose', 'podman compose', nor 'docker-compose' found. Please install Docker or Podman first."
     fi
+
+    # Verify the container runtime is actually running
+    case "$COMPOSE_CMD" in
+        docker*)  docker info >/dev/null 2>&1 || die "Docker Desktop is not running. Please start it and try again." ;;
+        podman*)  podman info >/dev/null 2>&1 || die "Podman is not running. Please start it and try again." ;;
+    esac
 }
 
 # ---------------------------------------------------------------------------
@@ -167,7 +170,13 @@ services:
       agentos-db:
         condition: service_healthy
       ibmi-mcp-server:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).getcode()==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
 
   ixora-ui:
     image: ghcr.io/ibmi-agi/ixora-ui:${IXORA_VERSION:-latest}
@@ -178,7 +187,7 @@ services:
       NEXT_PUBLIC_API_URL: http://localhost:8000
     depends_on:
       ixora-api:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   pgdata:
@@ -189,13 +198,23 @@ COMPOSEYML
 }
 
 # ---------------------------------------------------------------------------
-# .env helpers — read a key from the existing .env (if any)
+# .env helpers
 # ---------------------------------------------------------------------------
+
+# Escape single quotes for safe embedding in KEY='VALUE' .env lines
+_sq_escape() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
+
 env_get() {
     _key="$1"
     if [ -f "$ENV_FILE" ]; then
-        # Match KEY=value, strip surrounding quotes
-        _val=$(sed -n "s/^${_key}=//p" "$ENV_FILE" | head -1 | sed "s/^[\"']//;s/[\"']$//")
+        # Match KEY=value using fixed-string grep to avoid regex injection
+        _val=$(grep -F "${_key}=" "$ENV_FILE" | grep "^${_key}=" | head -1)
+        _val="${_val#"${_key}="}"
+        # Strip surrounding quotes (matched pairs only)
+        case "$_val" in
+            \"*\") _val="${_val#\"}"; _val="${_val%\"}" ;;
+            \'*\') _val="${_val#\'}"; _val="${_val%\'}" ;;
+        esac
         printf '%s' "$_val"
     fi
 }
@@ -215,32 +234,41 @@ write_env_file() {
                  | grep -vE '^\s*#' | grep -vE '^\s*$' || true)
     fi
 
+    # Escape single quotes in all values before writing
+    _e_agent_model=$(_sq_escape "$CFG_AGENT_MODEL")
+    _e_team_model=$(_sq_escape "$CFG_TEAM_MODEL")
+    _e_db2_host=$(_sq_escape "$CFG_DB2_HOST")
+    _e_db2_user=$(_sq_escape "$CFG_DB2_USER")
+    _e_db2_pass=$(_sq_escape "$CFG_DB2_PASS")
+    _e_profile=$(_sq_escape "$CFG_PROFILE")
+    _e_version=$(_sq_escape "$CFG_VERSION")
+
     cat > "$ENV_FILE" <<EOF
 # Model provider
-IXORA_AGENT_MODEL=${CFG_AGENT_MODEL}
-IXORA_TEAM_MODEL=${CFG_TEAM_MODEL}
+IXORA_AGENT_MODEL='${_e_agent_model}'
+IXORA_TEAM_MODEL='${_e_team_model}'
 EOF
 
     # Write the API key for the selected provider
     if [ -n "$CFG_API_KEY_VAR" ] && [ -n "$CFG_API_KEY_VALUE" ]; then
-        echo "${CFG_API_KEY_VAR}=${CFG_API_KEY_VALUE}" >> "$ENV_FILE"
+        printf "%s='%s'\n" "$CFG_API_KEY_VAR" "$(_sq_escape "$CFG_API_KEY_VALUE")" >> "$ENV_FILE"
     fi
 
     # Write Ollama host if configured
     if [ -n "${CFG_OLLAMA_HOST:-}" ]; then
-        echo "OLLAMA_HOST=${CFG_OLLAMA_HOST}" >> "$ENV_FILE"
+        printf "OLLAMA_HOST='%s'\n" "$(_sq_escape "$CFG_OLLAMA_HOST")" >> "$ENV_FILE"
     fi
 
     cat >> "$ENV_FILE" <<EOF
 
 # IBM i connection
-DB2i_HOST=${CFG_DB2_HOST}
-DB2i_USER=${CFG_DB2_USER}
-DB2i_PASS=${CFG_DB2_PASS}
+DB2i_HOST='${_e_db2_host}'
+DB2i_USER='${_e_db2_user}'
+DB2i_PASS='${_e_db2_pass}'
 
 # Deployment
-IXORA_PROFILE=${CFG_PROFILE}
-IXORA_VERSION=${CFG_VERSION}
+IXORA_PROFILE='${_e_profile}'
+IXORA_VERSION='${_e_version}'
 EOF
 
     if [ -n "$_extra" ]; then
@@ -261,8 +289,13 @@ prompt_value() {
 
     if [ -n "$_default" ]; then
         if [ "$_secret" = "yes" ]; then
-            _display="$(printf '%s' "$_default" | sed 's/./*/g' | tail -c 8)"
-            printf "${CYAN}  %s${RESET} [****%s]: " "$_prompt_label" "$_display" >&2
+            _len=${#_default}
+            if [ "$_len" -le 4 ]; then
+                _display="****"
+            else
+                _display="****$(printf '%s' "$_default" | tail -c 4)"
+            fi
+            printf "${CYAN}  %s${RESET} [%s]: " "$_prompt_label" "$_display" >&2
         else
             printf "${CYAN}  %s${RESET} [%s]: " "$_prompt_label" "$_default" >&2
         fi
@@ -482,23 +515,25 @@ prompt_profile() {
 # Wait for the API to become healthy
 # ---------------------------------------------------------------------------
 wait_for_healthy() {
-    info "Waiting for ixora API to become healthy (up to ${HEALTH_TIMEOUT}s)"
+    info "Waiting for services to become healthy (up to ${HEALTH_TIMEOUT}s)"
     _elapsed=0
     while [ "$_elapsed" -lt "$HEALTH_TIMEOUT" ]; do
-        # Try the healthcheck endpoint
-        if command -v curl >/dev/null 2>&1; then
-            _status=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/health 2>/dev/null || echo "000")
-        elif command -v wget >/dev/null 2>&1; then
-            _status=$(wget -q -O /dev/null --server-response http://localhost:8000/health 2>&1 | sed -n 's/.*HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1)
-            _status="${_status:-000}"
-        else
-            warn "Neither curl nor wget available — skipping health check"
-            return 0
+        # Check container health via compose
+        _health=$($COMPOSE_CMD -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --format json 2>/dev/null || echo "")
+
+        # Check for any exited/dead containers
+        if printf '%s' "$_health" | grep -qi '"exited"\|"dead"' 2>/dev/null; then
+            printf '\n'
+            error "One or more services failed to start"
+            $COMPOSE_CMD -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
+            printf "\n  Run ${BOLD}ixora logs${RESET} to investigate.\n"
+            return 1
         fi
 
-        if [ "$_status" = "200" ]; then
+        # Check if API is healthy (container-level healthcheck)
+        if printf '%s' "$_health" | grep -qi 'ixora-api.*healthy' 2>/dev/null; then
             printf '\n'
-            success "ixora API is healthy"
+            success "Services are healthy"
             return 0
         fi
 
@@ -508,7 +543,7 @@ wait_for_healthy() {
     done
 
     printf '\n'
-    warn "API did not become healthy within ${HEALTH_TIMEOUT}s — services may still be starting"
+    warn "Services did not become healthy within ${HEALTH_TIMEOUT}s — they may still be starting"
     printf "  Run ${BOLD}ixora logs ixora-api${RESET} to investigate.\n"
 }
 
@@ -825,8 +860,13 @@ _config_show() {
         printf "  ${DIM}── Other ─────────────────────────────────────────${RESET}\n"
         echo "$_extra" | while IFS= read -r _line; do
             _key=$(printf '%s' "$_line" | cut -d= -f1)
-            _val=$(printf '%s' "$_line" | cut -d= -f2-)
-            printf "  ${CYAN}%s${RESET}  %s\n" "$_key" "$_val"
+            _val=$(printf '%s' "$_line" | cut -d= -f2- | sed "s/^[\"']//;s/[\"']$//")
+            case "$_key" in
+                *KEY*|*TOKEN*|*PASS*|*SECRET*|*ENCRYPT*)
+                    printf "  ${CYAN}%s${RESET}  %s\n" "$_key" "$(_mask_value "$_val")" ;;
+                *)
+                    printf "  ${CYAN}%s${RESET}  %s\n" "$_key" "$_val" ;;
+            esac
         done
         printf '\n'
     fi
@@ -874,10 +914,24 @@ _config_edit() {
 _install_command() {
     _bin_dir="$HOME/.local/bin"
     _bin_path="$_bin_dir/ixora"
-    _script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 
-    # Skip if already installed and pointing to the same script
+    # Resolve script path — bail if piped (curl | sh) since $0 is the shell
+    _script_path="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
+    if [ ! -f "$_script_path" ] || ! grep -Fq 'SCRIPT_VERSION=' "$_script_path" 2>/dev/null; then
+        # Running via pipe or $0 doesn't point to this script — skip install
+        return
+    fi
+
+    # If already installed, check if it needs updating
     if [ -f "$_bin_path" ]; then
+        _installed_ver=$(grep '^SCRIPT_VERSION=' "$_bin_path" | head -1 | cut -d'"' -f2)
+        if [ "$_installed_ver" = "$SCRIPT_VERSION" ]; then
+            return
+        fi
+        cp "$_script_path" "$_bin_path"
+        chmod +x "$_bin_path"
+        success "Updated 'ixora' command ($SCRIPT_VERSION)"
+        printf '\n'
         return
     fi
 
@@ -917,15 +971,27 @@ _install_command() {
 # ---------------------------------------------------------------------------
 _update_env_key() {
     _k="$1"
-    _v="$2"
-    if [ -f "$ENV_FILE" ] && grep -q "^${_k}=" "$ENV_FILE"; then
-        # Use a temp file for portable in-place edit (works on macOS + Linux)
+    _v=$(_sq_escape "$2")
+    if [ -f "$ENV_FILE" ] && grep -Fq "${_k}=" "$ENV_FILE" && grep -q "^${_k}=" "$ENV_FILE"; then
+        # Remove old line, append new one using fixed-string match per line
         _tmp="$ENV_FILE.tmp.$$"
-        sed "s|^${_k}=.*|${_k}=${_v}|" "$ENV_FILE" > "$_tmp"
+        while IFS= read -r _line; do
+            case "$_line" in
+                "${_k}="*) ;;  # skip matching line
+                *) printf '%s\n' "$_line" ;;
+            esac
+        done < "$ENV_FILE" > "$_tmp"
+        printf "%s='%s'\n" "$_k" "$_v" >> "$_tmp"
         mv "$_tmp" "$ENV_FILE"
     else
-        echo "${_k}=${_v}" >> "$ENV_FILE"
+        # Ensure trailing newline before appending
+        if [ -f "$ENV_FILE" ] && [ -s "$ENV_FILE" ]; then
+            # Add newline if file doesn't end with one
+            tail -c 1 "$ENV_FILE" | grep -q '^$' || printf '\n' >> "$ENV_FILE"
+        fi
+        printf "%s='%s'\n" "$_k" "$_v" >> "$ENV_FILE"
     fi
+    chmod 600 "$ENV_FILE"
 }
 
 _update_profile() {
@@ -984,7 +1050,7 @@ ${BOLD}Options:${RESET}
 ${BOLD}Examples:${RESET}
   ixora install                              # First-time setup (interactive)
   ixora start --profile security             # Start with security profile
-  ixora upgrade --version v2.0.0             # Upgrade and pin version
+  ixora upgrade --version 0.0.3               # Upgrade and pin version
   ixora restart                              # Restart all services
   ixora restart ixora-api                    # Restart just the API
   ixora config                               # Show current configuration
@@ -1012,12 +1078,35 @@ main() {
     OPT_RUNTIME=""
     LOG_SERVICE=""
     RESTART_SERVICE=""
-    CONFIG_ARGS=""
+    CONFIG_ARG1=""
+    CONFIG_ARG2=""
+    CONFIG_ARG3=""
+    _config_argc=0
 
     while [ $# -gt 0 ]; do
         case "$1" in
             install|start|stop|restart|status|upgrade|uninstall|logs|config|version)
-                COMMAND="$1"
+                if [ -n "$COMMAND" ]; then
+                    # Already have a command — treat as positional arg for
+                    # commands that accept them (e.g. config set KEY VALUE
+                    # where KEY happens to match a command name like "version")
+                    if [ "$COMMAND" = "logs" ]; then
+                        LOG_SERVICE="$1"
+                    elif [ "$COMMAND" = "restart" ]; then
+                        RESTART_SERVICE="$1"
+                    elif [ "$COMMAND" = "config" ]; then
+                        _config_argc=$((_config_argc + 1))
+                        case "$_config_argc" in
+                            1) CONFIG_ARG1="$1" ;;
+                            2) CONFIG_ARG2="$1" ;;
+                            3) CONFIG_ARG3="$1" ;;
+                        esac
+                    else
+                        die "Unknown argument: $1 (see --help)"
+                    fi
+                else
+                    COMMAND="$1"
+                fi
                 shift
                 ;;
             --profile)
@@ -1026,12 +1115,8 @@ main() {
                 shift 2
                 ;;
             --version)
-                # If no value follows (end of args or next flag), treat as version command
-                if [ -z "${2:-}" ] || case "${2:-}" in -*) true ;; *) false ;; esac; then
-                    cmd_version
-                    exit 0
-                fi
-                OPT_VERSION="$2"
+                [ -n "${2:-}" ] || die "--version requires a value (e.g., --version 0.0.3). Use 'ixora version' to show versions."
+                OPT_VERSION="${2#v}"
                 shift 2
                 ;;
             --no-pull)
@@ -1061,7 +1146,12 @@ main() {
                 elif [ "$COMMAND" = "restart" ]; then
                     RESTART_SERVICE="$1"
                 elif [ "$COMMAND" = "config" ]; then
-                    CONFIG_ARGS="${CONFIG_ARGS:-} $1"
+                    _config_argc=$((_config_argc + 1))
+                    case "$_config_argc" in
+                        1) CONFIG_ARG1="$1" ;;
+                        2) CONFIG_ARG2="$1" ;;
+                        3) CONFIG_ARG3="$1" ;;
+                    esac
                 else
                     die "Unknown argument: $1 (see --help)"
                 fi
@@ -1085,7 +1175,7 @@ main() {
         upgrade)   cmd_upgrade ;;
         uninstall) cmd_uninstall ;;
         logs)      cmd_logs "$LOG_SERVICE" ;;
-        config)    cmd_config $CONFIG_ARGS ;;
+        config)    cmd_config "$CONFIG_ARG1" "$CONFIG_ARG2" "$CONFIG_ARG3" ;;
         version)   cmd_version ;;
         *)         die "Unknown command: $COMMAND" ;;
     esac
