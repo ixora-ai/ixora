@@ -87,3 +87,5 @@ artifacts/*.jsonl
 
 # ONNX model files (downloaded at build time, ~88MB)
 services/rag-api/model-onnx/
+
+docs/superpowers/
