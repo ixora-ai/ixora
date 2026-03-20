@@ -27,8 +27,13 @@ RUN groupadd -g 61000 ${USER} \
 WORKDIR ${APP_DIR}
 
 # Install dependencies first (better layer caching)
+# Build tools needed for packages without pre-built ppc64le wheels (httptools, etc.)
 COPY requirements.txt ./
-RUN uv pip sync requirements.txt --system
+RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev \
+    && uv pip sync requirements.txt --system \
+    && apt-get purge -y gcc python3-dev \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy app code
 COPY --chown=${USER}:${USER} . .
