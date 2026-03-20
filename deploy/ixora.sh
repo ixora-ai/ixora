@@ -72,7 +72,7 @@ detect_compose_cmd() {
 # Compose runner — always operates in ~/.ixora with the right files
 # ---------------------------------------------------------------------------
 run_compose() {
-    $COMPOSE_CMD -p ixora-deploy -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@" || {
+    $COMPOSE_CMD -p ixora -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@" || {
         _rc=$?
         error "Command failed: $COMPOSE_CMD $*"
         printf "  Check ${BOLD}ixora logs${RESET} for details.\n" >&2
@@ -523,13 +523,13 @@ wait_for_healthy() {
     _elapsed=0
     while [ "$_elapsed" -lt "$HEALTH_TIMEOUT" ]; do
         # Check container health via compose
-        _health=$($COMPOSE_CMD -p ixora-deploy -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --format json 2>/dev/null || echo "")
+        _health=$($COMPOSE_CMD -p ixora -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --format json 2>/dev/null || echo "")
 
         # Check for any exited/dead containers
         if printf '%s' "$_health" | grep -qi '"exited"\|"dead"' 2>/dev/null; then
             printf '\n'
             error "One or more services failed to start"
-            $COMPOSE_CMD -p ixora-deploy -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
+            $COMPOSE_CMD -p ixora -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
             printf "\n  Run ${BOLD}ixora logs${RESET} to investigate.\n"
             return 1
         fi
@@ -1056,11 +1056,11 @@ ${BOLD}Examples:${RESET}
   ixora start --profile security             # Start with security profile
   ixora upgrade --version 0.0.3               # Upgrade and pin version
   ixora restart                              # Restart all services
-  ixora restart ixora-api                    # Restart just the API
+  ixora restart ixora-api                      # Restart just the API
   ixora config                               # Show current configuration
   ixora config set DB2i_HOST myibmi.com      # Update a config value
   ixora config edit                          # Open config in editor
-  ixora logs ixora-api                       # Tail API logs
+  ixora logs ixora-api                        # Tail API logs
   ixora status                               # Show running services
 
 ${BOLD}Config:${RESET}
