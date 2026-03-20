@@ -70,3 +70,89 @@ After editing any `tools/*.yaml` file, always run: `uv run python parse_mcp_tool
 - [`docs/teams.md`](docs/teams.md) — team coordination and routing
 
 </details>
+
+---
+
+## Quickstart
+
+### Prerequisites
+
+- **Docker** (or Podman)
+- **Anthropic API key** (`ANTHROPIC_API_KEY`)
+- **IBM i system** with Mapepire enabled (`DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`)
+
+### Setup
+
+```bash
+# 1. Clone and enter the repo
+git clone https://github.com/ibmi-agi/ixora.git && cd ixora
+
+# 2. Create .env from the example and fill in your credentials
+cp example.env .env
+# Edit .env: set ANTHROPIC_API_KEY, DB2i_HOST, DB2i_USER, DB2i_PASS
+
+# 3. Start all core services
+docker compose up -d
+
+# 4. Verify the API is healthy
+curl http://localhost:8000/health
+
+# 5. Open the UI
+open http://localhost:3000
+```
+
+### Connect agent-ui to the API
+
+Click the endpoint selector in the top bar, press `+`, enter `localhost:8000`, and select it.
+
+### Connect os.agno.com (remote UI)
+
+Your machine must be reachable from the browser (use your LAN IP, not `localhost`).
+
+1. On [os.agno.com](https://os.agno.com): add endpoint `http://<your-ip>:8000`
+2. Set CORS in `.env`: `CORS_ORIGINS=https://os.agno.com` (or `*` for dev)
+3. Restart: `docker compose restart agentos-api`
+
+<details>
+<summary>Environment variables and compose profiles</summary>
+
+### Environment Variable Reference
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `ANTHROPIC_API_KEY` | Yes | — | Anthropic API key for Claude models |
+| `DB2i_HOST` | Yes | — | IBM i hostname or IP |
+| `DB2i_USER` | Yes | — | IBM i user profile |
+| `DB2i_PASS` | Yes | — | IBM i password |
+| `DB_HOST` | No | `localhost` | PostgreSQL host |
+| `DB_PORT` | No | `5432` | PostgreSQL port |
+| `DB_USER` | No | `ai` | PostgreSQL user |
+| `DB_PASS` | No | `ai` | PostgreSQL password |
+| `DB_DATABASE` | No | `ai` | PostgreSQL database name |
+| `EXA_API_KEY` | No | — | Exa API key (enables web search tool) |
+| `CORS_ORIGINS` | No | `*` | Comma-separated allowed origins |
+| `RAG_API_URL` | No | `http://localhost:8003` | RAG API endpoint |
+| `RAG_API_TIMEOUT` | No | `120` | RAG API request timeout (seconds) |
+| `RUNTIME_ENV` | No | `prd` | Runtime environment identifier |
+| `DATA_DIR` | No | `/data` | Persistent data directory |
+
+### Compose Profiles
+
+| Profile | Services Added | Use Case |
+|---------|----------------|----------|
+| *(default)* | agentos-db, ibmi-mcp-server, agentos-api, agent-ui | Core development and testing |
+| `auth` | + system-ui (3001) | Admin dashboard for connections and API keys |
+| `rag` | + opensearch (9200), rag-api (8003) | Knowledge base retrieval |
+| `multi` | + agentos-api-multi (8100) | Secondary API server instance |
+
+Start a profile with:
+```bash
+docker compose --profile rag up -d
+```
+
+Combine profiles:
+```bash
+docker compose --profile rag --profile auth up -d
+```
+
+</details>
