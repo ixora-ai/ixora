@@ -506,3 +506,67 @@ All blocks are defined in `agents/utils/common.py`:
 | `FORMATTING` | Markdown style — no emojis in headings, clean tables, lead with the answer |
 
 </details>
+
+---
+
+## Development Workflow
+
+### Code Quality
+
+```bash
+./scripts/format.sh      # ruff format + import sorting
+./scripts/validate.sh    # ruff check + mypy
+```
+
+### Conventions
+
+- **Always use `uv run`** for all Python commands (`uv run python`, `uv run ruff`, `uv run mypy`)
+- **Line length**: 120 characters (configured in `pyproject.toml`)
+- **Python**: 3.12+
+- **Models**: `claude-sonnet-4-5` for main agents, `claude-haiku-4-5` for team members
+- **After editing `tools/*.yaml`**: run `uv run python parse_mcp_tools.py`
+- **GitHub operations**: always use the `gh` CLI, never the API directly
+
+### Pull Requests
+
+1. Run `./scripts/validate.sh` before pushing
+2. CI runs `ruff format --check`, `ruff check`, and `mypy` on every push/PR
+3. Use `gh pr create` for pull requests
+
+<details>
+<summary>Scripts reference, dependency management, frontend development</summary>
+
+### Scripts Reference
+
+| Script | Purpose |
+|--------|---------|
+| `scripts/venv_setup.sh` | Create Python 3.12 venv with uv |
+| `scripts/format.sh` | Run ruff format + import sorting |
+| `scripts/validate.sh` | Run ruff check + mypy |
+| `scripts/generate_requirements.sh` | Compile `requirements.txt` from `pyproject.toml` |
+| `scripts/generate_mcp_keys.sh` | Generate RSA key pair for MCP auth |
+| `scripts/download-kb.sh` | Download knowledge base OpenSearch snapshot |
+| `scripts/download-models.sh` | Download embedding model for local inference |
+| `scripts/build_image.sh` | Build Docker image for production |
+
+### Dependency Management
+
+```bash
+# Edit pyproject.toml to add/remove dependencies, then:
+./scripts/generate_requirements.sh           # Compile requirements.txt
+./scripts/generate_requirements.sh upgrade   # Update all deps to latest
+
+# Rebuild Docker images after dependency changes:
+docker compose build agentos-api
+```
+
+### Frontend Development
+
+```bash
+cd agent-ui && pnpm install && pnpm dev   # Dev server on :3000
+pnpm run validate                          # Lint + format + typecheck
+```
+
+The frontend is a Next.js 15 app in the `agent-ui/` directory. It connects to the AgentOS API and provides the chat interface for interacting with agents.
+
+</details>
