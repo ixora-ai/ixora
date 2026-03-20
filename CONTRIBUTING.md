@@ -540,14 +540,19 @@ All blocks are defined in `agents/utils/common.py`:
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/venv_setup.sh` | Create Python 3.12 venv with uv |
-| `scripts/format.sh` | Run ruff format + import sorting |
-| `scripts/validate.sh` | Run ruff check + mypy |
-| `scripts/generate_requirements.sh` | Compile `requirements.txt` from `pyproject.toml` |
-| `scripts/generate_mcp_keys.sh` | Generate RSA key pair for MCP auth |
-| `scripts/download-kb.sh` | Download knowledge base OpenSearch snapshot |
-| `scripts/download-models.sh` | Download embedding model for local inference |
-| `scripts/build_image.sh` | Build Docker image for production |
+| `scripts/venv_setup.sh` | Create Python 3.12 venv with `uv` |
+| `scripts/format.sh` | ruff format + import sorting |
+| `scripts/validate.sh` | ruff check + mypy |
+| `scripts/generate_requirements.sh` | Compile `requirements.txt` from `pyproject.toml` (pass `upgrade` to update all) |
+| `scripts/generate_mcp_keys.sh` | Generate RSA keypair for MCP auth |
+| `scripts/setup_multi_auth.py` | Interactive auth setup (run via `uv run setup-auth`) |
+| `scripts/download-kb.sh` | Download knowledge base snapshot (~917 MB) |
+| `scripts/download-models.sh` | Download embedding model (~90 MB) |
+| `scripts/build_image.sh` | Build Docker image |
+| `scripts/register_connection.sh` | Register IBM i connection for multi-user auth |
+| `scripts/entrypoint.sh` | Docker entrypoint for API container |
+| `scripts/entrypoint.railway.sh` | Railway deployment entrypoint |
+| `scripts/rag_export_opensearch.py` | Export OpenSearch index to JSONL |
 
 ### Dependency Management
 
@@ -568,5 +573,50 @@ pnpm run validate                          # Lint + format + typecheck
 ```
 
 The frontend is a Next.js 15 app in the `agent-ui/` directory. It connects to the AgentOS API and provides the chat interface for interacting with agents.
+
+### Environment Variable Reference
+
+**Core (required):**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ANTHROPIC_API_KEY` | — | Anthropic API key |
+| `DB2i_HOST` | — | IBM i hostname or IP address |
+| `DB2i_USER` | — | IBM i user profile |
+| `DB2i_PASS` | — | IBM i password |
+
+**Database:**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DB_HOST` | `localhost` | PostgreSQL host |
+| `DB_PORT` | `5432` | PostgreSQL port |
+| `DB_USER` | `ai` | PostgreSQL user |
+| `DB_PASS` | `ai` | PostgreSQL password |
+| `DB_DATABASE` | `ai` | PostgreSQL database name |
+
+**Optional:**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `EXA_API_KEY` | — | Exa API key for web search |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
+| `RAG_API_URL` | `http://localhost:8003` | RAG API endpoint (Docker uses `http://rag-api:8000` internally) |
+| `RAG_API_TIMEOUT` | `120` | RAG API request timeout (seconds) |
+| `RUNTIME_ENV` | `prd` | Set to `dev` for auto-reload |
+| `DATA_DIR` | `/data` | Persistent data directory |
+
+**Authentication (only when auth enabled):**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUTH_ENABLED` | `false` | Enable API key authentication |
+| `AUTH_MASTER_KEY` | — | Bootstrap admin API key (`ixr_...` format) |
+| `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials |
+| `MCP_AUTH_MODE` | `none` | Set to `ibmi` for per-user IBM i connections |
+| `IBMI_HTTP_AUTH_ENABLED` | `false` | Tell MCP server to require per-user auth |
+| `IBMI_AUTH_KEY_ID` | `ixora` | Key ID for MCP auth token exchange |
+| `IBMI_AUTH_ALLOW_HTTP` | `false` | Allow non-TLS MCP auth (required for local Docker) |
+| `IBMI_AUTH_TOKEN_EXPIRY_SECONDS` | `3600` | MCP auth token lifetime |
 
 </details>
