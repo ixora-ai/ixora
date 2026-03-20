@@ -9,7 +9,10 @@ ARG PPC64LE_WHEELS=""
 WORKDIR /build
 COPY requirements.txt ./
 RUN if [ -n "$PPC64LE_WHEELS" ]; then \
-      uv pip sync requirements.txt --extra-index-url="$PPC64LE_WHEELS" --system; \
+      uv pip sync requirements.txt \
+        --extra-index-url="$PPC64LE_WHEELS" \
+        --index-strategy unsafe-best-match \
+        --system; \
     else \
       uv pip sync requirements.txt --system; \
     fi
