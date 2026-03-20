@@ -137,7 +137,7 @@ services:
       retries: 5
       start_period: 20s
 
-  ixora-api:
+  api:
     image: ghcr.io/ibmi-agi/ixora-api:${IXORA_VERSION:-latest}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     restart: unless-stopped
@@ -178,7 +178,7 @@ services:
       retries: 6
       start_period: 30s
 
-  ixora-ui:
+  ui:
     image: ghcr.io/ibmi-agi/ixora-ui:${IXORA_VERSION:-latest}
     restart: unless-stopped
     ports:
@@ -186,7 +186,7 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
     depends_on:
-      ixora-api:
+      api:
         condition: service_healthy
 
 volumes:
@@ -548,7 +548,7 @@ wait_for_healthy() {
 
     printf '\n'
     warn "Services did not become healthy within ${HEALTH_TIMEOUT}s — they may still be starting"
-    printf "  Run ${BOLD}ixora logs ixora-api${RESET} to investigate.\n"
+    printf "  Run ${BOLD}ixora logs api${RESET} to investigate.\n"
 }
 
 # ---------------------------------------------------------------------------
@@ -1052,16 +1052,16 @@ ${BOLD}Options:${RESET}
   --help             Show this help
 
 ${BOLD}Examples:${RESET}
-  ixora install                              # First-time setup (interactive)
-  ixora start --profile security             # Start with security profile
-  ixora upgrade --version 0.0.3               # Upgrade and pin version
-  ixora restart                              # Restart all services
-  ixora restart ixora-api                      # Restart just the API
-  ixora config                               # Show current configuration
-  ixora config set DB2i_HOST myibmi.com      # Update a config value
-  ixora config edit                          # Open config in editor
-  ixora logs ixora-api                        # Tail API logs
-  ixora status                               # Show running services
+  ixora install                           # First-time setup (interactive)
+  ixora start --profile security          # Start with security profile
+  ixora upgrade --version 0.0.3           # Upgrade and pin version
+  ixora restart                           # Restart all services
+  ixora restart api                       # Restart just the API
+  ixora config                            # Show current configuration
+  ixora config set DB2i_HOST myibmi.com   # Update a config value
+  ixora config edit                       # Open config in editor
+  ixora logs api                          # Tail API logs
+  ixora status                            # Show running services
 
 ${BOLD}Config:${RESET}
   ~/.ixora/docker-compose.yml       # Compose file
