@@ -1,4 +1,7 @@
-FROM agnohq/python:3.12
+FROM python:3.12-slim-bookworm
+
+# Install uv (matches what agnohq/python:3.12 provided)
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 
 # Environment variables that actually matter
 ENV PYTHONUNBUFFERED=1 \
