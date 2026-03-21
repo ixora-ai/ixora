@@ -118,8 +118,12 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image.name }}:${{ matrix.platform.suffix }}-${{ steps.tag.outputs.tag }}
           build-args: |
             PPC64LE_WHEELS=${{ matrix.platform.suffix == 'ppc64le' && 'https://wheels.developerfirst.ibm.com/ppc64le/linux' || '' }}
-          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
+          cache-from: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cache/${{ matrix.image.name }}:${{ matrix.platform.suffix }}
+            type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
+          cache-to: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cache/${{ matrix.image.name }}:${{ matrix.platform.suffix }},mode=max
+            type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
           provenance: false
 
   # ---------------------------------------------------------------
