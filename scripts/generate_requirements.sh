@@ -39,6 +39,77 @@ else
         uv pip compile ${REPO_ROOT}/pyproject.toml --no-cache -o ${REPO_ROOT}/requirements.txt
 fi
 
-echo ""
+############################################################################
+# Sync requirements-heavy.txt versions from generated requirements.txt
+############################################################################
+
+HEAVY_FILE="${REPO_ROOT}/requirements-heavy.txt"
+
+if [[ -f "$HEAVY_FILE" ]]; then
+    echo -e "    ${ORANGE}▸${NC} ${BOLD}Checking requirements-heavy.txt${NC}"
+    echo ""
+
+    DRIFT=0
+    UPDATED=0
+
+    while IFS= read -r line; do
+        # Skip blank lines and comments
+        [[ -z "$line" || "$line" == \#* ]] && continue
+
+        # Parse package==version
+        pkg="${line%%==*}"
+        heavy_ver="${line#*==}"
+        pkg_lower="$(echo "$pkg" | tr '[:upper:]' '[:lower:]')"
+
+        # Find the matching line in requirements.txt (case-insensitive, pinned)
+        req_line=$(grep -i "^${pkg_lower}==" "${REPO_ROOT}/requirements.txt" || true)
+
+        if [[ -z "$req_line" ]]; then
+            echo -e "    ${DIM}⚠  ${pkg} not found in requirements.txt (removed from deps?)${NC}"
+            continue
+        fi
+
+        req_ver="${req_line#*==}"
+
+        if [[ "$heavy_ver" != "$req_ver" ]]; then
+            echo -e "    ${ORANGE}↑${NC}  ${BOLD}${pkg}${NC}: ${DIM}${heavy_ver}${NC} → ${BOLD}${req_ver}${NC}"
+            DRIFT=1
+        fi
+    done < "$HEAVY_FILE"
+
+    if [[ "$DRIFT" -eq 1 ]]; then
+        echo ""
+        echo -e "    ${ORANGE}▸${NC} ${BOLD}Updating requirements-heavy.txt${NC}"
+
+        # Rewrite the file with updated versions
+        TMPFILE=$(mktemp)
+        while IFS= read -r line; do
+            if [[ -z "$line" || "$line" == \#* ]]; then
+                echo "$line" >> "$TMPFILE"
+                continue
+            fi
+
+            pkg="${line%%==*}"
+            pkg_lower="$(echo "$pkg" | tr '[:upper:]' '[:lower:]')"
+            req_line=$(grep -i "^${pkg_lower}==" "${REPO_ROOT}/requirements.txt" || true)
+
+            if [[ -n "$req_line" ]]; then
+                req_ver="${req_line#*==}"
+                echo "${pkg}==${req_ver}" >> "$TMPFILE"
+                UPDATED=$((UPDATED + 1))
+            else
+                echo "$line" >> "$TMPFILE"
+            fi
+        done < "$HEAVY_FILE"
+
+        mv "$TMPFILE" "$HEAVY_FILE"
+        echo -e "    ${BOLD}Synced ${UPDATED} package(s)${NC}"
+    else
+        echo -e "    ${DIM}All versions match — no changes needed${NC}"
+    fi
+
+    echo ""
+fi
+
 echo -e "    ${BOLD}Done.${NC}"
 echo ""
