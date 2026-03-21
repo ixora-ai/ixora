@@ -1,0 +1,16 @@
+FROM postgres:18-bookworm
+
+ARG PGVECTOR_VERSION=0.8.2
+ARG PPC64LE_WHEELS=""
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates build-essential git postgresql-server-dev-18 \
+    && git clone --branch v${PGVECTOR_VERSION} --depth 1 \
+       https://github.com/pgvector/pgvector.git /tmp/pgvector \
+    && cd /tmp/pgvector \
+    && make OPTFLAGS="" \
+    && make install \
+    && rm -rf /tmp/pgvector \
+    && apt-get purge -y --auto-remove build-essential git postgresql-server-dev-18 \
+    && rm -rf /var/lib/apt/lists/*
