@@ -119,7 +119,7 @@ jobs:
           build-args: |
             PPC64LE_WHEELS=${{ matrix.platform.suffix == 'ppc64le' && 'https://wheels.developerfirst.ibm.com/ppc64le/linux' || '' }}
           cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
-          cache-to: type=gha,mode=${{ matrix.platform.qemu && 'min' || 'max' }},scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
           provenance: false
 
   # ---------------------------------------------------------------
