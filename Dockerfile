@@ -7,6 +7,19 @@ ENV PATH="/root/.local/bin:$PATH"
 ARG PPC64LE_WHEELS=""
 
 WORKDIR /build
+
+# Layer 1: Heavy native extensions (changes rarely, expensive on ppc64le QEMU)
+COPY requirements-heavy.txt ./
+RUN if [ -n "$PPC64LE_WHEELS" ]; then \
+      uv pip install -r requirements-heavy.txt \
+        --extra-index-url="$PPC64LE_WHEELS" \
+        --index-strategy unsafe-best-match \
+        --system; \
+    else \
+      uv pip install -r requirements-heavy.txt --system; \
+    fi
+
+# Layer 2: Everything else (changes on normal dep updates)
 COPY requirements.txt ./
 RUN if [ -n "$PPC64LE_WHEELS" ]; then \
       uv pip sync requirements.txt \
