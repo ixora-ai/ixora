@@ -68,6 +68,10 @@ ls /run/user/$(id -u)/podman/podman.sock
 > **If you see** `dial unix /run/user/1000/podman/podman.sock: connect: no such file or directory`,
 > run the command above to start the socket.
 
+> **Database image:** On ppc64le, iXora automatically uses a custom-built PostgreSQL + pgvector
+> image (`ghcr.io/ibmi-agi/ixora-db`) since the default `agnohq/pgvector` image doesn't support
+> this architecture. No manual configuration needed.
+
 #### 4. Install and start iXora
 
 ```bash
@@ -206,6 +210,23 @@ echo "$GITHUB_TOKEN" | podman login ghcr.io -u USERNAME --password-stdin
 ```
 
 Then retry `ixora start` or `ixora install`.
+
+### ppc64le: "no image found in image index for architecture ppc64le"
+
+The default database image (`agnohq/pgvector`) doesn't support ppc64le. The `ixora` script
+detects this automatically and uses `ghcr.io/ibmi-agi/ixora-db` instead. If you see this error,
+make sure you're using the latest version of the script:
+
+```bash
+ixora upgrade
+```
+
+To manually override the database image:
+
+```bash
+# In ~/.ixora/.env
+IXORA_DB_IMAGE=ghcr.io/ibmi-agi/ixora-db:latest
+```
 
 ### Services take a long time to start
 
