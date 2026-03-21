@@ -54,7 +54,21 @@ docker-compose version
 podman compose version
 ```
 
-#### 3. Install and start iXora
+#### 3. Enable the Podman socket
+
+The rootless Podman API socket is not started by default. The `docker-compose` provider needs it to pull images and manage containers:
+
+```bash
+systemctl --user enable --now podman.socket
+
+# Verify the socket exists
+ls /run/user/$(id -u)/podman/podman.sock
+```
+
+> **If you see** `dial unix /run/user/1000/podman/podman.sock: connect: no such file or directory`,
+> run the command above to start the socket.
+
+#### 4. Install and start iXora
 
 ```bash
 ixora install
@@ -173,6 +187,25 @@ sudo chmod +x /usr/local/bin/docker-compose
 ```bash
 podman compose version
 ```
+
+### Podman: "no such file or directory" for podman.sock
+
+The rootless Podman API socket is not running. Enable and start it:
+
+```bash
+systemctl --user enable --now podman.socket
+```
+
+### GHCR: "unable to retrieve auth token: unauthorized"
+
+The container images are hosted on GitHub Container Registry. If any image requires authentication, log in first:
+
+```bash
+# Using a GitHub Personal Access Token (PAT) with read:packages scope
+echo "$GITHUB_TOKEN" | podman login ghcr.io -u USERNAME --password-stdin
+```
+
+Then retry `ixora start` or `ixora install`.
 
 ### Services take a long time to start
 

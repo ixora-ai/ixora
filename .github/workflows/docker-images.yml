@@ -67,7 +67,7 @@ jobs:
             dockerfile: Dockerfile.mcp-tools
             context: .
           - name: ixora-db
-            dockerfile: Dockerfile.db
+            dockerfile: Dockerfile.pgvector
             context: .
             ppc64le_only: true
         exclude:

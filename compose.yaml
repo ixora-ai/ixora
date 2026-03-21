@@ -25,7 +25,7 @@ services:
   # ---------------------------------------------------------------------------
 
   agentos-db:
-    image: agnohq/pgvector:18
+    image: ${IXORA_DB_IMAGE:-agnohq/pgvector:18}
     container_name: agentos-db
     restart: unless-stopped
     ports:

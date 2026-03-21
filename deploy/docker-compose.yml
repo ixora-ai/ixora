@@ -22,7 +22,7 @@ services:
   # PostgreSQL with pgvector
   # ---------------------------------------------------------------------------
   agentos-db:
-    image: agnohq/pgvector:18
+    image: ${IXORA_DB_IMAGE:-agnohq/pgvector:18}
     restart: unless-stopped
     ports:
       - "${DB_PORT:-5432}:5432"
