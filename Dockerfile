@@ -1,6 +1,28 @@
-FROM agnohq/python:3.12
+# Builder stage — bookworm has build tools as fallback for source compilation
+FROM python:3.12-bookworm AS builder
 
-# Environment variables that actually matter
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:$PATH"
+
+ARG PPC64LE_WHEELS=""
+
+WORKDIR /build
+COPY requirements.txt ./
+RUN if [ -n "$PPC64LE_WHEELS" ]; then \
+      uv pip sync requirements.txt \
+        --extra-index-url="$PPC64LE_WHEELS" \
+        --index-strategy unsafe-best-match \
+        --system; \
+    else \
+      uv pip sync requirements.txt --system; \
+    fi
+
+# Runtime stage — slim image with only what's needed to run
+FROM python:3.12-slim-bookworm
+
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app
@@ -9,7 +31,6 @@ ARG USER=app
 ARG APP_DIR=/app
 ARG DATA_DIR=/data
 
-# Create user
 RUN groupadd -g 61000 ${USER} \
     && useradd -g 61000 -u 61000 -ms /bin/bash -d ${APP_DIR} ${USER} \
     && mkdir -p ${DATA_DIR} \
@@ -17,11 +38,6 @@ RUN groupadd -g 61000 ${USER} \
 
 WORKDIR ${APP_DIR}
 
-# Install dependencies first (better layer caching)
-COPY requirements.txt ./
-RUN uv pip sync requirements.txt --system
-
-# Copy app code
 COPY --chown=${USER}:${USER} . .
 
 USER ${USER}

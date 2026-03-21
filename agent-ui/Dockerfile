@@ -1,5 +1,6 @@
-# Build stage
-FROM node:20-alpine AS builder
+# Build stage — always runs on the build host's native platform
+# (avoids SWC/WASM issues under QEMU emulation for ppc64le)
+FROM --platform=$BUILDPLATFORM node:20-alpine AS builder
 
 WORKDIR /app
 
@@ -19,7 +20,7 @@ COPY . .
 # Build the application
 RUN pnpm run build
 
-# Production stage
+# Production stage — runs on the target platform
 FROM node:20-alpine AS runner
 
 WORKDIR /app

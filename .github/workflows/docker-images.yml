@@ -1,3 +1,19 @@
+# ===============================================================
+# Multiplatform Docker Build Workflow
+# ===============================================================
+#
+# Builds container images for multiple architectures:
+#   - linux/amd64  (native on ubuntu-latest)
+#   - linux/arm64  (native on ubuntu-24.04-arm)
+#   - linux/ppc64le (QEMU emulation on ubuntu-latest)
+#
+# Pipeline:
+#   1. Build platform images in parallel (3 images x 3 platforms)
+#   2. Create multiplatform manifests (one per image)
+#   3. Attach ixora.sh to release (on release only)
+#
+# ===============================================================
+
 name: Build and Push Docker Images
 
 on:
@@ -5,11 +21,18 @@ on:
     types: [published]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  packages: write
+
 env:
   REGISTRY: ghcr.io
   NAMESPACE: ${{ github.repository_owner }}
 
 jobs:
+  # ---------------------------------------------------------------
+  # Attach deploy script to release
+  # ---------------------------------------------------------------
   attach-script:
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
@@ -22,29 +45,58 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  build-and-push:
-    runs-on: ubuntu-latest
+  # ---------------------------------------------------------------
+  # Build each image × platform in parallel
+  # ---------------------------------------------------------------
+  build:
+    runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
-        include:
-          - image: ixora-api
+        image:
+          - name: ixora-api
             dockerfile: Dockerfile
             context: .
-          - image: ixora-ui
+          - name: ixora-ui
             dockerfile: agent-ui/Dockerfile
             context: agent-ui
-          - image: ixora-mcp-server
+          - name: ixora-mcp-server
             dockerfile: Dockerfile.mcp-tools
             context: .
+        platform:
+          - arch: linux/amd64
+            runner: ubuntu-latest
+            suffix: amd64
+          - arch: linux/arm64
+            runner: ubuntu-24.04-arm
+            suffix: arm64
+          - arch: linux/ppc64le
+            runner: ubuntu-latest
+            suffix: ppc64le
+            qemu: true
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Extract version tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="dev-$(echo ${{ github.sha }} | cut -c1-7)"
+          fi
+          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+
       - name: Set up QEMU
+        if: matrix.platform.qemu
         uses: docker/setup-qemu-action@v3
+        with:
+          platforms: ${{ matrix.platform.arch }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -52,28 +104,74 @@ jobs:
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
-          registry: ghcr.io
+          registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata (tags, labels)
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.dockerfile }}
+          platforms: ${{ matrix.platform.arch }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image.name }}:${{ matrix.platform.suffix }}-${{ steps.tag.outputs.tag }}
+          build-args: |
+            PPC64LE_WHEELS=${{ matrix.platform.suffix == 'ppc64le' && 'https://wheels.developerfirst.ibm.com/ppc64le/linux' || '' }}
+          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
+          provenance: false
+
+  # ---------------------------------------------------------------
+  # Create multiplatform manifests
+  # ---------------------------------------------------------------
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [ixora-api, ixora-ui, ixora-mcp-server]
+
+    steps:
+      - name: Extract version tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="dev-$(echo ${{ github.sha }} | cut -c1-7)"
+          fi
+          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push manifest
+        run: |
+          TAG=${{ steps.tag.outputs.tag }}
+          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
+
+          IMAGES="${IMAGE}:amd64-${TAG} ${IMAGE}:arm64-${TAG} ${IMAGE}:ppc64le-${TAG}"
+
+          TAGS="--tag ${IMAGE}:${TAG}"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAGS="${TAGS} --tag ${IMAGE}:latest"
+          fi
+
+          docker buildx imagetools create ${TAGS} ${IMAGES}
+
+      - name: Inspect manifest
+        run: |
+          TAG=${{ steps.tag.outputs.tag }}
+          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
+          docker buildx imagetools inspect "${IMAGE}:${TAG}"

@@ -22,7 +22,6 @@ distro==1.9.0
 dnspython==2.8.0
 docstring-parser==0.17.0
 docutils==0.22.4
-duckdb==1.4.4
 duckduckgo-search==8.1.1
 email-validator==2.3.0
 exceptiongroup==1.3.1
@@ -75,7 +74,6 @@ opentelemetry-semantic-conventions==0.60b1
 packaging==26.0
 pathable==0.4.4
 pgvector==0.4.2
-pillow==12.1.1
 platformdirs==4.9.2
 primp==1.0.0
 psycopg==3.3.3
@@ -95,7 +93,6 @@ python-dotenv==1.2.1
 python-multipart==0.0.22
 pyyaml==6.0.3
 referencing==0.36.2
-reportlab==4.4.10
 requests==2.32.5
 rich==14.3.2
 rich-rst==1.3.2
