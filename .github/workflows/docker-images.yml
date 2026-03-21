@@ -66,6 +66,19 @@ jobs:
           - name: ixora-mcp-server
             dockerfile: Dockerfile.mcp-tools
             context: .
+          - name: ixora-db
+            dockerfile: Dockerfile.db
+            context: .
+            ppc64le_only: true
+        exclude:
+          - image:
+              ppc64le_only: true
+            platform:
+              suffix: amd64
+          - image:
+              ppc64le_only: true
+            platform:
+              suffix: arm64
         platform:
           - arch: linux/amd64
             runner: ubuntu-latest
@@ -173,6 +186,59 @@ jobs:
           fi
 
           docker buildx imagetools create ${TAGS} ${IMAGES}
+
+      - name: Inspect manifest
+        run: |
+          TAG=${{ steps.tag.outputs.tag }}
+          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
+          docker buildx imagetools inspect "${IMAGE}:${TAG}"
+
+  # ---------------------------------------------------------------
+  # Create single-arch manifests (ppc64le-only images)
+  # ---------------------------------------------------------------
+  manifest-single-arch:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [ixora-db]
+
+    steps:
+      - name: Extract version tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="dev-$(echo ${{ github.sha }} | cut -c1-7)"
+          fi
+          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push manifest
+        run: |
+          TAG=${{ steps.tag.outputs.tag }}
+          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
+          SOURCE="${IMAGE}:ppc64le-${TAG}"
+
+          TAGS="--tag ${IMAGE}:${TAG}"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAGS="${TAGS} --tag ${IMAGE}:latest"
+          fi
+
+          docker buildx imagetools create ${TAGS} ${SOURCE}
 
       - name: Inspect manifest
         run: |
