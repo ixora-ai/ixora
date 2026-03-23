@@ -89,3 +89,4 @@ artifacts/*.jsonl
 services/rag-api/model-onnx/
 
 docs/superpowers/
+.project

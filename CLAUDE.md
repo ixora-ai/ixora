@@ -154,6 +154,29 @@ uv run setup-auth                    # One-command full auth setup
 
 Full documentation: [`auth/README.md`](auth/README.md)
 
+## `.project/` — AI Workspace
+
+Gitignored scratch space for project-level artifacts that Claude can read and write but that don't belong in the repo. Treat it like `tmp/` — keeps the project clean while giving AI a place to work.
+
+```
+.project/
+  artifacts/    # Reference materials (presentations, PDFs, images)
+  docs/         # Draft documents, use case writeups, proposals
+  reports/      # Generated analysis reports (auth reviews, architecture audits)
+  memory/       # Project-specific notes and context for future sessions
+```
+
+**When to use `.project/`:**
+- Writing drafts, reports, or analysis that isn't ready for the repo
+- Storing reference materials (slides, PDFs) that inform agent work
+- Saving project context that should persist across conversations but not ship in git
+- Any generated artifact that supports the project but isn't source code
+
+**Do not use `.project/` for:**
+- Code that should be committed — put it in the real source tree
+- Claude Code settings — those stay in `.claude/`
+- Temporary throwaway output — just print it, don't save it
+
 ## Key Conventions
 
 - **Always use `uv run`**: All Python commands must be run via `uv run` (e.g., `uv run python`, `uv run ruff`, `uv run mypy`). Never invoke `python`, `ruff`, `mypy`, or other Python tools directly.
