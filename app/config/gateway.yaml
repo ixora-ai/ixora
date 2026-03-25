@@ -1,0 +1,31 @@
+# =============================================================================
+# Ixora A2A Gateway Configuration
+# =============================================================================
+#
+# Defines remote Ixora instances and fleet teams that aggregate them.
+# Each remote must be an Ixora instance with A2A_INTERFACE=true.
+#
+# Usage:
+#   docker compose --profile gateway up -d
+#
+# =============================================================================
+
+remotes:
+  - id: site-a
+    name: "Site A (Production)"
+    base_url: http://site-a-api:8000
+    protocol: a2a
+    timeout: 120.0
+
+  - id: site-b
+    name: "Site B (Development)"
+    base_url: http://site-b-api:8000
+    protocol: a2a
+    timeout: 120.0
+
+fleet_teams:
+  - id: fleet-security
+    name: "Fleet Security Team"
+    description: "Cross-site security investigations via A2A federation"
+    mode: coordinate
+    remote_agent_id: ibmi-security-assistant

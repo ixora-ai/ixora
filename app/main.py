@@ -52,12 +52,14 @@ deployment_config_path = getenv(
     "IAASSIST_DEPLOYMENT_CONFIG",
     str(Path(__file__).parent / "config/deployments/full.yaml"),
 )
+a2a_interface = getenv("A2A_INTERFACE", "false").lower() in ("true", "1", "yes")
 agent_os, _deployment = create_agent_os(
     name="AgentOS",
     deployment_config_path=deployment_config_path,
     app_config_path=str(Path(__file__).parent / "config/app.yaml"),
     tracing=True,
     enable_mcp_server=True,
+    a2a_interface=a2a_interface,
     base_app=base_app,
 )
 

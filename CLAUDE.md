@@ -114,6 +114,7 @@ The `_archive/` directory contains agents that were experimented with but ultima
 | `agent-ui` | 3000 | — | Next.js frontend |
 | `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
 | `agentos-api-multi` | 8100 | `multi` | Multi-instance API server |
+| `agentos-gateway` | 8200 | `gateway` | A2A federation gateway |
 | `opensearch` | 9200 | `rag` | OpenSearch for knowledge base |
 | `rag-api` | 8003 | `rag` | RAG API for document search |
 
