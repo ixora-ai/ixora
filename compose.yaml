@@ -121,6 +121,7 @@ services:
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
       MCP_URL: http://ibmi-mcp-server:3010/mcp
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
+      A2A_INTERFACE: "${A2A_INTERFACE:-false}"
     depends_on:
       agentos-db:
         condition: service_started
@@ -207,7 +208,9 @@ services:
       - agentos
 
   # ---------------------------------------------------------------------------
-  # Gateway profile — A2A federation gateway
+  # Gateway profile — proxies agents from remote Ixora instances.
+  # No IBM i credentials or MCP server needed — the gateway only forwards
+  # requests to remote instances via the agentos protocol.
   # ---------------------------------------------------------------------------
 
   agentos-gateway:

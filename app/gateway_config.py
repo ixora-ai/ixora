@@ -1,8 +1,8 @@
-"""Configuration loader for A2A gateway federation."""
+"""Configuration loader for the gateway proxy."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,25 +18,16 @@ class RemoteInstanceSpec:
     id: str
     name: str
     base_url: str
-    protocol: Literal["a2a", "agentos"]
-    timeout: float
-
-
-@dataclass(frozen=True)
-class FleetTeamSpec:
-    id: str
-    name: str
-    description: str
-    mode: str  # "coordinate" or "route"
-    remote_agent_id: str  # agent ID to target on each remote
-    remotes: list[str] | None  # None = all remotes
+    agent_ids: list[str]
+    protocol: Literal["agentos", "a2a"] = "agentos"
+    timeout: float = 120.0
 
 
 @dataclass(frozen=True)
 class GatewayConfig:
     remotes: list[RemoteInstanceSpec]
-    fleet_teams: list[FleetTeamSpec]
     source_path: Path
+    all_agent_ids: list[str] = field(default_factory=list)
 
 
 def _require_str(source: dict[str, Any], key: str, context: str) -> str:
@@ -63,6 +54,9 @@ def load_gateway_config(path: str | Path) -> GatewayConfig:
 
     remote_ids: set[str] = set()
     remotes: list[RemoteInstanceSpec] = []
+    all_agent_ids: list[str] = []
+    seen_agent_ids: set[str] = set()
+
     for i, item in enumerate(raw_remotes):
         if not isinstance(item, dict):
             raise GatewayConfigError(f"remotes[{i}] must be a mapping.")
@@ -71,61 +65,46 @@ def load_gateway_config(path: str | Path) -> GatewayConfig:
             raise GatewayConfigError(f"Duplicate remote id: {rid}")
         remote_ids.add(rid)
 
-        protocol = item.get("protocol", "a2a")
-        if protocol not in ("a2a", "agentos"):
+        protocol = item.get("protocol", "agentos")
+        if protocol not in ("agentos", "a2a"):
             raise GatewayConfigError(
-                f"remotes[{i}].protocol must be 'a2a' or 'agentos', got '{protocol}'."
+                f"remotes[{i}].protocol must be 'agentos' or 'a2a', got '{protocol}'."
             )
+
+        raw_agent_ids = item.get("agent_ids")
+        if not isinstance(raw_agent_ids, list) or not raw_agent_ids:
+            raise GatewayConfigError(
+                f"remotes[{i}].agent_ids must be a non-empty list."
+            )
+        agent_ids: list[str] = []
+        for j, aid in enumerate(raw_agent_ids):
+            if not isinstance(aid, str) or not aid.strip():
+                raise GatewayConfigError(
+                    f"remotes[{i}].agent_ids[{j}] must be a non-empty string."
+                )
+            aid = aid.strip()
+            if aid in seen_agent_ids:
+                raise GatewayConfigError(
+                    f"Duplicate agent_id '{aid}' in remotes[{i}]. "
+                    "Each agent_id must appear in exactly one remote."
+                )
+            seen_agent_ids.add(aid)
+            agent_ids.append(aid)
+            all_agent_ids.append(aid)
 
         remotes.append(
             RemoteInstanceSpec(
                 id=rid,
                 name=_require_str(item, "name", f"remotes[{i}]"),
                 base_url=_require_str(item, "base_url", f"remotes[{i}]"),
+                agent_ids=agent_ids,
                 protocol=protocol,
                 timeout=float(item.get("timeout", 120.0)),
             )
         )
 
-    # -- Parse fleet teams --
-    raw_teams = raw.get("fleet_teams", [])
-    fleet_teams: list[FleetTeamSpec] = []
-    team_ids: set[str] = set()
-    for i, item in enumerate(raw_teams):
-        if not isinstance(item, dict):
-            raise GatewayConfigError(f"fleet_teams[{i}] must be a mapping.")
-        tid = _require_str(item, "id", f"fleet_teams[{i}]")
-        if tid in team_ids:
-            raise GatewayConfigError(f"Duplicate fleet team id: {tid}")
-        team_ids.add(tid)
-
-        remotes_filter: list[str] | None = None
-        raw_remotes_filter = item.get("remotes")
-        if raw_remotes_filter is not None:
-            if not isinstance(raw_remotes_filter, list):
-                raise GatewayConfigError(f"fleet_teams[{i}].remotes must be a list.")
-            unknown = [r for r in raw_remotes_filter if r not in remote_ids]
-            if unknown:
-                raise GatewayConfigError(
-                    f"fleet_teams[{i}].remotes references unknown remotes: {unknown}"
-                )
-            remotes_filter = raw_remotes_filter
-
-        fleet_teams.append(
-            FleetTeamSpec(
-                id=tid,
-                name=_require_str(item, "name", f"fleet_teams[{i}]"),
-                description=item.get("description", ""),
-                mode=item.get("mode", "coordinate"),
-                remote_agent_id=_require_str(
-                    item, "remote_agent_id", f"fleet_teams[{i}]"
-                ),
-                remotes=remotes_filter,
-            )
-        )
-
     return GatewayConfig(
         remotes=remotes,
-        fleet_teams=fleet_teams,
         source_path=source_path,
+        all_agent_ids=all_agent_ids,
     )
