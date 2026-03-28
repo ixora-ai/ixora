@@ -16,17 +16,11 @@
 # =============================================================================
 
 remotes:
-  - id: site-a
-    name: "Site A (Production)"
-    base_url: http://site-a-api:8000
+  - id: local
+    name: "Local"
+    base_url: http://agentos-api:8000
     agent_ids:
       - ibmi-security-assistant
       - ibmi-sql-services
-    timeout: 120.0
-
-  - id: site-b
-    name: "Site B (Development)"
-    base_url: http://site-b-api:8000
-    agent_ids:
       - ibmi-knowledge-agent
     timeout: 120.0
