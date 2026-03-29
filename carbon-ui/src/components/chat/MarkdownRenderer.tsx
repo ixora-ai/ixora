@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
+import CodeBlock from './CodeBlock'
 
 /** Props for MarkdownRenderer */
 interface MarkdownRendererProps {
@@ -145,19 +146,9 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
             const isBlock = className?.startsWith('language-')
             if (isBlock) {
               return (
-                <pre
-                  style={{
-                    background: 'var(--cds-layer-02, #e0e0e0)',
-                    padding: '1rem',
-                    borderRadius: '4px',
-                    overflow: 'auto',
-                    fontSize: '0.875rem',
-                    fontFamily: 'monospace',
-                    marginBottom: '0.5rem'
-                  }}
-                >
-                  <code>{children}</code>
-                </pre>
+                <CodeBlock className={className}>
+                  {String(children)}
+                </CodeBlock>
               )
             }
             return (
@@ -174,21 +165,11 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
               </code>
             )
           },
-          pre: ({ children }) => (
-            <pre
-              style={{
-                background: 'var(--cds-layer-02, #e0e0e0)',
-                padding: '1rem',
-                borderRadius: '4px',
-                overflow: 'auto',
-                fontSize: '0.875rem',
-                fontFamily: 'monospace',
-                marginBottom: '0.5rem'
-              }}
-            >
-              {children}
-            </pre>
-          ),
+          pre: ({ children }) => {
+            // Check if the pre contains a code block with language class
+            // If so, let the code component handle it
+            return <>{children}</>
+          },
           blockquote: ({ children }) => (
             <blockquote
               style={{

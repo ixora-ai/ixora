@@ -935,5 +935,122 @@ body.dark-mode .chat-input-icon-btn:hover {
   z-index: 1 !important;
   overflow: hidden !important;
 }
+/* ============================================================================
+   CODE BLOCK STYLES (Enhanced with Syntax Highlighting)
+   ============================================================================ */
 
-/* Made with Bob */
+/* Code block container with smooth scrolling */
+.code-block-container {
+  position: relative;
+  margin-bottom: 1rem;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  background: var(--cds-layer-01, #f4f4f4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+body.dark-mode .code-block-container {
+  border-color: #393939;
+  background: #262626;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* Code block header styling */
+.code-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  background: var(--cds-layer-02, #e0e0e0);
+  border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .code-block-header {
+  background: #161616;
+  border-bottom-color: #393939;
+  color: #c6c6c6;
+}
+
+/* Copy button styling */
+.code-copy-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--cds-layer-01, #f4f4f4);
+  color: var(--cds-text-primary, #161616);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition: all 0.15s ease;
+}
+
+.code-copy-btn:hover {
+  background: var(--cds-layer-hover-01, #e8e8e8);
+  border-color: var(--cds-border-strong-01, #8d8d8d);
+}
+
+body.dark-mode .code-copy-btn {
+  background: #262626;
+  color: #f4f4f4;
+  border-color: #525252;
+}
+
+body.dark-mode .code-copy-btn:hover {
+  background: #393939;
+  border-color: #8d8d8d;
+}
+
+.code-copy-btn.copied {
+  background: var(--cds-support-success, #24a148);
+  color: #ffffff;
+  border-color: var(--cds-support-success, #24a148);
+}
+
+body.dark-mode .code-copy-btn.copied {
+  background: #42be65;
+  color: #161616;
+  border-color: #42be65;
+}
+
+/* Syntax highlighter custom scrollbar */
+.code-block-container pre::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.code-block-container pre::-webkit-scrollbar-track {
+  background: #1e1e1e;
+  border-radius: 4px;
+}
+
+.code-block-container pre::-webkit-scrollbar-thumb {
+  background: #424242;
+  border-radius: 4px;
+}
+
+.code-block-container pre::-webkit-scrollbar-thumb:hover {
+  background: #525252;
+}
+
+/* Ensure code blocks in bot messages have proper spacing */
+.bot-msg .code-block-container {
+  margin: 0.5rem 0;
+}
+
+/* Line numbers styling */
+.code-block-container .linenumber {
+  color: #858585 !important;
+  user-select: none;
+  padding-right: 1em !important;
+  min-width: 3em !important;
+  text-align: right !important;
+}
+
+
