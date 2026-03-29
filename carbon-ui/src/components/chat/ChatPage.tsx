@@ -68,8 +68,14 @@ export default function ChatPage() {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        height: '100%',
-        overflow: 'hidden'
+        height: 'calc(100vh - 48px)',
+        maxHeight: 'calc(100vh - 48px)',
+        overflow: 'hidden',
+        position: 'fixed',
+        top: '48px',
+        left: '48px',
+        right: 0,
+        bottom: 0
       }}
     >
       <ChatNavBar
@@ -81,7 +87,8 @@ export default function ChatPage() {
         style={{
           display: 'flex',
           flex: 1,
-          overflow: 'hidden'
+          overflow: 'hidden',
+          minHeight: 0
         }}
       >
         <ChatArea />

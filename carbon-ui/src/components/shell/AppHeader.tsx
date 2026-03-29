@@ -1,6 +1,5 @@
 'use client'
 
-import { useEffect, useState } from 'react'
 import {
   Header,
   HeaderMenuButton,
@@ -9,8 +8,7 @@ import {
   HeaderGlobalAction,
   SkipToContent
 } from '@carbon/react'
-import { Light, Moon, ToolsAlt, Events } from '@carbon/icons-react'
-import { useTheme } from 'next-themes'
+import { ToolsAlt, Events } from '@carbon/icons-react'
 import { usePathname } from 'next/navigation'
 import { useStore } from '@/store'
 import EndpointSelector from './EndpointSelector'
@@ -32,26 +30,13 @@ interface AppHeaderProps {
  * - `HeaderName` — app title / logo area linking to "/"
  * - `EndpointSelector` — manage AgentOS backend connections
  * - Chat-specific toggles (tool call panel, sessions panel) — only on `/chat`
- * - Theme toggle — switches between Carbon White and G90 (light / dark)
- *
- * **Hydration guard:** `resolvedTheme` from `next-themes` is `undefined` during
- * SSR. A `mounted` state is set after client mount so the theme icon (`Light`
- * or `Moon`) is never rendered server-side, preventing a React hydration
- * mismatch.
  */
 export default function AppHeader({
   isSideNavExpanded,
   onClickSideNavExpand
 }: AppHeaderProps) {
-  const { resolvedTheme, setTheme } = useTheme()
   const pathname = usePathname()
   const isChat = pathname?.startsWith('/chat')
-  const [mounted, setMounted] = useState(false)
-
-  // Only render theme-sensitive UI after client mount to avoid SSR hydration mismatch
-  useEffect(() => {
-    setMounted(true)
-  }, [])
 
   const {
     toolCallPanelOpen,
@@ -59,12 +44,6 @@ export default function AppHeader({
     chatSessionsPanelOpen,
     setChatSessionsPanelOpen
   } = useStore()
-
-  function toggleTheme() {
-    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')
-  }
-
-  const isDark = mounted && resolvedTheme === 'dark'
 
   return (
     <Header aria-label="iXora">
@@ -103,19 +82,6 @@ export default function AppHeader({
             <Events size={20} />
           </HeaderGlobalAction>
         )}
-
-        {/* Theme toggle — suppress hydration mismatch by only rendering after mount */}
-        <HeaderGlobalAction
-          aria-label="Toggle theme"
-          onClick={toggleTheme}
-          tooltipAlignment="end"
-        >
-          {mounted ? (
-            isDark ? <Light size={20} /> : <Moon size={20} />
-          ) : (
-            <Moon size={20} />
-          )}
-        </HeaderGlobalAction>
       </HeaderGlobalBar>
     </Header>
   )

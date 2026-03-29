@@ -12,6 +12,7 @@ const ChatArea = () => {
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
+        minHeight: 0,
         overflow: 'hidden',
         background: 'var(--cds-layer-01, #f4f4f4)'
       }}
@@ -21,7 +22,10 @@ const ChatArea = () => {
         style={{
           flex: 1,
           overflowY: 'auto',
-          padding: '1.5rem 1rem 0.5rem'
+          overflowX: 'hidden',
+          padding: '1.5rem 1rem 0.5rem',
+          paddingBottom: '120px',
+          minHeight: 0
         }}
       >
         <div
@@ -29,7 +33,6 @@ const ChatArea = () => {
           style={{
             maxWidth: '672px',
             margin: '0 auto',
-            minHeight: '100%',
             display: 'flex',
             flexDirection: 'column'
           }}
@@ -38,10 +41,15 @@ const ChatArea = () => {
         </div>
       </div>
 
-      {/* Sticky input at bottom */}
+      {/* Fixed input at bottom */}
       <div
         style={{
-          padding: '0 1rem'
+          position: 'fixed',
+          bottom: 0,
+          left: '48px',
+          right: 0,
+          padding: '0 1rem 1.5rem',
+          zIndex: 100
         }}
       >
         <ChatInput />

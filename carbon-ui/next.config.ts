@@ -4,6 +4,7 @@ import path from 'path'
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000'
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   transpilePackages: ['@carbon/react', '@carbon/ibm-products', '@carbon/icons-react'],
   sassOptions: {
     // Allow Carbon SCSS to resolve ~@ibm/plex font paths via loadPaths

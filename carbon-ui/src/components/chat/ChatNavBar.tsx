@@ -59,6 +59,7 @@ export default function ChatNavBar({
 
   return (
     <div
+      className="chat-nav-bar"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -67,7 +68,10 @@ export default function ChatNavBar({
         minHeight: '56px',
         gap: '1.5rem',
         backgroundColor: 'transparent',
-        borderBottom: '1px solid var(--cds-border-subtle-01, #e0e0e0)'
+        borderBottom: '1px solid var(--cds-border-subtle-01, #e0e0e0)',
+        position: 'relative',
+        zIndex: 1,
+        overflow: 'hidden'
       }}
     >
       {/* Left section - Status indicator */}

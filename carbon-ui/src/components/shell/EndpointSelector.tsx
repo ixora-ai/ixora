@@ -131,7 +131,7 @@ export default function EndpointSelector() {
                 flexShrink: 0
               }}
             />
-            <span className="cds--label">
+            <span className="cds--label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {isEndpointActive ? 'Connected' : 'Disconnected'}
               {activeEndpoint && ` — ${activeEndpoint.name}`}
             </span>
