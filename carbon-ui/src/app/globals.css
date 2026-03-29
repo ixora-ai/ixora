@@ -375,29 +375,28 @@ body.dark-mode .tool-call-header:hover {
   flex-shrink: 0;
 }
 
-.success-icon {
-  color: #24a148;
-  background-color: #defbe6;
+.status-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  padding: 2px;
+  flex-shrink: 0;
 }
 
-body.dark-mode .success-icon {
-  color: #42be65;
-  background-color: #044317;
+.success-dot {
+  background-color: #24a148;
 }
 
-.error-icon {
-  color: #da1e28;
-  background-color: rgba(218, 30, 40, 0.1);
-  border-radius: 50%;
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: bold;
+body.dark-mode .success-dot {
+  background-color: #42be65;
+}
+
+.error-dot {
+  background-color: #da1e28;
+}
+
+body.dark-mode .error-dot {
+  background-color: #ff8389;
 }
 
 /* Tool Call Name */

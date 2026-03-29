@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useStore } from '@/store'
 import type { ToolCall } from '@/types/os'
 import { InlineToolCallCard } from './InlineToolCallCard'
-import { Tools, Checkmark, ChevronDown, ChevronUp } from '@carbon/icons-react'
+import { Tools, ChevronDown, ChevronUp } from '@carbon/icons-react'
 import { InlineNotification, Button, InlineLoading } from '@carbon/react'
 
 interface InlineToolCallsProps {
@@ -156,9 +156,9 @@ export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
                         {isInProgress ? (
                           <InlineLoading status="active" description="" style={{ width: '16px', height: '16px' }} />
                         ) : hasError ? (
-                          <span className="error-icon">✕</span>
+                          <span className="status-dot error-dot" />
                         ) : (
-                          <Checkmark size={16} className="success-icon" />
+                          <span className="status-dot success-dot" />
                         )}
                       </div>
                       
@@ -197,7 +197,7 @@ export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
                       {(hasResult || hasError) && (
                         <div className="tool-call-section">
                           <div className="tool-call-section-title">
-                            {hasError ? 'Error' : 'Output'}
+                            {hasError ? 'Error' : 'Response'}
                           </div>
                           <pre className={`tool-call-code ${hasError ? 'error' : ''}`}>
                             {hasError

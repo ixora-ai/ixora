@@ -1,40 +1,20 @@
 'use client'
 
-import { memo, useState } from 'react'
-import { Bot, UserAvatar } from '@carbon/icons-react'
+import { memo } from 'react'
+import { Bot } from '@carbon/icons-react'
 import { useStore } from '@/store'
-import type { ChatMessage, ToolCall } from '@/types/os'
+import type { ChatMessage } from '@/types/os'
 import MarkdownRenderer from './MarkdownRenderer'
 import AgentThinkingLoader from './AgentThinkingLoader'
 import Images from './multimedia/Images'
 import Videos from './multimedia/Videos'
 import Audios from './multimedia/Audios'
+import { InlineToolCalls } from './InlineToolCalls'
 
 /** Shared props for message sub-components */
 interface MessageProps {
   /** The chat message to render */
   message: ChatMessage
-}
-
-/** Helper functions for tool call display */
-const getToolEmoji = (toolName: string): string => {
-  const emojiMap: { [key: string]: string } = {
-    'get_latest_ibmi_info': '📚',
-    'search_knowledge': '🔍',
-    'query_database': '💾',
-    'execute_command': '⚙️',
-    'analyze_system': '🔬',
-    'read_file': '📄',
-    'write_to_file': '✍️',
-    'list_files': '📁',
-    'search_files': '🔎',
-    'default': '🛠️'
-  }
-  return emojiMap[toolName] || emojiMap['default']
-}
-
-const getToolResultEmoji = (): string => {
-  return '✅'
 }
 
 /**
@@ -55,15 +35,6 @@ const getToolResultEmoji = (): string => {
  */
 const AgentMessage = ({ message }: MessageProps) => {
   const { streamingErrorMessage } = useStore()
-  const [isReasoningExpanded, setIsReasoningExpanded] = useState(false)
-
-  const toggleReasoning = (event?: React.MouseEvent) => {
-    if (event) {
-      event.preventDefault()
-      event.stopPropagation()
-    }
-    setIsReasoningExpanded(!isReasoningExpanded)
-  }
 
   const hasToolCalls = message.tool_calls && message.tool_calls.length > 0
 
@@ -124,73 +95,10 @@ const AgentMessage = ({ message }: MessageProps) => {
           <Bot size={32} />
         </div>
         <span className="bot-title">Assistant</span>
-        {hasToolCalls && (
-          <div className="reasoning-toggle">
-            <button
-              className="reasoning-dropdown-btn"
-              onClick={toggleReasoning}
-              aria-expanded={isReasoningExpanded}
-            >
-              <span className={`dropdown-icon ${isReasoningExpanded ? 'expanded' : ''}`}>
-                ▼
-              </span>
-              <span className="reasoning-label">View reasoning</span>
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* Reasoning Steps Dropdown */}
-      {hasToolCalls && isReasoningExpanded && (
-        <div className="reasoning-steps-container">
-          <div className="reasoning-steps">
-            {message.tool_calls!.map((toolCall, index) => {
-              const toolCallId =
-                toolCall.tool_call_id || `${toolCall.tool_name}-${toolCall.created_at}`
-              const hasResult = !!(toolCall.result || toolCall.content)
-
-              return (
-                <div key={toolCallId || `${toolCall.tool_name}-${index}`}>
-                  {/* Tool Call Step */}
-                  <div className="reasoning-step tool-call">
-                    <div className="step-header">
-                      <span className="step-emoji">{getToolEmoji(toolCall.tool_name)}</span>
-                      <div className="step-title">
-                        Calling Tool: <span className="tool-name">{toolCall.tool_name}</span>
-                      </div>
-                    </div>
-                    {toolCall.tool_args && Object.keys(toolCall.tool_args).length > 0 && (
-                      <div className="step-content">
-                        <pre className="tool-args">
-                          {JSON.stringify(toolCall.tool_args, null, 2)}
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Tool Result Step */}
-                  {hasResult && (
-                    <div className="reasoning-step tool-result">
-                      <div className="step-header">
-                        <span className="step-emoji">{getToolResultEmoji()}</span>
-                        <div className="step-title">
-                          Tool Result: <span className="tool-name">{toolCall.tool_name}</span>
-                        </div>
-                      </div>
-                      <div className="step-content">
-                        <p className="result-preview">
-                          {typeof (toolCall.result || toolCall.content) === 'string'
-                            ? (toolCall.result || toolCall.content)
-                            : JSON.stringify(toolCall.result || toolCall.content, null, 2)}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </div>
+      {hasToolCalls && (
+        <InlineToolCalls toolCalls={message.tool_calls!} />
       )}
 
       {messageContent}
