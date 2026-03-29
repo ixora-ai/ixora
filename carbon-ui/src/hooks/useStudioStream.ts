@@ -6,43 +6,37 @@ import { RunEvent, type RunResponse } from '@/types/os'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 import useAIResponseStream from '@/hooks/useAIResponseStream'
 
-/** Graph node identifiers in the Studio ReactFlow graph */
-export type NodeId = '__start__' | 'agent' | 'tools' | '__end__'
+// ─── Public types ────────────────────────────────────────────────────────────
 
-/** Graph edge identifiers between nodes */
-export type EdgeId = 'start-agent' | 'agent-tools' | 'tools-agent' | 'agent-end'
-
-/** Lifecycle state of a single graph node */
+/** Fixed graph nodes — tools are tracked separately as dynamic ToolNode[] */
+export type NodeId = '__start__' | 'agent' | '__end__'
+/** Edge IDs are strings to allow dynamic per-tool edge IDs */
+export type EdgeId = string
 export type NodeState = 'idle' | 'active' | 'completed'
+export type StudioStatus = 'idle' | 'thinking' | 'calling_tool' | 'complete' | 'error'
 
-/**
- * Run lifecycle status for the Studio chat panel.
- * Drives `InlineLoading` status and input disabled state.
- */
-export type StudioStatus =
-  | 'idle'
-  | 'thinking'
-  | 'calling_tool'
-  | 'complete'
-  | 'error'
-
-/** A single tool call record tracked during a Studio run */
+/** One entry in the tool-call timeline shown in the chat panel */
 export interface ToolCallEntry {
-  /** Unique ID derived from `tool_call_id` or a generated key */
   id: string
-  /** Tool function name */
   name: string
-  /** Tool arguments as a key-value map */
   args: Record<string, string>
-  /** Tool result string, or `null` while running */
   result: string | null
-  /** Whether the tool call returned an error */
   error: boolean
-  /** Execution duration in seconds, or `null` if not available */
   duration: number | null
-  /** Current lifecycle state of this tool call */
   status: 'running' | 'completed' | 'error'
 }
+
+/** Lightweight node used by AgentGraph for per-tool graph nodes */
+export interface ToolNode {
+  /** Unique node ID used in the ReactFlow graph: `tool-{toolCallId}` */
+  id: string
+  /** Human-readable tool name shown on the node */
+  name: string
+  /** Current animation state */
+  state: NodeState
+}
+
+// ─── Internal state ──────────────────────────────────────────────────────────
 
 interface StudioStreamState {
   nodeStates: Record<NodeId, NodeState>
@@ -58,7 +52,6 @@ interface StudioStreamState {
 const initialNodeStates: Record<NodeId, NodeState> = {
   __start__: 'idle',
   agent: 'idle',
-  tools: 'idle',
   __end__: 'idle'
 }
 
@@ -73,34 +66,8 @@ const initialState: StudioStreamState = {
   error: null
 }
 
-/**
- * useStudioStream
- *
- * Custom hook that manages the entire SSE streaming lifecycle for the Studio
- * page. Wraps `useAIResponseStream` and maps AgentOS `RunEvent` types onto
- * a visual graph state (`nodeStates`, `activeEdge`, `completedEdges`) plus a
- * simplified tool call history and response content.
- *
- * **Graph animation sequence:**
- * 1. `__start__` → active (300ms visual delay)
- * 2. `__start__` → completed, `agent` → active, edge `start-agent` animates
- * 3. On `ToolCallStarted`: `agent` → completed, `tools` → active, edge `agent-tools`
- * 4. On `ToolCallCompleted`: `tools` → completed, `agent` → active, edge `tools-agent`
- * 5. On `RunCompleted`: `agent` → completed, `__end__` → active, edge `agent-end`
- * 6. After 600ms: `__end__` → completed, `activeEdge` → null
- *
- * **Returned values:**
- * - `nodeStates` — per-node `idle | active | completed` state
- * - `activeEdge` — currently animating edge ID
- * - `completedEdges` — set of edges that have finished animating
- * - `toolCallHistory` — array of `ToolCallEntry` records (updated in-place on completion)
- * - `content` — accumulated response text
- * - `status` — `StudioStatus` enum value
- * - `statusDetail` — human-readable description of current status
- * - `error` — error message or `null`
- * - `sendMessage(message, agentId, teamId, mode)` — starts a new SSE run
- * - `reset()` — resets all state to initial values
- */
+// ─── Hook ────────────────────────────────────────────────────────────────────
+
 export function useStudioStream() {
   const [state, setState] = useState<StudioStreamState>({ ...initialState })
   const lastContentRef = useRef('')
@@ -143,11 +110,9 @@ export function useStudioStream() {
       formData.append('stream', 'true')
 
       const headers: Record<string, string> = {}
-      if (authToken) {
-        headers['Authorization'] = `Bearer ${authToken}`
-      }
+      if (authToken) headers['Authorization'] = `Bearer ${authToken}`
 
-      // Transition: __start__ active, then to agent
+      // Step 1: Animate __start__ node briefly
       setState((prev) => ({
         ...prev,
         nodeStates: { ...prev.nodeStates, __start__: 'active' },
@@ -155,16 +120,12 @@ export function useStudioStream() {
         statusDetail: 'Starting...'
       }))
 
-      // Brief delay for visual start node, then move to agent
       await new Promise((r) => setTimeout(r, 300))
 
+      // Step 2: __start__ → agent edge fires
       setState((prev) => ({
         ...prev,
-        nodeStates: {
-          ...prev.nodeStates,
-          __start__: 'completed',
-          agent: 'active'
-        },
+        nodeStates: { ...prev.nodeStates, __start__: 'completed', agent: 'active' },
         activeEdge: 'start-agent',
         completedEdges: new Set([...prev.completedEdges, 'start-agent']),
         status: 'thinking',
@@ -184,11 +145,7 @@ export function useStudioStream() {
           ) {
             setState((prev) => ({
               ...prev,
-              nodeStates: {
-                ...prev.nodeStates,
-                __start__: 'completed',
-                agent: 'active'
-              },
+              nodeStates: { ...prev.nodeStates, __start__: 'completed', agent: 'active' },
               activeEdge: 'start-agent',
               completedEdges: new Set([...prev.completedEdges, 'start-agent']),
               status: 'thinking',
@@ -199,23 +156,20 @@ export function useStudioStream() {
             chunk.event === RunEvent.TeamToolCallStarted
           ) {
             const toolName = chunk.tool?.tool_name || 'unknown'
-            const toolId =
-              chunk.tool?.tool_call_id ||
-              `${toolName}-${chunk.tool?.created_at || Date.now()}`
+            const toolCallId =
+              chunk.tool?.tool_call_id || `${toolName}-${chunk.tool?.created_at || Date.now()}`
+            const edgeId = `agent-tool-${toolCallId}`
+
             setState((prev) => ({
               ...prev,
-              nodeStates: {
-                ...prev.nodeStates,
-                agent: 'completed',
-                tools: 'active'
-              },
-              activeEdge: 'agent-tools',
+              nodeStates: { ...prev.nodeStates, agent: 'active' },
+              activeEdge: edgeId,
               status: 'calling_tool',
               statusDetail: `Calling: ${toolName}`,
               toolCallHistory: [
                 ...prev.toolCallHistory,
                 {
-                  id: toolId,
+                  id: toolCallId,
                   name: toolName,
                   args: chunk.tool?.tool_args || {},
                   result: null,
@@ -230,40 +184,30 @@ export function useStudioStream() {
             chunk.event === RunEvent.TeamToolCallCompleted
           ) {
             const toolName = chunk.tool?.tool_name || 'unknown'
-            const toolId =
-              chunk.tool?.tool_call_id ||
-              `${toolName}-${chunk.tool?.created_at || 0}`
+            const toolCallId =
+              chunk.tool?.tool_call_id || `${toolName}-${chunk.tool?.created_at || 0}`
             const duration =
               chunk.tool?.metrics?.duration ?? chunk.tool?.metrics?.time ?? null
             const hasError = chunk.tool?.tool_call_error || false
+            const edgeId = `agent-tool-${toolCallId}`
+
             setState((prev) => {
               const updated = prev.toolCallHistory.map((tc) =>
-                tc.id === toolId ||
-                (tc.name === toolName && tc.status === 'running')
+                tc.id === toolCallId || (tc.name === toolName && tc.status === 'running')
                   ? {
                       ...tc,
                       result: chunk.tool?.content || chunk.tool?.result || null,
                       error: hasError,
                       duration,
-                      status: hasError
-                        ? ('error' as const)
-                        : ('completed' as const)
+                      status: hasError ? ('error' as const) : ('completed' as const)
                     }
                   : tc
               )
               return {
                 ...prev,
-                nodeStates: {
-                  ...prev.nodeStates,
-                  tools: 'completed',
-                  agent: 'active'
-                },
-                activeEdge: 'tools-agent',
-                completedEdges: new Set([
-                  ...prev.completedEdges,
-                  'agent-tools',
-                  'tools-agent'
-                ]),
+                nodeStates: { ...prev.nodeStates, agent: 'active' },
+                activeEdge: null,
+                completedEdges: new Set([...prev.completedEdges, edgeId]),
                 status: 'thinking',
                 statusDetail: 'Thinking...',
                 toolCallHistory: updated
@@ -293,12 +237,7 @@ export function useStudioStream() {
 
             setState((prev) => ({
               ...prev,
-              nodeStates: {
-                __start__: 'completed',
-                agent: 'completed',
-                tools: prev.nodeStates.tools === 'idle' ? 'idle' : 'completed',
-                __end__: 'active'
-              },
+              nodeStates: { __start__: 'completed', agent: 'completed', __end__: 'active' },
               activeEdge: 'agent-end',
               completedEdges: new Set([...prev.completedEdges, 'agent-end']),
               content: finalContent,
@@ -306,7 +245,6 @@ export function useStudioStream() {
               statusDetail: 'Complete'
             }))
 
-            // Mark __end__ as completed after a brief visual pause
             setTimeout(() => {
               setState((prev) => ({
                 ...prev,
@@ -318,12 +256,11 @@ export function useStudioStream() {
             chunk.event === RunEvent.RunError ||
             chunk.event === RunEvent.TeamRunError
           ) {
-            const errorContent = (chunk.content as string) || 'Error during run'
             setState((prev) => ({
               ...prev,
               status: 'error',
               statusDetail: 'Error',
-              error: errorContent
+              error: (chunk.content as string) || 'Error during run'
             }))
           }
         },
@@ -341,5 +278,17 @@ export function useStudioStream() {
     [selectedEndpoint, authToken, streamResponse, reset]
   )
 
-  return { ...state, sendMessage, reset }
+  // Derive per-tool graph nodes from the tool call history
+  const toolNodes: ToolNode[] = state.toolCallHistory.map((tc) => ({
+    id: `tool-${tc.id}`,
+    name: tc.name,
+    state:
+      tc.status === 'running'
+        ? 'active'
+        : 'completed'
+  }))
+
+  return { ...state, toolNodes, sendMessage, reset }
 }
+
+// Made with Bob
