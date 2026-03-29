@@ -1,7 +1,7 @@
 'use client'
 
 import { memo, useState } from 'react'
-import { Bot } from '@carbon/icons-react'
+import { IbmWatsonAssistant } from '@carbon/icons-react'
 import { useStore } from '@/store'
 import type { ChatMessage } from '@/types/os'
 import MarkdownRenderer from './MarkdownRenderer'
@@ -94,7 +94,7 @@ const AgentMessage = ({ message }: MessageProps) => {
       <div className="bot-title-section">
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div className="bot-title-icon">
-            <Bot size={32} />
+            <IbmWatsonAssistant size={24} />
           </div>
           <span className="bot-title">Assistant</span>
         </div>

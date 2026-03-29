@@ -67,14 +67,14 @@ const ChatArea = () => {
           overflowY: 'auto',
           overflowX: 'hidden',
           padding: '1.5rem 1rem 0.5rem',
-          paddingBottom: '120px',
+          paddingBottom: '100px',
           minHeight: 0
         }}
       >
         <div
           className="chat-messages"
           style={{
-            maxWidth: '900px',
+            maxWidth: '1100px',
             margin: '0 auto',
             display: 'flex',
             flexDirection: 'column'

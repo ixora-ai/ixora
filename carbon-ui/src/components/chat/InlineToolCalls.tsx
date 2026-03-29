@@ -1,14 +1,15 @@
 'use client'
 
+import { useState } from 'react'
 import { useStore } from '@/store'
 import type { ToolCall } from '@/types/os'
-import { Tools } from '@carbon/icons-react'
+import { Tools, Checkmark, Close } from '@carbon/icons-react'
 import {
   Accordion,
   AccordionItem,
   InlineNotification,
   InlineLoading,
-  Tag,
+  Button,
 } from '@carbon/react'
 
 interface InlineToolCallsProps {
@@ -20,6 +21,8 @@ interface InlineToolCallsProps {
 export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolCallsProps) {
   const inProgressToolCallIds = useStore((state) => state.inProgressToolCallIds)
   const isPaused = useStore((state) => state.isPaused)
+  const continueRunFn = useStore((state) => state.continueRunFn)
+  const [submittingId, setSubmittingId] = useState<string | null>(null)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -40,7 +43,7 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
             <div className="tool-calls-header-left">
               <Tools size={16} className="tool-calls-icon" />
               <span className="tool-calls-label">TOOL CALLS</span>
-              <Tag type="cool-gray" size="sm">{toolCalls.length}</Tag>
+              <span className="tool-calls-count">{toolCalls.length}</span>
             </div>
           </div>
 
@@ -72,20 +75,20 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                   {executionTime && (
                     <span className="tool-call-time">{executionTime}</span>
                   )}
-                  <Tag
-                    type={hasError ? 'red' : isInProgress ? 'blue' : 'green'}
-                    size="sm"
-                  >
+                  <span className={`tool-call-status-badge ${hasError ? 'error' : isInProgress ? 'loading' : 'done'}`}>
                     {hasError ? 'Error' : isInProgress ? 'Running' : 'Done'}
-                  </Tag>
+                  </span>
                 </div>
               )
+
+              const needsApproval = isPaused && !hasResult && !hasError && !isInProgress
 
               return (
                 <AccordionItem
                   key={toolCallId || `${toolCall.tool_name}-${index}`}
                   title={titleNode}
                   className="tool-call-accordion-item"
+                  open={needsApproval || undefined}
                 >
                   <div className="tool-call-section">
                     <div className="tool-call-section-title">Arguments</div>
@@ -106,6 +109,44 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                             ? (toolCall.result || toolCall.content)
                             : JSON.stringify(toolCall.result || toolCall.content, null, 2)}
                       </pre>
+                    </div>
+                  )}
+
+                  {/* Approve / Reject buttons for tool calls awaiting confirmation */}
+                  {needsApproval && continueRunFn && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: '0.5rem',
+                        marginTop: '0.75rem',
+                        paddingTop: '0.75rem',
+                        borderTop: '1px solid var(--cds-border-subtle-01, #e0e0e0)'
+                      }}
+                    >
+                      <Button
+                        size="sm"
+                        kind="primary"
+                        renderIcon={Checkmark}
+                        disabled={submittingId !== null}
+                        onClick={() => {
+                          setSubmittingId(toolCallId)
+                          continueRunFn([{ ...toolCall, confirmed: true }])
+                        }}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        kind="danger--ghost"
+                        renderIcon={Close}
+                        disabled={submittingId !== null}
+                        onClick={() => {
+                          setSubmittingId(toolCallId)
+                          continueRunFn([{ ...toolCall, confirmed: false }])
+                        }}
+                      >
+                        Reject
+                      </Button>
                     </div>
                   )}
                 </AccordionItem>

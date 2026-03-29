@@ -2,6 +2,8 @@
 
 import { ArrowRight, Sun } from '@carbon/icons-react'
 import { Tile } from '@carbon/react'
+import useAIChatStreamHandler from '@/hooks/useAIStreamHandler'
+import { toast } from 'sonner'
 
 /**
  * ChatBlankState
@@ -30,20 +32,31 @@ const getTimeString = () => {
 
 const examplePrompts = [
   {
-    title: 'Example 1',
-    description: 'Give me a detailed report of my IBM i System health'
+    title: 'Security Analysis',
+    description: 'Analyze security configurations and user permissions on my IBM i system'
   },
   {
-    title: 'Example 2',
-    description: 'What is SELF in Db2 for i?'
+    title: 'Database Query',
+    description: 'What are the best practices for indexing in Db2 for i?'
   },
   {
-    title: 'Example 3',
-    description: 'Explain me how abc and xyz tables are related in TESTLIB?'
+    title: 'SQL Services',
+    description: 'Show me how to use SQL services to monitor system performance'
   }
 ]
 
 const ChatBlankState = () => {
+  const { handleStreamResponse } = useAIChatStreamHandler()
+
+  const handleCardClick = async (description: string) => {
+    try {
+      await handleStreamResponse(description)
+    } catch (error) {
+      toast.error(
+        `Error: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
   return (
     <div
       style={{
@@ -95,7 +108,7 @@ const ChatBlankState = () => {
           maxWidth: '700px'
         }}
       >
-        Your dedicated IBM i Agentic Ecosystem. iXora integrates a suite of specialized agents designed to master specific domains. From general knowledge consultation to complex CL command generation and Db2 database management, our agents collaborate to provide seamless, professional assistance.
+        Your dedicated IBM i AI Operations Platform. iXora features specialized agents including IBMi Security Assistant, IBMi Knowledge Assistant, and IBMi SQL Services Assistant, along with collaborative teams like IBMi Team and Multi-Session Security Team to provide comprehensive, intelligent assistance for your IBM i environment.
       </p>
 
       {/* Example Cards */}
@@ -111,6 +124,7 @@ const ChatBlankState = () => {
           <Tile
             key={index}
             className="blank-state-card"
+            onClick={() => handleCardClick(prompt.description)}
             style={{
               padding: '1.25rem',
               cursor: 'pointer',

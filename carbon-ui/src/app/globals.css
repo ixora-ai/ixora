@@ -1,3 +1,6 @@
+/* IBM Plex Font Family */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;1,100;1,200;1,300;1,400;1,500;1,600;1,700&family=IBM+Plex+Mono:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;1,100;1,200;1,300;1,400;1,500;1,600;1,700&display=swap');
+
 /* Carbon Design System pre-built styles */
 @import '@carbon/styles/css/styles.css';
 
@@ -27,6 +30,25 @@ body {
   box-shadow: inset 0 -80px 70px -65px rgba(69, 137, 255, 0.30);
   color: #000000;
   min-height: 100vh;
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+/* Apply IBM Plex font globally — !important ensures Carbon component overrides are covered */
+*,
+*::before,
+*::after {
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+}
+
+/* Use IBM Plex Mono for code blocks */
+code,
+pre,
+kbd,
+samp,
+.code-block-container,
+.tool-call-code,
+.tool-call-name {
+  font-family: 'IBM Plex Mono', 'Courier New', monospace !important;
 }
 
 /* Dark mode with gradient background */
@@ -94,7 +116,7 @@ body.dark-mode .user-msg {
 
 .bot-msg-section {
   align-self: flex-start;
-  max-width: 90%;
+  max-width: 96%;
   overflow: visible;
 }
 
@@ -215,14 +237,16 @@ body.dark-mode .reasoning-dropdown-btn:hover {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 12px 16px;
-  background-color: var(--cds-layer-02, #e0e0e0);
+  padding: 8px 12px;
+  background-color: transparent;
   border: none;
-  border-radius: 8px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
 }
 
 body.dark-mode .tool-calls-header-btn {
-  background-color: var(--cds-layer-01, #262626);
+  background-color: transparent;
+  border-bottom-color: #393939;
 }
 
 .tool-calls-header-left {
@@ -568,6 +592,8 @@ body.dark-mode .tool-call-code::-webkit-scrollbar-thumb:hover {
   border: 1px solid #e0e0e0;
   border-radius: 4px;
   overflow: hidden;
+  max-width: 720px;
+  width: 100%;
 }
 
 body.dark-mode .tool-calls-panel {
@@ -881,6 +907,96 @@ body.dark-mode .blank-state-card-description {
 
 body.dark-mode .blank-state-card-icon {
   color: #8d8d8d;
+}
+
+/* ============================================================================
+   EXAMPLES POPUP (chat input — expands upward from Menu icon)
+   ============================================================================ */
+
+.examples-popup {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+  right: 0;
+  background: var(--cds-field-01, #ffffff);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  border-radius: 8px;
+  padding: 0.875rem 1rem;
+  z-index: 110;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.1);
+}
+
+body.dark-mode .examples-popup {
+  background: #262626;
+  border-color: #525252;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.4);
+}
+
+.examples-popup-heading {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--cds-text-secondary, #525252);
+  margin: 0 0 0.625rem 0;
+}
+
+body.dark-mode .examples-popup-heading {
+  color: #8d8d8d;
+}
+
+.examples-popup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.5rem;
+}
+
+.examples-popup-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  background: var(--cds-layer-02, #f4f4f4);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.examples-popup-chip:hover {
+  background: var(--cds-layer-hover-02, #e8e8e8);
+  border-color: var(--cds-border-strong-01, #8d8d8d);
+}
+
+body.dark-mode .examples-popup-chip {
+  background: #393939;
+  border-color: #525252;
+}
+
+body.dark-mode .examples-popup-chip:hover {
+  background: #4c4c4c;
+  border-color: #8d8d8d;
+}
+
+.examples-chip-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--cds-text-primary, #161616);
+}
+
+body.dark-mode .examples-chip-label {
+  color: #f4f4f4;
+}
+
+.examples-chip-text {
+  font-size: 0.75rem;
+  color: var(--cds-text-secondary, #525252);
+  line-height: 1.3;
+}
+
+body.dark-mode .examples-chip-text {
+  color: #c6c6c6;
 }
 
 /* ============================================================================

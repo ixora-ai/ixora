@@ -149,7 +149,7 @@ export function InlineToolCallCard({
           />
           <span
             style={{
-              fontFamily: 'monospace',
+              fontFamily: "'IBM Plex Mono', monospace",
               fontSize: '0.75rem',
               fontWeight: 500,
               textTransform: 'uppercase',
@@ -218,7 +218,7 @@ export function InlineToolCallCard({
                 background: 'var(--cds-layer-02, #e0e0e0)',
                 padding: '0.5rem',
                 borderRadius: '4px',
-                fontFamily: 'monospace',
+                fontFamily: "'IBM Plex Mono', monospace",
                 fontSize: '0.75rem',
                 margin: 0
               }}
@@ -251,7 +251,7 @@ export function InlineToolCallCard({
                 border: `1px solid ${statusColor}30`,
                 padding: '0.5rem',
                 borderRadius: '4px',
-                fontFamily: 'monospace',
+                fontFamily: "'IBM Plex Mono', monospace",
                 fontSize: '0.75rem',
                 margin: 0,
                 color:
