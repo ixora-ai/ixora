@@ -3,19 +3,33 @@
 
 /* ============================================================================
    THEME FOUNDATION
-   Based on reference-carbon-ui implementation
+   Based on reference-carbon-ui implementation with AI Aura gradient effect
    ============================================================================ */
 
-/* Light mode (default) */
+/* Light mode (default) with gradient background */
 body {
   background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #ffffff 50%,
+    hsla(0, 0%, 100%, 0) 50%,
+    rgba(69, 137, 255, 0.1) 100%
+  );
+  box-shadow: inset 0 -80px 70px -65px rgba(69, 137, 255, 0.1);
   color: #000000;
+  min-height: 100vh;
 }
 
-/* Dark mode */
+/* Dark mode with gradient background */
 body.dark-mode {
-  background-color: #000000 !important;
-  color: #ffffff !important;
+  background: linear-gradient(
+    0deg,
+    rgba(69, 137, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0) 50%
+  ), #000000 !important;
+  color: #f4f4f4 !important;
+  min-height: 100vh;
 }
 
 /* ============================================================================
@@ -56,7 +70,9 @@ body.dark-mode {
 }
 
 body.dark-mode .user-msg {
-  background-color: #c6c6c6 !important;
+  background-color: #393939 !important;
+  color: #f4f4f4 !important;
+  border-color: #525252 !important;
 }
 
 .user-title {
@@ -92,7 +108,11 @@ body.dark-mode .user-msg {
 }
 
 body.dark-mode .bot-title {
-  color: #c6c6c6 !important;
+  color: #c6c6c6;
+}
+
+body.dark-mode .bot-msg {
+  color: #f4f4f4 !important;
 }
 
 .bot-msg {
@@ -153,6 +173,16 @@ body.dark-mode .bot-title {
   border-color: #a8a8a8;
 }
 
+body.dark-mode .reasoning-dropdown-btn {
+  border-color: #525252;
+  color: #c6c6c6;
+}
+
+body.dark-mode .reasoning-dropdown-btn:hover {
+  background-color: #393939;
+  border-color: #8d8d8d;
+}
+
 .dropdown-icon {
   font-size: 10px;
   transition: transform 0.2s ease;
@@ -197,7 +227,11 @@ body.dark-mode .bot-title {
 .step-title {
   font-size: 14px;
   font-weight: 600;
-  color: #000000;
+  color: #161616;
+}
+
+body.dark-mode .step-title {
+  color: #f4f4f4;
 }
 
 .tool-name {
@@ -211,6 +245,12 @@ body.dark-mode .bot-title {
   font-weight: 600;
 }
 
+body.dark-mode .tool-name {
+  background-color: #262626;
+  color: #78a9ff;
+  border-color: #525252;
+}
+
 .step-content {
   margin-left: 24px;
 }
@@ -222,18 +262,28 @@ body.dark-mode .bot-title {
   padding: 10px;
   font-family: 'IBM Plex Mono', monospace;
   font-size: 12px;
-  color: #000000;
+  color: #161616;
   overflow-x: auto;
   margin: 0;
   font-weight: 500;
 }
 
+body.dark-mode .tool-args {
+  background-color: #262626;
+  color: #f4f4f4;
+  border-color: #525252;
+}
+
 .result-preview {
   font-size: 14px;
   line-height: 20px;
-  color: #000000;
+  color: #161616;
   margin: 0;
   font-weight: 500;
+}
+
+body.dark-mode .result-preview {
+  color: #f4f4f4;
 }
 
 .step-agent {
@@ -245,7 +295,11 @@ body.dark-mode .bot-title {
 
 .agent-label {
   font-weight: 700;
-  color: #000000;
+  color: #161616;
+}
+
+body.dark-mode .agent-label {
+  color: #f4f4f4;
 }
 
 .reasoning-step.tool-call {
@@ -254,10 +308,20 @@ body.dark-mode .bot-title {
   padding: 12px;
 }
 
+body.dark-mode .reasoning-step.tool-call {
+  background-color: #001d6c;
+  border-left-color: #4589ff;
+}
+
 .reasoning-step.tool-result {
   background-color: #defbe6;
   border-left: 4px solid #24a148;
   padding: 12px;
+}
+
+body.dark-mode .reasoning-step.tool-result {
+  background-color: #044317;
+  border-left-color: #42be65;
 }
 
 /* ============================================================================
@@ -288,53 +352,27 @@ body.dark-mode .bot-title {
    DARK MODE OVERRIDES
    ============================================================================ */
 
-body.dark-mode .login-page {
-  background: linear-gradient(0deg, rgba(69, 137, 255, .2) 0%, rgba(255, 255, 255, 0) 50%), var(--cds-background, #ffffff) !important;
+body.dark-mode .bot-msg::-webkit-scrollbar-track {
+  background: #262626;
 }
 
-body.dark-mode .login-brand p {
-  color: #6f6f6f !important;
+body.dark-mode .bot-msg::-webkit-scrollbar-thumb {
+  background: #525252;
 }
 
-body.dark-mode .empty-chat-history-title,
-body.dark-mode .empty-chat-history-subtitle {
-  color: #ffffff !important;
+body.dark-mode .bot-msg::-webkit-scrollbar-thumb:hover {
+  background: #6f6f6f;
 }
 
-body.dark-mode,
-body.dark-mode svg,
-body.dark-mode span,
-body.dark-mode h1,
-body.dark-mode path {
-  filter: invert(1) hue-rotate(180deg) !important;
+/* Markdown table styles for dark mode */
+body.dark-mode .bot-msg table {
+  border-color: #525252 !important;
 }
 
-body.dark-mode .explore-prompts-section .bottom-container,
-body.dark-mode .chat-prompt-card_content,
-body.dark-mode .upload-menu {
-  background-color: #c6c6c6 !important;
-}
-
-body.dark-mode .chat-prompt-card_content:hover {
-  background-color: #8d8d8d !important;
-}
-
-body.dark-mode .toggle-btn svg path {
-  fill: #ffffff !important;
-}
-
-body.dark-mode .right-panel {
-  background: linear-gradient(0deg, rgba(69, 137, 255, .2) 0%, rgba(255, 255, 255, 0) 50%), var(--cds-background, #ffffff) !important;
-}
-
-body.dark-mode .form-group input,
-body.dark-mode .tileActive,
-body.dark-mode .historyTile .tileRecent:hover {
-  background-color: #c6c6c6 !important;
-}
-
-body.dark-mode .file-close {
-  color: #ffffff !important;
+body.dark-mode .bot-msg table,
+body.dark-mode .bot-msg th,
+body.dark-mode .bot-msg td {
+  border-color: #525252 !important;
 }
 
 /* ============================================================================
@@ -343,6 +381,16 @@ body.dark-mode .file-close {
 
 .cds--content {
   /* Content component from @carbon/react already handles padding-top for header */
+  /* Make content background transparent to show body gradient */
+  background-color: transparent !important;
+}
+
+/* Make Layer component transparent to show body gradient */
+.cds--layer,
+.cds--layer-one,
+.cds--layer-two,
+.cds--layer-three {
+  background-color: transparent !important;
 }
 
 /* ============================================================================
