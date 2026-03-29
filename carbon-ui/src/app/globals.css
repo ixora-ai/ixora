@@ -1,0 +1,7 @@
+/* Carbon Design System pre-built styles */
+@import '@carbon/styles/css/styles.css';
+
+/* Layout helpers — offset content for Carbon UIShell */
+.cds--content {
+  /* Content component from @carbon/react already handles padding-top for header */
+}

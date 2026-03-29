@@ -26,21 +26,23 @@ from auth.router import auth_router
 base_app = FastAPI()
 
 # Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
-base_app.add_middleware(APIKeyAuthMiddleware)
-
 _cors_env = getenv("CORS_ORIGINS", "*")
 _cors_origins = (
     [o.strip() for o in _cors_env.split(",") if o.strip()]
     if _cors_env != "*"
     else ["*"]
 )
+# When allow_origins=["*"], allow_credentials must be False
+_allow_credentials = _cors_env != "*"
 base_app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=True,
+    allow_credentials=_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+base_app.add_middleware(APIKeyAuthMiddleware)
 base_app.include_router(auth_router)
 
 base_app.include_router(connections_router)
