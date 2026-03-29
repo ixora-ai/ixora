@@ -48,9 +48,7 @@ const AgentMessage = ({ message }: MessageProps) => {
     )
   } else if (message.content) {
     messageContent = (
-      <div
-        style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}
-      >
+      <div className="bot-msg">
         <MarkdownRenderer>{message.content}</MarkdownRenderer>
         {message.videos && message.videos.length > 0 && (
           <Videos videos={message.videos} />
@@ -66,15 +64,13 @@ const AgentMessage = ({ message }: MessageProps) => {
   } else if (message.response_audio) {
     if (!message.response_audio.transcript) {
       messageContent = (
-        <div style={{ marginTop: '0.5rem' }}>
+        <div className="ai-placeholder">
           <AgentThinkingLoader />
         </div>
       )
     } else {
       messageContent = (
-        <div
-          style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}
-        >
+        <div className="bot-msg">
           <MarkdownRenderer>{message.response_audio.transcript}</MarkdownRenderer>
           {message.response_audio.content && (
             <Audios audio={[message.response_audio]} />
@@ -84,37 +80,23 @@ const AgentMessage = ({ message }: MessageProps) => {
     }
   } else {
     messageContent = (
-      <div style={{ marginTop: '0.5rem' }}>
+      <div className="ai-placeholder">
         <AgentThinkingLoader />
       </div>
     )
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '0.5rem'
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'flex-start',
-          gap: '1rem'
-        }}
-      >
-        <div style={{ flexShrink: 0, paddingTop: '2px' }}>
-          <Bot size={20} />
+    <div className="bot-msg-section">
+      <div className="bot-title-section">
+        <div className="bot-title-icon">
+          <Bot size={32} />
         </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {messageContent}
-        </div>
+        <span className="bot-title">Assistant</span>
       </div>
+      {messageContent}
       {message.tool_calls && message.tool_calls.length > 0 && (
-        <div style={{ paddingLeft: '2.25rem' }}>
+        <div style={{ paddingLeft: '10px', marginTop: '12px' }}>
           <InlineToolCalls toolCalls={message.tool_calls} />
         </div>
       )}
@@ -133,25 +115,9 @@ const AgentMessage = ({ message }: MessageProps) => {
  */
 const UserMessage = memo(({ message }: MessageProps) => {
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: '1rem',
-        paddingTop: '1rem'
-      }}
-    >
-      <div style={{ flexShrink: 0, paddingTop: '2px' }}>
-        <UserAvatar size={20} />
-      </div>
-      <div
-        style={{
-          fontSize: '0.875rem',
-          color: 'var(--cds-text-secondary, #525252)',
-          wordBreak: 'break-word'
-        }}
-      >
+    <div className="user-msg-section">
+      <div className="user-title">You</div>
+      <div className="user-msg">
         {message.content}
       </div>
     </div>

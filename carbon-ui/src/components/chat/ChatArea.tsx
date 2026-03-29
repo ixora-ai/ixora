@@ -24,12 +24,10 @@ const ChatArea = () => {
         }}
       >
         <div
+          className="chat-messages"
           style={{
             maxWidth: '672px',
             margin: '0 auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1.5rem',
             minHeight: '100%'
           }}
         >

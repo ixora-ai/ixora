@@ -1,7 +1,374 @@
 /* Carbon Design System pre-built styles */
 @import '@carbon/styles/css/styles.css';
 
-/* Layout helpers — offset content for Carbon UIShell */
+/* ============================================================================
+   THEME FOUNDATION
+   Based on reference-carbon-ui implementation
+   ============================================================================ */
+
+/* Light mode (default) */
+body {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+/* Dark mode */
+body.dark-mode {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+/* ============================================================================
+   CHAT MESSAGE STYLES
+   ============================================================================ */
+
+.chat-messages {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.user-msg-section,
+.bot-msg-section {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border-radius: 15px;
+  margin-bottom: 10px;
+  word-wrap: break-word;
+}
+
+.user-msg-section {
+  align-self: flex-end;
+}
+
+.user-msg {
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  background-color: #e0e0e0;
+  border-radius: 8px;
+  color: black;
+  line-height: 20px;
+  padding: 10px 12px;
+  align-self: flex-end;
+  word-break: break-word;
+  font-size: 14px;
+}
+
+body.dark-mode .user-msg {
+  background-color: #c6c6c6 !important;
+}
+
+.user-title {
+  font-size: 12px;
+  line-height: 16px;
+  color: #525252;
+  text-align: right;
+  padding-bottom: 10px;
+}
+
+.bot-msg-section {
+  align-self: flex-start;
+  max-width: 90%;
+  overflow: visible;
+}
+
+.bot-title-section {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.bot-title-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.bot-title {
+  font-size: 12px;
+  line-height: 12px;
+  color: #525252;
+}
+
+body.dark-mode .bot-title {
+  color: #c6c6c6 !important;
+}
+
+.bot-msg {
+  letter-spacing: 0.16px;
+  font-size: 14px;
+  line-height: 20px;
+  padding-left: 10px;
+  color: black;
+  max-height: 400px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  word-wrap: break-word;
+}
+
+/* Custom scrollbar styling */
+.bot-msg::-webkit-scrollbar {
+  width: 8px;
+}
+
+.bot-msg::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 4px;
+}
+
+.bot-msg::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 4px;
+}
+
+.bot-msg::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
+
+/* ============================================================================
+   REASONING / TOOL CALL STYLES
+   ============================================================================ */
+
+.reasoning-toggle {
+  margin-left: auto;
+}
+
+.reasoning-dropdown-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  background-color: transparent;
+  border: 1px solid #d0d0d0;
+  border-radius: 16px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #525252;
+  transition: all 0.2s ease;
+}
+
+.reasoning-dropdown-btn:hover {
+  background-color: #f4f4f4;
+  border-color: #a8a8a8;
+}
+
+.dropdown-icon {
+  font-size: 10px;
+  transition: transform 0.2s ease;
+  display: inline-block;
+}
+
+.dropdown-icon.expanded {
+  transform: rotate(180deg);
+}
+
+.reasoning-label {
+  font-weight: 500;
+}
+
+.reasoning-steps-container {
+  margin: 12px 0 16px 0;
+  padding-left: 10px;
+}
+
+.reasoning-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reasoning-step {
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.step-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.step-emoji {
+  font-size: 16px;
+}
+
+.step-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #000000;
+}
+
+.tool-name {
+  background-color: #ffffff;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+  color: #0043ce;
+  border: 1px solid #a8a8a8;
+  font-weight: 600;
+}
+
+.step-content {
+  margin-left: 24px;
+}
+
+.tool-args {
+  background-color: #ffffff;
+  border: 1px solid #a8a8a8;
+  border-radius: 4px;
+  padding: 10px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  color: #000000;
+  overflow-x: auto;
+  margin: 0;
+  font-weight: 500;
+}
+
+.result-preview {
+  font-size: 14px;
+  line-height: 20px;
+  color: #000000;
+  margin: 0;
+  font-weight: 500;
+}
+
+.step-agent {
+  margin-left: 24px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #393939;
+}
+
+.agent-label {
+  font-weight: 700;
+  color: #000000;
+}
+
+.reasoning-step.tool-call {
+  background-color: #e5f6ff;
+  border-left: 4px solid #0f62fe;
+  padding: 12px;
+}
+
+.reasoning-step.tool-result {
+  background-color: #defbe6;
+  border-left: 4px solid #24a148;
+  padding: 12px;
+}
+
+/* ============================================================================
+   MARKDOWN TABLE STYLES
+   ============================================================================ */
+
+.bot-msg table {
+  border-collapse: collapse;
+  width: 100%;
+  border: 1px solid black !important;
+}
+
+.bot-msg table,
+.bot-msg th,
+.bot-msg td {
+  border: 1px solid black !important;
+  text-align: left;
+}
+
+.bot-msg th,
+.bot-msg td {
+  padding: 8px;
+  text-align: left;
+  border: 1px solid black !important;
+}
+
+/* ============================================================================
+   DARK MODE OVERRIDES
+   ============================================================================ */
+
+body.dark-mode .login-page {
+  background: linear-gradient(0deg, rgba(69, 137, 255, .2) 0%, rgba(255, 255, 255, 0) 50%), var(--cds-background, #ffffff) !important;
+}
+
+body.dark-mode .login-brand p {
+  color: #6f6f6f !important;
+}
+
+body.dark-mode .empty-chat-history-title,
+body.dark-mode .empty-chat-history-subtitle {
+  color: #ffffff !important;
+}
+
+body.dark-mode,
+body.dark-mode svg,
+body.dark-mode span,
+body.dark-mode h1,
+body.dark-mode path {
+  filter: invert(1) hue-rotate(180deg) !important;
+}
+
+body.dark-mode .explore-prompts-section .bottom-container,
+body.dark-mode .chat-prompt-card_content,
+body.dark-mode .upload-menu {
+  background-color: #c6c6c6 !important;
+}
+
+body.dark-mode .chat-prompt-card_content:hover {
+  background-color: #8d8d8d !important;
+}
+
+body.dark-mode .toggle-btn svg path {
+  fill: #ffffff !important;
+}
+
+body.dark-mode .right-panel {
+  background: linear-gradient(0deg, rgba(69, 137, 255, .2) 0%, rgba(255, 255, 255, 0) 50%), var(--cds-background, #ffffff) !important;
+}
+
+body.dark-mode .form-group input,
+body.dark-mode .tileActive,
+body.dark-mode .historyTile .tileRecent:hover {
+  background-color: #c6c6c6 !important;
+}
+
+body.dark-mode .file-close {
+  color: #ffffff !important;
+}
+
+/* ============================================================================
+   LAYOUT HELPERS
+   ============================================================================ */
+
 .cds--content {
   /* Content component from @carbon/react already handles padding-top for header */
 }
+
+/* ============================================================================
+   UTILITY CLASSES
+   ============================================================================ */
+
+.typing-placeholder {
+  font-style: italic;
+  color: #888;
+}
+
+.ai-placeholder {
+  min-height: 40px;
+}
+
+/* ============================================================================
+   ANIMATIONS
+   ============================================================================ */
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* Made with Bob */

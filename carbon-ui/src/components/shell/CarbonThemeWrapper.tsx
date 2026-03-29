@@ -12,12 +12,15 @@ import { useEffect, useState } from 'react'
  * correct design-token values for the active theme.
  *
  * Theme mapping:
- *   next-themes 'dark'  → Carbon 'g90'
+ *   next-themes 'dark'  → Carbon 'g90' + 'dark-mode' body class
  *   next-themes 'light' → Carbon 'white'
  *
  * A `mounted` guard prevents SSR hydration mismatch: the component defaults
  * to `'white'` on the server and switches to the user's persisted preference
  * after the first client-side render.
+ *
+ * The 'dark-mode' class is applied to document.body to enable custom dark mode
+ * styles defined in globals.css, matching the reference implementation pattern.
  *
  * @param children - React subtree to render inside the Carbon theme context.
  */
@@ -32,6 +35,23 @@ export default function CarbonThemeWrapper({
   useEffect(() => {
     setMounted(true)
   }, [])
+
+  // Apply dark-mode class to body element
+  useEffect(() => {
+    if (!mounted) return
+
+    const isDark = resolvedTheme === 'dark'
+    if (isDark) {
+      document.body.classList.add('dark-mode')
+    } else {
+      document.body.classList.remove('dark-mode')
+    }
+
+    // Cleanup on unmount
+    return () => {
+      document.body.classList.remove('dark-mode')
+    }
+  }, [mounted, resolvedTheme])
 
   // Avoid hydration mismatch — render with default theme until mounted
   const carbonTheme = mounted
