@@ -8,7 +8,7 @@ import { CollapsibleSection } from '@/components/home/CollapsibleSection'
 import { EntityTile } from '@/components/home/EntityTile'
 
 export default function HomePage() {
-  const { agents, teams, hydrated, selectedEndpoint, isEndpointLoading } = useStore()
+  const { agents, teams, hydrated, selectedEndpoint, isEndpointLoading, isEndpointActive } = useStore()
   const { initialize } = useChatActions()
 
   useEffect(() => {
@@ -30,7 +30,8 @@ export default function HomePage() {
   const hasAgents = agents.length > 0
   const hasTeams = teams.length > 0
 
-  if (!hasAgents && !hasTeams) {
+  // Show blank state if endpoint is disconnected or no agents/teams found
+  if (!isEndpointActive || (!hasAgents && !hasTeams)) {
     return (
       <Layer>
         <div
@@ -47,7 +48,9 @@ export default function HomePage() {
         >
           <p className="cds--heading-03">Welcome to iXora</p>
           <p className="cds--body-01" style={{ color: 'var(--cds-text-secondary)' }}>
-            No agents or teams found. Connect an AgentOS endpoint to get started.
+            {!isEndpointActive
+              ? 'AgentOS is disconnected. Please connect to an endpoint to get started.'
+              : 'No agents or teams found. Connect an AgentOS endpoint to get started.'}
           </p>
         </div>
       </Layer>

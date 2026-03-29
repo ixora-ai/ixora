@@ -756,6 +756,22 @@ body.dark-mode .cds--side-nav--expanded .cds--side-nav__link--current:hover {
   z-index: 8001 !important;
 }
 
+/* Disable automatic hover expansion for rail mode side nav */
+/* Only allow expansion via the hamburger button click */
+.cds--side-nav--rail:not(.cds--side-nav--expanded):hover {
+  width: 3rem !important;
+}
+
+.cds--side-nav--rail:not(.cds--side-nav--expanded):hover .cds--side-nav__navigation {
+  width: 3rem !important;
+}
+
+/* Prevent side nav items from expanding on hover when rail is collapsed */
+.cds--side-nav--rail:not(.cds--side-nav--expanded) .cds--side-nav__item:hover,
+.cds--side-nav--rail:not(.cds--side-nav--expanded) .cds--side-nav__link:hover {
+  width: 3rem !important;
+}
+
 /* Ensure HeaderPanel appears above other content and is properly positioned */
 .cds--header-panel {
   z-index: 8000 !important;
