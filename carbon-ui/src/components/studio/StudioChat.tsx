@@ -1,7 +1,7 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
 import { TextArea, Button, Tag } from '@carbon/react'
-import { Send, ChevronDown } from '@carbon/icons-react'
+import { Send, ChevronDown, Add } from '@carbon/icons-react'
 import type { StudioStatus, ToolCallEntry } from '@/hooks/useStudioStream'
 import MarkdownRenderer from '@/components/chat/MarkdownRenderer'
 
@@ -12,6 +12,7 @@ interface StudioChatProps {
   toolCallHistory: ToolCallEntry[]
   error: string | null
   onSend: (message: string) => void
+  onNewSession: () => void
   disabled: boolean
 }
 
@@ -295,6 +296,7 @@ export default function StudioChat({
   toolCallHistory,
   error,
   onSend,
+  onNewSession,
   disabled
 }: StudioChatProps) {
   const [input, setInput] = useState('')
@@ -330,13 +332,25 @@ export default function StudioChat({
           justifyContent: 'space-between',
           borderBottom: '1px solid var(--cds-border-subtle-01)',
           padding: '0.5rem 1rem',
-          flexShrink: 0
+          flexShrink: 0,
+          gap: '0.5rem'
         }}
       >
         <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--cds-text-secondary)' }}>
           Output
         </span>
-        <StatusBadge status={status} detail={statusDetail} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <StatusBadge status={status} detail={statusDetail} />
+          <Button
+            kind="ghost"
+            size="sm"
+            renderIcon={Add}
+            onClick={onNewSession}
+            disabled={isRunning}
+          >
+            New Session
+          </Button>
+        </div>
       </div>
 
       {/* Scrollable output */}

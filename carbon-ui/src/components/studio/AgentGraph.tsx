@@ -10,6 +10,7 @@ import {
   MarkerType
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { Tag, Tile } from '@carbon/react'
 import type { NodeState, ToolNode } from '@/hooks/useStudioStream'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -67,161 +68,158 @@ function StatusDot({ color }: { color: string }) {
   )
 }
 
-// ─── PillNode (__start__ / __end__) ──────────────────────────────────────────
+// ─── PillNode (__start__ / __end__) — Carbon Tag ──────────────────────────────
 
 function PillNode({ data }: NodeProps) {
   const { label, state } = data as { label: string; state: NodeState }
   const isActive = state === 'active'
   const isCompleted = state === 'completed'
 
-  const style: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 6,
-    borderRadius: 9999,
-    padding: '5px 16px',
-    fontFamily: 'IBM Plex Mono, monospace',
-    fontSize: 11,
-    fontWeight: 500,
-    whiteSpace: 'nowrap',
-    transition: 'all 0.25s ease',
-    ...(isActive
-      ? {
-          border: '1.5px solid #0f62fe',
-          background: 'rgba(15,98,254,0.10)',
-          color: '#0f62fe',
-          boxShadow: '0 0 0 3px rgba(15,98,254,0.15), 0 0 18px rgba(15,98,254,0.20)'
-        }
-      : isCompleted
-        ? {
-            border: '1.5px solid #24a148',
-            background: 'rgba(36,161,72,0.10)',
-            color: '#24a148'
-          }
-        : {
-            border: '1.5px solid var(--cds-border-subtle-01)',
-            background: 'var(--cds-layer-02)',
-            color: 'var(--cds-text-secondary)'
-          })
-  }
+  const tagType = isActive ? 'blue' : isCompleted ? 'green' : 'gray'
 
   return (
-    <div style={style}>
-      {isActive && <StatusDot color="#0f62fe" />}
-      {isCompleted && (
-        <span style={{ color: '#24a148', fontWeight: 700, fontSize: 12 }}>✓</span>
-      )}
-      {label}
+    <div style={{ position: 'relative', display: 'inline-flex' }}>
+      <Tag
+        type={tagType}
+        size="md"
+        style={{
+          fontFamily: 'IBM Plex Mono, monospace',
+          fontSize: 11,
+          fontWeight: 500,
+          gap: 6,
+          userSelect: 'none',
+          ...(isActive
+            ? { boxShadow: '0 0 0 3px rgba(15,98,254,0.15), 0 0 18px rgba(15,98,254,0.20)' }
+            : {})
+        }}
+      >
+        {isActive && <StatusDot color="#0f62fe" />}
+        {isCompleted && (
+          <span style={{ fontWeight: 700, fontSize: 12, marginRight: 2 }}>✓</span>
+        )}
+        {label}
+      </Tag>
       <Handle type="source" position={Position.Bottom} style={INVISIBLE} />
       <Handle type="target" position={Position.Top} style={INVISIBLE} />
     </div>
   )
 }
 
-// ─── AgentNode ───────────────────────────────────────────────────────────────
+// ─── AgentNode — Carbon Tile ──────────────────────────────────────────────────
 
 function AgentNode({ data }: NodeProps) {
   const { state } = data as { state: NodeState }
   const isActive = state === 'active'
   const isCompleted = state === 'completed'
 
-  const style: React.CSSProperties = {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: 4,
-    borderRadius: 4,
-    padding: '14px 28px',
-    minWidth: 130,
-    textAlign: 'center',
-    fontFamily: 'IBM Plex Mono, monospace',
-    transition: 'all 0.25s ease',
-    ...(isActive
-      ? {
-          border: '2px solid #8a3ffc',
-          background: 'rgba(138,63,252,0.09)',
-          boxShadow: '0 0 0 3px rgba(138,63,252,0.18), 0 0 24px rgba(138,63,252,0.25)'
-        }
-      : isCompleted
-        ? {
-            border: '2px solid #24a148',
-            background: 'rgba(36,161,72,0.09)'
-          }
-        : {
-            border: '2px solid var(--cds-border-subtle-01)',
-            background: 'var(--cds-layer-01)'
-          })
-  }
+  const borderColor = isActive
+    ? '#8a3ffc'
+    : isCompleted
+      ? '#24a148'
+      : 'var(--cds-border-subtle-01)'
 
   const labelColor = isActive ? '#8a3ffc' : isCompleted ? '#24a148' : 'var(--cds-text-secondary)'
   const nameColor = isActive ? '#a56eff' : isCompleted ? '#42be65' : 'var(--cds-text-primary)'
 
   return (
-    <div style={style}>
-      {/* Category label */}
-      <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.08em', color: labelColor, opacity: 0.8 }}>
+    <Tile
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 4,
+        padding: '14px 28px',
+        minWidth: 130,
+        textAlign: 'center',
+        fontFamily: 'IBM Plex Mono, monospace',
+        border: `2px solid ${borderColor}`,
+        borderRadius: 4,
+        transition: 'all 0.25s ease',
+        ...(isActive
+          ? {
+              background: 'rgba(138,63,252,0.09)',
+              boxShadow: '0 0 0 3px rgba(138,63,252,0.18), 0 0 24px rgba(138,63,252,0.25)'
+            }
+          : isCompleted
+            ? { background: 'rgba(36,161,72,0.09)' }
+            : {})
+      }}
+    >
+      <span
+        style={{
+          fontSize: 9,
+          fontWeight: 600,
+          letterSpacing: '0.08em',
+          color: labelColor,
+          opacity: 0.8
+        }}
+      >
         AGENT
       </span>
-      {/* Node name row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         {isActive && <StatusDot color="#8a3ffc" />}
         {isCompleted && <span style={{ color: '#24a148', fontWeight: 700 }}>✓</span>}
         <span style={{ fontSize: 15, fontWeight: 600, color: nameColor }}>agent</span>
       </div>
-
-      {/* Handles — source right (to tools), bottom (to __end__), target top */}
       <Handle type="target" position={Position.Top} style={INVISIBLE} />
       <Handle type="source" position={Position.Right} id="to-tools" style={INVISIBLE} />
       <Handle type="source" position={Position.Bottom} id="to-end" style={INVISIBLE} />
-    </div>
+    </Tile>
   )
 }
 
-// ─── ToolNode (dynamic, one per tool call) ────────────────────────────────────
+// ─── ToolCallNode — Carbon Tile ───────────────────────────────────────────────
 
 function ToolCallNode({ data }: NodeProps) {
   const { toolName, state } = data as { toolName: string; state: NodeState }
   const isActive = state === 'active'
   const isCompleted = state === 'completed'
 
-  const style: React.CSSProperties = {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: 3,
-    borderRadius: 4,
-    padding: '10px 20px',
-    minWidth: 140,
-    maxWidth: 220,
-    textAlign: 'center',
-    fontFamily: 'IBM Plex Mono, monospace',
-    transition: 'all 0.25s ease',
-    ...(isActive
-      ? {
-          border: '1.5px solid #ff832b',
-          background: 'rgba(255,131,43,0.10)',
-          boxShadow: '0 0 0 2px rgba(255,131,43,0.18), 0 0 18px rgba(255,131,43,0.22)'
-        }
-      : isCompleted
-        ? {
-            border: '1.5px solid #24a148',
-            background: 'rgba(36,161,72,0.08)'
-          }
-        : {
-            border: '1.5px solid var(--cds-border-subtle-01)',
-            background: 'var(--cds-layer-01)'
-          })
-  }
+  const borderColor = isActive
+    ? '#ff832b'
+    : isCompleted
+      ? '#24a148'
+      : 'var(--cds-border-subtle-01)'
 
   const labelColor = isActive ? '#ff832b' : isCompleted ? '#24a148' : 'var(--cds-text-secondary)'
   const nameColor = isActive ? '#ffb784' : isCompleted ? '#42be65' : 'var(--cds-text-primary)'
 
-  // Truncate long tool names
   const displayName = toolName.length > 22 ? toolName.slice(0, 20) + '…' : toolName
 
   return (
-    <div style={style}>
-      <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.08em', color: labelColor, opacity: 0.8 }}>
+    <Tile
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 3,
+        padding: '10px 20px',
+        minWidth: 140,
+        maxWidth: 220,
+        textAlign: 'center',
+        fontFamily: 'IBM Plex Mono, monospace',
+        border: `1.5px solid ${borderColor}`,
+        borderRadius: 4,
+        transition: 'all 0.25s ease',
+        ...(isActive
+          ? {
+              background: 'rgba(255,131,43,0.10)',
+              boxShadow: '0 0 0 2px rgba(255,131,43,0.18), 0 0 18px rgba(255,131,43,0.22)'
+            }
+          : isCompleted
+            ? { background: 'rgba(36,161,72,0.08)' }
+            : {})
+      }}
+    >
+      <span
+        style={{
+          fontSize: 9,
+          fontWeight: 600,
+          letterSpacing: '0.08em',
+          color: labelColor,
+          opacity: 0.8
+        }}
+      >
         TOOL
       </span>
       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -229,9 +227,8 @@ function ToolCallNode({ data }: NodeProps) {
         {isCompleted && <span style={{ color: '#24a148', fontWeight: 700 }}>✓</span>}
         <span style={{ fontSize: 12, fontWeight: 500, color: nameColor }}>{displayName}</span>
       </div>
-
       <Handle type="target" position={Position.Left} id="from-agent" style={INVISIBLE} />
-    </div>
+    </Tile>
   )
 }
 
@@ -311,7 +308,6 @@ export default function AgentGraph({
   const edges: Edge[] = useMemo(() => {
     const edgeList: Edge[] = []
 
-    // ── __start__ → agent ──────────────────────────────────────────────────
     edgeList.push({
       id: 'start-agent',
       source: '__start__',
@@ -325,7 +321,6 @@ export default function AgentGraph({
       }
     })
 
-    // ── agent → each tool ─────────────────────────────────────────────────
     toolNodes.forEach((tool) => {
       const edgeId = `agent-tool-${tool.id}`
       const active = isEdgeActive(edgeId)
@@ -353,7 +348,6 @@ export default function AgentGraph({
       })
     })
 
-    // ── agent → __end__ ───────────────────────────────────────────────────
     edgeList.push({
       id: 'agent-end',
       source: 'agent',
@@ -373,13 +367,7 @@ export default function AgentGraph({
   }, [nodeStates, toolNodes, activeEdge, completedEdges])
 
   return (
-    <div
-      style={{
-        height: '100%',
-        width: '100%',
-        background: 'var(--cds-layer-01)'
-      }}
-    >
+    <div style={{ height: '100%', width: '100%', background: 'transparent' }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -387,13 +375,13 @@ export default function AgentGraph({
         fitView
         fitViewOptions={{ padding: 0.35 }}
         proOptions={{ hideAttribution: true }}
-        panOnDrag={false}
-        zoomOnScroll={false}
-        zoomOnPinch={false}
+        panOnDrag
+        zoomOnScroll
+        zoomOnPinch
         zoomOnDoubleClick={false}
-        nodesDraggable={false}
+        nodesDraggable
         nodesConnectable={false}
-        elementsSelectable={false}
+        elementsSelectable
         minZoom={0.4}
         maxZoom={2}
       />

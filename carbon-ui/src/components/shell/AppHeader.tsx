@@ -12,6 +12,7 @@ import { usePathname } from 'next/navigation'
 import { useQueryState } from 'nuqs'
 import AgentOSDropdown from './AgentOSDropdown'
 import ChatHeaderControls from './ChatHeaderControls'
+import StudioHeaderControls from './StudioHeaderControls'
 import AgentConfigModal from './AgentConfigModal'
 
 /** Props for AppHeader */
@@ -38,6 +39,7 @@ export default function AppHeader({
   const pathname = usePathname()
   const isHomePage = pathname === '/'
   const isChatPage = pathname === '/chat'
+  const isStudioPage = pathname === '/studio'
   
   const [agentId] = useQueryState('agent')
   const [teamId] = useQueryState('team')
@@ -62,10 +64,10 @@ export default function AppHeader({
 
         <HeaderGlobalBar>
           {showChatControls ? (
-            // Chat page controls
             <ChatHeaderControls onOpenConfigModal={() => setConfigModalOpen(true)} />
+          ) : isStudioPage ? (
+            <StudioHeaderControls />
           ) : isHomePage ? (
-            // Home page controls
             <div style={{ display: 'flex', alignItems: 'center', padding: '0 1rem' }}>
               <AgentOSDropdown />
             </div>

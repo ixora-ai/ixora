@@ -1,24 +1,24 @@
 'use client'
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useCallback, useRef, useState } from 'react'
 import { useStore } from '@/store'
 import { getAgentsAPI, getTeamsAPI } from '@/api/os'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
-import type { AgentDetails, TeamDetails } from '@/types/os'
 import AgentGraph from './AgentGraph'
 import StudioChat from './StudioChat'
 import { useStudioStream } from '@/hooks/useStudioStream'
 import { ReactFlowProvider } from '@xyflow/react'
-import { Select, SelectItem, ContentSwitcher, Switch } from '@carbon/react'
+import { useQueryState } from 'nuqs'
 
 export default function StudioPage() {
   const selectedEndpoint = useStore((s) => s.selectedEndpoint)
   const authToken = useStore((s) => s.authToken)
+  const setAgents = useStore((s) => s.setAgents)
+  const setTeams = useStore((s) => s.setTeams)
 
-  const [agents, setAgents] = useState<AgentDetails[]>([])
-  const [teams, setTeams] = useState<TeamDetails[]>([])
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
-  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null)
-  const [mode, setMode] = useState<'agent' | 'team'>('agent')
+  const [studioAgentId] = useQueryState('studio_agent')
+  const [studioTeamId] = useQueryState('studio_team')
+  const [studioModeParam] = useQueryState('studio_mode')
+  const mode = (studioModeParam === 'team' ? 'team' : 'agent') as 'agent' | 'team'
 
   const {
     nodeStates,
@@ -30,7 +30,8 @@ export default function StudioPage() {
     status,
     statusDetail,
     error,
-    sendMessage
+    sendMessage,
+    reset
   } = useStudioStream()
 
   useEffect(() => {
@@ -43,26 +44,21 @@ export default function StudioPage() {
         ])
         setAgents(a)
         setTeams(t)
-        if (a.length > 0 && !selectedAgentId) {
-          setSelectedAgentId(a[0].id)
-        }
       } catch {
         // Endpoint not reachable — user can configure in settings
       }
     }
     load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedEndpoint, authToken])
+  }, [selectedEndpoint, authToken, setAgents, setTeams])
 
   const handleSend = useCallback(
     (message: string) => {
-      sendMessage(message, selectedAgentId, selectedTeamId, mode)
+      sendMessage(message, studioAgentId, studioTeamId, mode)
     },
-    [sendMessage, selectedAgentId, selectedTeamId, mode]
+    [sendMessage, studioAgentId, studioTeamId, mode]
   )
 
-  const currentId = mode === 'agent' ? selectedAgentId : selectedTeamId
-  const entityList = mode === 'agent' ? agents : teams
+  const currentId = mode === 'agent' ? studioAgentId : studioTeamId
 
   // --- Resizable split pane ---
   const containerRef = useRef<HTMLDivElement>(null)
@@ -98,8 +94,6 @@ export default function StudioPage() {
   }, [])
 
   return (
-    // Fixed layout matching ChatPage pattern — escapes Carbon Content's padding
-    // height is explicit (not just bottom:0) to ensure the flex chain has a defined size
     <div
       style={{
         position: 'fixed',
@@ -110,89 +104,16 @@ export default function StudioPage() {
         height: 'calc(100vh - 48px)',
         display: 'flex',
         flexDirection: 'column',
-        background: 'var(--cds-background)',
+        background: 'transparent',
         overflow: 'hidden'
       }}
     >
-      {/* Header bar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.75rem',
-          padding: '0 1rem',
-          borderBottom: '1px solid var(--cds-border-subtle-01)',
-          background: 'var(--cds-layer-01)',
-          flexShrink: 0,
-          minHeight: '3rem'
-        }}
-      >
-        <span
-          style={{
-            fontSize: '0.875rem',
-            fontWeight: 500,
-            color: 'var(--cds-text-primary)',
-            whiteSpace: 'nowrap'
-          }}
-        >
-          Studio
-        </span>
-
-        {/* Carbon ContentSwitcher has width:100% in its CSS — wrap in a shrink div to constrain it */}
-        <div style={{ flexShrink: 0 }}>
-          <ContentSwitcher
-            selectedIndex={mode === 'agent' ? 0 : 1}
-            onChange={(e) => {
-              const newMode = e.index === 0 ? 'agent' : 'team'
-              setMode(newMode)
-              if (newMode === 'agent') {
-                setSelectedTeamId(null)
-                if (agents.length > 0) setSelectedAgentId(agents[0].id)
-              } else {
-                setSelectedAgentId(null)
-                if (teams.length > 0) setSelectedTeamId(teams[0].id)
-              }
-            }}
-            size="sm"
-            className="!w-auto"
-          >
-            <Switch name="agent" text="Agent" />
-            <Switch name="team" text="Team" />
-          </ContentSwitcher>
-        </div>
-
-        {/* inline Select — borderless toolbar variant, no form-item margin */}
-        <Select
-          id="entity-select"
-          labelText="Entity"
-          inline
-          value={currentId || ''}
-          onChange={(e) => {
-            if (mode === 'agent') setSelectedAgentId(e.target.value)
-            else setSelectedTeamId(e.target.value)
-          }}
-          size="sm"
-        >
-          {entityList.length === 0 ? (
-            <SelectItem value="" text={`No ${mode}s available`} />
-          ) : (
-            entityList.map((entity) => (
-              <SelectItem
-                key={entity.id}
-                value={entity.id}
-                text={entity.name || entity.id}
-              />
-            ))
-          )}
-        </Select>
-      </div>
-
       {/* Resizable split pane */}
       <div
         ref={containerRef}
         style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}
       >
-        {/* Left: Graph — height:100% ensures ReactFlow fills the flex-row cell */}
+        {/* Left: Graph */}
         <div
           style={{
             display: 'flex',
@@ -222,12 +143,8 @@ export default function StudioPage() {
             background: 'var(--cds-border-subtle-01)',
             transition: 'background 0.15s'
           }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'var(--cds-interactive)'
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = 'var(--cds-border-subtle-01)'
-          }}
+          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--cds-interactive)' }}
+          onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--cds-border-subtle-01)' }}
         />
 
         {/* Right: Chat */}
@@ -248,6 +165,7 @@ export default function StudioPage() {
             toolCallHistory={toolCallHistory}
             error={error}
             onSend={handleSend}
+            onNewSession={reset}
             disabled={!currentId}
           />
         </div>
