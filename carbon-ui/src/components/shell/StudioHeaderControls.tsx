@@ -79,18 +79,18 @@ export default function StudioHeaderControls() {
             alignItems: 'center',
             gap: '0.5rem',
             padding: '0.5rem 0.75rem',
-            backgroundColor: '#262626',
-            border: '1px solid #393939',
+            backgroundColor: 'var(--cds-layer-01)',
+            border: '1px solid var(--cds-border-subtle-01)',
             borderRadius: '4px',
-            color: '#f4f4f4',
+            color: 'var(--cds-text-primary)',
             cursor: 'pointer',
             fontSize: '0.875rem',
             fontFamily: 'IBM Plex Sans, sans-serif',
             minWidth: '140px',
             transition: 'background-color 0.11s'
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#333333' }}
-          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = '#262626' }}
+          onMouseEnter={(e) => { e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)') }}
+          onMouseLeave={(e) => { e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-01)') }}
         >
           <Screen size={20} style={{ flexShrink: 0 }} />
           <span style={{ flex: 1, textAlign: 'left' }}>{activeEndpoint?.name || 'Default'}</span>
@@ -119,8 +119,8 @@ export default function StudioHeaderControls() {
               position: 'absolute',
               top: 'calc(100% + 4px)',
               left: 0,
-              backgroundColor: '#262626',
-              border: '1px solid #393939',
+              backgroundColor: 'var(--cds-layer-01)',
+              border: '1px solid var(--cds-border-subtle-01)',
               borderRadius: '4px',
               boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
               zIndex: 9999,
@@ -140,14 +140,14 @@ export default function StudioHeaderControls() {
                     gap: '0.5rem',
                     padding: '0.75rem 1rem',
                     cursor: 'pointer',
-                    backgroundColor: isActive ? '#333333' : 'transparent',
+                    backgroundColor: isActive ? 'var(--cds-layer-selected-01)' : 'transparent',
                     transition: 'background-color 0.11s'
                   }}
-                  onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.backgroundColor = '#2d2d2d' }}
-                  onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.backgroundColor = 'transparent' }}
+                  onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)') }}
+                  onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.setProperty('background-color', 'transparent') }}
                 >
-                  <Screen size={16} style={{ flexShrink: 0, color: '#8d8d8d' }} />
-                  <span style={{ flex: 1, fontSize: '0.875rem', color: '#f4f4f4' }}>{endpoint.name}</span>
+                  <Screen size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
+                  <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)' }}>{endpoint.name}</span>
                   {isActive && <Checkmark size={16} style={{ flexShrink: 0, color: '#24a148' }} />}
                 </div>
               )
@@ -156,7 +156,7 @@ export default function StudioHeaderControls() {
         )}
       </div>
 
-      <div style={{ width: '1px', height: '24px', backgroundColor: '#393939' }} />
+      <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--cds-border-subtle-01)' }} />
 
       {/* Mode Selector (AGENTS / TEAMS) */}
       <div ref={modeDropdownRef} style={{ position: 'relative' }}>
@@ -169,7 +169,7 @@ export default function StudioHeaderControls() {
             padding: '0.5rem 0.75rem',
             backgroundColor: 'transparent',
             border: 'none',
-            color: '#f4f4f4',
+            color: 'var(--cds-text-primary)',
             cursor: 'pointer',
             fontSize: '0.875rem',
             fontFamily: 'IBM Plex Sans, sans-serif',
@@ -178,8 +178,8 @@ export default function StudioHeaderControls() {
             transition: 'background-color 0.11s',
             borderRadius: '4px'
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#333333' }}
-          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent' }}
+          onMouseEnter={(e) => { e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)') }}
+          onMouseLeave={(e) => { e.currentTarget.style.setProperty('background-color', 'transparent') }}
         >
           {mode === 'agent' ? <User size={16} /> : <UserMultiple size={16} />}
           <span>{mode === 'agent' ? 'Agents' : 'Teams'}</span>
@@ -198,8 +198,8 @@ export default function StudioHeaderControls() {
               position: 'absolute',
               top: 'calc(100% + 4px)',
               left: 0,
-              backgroundColor: '#262626',
-              border: '1px solid #393939',
+              backgroundColor: 'var(--cds-layer-01)',
+              border: '1px solid var(--cds-border-subtle-01)',
               borderRadius: '4px',
               boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
               zIndex: 9999,
@@ -217,13 +217,13 @@ export default function StudioHeaderControls() {
                   gap: '0.5rem',
                   padding: '0.75rem 1rem',
                   cursor: 'pointer',
-                  backgroundColor: mode === m ? '#333333' : 'transparent',
+                  backgroundColor: mode === m ? 'var(--cds-layer-selected-01)' : 'transparent',
                   transition: 'background-color 0.11s'
                 }}
-                onMouseEnter={(e) => { if (mode !== m) e.currentTarget.style.backgroundColor = '#2d2d2d' }}
-                onMouseLeave={(e) => { if (mode !== m) e.currentTarget.style.backgroundColor = 'transparent' }}
+                onMouseEnter={(e) => { if (mode !== m) e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)') }}
+                onMouseLeave={(e) => { if (mode !== m) e.currentTarget.style.setProperty('background-color', 'transparent') }}
               >
-                <span style={{ flex: 1, fontSize: '0.875rem', color: '#f4f4f4', textTransform: 'uppercase' }}>
+                <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)', textTransform: 'uppercase' }}>
                   {m === 'agent' ? 'Agents' : 'Teams'}
                 </span>
                 {mode === m && <Checkmark size={16} style={{ flexShrink: 0, color: '#24a148' }} />}
@@ -233,7 +233,7 @@ export default function StudioHeaderControls() {
         )}
       </div>
 
-      <div style={{ width: '1px', height: '24px', backgroundColor: '#393939' }} />
+      <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--cds-border-subtle-01)' }} />
 
       {/* Agent/Team Selector */}
       <div ref={entityDropdownRef} style={{ position: 'relative' }}>
@@ -246,7 +246,7 @@ export default function StudioHeaderControls() {
             padding: '0.5rem 0.75rem',
             backgroundColor: 'transparent',
             border: 'none',
-            color: '#f4f4f4',
+            color: 'var(--cds-text-primary)',
             cursor: 'pointer',
             fontSize: '0.875rem',
             fontFamily: 'IBM Plex Mono, monospace',
@@ -256,8 +256,8 @@ export default function StudioHeaderControls() {
             borderRadius: '4px',
             minWidth: '200px'
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#333333' }}
-          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent' }}
+          onMouseEnter={(e) => { e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)') }}
+          onMouseLeave={(e) => { e.currentTarget.style.setProperty('background-color', 'transparent') }}
         >
           <span style={{ flex: 1, textAlign: 'left' }}>
             {selectedEntity?.name || `Select ${mode}`}
@@ -277,8 +277,8 @@ export default function StudioHeaderControls() {
               position: 'absolute',
               top: 'calc(100% + 4px)',
               left: 0,
-              backgroundColor: '#262626',
-              border: '1px solid #393939',
+              backgroundColor: 'var(--cds-layer-01)',
+              border: '1px solid var(--cds-border-subtle-01)',
               borderRadius: '4px',
               boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
               zIndex: 9999,
@@ -304,14 +304,14 @@ export default function StudioHeaderControls() {
                         gap: '0.5rem',
                         padding: '0.75rem 1rem',
                         cursor: 'pointer',
-                        backgroundColor: isSelected ? '#333333' : 'transparent',
+                        backgroundColor: isSelected ? 'var(--cds-layer-selected-01)' : 'transparent',
                         transition: 'background-color 0.11s'
                       }}
-                      onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.backgroundColor = '#2d2d2d' }}
-                      onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.backgroundColor = 'transparent' }}
+                      onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)') }}
+                      onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.setProperty('background-color', 'transparent') }}
                     >
-                      <User size={16} style={{ flexShrink: 0, color: '#8d8d8d' }} />
-                      <span style={{ flex: 1, fontSize: '0.875rem', color: '#f4f4f4', textTransform: 'uppercase' }}>
+                      <User size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
+                      <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)', textTransform: 'uppercase' }}>
                         {agent.name}
                       </span>
                       {isSelected && <Checkmark size={16} style={{ flexShrink: 0, color: '#24a148' }} />}
@@ -334,14 +334,14 @@ export default function StudioHeaderControls() {
                         gap: '0.5rem',
                         padding: '0.75rem 1rem',
                         cursor: 'pointer',
-                        backgroundColor: isSelected ? '#333333' : 'transparent',
+                        backgroundColor: isSelected ? 'var(--cds-layer-selected-01)' : 'transparent',
                         transition: 'background-color 0.11s'
                       }}
-                      onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.backgroundColor = '#2d2d2d' }}
-                      onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.backgroundColor = 'transparent' }}
+                      onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)') }}
+                      onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.setProperty('background-color', 'transparent') }}
                     >
-                      <UserMultiple size={16} style={{ flexShrink: 0, color: '#8d8d8d' }} />
-                      <span style={{ flex: 1, fontSize: '0.875rem', color: '#f4f4f4', textTransform: 'uppercase' }}>
+                      <UserMultiple size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
+                      <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)', textTransform: 'uppercase' }}>
                         {team.name}
                       </span>
                       {isSelected && <Checkmark size={16} style={{ flexShrink: 0, color: '#24a148' }} />}

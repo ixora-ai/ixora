@@ -82,7 +82,7 @@ const ChatBlankState = () => {
           lineHeight: 1.2
         }}
       >
-        Hi, I am the new iXora
+        Hi, I am iXora
       </h1>
 
       {/* Subtitle */}

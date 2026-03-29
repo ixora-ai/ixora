@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { Screen, Add, Edit, Checkmark, ChevronDown } from '@carbon/icons-react'
-import { Modal, TextInput, PasswordInput, Button } from '@carbon/react'
+import { Modal, TextInput, PasswordInput } from '@carbon/react'
 import { useStore } from '@/store'
 import type { EndpointConfig } from '@/store'
 
@@ -113,10 +113,10 @@ export default function AgentOSDropdown() {
             alignItems: 'center',
             gap: '0.75rem',
             padding: '0.625rem 1rem',
-            backgroundColor: '#262626',
-            border: '1px solid #393939',
+            backgroundColor: 'var(--cds-layer-01)',
+            border: '1px solid var(--cds-border-subtle-01)',
             borderRadius: '4px',
-            color: '#f4f4f4',
+            color: 'var(--cds-text-primary)',
             cursor: 'pointer',
             fontSize: '0.875rem',
             fontFamily: 'IBM Plex Sans, sans-serif',
@@ -124,10 +124,10 @@ export default function AgentOSDropdown() {
             transition: 'background-color 0.11s',
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = '#333333'
+            e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)')
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = '#262626'
+            e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-01)')
           }}
         >
           <Screen size={20} style={{ flexShrink: 0 }} />
@@ -161,8 +161,8 @@ export default function AgentOSDropdown() {
               position: 'absolute',
               top: 'calc(100% + 4px)',
               right: 0,
-              backgroundColor: '#262626',
-              border: '1px solid #393939',
+              backgroundColor: 'var(--cds-layer-01)',
+              border: '1px solid var(--cds-border-subtle-01)',
               borderRadius: '4px',
               boxShadow: '0 2px 6px rgba(0, 0, 0, 0.3)',
               zIndex: 9999,
@@ -180,15 +180,15 @@ export default function AgentOSDropdown() {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '0.75rem 1rem',
-                borderBottom: '1px solid #393939',
-                backgroundColor: '#1c1c1c'
+                borderBottom: '1px solid var(--cds-border-subtle-01)',
+                backgroundColor: 'var(--cds-background)'
               }}
             >
               <span
                 style={{
                   fontSize: '0.75rem',
                   fontWeight: 600,
-                  color: '#8d8d8d',
+                  color: 'var(--cds-text-secondary)',
                   letterSpacing: '0.32px',
                   fontFamily: 'IBM Plex Sans, sans-serif'
                 }}
@@ -209,15 +209,15 @@ export default function AgentOSDropdown() {
                   backgroundColor: 'transparent',
                   border: 'none',
                   borderRadius: '4px',
-                  color: '#f4f4f4',
+                  color: 'var(--cds-text-primary)',
                   cursor: 'pointer',
                   transition: 'background-color 0.11s'
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = '#333333'
+                  e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)')
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = 'transparent'
+                  e.currentTarget.style.setProperty('background-color', 'transparent')
                 }}
               >
                 <Add size={20} />
@@ -244,27 +244,27 @@ export default function AgentOSDropdown() {
                       gap: '0.75rem',
                       padding: '0.75rem 1rem',
                       cursor: 'pointer',
-                      backgroundColor: isActive ? '#333333' : 'transparent',
+                      backgroundColor: isActive ? 'var(--cds-layer-selected-01)' : 'transparent',
                       transition: 'background-color 0.11s',
-                      borderLeft: isActive ? '3px solid #0f62fe' : '3px solid transparent'
+                      borderLeft: isActive ? '3px solid var(--cds-interactive)' : '3px solid transparent'
                     }}
                     onMouseEnter={(e) => {
                       if (!isActive) {
-                        e.currentTarget.style.backgroundColor = '#2d2d2d'
+                        e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)')
                       }
                     }}
                     onMouseLeave={(e) => {
                       if (!isActive) {
-                        e.currentTarget.style.backgroundColor = 'transparent'
+                        e.currentTarget.style.setProperty('background-color', 'transparent')
                       }
                     }}
                   >
-                    <Screen size={20} style={{ flexShrink: 0, color: '#8d8d8d' }} />
+                    <Screen size={20} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div
                         style={{
                           fontSize: '0.875rem',
-                          color: '#f4f4f4',
+                          color: 'var(--cds-text-primary)',
                           fontFamily: 'IBM Plex Sans, sans-serif',
                           marginBottom: '0.125rem'
                         }}
@@ -274,7 +274,7 @@ export default function AgentOSDropdown() {
                       <div
                         style={{
                           fontSize: '0.75rem',
-                          color: '#8d8d8d',
+                          color: 'var(--cds-text-secondary)',
                           fontFamily: 'IBM Plex Mono, monospace',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -298,18 +298,18 @@ export default function AgentOSDropdown() {
                         backgroundColor: 'transparent',
                         border: 'none',
                         borderRadius: '4px',
-                        color: '#8d8d8d',
+                        color: 'var(--cds-text-secondary)',
                         cursor: 'pointer',
                         transition: 'all 0.11s',
                         flexShrink: 0
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.backgroundColor = '#393939'
-                        e.currentTarget.style.color = '#f4f4f4'
+                        e.currentTarget.style.setProperty('background-color', 'var(--cds-layer-hover-01)')
+                        e.currentTarget.style.setProperty('color', 'var(--cds-text-primary)')
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.backgroundColor = 'transparent'
-                        e.currentTarget.style.color = '#8d8d8d'
+                        e.currentTarget.style.setProperty('background-color', 'transparent')
+                        e.currentTarget.style.setProperty('color', 'var(--cds-text-secondary)')
                       }}
                     >
                       <Edit size={16} />
@@ -321,6 +321,25 @@ export default function AgentOSDropdown() {
           </div>
         )}
       </div>
+
+      {/* Backdrop with blur effect when modal is open */}
+      {modalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.5)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            zIndex: 8999,
+            transition: 'all 0.2s ease-in-out'
+          }}
+          onClick={() => setModalOpen(false)}
+        />
+      )}
 
       {/* Add/Edit Modal */}
       <Modal
@@ -358,5 +377,3 @@ export default function AgentOSDropdown() {
     </>
   )
 }
-
-
