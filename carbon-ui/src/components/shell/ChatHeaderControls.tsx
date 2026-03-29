@@ -483,4 +483,4 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
   )
 }
 
-// Made with Bob
+

@@ -87,4 +87,4 @@ export default function AgentConfigModal({ open, onClose }: AgentConfigModalProp
   )
 }
 
-// Made with Bob
+
