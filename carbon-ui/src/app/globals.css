@@ -566,6 +566,48 @@ body.dark-mode .tool-call-code::-webkit-scrollbar-thumb:hover {
 }
 
 /* ============================================================================
+   TOOL CALLS PANEL (Carbon Accordion redesign)
+   ============================================================================ */
+
+.tool-calls-panel {
+  margin: 4px 0 8px 0;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+body.dark-mode .tool-calls-panel {
+  border-color: #393939;
+}
+
+/* Accordion: flush borders and tight spacing */
+.tool-calls-accordion .cds--accordion__item {
+  border-top: 1px solid #e0e0e0;
+}
+
+body.dark-mode .tool-calls-accordion .cds--accordion__item {
+  border-top-color: #393939;
+}
+
+.tool-calls-accordion .cds--accordion__content {
+  padding: 0.75rem 1rem;
+  background-color: var(--cds-layer-01, #f4f4f4);
+}
+
+body.dark-mode .tool-calls-accordion .cds--accordion__content {
+  background-color: var(--cds-layer-01, #262626);
+}
+
+/* Custom title layout inside AccordionItem */
+.tool-call-accordion-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* ============================================================================
    MARKDOWN TABLE STYLES
    ============================================================================ */
 
