@@ -7,6 +7,7 @@ import { useChatSessions } from '@/hooks/useChatSessions'
 import ChatArea from './ChatArea'
 import { ToolCallPanel } from './ToolCallPanel'
 import { SessionsPanel } from './SessionsPanel'
+import ChatNavBar from './ChatNavBar'
 
 export default function ChatPage() {
   const hasEnvToken = !!process.env.NEXT_PUBLIC_OS_SECURITY_KEY
@@ -20,10 +21,12 @@ export default function ChatPage() {
     setAuthToken,
     savedEndpoints,
     setSavedEndpoints,
-    activeEndpointId
+    activeEndpointId,
+    setChatSessionsPanelOpen,
+    chatSessionsPanelOpen
   } = useStore()
 
-  const { initialize } = useChatActions()
+  const { initialize, clearChat } = useChatActions()
 
   // Initialize endpoint on mount/change
   useEffect(() => {
@@ -47,17 +50,44 @@ export default function ChatPage() {
   // Load sessions
   useChatSessions()
 
+  const handleNewSession = () => {
+    clearChat()
+  }
+
+  const handleOpenSessions = () => {
+    setChatSessionsPanelOpen(!chatSessionsPanelOpen)
+  }
+
+  const handleOpenConfig = () => {
+    // TODO: Implement config panel
+    console.log('Open config')
+  }
+
   return (
     <div
       style={{
         display: 'flex',
+        flexDirection: 'column',
         height: '100%',
         overflow: 'hidden'
       }}
     >
-      <ChatArea />
-      <ToolCallPanel />
-      <SessionsPanel />
+      <ChatNavBar
+        onNewSession={handleNewSession}
+        onOpenSessions={handleOpenSessions}
+        onOpenConfig={handleOpenConfig}
+      />
+      <div
+        style={{
+          display: 'flex',
+          flex: 1,
+          overflow: 'hidden'
+        }}
+      >
+        <ChatArea />
+        <ToolCallPanel />
+        <SessionsPanel />
+      </div>
     </div>
   )
 }

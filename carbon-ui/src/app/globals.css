@@ -419,4 +419,76 @@ body.dark-mode .bot-msg td {
   }
 }
 
+/* ============================================================================
+   BLANK STATE STYLES
+   ============================================================================ */
+
+.blank-state-greeting {
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .blank-state-greeting {
+  color: #c6c6c6;
+}
+
+.blank-state-heading {
+  color: var(--cds-text-primary, #161616);
+}
+
+body.dark-mode .blank-state-heading {
+  color: #f4f4f4;
+}
+
+.blank-state-subtitle {
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .blank-state-subtitle {
+  color: #c6c6c6;
+}
+
+.blank-state-card {
+  background: var(--cds-layer-01, #f4f4f4);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+}
+
+body.dark-mode .blank-state-card {
+  background: #262626;
+  border-color: #525252;
+}
+
+.blank-state-card:hover {
+  background: var(--cds-layer-hover-01, #e8e8e8);
+  border-color: var(--cds-border-strong-01, #8d8d8d);
+}
+
+body.dark-mode .blank-state-card:hover {
+  background: #393939;
+  border-color: #8d8d8d;
+}
+
+.blank-state-card-title {
+  color: var(--cds-text-primary, #161616);
+}
+
+body.dark-mode .blank-state-card-title {
+  color: #f4f4f4;
+}
+
+.blank-state-card-description {
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .blank-state-card-description {
+  color: #c6c6c6;
+}
+
+.blank-state-card-icon {
+  color: var(--cds-icon-secondary, #525252);
+}
+
+body.dark-mode .blank-state-card-icon {
+  color: #8d8d8d;
+}
+
 /* Made with Bob */

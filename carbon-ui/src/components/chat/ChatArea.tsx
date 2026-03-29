@@ -12,7 +12,8 @@ const ChatArea = () => {
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
-        overflow: 'hidden'
+        overflow: 'hidden',
+        background: 'var(--cds-layer-01, #f4f4f4)'
       }}
     >
       {/* Scrollable message area */}
@@ -20,7 +21,7 @@ const ChatArea = () => {
         style={{
           flex: 1,
           overflowY: 'auto',
-          padding: '1rem 1rem 0.5rem'
+          padding: '1.5rem 1rem 0.5rem'
         }}
       >
         <div
@@ -28,7 +29,9 @@ const ChatArea = () => {
           style={{
             maxWidth: '672px',
             margin: '0 auto',
-            minHeight: '100%'
+            minHeight: '100%',
+            display: 'flex',
+            flexDirection: 'column'
           }}
         >
           <MessageList />
@@ -38,8 +41,7 @@ const ChatArea = () => {
       {/* Sticky input at bottom */}
       <div
         style={{
-          padding: '0 1rem',
-          borderTop: '1px solid var(--cds-border-subtle-01, #e0e0e0)'
+          padding: '0 1rem'
         }}
       >
         <ChatInput />

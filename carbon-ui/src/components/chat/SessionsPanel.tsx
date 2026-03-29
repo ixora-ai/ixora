@@ -24,15 +24,27 @@ function SessionBlankState() {
         justifyContent: 'center',
         height: '100%',
         textAlign: 'center',
-        gap: '0.75rem',
+        gap: '1rem',
+        padding: '2rem 1rem',
         color: 'var(--cds-text-secondary, #525252)'
       }}
     >
-      <Time size={32} style={{ opacity: 0.4 }} />
-      <p style={{ fontSize: '0.875rem', margin: 0 }}>No sessions yet</p>
-      <p style={{ fontSize: '0.75rem', margin: 0, opacity: 0.6 }}>
-        Sessions will appear here after you start a conversation.
-      </p>
+      <Time size={48} style={{ opacity: 0.3 }} />
+      <div>
+        <p style={{ fontSize: '0.875rem', margin: 0, fontWeight: 500 }}>
+          No sessions yet
+        </p>
+        <p
+          style={{
+            fontSize: '0.75rem',
+            margin: '0.5rem 0 0 0',
+            opacity: 0.7,
+            lineHeight: '1.4'
+          }}
+        >
+          Start a conversation to create your first session
+        </p>
+      </div>
     </div>
   )
 }
