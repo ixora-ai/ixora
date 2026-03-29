@@ -40,6 +40,9 @@ export default function AppHeader({
   const isHomePage = pathname === '/'
   const isChatPage = pathname === '/chat'
   const isStudioPage = pathname === '/studio'
+  const isSessionsPage = pathname === '/sessions'
+  const isTracesPage = pathname === '/traces'
+  const isKnowledgePage = pathname === '/knowledge'
   
   const [agentId] = useQueryState('agent')
   const [teamId] = useQueryState('team')
@@ -67,7 +70,7 @@ export default function AppHeader({
             <ChatHeaderControls onOpenConfigModal={() => setConfigModalOpen(true)} />
           ) : isStudioPage ? (
             <StudioHeaderControls />
-          ) : isHomePage ? (
+          ) : (isHomePage || isSessionsPage || isTracesPage || isKnowledgePage) ? (
             <div style={{ display: 'flex', alignItems: 'center', padding: '0 1rem' }}>
               <AgentOSDropdown />
             </div>
