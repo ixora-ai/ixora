@@ -74,7 +74,7 @@ export default function ConfigPage() {
       <div
         style={{
           display: 'flex',
-          height: '60vh',
+          height: '100%',
           alignItems: 'center',
           justifyContent: 'center',
           padding: '2rem'
@@ -93,7 +93,7 @@ export default function ConfigPage() {
 
   if (loading) {
     return (
-      <div style={{ padding: '2rem' }}>
+      <div style={{ height: '100%', overflowY: 'auto', padding: '2rem' }}>
         <ConfigBreadcrumb />
         <div style={{ marginTop: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {Array.from({ length: 5 }).map((_, i) => (
@@ -112,7 +112,7 @@ export default function ConfigPage() {
   const defaultToolsEntries = Object.entries(defaultTools)
 
   return (
-    <div style={{ padding: '2rem' }}>
+    <div style={{ height: '100%', overflowY: 'auto', padding: '2rem' }}>
       <ConfigBreadcrumb />
 
       {/* Header */}

@@ -27,6 +27,8 @@ interface NavItem {
   href: string
   /** Carbon icon component to render in the rail */
   icon: CarbonIconType
+  /** When true, the item is hidden from the nav (page still exists) */
+  hidden?: boolean
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -34,10 +36,10 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Chat', href: '/chat', icon: Chat },
   { label: 'Studio', href: '/studio', icon: IbmWatsonStudio },
   { label: 'Knowledge', href: '/knowledge', icon: DataBase },
-  { label: 'Memory', href: '/memory', icon: Cognitive },
+  { label: 'Memory', href: '/memory', icon: Cognitive, hidden: true },
   { label: 'Sessions', href: '/sessions', icon: DataVolume },
   { label: 'Traces', href: '/traces', icon: Activity },
-  { label: 'Metrics', href: '/metrics', icon: Dashboard }
+  { label: 'Metrics', href: '/metrics', icon: Dashboard, hidden: true }
 ]
 
 /** Props for AppSideNav */
@@ -78,7 +80,7 @@ export default function AppSideNav({
       onSideNavBlur={onSideNavBlur}
     >
       <SideNavItems>
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => !item.hidden).map((item) => {
           const isActive =
             item.href === '/'
               ? pathname === '/'

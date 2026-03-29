@@ -18,7 +18,7 @@ export default function HomePage() {
 
   if (isEndpointLoading) {
     return (
-      <div style={{ padding: '2rem' }}>
+      <div style={{ height: '100%', overflowY: 'auto', padding: '2rem' }}>
         <SkeletonSection count={3} />
         <div style={{ marginTop: '1.5rem' }}>
           <SkeletonSection count={2} />
@@ -37,7 +37,7 @@ export default function HomePage() {
         <div
           style={{
             display: 'flex',
-            height: '60vh',
+            height: '100%',
             alignItems: 'center',
             justifyContent: 'center',
             flexDirection: 'column',
@@ -58,7 +58,7 @@ export default function HomePage() {
   }
 
   return (
-    <div style={{ padding: '2rem' }}>
+    <div style={{ height: '100%', overflowY: 'auto', padding: '2rem' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         {hasAgents && (
           <CollapsibleSection title="Agents" count={agents.length} defaultOpen>

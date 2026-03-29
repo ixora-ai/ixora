@@ -686,6 +686,11 @@ body.dark-mode .bot-msg td {
   /* Content component from @carbon/react already handles padding-top for header */
   /* Make content background transparent to show body gradient */
   background-color: transparent !important;
+  /* Carbon adds margin-block-start: 3rem for the header. Set height so the
+     element occupies exactly the remaining viewport height and nothing overflows. */
+  height: calc(100vh - 3rem);
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 /* Make Layer component transparent to show body gradient */

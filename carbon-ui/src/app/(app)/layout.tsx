@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Content } from '@carbon/react'
 import AppHeader from '@/components/shell/AppHeader'
 import AppSideNav from '@/components/shell/AppSideNav'
@@ -12,6 +12,14 @@ export default function AppLayout({
   children: React.ReactNode
 }) {
   const [isSideNavExpanded, setIsSideNavExpanded] = useState(false)
+
+  useEffect(() => {
+    function handleWindowFocus() {
+      setIsSideNavExpanded(false)
+    }
+    window.addEventListener('focus', handleWindowFocus)
+    return () => window.removeEventListener('focus', handleWindowFocus)
+  }, [])
 
   function handleSideNavToggle() {
     setIsSideNavExpanded((prev) => !prev)
