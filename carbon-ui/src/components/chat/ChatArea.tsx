@@ -1,10 +1,51 @@
 'use client'
 
+import { useEffect, useRef, useCallback } from 'react'
 import { Layer } from '@carbon/react'
+import { useStore } from '@/store'
 import MessageList from './MessageList'
 import ChatInput from './ChatInput'
 
+const NEAR_BOTTOM_THRESHOLD = 80
+
 const ChatArea = () => {
+  const { messages, isStreaming } = useStore()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const userScrolledUpRef = useRef(false)
+  const prevMessageLengthRef = useRef(0)
+
+  const isNearBottom = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return true
+    return el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_THRESHOLD
+  }, [])
+
+  const scrollToBottom = useCallback((smooth = true) => {
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
+  }, [])
+
+  // When a new message is added, always scroll to bottom and re-engage auto-scroll
+  useEffect(() => {
+    if (messages.length > prevMessageLengthRef.current) {
+      prevMessageLengthRef.current = messages.length
+      userScrolledUpRef.current = false
+      scrollToBottom()
+    }
+  }, [messages.length, scrollToBottom])
+
+  // During streaming, scroll to bottom only if user hasn't scrolled away
+  useEffect(() => {
+    if (isStreaming && !userScrolledUpRef.current) {
+      scrollToBottom(false)
+    }
+  }, [messages, isStreaming, scrollToBottom])
+
+  const handleScroll = useCallback(() => {
+    userScrolledUpRef.current = !isNearBottom()
+  }, [isNearBottom])
+
   return (
     <Layer
       style={{
@@ -19,6 +60,8 @@ const ChatArea = () => {
     >
       {/* Scrollable message area */}
       <div
+        ref={scrollRef}
+        onScroll={handleScroll}
         style={{
           flex: 1,
           overflowY: 'auto',
@@ -31,7 +74,7 @@ const ChatArea = () => {
         <div
           className="chat-messages"
           style={{
-            maxWidth: '672px',
+            maxWidth: '900px',
             margin: '0 auto',
             display: 'flex',
             flexDirection: 'column'

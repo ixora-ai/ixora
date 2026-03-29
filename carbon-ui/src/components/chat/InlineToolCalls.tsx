@@ -1,6 +1,5 @@
 'use client'
 
-import { useState } from 'react'
 import { useStore } from '@/store'
 import type { ToolCall } from '@/types/os'
 import { Tools } from '@carbon/icons-react'
@@ -14,12 +13,13 @@ import {
 
 interface InlineToolCallsProps {
   toolCalls: ToolCall[]
+  isExpanded: boolean
+  onToggle: () => void
 }
 
-export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
+export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolCallsProps) {
   const inProgressToolCallIds = useStore((state) => state.inProgressToolCallIds)
   const isPaused = useStore((state) => state.isPaused)
-  const [isExpanded, setIsExpanded] = useState(false)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -33,17 +33,6 @@ export function InlineToolCalls({ toolCalls }: InlineToolCallsProps) {
           style={{ marginBottom: '0.5rem' }}
         />
       )}
-
-      <div className="reasoning-toggle">
-        <button
-          className="reasoning-dropdown-btn"
-          onClick={() => setIsExpanded(!isExpanded)}
-          aria-expanded={isExpanded}
-        >
-          <span className="reasoning-label">View reasoning</span>
-          <span className={`dropdown-icon ${isExpanded ? 'expanded' : ''}`}>▼</span>
-        </button>
-      </div>
 
       {isExpanded && (
         <div className="tool-calls-panel">

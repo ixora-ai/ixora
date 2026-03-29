@@ -1,6 +1,6 @@
 'use client'
 
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { Bot } from '@carbon/icons-react'
 import { useStore } from '@/store'
 import type { ChatMessage } from '@/types/os'
@@ -35,6 +35,7 @@ interface MessageProps {
  */
 const AgentMessage = ({ message }: MessageProps) => {
   const { streamingErrorMessage } = useStore()
+  const [isReasoningExpanded, setIsReasoningExpanded] = useState(false)
 
   const hasToolCalls = message.tool_calls && message.tool_calls.length > 0
 
@@ -91,14 +92,30 @@ const AgentMessage = ({ message }: MessageProps) => {
   return (
     <div className="bot-msg-section">
       <div className="bot-title-section">
-        <div className="bot-title-icon">
-          <Bot size={32} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div className="bot-title-icon">
+            <Bot size={32} />
+          </div>
+          <span className="bot-title">Assistant</span>
         </div>
-        <span className="bot-title">Assistant</span>
+        {hasToolCalls && (
+          <button
+            className="reasoning-dropdown-btn"
+            onClick={() => setIsReasoningExpanded(!isReasoningExpanded)}
+            aria-expanded={isReasoningExpanded}
+          >
+            <span className="reasoning-label">View reasoning</span>
+            <span className={`dropdown-icon ${isReasoningExpanded ? 'expanded' : ''}`}>▼</span>
+          </button>
+        )}
       </div>
 
       {hasToolCalls && (
-        <InlineToolCalls toolCalls={message.tool_calls!} />
+        <InlineToolCalls
+          toolCalls={message.tool_calls!}
+          isExpanded={isReasoningExpanded}
+          onToggle={() => setIsReasoningExpanded(!isReasoningExpanded)}
+        />
       )}
 
       {messageContent}
