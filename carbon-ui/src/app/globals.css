@@ -203,131 +203,367 @@ body.dark-mode .reasoning-dropdown-btn:hover {
   font-weight: 500;
 }
 
+/* Tool Calls Header Container - Inside expanded view */
+.tool-calls-header-container {
+  margin-bottom: 12px;
+}
+
+.tool-calls-header-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px 16px;
+  background-color: #262626;
+  border: none;
+  border-radius: 8px;
+}
+
+body.dark-mode .tool-calls-header-btn {
+  background-color: #262626;
+}
+
+.tool-calls-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tool-calls-icon {
+  color: #f4f4f4;
+  flex-shrink: 0;
+}
+
+body.dark-mode .tool-calls-icon {
+  color: #f4f4f4;
+}
+
+.tool-calls-label {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: #f4f4f4;
+}
+
+body.dark-mode .tool-calls-label {
+  color: #f4f4f4;
+}
+
+.tool-calls-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 8px;
+  background-color: #525252;
+  border-radius: 10px;
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f4f4f4;
+}
+
+body.dark-mode .tool-calls-count {
+  background-color: #525252;
+  color: #f4f4f4;
+}
+
 .reasoning-steps-container {
   margin: 12px 0 16px 0;
   padding-left: 10px;
+  max-height: 400px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Custom scrollbar for reasoning steps */
+.reasoning-steps-container::-webkit-scrollbar {
+  width: 8px;
+}
+
+.reasoning-steps-container::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 4px;
+}
+
+.reasoning-steps-container::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 4px;
+}
+
+.reasoning-steps-container::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
+
+body.dark-mode .reasoning-steps-container::-webkit-scrollbar-track {
+  background: #262626;
+}
+
+body.dark-mode .reasoning-steps-container::-webkit-scrollbar-thumb {
+  background: #525252;
+}
+
+body.dark-mode .reasoning-steps-container::-webkit-scrollbar-thumb:hover {
+  background: #6f6f6f;
 }
 
 .reasoning-steps {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
-.reasoning-step {
+/* Tool Call Item */
+.tool-call-item {
+  border: 1px solid #d0d0d0;
   border-radius: 8px;
   overflow: hidden;
+  background-color: #ffffff;
 }
 
-.step-header {
+body.dark-mode .tool-call-item {
+  border-color: #525252;
+  background-color: #262626;
+}
+
+/* Tool Call Header */
+.tool-call-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px 16px;
+  background-color: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.2s ease;
 }
 
-.step-emoji {
-  font-size: 16px;
+.tool-call-header:hover {
+  background-color: #f4f4f4;
 }
 
-.step-title {
+body.dark-mode .tool-call-header:hover {
+  background-color: #393939;
+}
+
+.tool-call-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-call-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+/* Status Icon */
+.tool-call-status-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.success-icon {
+  color: #24a148;
+  background-color: #defbe6;
+  border-radius: 50%;
+  padding: 2px;
+}
+
+body.dark-mode .success-icon {
+  color: #42be65;
+  background-color: #044317;
+}
+
+.error-icon {
+  color: #da1e28;
+  background-color: rgba(218, 30, 40, 0.1);
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+/* Tool Call Name */
+.tool-call-name {
+  font-family: 'IBM Plex Mono', monospace;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: #161616;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-body.dark-mode .step-title {
+body.dark-mode .tool-call-name {
   color: #f4f4f4;
 }
 
-.tool-name {
-  background-color: #ffffff;
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-family: 'IBM Plex Mono', monospace;
-  font-size: 13px;
-  color: #0043ce;
-  border: 1px solid #a8a8a8;
+/* Tool Call Time */
+.tool-call-time {
+  font-size: 12px;
+  color: #525252;
+  flex-shrink: 0;
+}
+
+body.dark-mode .tool-call-time {
+  color: #c6c6c6;
+}
+
+/* Status Badge */
+.tool-call-status-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 12px;
+  text-transform: capitalize;
+  flex-shrink: 0;
+}
+
+.tool-call-status-badge.done {
+  background-color: #defbe6;
+  color: #24a148;
+}
+
+body.dark-mode .tool-call-status-badge.done {
+  background-color: #044317;
+  color: #42be65;
+}
+
+.tool-call-status-badge.loading {
+  background-color: #fff1c6;
+  color: #8e6a00;
+}
+
+body.dark-mode .tool-call-status-badge.loading {
+  background-color: #3d2800;
+  color: #f1c21b;
+}
+
+.tool-call-status-badge.error {
+  background-color: rgba(218, 30, 40, 0.1);
+  color: #da1e28;
+}
+
+body.dark-mode .tool-call-status-badge.error {
+  background-color: rgba(218, 30, 40, 0.2);
+  color: #ff8389;
+}
+
+/* Tool Call Details */
+.tool-call-details {
+  border-top: 1px solid #d0d0d0;
+  padding: 16px;
+  background-color: #f4f4f4;
+}
+
+body.dark-mode .tool-call-details {
+  border-top-color: #525252;
+  background-color: #161616;
+}
+
+.tool-call-section {
+  margin-bottom: 16px;
+}
+
+.tool-call-section:last-child {
+  margin-bottom: 0;
+}
+
+.tool-call-section-title {
+  font-size: 11px;
   font-weight: 600;
+  text-transform: uppercase;
+  color: #525252;
+  margin-bottom: 8px;
+  letter-spacing: 0.5px;
 }
 
-body.dark-mode .tool-name {
-  background-color: #262626;
-  color: #78a9ff;
-  border-color: #525252;
+body.dark-mode .tool-call-section-title {
+  color: #c6c6c6;
 }
 
-.step-content {
-  margin-left: 24px;
-}
-
-.tool-args {
+.tool-call-code {
   background-color: #ffffff;
-  border: 1px solid #a8a8a8;
+  border: 1px solid #d0d0d0;
   border-radius: 4px;
-  padding: 10px;
+  padding: 12px;
   font-family: 'IBM Plex Mono', monospace;
   font-size: 12px;
   color: #161616;
   overflow-x: auto;
   margin: 0;
-  font-weight: 500;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 300px;
+  overflow-y: auto;
 }
 
-body.dark-mode .tool-args {
+body.dark-mode .tool-call-code {
   background-color: #262626;
-  color: #f4f4f4;
   border-color: #525252;
-}
-
-.result-preview {
-  font-size: 14px;
-  line-height: 20px;
-  color: #161616;
-  margin: 0;
-  font-weight: 500;
-}
-
-body.dark-mode .result-preview {
   color: #f4f4f4;
 }
 
-.step-agent {
-  margin-left: 24px;
-  margin-top: 8px;
-  font-size: 12px;
-  color: #393939;
+.tool-call-code.error {
+  background-color: rgba(218, 30, 40, 0.05);
+  border-color: rgba(218, 30, 40, 0.3);
+  color: #da1e28;
 }
 
-.agent-label {
-  font-weight: 700;
-  color: #161616;
+body.dark-mode .tool-call-code.error {
+  background-color: rgba(218, 30, 40, 0.1);
+  border-color: rgba(218, 30, 40, 0.4);
+  color: #ff8389;
 }
 
-body.dark-mode .agent-label {
-  color: #f4f4f4;
+/* Scrollbar for code blocks */
+.tool-call-code::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 
-.reasoning-step.tool-call {
-  background-color: #e5f6ff;
-  border-left: 4px solid #0f62fe;
-  padding: 12px;
+.tool-call-code::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 3px;
 }
 
-body.dark-mode .reasoning-step.tool-call {
-  background-color: #001d6c;
-  border-left-color: #4589ff;
+.tool-call-code::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 3px;
 }
 
-.reasoning-step.tool-result {
-  background-color: #defbe6;
-  border-left: 4px solid #24a148;
-  padding: 12px;
+.tool-call-code::-webkit-scrollbar-thumb:hover {
+  background: #555;
 }
 
-body.dark-mode .reasoning-step.tool-result {
-  background-color: #044317;
-  border-left-color: #42be65;
+body.dark-mode .tool-call-code::-webkit-scrollbar-track {
+  background: #161616;
+}
+
+body.dark-mode .tool-call-code::-webkit-scrollbar-thumb {
+  background: #525252;
+}
+
+body.dark-mode .tool-call-code::-webkit-scrollbar-thumb:hover {
+  background: #6f6f6f;
 }
 
 /* ============================================================================
