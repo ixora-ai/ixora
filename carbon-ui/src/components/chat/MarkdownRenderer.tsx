@@ -7,6 +7,107 @@ import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import CodeBlock from './CodeBlock'
 
+/**
+ * Preprocesses markdown to prevent a set of common false-positive formatting
+ * issues that appear in AI-generated text.
+ *
+ * Edge cases handled (in order of processing):
+ *
+ * 1. Fenced code blocks — all other transforms are skipped for lines inside
+ *    backtick/tilde fence blocks so code content is never mangled.
+ *
+ * 2. Setext headings — "text" followed by "---" or "===" on the next line
+ *    creates an accidental H2/H1. The preceding line is promoted to an ATX
+ *    heading and the underline row is dropped. When the preceding line is blank
+ *    the pattern is a thematic break (HR) and is left untouched.
+ *
+ * 3. Decimal numbers — the old regex matched "3.14 is pi" as list marker "3".
+ *    The delimiter is now required to be followed by whitespace or end-of-line
+ *    so decimals are never misidentified.
+ *
+ * 4. Parenthesis-style list markers — CommonMark also accepts "1) item" as an
+ *    ordered-list marker. Isolated paren markers are escaped identically to
+ *    period markers.
+ *
+ * 5. Isolated ordered-list markers — a numbered marker is only kept as a real
+ *    list when it has a sequential neighbour (±1 in number, same delimiter
+ *    style) within a 30-line window. Isolated markers such as "4." or
+ *    "4. Some text" have their delimiter escaped so remark never creates a list.
+ */
+function preprocessMarkdown(content: string): string {
+  const lines = content.split('\n')
+  const FENCE_RE = /^(`{3,}|~{3,})/
+
+  // ── 1. Mark fenced-code lines ──────────────────────────────────────────────
+  const inCode = new Set<number>()
+  let fenceOpen = false
+  for (let i = 0; i < lines.length; i++) {
+    if (FENCE_RE.test(lines[i].trim())) fenceOpen = !fenceOpen
+    if (fenceOpen) inCode.add(i)
+  }
+
+  // ── 2. Setext heading underlines ───────────────────────────────────────────
+  // `text\n---` / `text\n===` create accidental H2/H1 headings.
+  // Promote the preceding line to an ATX heading and drop the underline row.
+  // When the preceding line is blank, `---`/`===` is a thematic break — leave it.
+  const skipLines = new Set<number>()
+  const lineOverrides = new Map<number, string>()
+
+  for (let i = 1; i < lines.length; i++) {
+    if (inCode.has(i)) continue
+    const isH2under = /^-{3,}\s*$/.test(lines[i])
+    const isH1under = /^={3,}\s*$/.test(lines[i])
+    if (!isH1under && !isH2under) continue
+    const prevTrimmed = lines[i - 1].trim()
+    if (prevTrimmed.length === 0) continue // blank prev → thematic break, keep
+    lineOverrides.set(i - 1, (isH1under ? '# ' : '## ') + prevTrimmed)
+    skipLines.add(i) // drop the underline row from output
+  }
+
+  // ── 3 & 4. Ordered-list marker detection (`N.` and `N)`) ──────────────────
+  // The delimiter must be followed by whitespace or end-of-line so decimals
+  // like `3.14` are never mistaken for list markers.
+  const markerMap = new Map<number, { num: number; style: '.' | ')' }>()
+  for (let i = 0; i < lines.length; i++) {
+    if (inCode.has(i) || skipLines.has(i)) continue
+    const line = lineOverrides.get(i) ?? lines[i]
+    const dotM = line.match(/^\s*(\d+)\.(?:\s|$)/)
+    if (dotM) { markerMap.set(i, { num: parseInt(dotM[1], 10), style: '.' }); continue }
+    const parenM = line.match(/^\s*(\d+)\)(?:\s|$)/)
+    if (parenM) markerMap.set(i, { num: parseInt(parenM[1], 10), style: ')' })
+  }
+
+  // ── 5. Isolate real lists ──────────────────────────────────────────────────
+  // A marker is part of a real list only when it has a sequential neighbour
+  // (±1 in number, same delimiter style) within a 30-line window.
+  const realListLines = new Set<number>()
+  markerMap.forEach(({ num, style }, i) => {
+    for (let j = Math.max(0, i - 30); j <= Math.min(lines.length - 1, i + 30); j++) {
+      if (j === i) continue
+      const other = markerMap.get(j)
+      if (other?.style === style && Math.abs(other.num - num) === 1) {
+        realListLines.add(i)
+        realListLines.add(j)
+      }
+    }
+  })
+
+  // ── Assemble output ────────────────────────────────────────────────────────
+  const output: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (skipLines.has(i)) continue
+    let line = lineOverrides.get(i) ?? lines[i]
+    if (markerMap.has(i) && !realListLines.has(i)) {
+      const { style } = markerMap.get(i)!
+      line = style === '.'
+        ? line.replace(/^(\s*)(\d+)\./, '$1$2\\.')
+        : line.replace(/^(\s*)(\d+)\)/, '$1$2\\)')
+    }
+    output.push(line)
+  }
+  return output.join('\n')
+}
+
 /** Props for MarkdownRenderer */
 interface MarkdownRendererProps {
   /** Markdown string to render */
@@ -40,6 +141,9 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
   children,
   inline = false
 }) => {
+  // Preprocess markdown to fix false list detection
+  const processedContent = preprocessMarkdown(children)
+  
   if (inline) {
     return (
       <ReactMarkdown
@@ -62,7 +166,7 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
           )
         }}
       >
-        {children}
+        {processedContent}
       </ReactMarkdown>
     )
   }
@@ -234,7 +338,7 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
           )
         }}
       >
-        {children}
+        {processedContent}
       </ReactMarkdown>
     </div>
   )

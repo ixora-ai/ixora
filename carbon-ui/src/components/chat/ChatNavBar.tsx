@@ -74,40 +74,7 @@ export default function ChatNavBar({
         overflow: 'hidden'
       }}
     >
-      {/* Left section - Status indicator */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.625rem',
-          minWidth: '140px'
-        }}
-      >
-        <div
-          style={{
-            width: '10px',
-            height: '10px',
-            borderRadius: '50%',
-            backgroundColor: isEndpointActive ? '#24a148' : '#da1e28',
-            boxShadow: isEndpointActive
-              ? '0 0 0 2px rgba(36, 161, 72, 0.2)'
-              : '0 0 0 2px rgba(218, 30, 40, 0.2)',
-            transition: 'all 0.2s ease'
-          }}
-        />
-        <span
-          style={{
-            fontSize: '0.875rem',
-            fontWeight: 500,
-            color: 'var(--cds-text-primary, #161616)',
-            letterSpacing: '0.01em'
-          }}
-        >
-          {isEndpointActive ? 'Connected' : 'Disconnected'}
-        </span>
-      </div>
-
-      {/* Center section - Agent/Team selector */}
+      {/* Agent/Team selector */}
       <div
         style={{
           flex: 1,

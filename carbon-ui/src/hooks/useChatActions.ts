@@ -55,6 +55,11 @@ const useChatActions = () => {
   const clearChat = useCallback(() => {
     setMessages([])
     setSessionId(null)
+    // Reset streaming state when clearing chat
+    useStore.getState().setIsStreaming(false)
+    useStore.getState().setIsPaused(false)
+    useStore.getState().setCurrentRunId(null)
+    useStore.getState().setAbortController(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

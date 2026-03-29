@@ -7,7 +7,6 @@ import { useChatSessions } from '@/hooks/useChatSessions'
 import ChatArea from './ChatArea'
 import { ToolCallPanel } from './ToolCallPanel'
 import { SessionsPanel } from './SessionsPanel'
-import ChatNavBar from './ChatNavBar'
 
 export default function ChatPage() {
   const hasEnvToken = !!process.env.NEXT_PUBLIC_OS_SECURITY_KEY
@@ -78,11 +77,6 @@ export default function ChatPage() {
         bottom: 0
       }}
     >
-      <ChatNavBar
-        onNewSession={handleNewSession}
-        onOpenSessions={handleOpenSessions}
-        onOpenConfig={handleOpenConfig}
-      />
       <div
         style={{
           display: 'flex',

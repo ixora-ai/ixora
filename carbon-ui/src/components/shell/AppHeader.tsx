@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import {
   Header,
   HeaderMenuButton,
@@ -8,7 +9,10 @@ import {
   SkipToContent
 } from '@carbon/react'
 import { usePathname } from 'next/navigation'
+import { useQueryState } from 'nuqs'
 import AgentOSDropdown from './AgentOSDropdown'
+import ChatHeaderControls from './ChatHeaderControls'
+import AgentConfigModal from './AgentConfigModal'
 
 /** Props for AppHeader */
 interface AppHeaderProps {
@@ -33,28 +37,66 @@ export default function AppHeader({
 }: AppHeaderProps) {
   const pathname = usePathname()
   const isHomePage = pathname === '/'
+  const isChatPage = pathname === '/chat'
+  
+  const [agentId] = useQueryState('agent')
+  const [teamId] = useQueryState('team')
+  const [configModalOpen, setConfigModalOpen] = useState(false)
+
+  // Determine if we should show chat controls (on chat page when agent or team is selected)
+  const showChatControls = isChatPage && !!(agentId || teamId)
 
   return (
-    <Header aria-label="iXora">
-      <SkipToContent />
-      <HeaderMenuButton
-        aria-label={isSideNavExpanded ? 'Close menu' : 'Open menu'}
-        onClick={onClickSideNavExpand}
-        isActive={isSideNavExpanded}
-        aria-expanded={isSideNavExpanded}
-      />
-      <HeaderName href="/" prefix="">
-        iXora
-      </HeaderName>
+    <>
+      <Header aria-label="iXora">
+        <SkipToContent />
+        <HeaderMenuButton
+          aria-label={isSideNavExpanded ? 'Close menu' : 'Open menu'}
+          onClick={onClickSideNavExpand}
+          isActive={isSideNavExpanded}
+          aria-expanded={isSideNavExpanded}
+        />
+        <HeaderName href="/" prefix="">
+          iXora
+        </HeaderName>
 
-      <HeaderGlobalBar>
-        {/* AgentOSDropdown — only on Home page */}
-        {isHomePage && (
-          <div style={{ display: 'flex', alignItems: 'center', padding: '0 1rem' }}>
-            <AgentOSDropdown />
-          </div>
-        )}
-      </HeaderGlobalBar>
-    </Header>
+        <HeaderGlobalBar>
+          {showChatControls ? (
+            // Chat page controls
+            <ChatHeaderControls onOpenConfigModal={() => setConfigModalOpen(true)} />
+          ) : isHomePage ? (
+            // Home page controls
+            <div style={{ display: 'flex', alignItems: 'center', padding: '0 1rem' }}>
+              <AgentOSDropdown />
+            </div>
+          ) : null}
+        </HeaderGlobalBar>
+      </Header>
+
+      {/* Backdrop with blur effect when modal is open */}
+      {configModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.5)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            zIndex: 8999,
+            transition: 'all 0.2s ease-in-out'
+          }}
+          onClick={() => setConfigModalOpen(false)}
+        />
+      )}
+
+      {/* Agent Configuration Modal */}
+      <AgentConfigModal
+        open={configModalOpen}
+        onClose={() => setConfigModalOpen(false)}
+      />
+    </>
   )
 }
