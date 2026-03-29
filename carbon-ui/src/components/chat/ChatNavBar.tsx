@@ -65,7 +65,9 @@ export default function ChatNavBar({
         justifyContent: 'space-between',
         padding: '0.75rem 1.5rem',
         minHeight: '56px',
-        gap: '1.5rem'
+        gap: '1.5rem',
+        backgroundColor: 'transparent',
+        borderBottom: '1px solid var(--cds-border-subtle-01, #e0e0e0)'
       }}
     >
       {/* Left section - Status indicator */}

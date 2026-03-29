@@ -112,7 +112,7 @@ export function SessionsPanel() {
         flexDirection: 'column',
         height: '100%',
         borderLeft: '1px solid var(--cds-border-subtle-01, #e0e0e0)',
-        background: 'var(--cds-layer-01, #f4f4f4)'
+        background: 'transparent'
       }}
     >
       {/* Header */}

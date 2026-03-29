@@ -52,20 +52,21 @@ const ChatInput = () => {
 
   return (
     <div
+      className="chat-input-container"
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: '0.75rem',
         width: '100%',
-        padding: '0.75rem 1rem',
-        backgroundColor: 'rgba(255, 255, 255, 0.08)',
+        padding: '0.25rem 0.25rem',
         borderRadius: '8px',
-        maxWidth: '1400px',
+        maxWidth: '1000px',
         margin: '0 auto'
       }}
     >
       {/* Menu Icon */}
       <button
+        className="chat-input-icon-btn"
         style={{
           background: 'none',
           border: 'none',
@@ -74,11 +75,8 @@ const ChatInput = () => {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: 'rgba(255, 255, 255, 0.7)',
           transition: 'color 0.2s'
         }}
-        onMouseEnter={(e) => e.currentTarget.style.color = 'rgba(255, 255, 255, 1)'}
-        onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255, 255, 255, 0.7)'}
       >
         <Menu size={20} />
       </button>
@@ -87,6 +85,7 @@ const ChatInput = () => {
       <input
         id="chat-input"
         type="text"
+        className="chat-input-field"
         placeholder={
           isDisabled
             ? 'Select an agent or team to begin...'
@@ -102,7 +101,6 @@ const ChatInput = () => {
           background: 'none',
           border: 'none',
           outline: 'none',
-          color: 'rgba(255, 255, 255, 0.9)',
           fontSize: '0.875rem',
           padding: '0.5rem',
           fontFamily: 'inherit'
@@ -113,6 +111,7 @@ const ChatInput = () => {
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         {/* Up Arrow Icon */}
         <button
+          className="chat-input-icon-btn"
           style={{
             background: 'none',
             border: 'none',
@@ -121,11 +120,8 @@ const ChatInput = () => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: 'rgba(255, 255, 255, 0.7)',
             transition: 'color 0.2s'
           }}
-          onMouseEnter={(e) => e.currentTarget.style.color = 'rgba(255, 255, 255, 1)'}
-          onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255, 255, 255, 0.7)'}
         >
           <ArrowUp size={20} />
         </button>
@@ -154,6 +150,7 @@ const ChatInput = () => {
           <button
             onClick={handleSubmit}
             disabled={isDisabled || !inputMessage.trim()}
+            className="chat-input-icon-btn"
             style={{
               background: 'none',
               border: 'none',
@@ -162,19 +159,8 @@ const ChatInput = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: isDisabled || !inputMessage.trim() ? 'rgba(255, 255, 255, 0.3)' : 'rgba(255, 255, 255, 0.7)',
               transition: 'color 0.2s',
               opacity: isDisabled || !inputMessage.trim() ? 0.5 : 1
-            }}
-            onMouseEnter={(e) => {
-              if (!isDisabled && inputMessage.trim()) {
-                e.currentTarget.style.color = 'rgba(255, 255, 255, 1)'
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!isDisabled && inputMessage.trim()) {
-                e.currentTarget.style.color = 'rgba(255, 255, 255, 0.7)'
-              }
             }}
           >
             <SendAlt size={20} />
