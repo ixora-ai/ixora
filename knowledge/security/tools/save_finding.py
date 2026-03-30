@@ -50,6 +50,12 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
     ) -> str:
         """Save a validated security finding to the knowledge base.
 
+        Only use for VALIDATED findings that have been confirmed by actual
+        query results from vulnerability tools -- do not save hypothetical
+        risks, speculative concerns, or duplicate findings. Call this after
+        a vulnerability tool (e.g., list_db_files_exposed_to_trigger_attack)
+        has returned concrete evidence, not before or speculatively.
+
         Args:
             title: Short, searchable title for the finding.
             attack_vector_id: One of the 12 known vector IDs (e.g., 'trigger_attack').

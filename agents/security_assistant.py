@@ -30,8 +30,10 @@ from agents.config import (
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
+    DOMAIN_RULES,
     FORMATTING,
     GUARDRAILS,
+    LEARNING,
     SQL_POLICY,
     build_instructions,
 )
@@ -77,7 +79,9 @@ SECURITY_CONFIRMATION_TOOLS = [
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
+    DOMAIN_RULES,
     SQL_POLICY,
+    LEARNING,
     FORMATTING,
     agent_id=AGENT_ID,
 )

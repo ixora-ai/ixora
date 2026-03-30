@@ -37,12 +37,13 @@ tools:
   commands_allowed_for_users_with_limited_capabilities:
     source: ibmi-system
     description: |
-      List all commands that have ALWLMTUSR(*YES), meaning
-      limited-capability users can execute them. A command appearing
+      List the SYSTEM-WIDE set of commands with ALWLMTUSR(*YES) -- this
+      is the global allowed list, not per-user. Any command appearing
       here despite being security-sensitive (e.g., STRSQL, RUNQRY) is
       a finding. Returns command details from QSYS2.COMMAND_INFO.
-      See also: users_with_limited_capabilities to identify which users
-      are affected.
+      Workflow: call users_with_limited_capabilities first to find
+      restricted users, then this tool to see what commands they can
+      run, then correlate to identify over-permissive command exposure.
     parameters: []
     statement: |
       SELECT *
@@ -61,10 +62,11 @@ tools:
     description: |
       WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART
       materialized query table with current special authority
-      assignments. Must be run before querying
+      assignments. Run once during initial setup, then periodically
+      (e.g., daily or before an audit) to keep the data mart current
+      -- do NOT call before every query. Must complete before querying
       list_users_who_can_see_all_db2_data to ensure results reflect
-      the latest authority grants. This is a one-time setup step or
-      periodic refresh, not a read-only query.
+      the latest authority grants.
     statement: |
       REFRESH TABLE systools.special_authority_data_mart
     security:
@@ -378,12 +380,15 @@ tools:
     source: ibmi-system
     description: |
       WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to
-      *EXCLUDE on all vulnerable user profiles. This directly modifies
-      system security settings via QCMDEXC. Use
-      generate_impersonation_lockdown_commands first to review what
-      will change. IMPORTANT: This is destructive and not idempotent --
-      running it when profiles are already secured will produce errors.
-      Always confirm with the user before executing.
+      *EXCLUDE on all vulnerable user profiles via QCMDEXC. Not
+      idempotent -- re-running after profiles are already secured
+      produces SQL errors (no harm, but noisy). No automatic rollback;
+      restoring access requires manual GRTOBJAUT to re-grant authority.
+      Timing risk: another admin may change authorities between your
+      scan and execution. Required workflow sequence:
+      list_user_profiles_vulnerable_to_impersonation (assess) ->
+      generate_impersonation_lockdown_commands (review CL) -> user
+      confirmation -> execute_impersonation_lockdown (apply).
     statement: |
       SELECT qsys2.qcmdexc('QSYS/GRTOBJAUT OBJ(' CONCAT object_name CONCAT ') OBJTYPE(*USRPRF) USER(*PUBLIC) AUT(*EXCLUDE)') AS lockdown_result
         FROM qsys2.object_privileges
