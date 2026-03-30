@@ -1,0 +1,128 @@
+"""
+IBM i Text-to-SQL Agent
+
+Translates natural language questions into Db2 for i SQL queries — schema
+exploration, query generation, validation, and execution against IBM i
+systems. The go-to agent for ad-hoc SQL work.
+
+Uses the full SQL tool suite (7 tools) for complete database interaction:
+  - execute_sql, validate_query, describe_sql_object
+  - list_schemas, list_tables_in_schema, get_table_columns, get_related_objects
+  - Exa MCP (web search for IBM i documentation and troubleshooting)
+
+Test: uv run python -m agents.text2sql
+"""
+
+from agno.agent import Agent
+from agno.db.postgres import PostgresDb
+from agno.skills import LocalSkills, Skills
+
+from agents.base import _AGENT_DEFAULTS, get_model
+from agents.config import (
+    DEFAULT_MODEL_ID,
+    DEFAULT_TEAM_MODEL_ID,
+    SKILLS_DIR,
+    SQL_CONFIRMATION_TOOLS,
+    SQL_TOOLS,
+)
+from agents.learn import Namespace, get_agent_learning
+from agents.utils.common import (
+    DOMAIN_RULES,
+    FORMATTING,
+    GUARDRAILS,
+    LEARNING,
+    SQL_POLICY,
+    build_instructions,
+)
+from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from db.session import db_url
+
+# =============================================================================
+# Agent Configuration
+# =============================================================================
+
+from agents.config import system_agent_id, system_agent_name
+
+AGENT_ID = "ibmi-text2sql"
+NAME = system_agent_name("IBM i Text-to-SQL Agent")
+
+DESCRIPTION = """\
+Translates natural language questions into Db2 for i SQL queries — schema \
+exploration, query generation, validation, and execution against IBM i \
+systems. The go-to agent for ad-hoc SQL work.\
+"""
+
+# =============================================================================
+# Instructions
+# =============================================================================
+
+INSTRUCTIONS = build_instructions(
+    GUARDRAILS,
+    DOMAIN_RULES,
+    SQL_POLICY,
+    LEARNING,
+    FORMATTING,
+    agent_id=AGENT_ID,
+)
+
+# =============================================================================
+# Tools — SQL tools (include_tools, no MCP toolsets) + Exa web search
+# =============================================================================
+
+tools = collect_tools(
+    mcp_tools(
+        include_tools=SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+    ),
+    exa_tools(),
+)
+
+# =============================================================================
+# Skills — Schema exploration and SQL error diagnosis (loaded on demand)
+# =============================================================================
+
+TEXT2SQL_SKILLS = [
+    "schema-exploration",
+    "sql-error-diagnosis",
+]
+
+skills = Skills(
+    loaders=[
+        LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in TEXT2SQL_SKILLS
+    ]
+)
+
+# =============================================================================
+# Agent Instance
+# =============================================================================
+
+text2sql_agent = Agent(
+    id=system_agent_id(AGENT_ID),
+    name=NAME,
+    model=get_model(model_id=DEFAULT_MODEL_ID),
+    description=DESCRIPTION,
+    instructions=INSTRUCTIONS,
+    tools=tools,
+    skills=skills,
+    db=PostgresDb(id="agno-storage", db_url=db_url),
+    learning=get_agent_learning(Namespace.SQL),
+    **_AGENT_DEFAULTS,
+)
+
+# =============================================================================
+# Team Member Variant (deep copy, lighter model)
+# =============================================================================
+
+text2sql_team_member = text2sql_agent.deep_copy(
+    update={
+        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "role": DESCRIPTION,
+        "id": None,
+    }
+)
+
+if __name__ == "__main__":
+    text2sql_agent.print_response(
+        "What tables are in the QIWS schema? Show me the first 5 rows of QCUSTCDT.",
+        stream=True,
+    )

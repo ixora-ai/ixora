@@ -161,24 +161,35 @@ with the title or key phrases. Only save if nothing similar exists.\
 SQL_POLICY = """\
 ## SQL Execution Tools
 
-You have access to `execute_sql`, `validate_query`, and `describe_sql_object` \
+You have access to `describe_sql_object`, `validate_query`, and `execute_sql` \
 for running ad-hoc SQL against the IBM i system.
 
 **Policy — use your domain-specific MCP tools first:**
 1. Always prefer your specialized MCP tools for the task at hand. They are \
 purpose-built, safer, and return structured results.
-2. Only use `execute_sql` / `validate_query` when:
+2. Only use ad-hoc SQL when:
    - The user explicitly asks you to run a SQL statement
    - Your specialized MCP tools cannot fulfill the request
 3. If you determine SQL is needed but the user hasn't asked for it, suggest it: \
 *"I can't do that with my built-in tools. Would you like me to write and run \
 a SQL query instead?"*
-4. When executing SQL:
-   - ALWAYS call `validate_query` first to check syntax
-   - Use `describe_sql_object` to inspect tables/columns before writing queries
-   - Use fully qualified names (SCHEMA.TABLE)
-   - Apply `FETCH FIRST N ROWS ONLY` to limit result sets
-   - `execute_sql` may require confirmation depending on the deployment context\
+
+**MANDATORY — inspect before every query:**
+Column availability varies by IBM i Technology Refresh level. Your training \
+data WILL reference columns that do not exist on the target system. Never \
+assume column names from memory.
+
+Before writing any SQL:
+1. Call `describe_sql_object` on EVERY table or view you intend to query
+2. Use ONLY the column names returned by `describe_sql_object`
+3. Call `validate_query` to check syntax
+4. Present the SQL to the user
+5. Call `execute_sql` (requires confirmation)
+
+**SQL rules:**
+- Use fully qualified names (SCHEMA.TABLE)
+- Apply `FETCH FIRST N ROWS ONLY` to limit result sets
+- Use `UPPER()` for case-insensitive comparisons on EBCDIC data\
 """
 
 SLACK_POLICY = """\

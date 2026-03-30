@@ -3,13 +3,14 @@ IBM i SQL Service Guide
 
 Helps users discover and learn IBM i SQL Services — browse by category, search
 by name, view examples, explore by schema or type, and analyze SQL errors.
-Does NOT execute SQL Services; it teaches users about them.
+Core SQL tools available as backup for ad-hoc queries.
 
 Combines tools from multiple toolsets:
   - sysadmin_discovery  (service categories, schema counts)
   - sysadmin_browse     (browse by category, schema, SQL object type)
   - sysadmin_search     (search by name, get examples, locate services)
   - db_application      (SQL error log, statement parsing, SQLCODE lookup)
+  - CORE_SQL_TOOLS      (execute_sql, validate_query, describe_sql_object)
 
 Test: uv run python -m agents.sql_service_guide
 """
@@ -20,9 +21,11 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import (
+    CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
+    SQL_CONFIRMATION_TOOLS,
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
@@ -30,6 +33,7 @@ from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
     LEARNING,
+    SQL_POLICY,
     build_instructions,
 )
 from agents.utils.toolsets import mcp_tools
@@ -57,13 +61,14 @@ errors. Does NOT execute SQL Services; it teaches users about them.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     DOMAIN_RULES,
+    SQL_POLICY,
     LEARNING,
     FORMATTING,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — IBM i MCP tools (4 toolsets, no SQL_TOOLS, no Exa)
+# Tools — IBM i MCP tools (4 toolsets) + core SQL tools
 # =============================================================================
 
 tools = [
@@ -74,6 +79,8 @@ tools = [
             "sysadmin_search",
             "db_application",
         ],
+        include_tools=CORE_SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
 ]
 

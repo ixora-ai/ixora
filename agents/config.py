@@ -92,10 +92,13 @@ EXA_MCP_URL = (
 # SQL tool lists (built-in to ibmi-mcp-server v0.4.1+)
 # ---------------------------------------------------------------------------
 
-SQL_TOOLS = [
-    "execute_sql",
-    "validate_query",
+CORE_SQL_TOOLS = [
     "describe_sql_object",
+    "validate_query",
+    "execute_sql",
+]
+SQL_TOOLS = [
+    *CORE_SQL_TOOLS,
     "list_schemas",
     "list_tables_in_schema",
     "get_table_columns",

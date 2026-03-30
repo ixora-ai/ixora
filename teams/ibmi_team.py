@@ -31,6 +31,7 @@ from agents.learn import get_team_learning
 from agents.security_assistant import security_assistant
 from agents.sql_service_guide import sql_service_guide_agent
 from agents.system_config import system_config_agent
+from agents.text2sql import text2sql_agent
 from agents.system_health import system_health_agent
 from agents.work_management import work_management_agent
 from db.session import db_url
@@ -127,6 +128,11 @@ INSTRUCTIONS = [
     "- Search services by name, view examples",
     "- Help users learn which SQL Service to use",
     "",
+    "**Text-to-SQL Agent** — ad-hoc SQL queries:",
+    "- Translate natural language to Db2 for i SQL",
+    "- Schema exploration, query generation and execution",
+    "- SQL error diagnosis and correction",
+    "",
     "**Knowledge Agent** — documentation retrieval:",
     "- IBM i concepts, commands, subsystems, configuration",
     "- Answers from RAG-indexed IBM i documentation",
@@ -140,6 +146,7 @@ INSTRUCTIONS = [
     "- 'What's locked?' / jobs / spool / run command -> Work Management",
     "- 'Check PTF currency' / hardware / licensing -> System Configuration",
     "- 'What SQL Service can do X?' / find a service -> SQL Service Guide",
+    "- 'Write me a query' / ad-hoc SQL / 'query this table' -> Text-to-SQL Agent",
     "- 'Check who has *ALLOBJ' / security / compliance -> Security Agent",
     "- 'What is X?' / 'How does X work?' -> Knowledge Agent",
     "- Cross-domain requests -> delegate to multiple specialists and synthesize",
@@ -180,6 +187,7 @@ ibmi_team = Team(
         _team_member(work_management_agent),
         _team_member(system_config_agent),
         _team_member(sql_service_guide_agent),
+        _team_member(text2sql_agent),
         _team_member(knowledge_agent),
     ],
     db=PostgresDb(id="agno-storage", db_url=db_url),

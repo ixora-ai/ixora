@@ -4,11 +4,13 @@ IBM i System Health Agent
 Monitors IBM i system performance and diagnoses resource issues — CPU,
 memory, disk/ASP, temp storage, job counts, and collection services.
 Uses curated performance and daily health toolsets for structured,
-severity-rated assessments.
+severity-rated assessments. Core SQL tools available as backup for
+ad-hoc queries.
 
 Combines tools from multiple toolsets:
   - performance    (system_status, active_job_info, memory_pools, etc.)
   - daily_health   (joblog_info, system_value_lookup)
+  - CORE_SQL_TOOLS (execute_sql, validate_query, describe_sql_object)
   - Exa MCP        (web search for IBM i documentation and troubleshooting)
 
 Test: uv run python -m agents.system_health
@@ -20,9 +22,11 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import (
+    CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
+    SQL_CONFIRMATION_TOOLS,
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
@@ -30,6 +34,7 @@ from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
     LEARNING,
+    SQL_POLICY,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
@@ -57,6 +62,7 @@ Does NOT handle security, database exploration, or PTF management.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     DOMAIN_RULES,
+    SQL_POLICY,
     LEARNING,
     FORMATTING,
     agent_id=AGENT_ID,
@@ -72,6 +78,8 @@ tools = collect_tools(
             "performance",
             "daily_health",
         ],
+        include_tools=CORE_SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     exa_tools(),
 )

@@ -121,6 +121,7 @@ _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.work_management", "work_management_agent"),
     ("agents.system_config", "system_config_agent"),
     ("agents.sql_service_guide", "sql_service_guide_agent"),
+    ("agents.text2sql", "text2sql_agent"),
 )
 
 
@@ -276,6 +277,7 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.work_management",
     "agents.system_config",
     "agents.sql_service_guide",
+    "agents.text2sql",
     "agents.knowledge_agent",
 )
 

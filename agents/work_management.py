@@ -3,13 +3,15 @@ IBM i Work Management Agent
 
 Manages IBM i jobs, subsystems, locks, spool files, and system operations.
 Handles active job monitoring, troubleshooting hung/locked jobs, spool file
-management, and CL/PASE command execution through natural language.
+management, and CL/PASE command execution through natural language. Core SQL
+tools available as backup for ad-hoc queries.
 
 Combines tools from multiple toolsets:
   - job_management    (active_job_info, job_info, job_queue_info, etc.)
   - troubleshooting   (object_lock_info, stack_info, sqlstate_info, sqlcode_info)
   - spool_basic       (output_queue_entries, old_spool_files)
   - system_actions    (execute_cl_command, execute_pase_command)
+  - CORE_SQL_TOOLS    (execute_sql, validate_query, describe_sql_object)
   - Exa MCP           (web search for IBM i troubleshooting documentation)
 
 Test: uv run python -m agents.work_management
@@ -21,9 +23,11 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import (
+    CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
+    SQL_CONFIRMATION_TOOLS,
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
@@ -31,6 +35,7 @@ from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
     LEARNING,
+    SQL_POLICY,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
@@ -59,6 +64,7 @@ security.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     DOMAIN_RULES,
+    SQL_POLICY,
     LEARNING,
     FORMATTING,
     agent_id=AGENT_ID,
@@ -74,7 +80,8 @@ WRITE_TOOLS = ["execute_cl_command", "execute_pase_command"]
 tools = collect_tools(
     mcp_tools(
         ["job_management", "troubleshooting", "spool_basic", "system_actions"],
-        requires_confirmation_tools=WRITE_TOOLS,
+        include_tools=CORE_SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + WRITE_TOOLS,
     ),
     exa_tools(),
 )
