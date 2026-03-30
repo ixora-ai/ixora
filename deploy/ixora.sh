@@ -1,6 +1,6 @@
 #!/bin/sh
 # ixora.sh — Self-contained deployment script for ixora AI agents on IBM i
-# https://github.com/ibmi-agi/ixora
+# https://github.com/ibmi-agi/ixora-cli
 #
 # Usage: ixora.sh [command] [options]
 # Run with --help for full usage information.
