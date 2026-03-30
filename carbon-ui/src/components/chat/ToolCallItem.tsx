@@ -1,8 +1,6 @@
 'use client'
 
-import { useState } from 'react'
-import { InlineLoading } from '@carbon/react'
-import { ChevronDown, ChevronUp } from '@carbon/icons-react'
+import { Accordion, AccordionItem, InlineLoading, Tag, CodeSnippet } from '@carbon/react'
 import type { ToolCall } from '@/types/os'
 
 /** Props for ToolCallItem */
@@ -41,50 +39,21 @@ export function ToolCallItem({
   index,
   isInProgress = false
 }: ToolCallItemProps) {
-  const [isExpanded, setIsExpanded] = useState(false)
-
   const hasError = toolCall.tool_call_error
   const duration = toolCall.metrics?.duration ?? toolCall.metrics?.time
   const hasDuration = typeof duration === 'number'
   const executionTime = hasDuration ? `${duration.toFixed(2)}s` : null
 
-  const borderColor = hasError
-    ? 'var(--cds-support-error, #da1e28)'
-    : isInProgress
-      ? 'var(--cds-support-warning, #f1c21b)'
-      : 'var(--cds-border-subtle-01, #e0e0e0)'
-
-  const getStatusBadge = () => {
-    if (hasError)
-      return (
-        <span
-          style={{
-            fontSize: '0.75rem',
-            padding: '0.125rem 0.5rem',
-            borderRadius: '999px',
-            background: 'rgba(218,30,40,0.2)',
-            color: 'var(--cds-support-error, #da1e28)'
-          }}
-        >
-          Error
-        </span>
-      )
-    if (isInProgress)
+  const getStatusTag = () => {
+    if (hasError) {
+      return <Tag type="red" size="sm">Error</Tag>
+    }
+    if (isInProgress) {
       return <InlineLoading description="Running" status="active" style={{ width: 'auto' }} />
-    if (toolCall.result || toolCall.content)
-      return (
-        <span
-          style={{
-            fontSize: '0.75rem',
-            padding: '0.125rem 0.5rem',
-            borderRadius: '999px',
-            background: 'rgba(36,161,72,0.2)',
-            color: 'var(--cds-support-success, #24a148)'
-          }}
-        >
-          Success
-        </span>
-      )
+    }
+    if (toolCall.result || toolCall.content) {
+      return <Tag type="green" size="sm">Success</Tag>
+    }
     return null
   }
 
@@ -102,159 +71,95 @@ export function ToolCallItem({
     return String(response)
   }
 
-  return (
-    <div
-      style={{
-        border: `1px solid ${borderColor}`,
-        borderRadius: '4px',
-        overflow: 'hidden'
-      }}
-    >
-      {/* Header */}
-      <button
-        onClick={() => setIsExpanded(!isExpanded)}
-        style={{
-          display: 'flex',
-          width: '100%',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0.75rem',
-          background: hasError
-            ? 'rgba(218,30,40,0.1)'
-            : isInProgress
-              ? 'rgba(241,194,27,0.1)'
-              : 'var(--cds-layer-02, #e0e0e0)',
-          border: 'none',
-          cursor: 'pointer',
-          textAlign: 'left'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
-          <span
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: '1.5rem',
-              height: '1.5rem',
-              borderRadius: '4px',
-              background: 'var(--cds-layer-03, #c6c6c6)',
-              fontSize: '0.75rem',
-              fontWeight: 500,
-              flexShrink: 0
-            }}
-          >
-            {index + 1}
-          </span>
-          <div style={{ minWidth: 0 }}>
-            <div
-              style={{
-                fontFamily: 'monospace',
-                fontSize: '0.875rem',
-                fontWeight: 500,
-                textTransform: 'uppercase',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap'
-              }}
-            >
-              {toolCall.tool_name}
-            </div>
-            {executionTime && (
-              <div
-                style={{
-                  fontSize: '0.75rem',
-                  color: 'var(--cds-text-secondary, #525252)'
-                }}
-              >
-                {executionTime}
-              </div>
-            )}
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
-          {getStatusBadge()}
-          {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </div>
-      </button>
-
-      {/* Expanded Content */}
-      {isExpanded && (
-        <div
+  // Build the title node with index badge, tool name, execution time, and status
+  const titleNode = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', width: '100%' }}>
+      <Tag type="cool-gray" size="sm" style={{ minWidth: '1.5rem', textAlign: 'center' }}>
+        {index + 1}
+      </Tag>
+      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+        <span
           style={{
-            borderTop: `1px solid ${borderColor}`,
-            padding: '0.75rem',
-            background: 'var(--cds-layer-01, #f4f4f4)'
+            fontFamily: 'monospace',
+            fontSize: '0.875rem',
+            fontWeight: 500,
+            textTransform: 'uppercase'
           }}
         >
+          {toolCall.tool_name}
+        </span>
+        {executionTime && (
+          <span
+            style={{
+              fontSize: '0.75rem',
+              color: 'var(--cds-text-secondary, #525252)'
+            }}
+          >
+            {executionTime}
+          </span>
+        )}
+      </div>
+      <div style={{ marginLeft: 'auto' }}>
+        {getStatusTag()}
+      </div>
+    </div>
+  )
+
+  return (
+    <Accordion size="sm">
+      <AccordionItem title={titleNode}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
           {/* Tool Call ID */}
           {toolCall.tool_call_id && (
-            <div style={{ marginBottom: '0.75rem' }}>
+            <div>
               <p
                 style={{
                   fontSize: '0.75rem',
-                  fontWeight: 500,
+                  fontWeight: 600,
                   textTransform: 'uppercase',
                   color: 'var(--cds-text-secondary, #525252)',
-                  marginBottom: '0.25rem'
+                  marginBottom: '0.5rem',
+                  margin: '0 0 0.5rem 0'
                 }}
               >
                 Tool Call ID
               </p>
-              <code
-                style={{
-                  display: 'block',
-                  background: 'var(--cds-layer-02, #e0e0e0)',
-                  padding: '0.25rem 0.5rem',
-                  borderRadius: '4px',
-                  fontFamily: 'monospace',
-                  fontSize: '0.75rem'
-                }}
-              >
+              <CodeSnippet type="single" feedback="Copied to clipboard">
                 {toolCall.tool_call_id}
-              </code>
+              </CodeSnippet>
             </div>
           )}
 
           {/* Arguments */}
-          <div style={{ marginBottom: '0.75rem' }}>
+          <div>
             <p
               style={{
                 fontSize: '0.75rem',
-                fontWeight: 500,
+                fontWeight: 600,
                 textTransform: 'uppercase',
                 color: 'var(--cds-text-secondary, #525252)',
-                marginBottom: '0.25rem'
+                marginBottom: '0.5rem',
+                margin: '0 0 0.5rem 0'
               }}
             >
               Arguments
             </p>
-            <pre
-              style={{
-                maxHeight: '12rem',
-                overflow: 'auto',
-                background: 'var(--cds-layer-02, #e0e0e0)',
-                padding: '0.5rem',
-                borderRadius: '4px',
-                fontFamily: 'monospace',
-                fontSize: '0.75rem',
-                margin: 0
-              }}
-            >
+            <CodeSnippet type="multi" feedback="Copied to clipboard">
               {JSON.stringify(toolCall.tool_args, null, 2)}
-            </pre>
+            </CodeSnippet>
           </div>
 
           {/* Duration */}
           {hasDuration && (
-            <div style={{ marginBottom: '0.75rem' }}>
+            <div>
               <p
                 style={{
                   fontSize: '0.75rem',
-                  fontWeight: 500,
+                  fontWeight: 600,
                   textTransform: 'uppercase',
                   color: 'var(--cds-text-secondary, #525252)',
-                  marginBottom: '0.25rem'
+                  marginBottom: '0.5rem',
+                  margin: '0 0 0.5rem 0'
                 }}
               >
                 Duration
@@ -264,12 +169,12 @@ export function ToolCallItem({
                   display: 'flex',
                   gap: '0.5rem',
                   background: 'var(--cds-layer-02, #e0e0e0)',
-                  padding: '0.375rem 0.5rem',
+                  padding: '0.5rem',
                   borderRadius: '4px',
-                  fontSize: '0.75rem'
+                  fontSize: '0.875rem'
                 }}
               >
-                <span>{duration!.toFixed(3)}s</span>
+                <span style={{ fontWeight: 500 }}>{duration!.toFixed(3)}s</span>
                 <span style={{ color: 'var(--cds-text-secondary, #525252)' }}>
                   ({(duration! * 1000).toFixed(0)}ms)
                 </span>
@@ -282,38 +187,25 @@ export function ToolCallItem({
             <p
               style={{
                 fontSize: '0.75rem',
-                fontWeight: 500,
+                fontWeight: 600,
                 textTransform: 'uppercase',
                 color: 'var(--cds-text-secondary, #525252)',
-                marginBottom: '0.25rem'
+                marginBottom: '0.5rem',
+                margin: '0 0 0.5rem 0'
               }}
             >
               Response
             </p>
-            <pre
-              style={{
-                maxHeight: '16rem',
-                minHeight: '2rem',
-                overflow: 'auto',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                background: hasError ? 'rgba(218,30,40,0.1)' : 'var(--cds-layer-02, #e0e0e0)',
-                border: hasError
-                  ? '1px solid rgba(218,30,40,0.3)'
-                  : '1px solid var(--cds-border-subtle-01, #e0e0e0)',
-                padding: '0.5rem',
-                borderRadius: '4px',
-                fontFamily: 'monospace',
-                fontSize: '0.75rem',
-                margin: 0,
-                color: hasError ? 'var(--cds-support-error, #da1e28)' : undefined
-              }}
+            <CodeSnippet
+              type="multi"
+              feedback="Copied to clipboard"
+              wrapText
             >
               {getResponse()}
-            </pre>
+            </CodeSnippet>
           </div>
         </div>
-      )}
-    </div>
+      </AccordionItem>
+    </Accordion>
   )
 }
