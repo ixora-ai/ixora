@@ -700,10 +700,41 @@ body.dark-mode .bot-msg td {
   background-color: transparent !important;
 }
 
-/* Make Header transparent to show body gradient */
+/* Make Header black in both light and dark modes */
 .cds--header {
-  background-color: transparent !important;
+  background-color: #000000 !important;
   border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+}
+
+/* Header text color (white text on black background) */
+.cds--header .cds--header__name,
+.cds--header .cds--header__menu-button,
+.cds--header .cds--header__action,
+.cds--header .cds--header__menu-title {
+  color: #ffffff !important;
+}
+
+/* Header icons (white on black background) */
+.cds--header .cds--header__menu-button svg,
+.cds--header .cds--header__action svg {
+  fill: #ffffff !important;
+}
+
+/* Header controls text color (white text on black background) */
+/* Only apply to buttons without explicit backgrounds (transparent buttons) */
+.cds--header button[style*="background-color: transparent"],
+.cds--header button[style*="background-color: transparent"] span,
+.cds--header button[style*="background-color: transparent"] svg {
+  color: #ffffff !important;
+  fill: #ffffff !important;
+}
+
+/* Buttons with layer backgrounds should keep their default text color */
+.cds--header button[style*="background-color: var(--cds-layer"],
+.cds--header button[style*="background-color: var(--cds-layer"] span,
+.cds--header button[style*="background-color: var(--cds-layer"] svg {
+  color: var(--cds-text-primary) !important;
+  fill: var(--cds-text-primary) !important;
 }
 
 /* Make SideNav transparent when collapsed, black when expanded */
