@@ -741,11 +741,19 @@ prompt_profile() {
 wait_for_healthy() {
     info "Waiting for services to become healthy (up to ${HEALTH_TIMEOUT}s)"
     _runtime="${COMPOSE_CMD%% *}"
+
+    # Find the primary API container (api-default, api-*, or legacy api)
+    _api_container=$($COMPOSE_CMD -p ixora -f "$COMPOSE_FILE" ps --format '{{.Name}}' 2>/dev/null | grep -m1 'ixora-api-' || echo "")
+    if [ -z "$_api_container" ]; then
+        warn "Could not find API container — skipping health check"
+        return 0
+    fi
+
     _elapsed=0
     while [ "$_elapsed" -lt "$HEALTH_TIMEOUT" ]; do
         # Check API container state directly (works on both docker and podman)
-        _state=$($_runtime inspect --format '{{.State.Status}}' ixora-api-1 2>/dev/null || echo "")
-        _health=$($_runtime inspect --format '{{.State.Health.Status}}' ixora-api-1 2>/dev/null || echo "")
+        _state=$($_runtime inspect --format '{{.State.Status}}' "$_api_container" 2>/dev/null || echo "")
+        _health=$($_runtime inspect --format '{{.State.Health.Status}}' "$_api_container" 2>/dev/null || echo "")
 
         case "$_state" in
             exited|dead)
