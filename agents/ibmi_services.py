@@ -45,8 +45,10 @@ from db.session import db_url
 # Agent Configuration
 # =============================================================================
 
+from agents.config import system_agent_id, system_agent_name
+
 AGENT_ID = "ibmi-sql-services"
-NAME = "IBM i SQL Services Agent"
+NAME = system_agent_name("IBM i SQL Services Agent")
 
 DESCRIPTION = """\
 Gateway to IBM i SQL Services: translates natural language into the right \
@@ -124,7 +126,7 @@ tools = collect_tools(
 # =============================================================================
 
 ibmi_services_agent = Agent(
-    id=AGENT_ID,
+    id=system_agent_id(AGENT_ID),
     name=NAME,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,

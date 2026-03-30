@@ -41,6 +41,31 @@ EMBEDDING_PROVIDER = getenv(
 )
 
 # ---------------------------------------------------------------------------
+# System identity (multi-system deployments)
+# ---------------------------------------------------------------------------
+# When set, agents tag their names and IDs with the system name so users
+# can distinguish which IBM i system they're working with.
+# Set by ixora.sh in multi-system mode.
+
+SYSTEM_ID = getenv("IXORA_SYSTEM_ID", "")
+SYSTEM_NAME = getenv("IXORA_SYSTEM_NAME", "")
+
+
+def system_agent_name(base_name: str) -> str:
+    """Append system name to agent display name if in multi-system mode."""
+    if SYSTEM_NAME:
+        return f"{base_name} ({SYSTEM_NAME})"
+    return base_name
+
+
+def system_agent_id(base_id: str) -> str:
+    """Append system ID to agent ID if in multi-system mode."""
+    if SYSTEM_ID:
+        return f"{base_id}--{SYSTEM_ID}"
+    return base_id
+
+
+# ---------------------------------------------------------------------------
 # Service URLs
 # ---------------------------------------------------------------------------
 

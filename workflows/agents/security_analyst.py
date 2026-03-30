@@ -13,7 +13,13 @@ from agno.db.postgres import PostgresDb
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
-from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, SKILLS_DIR
+from agents.config import (
+    DEFAULT_MODEL_ID,
+    DEFAULT_TEAM_MODEL_ID,
+    SKILLS_DIR,
+    system_agent_id,
+    system_agent_name,
+)
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
@@ -32,7 +38,7 @@ from knowledge.security.knowledge_base import security_knowledge
 # =============================================================================
 
 AGENT_ID = "ibmi-security-analyst"
-NAME = "IBM i Security Analyst"
+NAME = system_agent_name("IBM i Security Analyst")
 
 DESCRIPTION = """\
 You are an IBM i Security Analyst who interprets raw security findings into \
@@ -155,7 +161,7 @@ tools = collect_tools(
 # =============================================================================
 
 security_analyst = Agent(
-    id=AGENT_ID,
+    id=system_agent_id(AGENT_ID),
     name=NAME,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,

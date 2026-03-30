@@ -47,8 +47,10 @@ from knowledge.security.tools import (
 # Agent Configuration
 # =============================================================================
 
+from agents.config import system_agent_id, system_agent_name
+
 AGENT_ID = "ibmi-security-assistant"
-NAME = "IBM i Security Agent"
+NAME = system_agent_name("IBM i Security Agent")
 
 DESCRIPTION = """\
 Investigates IBM i security posture across all attack domains: library list \
@@ -118,7 +120,7 @@ skills = Skills(
 # =============================================================================
 
 security_assistant = Agent(
-    id=AGENT_ID,
+    id=system_agent_id(AGENT_ID),
     name=NAME,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,

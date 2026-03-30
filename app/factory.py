@@ -64,6 +64,7 @@ def create_agent_os(
     app_config_path: str | Path | None = None,
     tracing: bool = True,
     enable_mcp_server: bool = True,
+    a2a_interface: bool = False,
     base_app: FastAPI | None = None,
 ) -> tuple[AgentOS, DeploymentSelection]:
     """Create an AgentOS instance for one logical deployment group.
@@ -108,6 +109,7 @@ def create_agent_os(
         "knowledge": deployment.knowledge,
         "config": config_path,
         "enable_mcp_server": enable_mcp_server,
+        "a2a_interface": a2a_interface,
     }
     if base_app is not None:
         kwargs["base_app"] = base_app

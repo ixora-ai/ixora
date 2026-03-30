@@ -22,6 +22,7 @@ class AgentOSInstanceSpec:
     app_config_path: str
     tracing: bool
     enable_mcp_server: bool
+    a2a_interface: bool
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ def load_multi_instance_config(path: str | Path) -> MultiInstanceConfig:
 
         tracing = bool(item.get("tracing", True))
         enable_mcp_server = bool(item.get("enable_mcp_server", True))
+        a2a_interface = bool(item.get("a2a_interface", False))
 
         instances.append(
             AgentOSInstanceSpec(
@@ -102,6 +104,7 @@ def load_multi_instance_config(path: str | Path) -> MultiInstanceConfig:
                 app_config_path=app_config_path.strip(),
                 tracing=tracing,
                 enable_mcp_server=enable_mcp_server,
+                a2a_interface=a2a_interface,
             )
         )
 
