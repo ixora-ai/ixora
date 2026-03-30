@@ -159,7 +159,7 @@
     ],
     "source": "job-management.yaml",
     "title": "Job Management Tools",
-    "description": "Tools for monitoring and inspecting IBM i jobs, subsystems, job queues, and job logs."
+    "description": "Tools for monitoring and inspecting IBM i jobs, subsystems,\njob queues, and job logs. Covers active job analysis,\nindividual job detail, scheduled jobs, subsystem summaries,\nqueue status, and job log retrieval.\n"
   },
   "journal_management": {
     "tools": [
@@ -450,7 +450,7 @@
     ],
     "source": "system-actions.yaml",
     "title": "System Action Tools",
-    "description": "Tools that execute CL commands and PASE shell commands. ALWAYS require human confirmation before use."
+    "description": "Write-capable tools that execute CL commands (via QCMDEXC)\nand PASE shell commands on IBM i. These modify system state\nand ALWAYS require explicit human confirmation before use.\n"
   },
   "system_configuration": {
     "tools": [
@@ -490,6 +490,6 @@
     ],
     "source": "troubleshooting.yaml",
     "title": "Troubleshooting Tools",
-    "description": "Tools for investigating problems \u2014 object locks, job details, call stacks, and SQL error decoding"
+    "description": "Tools for investigating problems \u2014 object lock contention,\njob search by user/status, call stack inspection, and SQL\nerror decoding (SQLSTATE and SQLCODE lookup).\n"
   }
 }
