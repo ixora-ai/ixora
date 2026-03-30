@@ -106,6 +106,8 @@ SQL_TOOLS = [
 ]
 SQL_CONFIRMATION_TOOLS = ["execute_sql"]
 
+SYSTEM_ACTION_TOOLS = ["execute_cl_command", "execute_pase_command"]
+
 # ---------------------------------------------------------------------------
 # Agent skills directory
 # ---------------------------------------------------------------------------

@@ -27,6 +27,7 @@ from agents.config import (
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
+    SYSTEM_ACTION_TOOLS,
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
@@ -73,8 +74,6 @@ INSTRUCTIONS = build_instructions(
 # Tools — IBM i MCP tools (3 toolsets) + core SQL + Exa web search
 # =============================================================================
 
-WRITE_TOOLS = ["execute_cl_command", "execute_pase_command"]
-
 tools = collect_tools(
     mcp_tools(
         [
@@ -83,7 +82,7 @@ tools = collect_tools(
             "system_actions",
         ],
         include_tools=CORE_SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + WRITE_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + SYSTEM_ACTION_TOOLS,
     ),
     exa_tools(),
 )

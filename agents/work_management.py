@@ -28,6 +28,7 @@ from agents.config import (
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
+    SYSTEM_ACTION_TOOLS,
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
@@ -74,14 +75,11 @@ INSTRUCTIONS = build_instructions(
 # Tools — Job/troubleshooting/spool/system MCP tools + Exa web search
 # =============================================================================
 
-# Write tools that require confirmation
-WRITE_TOOLS = ["execute_cl_command", "execute_pase_command"]
-
 tools = collect_tools(
     mcp_tools(
         ["job_management", "troubleshooting", "spool_basic", "system_actions"],
         include_tools=CORE_SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + WRITE_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + SYSTEM_ACTION_TOOLS,
     ),
     exa_tools(),
 )
