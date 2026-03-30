@@ -40,7 +40,9 @@ AGENTS: dict[str, AgentSpec] = {
         "agents.work_management", "work_management_agent", "IBM i Work Management Agent"
     ),
     "system-config": AgentSpec(
-        "agents.system_config", "system_config_agent", "IBM i System Configuration Agent"
+        "agents.system_config",
+        "system_config_agent",
+        "IBM i System Configuration Agent",
     ),
     "sql-guide": AgentSpec(
         "agents.sql_service_guide", "sql_service_guide_agent", "IBM i SQL Service Guide"
