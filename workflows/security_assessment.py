@@ -16,7 +16,13 @@ from agno.agent import Agent
 from agno.workflow import Condition, Step, StepInput, Workflow
 
 from agents.base import get_model
-from agents.config import DEFAULT_MODEL_ID, SQL_CONFIRMATION_TOOLS, SQL_TOOLS
+from agents.config import (
+    DEFAULT_MODEL_ID,
+    SQL_CONFIRMATION_TOOLS,
+    SQL_TOOLS,
+    system_agent_id,
+    system_agent_name,
+)
 from agents.utils.common import GUARDRAILS
 from agents.utils.toolsets import mcp_tools
 from knowledge.security.context.security_model import SECURITY_MODEL_STR
@@ -146,8 +152,8 @@ Include:
 # =============================================================================
 
 security_assessment = Workflow(
-    id=WORKFLOW_ID,
-    name="Security Assessment Workflow",
+    id=system_agent_id(WORKFLOW_ID),
+    name=system_agent_name("Security Assessment Workflow"),
     description=(
         "Comprehensive security assessment workflow with researcher → analyst → "
         "devil's advocate pipeline, optional re-scan, and final report synthesis."

@@ -343,6 +343,7 @@ MCPSVC
       DATA_DIR: /data
       RUNTIME_ENV: docker
       WAIT_FOR_DB: "True"
+      CORS_ORIGINS: \${CORS_ORIGINS:-*}
       AUTH_ENABLED: "false"
       MCP_AUTH_MODE: "none"
     volumes:
@@ -875,6 +876,7 @@ cmd_start() {
                 _port=$((_port + 1))
             done
         fi
+        printf "  ${DIM}Note: UI connects to primary system (:8000) only. Use API ports for other systems.${RESET}\n"
     fi
     printf '\n'
 }
@@ -1287,6 +1289,7 @@ cmd_system_add() {
     [ -z "$_id" ] && die "System ID is required"
     _id=$(printf '%s' "$_id" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')
     [ -z "$_id" ] && die "System ID must contain alphanumeric characters"
+    [ "$_id" = "default" ] && die "System ID 'default' is reserved for the primary system"
     _system_id_exists "$_id" && die "System '$_id' already exists"
 
     _name=$(prompt_value "Display name" "$_id" "no")

@@ -23,6 +23,8 @@ from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SQL_TOOLS,
+    system_agent_id,
+    system_agent_name,
 )
 from agents.security_assistant import security_assistant
 from agents.utils.multi_system import (
@@ -104,8 +106,11 @@ async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
     return members
 
 
+TEAM_ID = "multi-system-security"
+
 multi_system_security_team = Team(
-    name="Multi-System Security Team",
+    id=system_agent_id(TEAM_ID),
+    name=system_agent_name("Multi-System Security Team"),
     mode=TeamMode.coordinate,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     description=(

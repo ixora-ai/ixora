@@ -23,6 +23,7 @@ from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
 from agents.base import _TEAM_DEFAULTS, get_model
+from agents.config import system_agent_id, system_agent_name
 from agents.ibmi_services import ibmi_services_agent
 from agents.knowledge_agent import knowledge_agent
 from agents.learn import get_team_learning
@@ -73,7 +74,7 @@ def _team_member(agent: Agent) -> Agent:
 # =============================================================================
 
 TEAM_ID = "ibmi-team"
-NAME = "IBM i Team"
+NAME = system_agent_name("IBM i Team")
 
 DESCRIPTION = """\
 Coordinated IBM i team with three specialists: Security (authority, library \
@@ -137,7 +138,7 @@ INSTRUCTIONS = [
 # =============================================================================
 
 ibmi_team = Team(
-    id=TEAM_ID,
+    id=system_agent_id(TEAM_ID),
     name=NAME,
     mode=TeamMode.coordinate,
     model=get_model(model_id="anthropic:claude-opus-4-6"),

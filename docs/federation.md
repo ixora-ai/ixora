@@ -45,18 +45,35 @@ When only one system is configured, Ixora generates a standard single-service co
 
 ### System Identity
 
-Agents are tagged with their system identity via two environment variables set per container:
+All registered components (agents, teams, and workflows) are tagged with their system identity via two environment variables set per container:
 
 | Variable | Purpose | Example |
 |----------|---------|---------|
-| `IXORA_SYSTEM_ID` | Appended to agent IDs | `default`, `oss` |
-| `IXORA_SYSTEM_NAME` | Appended to agent display names | `common1.iinthecloud.com` |
+| `IXORA_SYSTEM_ID` | Appended to component IDs | `default`, `oss` |
+| `IXORA_SYSTEM_NAME` | Appended to component display names | `common1.iinthecloud.com` |
 
 With `IXORA_SYSTEM_ID=oss` and `IXORA_SYSTEM_NAME=OSSBUILD.rzkh.de`:
 - Agent ID: `ibmi-security-assistant--oss`
 - Agent name: `IBM i Security Agent (OSSBUILD.rzkh.de)`
+- Team ID: `ibmi-team--oss`
+- Workflow ID: `security-assessment-v2--oss`
 
-When these variables are unset (single-system mode), agents use their canonical IDs and names with no suffix.
+When these variables are unset (single-system mode), components use their canonical IDs and names with no suffix.
+
+**Tagged components:**
+
+| Component | Base ID | Type |
+|-----------|---------|------|
+| Security Assistant | `ibmi-security-assistant` | Agent |
+| SQL Services | `ibmi-sql-services` | Agent |
+| Knowledge Agent | `ibmi-knowledge-agent` | Agent |
+| IBM i Team | `ibmi-team` | Team |
+| Multi-System Security | `multi-system-security` | Team |
+| Security Assessment | `security-assessment-v2` | Workflow |
+| Security Analyst | `ibmi-security-analyst` | Workflow agent |
+| Security Devil's Advocate | `ibmi-security-devils-advocate` | Workflow agent |
+
+Inline workflow agents (researcher, re-scanner, synthesizer) are workflow-internal and don't need tagging — they have no persistent ID or session state.
 
 ### Credential Storage
 
@@ -75,6 +92,12 @@ SYSTEM_OSS_PASS='...'
 ```
 
 The `ixora-systems.yaml` config file contains only non-sensitive data (system IDs, display names, agent selections).
+
+### Known Limitations
+
+- **UI connects to primary system only** — the agent-ui on port 3000 points to `http://localhost:8000` (the primary system). To interact with other systems, use their API ports directly (e.g., `http://localhost:8001`) or the Agno UI at `os.agno.com` pointed at the desired port.
+- **Port assignments are positional** — ports are assigned in order (8000, 8001, 8002...) based on system configuration order. Removing and re-adding systems changes port assignments. Don't hardcode ports in external load balancers.
+- **The `default` system ID is reserved** — the primary system from `ixora install` always uses ID `default`. The `system add` command blocks this ID.
 
 ## A2A Interface
 
