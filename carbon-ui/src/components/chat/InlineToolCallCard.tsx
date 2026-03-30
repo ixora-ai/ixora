@@ -86,6 +86,13 @@ export function InlineToolCallCard({
     if (isPendingConfirmation) setIsExpanded(true)
   }, [isPendingConfirmation])
 
+  // Reset isSubmitting when no longer pending confirmation
+  useEffect(() => {
+    if (!isPendingConfirmation) {
+      setIsSubmitting(false)
+    }
+  }, [isPendingConfirmation])
+
   const status = getToolStatus(toolCall, isInProgress, isPendingConfirmation)
   const statusColor = STATUS_COLORS[status]
   const statusLabel = STATUS_LABELS[status]
@@ -281,7 +288,12 @@ export function InlineToolCallCard({
                 onClick={(e) => {
                   e.stopPropagation()
                   setIsSubmitting(true)
-                  onApprove(toolCall)
+                  try {
+                    onApprove(toolCall)
+                  } finally {
+                    // Reset after a short delay to allow UI to update
+                    setTimeout(() => setIsSubmitting(false), 500)
+                  }
                 }}
               >
                 Approve
@@ -294,7 +306,12 @@ export function InlineToolCallCard({
                 onClick={(e) => {
                   e.stopPropagation()
                   setIsSubmitting(true)
-                  onReject(toolCall)
+                  try {
+                    onReject(toolCall)
+                  } finally {
+                    // Reset after a short delay to allow UI to update
+                    setTimeout(() => setIsSubmitting(false), 500)
+                  }
                 }}
               >
                 Reject

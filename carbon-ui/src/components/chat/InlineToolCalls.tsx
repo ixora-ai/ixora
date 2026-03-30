@@ -24,6 +24,13 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
   const continueRunFn = useStore((state) => state.continueRunFn)
   const [submittingId, setSubmittingId] = useState<string | null>(null)
 
+  // Reset submittingId when isPaused changes (run continues)
+  useState(() => {
+    if (!isPaused) {
+      setSubmittingId(null)
+    }
+  })
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
       {isPaused && (
@@ -128,9 +135,14 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                         kind="primary"
                         renderIcon={Checkmark}
                         disabled={submittingId !== null}
-                        onClick={() => {
+                        onClick={async () => {
                           setSubmittingId(toolCallId)
-                          continueRunFn([{ ...toolCall, confirmed: true }])
+                          try {
+                            await continueRunFn([{ ...toolCall, confirmed: true }])
+                          } finally {
+                            // Reset after a short delay to allow UI to update
+                            setTimeout(() => setSubmittingId(null), 500)
+                          }
                         }}
                       >
                         Approve
@@ -140,9 +152,14 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                         kind="danger--ghost"
                         renderIcon={Close}
                         disabled={submittingId !== null}
-                        onClick={() => {
+                        onClick={async () => {
                           setSubmittingId(toolCallId)
-                          continueRunFn([{ ...toolCall, confirmed: false }])
+                          try {
+                            await continueRunFn([{ ...toolCall, confirmed: false }])
+                          } finally {
+                            // Reset after a short delay to allow UI to update
+                            setTimeout(() => setSubmittingId(null), 500)
+                          }
                         }}
                       >
                         Reject

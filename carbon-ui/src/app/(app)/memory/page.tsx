@@ -1,5 +1,4 @@
 import { Cognitive } from '@carbon/icons-react'
-import { Tile } from '@carbon/react'
 
 export default function MemoryPage() {
   return (
@@ -12,26 +11,26 @@ export default function MemoryPage() {
         padding: '2rem'
       }}
     >
-      <Tile
+      <div
         style={{
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: '1rem',
-          padding: '3rem',
+          gap: '1.5rem',
+          padding: '2rem',
           textAlign: 'center',
           maxWidth: '400px',
           width: '100%'
         }}
       >
-        <Cognitive size={48} style={{ color: 'var(--cds-icon-secondary)' }} />
-        <h2 className="cds--heading-04" style={{ margin: 0 }}>
+        <Cognitive size={120} style={{ color: 'var(--cds-icon-secondary)' }} />
+        <h2 className="cds--heading-03" style={{ margin: 0, fontSize: '3.5rem', fontWeight: 600 }}>
           Memory
         </h2>
-        <p className="cds--body-short-01" style={{ color: 'var(--cds-text-secondary)', margin: 0 }}>
+        <p className="cds--body-long-01" style={{ color: 'var(--cds-text-secondary)', margin: 0, fontSize: '2.0rem' }}>
           Coming soon
         </p>
-      </Tile>
+      </div>
     </div>
   )
 }

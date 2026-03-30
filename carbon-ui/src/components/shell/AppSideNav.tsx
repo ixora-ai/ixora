@@ -36,7 +36,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Chat', href: '/chat', icon: Chat },
   { label: 'Studio', href: '/studio', icon: IbmWatsonStudio },
   { label: 'Knowledge', href: '/knowledge', icon: DataBase },
-  { label: 'Memory', href: '/memory', icon: Cognitive, hidden: true },
+  { label: 'Memory', href: '/memory', icon: Cognitive, hidden: false },
   { label: 'Sessions', href: '/sessions', icon: DataVolume },
   { label: 'Traces', href: '/traces', icon: Activity },
   { label: 'Metrics', href: '/metrics', icon: Dashboard, hidden: true }
