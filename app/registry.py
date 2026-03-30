@@ -115,7 +115,12 @@ _RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = ()
 
 _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.knowledge_agent", "knowledge_agent"),
-    ("agents.ibmi_services", "ibmi_services_agent"),
+    ("agents.system_health", "system_health_agent"),
+    ("agents.db_explorer", "db_explorer_agent"),
+    ("agents.db_performance", "db_performance_agent"),
+    ("agents.work_management", "work_management_agent"),
+    ("agents.system_config", "system_config_agent"),
+    ("agents.sql_service_guide", "sql_service_guide_agent"),
 )
 
 
@@ -218,7 +223,12 @@ TEAMS: dict[str, ComponentSpec] = {
         "ibmi_team",
         dependencies=(
             _agent_ref("agents.security_assistant"),
-            _agent_ref("agents.ibmi_services"),
+            _agent_ref("agents.system_health"),
+            _agent_ref("agents.db_explorer"),
+            _agent_ref("agents.db_performance"),
+            _agent_ref("agents.work_management"),
+            _agent_ref("agents.system_config"),
+            _agent_ref("agents.sql_service_guide"),
             _agent_ref("agents.knowledge_agent"),
             ref("knowledge", "ibmi-knowledge"),
             ref("knowledge", "security-knowledge"),
@@ -260,8 +270,13 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
 _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.security_assistant",
+    "agents.system_health",
+    "agents.db_explorer",
+    "agents.db_performance",
+    "agents.work_management",
+    "agents.system_config",
+    "agents.sql_service_guide",
     "agents.knowledge_agent",
-    "agents.ibmi_services",
 )
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {

@@ -408,3 +408,89 @@ This architecture benefits smaller models (Haiku-class):
   to the current task
 - When a procedure is too complex for a small model, the skill can be
   simplified without touching instructions or tool descriptions
+
+---
+
+## 4. Agent Inventory
+
+### Design Principles
+
+Each agent follows the **one-sentence rule**: if you can't describe what
+it does in one sentence, it has too many tools. Target 10-20 tools per
+agent. Skills provide depth — tools provide breadth.
+
+A previous attempt (28 archived agents in `_archive/`) split agents by
+individual toolset, producing agents that were "shallow — just thin
+wrappers around toolsets with no procedural knowledge." The three-layer
+architecture fixes this: skills encode domain expertise as testable,
+reusable procedures. Fewer, deeper agents beat many shallow ones.
+
+### Current Agents
+
+| Agent | ID | Tools | Skills | Mission |
+|---|---|---|---|---|
+| **System Health** | `ibmi-system-health` | 13 + Exa | health-check | Monitor performance and diagnose resource issues |
+| **Database Explorer** | `ibmi-db-explorer` | 15 | schema-exploration | Investigate schemas, objects, and data |
+| **DB Performance** | `ibmi-db-performance` | 11 + Exa | db-optimization | Optimize query performance and index strategy |
+| **Work Management** | `ibmi-work-management` | 15 + Exa | troubleshooting, sql-error-diagnosis | Manage jobs, locks, spool files, and operations |
+| **System Config** | `ibmi-system-config` | 15 + Exa | ptf-assessment | Understand system setup, PTFs, and maintenance |
+| **SQL Service Guide** | `ibmi-sql-service-guide` | 15 | sql-service-discovery | Help users discover and learn SQL Services |
+| **Security** | `ibmi-security-assistant` | 25 | authority-exposure, attack-vectors, system-audit, audit-journal-analysis | Investigate security posture across all domains |
+| **Knowledge** | `ibmi-knowledge-agent` | ~10 | — | Search curated documentation and knowledge bases |
+
+### Tool Allocation Rules
+
+- **SQL_TOOLS** (execute_sql, validate_query, describe_sql_object, etc.)
+  only go to agents whose domain requires schema exploration or ad-hoc SQL
+  (Database Explorer, DB Performance). Other agents use their curated MCP
+  tools exclusively.
+- **Exa** (web search) goes to agents where external research adds value
+  (health for error research, db perf for optimization articles, work
+  management because troubleshooting skills reference it, system config
+  for PTF advisories).
+- **Troubleshooting tools** (job_info, stack_info, object_lock_info, etc.)
+  live in Work Management as their natural home. Other agents redirect
+  troubleshooting questions there.
+- **Confirmation tools** are declared per-agent for any write operations
+  (execute_sql, execute_cl_command, execute_pase_command).
+
+### Scaling Model
+
+Adding new capability to Ixora:
+
+1. **Define a new toolset** in `tools/*.yaml` with self-sufficient descriptions
+2. **Create a focused agent** (10-20 tools, 1-3 skills, 30-60 line instructions)
+3. **Write skills** for the procedural knowledge the agent needs
+4. **Add to the team roster** in `teams/ibmi_team.py`
+5. **Register** in `app/registry.py`
+
+No existing agents change. No instruction bloat. Just add and compose.
+
+**When to split an agent:** If an agent exceeds 20 tools, covers two
+clearly distinct domains, or its instruction file exceeds 80 lines, it's
+time to split.
+
+**When to create a team:** If a user question requires outputs from
+multiple agents (e.g., "full security audit including performance impact"),
+compose agents into a team rather than overloading one agent.
+
+### Team Composition
+
+The **IBM i Team** (`teams/ibmi_team.py`) provides the single-chat UX:
+
+```
+User → IBM i Team (coordinator) → routes to specialist
+         ├── System Health Agent
+         ├── Database Explorer
+         ├── DB Performance Agent
+         ├── Work Management Agent
+         ├── System Configuration Agent
+         ├── SQL Service Guide
+         ├── Security Agent
+         └── Knowledge Agent
+```
+
+The team coordinator uses `TeamMode.coordinate` — it reads the user's
+question, delegates to the right specialist(s), and synthesizes the
+response. Each agent's `DESCRIPTION` field drives routing. Agents can
+operate standalone (via CLI, API) or as team members.

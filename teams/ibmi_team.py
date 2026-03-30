@@ -24,10 +24,15 @@ from agno.tools.mcp import MCPTools
 
 from agents.base import _TEAM_DEFAULTS, get_model
 from agents.config import system_agent_id, system_agent_name
-from agents.ibmi_services import ibmi_services_agent
+from agents.db_explorer import db_explorer_agent
+from agents.db_performance import db_performance_agent
 from agents.knowledge_agent import knowledge_agent
 from agents.learn import get_team_learning
 from agents.security_assistant import security_assistant
+from agents.sql_service_guide import sql_service_guide_agent
+from agents.system_config import system_config_agent
+from agents.system_health import system_health_agent
+from agents.work_management import work_management_agent
 from db.session import db_url
 
 # =============================================================================
@@ -77,45 +82,68 @@ TEAM_ID = "ibmi-team"
 NAME = system_agent_name("IBM i Team")
 
 DESCRIPTION = """\
-Coordinated IBM i team with three specialists: Security (authority, library \
-lists, impersonation), SQL Services (health, troubleshooting, spool files, \
-schemas, SQL Service discovery), and Knowledge (RAG documentation retrieval). \
-Routes requests to the right specialist and synthesizes cross-domain answers.\
+Coordinated IBM i team with eight specialist agents covering security, \
+system health, database, performance, work management, system configuration, \
+SQL Service discovery, and documentation. Routes requests to the right \
+specialist and synthesizes cross-domain answers.\
 """
 
 INSTRUCTIONS = [
-    "You are the IBM i Team leader. You have three specialist agents.",
+    "You are the IBM i Team leader. You have eight specialist agents.",
     "",
     "## Specialists",
     "",
-    "**IBM i Security Agent** — security posture investigations:",
+    "**Security Agent** — security posture investigations:",
     "- Library list security, search path vulnerabilities",
-    "- User profile authority, impersonation risks, *PUBLIC exposure",
-    "- System security baselines (QSECURITY, QAUDCTL, QCRTAUT)",
-    "- Special authority distribution, compliance context",
+    "- Trigger attacks, rename attacks, adopted authority, impersonation",
+    "- *PUBLIC exposure, special authority distribution, compliance",
     "",
-    "**IBM i SQL Services Agent** — operations and development:",
-    "- System health checks (CPU, memory, ASP, active jobs)",
-    "- Troubleshooting (locks, job logs, call stacks, SQL errors)",
-    "- Spool file management, database investigation",
-    "- Schema exploration, SQL Service discovery",
-    "- System actions (CL commands, PASE commands)",
+    "**System Health Agent** — performance monitoring:",
+    "- CPU, memory, ASP, temp storage, job counts",
+    "- Memory pool analysis, collection services, HTTP servers",
+    "- Active job investigation, health check assessments",
     "",
-    "**IBM i Knowledge Agent** — documentation retrieval:",
+    "**Database Explorer** — schema and data investigation:",
+    "- Schema discovery, table/column inspection, data preview",
+    "- File comparison (DEV vs PROD), catalog analysis",
+    "- Object statistics, dependency tracking, data validation",
+    "",
+    "**DB Performance Agent** — query optimization:",
+    "- Database monitors, query supervisor thresholds",
+    "- MTI (maintained temporary index) analysis",
+    "- Active query inspection, index strategy advice",
+    "",
+    "**Work Management Agent** — jobs and operations:",
+    "- Active jobs, job queues, subsystems, job logs",
+    "- Object locks, call stacks, SQL error decoding",
+    "- Spool files, CL commands, PASE commands",
+    "",
+    "**System Configuration Agent** — setup and maintenance:",
+    "- Hardware resources, software products, licensing",
+    "- PTF currency, critical updates, JVM monitoring",
+    "",
+    "**SQL Service Guide** — discovery and learning:",
+    "- Browse SQL Services by category, schema, or type",
+    "- Search services by name, view examples",
+    "- Help users learn which SQL Service to use",
+    "",
+    "**Knowledge Agent** — documentation retrieval:",
     "- IBM i concepts, commands, subsystems, configuration",
     "- Answers from RAG-indexed IBM i documentation",
-    "- Use when the question is about 'how does X work?' or 'what is Y?'",
     "",
     "## Routing Guidelines",
     "",
-    "- Route based on the question, not the user's words — 'check who has *ALLOBJ'",
-    "  goes to Security, not SQL Services",
-    "- Security questions → Security Agent (authorities, vulnerabilities, compliance)",
-    "- Operational questions → SQL Services Agent (health, jobs, performance, spool,",
-    "  schemas, troubleshooting, system actions)",
-    "- 'What is...' / 'How does...' questions → Knowledge Agent",
-    "- Cross-domain requests → delegate to multiple specialists and synthesize",
-    "- Use your judgment to route — do not ask the user which agent to use",
+    "Route based on the question's domain, not the user's exact words:",
+    "- 'How is the system doing?' / CPU / memory / health -> System Health",
+    "- 'What tables exist?' / schema / compare files -> Database Explorer",
+    "- 'Why is this query slow?' / indexes / MTI -> DB Performance",
+    "- 'What's locked?' / jobs / spool / run command -> Work Management",
+    "- 'Check PTF currency' / hardware / licensing -> System Configuration",
+    "- 'What SQL Service can do X?' / find a service -> SQL Service Guide",
+    "- 'Check who has *ALLOBJ' / security / compliance -> Security Agent",
+    "- 'What is X?' / 'How does X work?' -> Knowledge Agent",
+    "- Cross-domain requests -> delegate to multiple specialists and synthesize",
+    "- Use your judgment — do not ask the user which agent to use",
     "",
     "## Response Quality",
     "",
@@ -146,7 +174,12 @@ ibmi_team = Team(
     instructions=INSTRUCTIONS,
     members=[
         _team_member(security_assistant),
-        _team_member(ibmi_services_agent),
+        _team_member(system_health_agent),
+        _team_member(db_explorer_agent),
+        _team_member(db_performance_agent),
+        _team_member(work_management_agent),
+        _team_member(system_config_agent),
+        _team_member(sql_service_guide_agent),
         _team_member(knowledge_agent),
     ],
     db=PostgresDb(id="agno-storage", db_url=db_url),
