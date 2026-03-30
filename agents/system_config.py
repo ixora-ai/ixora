@@ -9,6 +9,7 @@ ad-hoc queries.
 Combines tools from multiple toolsets:
   - system_configuration  (hardware, software, licensing, JVMs, config status)
   - ptf_management        (PTF currency, outdated groups, critical updates)
+  - system_actions         (execute_cl_command, execute_pase_command)
   - CORE_SQL_TOOLS        (execute_sql, validate_query, describe_sql_object)
   - Exa MCP               (web search for PTF advisories and IBM documentation)
 
@@ -69,17 +70,20 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Tools — IBM i MCP tools (2 toolsets) + Exa web search
+# Tools — IBM i MCP tools (3 toolsets) + core SQL + Exa web search
 # =============================================================================
+
+WRITE_TOOLS = ["execute_cl_command", "execute_pase_command"]
 
 tools = collect_tools(
     mcp_tools(
         [
             "system_configuration",
             "ptf_management",
+            "system_actions",
         ],
         include_tools=CORE_SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + WRITE_TOOLS,
     ),
     exa_tools(),
 )

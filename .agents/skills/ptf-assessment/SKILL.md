@@ -21,6 +21,7 @@ Produces a severity-rated summary with prioritized maintenance recommendations.
 | HIPER/Security critical updates | `find_critical_ptf_updates` | ptf_management |
 | Details on a specific PTF group | `get_ptf_group_details` | ptf_management |
 | All installed PTF groups | `list_installed_ptf_groups` | ptf_management |
+| Verify a specific product's integrity | `execute_cl_command` | system_actions |
 
 ## Procedure
 
@@ -89,6 +90,37 @@ Structure the response as:
    - Groups most levels behind second
    - Technology Refreshes third
    - Note which groups require an IPL to activate
+
+## Product Integrity Check (via CL command)
+
+When the admin wants to verify a specific product's integrity (e.g., after
+a failed PTF install or suspected corruption), use `execute_cl_command`
+with `CHKPRDOPT` instead of the slow `check_product_options` SQL function.
+
+**Target a specific product:**
+```
+CHKPRDOPT PRDID(5770SS1) RLS(V7R4M0) OPTION(*BASE) LODID(*ALL) CHKSIG(*SIGNED) DETAIL(*FULL)
+```
+
+**Common product IDs:**
+- `5770SS1` — IBM i OS
+- `5770ST1` — DB2 for i
+- `5770DG1` — HTTP Server
+- `5770JV1` — Java
+- `5770WDS` — ILE compilers (RPG, COBOL, C/C++)
+
+**Parameters:**
+- `PRDID` — product ID (use `get_software_products` to find installed IDs)
+- `RLS` — release level (e.g., `V7R4M0`, or `*OPSYS` for current release)
+- `OPTION(*BASE)` — base option, or specific option number
+- `LODID(*ALL)` — check all loads
+- `CHKSIG(*SIGNED)` — verify digital signatures
+- `DETAIL(*FULL)` — full detail output
+
+**When to use this vs check_product_options:**
+- Specific product suspicion → `CHKPRDOPT` via CL (seconds, targeted)
+- Full system audit of all products → `check_product_options` SQL (minutes,
+  comprehensive — note: may timeout with default MCP settings)
 
 ## Critical Gotchas
 
