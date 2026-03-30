@@ -34,8 +34,10 @@ from agents.config import (
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
+    DOMAIN_RULES,
     FORMATTING,
     GUARDRAILS,
+    SQL_POLICY,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
@@ -89,6 +91,8 @@ Always `search_learnings` before saving.\
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
+    DOMAIN_RULES,
+    SQL_POLICY,
     SERVICES_LEARNING,
     FORMATTING,
     agent_id=AGENT_ID,

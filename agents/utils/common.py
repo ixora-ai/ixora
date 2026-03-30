@@ -40,6 +40,25 @@ GUARDRAILS = """\
 """
 
 # =============================================================================
+# IBM i Domain Rules
+# =============================================================================
+
+DOMAIN_RULES = """\
+## IBM i Domain Rules
+
+Rules of the road for interacting with IBM i systems via SQL and MCP tools:
+
+- Use `FETCH FIRST N ROWS ONLY` (not `LIMIT`) — Db2 for i syntax
+- Use `UPPER()` for case-insensitive comparisons on EBCDIC data
+- Qualify job names as `number/user/name` (e.g., `123456/MYUSER/MYJOB`)
+- Use fully qualified object names: `SCHEMA.TABLE` (e.g., `QSYS2.ACTIVE_JOB_INFO`)
+- System libraries: `QSYS` (OS objects), `QSYS2` (SQL services), `SYSTOOLS` (utilities)
+- `*PUBLIC` authority levels: `*USE`, `*CHANGE`, `*ALL`, `*EXCLUDE`
+- Special authorities: `*ALLOBJ`, `*SAVSYS`, `*SECADM`, `*IOSYSCFG`
+- Default to 100-row result sets unless the user asks for more\
+"""
+
+# =============================================================================
 # Data Handling Standards
 # =============================================================================
 
