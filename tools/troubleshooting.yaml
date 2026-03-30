@@ -45,13 +45,12 @@ tools:
     source: ibmi-system
     description: "Get detailed job attributes for active jobs filtered by user, status, or subsystem. Returns job name, status, type, subsystem, logging level, priority, and more. Useful for investigating specific jobs or finding all jobs for a user."
     statement: |
-      SELECT JOB_NAME, JOB_STATUS, JOB_TYPE, JOB_TYPE_ENHANCED,
-             JOB_SUBSYSTEM, AUTHORIZATION_NAME,
-             FUNCTION_TYPE, FUNCTION,
+      SELECT JOB_NAME, JOB_NAME_SHORT, JOB_USER, JOB_NUMBER,
+             JOB_STATUS, JOB_TYPE, JOB_TYPE_ENHANCED,
+             JOB_SUBSYSTEM, JOB_ACTIVE_TIME,
              MESSAGE_LOGGING_LEVEL, MESSAGE_LOGGING_SEVERITY,
-             MESSAGE_LOGGING_TEXT, RUN_PRIORITY,
-             CPU_TIME, TEMPORARY_STORAGE,
-             ELAPSED_INTERACTION_COUNT, ELAPSED_CPU_TIME
+             MESSAGE_LOGGING_TEXT, PEAK_TEMPORARY_STORAGE,
+             ALLOW_MULTIPLE_THREADS, DEFAULT_WAIT
       FROM TABLE(QSYS2.JOB_INFO(
         JOB_STATUS_FILTER => :status_filter,
         JOB_USER_FILTER => :user_filter
