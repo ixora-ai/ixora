@@ -9,21 +9,37 @@ sources:
 tools:
   system_status:
     source: ibmi-system
-    description: "Overall system performance statistics with CPU, memory, and I/O metrics"
+    description: |
+      First-call system health check. Returns CPU utilization (total,
+      interactive, batch, database), main storage size and usage, system
+      ASP capacity, active job counts, and temporary storage consumption.
+      Use as the starting point before drilling into memory_pools or
+      active_job_info for specifics. See also: system_activity for
+      real-time per-pool breakdowns.
     parameters: []
     statement: |
       SELECT * FROM TABLE(QSYS2.SYSTEM_STATUS(RESET_STATISTICS=>'YES',DETAILED_INFO=>'ALL')) X
 
   system_activity:
     source: ibmi-system
-    description: "Current system activity information including active jobs and resource utilization"
+    description: |
+      Real-time per-pool CPU utilization, database faulting, and active
+      thread counts. Unlike system_status (which gives overall
+      system-level metrics), this shows activity broken down by memory
+      pool for identifying which pool is under pressure right now.
+      See also: memory_pools for pool sizing and configuration.
     parameters: []
     statement: |
       SELECT * FROM TABLE(QSYS2.SYSTEM_ACTIVITY_INFO())
 
   remote_connections:
     source: ibmi-system
-    description: "Number of established remote connections to the system"
+    description: |
+      Count of established TCP connections from remote clients, excluding
+      loopback (127.0.0.1 and ::1). Use to gauge how many external
+      sessions (ODBC, SSH, FTP, HTTP) are active on the system. A sudden
+      spike can indicate runaway connection pooling or unauthorized
+      access.
     parameters: []
     statement: |
       SELECT COUNT(REMOTE_ADDRESS) as REMOTE_CONNECTIONS 
@@ -34,7 +50,13 @@ tools:
 
   memory_pools:
     source: ibmi-system
-    description: "Information about memory pool sizes and thread utilization"
+    description: |
+      Memory pool sizing, thread utilization, and faulting rates for
+      each pool (*MACHINE, *BASE, *INTERACT, *SPOOL, and user-defined
+      pools). Returns current/defined/reserved size, max active threads,
+      and current thread count. Use after system_status to drill into
+      pool-level memory pressure. See also: system_activity for
+      real-time per-pool CPU and faulting.
     parameters: []
     statement: |
       SELECT POOL_NAME, CURRENT_SIZE, DEFINED_SIZE, 
@@ -43,7 +65,13 @@ tools:
 
   temp_storage_buckets:
     source: ibmi-system
-    description: "Information about named temporary storage usage"
+    description: |
+      Named temporary storage bucket usage (current and peak sizes).
+      Temporary storage on IBM i is auxiliary storage used by jobs for
+      internal objects like open data paths and SQL cursors. High temp
+      storage often indicates runaway queries or jobs that are not
+      releasing resources. See also: unnamed_temp_storage for the
+      aggregate of unnamed buckets.
     parameters: []
     statement: |
       SELECT REPLACE(UPPER(REPLACE(GLOBAL_BUCKET_NAME, '*','')), ' ', '_') as NAME, 
@@ -53,7 +81,12 @@ tools:
 
   unnamed_temp_storage:
     source: ibmi-system
-    description: "Total usage of unnamed temporary storage buckets"
+    description: |
+      Aggregate current and peak size of unnamed temporary storage
+      buckets. Unnamed buckets are internal system allocations not tied
+      to a named category. Large unnamed temp storage usage can signal
+      system-level issues that are harder to trace to individual jobs.
+      See also: temp_storage_buckets for a breakdown by named category.
     parameters: []
     statement: |
       SELECT SUM(BUCKET_CURRENT_SIZE) as CURRENT_SIZE, 
@@ -63,7 +96,12 @@ tools:
 
   http_server:
     source: ibmi-system
-    description: "Performance metrics for HTTP servers including connections and request handling"
+    description: |
+      Performance metrics for all HTTP server instances running on IBM i
+      (Apache, IWS, etc.). Returns connections (normal and SSL),
+      active/idle threads, total requests, rejected requests, bytes
+      sent/received, and cache vs non-cache processing times. IBM i HTTP
+      servers power web services, REST APIs, and admin consoles.
     parameters: []
     statement: |
       SELECT SERVER_NAME CONCAT '_' CONCAT REPLACE(HTTP_FUNCTION, ' ','_') as SERVER_FUNC, 
@@ -75,7 +113,13 @@ tools:
 
   system_values:
     source: ibmi-system
-    description: "Current numeric system values that affect performance"
+    description: |
+      All system values (QSYS2.SYSTEM_VALUE_INFO) that have a numeric
+      value, including performance-relevant settings like QMAXACTLVL
+      (max active jobs), QBASACTLVL (base pool activity level), QMCHPOOL
+      (machine pool size), and QTOTJOB (total jobs). Use to verify
+      performance-related system configuration. Returns name/value pairs
+      only for values with non-null numeric data.
     parameters: []
     statement: |
       SELECT SYSTEM_VALUE_NAME, CURRENT_NUMERIC_VALUE 
@@ -84,14 +128,26 @@ tools:
 
   collection_services:
     source: ibmi-system
-    description: "Current configuration of Collection Services"
+    description: |
+      Current configuration of IBM i Collection Services, the built-in
+      performance data collection framework. Returns collection status,
+      interval, retention period, library, and active categories. Use to
+      verify that performance data collection is enabled and properly
+      configured before analyzing historical trends. See also:
+      collection_categories for per-category interval detail.
     parameters: []
     statement: |
       SELECT * FROM QSYS2.COLLECTION_SERVICES_INFO
 
   collection_categories:
     source: ibmi-system
-    description: "Collection Services category settings and intervals"
+    description: |
+      Per-category collection intervals for Collection Services. Shows
+      which data categories (e.g., *SYSLVL, *JOBMI, *POOL, *DISK, *IOP)
+      are being collected and at what interval. Use to verify granularity
+      of performance data collection or to check if a specific category
+      is active. See also: collection_services for overall Collection
+      Services status.
     parameters: []
     statement: |
       SELECT cs_category, cs_interval
@@ -102,7 +158,12 @@ tools:
 
   active_job_info:
     source: ibmi-system
-    description: "Find the top 10 consumers of CPU in the QUSRWRK and QSYSWRK subsystems"
+    description: |
+      Rank active jobs by CPU consumption to find the heaviest consumers.
+      Defaults to QUSRWRK and QSYSWRK subsystems (where most user work
+      and system server jobs run). Returns CPU time, job name, user,
+      function, type, status, and more. Use after system_status shows
+      high CPU to identify which specific jobs are responsible.
     parameters:
       - name: limit
         type: integer

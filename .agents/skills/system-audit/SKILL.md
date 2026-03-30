@@ -27,12 +27,23 @@ configured securely?" and "Is the application code safe?"
 2. Execute the returned SQL via `execute_sql` to gather the data
 3. Interpret results against baseline thresholds (see `baseline-thresholds.md`)
 
+## Tool Availability Note
+
+`introspect_security` and `execute_sql` are available to the security agent but
+are **not** part of the standard security MCP toolsets (`security_all`, etc.).
+`introspect_security` is a built-in Python tool that returns SQL recipes.
+`execute_sql` is a general-purpose MCP tool for running ad-hoc SQL. Both are
+registered on the agent directly and can be called alongside MCP toolset tools.
+
 ## Critical Gotchas
 
 - NAMING(*SQL) defaults DYNUSRPRF=*OWNER — injected SQL runs under the procedure
   owner's authority, not the caller's.
-- QTEMP objects are per-job and not visible to `parse_statement` — check for
-  procedures that build SQL from QTEMP tables.
+- QTEMP objects are per-job and invisible across jobs — check for procedures that
+  build SQL from QTEMP tables, as these cannot be inspected externally.
+- There is no `parse_statement` MCP tool. To analyze suspicious SQL for injection
+  patterns, use `execute_sql` with `qsys2.parse_statement()` as a SQL table
+  function (e.g., `SELECT * FROM TABLE(qsys2.parse_statement('...'))`).
 - `qsys2.qcmdexc` embedded in SELECT or WHERE clauses is the primary IBM i SQL
   injection vector — even SELECT-only access can execute CL commands.
 - Wrapped procedures are legitimate for IP protection — not all are malicious.
@@ -43,4 +54,4 @@ configured securely?" and "Is the application code safe?"
 - [Baseline Thresholds](./references/baseline-thresholds.md) — System value recommendations and introspect_security categories
 - [SQL Injection Detection](./references/sql-injection-detection.md) — Three injection surfaces with investigation procedures
 - [Obfuscation Analysis](./references/obfuscation-analysis.md) — Wrapped procedure investigation procedure
-- [SQL Examples](./references/system-audit.sql) — Working SQL for baseline checks, parse_statement, and audit prerequisites
+- [SQL Examples](./references/system-audit.sql) — Working SQL for baseline checks, qsys2.parse_statement() usage, and audit prerequisites

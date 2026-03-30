@@ -16,7 +16,14 @@ sources:
 tools:
   output_queue_entries:
     source: ibmi-system
-    description: "List spooled files (output queue entries) for a user. Shows spool file name, job, creation timestamp, size, and status. Uses the BASIC view for performance. Useful for managing print output and finding old spool files."
+    description: |
+      List pending print output (spooled files) for a user or all
+      users. Returns spool file name, job, creation timestamp, size,
+      page count, status, and output queue. Uses the BASIC view
+      (14 columns) for fast performance on busy systems. Filter by
+      user profile and status (READY, HELD, SAVED, PRINTING). Use
+      as the first step to survey spool files, then old_spool_files
+      to find age-based cleanup candidates.
     statement: |
       SELECT SPOOLED_FILE_NAME, JOB_NAME, USER_NAME,
              CREATE_TIMESTAMP, SIZE, STATUS,
@@ -50,7 +57,14 @@ tools:
 
   old_spool_files:
     source: ibmi-system
-    description: "Find spool files older than a specified number of days. Useful for identifying cleanup candidates."
+    description: |
+      Find aged spool files for cleanup planning. Returns spool files
+      older than a specified number of days, ordered oldest first.
+      Always review results before deletion — this is a discovery
+      tool, not a delete tool. The age threshold is relative to the
+      current timestamp. Use after output_queue_entries to narrow
+      scope, or directly with a days_old threshold (e.g., 90) to
+      find cleanup candidates across all users.
     statement: |
       SELECT SPOOLED_FILE_NAME, JOB_NAME, USER_NAME,
              CREATE_TIMESTAMP, SIZE, STATUS,

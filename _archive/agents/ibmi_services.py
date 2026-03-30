@@ -34,8 +34,10 @@ from agents.config import (
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
+    DOMAIN_RULES,
     FORMATTING,
     GUARDRAILS,
+    SQL_POLICY,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
@@ -89,6 +91,8 @@ Always `search_learnings` before saving.\
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
+    DOMAIN_RULES,
+    SQL_POLICY,
     SERVICES_LEARNING,
     FORMATTING,
     agent_id=AGENT_ID,
@@ -122,6 +126,24 @@ tools = collect_tools(
 )
 
 # =============================================================================
+# Skills — Operations-scoped procedural knowledge (loaded on demand)
+# =============================================================================
+
+SERVICES_SKILLS = [
+    "health-check",
+    "troubleshooting",
+    "schema-exploration",
+    "sql-service-discovery",
+    "sql-error-diagnosis",
+]
+
+skills = Skills(
+    loaders=[
+        LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in SERVICES_SKILLS
+    ]
+)
+
+# =============================================================================
 # Agent Instance
 # =============================================================================
 
@@ -132,7 +154,7 @@ ibmi_services_agent = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
-    skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
+    skills=skills,
     db=PostgresDb(id="agno-storage", db_url=db_url),
     learning=get_agent_learning(Namespace.IBMI_SERVICES),
     **_AGENT_DEFAULTS,

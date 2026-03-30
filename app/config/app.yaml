@@ -1,5 +1,29 @@
 chat:
   quick_prompts:
+    ibmi-system-health:
+      - "Give me a full system health check"
+      - "What's consuming the most CPU right now?"
+      - "Check memory pool sizes and faulting rates"
+    ibmi-db-explorer:
+      - "What tables are in the QIWS library?"
+      - "Compare CUSTMAST between DEVLIB and PRODLIB"
+      - "Find unused objects in MYLIB"
+    ibmi-db-performance:
+      - "Are there any maintained temporary indexes?"
+      - "Show me the query supervisor thresholds"
+      - "What queries are running right now?"
+    ibmi-work-management:
+      - "What's locking object CUSTMAST?"
+      - "Show me active jobs for user DEVUSER"
+      - "List spool files older than 30 days"
+    ibmi-system-config:
+      - "Check my PTF currency"
+      - "What software products are installed?"
+      - "Show hardware resource details"
+    ibmi-sql-service-guide:
+      - "What SQL Services are available for performance?"
+      - "Show me an example for SYSTEM_STATUS"
+      - "Find a SQL Service for job management"
     ibmi-knowledge-agent:
       - "What is a job queue in IBM i?"
       - "How does QSECURITY work?"

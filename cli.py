@@ -24,15 +24,31 @@ class AgentSpec:
 
 
 AGENTS: dict[str, AgentSpec] = {
-    # Agents
-    "security-assistant": AgentSpec(
+    "security": AgentSpec(
         "agents.security_assistant", "security_assistant", "IBM i Security Agent"
+    ),
+    "system-health": AgentSpec(
+        "agents.system_health", "system_health_agent", "IBM i System Health Agent"
+    ),
+    "db-explorer": AgentSpec(
+        "agents.db_explorer", "db_explorer_agent", "IBM i Database Explorer"
+    ),
+    "db-performance": AgentSpec(
+        "agents.db_performance", "db_performance_agent", "IBM i DB Performance Agent"
+    ),
+    "work-management": AgentSpec(
+        "agents.work_management", "work_management_agent", "IBM i Work Management Agent"
+    ),
+    "system-config": AgentSpec(
+        "agents.system_config",
+        "system_config_agent",
+        "IBM i System Configuration Agent",
+    ),
+    "sql-guide": AgentSpec(
+        "agents.sql_service_guide", "sql_service_guide_agent", "IBM i SQL Service Guide"
     ),
     "knowledge": AgentSpec(
         "agents.knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent (RAG)"
-    ),
-    "ibmi-services": AgentSpec(
-        "agents.ibmi_services", "ibmi_services_agent", "IBM i SQL Services Agent"
     ),
 }
 
@@ -44,7 +60,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "-a",
         "--agent",
-        default="security-researcher",
+        default="system-health",
         choices=sorted(AGENTS.keys()),
         help="Agent key to start with.",
     )

@@ -24,8 +24,8 @@ See `audit-journal.sql` for the prerequisite check query.
 
 ## High-Priority Entry Types
 
-| Type | Function | Use When |
-|------|----------|----------|
+| Type | SYSTOOLS Table Function | Use When |
+|------|-------------------------|----------|
 | AF | `SYSTOOLS.AUDIT_JOURNAL_AF` | Investigating brute force, unauthorized access |
 | PS | `SYSTOOLS.AUDIT_JOURNAL_PS` | Detecting impersonation / profile swap attacks |
 | SV | `SYSTOOLS.AUDIT_JOURNAL_SV` | Detecting security configuration drift |

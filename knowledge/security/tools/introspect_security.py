@@ -17,6 +17,13 @@ def create_introspect_security_tool() -> Function:
     def introspect_security(category: str = "all") -> str:
         """Get pre-built SQL recipes for IBM i security configuration inspection.
 
+        Use this tool for baseline configuration snapshots (system values,
+        password policy, audit settings, authority summaries). For targeted
+        vulnerability detection (file permissions, impersonation, trigger
+        attacks), use the security_all toolset tools instead. Call early in
+        an assessment to establish the security baseline, then switch to
+        targeted tools for deep dives into specific findings.
+
         Args:
             category: One of 'security_level', 'password', 'audit', 'authority',
                 'wrapped_procedures', or 'all'.

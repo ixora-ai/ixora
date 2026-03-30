@@ -21,6 +21,11 @@ remotes:
     base_url: http://agentos-api:8000
     agent_ids:
       - ibmi-security-assistant
-      - ibmi-sql-services
+      - ibmi-system-health
+      - ibmi-db-explorer
+      - ibmi-db-performance
+      - ibmi-work-management
+      - ibmi-system-config
+      - ibmi-sql-service-guide
       - ibmi-knowledge-agent
     timeout: 120.0

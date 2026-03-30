@@ -48,7 +48,12 @@ Core mission instructions live in markdown files under `agents/instructions/`:
 | File | Agent |
 |------|-------|
 | `agents/instructions/ibmi-security-assistant.md` | Security Agent |
-| `agents/instructions/ibmi-sql-services.md` | SQL Services Agent |
+| `agents/instructions/ibmi-system-health.md` | System Health Agent |
+| `agents/instructions/ibmi-db-explorer.md` | Database Explorer |
+| `agents/instructions/ibmi-db-performance.md` | DB Performance Agent |
+| `agents/instructions/ibmi-work-management.md` | Work Management Agent |
+| `agents/instructions/ibmi-system-config.md` | System Configuration Agent |
+| `agents/instructions/ibmi-sql-service-guide.md` | SQL Service Guide |
 | `agents/instructions/ibmi-knowledge-agent.md` | Knowledge Agent |
 
 `build_instructions()` in `agents/utils/common.py` loads the mission from file via `agent_id=` and composes it with shared blocks (GUARDRAILS, LEARNING, SQL_POLICY, etc.). Agent-specific instruction blocks (e.g., SECURITY_LEARNING) remain inline in the agent file.
@@ -90,7 +95,12 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 | Agent ID | Name | Domain | File | Learning Namespace |
 |----------|------|--------|------|-------------------|
 | `ibmi-security-assistant` | IBM i Security Agent | Security | `agents/security_assistant.py` | `security_research` |
-| `ibmi-sql-services` | IBM i SQL Services Agent | Operations / Database | `agents/ibmi_services.py` | `ibmi_services` |
+| `ibmi-system-health` | System Health Agent | Operations | `agents/system_health.py` | `health` |
+| `ibmi-db-explorer` | Database Explorer | Database | `agents/db_explorer.py` | `db_util` |
+| `ibmi-db-performance` | DB Performance Agent | Database | `agents/db_performance.py` | `db_perf` |
+| `ibmi-work-management` | Work Management Agent | Operations | `agents/work_management.py` | `jobs` |
+| `ibmi-system-config` | System Configuration Agent | Operations | `agents/system_config.py` | `sys_config` |
+| `ibmi-sql-service-guide` | SQL Service Guide | Operations | `agents/sql_service_guide.py` | `sysadmin` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | Documentation (RAG) | `agents/knowledge_agent.py` | `knowledge` |
 
 ### IBM i Security Agent
@@ -99,11 +109,29 @@ Investigates IBM i security posture across 12 attack domains: library list vulne
 
 **Toolsets:** `library_list_all` (8 tools), `security_all` (17 tools), SQL tools, Exa web search, `introspect_security`, `save_finding`
 
-### IBM i SQL Services Agent
+### System Health Agent
 
-Gateway to IBM i SQL Services — translates natural language into QSYS2/SYSTOOLS calls for system health, troubleshooting, spool files, database investigation, schema exploration, and SQL Service discovery. Includes CL command and PASE command execution.
+Monitors IBM i system health — CPU, memory, ASP, temp storage, and job counts. First responder for "how is the system doing?" questions.
 
-**Toolsets:** `performance`, `daily_health`, `troubleshooting`, `spool_basic`, `database_investigation`, `db_utility`, `sysadmin_discovery`, `sysadmin_browse`, `sysadmin_search`, `system_actions`, SQL tools, Exa web search
+### Database Explorer
+
+Investigates Db2 for i schemas, tables, views, indexes, and object definitions. Handles database navigation and structure discovery.
+
+### DB Performance Agent
+
+Analyzes Db2 for i query performance — plan cache, index advisors, long-running SQL, and wait statistics.
+
+### Work Management Agent
+
+Manages IBM i jobs, subsystems, job queues, and output queues. Investigates job locks, job logs, and active job performance.
+
+### System Configuration Agent
+
+Inspects and documents IBM i system values, network attributes, PTFs, and system configuration.
+
+### SQL Service Guide
+
+Discovers and explains IBM i SQL Services (QSYS2/SYSTOOLS views and procedures). Helps users find the right SQL Service for their task.
 
 ### IBM i Knowledge Agent
 

@@ -376,7 +376,7 @@ APISVC
 
         _cur_id="default"
         _cur_name="$_primary_host"
-        _cur_agents="ibmi-security-assistant, ibmi-sql-services, ibmi-knowledge-agent"
+        _cur_agents="ibmi-security-assistant, ibmi-system-health, ibmi-db-explorer, ibmi-db-performance, ibmi-work-management, ibmi-system-config, ibmi-sql-service-guide, ibmi-knowledge-agent"
         _emit_ms_system
     fi
 
@@ -1305,23 +1305,27 @@ cmd_system_add() {
 
     printf '\n'
 
+    _ALL_OPS_AGENTS="ibmi-system-health, ibmi-db-explorer, ibmi-db-performance, ibmi-work-management, ibmi-system-config, ibmi-sql-service-guide"
+
     info "Select agents for this system"
     printf '\n'
-    printf "  ${BOLD}1)${RESET} All agents (security, sql-services, knowledge)\n"
-    printf "  ${BOLD}2)${RESET} Security + SQL Services\n"
+    printf "  ${BOLD}1)${RESET} All agents (security, operations, knowledge)\n"
+    printf "  ${BOLD}2)${RESET} Security + Operations\n"
     printf "  ${BOLD}3)${RESET} Security only\n"
-    printf "  ${BOLD}4)${RESET} SQL Services only\n"
+    printf "  ${BOLD}4)${RESET} Operations only (health, database, work mgmt, config)\n"
+    printf "  ${BOLD}5)${RESET} Knowledge only\n"
     printf '\n'
     printf "${CYAN}  Choose${RESET} [1]: "
     read -r _agent_choice
     _agent_choice="${_agent_choice:-1}"
 
     case "$_agent_choice" in
-        1) _agents="ibmi-security-assistant, ibmi-sql-services, ibmi-knowledge-agent" ;;
-        2) _agents="ibmi-security-assistant, ibmi-sql-services" ;;
+        1) _agents="ibmi-security-assistant, ${_ALL_OPS_AGENTS}, ibmi-knowledge-agent" ;;
+        2) _agents="ibmi-security-assistant, ${_ALL_OPS_AGENTS}" ;;
         3) _agents="ibmi-security-assistant" ;;
-        4) _agents="ibmi-sql-services" ;;
-        *) _agents="ibmi-security-assistant, ibmi-sql-services, ibmi-knowledge-agent" ;;
+        4) _agents="${_ALL_OPS_AGENTS}" ;;
+        5) _agents="ibmi-knowledge-agent" ;;
+        *) _agents="ibmi-security-assistant, ${_ALL_OPS_AGENTS}, ibmi-knowledge-agent" ;;
     esac
 
     # Credentials in .env only

@@ -62,6 +62,7 @@ services:
       - MCP_RATE_LIMIT_MAX_REQUESTS=5000
       - MCP_RATE_LIMIT_WINDOW_MS=60000
       - MCP_RATE_LIMIT_SKIP_DEV=true
+      - MCP_POOL_QUERY_TIMEOUT_MS=120000
       # Auth disabled by default; use --profile auth to enable
       - IBMI_ENABLE_DEFAULT_TOOLS=true
       - MCP_AUTH_MODE=none

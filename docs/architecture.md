@@ -132,14 +132,24 @@ ixora/
 │   ├── config.py                       # Agent constants (model IDs, tool lists)
 │   ├── instructions/                   # Markdown mission files per agent
 │   │   ├── ibmi-security-assistant.md
-│   │   ├── ibmi-sql-services.md
+│   │   ├── ibmi-system-health.md
+│   │   ├── ibmi-db-explorer.md
+│   │   ├── ibmi-db-performance.md
+│   │   ├── ibmi-work-management.md
+│   │   ├── ibmi-system-config.md
+│   │   ├── ibmi-sql-service-guide.md
 │   │   └── ibmi-knowledge-agent.md
 │   ├── utils/
 │   │   ├── common.py                   # Shared instruction blocks, build_instructions()
 │   │   └── toolsets.py                 # mcp_tools(), exa_tools(), collect_tools()
 │   ├── learn/                          # Learning infrastructure
 │   ├── security_assistant.py           # IBM i Security Agent
-│   ├── ibmi_services.py                # IBM i SQL Services Agent
+│   ├── system_health.py                # System Health Agent
+│   ├── db_explorer.py                  # Database Explorer
+│   ├── db_performance.py               # DB Performance Agent
+│   ├── work_management.py              # Work Management Agent
+│   ├── system_config.py                # System Configuration Agent
+│   ├── sql_service_guide.py            # SQL Service Guide
 │   └── knowledge_agent.py             # IBM i Knowledge Agent
 ├── teams/
 │   ├── ibmi_team.py                    # Coordinator team (3 specialists)

@@ -14,7 +14,14 @@ sources:
 tools:
   joblog_info:
     source: ibmi-system
-    description: "Retrieve job log messages for a specific job or the current job. Shows message timestamps, IDs, types, text, and originating programs. Use job_name '*' for the current job's log."
+    description: |
+      Troubleshoot job errors by retrieving job log messages. Returns
+      message ID, type, severity, text, second-level text, and the
+      originating program/module/procedure. Use job_name '*' for the
+      current job; otherwise pass a qualified name (number/user/name).
+      Filter by message_type_filter: 'ESCAPE' for errors, 'DIAGNOSTIC'
+      for warnings, 'COMPLETION' for success confirmations. Use after
+      job_info to investigate why a specific job failed or is stuck.
     statement: |
       SELECT MESSAGE_TIMESTAMP, MESSAGE_ID, MESSAGE_TYPE,
              SEVERITY, MESSAGE_TEXT, MESSAGE_SECOND_LEVEL_TEXT,
@@ -47,7 +54,15 @@ tools:
 
   system_value_lookup:
     source: ibmi-system
-    description: "Look up system values by name pattern. Returns both numeric and character values. Use patterns like '%LMT%' for limit-related values, '%SEC%' for security, '%LOG%' for logging."
+    description: |
+      Find system configuration values by name pattern using LIKE
+      syntax (use % as wildcard). Returns both numeric and character
+      values — unlike system_values in the performance toolset which
+      returns only numeric values for all settings, this tool searches
+      by pattern for targeted lookup. Useful patterns: '%SEC%' for
+      security, '%LOG%' for logging, '%LMT%' for limits, '%AUD%'
+      for auditing. Use when investigating a specific config area
+      rather than reviewing all settings.
     statement: |
       SELECT SYSTEM_VALUE_NAME,
              CURRENT_NUMERIC_VALUE,

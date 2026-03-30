@@ -9,7 +9,13 @@ sources:
 tools:
   list_active_jobs:
     source: ibmi-system
-    description: "List active jobs with CPU usage, status, and thread counts. Optionally filter by subsystem name."
+    description: |
+      Find active jobs ranked by CPU consumption, with optional
+      subsystem filtering. Returns job name, type, status, subsystem,
+      function, CPU time, temp storage, thread count, and run priority
+      via QSYS2.ACTIVE_JOB_INFO. Use to identify heavy CPU consumers
+      or survey a specific subsystem's workload. For deeper job-level
+      detail on a single job, use get_job_info instead.
     parameters:
       - name: subsystem
         type: string
@@ -30,7 +36,14 @@ tools:
 
   get_job_info:
     source: ibmi-system
-    description: "Get detailed information about a specific job by its qualified job name (number/user/name)."
+    description: |
+      Retrieve comprehensive attributes for a single job identified
+      by its qualified name (number/user/name). Returns 50+ columns
+      from QSYS2.GET_JOB_INFO including status, type, subsystem,
+      run priority, logging settings, date/time config, CCSID, and
+      job queue details. Use when you already know the job name and
+      need full detail. To find jobs first, use list_active_jobs or
+      the troubleshooting job_info tool.
     parameters:
       - name: job_name
         type: string
@@ -41,17 +54,31 @@ tools:
 
   list_scheduled_jobs:
     source: ibmi-system
-    description: "List all scheduled jobs with their schedule dates, times, frequency, and status."
+    description: |
+      List all entries from the IBM i job scheduler
+      (QSYS2.SCHEDULED_JOB_INFO). Returns scheduled job name,
+      scheduled date/time, frequency (e.g. *WEEKLY, *MONTHLY),
+      relative days of month, status, and description. Use to audit
+      batch scheduling, verify nightly jobs are configured, or check
+      if a scheduled job is held. Does NOT show ad-hoc submitted
+      jobs — use list_active_jobs or list_job_queues for those.
     parameters: []
     statement: |
-      SELECT SCHEDULED_JOB_NAME, SCHEDULE_DATE, SCHEDULE_TIME, STATUS,
-             FREQUENCY, RELATIVE_DAY_OF_MONTH, DESCRIPTION
+      SELECT SCHEDULED_JOB_NAME, SCHEDULED_DATE, SCHEDULED_TIME, STATUS,
+             FREQUENCY, RELATIVE_DAYS_OF_MONTH, DESCRIPTION
       FROM QSYS2.SCHEDULED_JOB_INFO
-      ORDER BY SCHEDULE_DATE, SCHEDULE_TIME
+      ORDER BY SCHEDULED_DATE, SCHEDULED_TIME
 
   list_subsystems:
     source: ibmi-system
-    description: "List active subsystems with aggregated job counts, CPU time, temporary storage, and thread totals."
+    description: |
+      Subsystem-level summary showing aggregated job counts, total
+      CPU time, temp storage, and thread counts per active subsystem.
+      Built from QSYS2.ACTIVE_JOB_INFO with GROUP BY SUBSYSTEM. Use
+      as an overview to spot which subsystem is consuming the most
+      resources, then drill into list_active_jobs with a subsystem
+      filter for job-level detail. Only shows subsystems with at
+      least one active job.
     parameters: []
     statement: |
       SELECT SUBSYSTEM, COUNT(*) AS JOB_COUNT,
@@ -65,7 +92,15 @@ tools:
 
   list_job_queues:
     source: ibmi-system
-    description: "List job queues with their status, job counts, and active/held/released job breakdowns."
+    description: |
+      List all job queues from QSYS2.JOB_QUEUE_INFO with their
+      status, owning subsystem, total job count, maximum active
+      jobs, and breakdown of active/held/released jobs. Use to
+      find queues with held jobs, verify queue capacity, or check
+      if a subsystem's job queue is accepting work. Results are
+      ordered by job count descending. For jobs waiting on a
+      specific queue, use the troubleshooting job_info tool with
+      status_filter '*JOBQ'.
     parameters: []
     statement: |
       SELECT JOB_QUEUE_NAME, JOB_QUEUE_LIBRARY, SUBSYSTEM_NAME,
@@ -76,7 +111,15 @@ tools:
 
   get_job_log_entries:
     source: ibmi-system
-    description: "Retrieve recent job log entries for a specific job, ordered by most recent first."
+    description: |
+      Retrieve the 50 most recent job log messages for a specific
+      job via QSYS2.JOBLOG_INFO. Returns message ID, type, text,
+      second-level help text, sending program/module, and timestamp.
+      Use to diagnose why a job failed, is in MSGW status, or is
+      behaving unexpectedly. Requires the qualified job name
+      (number/user/name) — find it first with list_active_jobs or
+      the troubleshooting job_info tool. Authority: no auth needed
+      for your own jobs; *JOBCTL for other users' jobs.
     parameters:
       - name: job_name
         type: string
@@ -92,7 +135,11 @@ tools:
 toolsets:
   job_management:
     title: "Job Management Tools"
-    description: "Tools for monitoring and inspecting IBM i jobs, subsystems, job queues, and job logs."
+    description: |
+      Tools for monitoring and inspecting IBM i jobs, subsystems,
+      job queues, and job logs. Covers active job analysis,
+      individual job detail, scheduled jobs, subsystem summaries,
+      queue status, and job log retrieval.
     tools:
       - list_active_jobs
       - get_job_info

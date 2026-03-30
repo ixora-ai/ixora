@@ -9,7 +9,14 @@ sources:
 tools:
   list_sysfiles:
     source: ibmi-system
-    description: "List database files and their attributes from QSYS2.SYSFILES. Shows file name, library, type, record length, reuse deleted records setting, and more. Use this for an inventory of files in a library or to check file-level attributes like REUSEDLT."
+    description: |
+      Inventory database files in a library. Returns file name,
+      library, file type, text description, record length, REUSEDLT
+      setting, member count, and native type from QSYS2.SYSFILES.
+      Use this as the first step when exploring an unfamiliar
+      library before drilling into get_member_statistics for
+      per-member detail (including row counts). For column-level
+      schema info, use describe_sql_object instead.
     parameters:
       - name: library_filter
         type: string
@@ -20,12 +27,13 @@ tools:
         description: "Maximum number of files to return."
         default: 100
     statement: |
-      SELECT TABLE_NAME AS FILE_NAME, LIB_NAME AS LIBRARY, FILE_TYPE,
-             TABLE_TEXT AS DESCRIPTION, RECORD_LENGTH, REUSEDLT,
-             NUMBER_ROWS, MBR_COUNT, CCSID
+      SELECT TABLE_NAME AS FILE_NAME, TABLE_SCHEMA AS LIBRARY, FILE_TYPE,
+             TEXT_DESCRIPTION AS DESCRIPTION, RECORD_LENGTH,
+             REUSE_DELETED_RECORDS AS REUSEDLT, NUMBER_MEMBERS,
+             NATIVE_TYPE
         FROM QSYS2.SYSFILES
-        WHERE :library_filter = '*ALL' OR LIB_NAME = UPPER(:library_filter)
-        ORDER BY LIB_NAME, TABLE_NAME
+        WHERE :library_filter = '*ALL' OR TABLE_SCHEMA = UPPER(:library_filter)
+        ORDER BY TABLE_SCHEMA, TABLE_NAME
         FETCH FIRST :limit ROWS ONLY
     security:
       readOnly: true
@@ -37,7 +45,14 @@ tools:
 
   get_member_statistics:
     source: ibmi-system
-    description: "Get member-level statistics from QSYS2.SYSMEMBERSTAT including row counts, deleted rows, last used timestamp, and data size. Useful for identifying unused or bloated members within physical files."
+    description: |
+      Per-member storage and activity statistics. Returns row count,
+      deleted row count, data size in bytes, last-used timestamp,
+      last-change timestamp, and last-save timestamp from
+      QSYS2.SYSMEMBERSTAT. Use to find unused members (stale
+      LAST_USED_TIMESTAMP), bloated files (high NUMBER_DELETED_ROWS),
+      or unsaved members. Unlike list_sysfiles which shows file-level
+      attributes, this drills into individual member partitions.
     parameters:
       - name: schema_filter
         type: string
@@ -70,7 +85,16 @@ tools:
 
   analyze_catalog:
     source: ibmi-system
-    description: "Analyze the SQL catalog for inconsistencies using QSYS2.ANALYZE_CATALOG. Checks for constraint mismatches (DBXREF), orphan objects, or other catalog anomalies in a given library. Useful for database health checks."
+    description: |
+      Check the SQL catalog for internal inconsistencies via
+      QSYS2.ANALYZE_CATALOG. The DBXREF option verifies that
+      constraint definitions in *FILE objects match the database
+      cross-reference tables -- catches orphaned constraints and
+      mismatched catalog entries that RCLDBXREF *CHECK alone may
+      miss. Returns severity, category, and description for each
+      issue found; no rows means the catalog is clean. Requires
+      *ALLOBJ authority. May block briefly while DBXREF server
+      jobs finish in-progress work.
     parameters:
       - name: option
         type: string
@@ -101,7 +125,15 @@ tools:
 
   compare_file:
     source: ibmi-system
-    description: "Compare data and attributes between two copies of a file using QSYS2.COMPARE_FILE. Compares structure, triggers, constraints, and data differences between files in two libraries — ideal for verifying test vs. production parity."
+    description: |
+      Diff two copies of a database file across libraries using
+      QSYS2.COMPARE_FILE. Returns one row per attribute or data
+      difference, showing the attribute name and each file's value.
+      Compares structure, triggers, constraints, and row-level data
+      by default. Ideal for verifying test-vs-production parity or
+      confirming a save/restore was clean. No rows returned means
+      the files are identical. Both files must exist and cannot be
+      the same object; caller needs *OBJOPR and *READ on each.
     parameters:
       - name: library1
         type: string
@@ -142,7 +174,15 @@ tools:
 
   find_related_objects:
     source: ibmi-system
-    description: "Find all objects dependent on a specific file using SYSTOOLS.RELATED_OBJECTS. Returns views, logical files, indexes, triggers, constraints, and programs that reference the file — essential for impact analysis before changes."
+    description: |
+      Impact analysis for a database file via
+      SYSTOOLS.RELATED_OBJECTS. Recursively walks the catalog to
+      return every dependent object: views, logical files, indexes,
+      triggers, foreign keys, MQTs, masks, permissions, functions,
+      procedures, and global variables. Use before altering or
+      dropping a file to understand the blast radius. Returns
+      SQL_OBJECT_TYPE, schema, owner, and last-altered timestamp
+      for each dependent. No rows means no recorded dependencies.
     parameters:
       - name: library_name
         type: string
@@ -173,7 +213,16 @@ tools:
 
   validate_data:
     source: ibmi-system
-    description: "Validate the content of a database file using SYSTOOLS.VALIDATE_DATA. Checks for data integrity issues such as invalid numeric data, truncation, or encoding problems. Use this to verify data quality after migrations or conversions."
+    description: |
+      Scan a file for invalid packed/zoned numeric data using
+      SYSTOOLS.VALIDATE_DATA. Returns the relative record number,
+      column name, SQL warning code, reason code, and warning text
+      for each bad row found (typically SQL0802 reason 6 for invalid
+      numeric digits). Essential after data migrations, CPYF
+      operations, or loading external data where packed fields may
+      contain non-numeric bytes. No rows returned means all data
+      is valid. Can be slow on large files -- test on smaller
+      tables first.
     parameters:
       - name: library_name
         type: string
