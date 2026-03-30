@@ -553,10 +553,12 @@ const useAIChatStreamHandler = () => {
         tool_call_id: tc.tool_call_id,
         tool_name: tc.tool_name,
         tool_args: tc.tool_args,
+        result: tc.result,
         confirmed: tc.confirmed,
         confirmation_note: tc.confirmation_note,
         requires_confirmation: tc.requires_confirmation,
-        approval_id: tc.approval_id
+        approval_id: tc.approval_id,
+        external_execution_required: tc.external_execution_required,
       }))
 
       const formData = new FormData()
@@ -568,6 +570,9 @@ const useAIChatStreamHandler = () => {
       if (authToken) {
         headers['Authorization'] = `Bearer ${authToken}`
       }
+
+      // Track the last cumulative chunk content so we can extract only the delta
+      let lastContinueContent = ''
 
       // Create new AbortController for the continued stream
       const controller = new AbortController()
@@ -626,7 +631,10 @@ const useAIChatStreamHandler = () => {
                   lastMessage.role === 'agent' &&
                   typeof chunk.content === 'string'
                 ) {
-                  lastMessage.content = chunk.content
+                  // Chunks are cumulative — extract only the new delta and append
+                  const uniqueContent = chunk.content.replace(lastContinueContent, '')
+                  lastMessage.content += uniqueContent
+                  lastContinueContent = chunk.content
                   lastMessage.tool_calls = processChunkToolCalls(
                     chunk,
                     lastMessage.tool_calls

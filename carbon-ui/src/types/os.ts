@@ -16,6 +16,7 @@ export interface ToolCall {
   confirmed?: boolean
   confirmation_note?: string
   approval_id?: string
+  external_execution_required?: boolean
 }
 
 export interface ReasoningSteps {

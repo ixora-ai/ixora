@@ -22,22 +22,82 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
   const inProgressToolCallIds = useStore((state) => state.inProgressToolCallIds)
   const isPaused = useStore((state) => state.isPaused)
   const continueRunFn = useStore((state) => state.continueRunFn)
-  const [submittingId, setSubmittingId] = useState<string | null>(null)
 
-  // Reset submittingId when isPaused changes (run continues)
-  useState(() => {
-    if (!isPaused) {
-      setSubmittingId(null)
-    }
-  })
+  // Track per-tool decisions while waiting for all parallel approvals.
+  // Key: tool_call_id (or name-timestamp fallback), Value: true = approved, false = rejected
+  const [decisions, setDecisions] = useState<Map<string, boolean>>(() => new Map())
+
+  const getToolCallKey = (tc: ToolCall) =>
+    tc.tool_call_id || `${tc.tool_name}-${tc.created_at}`
+
+  const submitDecision = (updated: Map<string, boolean>) => {
+    if (!continueRunFn) return
+    // Collect tools that still need a user decision
+    const pendingTools = toolCalls.filter(
+      (tc) => tc.requires_confirmation && !tc.confirmed
+    )
+    const allDecided = pendingTools.every((tc) => updated.has(getToolCallKey(tc)))
+    if (!allDecided) return
+
+    const tools = toolCalls.map((tc) => {
+      const key = getToolCallKey(tc)
+      const decision = updated.get(key)
+      // Rejected tools: use external_execution_required so the backend adds a
+      // tool_result directly (via handle_external_execution_update) without
+      // calling reject_tool_call, which requires a function-registry lookup that
+      // can throw when the function is not found.
+      if (tc.requires_confirmation && !tc.confirmed && decision === false) {
+        return {
+          ...tc,
+          confirmed: false,
+          requires_confirmation: false,
+          external_execution_required: true,
+          result: tc.confirmation_note || 'Rejected by user',
+          tool_call_error: true,
+        }
+      }
+      return {
+        ...tc,
+        confirmed: decision !== undefined ? decision : tc.confirmed,
+      }
+    })
+    continueRunFn(tools)
+  }
+
+  const handleApprove = (toolCall: ToolCall) => {
+    if (!continueRunFn) return
+    const updated = new Map(decisions)
+    updated.set(getToolCallKey(toolCall), true)
+    setDecisions(updated)
+    submitDecision(updated)
+  }
+
+  const handleReject = (toolCall: ToolCall) => {
+    if (!continueRunFn) return
+    const updated = new Map(decisions)
+    updated.set(getToolCallKey(toolCall), false)
+    setDecisions(updated)
+    submitDecision(updated)
+  }
+
+  const pendingCount = toolCalls.filter(
+    (tc) => tc.requires_confirmation && !tc.confirmed && !decisions.has(getToolCallKey(tc))
+  ).length
+  const decidedCount = toolCalls.filter(
+    (tc) => tc.requires_confirmation && !tc.confirmed && decisions.has(getToolCallKey(tc))
+  ).length
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-      {isPaused && (
+      {isPaused && pendingCount > 0 && (
         <InlineNotification
           kind="warning"
           title="Agent Paused — Awaiting Tool Approval"
-          subtitle="Review and approve or reject the tool calls below."
+          subtitle={
+            decidedCount > 0
+              ? `${decidedCount} decided, ${pendingCount} remaining. Decide all to continue.`
+              : 'Review and approve or reject the tool calls below.'
+          }
           lowContrast
           hideCloseButton
           style={{ marginBottom: '0.5rem' }}
@@ -63,6 +123,17 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
               const duration = toolCall.metrics?.duration ?? toolCall.metrics?.time
               const executionTime = typeof duration === 'number' ? `${duration.toFixed(2)}s` : null
 
+              // Show approval buttons only if this specific tool needs a decision
+              const alreadyDecided = decisions.has(toolCallId)
+              const needsApproval =
+                isPaused &&
+                !!toolCall.requires_confirmation &&
+                !toolCall.confirmed &&
+                !alreadyDecided &&
+                !hasResult &&
+                !hasError &&
+                !isInProgress
+
               const titleNode = (
                 <div className="tool-call-accordion-title">
                   <div className="tool-call-status-icon">
@@ -82,13 +153,11 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                   {executionTime && (
                     <span className="tool-call-time">{executionTime}</span>
                   )}
-                  <span className={`tool-call-status-badge ${hasError ? 'error' : isInProgress ? 'loading' : 'done'}`}>
-                    {hasError ? 'Error' : isInProgress ? 'Running' : 'Done'}
+                  <span className={`tool-call-status-badge ${hasError ? 'error' : isInProgress ? 'loading' : needsApproval ? 'pending-approval' : alreadyDecided ? 'decided' : 'done'}`}>
+                    {hasError ? 'Error' : isInProgress ? 'Running' : needsApproval ? 'Awaiting Approval' : alreadyDecided ? (decisions.get(toolCallId) ? 'Approved' : 'Rejected') : 'Done'}
                   </span>
                 </div>
               )
-
-              const needsApproval = isPaused && !hasResult && !hasError && !isInProgress
 
               return (
                 <AccordionItem
@@ -119,7 +188,7 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                     </div>
                   )}
 
-                  {/* Approve / Reject buttons for tool calls awaiting confirmation */}
+                  {/* Approve / Reject buttons — hidden once decided, shown until all decided */}
                   {needsApproval && continueRunFn && (
                     <div
                       style={{
@@ -134,16 +203,7 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                         size="sm"
                         kind="primary"
                         renderIcon={Checkmark}
-                        disabled={submittingId !== null}
-                        onClick={async () => {
-                          setSubmittingId(toolCallId)
-                          try {
-                            await continueRunFn([{ ...toolCall, confirmed: true }])
-                          } finally {
-                            // Reset after a short delay to allow UI to update
-                            setTimeout(() => setSubmittingId(null), 500)
-                          }
-                        }}
+                        onClick={() => handleApprove(toolCall)}
                       >
                         Approve
                       </Button>
@@ -151,16 +211,7 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                         size="sm"
                         kind="danger--ghost"
                         renderIcon={Close}
-                        disabled={submittingId !== null}
-                        onClick={async () => {
-                          setSubmittingId(toolCallId)
-                          try {
-                            await continueRunFn([{ ...toolCall, confirmed: false }])
-                          } finally {
-                            // Reset after a short delay to allow UI to update
-                            setTimeout(() => setSubmittingId(null), 500)
-                          }
-                        }}
+                        onClick={() => handleReject(toolCall)}
                       >
                         Reject
                       </Button>

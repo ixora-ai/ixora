@@ -592,8 +592,7 @@ body.dark-mode .tool-call-code::-webkit-scrollbar-thumb:hover {
   border: 1px solid #e0e0e0;
   border-radius: 4px;
   overflow: hidden;
-  max-width: 720px;
-  width: 100%;
+  width: 520px;
 }
 
 body.dark-mode .tool-calls-panel {
