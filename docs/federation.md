@@ -68,7 +68,6 @@ When these variables are unset (single-system mode), components use their canoni
 | SQL Services | `ibmi-sql-services` | Agent |
 | Knowledge Agent | `ibmi-knowledge-agent` | Agent |
 | IBM i Team | `ibmi-team` | Team |
-| Multi-System Security | `multi-system-security` | Team |
 | Security Assessment | `security-assessment-v2` | Workflow |
 | Security Analyst | `ibmi-security-analyst` | Workflow agent |
 | Security Devil's Advocate | `ibmi-security-devils-advocate` | Workflow agent |
