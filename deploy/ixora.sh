@@ -1481,7 +1481,7 @@ cmd_system() {
             printf "    list      Show configured systems\n"
             printf '\n'
             printf "  ${BOLD}Usage:${RESET}\n"
-            printf "    ixora system add        # Add another IBM i system\n"
+            printf "    ixora system add         # Add another IBM i system\n"
             printf "    ixora restart            # Restart with multi-system support\n"
             printf '\n'
             ;;
