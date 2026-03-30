@@ -65,7 +65,12 @@ When these variables are unset (single-system mode), components use their canoni
 | Component | Base ID | Type |
 |-----------|---------|------|
 | Security Assistant | `ibmi-security-assistant` | Agent |
-| SQL Services | `ibmi-sql-services` | Agent |
+| System Health | `ibmi-system-health` | Agent |
+| Database Explorer | `ibmi-db-explorer` | Agent |
+| DB Performance | `ibmi-db-performance` | Agent |
+| Work Management | `ibmi-work-management` | Agent |
+| System Configuration | `ibmi-system-config` | Agent |
+| SQL Service Guide | `ibmi-sql-service-guide` | Agent |
 | Knowledge Agent | `ibmi-knowledge-agent` | Agent |
 | IBM i Team | `ibmi-team` | Team |
 | Security Assessment | `security-assessment-v2` | Workflow |

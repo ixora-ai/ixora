@@ -65,13 +65,18 @@ knowledge: all
 |---|---|---|---|
 | `ibmi-security-assistant` | `agents.security_assistant` | `security_assistant` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
 | `ibmi-knowledge-agent` | `agents.knowledge_agent` | `knowledge_agent` | — |
-| `ibmi-sql-services` | `agents.ibmi_services` | `ibmi_services_agent` | — |
+| `ibmi-system-health` | `agents.system_health` | `system_health_agent` | — |
+| `ibmi-db-explorer` | `agents.db_explorer` | `db_explorer_agent` | — |
+| `ibmi-db-performance` | `agents.db_performance` | `db_performance_agent` | — |
+| `ibmi-work-management` | `agents.work_management` | `work_management_agent` | — |
+| `ibmi-system-config` | `agents.system_config` | `system_config_agent` | — |
+| `ibmi-sql-service-guide` | `agents.sql_service_guide` | `sql_service_guide_agent` | — |
 
 ### Teams
 
 | Key | Module | Object | Dependencies |
 |---|---|---|---|
-| `ibmi-team` | `teams.ibmi_team` | `ibmi_team` | `agents:ibmi-security-assistant`, `agents:ibmi-sql-services`, `agents:ibmi-knowledge-agent`, `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
+| `ibmi-team` | `teams.ibmi_team` | `ibmi_team` | `agents:ibmi-security-assistant`, `agents:ibmi-system-health`, `agents:ibmi-db-explorer`, `agents:ibmi-db-performance`, `agents:ibmi-work-management`, `agents:ibmi-system-config`, `agents:ibmi-sql-service-guide`, `agents:ibmi-knowledge-agent`, `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
 | `multi-system-security` | `teams.multi_system_security` | `multi_system_security_team` | `agents:ibmi-security-assistant`, `knowledge:security-knowledge` |
 
 ### Workflows
@@ -105,7 +110,7 @@ knowledge: []
 ```yaml
 include_dependencies: true
 agents:
-  - ibmi-sql-services
+  - ibmi-system-health
   - ibmi-knowledge-agent
 teams: []
 workflows: []

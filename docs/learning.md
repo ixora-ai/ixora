@@ -65,7 +65,12 @@ LearningMachine(
 | Namespace | Agents |
 |-----------|--------|
 | `security_research` | IBM i Security Agent |
-| `ibmi_services` | IBM i SQL Services Agent |
+| `health` | System Health Agent |
+| `db_util` | Database Explorer |
+| `db_perf` | DB Performance Agent |
+| `jobs` | Work Management Agent |
+| `sys_config` | System Configuration Agent |
+| `sysadmin` | SQL Service Guide |
 | `knowledge` | IBM i Knowledge Agent |
 | `security_analysis` | Security Analyst (workflow) |
 | `security_review` | Security Devil's Advocate (workflow) |
