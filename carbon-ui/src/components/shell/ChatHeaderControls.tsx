@@ -340,6 +340,10 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
             e.currentTarget.style.setProperty('background-color', 'transparent')
           }}
         >
+          {selectedEntity && (() => {
+            const EntityIcon = getEntityIcon(selectedEntity.name || selectedEntity.id, mode as 'agent' | 'team')
+            return <EntityIcon size={16} style={{ flexShrink: 0, fill: 'var(--cds-icon-secondary)' }} />
+          })()}
           <span style={{ flex: 1, textAlign: 'left' }}>
             {selectedEntity?.name || `Select ${mode}`}
           </span>
