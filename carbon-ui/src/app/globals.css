@@ -1,0 +1,1227 @@
+/* IBM Plex Font Family */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;1,100;1,200;1,300;1,400;1,500;1,600;1,700&family=IBM+Plex+Mono:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;1,100;1,200;1,300;1,400;1,500;1,600;1,700&display=swap');
+
+/* Carbon Design System pre-built styles */
+@import '@carbon/styles/css/styles.css';
+
+/* ============================================================================
+   THEME FOUNDATION
+   Based on reference-carbon-ui implementation with AI Aura gradient effect
+   ============================================================================ */
+
+/* Light mode (default) with gradient background */
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #ffffff 50%,
+    hsla(0, 0%, 100%, 0) 50%,
+    rgba(69, 137, 255, 0.25) 100%
+  );
+  background-attachment: fixed;
+  box-shadow: inset 0 -80px 70px -65px rgba(69, 137, 255, 0.30);
+  color: #000000;
+  min-height: 100vh;
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+/* Apply IBM Plex font globally — !important ensures Carbon component overrides are covered */
+*,
+*::before,
+*::after {
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+}
+
+/* Use IBM Plex Mono for code blocks */
+code,
+pre,
+kbd,
+samp,
+.code-block-container,
+.tool-call-code,
+.tool-call-name {
+  font-family: 'IBM Plex Mono', 'Courier New', monospace !important;
+}
+
+/* Dark mode with gradient background */
+body.dark-mode {
+  background: linear-gradient(
+    0deg,
+    rgba(69, 137, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0) 50%
+  ), #000000 !important;
+  background-attachment: fixed !important;
+  color: #f4f4f4 !important;
+  min-height: 100vh;
+}
+
+/* ============================================================================
+   CHAT MESSAGE STYLES
+   ============================================================================ */
+
+.chat-messages {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.user-msg-section,
+.bot-msg-section {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border-radius: 15px;
+  margin-bottom: 10px;
+  word-wrap: break-word;
+}
+
+.user-msg-section {
+  align-self: flex-end;
+}
+
+.user-msg {
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  background-color: #e0e0e0;
+  border-radius: 8px;
+  color: black;
+  line-height: 20px;
+  padding: 10px 12px;
+  align-self: flex-end;
+  word-break: break-word;
+  font-size: 14px;
+}
+
+body.dark-mode .user-msg {
+  background-color: #393939 !important;
+  color: #f4f4f4 !important;
+  border-color: #525252 !important;
+}
+
+.user-title {
+  font-size: 12px;
+  line-height: 16px;
+  color: #525252;
+  text-align: right;
+  padding-bottom: 10px;
+}
+
+.bot-msg-section {
+  align-self: flex-start;
+  max-width: 96%;
+  overflow: visible;
+}
+
+.bot-title-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.bot-title-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.bot-title {
+  font-size: 12px;
+  line-height: 12px;
+  color: #525252;
+}
+
+body.dark-mode .bot-title {
+  color: #c6c6c6;
+}
+
+body.dark-mode .bot-msg {
+  color: #f4f4f4 !important;
+}
+
+.bot-msg {
+  letter-spacing: 0.16px;
+  font-size: 14px;
+  line-height: 20px;
+  padding-left: 10px;
+  color: black;
+  overflow-x: hidden;
+  word-wrap: break-word;
+}
+
+/* Custom scrollbar styling */
+.bot-msg::-webkit-scrollbar {
+  width: 8px;
+}
+
+.bot-msg::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 4px;
+}
+
+.bot-msg::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 4px;
+}
+
+.bot-msg::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
+
+/* ============================================================================
+   REASONING / TOOL CALL STYLES
+   ============================================================================ */
+
+.reasoning-toggle {
+  margin-left: auto;
+}
+
+.reasoning-dropdown-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  background-color: transparent;
+  border: 1px solid #d0d0d0;
+  border-radius: 16px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #525252;
+  transition: all 0.2s ease;
+}
+
+.reasoning-dropdown-btn:hover {
+  background-color: #f4f4f4;
+  border-color: #a8a8a8;
+}
+
+body.dark-mode .reasoning-dropdown-btn {
+  border-color: #525252;
+  color: #c6c6c6;
+}
+
+body.dark-mode .reasoning-dropdown-btn:hover {
+  background-color: #393939;
+  border-color: #8d8d8d;
+}
+
+.dropdown-icon {
+  font-size: 10px;
+  transition: transform 0.2s ease;
+  display: inline-block;
+}
+
+.dropdown-icon.expanded {
+  transform: rotate(180deg);
+}
+
+.reasoning-label {
+  font-weight: 500;
+}
+
+/* Tool Calls Header Container - Inside expanded view */
+.tool-calls-header-container {
+  margin-bottom: 12px;
+}
+
+.tool-calls-header-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+}
+
+body.dark-mode .tool-calls-header-btn {
+  background-color: transparent;
+  border-bottom-color: #393939;
+}
+
+.tool-calls-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tool-calls-icon {
+  color: var(--cds-text-primary, #161616);
+  flex-shrink: 0;
+}
+
+.tool-calls-label {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: var(--cds-text-primary, #161616);
+}
+
+.tool-calls-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 8px;
+  background-color: var(--cds-layer-03, #c6c6c6);
+  border-radius: 10px;
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cds-text-primary, #161616);
+}
+
+body.dark-mode .tool-calls-count {
+  background-color: var(--cds-layer-02, #525252);
+  color: var(--cds-text-primary, #f4f4f4);
+}
+
+.reasoning-steps-container {
+  margin: 12px 0 16px 0;
+  padding-left: 10px;
+  max-height: 400px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Custom scrollbar for reasoning steps */
+.reasoning-steps-container::-webkit-scrollbar {
+  width: 8px;
+}
+
+.reasoning-steps-container::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 4px;
+}
+
+.reasoning-steps-container::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 4px;
+}
+
+.reasoning-steps-container::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
+
+body.dark-mode .reasoning-steps-container::-webkit-scrollbar-track {
+  background: #262626;
+}
+
+body.dark-mode .reasoning-steps-container::-webkit-scrollbar-thumb {
+  background: #525252;
+}
+
+body.dark-mode .reasoning-steps-container::-webkit-scrollbar-thumb:hover {
+  background: #6f6f6f;
+}
+
+.reasoning-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Tool Call Item */
+.tool-call-item {
+  border: 1px solid #d0d0d0;
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+
+body.dark-mode .tool-call-item {
+  border-color: #525252;
+  background-color: #262626;
+}
+
+/* Tool Call Header */
+.tool-call-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px 16px;
+  background-color: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.2s ease;
+}
+
+.tool-call-header:hover {
+  background-color: #f4f4f4;
+}
+
+body.dark-mode .tool-call-header:hover {
+  background-color: #393939;
+}
+
+.tool-call-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-call-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+/* Status Icon */
+.tool-call-status-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.success-dot {
+  background-color: #24a148;
+}
+
+body.dark-mode .success-dot {
+  background-color: #42be65;
+}
+
+.error-dot {
+  background-color: #da1e28;
+}
+
+body.dark-mode .error-dot {
+  background-color: #ff8389;
+}
+
+/* Tool Call Name */
+.tool-call-name {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 14px;
+  font-weight: 500;
+  color: #161616;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.dark-mode .tool-call-name {
+  color: #f4f4f4;
+}
+
+/* Tool Call Time */
+.tool-call-time {
+  font-size: 12px;
+  color: #525252;
+  flex-shrink: 0;
+}
+
+body.dark-mode .tool-call-time {
+  color: #c6c6c6;
+}
+
+/* Status Badge */
+.tool-call-status-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 12px;
+  text-transform: capitalize;
+  flex-shrink: 0;
+}
+
+.tool-call-status-badge.done {
+  background-color: #defbe6;
+  color: #24a148;
+}
+
+body.dark-mode .tool-call-status-badge.done {
+  background-color: #044317;
+  color: #42be65;
+}
+
+.tool-call-status-badge.loading {
+  background-color: #fff1c6;
+  color: #8e6a00;
+}
+
+body.dark-mode .tool-call-status-badge.loading {
+  background-color: #3d2800;
+  color: #f1c21b;
+}
+
+.tool-call-status-badge.error {
+  background-color: rgba(218, 30, 40, 0.1);
+  color: #da1e28;
+}
+
+body.dark-mode .tool-call-status-badge.error {
+  background-color: rgba(218, 30, 40, 0.2);
+  color: #ff8389;
+}
+
+/* Tool Call Details */
+.tool-call-details {
+  border-top: 1px solid #d0d0d0;
+  padding: 16px;
+  background-color: #f4f4f4;
+}
+
+body.dark-mode .tool-call-details {
+  border-top-color: #525252;
+  background-color: #161616;
+}
+
+.tool-call-section {
+  margin-bottom: 16px;
+}
+
+.tool-call-section:last-child {
+  margin-bottom: 0;
+}
+
+.tool-call-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: #525252;
+  margin-bottom: 8px;
+  letter-spacing: 0.5px;
+}
+
+body.dark-mode .tool-call-section-title {
+  color: #c6c6c6;
+}
+
+.tool-call-code {
+  background-color: #ffffff;
+  border: 1px solid #d0d0d0;
+  border-radius: 4px;
+  padding: 12px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  color: #161616;
+  overflow-x: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+body.dark-mode .tool-call-code {
+  background-color: #262626;
+  border-color: #525252;
+  color: #f4f4f4;
+}
+
+.tool-call-code.error {
+  background-color: rgba(218, 30, 40, 0.05);
+  border-color: rgba(218, 30, 40, 0.3);
+  color: #da1e28;
+}
+
+body.dark-mode .tool-call-code.error {
+  background-color: rgba(218, 30, 40, 0.1);
+  border-color: rgba(218, 30, 40, 0.4);
+  color: #ff8389;
+}
+
+/* Scrollbar for code blocks */
+.tool-call-code::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.tool-call-code::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 3px;
+}
+
+.tool-call-code::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 3px;
+}
+
+.tool-call-code::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
+
+body.dark-mode .tool-call-code::-webkit-scrollbar-track {
+  background: #161616;
+}
+
+body.dark-mode .tool-call-code::-webkit-scrollbar-thumb {
+  background: #525252;
+}
+
+body.dark-mode .tool-call-code::-webkit-scrollbar-thumb:hover {
+  background: #6f6f6f;
+}
+
+/* ============================================================================
+   TOOL CALLS PANEL (Carbon Accordion redesign)
+   ============================================================================ */
+
+.tool-calls-panel {
+  margin: 4px 0 8px 0;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  overflow: hidden;
+  width: 520px;
+}
+
+body.dark-mode .tool-calls-panel {
+  border-color: #393939;
+}
+
+/* Accordion: flush borders and tight spacing */
+.tool-calls-accordion .cds--accordion__item {
+  border-top: 1px solid #e0e0e0;
+}
+
+body.dark-mode .tool-calls-accordion .cds--accordion__item {
+  border-top-color: #393939;
+}
+
+.tool-calls-accordion .cds--accordion__content {
+  padding: 0.75rem 1rem;
+  background-color: var(--cds-layer-01, #f4f4f4);
+}
+
+body.dark-mode .tool-calls-accordion .cds--accordion__content {
+  background-color: var(--cds-layer-01, #262626);
+}
+
+/* Custom title layout inside AccordionItem */
+.tool-call-accordion-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* ============================================================================
+   MARKDOWN TABLE STYLES
+   ============================================================================ */
+
+.bot-msg table {
+  border-collapse: collapse;
+  width: 100%;
+  border: 1px solid black !important;
+}
+
+.bot-msg table,
+.bot-msg th,
+.bot-msg td {
+  border: 1px solid black !important;
+  text-align: left;
+}
+
+.bot-msg th,
+.bot-msg td {
+  padding: 8px;
+  text-align: left;
+  border: 1px solid black !important;
+}
+
+/* ============================================================================
+   DARK MODE OVERRIDES
+   ============================================================================ */
+
+body.dark-mode .bot-msg::-webkit-scrollbar-track {
+  background: #262626;
+}
+
+body.dark-mode .bot-msg::-webkit-scrollbar-thumb {
+  background: #525252;
+}
+
+body.dark-mode .bot-msg::-webkit-scrollbar-thumb:hover {
+  background: #6f6f6f;
+}
+
+/* Markdown table styles for dark mode */
+body.dark-mode .bot-msg table {
+  border-color: #525252 !important;
+}
+
+body.dark-mode .bot-msg table,
+body.dark-mode .bot-msg th,
+body.dark-mode .bot-msg td {
+  border-color: #525252 !important;
+}
+
+/* ============================================================================
+   LAYOUT HELPERS
+   ============================================================================ */
+
+.cds--content {
+  /* Content component from @carbon/react already handles padding-top for header */
+  /* Make content background transparent to show body gradient */
+  background-color: transparent !important;
+  /* Carbon adds margin-block-start: 3rem for the header. Set height so the
+     element occupies exactly the remaining viewport height and nothing overflows. */
+  height: calc(100vh - 3rem);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* Make Layer component transparent to show body gradient */
+.cds--layer,
+.cds--layer-one,
+.cds--layer-two,
+.cds--layer-three {
+  background-color: transparent !important;
+}
+
+/* Make Header black in both light and dark modes */
+.cds--header {
+  background-color: #000000 !important;
+  border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+}
+
+/* Header text color (white text on black background) */
+.cds--header .cds--header__name,
+.cds--header .cds--header__menu-button,
+.cds--header .cds--header__action,
+.cds--header .cds--header__menu-title {
+  color: #ffffff !important;
+}
+
+/* Header icons (white on black background) */
+.cds--header .cds--header__menu-button svg,
+.cds--header .cds--header__action svg {
+  fill: #ffffff !important;
+}
+
+/* Header controls text color (white text on black background) */
+/* Only apply to buttons without explicit backgrounds (transparent buttons) */
+.cds--header button[style*="background-color: transparent"],
+.cds--header button[style*="background-color: transparent"] span,
+.cds--header button[style*="background-color: transparent"] svg {
+  color: #ffffff !important;
+  fill: #ffffff !important;
+}
+
+/* Buttons with layer backgrounds should keep their default text color */
+.cds--header button[style*="background-color: var(--cds-layer"],
+.cds--header button[style*="background-color: var(--cds-layer"] span,
+.cds--header button[style*="background-color: var(--cds-layer"] svg {
+  color: var(--cds-text-primary) !important;
+  fill: var(--cds-text-primary) !important;
+}
+
+/* Make SideNav transparent when collapsed, black when expanded */
+.cds--side-nav {
+  background-color: transparent !important;
+  z-index: 8001 !important;
+  transition: background-color 0.3s ease;
+  height: 500px !important;
+  max-height: 500px !important;
+}
+
+.cds--side-nav__navigation {
+  background-color: transparent !important;
+  transition: background-color 0.3s ease;
+  height: 500px !important;
+  max-height: 500px !important;
+  overflow-y: auto !important;
+}
+
+/* White background when expanded in light mode */
+.cds--side-nav--expanded {
+  background-color: #ffffff !important;
+}
+
+.cds--side-nav--expanded .cds--side-nav__navigation {
+  background-color: #ffffff !important;
+}
+
+/* Ensure side nav items are visible on white background in light mode */
+.cds--side-nav--expanded .cds--side-nav__link,
+.cds--side-nav--expanded .cds--side-nav__menu-item {
+  color: #161616 !important;
+}
+
+.cds--side-nav--expanded .cds--side-nav__link:hover,
+.cds--side-nav--expanded .cds--side-nav__menu-item:hover {
+  background-color: #e0e0e0 !important;
+}
+
+.cds--side-nav--expanded .cds--side-nav__link--current,
+.cds--side-nav--expanded .cds--side-nav__link--current:hover {
+  background-color: #d0d0d0 !important;
+}
+
+/* Black background when expanded in dark mode */
+body.dark-mode .cds--side-nav--expanded {
+  background-color: #000000 !important;
+}
+
+body.dark-mode .cds--side-nav--expanded .cds--side-nav__navigation {
+  background-color: #000000 !important;
+}
+
+/* Ensure side nav items are visible on black background in dark mode */
+body.dark-mode .cds--side-nav--expanded .cds--side-nav__link,
+body.dark-mode .cds--side-nav--expanded .cds--side-nav__menu-item {
+  color: #ffffff !important;
+}
+
+body.dark-mode .cds--side-nav--expanded .cds--side-nav__link:hover,
+body.dark-mode .cds--side-nav--expanded .cds--side-nav__menu-item:hover {
+  background-color: #262626 !important;
+}
+
+body.dark-mode .cds--side-nav--expanded .cds--side-nav__link--current,
+body.dark-mode .cds--side-nav--expanded .cds--side-nav__link--current:hover {
+  background-color: #393939 !important;
+}
+
+/* Ensure side nav overlay appears above HeaderPanel when expanded */
+.cds--side-nav__overlay {
+  z-index: 8001 !important;
+}
+
+/* Disable automatic hover expansion for rail mode side nav */
+/* Only allow expansion via the hamburger button click */
+.cds--side-nav--rail:not(.cds--side-nav--expanded):hover {
+  width: 3rem !important;
+}
+
+.cds--side-nav--rail:not(.cds--side-nav--expanded):hover .cds--side-nav__navigation {
+  width: 3rem !important;
+}
+
+/* Prevent side nav items from expanding on hover when rail is collapsed */
+.cds--side-nav--rail:not(.cds--side-nav--expanded) .cds--side-nav__item:hover,
+.cds--side-nav--rail:not(.cds--side-nav--expanded) .cds--side-nav__link:hover {
+  width: 3rem !important;
+}
+
+/* Ensure HeaderPanel appears above other content and is properly positioned */
+.cds--header-panel {
+  z-index: 8000 !important;
+  background-color: var(--cds-layer-01, #f4f4f4) !important;
+  position: fixed !important;
+  top: 48px !important;
+  right: 0 !important;
+  max-width: 100vw !important;
+  overflow: hidden !important;
+}
+
+body.dark-mode .cds--header-panel {
+  background-color: #262626 !important;
+}
+
+/* Ensure HeaderPanel content doesn't overflow */
+.cds--header-panel > div {
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+}
+
+/* ============================================================================
+   UTILITY CLASSES
+   ============================================================================ */
+
+.typing-placeholder {
+  font-style: italic;
+  color: #888;
+}
+
+.ai-placeholder {
+  min-height: 40px;
+}
+
+/* ============================================================================
+   ANIMATIONS
+   ============================================================================ */
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* ============================================================================
+   BLANK STATE STYLES
+   ============================================================================ */
+
+.blank-state-greeting {
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .blank-state-greeting {
+  color: #c6c6c6;
+}
+
+.blank-state-heading {
+  color: var(--cds-text-primary, #161616);
+}
+
+body.dark-mode .blank-state-heading {
+  color: #f4f4f4;
+}
+
+.blank-state-subtitle {
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .blank-state-subtitle {
+  color: #c6c6c6;
+}
+
+.blank-state-card {
+  background: var(--cds-layer-01, #f4f4f4);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+}
+
+body.dark-mode .blank-state-card {
+  background: #262626;
+  border-color: #525252;
+}
+
+.blank-state-card:hover {
+  background: var(--cds-layer-hover-01, #e8e8e8);
+  border-color: var(--cds-border-strong-01, #8d8d8d);
+}
+
+body.dark-mode .blank-state-card:hover {
+  background: #393939;
+  border-color: #8d8d8d;
+}
+
+.blank-state-card-title {
+  color: var(--cds-text-primary, #161616);
+}
+
+body.dark-mode .blank-state-card-title {
+  color: #f4f4f4;
+}
+
+.blank-state-card-description {
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .blank-state-card-description {
+  color: #c6c6c6;
+}
+
+.blank-state-card-icon {
+  color: var(--cds-icon-secondary, #525252);
+}
+
+body.dark-mode .blank-state-card-icon {
+  color: #8d8d8d;
+}
+
+/* ============================================================================
+   EXAMPLES POPUP (chat input — expands upward from Menu icon)
+   ============================================================================ */
+
+.examples-popup {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+  right: 0;
+  background: var(--cds-field-01, #ffffff);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  border-radius: 8px;
+  padding: 0.875rem 1rem;
+  z-index: 110;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.1);
+}
+
+body.dark-mode .examples-popup {
+  background: #262626;
+  border-color: #525252;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.4);
+}
+
+.examples-popup-heading {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--cds-text-secondary, #525252);
+  margin: 0 0 0.625rem 0;
+}
+
+body.dark-mode .examples-popup-heading {
+  color: #8d8d8d;
+}
+
+.examples-popup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.5rem;
+}
+
+.examples-popup-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  background: var(--cds-layer-02, #f4f4f4);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.examples-popup-chip:hover {
+  background: var(--cds-layer-hover-02, #e8e8e8);
+  border-color: var(--cds-border-strong-01, #8d8d8d);
+}
+
+body.dark-mode .examples-popup-chip {
+  background: #393939;
+  border-color: #525252;
+}
+
+body.dark-mode .examples-popup-chip:hover {
+  background: #4c4c4c;
+  border-color: #8d8d8d;
+}
+
+.examples-chip-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--cds-text-primary, #161616);
+}
+
+body.dark-mode .examples-chip-label {
+  color: #f4f4f4;
+}
+
+.examples-chip-text {
+  font-size: 0.75rem;
+  color: var(--cds-text-secondary, #525252);
+  line-height: 1.3;
+}
+
+body.dark-mode .examples-chip-text {
+  color: #c6c6c6;
+}
+
+/* ============================================================================
+   CHAT INPUT STYLES
+   ============================================================================ */
+
+.chat-input-container {
+  background-color: var(--cds-field-01, #ffffff);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+body.dark-mode .chat-input-container {
+  background-color: #262626;
+  border-color: #525252;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.chat-input-field {
+  color: var(--cds-text-primary, #161616);
+}
+
+.chat-input-field::placeholder {
+  color: var(--cds-text-secondary, #525252);
+  opacity: 1;
+}
+
+body.dark-mode .chat-input-field {
+  color: #f4f4f4;
+}
+
+body.dark-mode .chat-input-field::placeholder {
+  color: #8d8d8d;
+  opacity: 1;
+}
+
+.chat-input-icon-btn {
+  color: var(--cds-icon-secondary, #525252);
+}
+
+.chat-input-icon-btn:hover {
+  color: var(--cds-icon-primary, #161616);
+}
+
+body.dark-mode .chat-input-icon-btn {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+body.dark-mode .chat-input-icon-btn:hover {
+  color: rgba(255, 255, 255, 1);
+}
+
+/* ============================================================================
+   CHAT NAV BAR FIXES
+   ============================================================================ */
+
+/* Ensure ChatNavBar is properly contained and respects z-index layering */
+.chat-nav-bar {
+  position: relative !important;
+  z-index: 1 !important;
+  overflow: hidden !important;
+}
+/* ============================================================================
+   CODE BLOCK STYLES (Enhanced with Syntax Highlighting)
+   ============================================================================ */
+
+/* Code block container with smooth scrolling */
+.code-block-container {
+  position: relative;
+  margin-bottom: 1rem;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  background: var(--cds-layer-01, #f4f4f4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+body.dark-mode .code-block-container {
+  border-color: #393939;
+  background: #262626;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* Code block header styling */
+.code-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  background: var(--cds-layer-02, #e0e0e0);
+  border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--cds-text-secondary, #525252);
+}
+
+body.dark-mode .code-block-header {
+  background: #161616;
+  border-bottom-color: #393939;
+  color: #c6c6c6;
+}
+
+/* Copy button styling */
+.code-copy-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--cds-layer-01, #f4f4f4);
+  color: var(--cds-text-primary, #161616);
+  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition: all 0.15s ease;
+}
+
+.code-copy-btn:hover {
+  background: var(--cds-layer-hover-01, #e8e8e8);
+  border-color: var(--cds-border-strong-01, #8d8d8d);
+}
+
+body.dark-mode .code-copy-btn {
+  background: #262626;
+  color: #f4f4f4;
+  border-color: #525252;
+}
+
+body.dark-mode .code-copy-btn:hover {
+  background: #393939;
+  border-color: #8d8d8d;
+}
+
+.code-copy-btn.copied {
+  background: var(--cds-support-success, #24a148);
+  color: #ffffff;
+  border-color: var(--cds-support-success, #24a148);
+}
+
+body.dark-mode .code-copy-btn.copied {
+  background: #42be65;
+  color: #161616;
+  border-color: #42be65;
+}
+
+/* Syntax highlighter custom scrollbar */
+.code-block-container pre::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.code-block-container pre::-webkit-scrollbar-track {
+  background: #1e1e1e;
+  border-radius: 4px;
+}
+
+.code-block-container pre::-webkit-scrollbar-thumb {
+  background: #424242;
+  border-radius: 4px;
+}
+
+.code-block-container pre::-webkit-scrollbar-thumb:hover {
+  background: #525252;
+}
+
+/* Ensure code blocks in bot messages have proper spacing */
+.bot-msg .code-block-container {
+  margin: 0.5rem 0;
+}
+
+/* Line numbers styling */
+.code-block-container .linenumber {
+  color: #858585 !important;
+  user-select: none;
+  padding-right: 1em !important;
+  min-width: 3em !important;
+  text-align: right !important;
+}
+
+
+
+/* Modal backdrop blur effect */
+/* Target the modal backdrop overlay */
+.cds--modal {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+body.dark-mode .cds--modal {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}

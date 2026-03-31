@@ -190,5 +190,3 @@ if __name__ == "__main__":
     for i, tool in enumerate(tool_list, 1):
         tool_name = getattr(tool, "__name__", str(tool))
         print(f"  {i}. {tool_name}")
-
-# Made with Bob

@@ -32,5 +32,3 @@ __all__ = [
     "hybrid_search",
     "advanced_search",
 ]
-
-# Made with Bob
