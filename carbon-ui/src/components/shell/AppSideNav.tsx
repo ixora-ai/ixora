@@ -1,10 +1,6 @@
 'use client'
 
-import {
-  SideNav,
-  SideNavItems,
-  SideNavLink
-} from '@carbon/react'
+import { useEffect, useState } from 'react'
 import type { CarbonIconType } from '@carbon/icons-react'
 import {
   Home,
@@ -14,20 +10,17 @@ import {
   Cognitive,
   DataVolume,
   Activity,
-  Dashboard
+  Light,
+  Moon
 } from '@carbon/icons-react'
 import { usePathname } from 'next/navigation'
+import { useTheme } from 'next-themes'
 import Link from 'next/link'
 
-/** A single navigation item in the side rail */
 interface NavItem {
-  /** Display label shown on hover and when expanded */
   label: string
-  /** Next.js route href */
   href: string
-  /** Carbon icon component to render in the rail */
   icon: CarbonIconType
-  /** When true, the item is hidden from the nav (page still exists) */
   hidden?: boolean
 }
 
@@ -36,69 +29,142 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Chat', href: '/chat', icon: Chat },
   { label: 'Studio', href: '/studio', icon: IbmWatsonStudio },
   { label: 'Knowledge', href: '/knowledge', icon: DataBase },
-  { label: 'Memory', href: '/memory', icon: Cognitive, hidden: false },
+  { label: 'Memory', href: '/memory', icon: Cognitive },
   { label: 'Sessions', href: '/sessions', icon: DataVolume },
   { label: 'Traces', href: '/traces', icon: Activity },
-  { label: 'Metrics', href: '/metrics', icon: Dashboard, hidden: true }
 ]
 
-/** Props for AppSideNav */
 interface AppSideNavProps {
-  /** Controls whether the SideNav rail is expanded (showing labels) */
   isSideNavExpanded: boolean
-  /**
-   * Called when keyboard or pointer focus moves away from the nav.
-   * Typically used to collapse the rail on blur.
-   */
-  onSideNavBlur?: () => void
+  onClose: () => void
 }
 
-/**
- * AppSideNav
- *
- * Carbon `SideNav` rendered in **rail mode** (`isRail`). Renders all 8
- * primary navigation destinations as `SideNavLink` items with Carbon icons.
- *
- * Active state detection:
- * - Exact match for "/" (Home)
- * - `startsWith` match for all other paths so sub-routes stay highlighted
- *
- * Uses Next.js `Link` as the link element to enable client-side navigation
- * without full page reloads.
- */
-export default function AppSideNav({
-  isSideNavExpanded,
-  onSideNavBlur
-}: AppSideNavProps) {
+export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavProps) {
   const pathname = usePathname()
+  const { resolvedTheme, setTheme } = useTheme()
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => { setMounted(true) }, [])
+
+  const isDark = mounted && resolvedTheme === 'dark'
 
   return (
-    <SideNav
-      aria-label="Side navigation"
-      expanded={isSideNavExpanded}
-      isRail
-      onSideNavBlur={onSideNavBlur}
-    >
-      <SideNavItems>
-        {NAV_ITEMS.filter((item) => !item.hidden).map((item) => {
-          const isActive =
-            item.href === '/'
+    <>
+      <nav
+        aria-label="Side navigation"
+        style={{
+          position: 'fixed',
+          top: '3rem',
+          left: 0,
+          bottom: 0,
+          width: isSideNavExpanded ? '16rem' : '3rem',
+          backgroundColor: isSideNavExpanded
+            ? (isDark ? '#161616' : '#ffffff')
+            : 'transparent',
+          zIndex: 8001,
+          display: 'flex',
+          flexDirection: 'column',
+          transition: 'width 0.15s ease',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Nav items */}
+        <div style={{ flex: 1, paddingTop: '0.5rem' }}>
+          {NAV_ITEMS.map((item) => {
+            const isActive = item.href === '/'
               ? pathname === '/'
               : pathname?.startsWith(item.href)
+            const Icon = item.icon
 
-          return (
-            <SideNavLink
-              key={item.href}
-              renderIcon={item.icon}
-              href={item.href}
-              isActive={isActive}
-              element={Link}
-            >
-              {item.label}
-            </SideNavLink>
-          )
-        })}
-      </SideNavItems>
-    </SideNav>
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => { if (isSideNavExpanded) onClose() }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  height: '2rem',
+                  padding: '0 0.875rem',
+                  color: 'var(--cds-text-secondary, #c6c6c6)',
+                  textDecoration: 'none',
+                  fontSize: '0.875rem',
+                  whiteSpace: 'nowrap',
+                  borderInlineStart: isActive ? '3px solid var(--cds-border-interactive, #4589ff)' : '3px solid transparent',
+                  backgroundColor: 'transparent',
+                  transition: 'background-color 0.11s',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = 'var(--cds-layer-hover-01, #353535)'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent'
+                }}
+              >
+                <Icon size={20} style={{
+                  flexShrink: 0,
+                  fill: isActive ? 'var(--cds-icon-primary, #f4f4f4)' : 'var(--cds-icon-secondary, #c6c6c6)',
+                }} />
+                {isSideNavExpanded && (
+                  <span style={{
+                    color: isActive ? 'var(--cds-text-primary, #f4f4f4)' : 'var(--cds-text-secondary, #c6c6c6)',
+                    fontWeight: isActive ? 600 : 400,
+                  }}>
+                    {item.label}
+                  </span>
+                )}
+              </Link>
+            )
+          })}
+        </div>
+
+        {/* Theme toggle */}
+        <button
+          onClick={() => setTheme(isDark ? 'light' : 'dark')}
+          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.75rem',
+            height: '2rem',
+            padding: '0 0.875rem',
+            marginBottom: '1rem',
+            backgroundColor: 'transparent',
+            border: 'none',
+            cursor: 'pointer',
+            color: 'var(--cds-text-secondary, #c6c6c6)',
+            fontSize: '0.875rem',
+            whiteSpace: 'nowrap',
+            transition: 'background-color 0.11s',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = 'var(--cds-layer-hover-01, #353535)'
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = 'transparent'
+          }}
+        >
+          {mounted ? (isDark ? <Light size={20} /> : <Moon size={20} />) : <Moon size={20} />}
+          {isSideNavExpanded && <span>{isDark ? 'Light' : 'Dark'}</span>}
+        </button>
+      </nav>
+
+      {/* Overlay */}
+      {isSideNavExpanded && (
+        <div
+          onClick={onClose}
+          style={{
+            position: 'fixed',
+            top: '3rem',
+            left: '16rem',
+            right: 0,
+            bottom: 0,
+            zIndex: 8000,
+            backgroundColor: 'rgba(0, 0, 0, 0.5)',
+          }}
+        />
+      )}
+    </>
   )
 }

@@ -2,7 +2,8 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { Button } from '@carbon/react'
-import { Screen, UserMultiple, User, Settings, Time, Add, ChevronDown, Checkmark } from '@carbon/icons-react'
+import { Screen, UserMultiple, User, Settings, Time, Add, ChevronDown, Checkmark, GroupPresentation } from '@carbon/icons-react'
+import { getEntityIcon } from '@/lib/entityIcons'
 import { useStore } from '@/store'
 import { useQueryState } from 'nuqs'
 import useChatActions from '@/hooks/useChatActions'
@@ -398,7 +399,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         }
                       }}
                     >
-                      <User size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
+                      {(() => { const AgentIcon = getEntityIcon(agent.name || agent.id, 'agent'); return <AgentIcon size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} /> })()}
                       <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)', textTransform: 'uppercase' }}>
                         {agent.name}
                       </span>
@@ -436,7 +437,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         }
                       }}
                     >
-                      <UserMultiple size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
+                      <GroupPresentation size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
                       <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)', textTransform: 'uppercase' }}>
                         {team.name}
                       </span>
