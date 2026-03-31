@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react'
  * correct design-token values for the active theme.
  *
  * Theme mapping:
- *   next-themes 'dark'  → Carbon 'g90' + 'dark-mode' body class
+ *   next-themes 'dark'  → Carbon 'g100' + 'dark-mode' body class
  *   next-themes 'light' → Carbon 'white'
  *
  * A `mounted` guard prevents SSR hydration mismatch: the component defaults
@@ -56,7 +56,7 @@ export default function CarbonThemeWrapper({
   // Avoid hydration mismatch — render with default theme until mounted
   const carbonTheme = mounted
     ? resolvedTheme === 'dark'
-      ? 'g90'
+      ? 'g100'
       : 'white'
     : 'white'
 

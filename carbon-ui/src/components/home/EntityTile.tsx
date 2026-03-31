@@ -1,38 +1,25 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { ClickableTile, Tag } from '@carbon/react'
+import { ClickableTile } from '@carbon/react'
+import { Chat } from '@carbon/icons-react'
+import { getEntityIcon } from '@/lib/entityIcons'
 import { useStore } from '@/store'
 import type { AgentDetails, TeamDetails } from '@/types/os'
 
 /** Props for EntityTile */
 interface EntityTileProps {
-  /** The agent or team data to display */
   entity: AgentDetails | TeamDetails
-  /** Whether this represents an agent or a team — drives the chat URL param */
   entityType: 'agent' | 'team'
 }
 
-/**
- * EntityTile
- *
- * Carbon `ClickableTile` representing a single agent or team on the Home page.
- *
- * Displays:
- * - Entity name (falls back to ID)
- * - Model name as a `Tag type="blue"` (when available)
- * - "View Config" link that navigates to `/config` for the entity
- *
- * Primary click action navigates to `/chat?agent=<id>` or `/chat?team=<id>`.
- * The "View Config" affordance uses `e.stopPropagation()` to prevent the tile
- * click from also firing.
- */
 export function EntityTile({ entity, entityType }: EntityTileProps) {
   const router = useRouter()
   const { setConfigEntityId, setConfigEntityType } = useStore()
 
   const param = entityType === 'team' ? 'team' : 'agent'
   const chatUrl = `/chat?${param}=${encodeURIComponent(entity.id)}`
+  const Icon = getEntityIcon(entity.name || entity.id, entityType)
 
   function handleTileClick() {
     router.push(chatUrl)
@@ -49,40 +36,77 @@ export function EntityTile({ entity, entityType }: EntityTileProps) {
     <ClickableTile
       id={`tile-${entityType}-${entity.id}`}
       onClick={handleTileClick}
-      style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', padding: '1rem' }}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.5rem',
+        padding: '1rem 1.25rem',
+      }}
     >
-      <p
-        className="cds--label-01"
-        style={{ fontWeight: 600, marginBottom: '0.25rem' }}
-      >
-        {entity.name || entity.id}
-      </p>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <Icon size={20} style={{ color: 'var(--cds-icon-secondary, #c6c6c6)', flexShrink: 0 }} />
+        <p style={{ fontSize: '0.875rem', fontWeight: 600, lineHeight: '1.25rem' }}>
+          {entity.name || entity.id}
+        </p>
+      </div>
 
       {entity.model?.model && (
-        <Tag type="blue" size="sm">
+        <p style={{
+          fontSize: '0.75rem',
+          color: 'var(--cds-text-helper, #8d8d8d)',
+          lineHeight: '1rem',
+        }}>
           {entity.model.model}
-        </Tag>
+        </p>
       )}
 
-      {/* View Config link */}
-      <span
-        role="button"
-        tabIndex={0}
-        onClick={handleViewConfig}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') handleViewConfig(e as unknown as React.MouseEvent)
-        }}
-        style={{
-          marginTop: 'auto',
-          paddingTop: '0.5rem',
-          fontSize: '0.75rem',
-          color: 'var(--cds-link-primary)',
-          cursor: 'pointer',
-          textDecoration: 'underline'
-        }}
-      >
-        View Config
-      </span>
+      <div style={{
+        marginTop: 'auto',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+      }}>
+        <span
+          role="button"
+          tabIndex={0}
+          onClick={handleViewConfig}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') handleViewConfig(e as unknown as React.MouseEvent)
+          }}
+          style={{
+            fontSize: '0.75rem',
+            color: 'var(--cds-link-primary)',
+            cursor: 'pointer',
+          }}
+        >
+          View Config
+        </span>
+        <span
+          role="button"
+          tabIndex={0}
+          onClick={(e) => {
+            e.stopPropagation()
+            router.push(chatUrl)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.stopPropagation()
+              router.push(chatUrl)
+            }
+          }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.25rem',
+            fontSize: '0.75rem',
+            color: 'var(--cds-link-primary)',
+            cursor: 'pointer',
+          }}
+        >
+          Chat
+          <Chat size={16} />
+        </span>
+      </div>
     </ClickableTile>
   )
 }

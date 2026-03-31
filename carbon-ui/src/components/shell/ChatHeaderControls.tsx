@@ -2,7 +2,8 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { Button } from '@carbon/react'
-import { Screen, UserMultiple, User, Settings, Time, Add, ChevronDown, Checkmark } from '@carbon/icons-react'
+import { Screen, UserMultiple, User, Settings, Time, Add, ChevronDown, Checkmark, GroupPresentation } from '@carbon/icons-react'
+import { getEntityIcon } from '@/lib/entityIcons'
 import { useStore } from '@/store'
 import { useQueryState } from 'nuqs'
 import useChatActions from '@/hooks/useChatActions'
@@ -339,6 +340,10 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
             e.currentTarget.style.setProperty('background-color', 'transparent')
           }}
         >
+          {selectedEntity && (() => {
+            const EntityIcon = getEntityIcon(selectedEntity.name || selectedEntity.id, mode as 'agent' | 'team')
+            return <EntityIcon size={16} style={{ flexShrink: 0, fill: 'var(--cds-icon-secondary)' }} />
+          })()}
           <span style={{ flex: 1, textAlign: 'left' }}>
             {selectedEntity?.name || `Select ${mode}`}
           </span>
@@ -356,7 +361,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
             style={{
               position: 'absolute',
               top: 'calc(100% + 4px)',
-              left: 0,
+              left: '-1px',
               backgroundColor: 'var(--cds-layer-01)',
               border: '1px solid var(--cds-border-subtle-01)',
               borderRadius: '4px',
@@ -382,7 +387,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.5rem',
-                        padding: '0.75rem 1rem',
+                        padding: '0.75rem 0.75rem',
                         cursor: 'pointer',
                         backgroundColor: isSelected ? 'var(--cds-layer-selected-01)' : 'transparent',
                         transition: 'background-color 0.11s'
@@ -398,7 +403,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         }
                       }}
                     >
-                      <User size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
+                      {(() => { const AgentIcon = getEntityIcon(agent.name || agent.id, 'agent'); return <AgentIcon size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} /> })()}
                       <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)', textTransform: 'uppercase' }}>
                         {agent.name}
                       </span>
@@ -420,7 +425,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.5rem',
-                        padding: '0.75rem 1rem',
+                        padding: '0.75rem 0.75rem',
                         cursor: 'pointer',
                         backgroundColor: isSelected ? 'var(--cds-layer-selected-01)' : 'transparent',
                         transition: 'background-color 0.11s'
@@ -436,7 +441,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         }
                       }}
                     >
-                      <UserMultiple size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
+                      <GroupPresentation size={16} style={{ flexShrink: 0, color: 'var(--cds-text-secondary)' }} />
                       <span style={{ flex: 1, fontSize: '0.875rem', color: 'var(--cds-text-primary)', textTransform: 'uppercase' }}>
                         {team.name}
                       </span>

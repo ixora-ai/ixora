@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import {
   Header,
-  HeaderMenuButton,
   HeaderName,
   HeaderGlobalBar,
   SkipToContent
@@ -16,12 +15,7 @@ import StudioHeaderControls from './StudioHeaderControls'
 import AgentConfigModal from './AgentConfigModal'
 
 /** Props for AppHeader */
-interface AppHeaderProps {
-  /** Whether the side navigation rail is currently expanded */
-  isSideNavExpanded: boolean
-  /** Callback to toggle side navigation expand/collapse */
-  onClickSideNavExpand: () => void
-}
+interface AppHeaderProps {}
 
 /**
  * AppHeader
@@ -32,10 +26,7 @@ interface AppHeaderProps {
  * - `HeaderName` — app title / logo area linking to "/"
  * - `EndpointDropdown` — manage AgentOS backend connections (Home page only)
  */
-export default function AppHeader({
-  isSideNavExpanded,
-  onClickSideNavExpand
-}: AppHeaderProps) {
+export default function AppHeader({}: AppHeaderProps) {
   const pathname = usePathname()
   const isHomePage = pathname === '/'
   const isChatPage = pathname === '/chat'
@@ -53,14 +44,8 @@ export default function AppHeader({
 
   return (
     <>
-      <Header aria-label="iXora">
+      <Header aria-label="iXora" className="app-header--with-sidebar">
         <SkipToContent />
-        <HeaderMenuButton
-          aria-label={isSideNavExpanded ? 'Close menu' : 'Open menu'}
-          onClick={onClickSideNavExpand}
-          isActive={isSideNavExpanded}
-          aria-expanded={isSideNavExpanded}
-        />
         <HeaderName href="/" prefix="">
           iXora
         </HeaderName>

@@ -31,10 +31,10 @@
   --chat-card-hover: #e0e0e0;
   --chat-input-bg: #ffffff;
 
-  /* AI/Gradient Colors */
-  --chat-ai-aura-start: rgba(69, 137, 255, 0.1);
-  --chat-ai-aura-end: hsla(0, 0%, 100%, 0);
-  --chat-ai-inner-shadow: rgba(69, 137, 255, 0.1);
+  /* AI/Gradient Colors — disabled for flat IBM Cloud look */
+  --chat-ai-aura-start: transparent;
+  --chat-ai-aura-end: transparent;
+  --chat-ai-inner-shadow: transparent;
 
   /* Status Colors */
   --chat-success: #24a148;
@@ -55,8 +55,8 @@
 body.dark-mode,
 [data-carbon-theme="g90"],
 [data-carbon-theme="g100"] {
-  /* Primary Colors */
-  --chat-bg-primary: #000000;
+  /* Primary Colors — g100 base */
+  --chat-bg-primary: #161616;
   --chat-text-primary: #ffffff;
   --chat-text-secondary: #f4f4f4;
   --chat-text-helper: #c6c6c6;
@@ -72,9 +72,9 @@ body.dark-mode,
   --chat-border-medium: #525252;
   --chat-border-strong: #6f6f6f;
 
-  /* AI/Gradient Colors */
-  --chat-ai-aura-start: rgba(69, 137, 255, 0.2);
-  --chat-ai-aura-end: rgba(255, 255, 255, 0);
+  /* AI/Gradient Colors — disabled for flat IBM Cloud look */
+  --chat-ai-aura-start: transparent;
+  --chat-ai-aura-end: transparent;
 
   /* Tool Call Colors */
   --chat-tool-call-bg: rgba(15, 98, 254, 0.15);
@@ -211,16 +211,9 @@ body.dark-mode,
   overflow: hidden;
 }
 
-/* AI Gradient Background */
+/* Flat background — no gradient */
 .chat-gradient-bg {
-  background: linear-gradient(
-    to bottom,
-    var(--chat-bg-primary) 0%,
-    var(--chat-bg-primary) 50%,
-    var(--chat-ai-aura-end) 50%,
-    var(--chat-ai-aura-start) 100%
-  );
-  box-shadow: inset 0 -80px 70px -65px var(--chat-ai-inner-shadow);
+  background: var(--cds-background);
 }
 
 .chat-container {

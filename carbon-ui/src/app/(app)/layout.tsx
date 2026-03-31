@@ -1,10 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import { Content } from '@carbon/react'
 import AppHeader from '@/components/shell/AppHeader'
 import AppSideNav from '@/components/shell/AppSideNav'
-import ThemeToggle from '@/components/shell/ThemeToggle'
 
 export default function AppLayout({
   children
@@ -13,33 +12,22 @@ export default function AppLayout({
 }) {
   const [isSideNavExpanded, setIsSideNavExpanded] = useState(false)
 
-  useEffect(() => {
-    function handleWindowFocus() {
-      setIsSideNavExpanded(false)
-    }
-    window.addEventListener('focus', handleWindowFocus)
-    return () => window.removeEventListener('focus', handleWindowFocus)
+  const handleSideNavToggle = useCallback(() => {
+    setIsSideNavExpanded((prev) => !prev)
   }, [])
 
-  function handleSideNavToggle() {
-    setIsSideNavExpanded((prev) => !prev)
-  }
-
-  function handleSideNavBlur() {
+  const handleSideNavClose = useCallback(() => {
     setIsSideNavExpanded(false)
-  }
+  }, [])
 
   return (
     <>
-      <AppHeader
-        isSideNavExpanded={isSideNavExpanded}
-        onClickSideNavExpand={handleSideNavToggle}
-      />
+      <AppHeader />
       <AppSideNav
         isSideNavExpanded={isSideNavExpanded}
-        onSideNavBlur={handleSideNavBlur}
+        onToggle={handleSideNavToggle}
+        onClose={handleSideNavClose}
       />
-      <ThemeToggle />
       <Content id="main-content">
         {children}
       </Content>

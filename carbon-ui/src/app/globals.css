@@ -6,10 +6,10 @@
 
 /* ============================================================================
    THEME FOUNDATION
-   Based on reference-carbon-ui implementation with AI Aura gradient effect
+   Clean flat backgrounds using Carbon Design System tokens
    ============================================================================ */
 
-/* Light mode (default) with gradient background */
+/* Light mode (default) */
 html, body {
   height: 100%;
   margin: 0;
@@ -18,16 +18,7 @@ html, body {
 }
 
 body {
-  background-color: #ffffff;
-  background-image: linear-gradient(
-    to bottom,
-    #ffffff 0%,
-    #ffffff 50%,
-    hsla(0, 0%, 100%, 0) 50%,
-    rgba(69, 137, 255, 0.25) 100%
-  );
-  background-attachment: fixed;
-  box-shadow: inset 0 -80px 70px -65px rgba(69, 137, 255, 0.30);
+  background-color: var(--cds-background, #ffffff);
   color: #000000;
   min-height: 100vh;
   font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -51,14 +42,9 @@ samp,
   font-family: 'IBM Plex Mono', 'Courier New', monospace !important;
 }
 
-/* Dark mode with gradient background */
+/* Dark mode */
 body.dark-mode {
-  background: linear-gradient(
-    0deg,
-    rgba(69, 137, 255, 0.2) 0%,
-    rgba(255, 255, 255, 0) 50%
-  ), #000000 !important;
-  background-attachment: fixed !important;
+  background-color: var(--cds-background, #262626) !important;
   color: #f4f4f4 !important;
   min-height: 100vh;
 }
@@ -677,14 +663,18 @@ body.dark-mode .bot-msg td {
   border-color: #525252 !important;
 }
 
+/* Remove bottom border from home page accordion sections */
+.cds--accordion__item {
+  border-block-end: none !important;
+}
+
 /* ============================================================================
    LAYOUT HELPERS
    ============================================================================ */
 
 .cds--content {
   /* Content component from @carbon/react already handles padding-top for header */
-  /* Make content background transparent to show body gradient */
-  background-color: transparent !important;
+  background-color: var(--cds-background) !important;
   /* Carbon adds margin-block-start: 3rem for the header. Set height so the
      element occupies exactly the remaining viewport height and nothing overflows. */
   height: calc(100vh - 3rem);
@@ -692,18 +682,17 @@ body.dark-mode .bot-msg td {
   box-sizing: border-box;
 }
 
-/* Make Layer component transparent to show body gradient */
-.cds--layer,
-.cds--layer-one,
-.cds--layer-two,
-.cds--layer-three {
-  background-color: transparent !important;
+/* Let Carbon's layer system manage backgrounds naturally */
+
+/* Header — matches IBM Cloud's dark header (Gray 100) */
+.cds--header {
+  background-color: #161616 !important;
+  border-bottom: 1px solid #393939;
 }
 
-/* Make Header black in both light and dark modes */
-.cds--header {
-  background-color: #000000 !important;
-  border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
+/* Offset header content for the sidebar rail */
+.app-header--with-sidebar {
+  padding-inline-start: 3rem !important;
 }
 
 /* Header text color (white text on black background) */
@@ -737,92 +726,11 @@ body.dark-mode .bot-msg td {
   fill: var(--cds-text-primary) !important;
 }
 
-/* Make SideNav transparent when collapsed, black when expanded */
-.cds--side-nav {
-  background-color: transparent !important;
-  z-index: 8001 !important;
-  transition: background-color 0.3s ease;
-  height: 500px !important;
-  max-height: 500px !important;
-}
+/* SideNav is now a custom component — no Carbon SideNav CSS needed */
 
-.cds--side-nav__navigation {
-  background-color: transparent !important;
-  transition: background-color 0.3s ease;
-  height: 500px !important;
-  max-height: 500px !important;
-  overflow-y: auto !important;
-}
-
-/* White background when expanded in light mode */
-.cds--side-nav--expanded {
-  background-color: #ffffff !important;
-}
-
-.cds--side-nav--expanded .cds--side-nav__navigation {
-  background-color: #ffffff !important;
-}
-
-/* Ensure side nav items are visible on white background in light mode */
-.cds--side-nav--expanded .cds--side-nav__link,
-.cds--side-nav--expanded .cds--side-nav__menu-item {
-  color: #161616 !important;
-}
-
-.cds--side-nav--expanded .cds--side-nav__link:hover,
-.cds--side-nav--expanded .cds--side-nav__menu-item:hover {
-  background-color: #e0e0e0 !important;
-}
-
-.cds--side-nav--expanded .cds--side-nav__link--current,
-.cds--side-nav--expanded .cds--side-nav__link--current:hover {
-  background-color: #d0d0d0 !important;
-}
-
-/* Black background when expanded in dark mode */
-body.dark-mode .cds--side-nav--expanded {
-  background-color: #000000 !important;
-}
-
-body.dark-mode .cds--side-nav--expanded .cds--side-nav__navigation {
-  background-color: #000000 !important;
-}
-
-/* Ensure side nav items are visible on black background in dark mode */
-body.dark-mode .cds--side-nav--expanded .cds--side-nav__link,
-body.dark-mode .cds--side-nav--expanded .cds--side-nav__menu-item {
-  color: #ffffff !important;
-}
-
-body.dark-mode .cds--side-nav--expanded .cds--side-nav__link:hover,
-body.dark-mode .cds--side-nav--expanded .cds--side-nav__menu-item:hover {
-  background-color: #262626 !important;
-}
-
-body.dark-mode .cds--side-nav--expanded .cds--side-nav__link--current,
-body.dark-mode .cds--side-nav--expanded .cds--side-nav__link--current:hover {
-  background-color: #393939 !important;
-}
-
-/* Ensure side nav overlay appears above HeaderPanel when expanded */
+/* Hide any Carbon side nav artifacts */
 .cds--side-nav__overlay {
-  z-index: 8001 !important;
-}
-
-/* Disable automatic hover expansion for rail mode side nav */
-/* Only allow expansion via the hamburger button click */
-.cds--side-nav--rail:not(.cds--side-nav--expanded):hover {
-  width: 3rem !important;
-}
-
-.cds--side-nav--rail:not(.cds--side-nav--expanded):hover .cds--side-nav__navigation {
-  width: 3rem !important;
-}
-
-/* Prevent side nav items from expanding on hover when rail is collapsed */
-.cds--side-nav--rail:not(.cds--side-nav--expanded) .cds--side-nav__item:hover,
-.cds--side-nav--rail:not(.cds--side-nav--expanded) .cds--side-nav__link:hover {
-  width: 3rem !important;
+  display: none !important;
 }
 
 /* Ensure HeaderPanel appears above other content and is properly positioned */
@@ -837,7 +745,7 @@ body.dark-mode .cds--side-nav--expanded .cds--side-nav__link--current:hover {
 }
 
 body.dark-mode .cds--header-panel {
-  background-color: #262626 !important;
+  background-color: var(--cds-layer-01, #262626) !important;
 }
 
 /* Ensure HeaderPanel content doesn't overflow */

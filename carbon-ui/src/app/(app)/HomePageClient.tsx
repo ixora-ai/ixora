@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { Grid, Column, SkeletonText, Tile, Layer } from '@carbon/react'
+import { SkeletonText, Tile, Layer } from '@carbon/react'
 import { useStore } from '@/store'
 import useChatActions from '@/hooks/useChatActions'
 import { CollapsibleSection } from '@/components/home/CollapsibleSection'
@@ -62,25 +62,35 @@ export default function HomePageClient() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         {hasAgents && (
           <CollapsibleSection title="Agents" count={agents.length} defaultOpen>
-            <Grid condensed style={{ marginTop: '0.5rem' }}>
+            <div style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '1rem',
+              marginTop: '0.5rem',
+            }}>
               {agents.map((agent) => (
-                <Column key={agent.id} sm={4} md={4} lg={5}>
+                <div key={agent.id} style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
                   <EntityTile entity={agent} entityType="agent" />
-                </Column>
+                </div>
               ))}
-            </Grid>
+            </div>
           </CollapsibleSection>
         )}
 
         {hasTeams && (
           <CollapsibleSection title="Teams" count={teams.length} defaultOpen>
-            <Grid condensed style={{ marginTop: '0.5rem' }}>
+            <div style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '1rem',
+              marginTop: '0.5rem',
+            }}>
               {teams.map((team) => (
-                <Column key={team.id} sm={4} md={4} lg={5}>
+                <div key={team.id} style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
                   <EntityTile entity={team} entityType="team" />
-                </Column>
+                </div>
               ))}
-            </Grid>
+            </div>
           </CollapsibleSection>
         )}
       </div>
@@ -94,15 +104,15 @@ function SkeletonSection({ count }: { count: number }) {
       <div style={{ marginBottom: '1rem' }}>
         <SkeletonText heading width="8rem" />
       </div>
-      <Grid condensed>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
         {Array.from({ length: count }).map((_, i) => (
-          <Column key={i} sm={4} md={4} lg={5}>
-            <Tile style={{ height: '4.5rem' }}>
+          <div key={i} style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
+            <Tile style={{ height: '6rem' }}>
               <SkeletonText />
             </Tile>
-          </Column>
+          </div>
         ))}
-      </Grid>
+      </div>
     </div>
   )
 }
