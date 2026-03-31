@@ -34,10 +34,11 @@ _cors_origins = (
     if _cors_env != "*"
     else ["*"]
 )
+_allow_credentials = _cors_origins != ["*"]
 base_app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=True,
+    allow_credentials=_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )

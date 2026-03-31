@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useCallback, useRef, useState } from 'react'
+import { useEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { useStore } from '@/store'
 import { getAgentsAPI, getTeamsAPI } from '@/api/os'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
@@ -59,6 +59,21 @@ export default function StudioPage() {
   )
 
   const currentId = mode === 'agent' ? studioAgentId : studioTeamId
+
+  const agents = useStore((s) => s.agents)
+  const teams = useStore((s) => s.teams)
+
+  const agentDisplayName = useMemo(() => {
+    if (mode === 'agent' && studioAgentId) {
+      const match = agents.find((a) => a.id === studioAgentId)
+      return match?.name || studioAgentId
+    }
+    if (mode === 'team' && studioTeamId) {
+      const match = teams.find((t) => t.id === studioTeamId)
+      return match?.name || studioTeamId
+    }
+    return undefined
+  }, [mode, studioAgentId, studioTeamId, agents, teams])
 
   // --- Resizable split pane ---
   const containerRef = useRef<HTMLDivElement>(null)
@@ -129,6 +144,7 @@ export default function StudioPage() {
               toolNodes={toolNodes}
               activeEdge={activeEdge}
               completedEdges={completedEdges}
+              agentName={agentDisplayName}
             />
           </ReactFlowProvider>
         </div>

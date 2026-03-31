@@ -20,6 +20,7 @@ interface AgentGraphProps {
   toolNodes: ToolNode[]
   activeEdge: string | null
   completedEdges: Set<string>
+  agentName?: string
 }
 
 // ─── Invisible handle helper ──────────────────────────────────────────────────
@@ -108,7 +109,7 @@ function PillNode({ data }: NodeProps) {
 // ─── AgentNode — Carbon Tile ──────────────────────────────────────────────────
 
 function AgentNode({ data }: NodeProps) {
-  const { state } = data as { state: NodeState }
+  const { state, name } = data as { state: NodeState; name?: string }
   const isActive = state === 'active'
   const isCompleted = state === 'completed'
 
@@ -159,7 +160,7 @@ function AgentNode({ data }: NodeProps) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         {isActive && <StatusDot color="#8a3ffc" />}
         {isCompleted && <span style={{ color: '#24a148', fontWeight: 700 }}>✓</span>}
-        <span style={{ fontSize: 15, fontWeight: 600, color: nameColor }}>agent</span>
+        <span style={{ fontSize: 15, fontWeight: 600, color: nameColor }}>{name || 'agent'}</span>
       </div>
       <Handle type="target" position={Position.Top} style={INVISIBLE} />
       <Handle type="source" position={Position.Right} id="to-tools" style={INVISIBLE} />
@@ -256,7 +257,8 @@ export default function AgentGraph({
   nodeStates,
   toolNodes,
   activeEdge,
-  completedEdges
+  completedEdges,
+  agentName
 }: AgentGraphProps) {
   const isEdgeActive = (id: string) => activeEdge === id
   const isEdgeDone = (id: string) => completedEdges.has(id)
@@ -281,7 +283,7 @@ export default function AgentGraph({
         id: 'agent',
         type: 'agentNode',
         position: { x: AGENT_X, y: AGENT_Y },
-        data: { state: nodeStates.agent },
+        data: { state: nodeStates.agent, name: agentName },
         draggable: false,
         selectable: false
       },
@@ -303,7 +305,7 @@ export default function AgentGraph({
       }
     ]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeStates, toolNodes])
+  }, [nodeStates, toolNodes, agentName])
 
   const edges: Edge[] = useMemo(() => {
     const edgeList: Edge[] = []
