@@ -4,7 +4,7 @@ export const constructEndpointUrl = (
   if (!value) return ''
 
   if (value.startsWith('http://') || value.startsWith('https://')) {
-    return decodeURIComponent(value)
+    return value
   }
 
   // Check if the endpoint is localhost or an IP address
@@ -12,9 +12,9 @@ export const constructEndpointUrl = (
     value.startsWith('localhost') ||
     /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(value)
   ) {
-    return `http://${decodeURIComponent(value)}`
+    return `http://${value}`
   }
 
   // For all other cases, default to HTTPS
-  return `https://${decodeURIComponent(value)}`
+  return `https://${value}`
 }

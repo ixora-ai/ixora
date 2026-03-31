@@ -226,28 +226,27 @@ export default function useAIResponseStream() {
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
 
-        // Recursively process the stream.
-        const processStream = async (): Promise<void> => {
+        // Iteratively process the stream.
+        let done = false
+        while (!done) {
           if (options.signal?.aborted) {
             buffer = parseBuffer(buffer, onChunk)
-            onComplete()
-            return
+            break
           }
-          const { done, value } = await reader.read()
+          const result = await reader.read()
+          done = result.done
           if (done) {
             // Process any final data in the buffer.
             buffer = parseBuffer(buffer, onChunk)
-            onComplete()
-            return
+            break
           }
           // Decode, sanitize, and accumulate the chunk
-          buffer += decoder.decode(value, { stream: true })
+          buffer += decoder.decode(result.value, { stream: true })
 
           // Parse any complete JSON objects available in the buffer.
           buffer = parseBuffer(buffer, onChunk)
-          await processStream()
         }
-        await processStream()
+        onComplete()
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
           // Stream was cancelled by user — not an error

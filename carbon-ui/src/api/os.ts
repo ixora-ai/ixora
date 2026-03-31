@@ -34,13 +34,13 @@ export const getAgentsAPI = async (
       headers: createHeaders(authToken)
     })
     if (!response.ok) {
-      toast.error(`Failed to fetch  agents: ${response.statusText}`)
+      toast.error(`Failed to fetch agents: ${response.statusText}`)
       return []
     }
     const data = await response.json()
     return data
   } catch {
-    toast.error('Error fetching  agents')
+    toast.error('Error fetching agents')
     return []
   }
 }
@@ -163,14 +163,14 @@ export const getTeamsAPI = async (
       headers: createHeaders(authToken)
     })
     if (!response.ok) {
-      toast.error(`Failed to fetch  teams: ${response.statusText}`)
+      toast.error(`Failed to fetch teams: ${response.statusText}`)
       return []
     }
     const data = await response.json()
 
     return data
   } catch {
-    toast.error('Error fetching  teams')
+    toast.error('Error fetching teams')
     return []
   }
 }

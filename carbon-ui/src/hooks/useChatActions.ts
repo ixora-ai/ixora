@@ -7,6 +7,9 @@ import { AgentDetails, TeamDetails, type ChatMessage } from '@/types/os'
 import { getAgentsAPI, getStatusAPI, getTeamsAPI } from '@/api/os'
 import { useQueryState } from 'nuqs'
 
+/** Skip refetching agents/teams if data was fetched within this window (ms) */
+const STALE_THRESHOLD_MS = 30_000
+
 const useChatActions = () => {
   const { chatInputRef } = useStore()
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
@@ -17,6 +20,8 @@ const useChatActions = () => {
   const setIsEndpointLoading = useStore((state) => state.setIsEndpointLoading)
   const setAgents = useStore((state) => state.setAgents)
   const setTeams = useStore((state) => state.setTeams)
+  const setAgentsFetchedAt = useStore((state) => state.setAgentsFetchedAt)
+  const setTeamsFetchedAt = useStore((state) => state.setTeamsFetchedAt)
   const setSelectedModel = useStore((state) => state.setSelectedModel)
   const setMode = useStore((state) => state.setMode)
   const [agentId, setAgentId] = useQueryState('agent')
@@ -85,12 +90,34 @@ const useChatActions = () => {
       let teams: TeamDetails[] = []
       if (status === 200) {
         setIsEndpointActive(true)
-        teams = await getTeams()
-        agents = await getAgents()
-        
-        // Always set agents and teams in store
-        setAgents(agents)
-        setTeams(teams)
+
+        const now = Date.now()
+        const state = useStore.getState()
+
+        const agentsStale =
+          state.agents.length === 0 ||
+          !state.agentsFetchedAt ||
+          now - state.agentsFetchedAt > STALE_THRESHOLD_MS
+        const teamsStale =
+          state.teams.length === 0 ||
+          !state.teamsFetchedAt ||
+          now - state.teamsFetchedAt > STALE_THRESHOLD_MS
+
+        if (teamsStale) {
+          teams = await getTeams()
+          setTeams(teams)
+          setTeamsFetchedAt(Date.now())
+        } else {
+          teams = state.teams
+        }
+
+        if (agentsStale) {
+          agents = await getAgents()
+          setAgents(agents)
+          setAgentsFetchedAt(Date.now())
+        } else {
+          agents = state.agents
+        }
 
         if (!agentId && !teamId) {
           const currentMode = useStore.getState().mode
@@ -158,6 +185,8 @@ const useChatActions = () => {
       setTeamId(null)
       setAgents([])
       setTeams([])
+      setAgentsFetchedAt(null)
+      setTeamsFetchedAt(null)
     } finally {
       setIsEndpointLoading(false)
     }
@@ -169,6 +198,8 @@ const useChatActions = () => {
     setIsEndpointLoading,
     setAgents,
     setTeams,
+    setAgentsFetchedAt,
+    setTeamsFetchedAt,
     setAgentId,
     setSelectedModel,
     setMode,

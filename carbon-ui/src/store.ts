@@ -77,8 +77,12 @@ interface Store {
   setChatSessionsPanelOpen: (open: boolean) => void
   agents: AgentDetails[]
   setAgents: (agents: AgentDetails[]) => void
+  agentsFetchedAt: number | null
+  setAgentsFetchedAt: (ts: number | null) => void
   teams: TeamDetails[]
   setTeams: (teams: TeamDetails[]) => void
+  teamsFetchedAt: number | null
+  setTeamsFetchedAt: (ts: number | null) => void
   selectedModel: string
   setSelectedModel: (model: string) => void
   mode: 'agent' | 'team'
@@ -229,8 +233,12 @@ export const useStore = create<Store>()(
         })),
       agents: [],
       setAgents: (agents) => set({ agents }),
+      agentsFetchedAt: null,
+      setAgentsFetchedAt: (ts) => set({ agentsFetchedAt: ts }),
       teams: [],
       setTeams: (teams) => set({ teams }),
+      teamsFetchedAt: null,
+      setTeamsFetchedAt: (ts) => set({ teamsFetchedAt: ts }),
       selectedModel: '',
       setSelectedModel: (selectedModel) => set(() => ({ selectedModel })),
       mode: 'agent',
@@ -305,7 +313,7 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'endpoint-storage',
-      storage: createJSONStorage(() => localStorage, {
+      storage: createJSONStorage(() => sessionStorage, {
         reviver: (key, value) => {
           // Revive Set objects from arrays
           if (key === 'inProgressToolCallIds' || key === 'selectedSessionIds' || key === 'selectedKnowledgeIds') {
