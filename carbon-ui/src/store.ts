@@ -313,7 +313,7 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'endpoint-storage',
-      storage: createJSONStorage(() => sessionStorage, {
+      storage: createJSONStorage(() => localStorage, {
         reviver: (key, value) => {
           // Revive Set objects from arrays
           if (key === 'inProgressToolCallIds' || key === 'selectedSessionIds' || key === 'selectedKnowledgeIds') {
