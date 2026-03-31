@@ -690,9 +690,9 @@ body.dark-mode .bot-msg td {
   border-bottom: 1px solid #393939;
 }
 
-/* Force hamburger button visible in rail mode (Carbon hides it by default) */
-.cds--header__menu-toggle.cds--header__menu-toggle__hidden {
-  display: inline-flex !important;
+/* Offset header content for the sidebar rail */
+.app-header--with-sidebar {
+  padding-inline-start: 3rem !important;
 }
 
 /* Header text color (white text on black background) */

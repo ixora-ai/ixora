@@ -22,12 +22,10 @@ export default function AppLayout({
 
   return (
     <>
-      <AppHeader
-        isSideNavExpanded={isSideNavExpanded}
-        onClickSideNavExpand={handleSideNavToggle}
-      />
+      <AppHeader />
       <AppSideNav
         isSideNavExpanded={isSideNavExpanded}
+        onToggle={handleSideNavToggle}
         onClose={handleSideNavClose}
       />
       <Content id="main-content">

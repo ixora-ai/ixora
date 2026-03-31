@@ -11,17 +11,23 @@ import {
   DataVolume,
   Activity,
   Light,
-  Moon
+  Moon,
+  Menu,
+  Close,
 } from '@carbon/icons-react'
 import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import Link from 'next/link'
 
+const ICON_SIZE = 20
+const ROW_HEIGHT = '3rem'
+const RAIL_WIDTH = '3rem'
+const EXPANDED_WIDTH = '16rem'
+
 interface NavItem {
   label: string
   href: string
   icon: CarbonIconType
-  hidden?: boolean
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -34,12 +40,29 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Traces', href: '/traces', icon: Activity },
 ]
 
+/** Shared icon cell — keeps every icon centered in the same column */
+function IconCell({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={{
+      width: RAIL_WIDTH,
+      height: ROW_HEIGHT,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    }}>
+      {children}
+    </div>
+  )
+}
+
 interface AppSideNavProps {
   isSideNavExpanded: boolean
+  onToggle: () => void
   onClose: () => void
 }
 
-export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavProps) {
+export default function AppSideNav({ isSideNavExpanded, onToggle, onClose }: AppSideNavProps) {
   const pathname = usePathname()
   const { resolvedTheme, setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
@@ -54,13 +77,13 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
         aria-label="Side navigation"
         style={{
           position: 'fixed',
-          top: '3rem',
+          top: 0,
           left: 0,
           bottom: 0,
-          width: isSideNavExpanded ? '16rem' : '3rem',
+          width: isSideNavExpanded ? EXPANDED_WIDTH : RAIL_WIDTH,
           backgroundColor: isSideNavExpanded
             ? (isDark ? '#161616' : '#ffffff')
-            : 'transparent',
+            : '#161616',
           zIndex: 8001,
           display: 'flex',
           flexDirection: 'column',
@@ -68,13 +91,47 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
           overflow: 'hidden',
         }}
       >
+        {/* Header row — hamburger + brand, same grid as nav items */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          height: ROW_HEIGHT,
+          borderBottom: '1px solid #393939',
+        }}>
+          <button
+            onClick={onToggle}
+            aria-label={isSideNavExpanded ? 'Close menu' : 'Open menu'}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              padding: 0,
+              color: '#ffffff',
+            }}
+          >
+            <IconCell>
+              {isSideNavExpanded ? <Close size={ICON_SIZE} /> : <Menu size={ICON_SIZE} />}
+            </IconCell>
+          </button>
+          {isSideNavExpanded && (
+            <span style={{
+              fontSize: '0.875rem',
+              fontWeight: 600,
+              color: '#ffffff',
+              whiteSpace: 'nowrap',
+            }}>
+              iXora
+            </span>
+          )}
+        </div>
+
         {/* Nav items */}
-        <div style={{ flex: 1, paddingTop: '0.5rem' }}>
+        <div style={{ flex: 1, paddingTop: '0.25rem' }}>
           {NAV_ITEMS.map((item) => {
             const isActive = item.href === '/'
               ? pathname === '/'
               : pathname?.startsWith(item.href)
-            const Icon = item.icon
+            const NavIcon = item.icon
 
             return (
               <Link
@@ -84,13 +141,14 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  height: '2rem',
+                  height: ROW_HEIGHT,
                   color: 'var(--cds-text-secondary, #c6c6c6)',
                   textDecoration: 'none',
                   fontSize: '0.875rem',
                   whiteSpace: 'nowrap',
                   backgroundColor: 'transparent',
                   transition: 'background-color 0.11s',
+                  borderInlineStart: isActive ? '3px solid var(--cds-border-interactive, #4589ff)' : '3px solid transparent',
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.backgroundColor = 'var(--cds-layer-hover-01, #353535)'
@@ -99,25 +157,15 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
                   e.currentTarget.style.backgroundColor = 'transparent'
                 }}
               >
-                {/* Icon container — same 3rem width as header hamburger */}
-                <div style={{
-                  width: '3rem',
-                  height: '2rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                  borderInlineStart: isActive ? '3px solid var(--cds-border-interactive, #4589ff)' : '3px solid transparent',
-                }}>
-                  <Icon size={20} style={{
+                <IconCell>
+                  <NavIcon size={ICON_SIZE} style={{
                     fill: isActive ? 'var(--cds-icon-primary, #f4f4f4)' : 'var(--cds-icon-secondary, #c6c6c6)',
                   }} />
-                </div>
+                </IconCell>
                 {isSideNavExpanded && (
                   <span style={{
                     color: isActive ? 'var(--cds-text-primary, #f4f4f4)' : 'var(--cds-text-secondary, #c6c6c6)',
                     fontWeight: isActive ? 600 : 400,
-                    paddingInlineStart: '0.5rem',
                   }}>
                     {item.label}
                   </span>
@@ -131,12 +179,11 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
         <button
           onClick={() => setTheme(isDark ? 'light' : 'dark')}
           aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="side-nav-theme-toggle"
           style={{
             display: 'flex',
             alignItems: 'center',
-            height: '2rem',
-            marginBottom: '1rem',
+            height: ROW_HEIGHT,
+            marginBottom: '0.5rem',
             backgroundColor: 'transparent',
             border: 'none',
             cursor: 'pointer',
@@ -153,17 +200,10 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
             e.currentTarget.style.backgroundColor = 'transparent'
           }}
         >
-          <div style={{
-            width: '3rem',
-            height: '2rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}>
-            {mounted ? (isDark ? <Light size={20} /> : <Moon size={20} />) : <Moon size={20} />}
-          </div>
-          {isSideNavExpanded && <span style={{ paddingInlineStart: '0.5rem' }}>{isDark ? 'Light' : 'Dark'}</span>}
+          <IconCell>
+            {mounted ? (isDark ? <Light size={ICON_SIZE} /> : <Moon size={ICON_SIZE} />) : <Moon size={ICON_SIZE} />}
+          </IconCell>
+          {isSideNavExpanded && <span>{isDark ? 'Light' : 'Dark'}</span>}
         </button>
       </nav>
 
@@ -173,8 +213,8 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
           onClick={onClose}
           style={{
             position: 'fixed',
-            top: '3rem',
-            left: '16rem',
+            top: 0,
+            left: EXPANDED_WIDTH,
             right: 0,
             bottom: 0,
             zIndex: 8000,
