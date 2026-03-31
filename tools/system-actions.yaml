@@ -17,7 +17,16 @@ sources:
 tools:
   execute_cl_command:
     source: ibmi-system
-    description: "Execute a CL command on IBM i via QCMDEXC. Returns 1 if successful, -1 if failed. USE WITH EXTREME CAUTION — this can modify system state. Always explain what the command does and get user confirmation before executing. Common uses: CRTLIB, DLTOBJ, CHGJOB, SNDMSG, CLROUTQ, CRTBNDRPG."
+    description: |
+      Execute a CL command on IBM i via the QSYS2.QCMDEXC scalar
+      function. Returns 1 on success, -1 on failure. WARNING:
+      This is a WRITE operation that can modify system state —
+      create/delete objects, change jobs, alter security settings,
+      and more. Always explain the command's effect to the user
+      and wait for explicit confirmation before executing. Common
+      uses: CRTLIB, CHGJOB, SNDMSG, CLROUTQ, HLDJOB, RLSJOB.
+      Do NOT use for read-only inquiries — use the dedicated
+      query tools instead.
     statement: |
       SELECT QSYS2.QCMDEXC(:cl_command) AS RESULT
     parameters:
@@ -38,7 +47,18 @@ tools:
 
   execute_pase_command:
     source: ibmi-system
-    description: "Execute a PASE (AIX/Linux) shell command on IBM i via the sample.pase_call UDTF. Returns stdout output from the command. USE WITH CAUTION — this can run any command in the PASE environment. Always explain what the command does and get user confirmation before executing. Common uses: checking open-source packages (yum, rpm), running shell scripts, checking PASE services, Node.js/Python operations."
+    description: |
+      Execute a shell command in IBM PASE for i (the AIX-compatible
+      UNIX environment) via the sample.pase_call UDTF. Returns
+      stdout output as result rows. WARNING: This is a WRITE
+      operation — PASE commands can install/remove packages, modify
+      IFS files, start/stop services, and run arbitrary scripts.
+      Always explain the command to the user and wait for explicit
+      confirmation. Common uses: yum/rpm package queries, checking
+      Node.js/Python versions, listing IFS directories. Requires
+      full paths (e.g. /QOpenSys/pkgs/bin/yum) since PATH is not
+      set. The sample.pase_call UDTF must be installed on the
+      target system.
     statement: |
       SELECT *
       FROM TABLE(sample.pase_call(:pase_command))
@@ -61,7 +81,10 @@ tools:
 toolsets:
   system_actions:
     title: "System Action Tools"
-    description: "Tools that execute CL commands and PASE shell commands. ALWAYS require human confirmation before use."
+    description: |
+      Write-capable tools that execute CL commands (via QCMDEXC)
+      and PASE shell commands on IBM i. These modify system state
+      and ALWAYS require explicit human confirmation before use.
     tools:
       - execute_cl_command
       - execute_pase_command

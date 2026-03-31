@@ -7,11 +7,13 @@
 #   docker compose -f compose.yaml -f compose.auth.yaml up -d   # With auth
 #   docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d  # Auth + system-ui
 #   docker compose --profile rag up -d                          # With knowledge base
+#   docker compose --profile gateway up -d                      # A2A federation gateway
 #   docker compose down                                         # Stop all
 #
 # Profiles:
 #   auth       system-ui for connection & key management (use with compose.auth.yaml)
 #   multi      Multi-instance API server (port 8100)
+#   gateway    A2A federation gateway (port 8200)
 #   rag        OpenSearch + RAG API for knowledge base
 #
 # =============================================================================
@@ -60,6 +62,7 @@ services:
       - MCP_RATE_LIMIT_MAX_REQUESTS=5000
       - MCP_RATE_LIMIT_WINDOW_MS=60000
       - MCP_RATE_LIMIT_SKIP_DEV=true
+      - MCP_POOL_QUERY_TIMEOUT_MS=120000
       # Auth disabled by default; use --profile auth to enable
       - IBMI_ENABLE_DEFAULT_TOOLS=true
       - MCP_AUTH_MODE=none
@@ -119,6 +122,7 @@ services:
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
       MCP_URL: http://ibmi-mcp-server:3010/mcp
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
+      A2A_INTERFACE: "${A2A_INTERFACE:-false}"
     depends_on:
       agentos-db:
         condition: service_started
@@ -201,6 +205,45 @@ services:
         condition: service_started
       ibmi-mcp-server:
         condition: service_healthy
+    networks:
+      - agentos
+
+  # ---------------------------------------------------------------------------
+  # Gateway profile — proxies agents from remote Ixora instances.
+  # No IBM i credentials or MCP server needed — the gateway only forwards
+  # requests to remote instances via the agentos protocol.
+  # ---------------------------------------------------------------------------
+
+  agentos-gateway:
+    container_name: agentos-gateway
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
+    command: uvicorn app.gateway:app --host 0.0.0.0 --port 8200 --reload
+    restart: unless-stopped
+    profiles: ["gateway"]
+    ports:
+      - "8200:8200"
+    volumes:
+      - .:/app
+      - agentos-data:/data
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      RUNTIME_ENV: dev
+      AUTH_ENABLED: "false"
+      IXORA_GATEWAY_CONFIG: app/config/gateway.yaml
+      DB_HOST: agentos-db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-ai}
+      DB_PASS: ${DB_PASS:-ai}
+      DB_DATABASE: ${DB_DATABASE:-ai}
+      WAIT_FOR_DB: "True"
+    depends_on:
+      agentos-db:
+        condition: service_started
     networks:
       - agentos
 

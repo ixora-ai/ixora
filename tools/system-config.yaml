@@ -9,7 +9,14 @@ sources:
 tools:
   get_hardware_resources:
     source: ibmi-system
-    description: "List hardware resources on the IBM i system including processors, storage, communication adapters, and other devices. Shows resource name, status, device type/model, and location information. Use this for a broad overview of system hardware."
+    description: |
+      Broad inventory of configured hardware resources (processors,
+      storage, communication adapters, crypto, optical, tape, and
+      workstations). Returns resource name, category, status, device
+      type/model, serial number, and location code. Use for an
+      initial hardware overview; drill into get_hardware_resource_detail
+      for bus/board/card positioning and part numbers within a
+      specific category.
     parameters:
       - name: status_filter
         type: string
@@ -37,11 +44,18 @@ tools:
 
   get_hardware_resource_detail:
     source: ibmi-system
-    description: "Get detailed hardware resource information for a specific resource category (e.g., 'PROCESSOR', 'TAPE', 'DISK', 'COMMUNICATION'). Uses the TABLE FUNCTION variant for deeper detail including serial numbers, bus/board/card positions."
+    description: |
+      Deep-dive into a single hardware resource category (PROCESSOR,
+      STORAGE, TAPE, COMMUNICATION, CRYPTO, or OPTICAL). Returns
+      everything from get_hardware_resources plus part numbers and
+      physical bus/board/card positions. Use after
+      get_hardware_resources when you need to locate a specific
+      adapter or verify serial/part numbers for a service call.
+      Requires the resource_category parameter.
     parameters:
       - name: resource_category
         type: string
-        description: "Resource category to query (e.g., 'PROCESSOR', 'TAPE', 'DISK', 'COMMUNICATION', 'CRYPTO', 'OPTICAL')."
+        description: "Resource category to query (e.g., 'PROCESSOR', 'TAPE', 'STORAGE', 'COMMUNICATION', 'CRYPTO', 'OPTICAL')."
         required: true
       - name: detailed_info
         type: string
@@ -71,11 +85,19 @@ tools:
 
   get_configuration_status:
     source: ibmi-system
-    description: "List the status of configuration objects (controllers, devices, lines) on the system. Shows object name, type, attribute, current status, and description. Useful for identifying varied-off or failed devices."
+    description: |
+      Status of every configuration description on the system:
+      controllers (*CTLD), devices (*DEVD), lines (*LIND), and
+      network interfaces (*NWID/*NWSD). Returns object name, type,
+      attribute, numeric and descriptive status, and timestamps for
+      creation and last use. Use to find varied-off or failed
+      devices, or to audit stale descriptions that have not been
+      used recently. Backed by SYSTOOLS.CONFIGURATION_STATUS, which
+      wraps the RTVCFGSTS CL command.
     parameters:
       - name: object_type_filter
         type: string
-        description: "Filter by object type (e.g., '*CTLD' for controllers, '*DEV' for devices, '*LIN' for lines). Leave empty for all types."
+        description: "Filter by object type (e.g., '*CTLD' for controllers, '*DEVD' for devices, '*LIND' for lines, '*NWID', '*NWSD'). Leave empty for all types."
         default: ""
       - name: limit
         type: integer
@@ -99,7 +121,15 @@ tools:
 
   get_service_tools_server:
     source: ibmi-system
-    description: "Show information about the Service Tools Server (STS) configuration including IP addresses, network speed, duplex settings, and VLAN configuration. Useful for verifying service tools connectivity."
+    description: |
+      Service Tools Server (STS) network configuration for HMC
+      and DST connectivity. Returns enabled/start-on-IPL flags,
+      resource name, IP version, IPv4/IPv6 addresses, gateway,
+      subnet mask, VLAN ID, duplex, and network speed. Use to
+      verify that service partition networking is reachable before
+      a scheduled IPL or when diagnosing HMC connectivity issues.
+      Requires *IOSYSCFG authority and a service tools user ID
+      with Display/Alter/Dump privilege — will error without them.
     parameters:
       - name: limit
         type: integer
@@ -123,7 +153,15 @@ tools:
 
   get_license_info:
     source: ibmi-system
-    description: "Review software license information including product IDs, usage limits, peak usage, compliance type, and expiration dates. Useful for license compliance auditing and capacity planning."
+    description: |
+      Software license compliance data from QSYS2.LICENSE_INFO.
+      Returns product ID, usage type (concurrent/registered/
+      processor), current usage count vs. limit, peak usage with
+      timestamp, compliance type, grace period, and expiration
+      date. Use for license audits, capacity planning, or finding
+      products approaching their usage limit. Similar to the
+      WRKLICINF CL command. For product install state, use
+      get_software_products instead.
     parameters:
       - name: installed_only
         type: string
@@ -153,7 +191,16 @@ tools:
 
   get_software_products:
     source: ibmi-system
-    description: "List installed software products and their status including release level, load state, errors, and compatibility. Useful for identifying products in error state or unsupported releases."
+    description: |
+      Installed software product inventory from
+      QSYS2.SOFTWARE_PRODUCT_INFO. Returns product ID, option,
+      release level, symbolic load state (INSTALLED/DEFINED/
+      DAMAGED), load error flag, supported flag, and OS
+      compatibility. Use to find products in error state, identify
+      unsupported releases, or verify a specific product is
+      installed. For deeper problem diagnosis, follow up with
+      check_product_options. For license usage data, use
+      get_license_info instead.
     parameters:
       - name: installed_only
         type: string
@@ -187,7 +234,15 @@ tools:
 
   check_product_options:
     source: ibmi-system
-    description: "Check all installed software products for potential problems such as missing options, incompatible releases, or broken dependencies. Returns any issues found across the entire product catalog."
+    description: |
+      Validates every installed product option by running
+      CHKPRDOPT under the covers (SYSTOOLS.CHECK_PRODUCT_OPTIONS).
+      Returns pass/fail per product option with failure message ID
+      and text for any problems found (damaged objects, missing
+      loads, invalid signatures). IMPORTANT: this can take several
+      minutes on systems with many products. Use after
+      get_software_products flags a LOAD_ERROR, or as part of a
+      pre-upgrade health check.
     parameters:
       - name: limit
         type: integer
@@ -208,7 +263,15 @@ tools:
 
   get_jvm_info:
     source: ibmi-system
-    description: "List all Java Virtual Machines (JVMs) running on the system with memory, garbage collection, and thread information. Use this for a quick overview of all active JVMs."
+    description: |
+      Quick snapshot of all active JVMs from QSYS2.JVM_INFO view.
+      Returns job name/user, thread count, cumulative GC time,
+      heap sizes (initial/current/in-use/max), JAVA_HOME path,
+      and 32/64-bit mode. Results are ordered by GC time to
+      surface JVMs under memory pressure. Use for a fast overview;
+      for deeper memory breakdown (malloc, JIT, shared class
+      sizes), use get_jvm_detail instead. Requires *JOBCTL
+      special authority for memory columns.
     parameters:
       - name: limit
         type: integer
@@ -232,7 +295,16 @@ tools:
 
   get_jvm_detail:
     source: ibmi-system
-    description: "Get detailed JVM information using the TABLE FUNCTION variant, which allows specifying a wait time for collecting data from each JVM. Includes additional memory breakdown (malloc, internal, JIT, shared class)."
+    description: |
+      Extended JVM diagnostics via the QSYS2.JVM_INFO() table
+      function with configurable wait time. Returns everything
+      from get_jvm_info plus malloc, internal, JIT, and shared
+      class memory sizes and the GC policy name. The wait_time
+      parameter (1-120 seconds, default 10) controls how long to
+      wait for each JVM to respond; slow JVMs return only job
+      name and PID. Use when get_jvm_info shows a JVM with high
+      GC time and you need to identify which memory category is
+      the problem.
     parameters:
       - name: wait_time
         type: integer

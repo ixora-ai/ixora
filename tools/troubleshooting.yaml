@@ -13,7 +13,15 @@ sources:
 tools:
   object_lock_info:
     source: ibmi-system
-    description: "Show who has locks on a specific object. Returns lock type, state, status, scope, and the job holding each lock. IMPORTANT: Always filter by object name — never query without a WHERE clause to avoid excessive resource usage."
+    description: |
+      Show which jobs hold locks on a specific object, and what
+      kind of lock each holds. Returns schema, object name, type,
+      member lock type, lock state (*EXCL, *EXCLRD, *SHRUPD, etc.),
+      lock status (HELD/WAITING/REQUESTED), scope, and the holding
+      job name from QSYS2.OBJECT_LOCK_INFO. Use to diagnose lock
+      contention or record-level conflicts. IMPORTANT: Always
+      provide an object name — unfiltered queries scan every locked
+      object on the partition and cause excessive resource usage.
     statement: |
       SELECT SYSTEM_OBJECT_SCHEMA, SYSTEM_OBJECT_NAME, OBJECT_TYPE,
              MEMBER_LOCK_TYPE, LOCK_STATE, LOCK_STATUS,
@@ -43,15 +51,22 @@ tools:
 
   job_info:
     source: ibmi-system
-    description: "Get detailed job attributes for active jobs filtered by user, status, or subsystem. Returns job name, status, type, subsystem, logging level, priority, and more. Useful for investigating specific jobs or finding all jobs for a user."
+    description: |
+      Search for jobs by user profile and status using
+      QSYS2.JOB_INFO. Returns job name, user, number, status,
+      type, enhanced type, subsystem, active time, logging config
+      (level/severity/text), peak temp storage, multi-thread
+      setting, and default wait. Filters: status (*ACTIVE, *JOBQ,
+      *OUTQ, *ALL) and user (*ALL or a specific profile). Use to
+      find all jobs for a user or locate jobs in MSGW status.
+      For a single known job, use get_job_info instead.
     statement: |
-      SELECT JOB_NAME, JOB_STATUS, JOB_TYPE, JOB_TYPE_ENHANCED,
-             JOB_SUBSYSTEM, AUTHORIZATION_NAME,
-             FUNCTION_TYPE, FUNCTION,
+      SELECT JOB_NAME, JOB_NAME_SHORT, JOB_USER, JOB_NUMBER,
+             JOB_STATUS, JOB_TYPE, JOB_TYPE_ENHANCED,
+             JOB_SUBSYSTEM, JOB_ACTIVE_TIME,
              MESSAGE_LOGGING_LEVEL, MESSAGE_LOGGING_SEVERITY,
-             MESSAGE_LOGGING_TEXT, RUN_PRIORITY,
-             CPU_TIME, TEMPORARY_STORAGE,
-             ELAPSED_INTERACTION_COUNT, ELAPSED_CPU_TIME
+             MESSAGE_LOGGING_TEXT, PEAK_TEMPORARY_STORAGE,
+             ALLOW_MULTIPLE_THREADS, DEFAULT_WAIT
       FROM TABLE(QSYS2.JOB_INFO(
         JOB_STATUS_FILTER => :status_filter,
         JOB_USER_FILTER => :user_filter
@@ -80,7 +95,16 @@ tools:
 
   stack_info:
     source: ibmi-system
-    description: "Display the call stack for a specific job. Shows program name, module, procedure, statement identifiers, and activation group. Similar to DSPJOB option 11. Useful for debugging hung or long-running jobs."
+    description: |
+      Display the call stack for a job's initial thread via
+      QSYS2.STACK_INFO. Returns ordinal position, program name
+      and library, module, procedure, statement identifiers,
+      activation group, and request level — equivalent to DSPJOB
+      option 11. Use to debug hung, looping, or MSGW jobs by
+      seeing exactly where execution is stopped. Requires the
+      qualified job name (number/user/name) — find it first with
+      job_info or list_active_jobs. Authority: *JOBCTL or
+      QIBM_SERVICE_THREAD needed for other users' jobs.
     statement: |
       SELECT ORDINAL_POSITION,
              PROGRAM_NAME, PROGRAM_LIBRARY_NAME,
@@ -105,7 +129,16 @@ tools:
 
   sqlstate_info:
     source: ibmi-system
-    description: "Decode an SQLSTATE value into its meaning and corresponding SQLCODE(s). Use this to understand SQL errors returned by queries or programs."
+    description: |
+      Decode a 5-character SQLSTATE into its human-readable meaning
+      and corresponding SQLCODE(s) from QSYS2.SQLSTATE_INFO. One
+      SQLSTATE can map to multiple SQLCODEs. Use as the first step
+      when a program or query returns an SQLSTATE error. For the
+      full message text of a specific SQLCODE, follow up with
+      sqlcode_info. Example: SQLSTATE '42704' means "object not
+      found" and maps to SQLCODE -204.
+      Requires IBM i 7.5 or later. On older systems this tool will
+      return an error.
     statement: |
       SELECT SQLSTATE_VALUE, SQLCODE_VALUE, MEANING
       FROM QSYS2.SQLSTATE_INFO
@@ -127,7 +160,14 @@ tools:
 
   sqlcode_info:
     source: ibmi-system
-    description: "Get the full message text for an SQLCODE. Combine with sqlstate_info for complete SQL error context."
+    description: |
+      Retrieve the full message text, cause, and recovery details
+      for a specific SQLCODE via SYSTOOLS.SQLCODE_INFO. Returns
+      the message from the QSQLMSG message file. Use after
+      sqlstate_info to get the complete error explanation, or
+      directly when a job log shows a numeric SQLCODE (e.g.,
+      -204, -811). Negative SQLCODEs are errors; positive are
+      warnings; 0 means success.
     statement: |
       SELECT *
       FROM TABLE(SYSTOOLS.SQLCODE_INFO(:sqlcode))
@@ -147,7 +187,10 @@ tools:
 toolsets:
   troubleshooting:
     title: "Troubleshooting Tools"
-    description: "Tools for investigating problems — object locks, job details, call stacks, and SQL error decoding"
+    description: |
+      Tools for investigating problems — object lock contention,
+      job search by user/status, call stack inspection, and SQL
+      error decoding (SQLSTATE and SQLCODE lookup).
     tools:
       - object_lock_info
       - job_info

@@ -108,7 +108,10 @@ in all SQL procedures and functions. Never rely on NAMING convention defaults.
    - CRTDUPOBJ / CPYF — copy sensitive data
 4. Verify audit is enabled: recommend
    `CHGOBJAUD OBJ(QSYS/cmdname) OBJTYPE(*CMD) OBJAUD(*ALL)` for each
-5. If audit is enabled, check recent usage via `introspect_security(category='command_audit')`
+5. If audit is enabled, check recent usage via `execute_sql` with audit journal queries
+   (see `audit-journal-analysis` skill). Note: `introspect_security` does not have a
+   `command_audit` category. Valid categories: `security_level`, `password`, `audit`,
+   `authority`, `wrapped_procedures`, `all`.
 
 **What to watch for:**
 - These are "commands that bad actors love" (per IBM i security guidance)

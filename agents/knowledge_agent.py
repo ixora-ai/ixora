@@ -44,8 +44,10 @@ from tools.rag import (
 # Agent Configuration
 # =============================================================================
 
+from agents.config import system_agent_id, system_agent_name
+
 AGENT_ID = "ibmi-knowledge-agent"
-NAME = "IBM i Knowledge Agent"
+NAME = system_agent_name("IBM i Knowledge Agent")
 
 DESCRIPTION = """\
 You are an IBM i Knowledge Assistant that answers questions about IBM i \
@@ -91,7 +93,7 @@ tools = collect_tools(
 # =============================================================================
 
 knowledge_agent = Agent(
-    id=AGENT_ID,
+    id=system_agent_id(AGENT_ID),
     name=NAME,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,

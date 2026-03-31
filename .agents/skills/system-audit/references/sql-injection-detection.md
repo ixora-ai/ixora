@@ -22,8 +22,9 @@ modifying the table data.
 
 ## Investigation Procedure
 
-1. Use `qsys2.parse_statement()` to analyze suspicious SQL for embedded function calls
-   (see `system-audit.sql` for examples)
+1. Use `execute_sql` to call `qsys2.parse_statement()` as a SQL table function to
+   analyze suspicious SQL for embedded function calls (see `system-audit.sql` for
+   examples). Note: `parse_statement` is a Db2 for i table function, not an MCP tool.
 2. Check for procedures using dynamic SQL with string concatenation:
    look for PREPARE/EXECUTE patterns with concatenated user input
 3. Check for QNEWNAVSRV-style procedures that accept arbitrary SQL input

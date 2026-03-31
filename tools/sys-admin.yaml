@@ -9,7 +9,11 @@
 tools:
   list_service_categories:
     source: ibmi-system
-    description: List all service categories with counts of services in each.
+    description: |
+      Summarize all SQL Service categories with service counts.
+      Starting point for exploring available IBM i services. Returns
+      category name and count, sorted by highest count. Use before
+      list_services_by_category to pick a category to drill into.
     statement: |-
       SELECT service_category,
              COUNT(*) AS service_count
@@ -23,7 +27,13 @@ tools:
 
   list_services_by_category:
     source: ibmi-system
-    description: Browse services for a specific category with key details.
+    description: |
+      Browse all services within a specific category (e.g., Work
+      Management, Security, Performance). Returns schema, name,
+      SQL object type, and release info. Unlike search_services_by_name
+      (keyword search), this is category-based exploration. Category
+      must be an exact match from list_service_categories — use that
+      tool first to get valid category names.
     statement: |-
       SELECT service_schema_name,
              service_name,
@@ -48,7 +58,13 @@ tools:
 
   search_services_by_name:
     source: ibmi-system
-    description: Case-insensitive search of services by name (contains match).
+    description: |
+      Find SQL Services by keyword in the service name. Uses
+      case-insensitive LIKE '%keyword%' matching — partial names
+      work (e.g., 'JOB' finds ACTIVE_JOB_INFO, JOB_INFO, etc.).
+      Unlike where_is_service (exact name lookup), this is for
+      discovery when you don't know the full name. Use first to
+      find candidates, then get_service_example for usage details.
     statement: |-
       SELECT service_category,
              service_schema_name,
@@ -71,7 +87,12 @@ tools:
 
   list_services_by_schema:
     source: ibmi-system
-    description: List services provided by a specific schema (e.g., QSYS2, SYSTOOLS).
+    description: |
+      Explore all services provided by a specific schema (library).
+      Returns category, name, SQL object type, and release info.
+      Unlike list_services_by_category (category-based), this groups
+      by schema — useful for answering "What can I do with QSYS2?"
+      Most services live in QSYS2; SYSTOOLS has utility functions.
     statement: |-
       SELECT service_category,
              service_name,
@@ -93,7 +114,12 @@ tools:
 
   list_services_by_sql_object_type:
     source: ibmi-system
-    description: List services by SQL object type (VIEW, PROCEDURE, SCALAR FUNCTION, etc.).
+    description: |
+      Find services by SQL implementation type (VIEW, PROCEDURE,
+      TABLE FUNCTION, SCALAR FUNCTION, TABLE). TABLE FUNCTIONs are
+      the most useful for querying (parameterized, tabular output).
+      SCALAR FUNCTIONs are typically helpers used inside other
+      queries. Use to find all services of a specific type.
     statement: |-
       SELECT service_category,
              service_schema_name,
@@ -116,7 +142,13 @@ tools:
 
   get_service_example:
     source: ibmi-system
-    description: Retrieve the example SQL/usage snippet for a specific service.
+    description: |
+      Get the complete example SQL for a specific service. Unlike
+      search_examples_for_keyword (which returns 300-char snippets),
+      this returns the full example text. Some services have no
+      example — result will be NULL. Requires exact schema and
+      service name; use search_services_by_name first if unsure of
+      the exact name.
     statement: |-
       SELECT service_schema_name,
              service_name,
@@ -140,7 +172,13 @@ tools:
 
   where_is_service:
     source: ibmi-system
-    description: Locate a service by name and return its schema and object metadata.
+    description: |
+      Locate a specific SQL Service by exact name and return its
+      schema, category, SQL object type, and release info. Unlike
+      search_services_by_name (partial keyword match), this requires
+      the exact service name but is case-insensitive. Use when you
+      know the service name and need to find which schema provides
+      it and its object type.
     statement: |-
       SELECT service_category,
              service_schema_name,
@@ -164,7 +202,13 @@ tools:
 
   search_examples_for_keyword:
     source: ibmi-system
-    description: Search the EXAMPLE text for a keyword or phrase (case-insensitive).
+    description: |
+      Find services whose example SQL contains a keyword or phrase.
+      Case-insensitive search across all service examples. Returns
+      only the first 300 characters of each example — use
+      get_service_example for the full text. Useful for finding
+      learning examples (e.g., search 'AUTHORITY' to find services
+      with security-related example SQL).
     statement: |-
       SELECT service_category,
              service_schema_name,
@@ -187,7 +231,11 @@ tools:
 
   count_services_by_schema:
     source: ibmi-system
-    description: Count services by providing schema.
+    description: |
+      Count SQL Services by schema (library) to see which system
+      libraries provide services. QSYS2 and SYSTOOLS are the primary
+      providers. Use to discover which schema to explore further
+      with list_services_by_schema.
     statement: |-
       SELECT service_schema_name,
              COUNT(*) AS service_count
@@ -201,7 +249,13 @@ tools:
 
   count_services_by_sql_object_type:
     source: ibmi-system
-    description: Summarize services by SQL object type.
+    description: |
+      Categorize services by SQL object type (VIEW, PROCEDURE,
+      TABLE FUNCTION, SCALAR FUNCTION, TABLE). TABLE FUNCTIONs
+      are the most common high-value services (ACTIVE_JOB_INFO,
+      OBJECT_STATISTICS, etc.). VIEWs are simpler read-only queries.
+      Use to understand the implementation landscape of available
+      services.
     statement: |-
       SELECT sql_object_type,
              COUNT(*) AS service_count
@@ -215,7 +269,12 @@ tools:
 
   list_categories_for_schema:
     source: ibmi-system
-    description: Show which categories exist within a given schema.
+    description: |
+      Show which service categories exist within a specific schema.
+      Use to explore a single schema's capabilities (e.g., 'What
+      troubleshooting services does QSYS2 provide?'). Complement to
+      list_service_categories which shows categories across all
+      schemas.
     statement: |-
       SELECT service_schema_name,
              service_category,

@@ -41,6 +41,31 @@ EMBEDDING_PROVIDER = getenv(
 )
 
 # ---------------------------------------------------------------------------
+# System identity (multi-system deployments)
+# ---------------------------------------------------------------------------
+# When set, agents tag their names and IDs with the system name so users
+# can distinguish which IBM i system they're working with.
+# Set by ixora.sh in multi-system mode.
+
+SYSTEM_ID = getenv("IXORA_SYSTEM_ID", "")
+SYSTEM_NAME = getenv("IXORA_SYSTEM_NAME", "")
+
+
+def system_agent_name(base_name: str) -> str:
+    """Append system name to agent display name if in multi-system mode."""
+    if SYSTEM_NAME:
+        return f"{base_name} ({SYSTEM_NAME})"
+    return base_name
+
+
+def system_agent_id(base_id: str) -> str:
+    """Append system ID to agent ID if in multi-system mode."""
+    if SYSTEM_ID:
+        return f"{base_id}--{SYSTEM_ID}"
+    return base_id
+
+
+# ---------------------------------------------------------------------------
 # Service URLs
 # ---------------------------------------------------------------------------
 
@@ -67,16 +92,21 @@ EXA_MCP_URL = (
 # SQL tool lists (built-in to ibmi-mcp-server v0.4.1+)
 # ---------------------------------------------------------------------------
 
-SQL_TOOLS = [
-    "execute_sql",
-    "validate_query",
+CORE_SQL_TOOLS = [
     "describe_sql_object",
+    "validate_query",
+    "execute_sql",
+]
+SQL_TOOLS = [
+    *CORE_SQL_TOOLS,
     "list_schemas",
     "list_tables_in_schema",
     "get_table_columns",
     "get_related_objects",
 ]
 SQL_CONFIRMATION_TOOLS = ["execute_sql"]
+
+SYSTEM_ACTION_TOOLS = ["execute_cl_command", "execute_pase_command"]
 
 # ---------------------------------------------------------------------------
 # Agent skills directory

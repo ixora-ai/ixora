@@ -111,18 +111,12 @@ tools:
         type: string
         description: "The SQL name/identifier to delimit."
         required: true
-      - name: limit
-        type: integer
-        description: "Maximum number of rows to return."
-        default: 10
     statement: |
       SELECT :name_value AS ORIGINAL_NAME,
              QSYS2.DELIMIT_NAME(:name_value) AS DELIMITED_NAME
         FROM SYSIBM.SYSDUMMY1
-        ORDER BY 1
-        FETCH FIRST :limit ROWS ONLY
     security:
-      readOnly: true
+      readOnly: false
     annotations:
       readOnlyHint: true
       idempotentHint: true

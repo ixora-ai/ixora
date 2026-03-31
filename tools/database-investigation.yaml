@@ -13,7 +13,15 @@ sources:
 tools:
   object_statistics:
     source: ibmi-system
-    description: "Get object statistics for a library — names, types, owner, creation date, last used, size, and description text. Supports filtering by object type. Use '*ALL' for all types, '*PGM' for programs, '*FILE' for files, '*SRVPGM' for service programs, '*LIB' for libraries. Use '*ALLSIMPLE' for fast name-only listing."
+    description: |
+      Inventory objects in a library — returns name, type, owner,
+      creation date, last-used timestamp, days-used count, size, and
+      source file info. Use '*ALLSIMPLE' for fast listing on large
+      libraries (returns name and type only). Unlike SYSTABLES (which
+      shows SQL table/view metadata), this covers all IBM i object
+      types: *PGM, *FILE, *SRVPGM, *MODULE, *CMD, etc. Use as the
+      first step before find_unused_objects to understand what exists
+      in a library.
     statement: |
       SELECT OBJNAME, OBJTYPE, OBJOWNER, OBJDEFINER,
              OBJCREATED, LAST_USED_TIMESTAMP, DAYS_USED_COUNT,
@@ -52,7 +60,14 @@ tools:
 
   find_unused_objects:
     source: ibmi-system
-    description: "Find objects in a library that haven't been used in a specified number of days. Useful for cleanup and identifying dead code."
+    description: |
+      Identify cleanup candidates — objects not used within a
+      specified number of days. Objects with LAST_USED_TIMESTAMP
+      NULL (never used) are included and sorted first. Returns name,
+      type, owner, creation date, last-used timestamp, and size.
+      Pair with object_statistics for full context before removing
+      anything. Use to find dead code, obsolete files, or abandoned
+      programs in a library.
     statement: |
       SELECT OBJNAME, OBJTYPE, OBJOWNER,
              OBJCREATED, LAST_USED_TIMESTAMP, DAYS_USED_COUNT,

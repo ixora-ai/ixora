@@ -10,7 +10,7 @@ Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS
 
 Services connect in a linear pipeline: the browser-based **agent-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
 
-Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-sql-services`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are registered in `app/registry.py`, which the deployment system reads to resolve dependencies and load components into AgentOS at startup.
+Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are registered in `app/registry.py`, which the deployment system reads to resolve dependencies and load components into AgentOS at startup.
 
 ### Service Flow
 
@@ -382,7 +382,7 @@ Teams use `deep_copy()` of existing agents as members. Register in the `TEAMS` d
 
 ### Agent Module Template
 
-Based on the pattern in `agents/ibmi_services.py`:
+Based on the pattern in `agents/system_health.py`:
 
 ```python
 """

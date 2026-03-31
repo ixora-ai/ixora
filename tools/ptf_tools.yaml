@@ -9,7 +9,16 @@ sources:
 tools:
   check_ptf_currency:
     source: ibmi-system
-    description: "Check PTF group currency status for the current system release. Shows which PTF groups are current, outdated, or have updates available."
+    description: |
+      First-call PTF health check. Compares installed PTF group
+      levels against IBM's live Preventive Service Planning (PSP)
+      feed via SYSTOOLS.GROUP_PTF_CURRENCY. Returns currency
+      status (CURRENT/UPDATE AVAILABLE/PSP INFO NOT AVAILABLE),
+      installed vs. available level, levels-behind count, and
+      last-updated date. Requires outbound HTTPS to IBM's PSP
+      site; returns PSP INFORMATION NOT AVAILABLE if blocked.
+      Use summarize_ptf_status for aggregate counts, or
+      list_outdated_ptf_groups to focus on groups needing updates.
     statement: |
       WITH iLevel(iVersion, iRelease) AS (
         SELECT OS_VERSION, OS_RELEASE 
@@ -44,7 +53,16 @@ tools:
 
   list_outdated_ptf_groups:
     source: ibmi-system
-    description: "List only PTF groups that have updates available, showing how many levels behind each group is."
+    description: |
+      Filtered view of SYSTOOLS.GROUP_PTF_CURRENCY showing only
+      PTF groups with UPDATE AVAILABLE status. Returns group ID,
+      title, installed/available levels, levels-behind count, and
+      last IBM update date. Use the min_levels_behind parameter
+      to focus on the most outdated groups. Unlike
+      check_ptf_currency (which shows all groups including current
+      ones), this tool surfaces only actionable gaps. Follow up
+      with get_ptf_group_details for individual PTF-level status
+      within a specific group.
     statement: |
       WITH iLevel(iVersion, iRelease) AS (
         SELECT OS_VERSION, OS_RELEASE 
@@ -78,7 +96,15 @@ tools:
 
   get_ptf_group_details:
     source: ibmi-system
-    description: "Get detailed information about a specific PTF group, including all installed levels and their status."
+    description: |
+      Drill-down into a single PTF group from
+      QSYS2.GROUP_PTF_INFO. Returns group name, description,
+      all installed levels, target release, and status (INSTALLED
+      or NOT INSTALLED) for each level. Use after check_ptf_currency
+      or list_outdated_ptf_groups identifies a group of interest.
+      The ptf_group_name parameter supports prefix matching
+      (e.g., 'SF997' matches SF99730, SF99740). Does NOT compare
+      against IBM PSP levels; use check_ptf_currency for that.
     statement: |
       SELECT PTF_GROUP_NAME,
              PTF_GROUP_DESCRIPTION,
@@ -104,7 +130,15 @@ tools:
 
   list_installed_ptf_groups:
     source: ibmi-system
-    description: "List all PTF groups currently installed on the system with optional filtering by status and release."
+    description: |
+      Complete list of PTF groups on the system from
+      QSYS2.GROUP_PTF_INFO. Returns group name, description,
+      level, target release, and status. Filter by status
+      (INSTALLED or APPLY AT NEXT IPL) and/or release (e.g.,
+      R740, R750). Unlike check_ptf_currency, this does NOT
+      contact IBM PSP, so it works offline and runs faster. Use
+      to audit which groups are loaded, or to find groups
+      pending IPL application.
     statement: |
       SELECT PTF_GROUP_NAME,
              PTF_GROUP_DESCRIPTION,
@@ -135,7 +169,15 @@ tools:
 
   summarize_ptf_status:
     source: ibmi-system
-    description: "Get a high-level summary of PTF currency status including counts of current, outdated, and unavailable groups."
+    description: |
+      Aggregate PTF currency dashboard. Returns total group
+      count, number current, number with updates available,
+      number where PSP info is unavailable, average levels
+      behind, and max levels behind. Queries
+      SYSTOOLS.GROUP_PTF_CURRENCY (requires outbound HTTPS to
+      IBM PSP). Use as the starting point for PTF assessments
+      before drilling into check_ptf_currency or
+      find_critical_ptf_updates for specifics.
     statement: |
       WITH iLevel(iVersion, iRelease) AS (
         SELECT OS_VERSION, OS_RELEASE 
@@ -160,7 +202,16 @@ tools:
 
   find_critical_ptf_updates:
     source: ibmi-system
-    description: "Identify PTF groups that are significantly behind (critical updates needed), sorted by severity."
+    description: |
+      Finds PTF groups that are critically outdated by filtering
+      SYSTOOLS.GROUP_PTF_CURRENCY for groups at or above the
+      critical_threshold levels behind (default: 5). Returns
+      group ID, title, installed/available levels, levels-behind,
+      currency status, and last IBM update date, sorted by most
+      outdated first. Use after summarize_ptf_status shows a
+      concerning max-levels-behind value. Requires outbound
+      HTTPS to IBM PSP. For all outdated groups regardless of
+      severity, use list_outdated_ptf_groups instead.
     statement: |
       WITH iLevel(iVersion, iRelease) AS (
         SELECT OS_VERSION, OS_RELEASE 

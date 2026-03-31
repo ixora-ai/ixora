@@ -34,8 +34,10 @@ from agents.config import (
 )
 from agents.learn import Namespace, get_agent_learning
 from agents.utils.common import (
+    DOMAIN_RULES,
     FORMATTING,
     GUARDRAILS,
+    SQL_POLICY,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
@@ -45,8 +47,10 @@ from db.session import db_url
 # Agent Configuration
 # =============================================================================
 
+from agents.config import system_agent_id, system_agent_name
+
 AGENT_ID = "ibmi-sql-services"
-NAME = "IBM i SQL Services Agent"
+NAME = system_agent_name("IBM i SQL Services Agent")
 
 DESCRIPTION = """\
 Gateway to IBM i SQL Services: translates natural language into the right \
@@ -87,6 +91,8 @@ Always `search_learnings` before saving.\
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
+    DOMAIN_RULES,
+    SQL_POLICY,
     SERVICES_LEARNING,
     FORMATTING,
     agent_id=AGENT_ID,
@@ -120,17 +126,35 @@ tools = collect_tools(
 )
 
 # =============================================================================
+# Skills — Operations-scoped procedural knowledge (loaded on demand)
+# =============================================================================
+
+SERVICES_SKILLS = [
+    "health-check",
+    "troubleshooting",
+    "schema-exploration",
+    "sql-service-discovery",
+    "sql-error-diagnosis",
+]
+
+skills = Skills(
+    loaders=[
+        LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in SERVICES_SKILLS
+    ]
+)
+
+# =============================================================================
 # Agent Instance
 # =============================================================================
 
 ibmi_services_agent = Agent(
-    id=AGENT_ID,
+    id=system_agent_id(AGENT_ID),
     name=NAME,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
-    skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
+    skills=skills,
     db=PostgresDb(id="agno-storage", db_url=db_url),
     learning=get_agent_learning(Namespace.IBMI_SERVICES),
     **_AGENT_DEFAULTS,

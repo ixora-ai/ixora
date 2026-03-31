@@ -26,23 +26,21 @@ from auth.router import auth_router
 base_app = FastAPI()
 
 # Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
+base_app.add_middleware(APIKeyAuthMiddleware)
+
 _cors_env = getenv("CORS_ORIGINS", "*")
 _cors_origins = (
     [o.strip() for o in _cors_env.split(",") if o.strip()]
     if _cors_env != "*"
     else ["*"]
 )
-# When allow_origins=["*"], allow_credentials must be False
-_allow_credentials = _cors_env != "*"
 base_app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=_allow_credentials,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-base_app.add_middleware(APIKeyAuthMiddleware)
 base_app.include_router(auth_router)
 
 base_app.include_router(connections_router)
@@ -54,12 +52,14 @@ deployment_config_path = getenv(
     "IAASSIST_DEPLOYMENT_CONFIG",
     str(Path(__file__).parent / "config/deployments/full.yaml"),
 )
+a2a_interface = getenv("A2A_INTERFACE", "false").lower() in ("true", "1", "yes")
 agent_os, _deployment = create_agent_os(
     name="AgentOS",
     deployment_config_path=deployment_config_path,
     app_config_path=str(Path(__file__).parent / "config/app.yaml"),
     tracing=True,
     enable_mcp_server=True,
+    a2a_interface=a2a_interface,
     base_app=base_app,
 )
 

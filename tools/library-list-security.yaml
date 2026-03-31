@@ -13,7 +13,13 @@ sources:
 tools:
   get_system_library_list_config:
     source: ibmi-security
-    description: "Retrieve the system portion of the library list configuration from system values"
+    description: |
+      Retrieve the QSYSLIBL system value, which defines the system
+      portion of the library list. The system library list is searched
+      first during program resolution, so unauthorized additions here
+      can intercept system commands (CWE-427: Uncontrolled Search Path
+      Element). See also: get_system_library_list_details for
+      per-library ordering and metadata.
     statement: |
       SELECT system_value
         FROM qsys2.system_value_info
@@ -28,7 +34,13 @@ tools:
 
   get_system_library_list_details:
     source: ibmi-security
-    description: "Get detailed information about the system portion of the library list"
+    description: |
+      Detailed metadata for each library in the system portion of the
+      library list, including schema name, type, and sequence. Use to
+      see the exact search order for system libraries. See also:
+      get_system_library_list_config for the raw QSYSLIBL system value,
+      and analyze_library_list_security for *PUBLIC authority on each
+      library.
     statement: |
       SELECT *
         FROM qsys2.library_list_info
@@ -43,7 +55,12 @@ tools:
 
   check_chgsyslibl_security:
     source: ibmi-security
-    description: "Check if the Change System Library List command is properly secured (should be *EXCLUDE for *PUBLIC)"
+    description: |
+      Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is
+      not set to *EXCLUDE, any user can modify the system library list,
+      enabling search-path hijacking attacks. Returns the
+      object_authority value for *PUBLIC. A secure system should show
+      *EXCLUDE; anything else is a finding.
     statement: |
       SELECT object_authority
         FROM qsys2.object_privileges
@@ -61,7 +78,13 @@ tools:
 
   get_user_library_list_config:
     source: ibmi-security
-    description: "Retrieve the user portion of the library list configuration from system values"
+    description: |
+      Retrieve the QUSRLIBL system value, which defines the default
+      user portion of the library list. User libraries are searched
+      after system libraries during program resolution. Overly
+      permissive libraries here expand the attack surface for
+      search-path hijacking. See also: get_system_library_list_config
+      for the system portion.
     statement: |
       SELECT system_value
         FROM qsys2.system_value_info
@@ -76,7 +99,12 @@ tools:
 
   get_complete_library_list:
     source: ibmi-security
-    description: "Get detailed information about the complete library list"
+    description: |
+      Full library list (system, product, current, and user portions)
+      with schema name, type, and ordering. Use for a complete view of
+      the program resolution search path. For security analysis of each
+      library's *PUBLIC authority, follow up with
+      analyze_library_list_security.
     statement: |
       SELECT *
         FROM qsys2.library_list_info
@@ -90,7 +118,14 @@ tools:
 
   analyze_library_list_security:
     source: ibmi-security
-    description: "Analyze the security configuration of all libraries in the library list"
+    description: |
+      Join every library in the library list with its *PUBLIC object
+      privileges to show the authority granted to all users. Returns
+      library details alongside object_authority, data/object privilege
+      flags for *PUBLIC. Libraries with *PUBLIC authority beyond *USE
+      are potential search-path attack vectors. See also:
+      find_vulnerable_libraries for a filtered view of only the risky
+      libraries.
     statement: |
       SELECT libl.*, priv.*
         FROM qsys2.library_list_info libl, LATERAL (
@@ -113,7 +148,13 @@ tools:
 
   find_vulnerable_libraries:
     source: ibmi-security
-    description: "Identify libraries in the library list with *PUBLIC authority not set to *USE (potential security risk)"
+    description: |
+      Find libraries in the library list where *PUBLIC authority exceeds
+      *USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries
+      allow any user to add or modify objects, enabling an attacker to
+      plant a trojan program that gets found before the legitimate one
+      during program resolution. Returns library name, *PUBLIC user,
+      and granted authority.
     statement: |
       SELECT libl.system_schema_name AS lib_name, priv.authorization_user AS user_name,
              priv.object_authority
@@ -138,7 +179,12 @@ tools:
 
   check_library_security:
     source: ibmi-security
-    description: "Check the security configuration of a specific library"
+    description: |
+      Check *PUBLIC object privileges for a single named library.
+      Returns the full privilege breakdown (object_authority, data_read,
+      data_add, data_execute, etc.) for *PUBLIC on the specified
+      library. Use to drill into a specific library flagged by
+      find_vulnerable_libraries or analyze_library_list_security.
     statement: |
       SELECT priv.*
         FROM TABLE (
