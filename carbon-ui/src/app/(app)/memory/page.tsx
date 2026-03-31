@@ -1,5 +1,7 @@
 import { Cognitive } from '@carbon/icons-react'
 
+export const dynamic = 'force-dynamic'
+
 export default function MemoryPage() {
   return (
     <div

@@ -48,7 +48,7 @@ export default function ChatHeader({
 
   const [agentId] = useQueryState('agent')
   const [teamId] = useQueryState('team')
-  const { createNewSession } = useChatActions()
+  const { clearChat } = useChatActions()
 
   const [endpointDropdownOpen, setEndpointDropdownOpen] = useState(false)
   const [modeDropdownOpen, setModeDropdownOpen] = useState(false)
@@ -93,7 +93,7 @@ export default function ChatHeader({
   }
 
   const handleNewSession = () => {
-    createNewSession()
+    clearChat()
   }
 
   const handleToggleSessions = () => {
@@ -538,23 +538,23 @@ export default function ChatHeader({
                     Model
                   </span>
                   <span style={{ fontSize: '0.875rem', color: '#f4f4f4', fontFamily: 'IBM Plex Mono, monospace' }}>
-                    {selectedAgent.model || 'N/A'}
+                    {selectedAgent.model?.model || 'N/A'}
                   </span>
 
                   <span style={{ fontSize: '0.75rem', color: '#8d8d8d', textTransform: 'uppercase', letterSpacing: '0.32px' }}>
                     Provider
                   </span>
                   <span style={{ fontSize: '0.875rem', color: '#f4f4f4' }}>
-                    {selectedAgent.provider || 'N/A'}
+                    {selectedAgent.model?.provider || 'N/A'}
                   </span>
 
-                  {selectedAgent.database_id && (
+                  {selectedAgent.db_id && (
                     <>
                       <span style={{ fontSize: '0.75rem', color: '#8d8d8d', textTransform: 'uppercase', letterSpacing: '0.32px' }}>
                         Database ID
                       </span>
                       <span style={{ fontSize: '0.875rem', color: '#f4f4f4', fontFamily: 'IBM Plex Mono, monospace' }}>
-                        {selectedAgent.database_id}
+                        {selectedAgent.db_id}
                       </span>
                     </>
                   )}

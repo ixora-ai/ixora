@@ -1,6 +1,8 @@
 import { Settings } from '@carbon/icons-react'
 import { Tile } from '@carbon/react'
 
+export const dynamic = 'force-dynamic'
+
 export default function SettingsPage() {
   return (
     <div

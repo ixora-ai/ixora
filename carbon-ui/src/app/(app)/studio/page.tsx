@@ -1,8 +1,12 @@
-'use client'
-import StudioPage from '@/components/studio/StudioPage'
+import { Suspense } from 'react'
+import StudioPageClient from './StudioPageClient'
 
-export default function StudioRoute() {
-  return <StudioPage />
+export const dynamic = 'force-dynamic'
+
+export default function Page() {
+  return (
+    <Suspense>
+      <StudioPageClient />
+    </Suspense>
+  )
 }
-
-
