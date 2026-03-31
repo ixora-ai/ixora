@@ -361,7 +361,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
             style={{
               position: 'absolute',
               top: 'calc(100% + 4px)',
-              left: 0,
+              left: '-1px',
               backgroundColor: 'var(--cds-layer-01)',
               border: '1px solid var(--cds-border-subtle-01)',
               borderRadius: '4px',
@@ -387,7 +387,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.5rem',
-                        padding: '0.75rem 1rem',
+                        padding: '0.75rem 0.75rem',
                         cursor: 'pointer',
                         backgroundColor: isSelected ? 'var(--cds-layer-selected-01)' : 'transparent',
                         transition: 'background-color 0.11s'
@@ -425,7 +425,7 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.5rem',
-                        padding: '0.75rem 1rem',
+                        padding: '0.75rem 0.75rem',
                         cursor: 'pointer',
                         backgroundColor: isSelected ? 'var(--cds-layer-selected-01)' : 'transparent',
                         transition: 'background-color 0.11s'
