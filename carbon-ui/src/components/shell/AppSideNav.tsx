@@ -84,14 +84,11 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.75rem',
                   height: '2rem',
-                  padding: '0 0.875rem',
                   color: 'var(--cds-text-secondary, #c6c6c6)',
                   textDecoration: 'none',
                   fontSize: '0.875rem',
                   whiteSpace: 'nowrap',
-                  borderInlineStart: isActive ? '3px solid var(--cds-border-interactive, #4589ff)' : '3px solid transparent',
                   backgroundColor: 'transparent',
                   transition: 'background-color 0.11s',
                 }}
@@ -102,14 +99,25 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
                   e.currentTarget.style.backgroundColor = 'transparent'
                 }}
               >
-                <Icon size={20} style={{
+                {/* Icon container — same 3rem width as header hamburger */}
+                <div style={{
+                  width: '3rem',
+                  height: '2rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                   flexShrink: 0,
-                  fill: isActive ? 'var(--cds-icon-primary, #f4f4f4)' : 'var(--cds-icon-secondary, #c6c6c6)',
-                }} />
+                  borderInlineStart: isActive ? '3px solid var(--cds-border-interactive, #4589ff)' : '3px solid transparent',
+                }}>
+                  <Icon size={20} style={{
+                    fill: isActive ? 'var(--cds-icon-primary, #f4f4f4)' : 'var(--cds-icon-secondary, #c6c6c6)',
+                  }} />
+                </div>
                 {isSideNavExpanded && (
                   <span style={{
                     color: isActive ? 'var(--cds-text-primary, #f4f4f4)' : 'var(--cds-text-secondary, #c6c6c6)',
                     fontWeight: isActive ? 600 : 400,
+                    paddingInlineStart: '0.5rem',
                   }}>
                     {item.label}
                   </span>
@@ -123,12 +131,11 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
         <button
           onClick={() => setTheme(isDark ? 'light' : 'dark')}
           aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="side-nav-theme-toggle"
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '0.75rem',
             height: '2rem',
-            padding: '0 0.875rem',
             marginBottom: '1rem',
             backgroundColor: 'transparent',
             border: 'none',
@@ -137,6 +144,7 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
             fontSize: '0.875rem',
             whiteSpace: 'nowrap',
             transition: 'background-color 0.11s',
+            width: '100%',
           }}
           onMouseEnter={(e) => {
             e.currentTarget.style.backgroundColor = 'var(--cds-layer-hover-01, #353535)'
@@ -145,8 +153,17 @@ export default function AppSideNav({ isSideNavExpanded, onClose }: AppSideNavPro
             e.currentTarget.style.backgroundColor = 'transparent'
           }}
         >
-          {mounted ? (isDark ? <Light size={20} /> : <Moon size={20} />) : <Moon size={20} />}
-          {isSideNavExpanded && <span>{isDark ? 'Light' : 'Dark'}</span>}
+          <div style={{
+            width: '3rem',
+            height: '2rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}>
+            {mounted ? (isDark ? <Light size={20} /> : <Moon size={20} />) : <Moon size={20} />}
+          </div>
+          {isSideNavExpanded && <span style={{ paddingInlineStart: '0.5rem' }}>{isDark ? 'Light' : 'Dark'}</span>}
         </button>
       </nav>
 
