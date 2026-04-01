@@ -99,8 +99,8 @@ jobs:
       - name: Extract version tag
         id: tag
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
           else
             TAG="dev-$(echo ${{ github.sha }} | cut -c1-7)"
           fi
@@ -157,8 +157,8 @@ jobs:
       - name: Extract version tag
         id: tag
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
           else
             TAG="dev-$(echo ${{ github.sha }} | cut -c1-7)"
           fi
@@ -211,8 +211,8 @@ jobs:
       - name: Extract version tag
         id: tag
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
           else
             TAG="dev-$(echo ${{ github.sha }} | cut -c1-7)"
           fi
