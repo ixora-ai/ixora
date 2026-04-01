@@ -150,9 +150,7 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
                     )}
                   </div>
                   <span className="tool-call-name">{toolCall.tool_name}</span>
-                  {executionTime && (
-                    <span className="tool-call-time">{executionTime}</span>
-                  )}
+                  <span className="tool-call-time">{executionTime || ''}</span>
                   <span className={`tool-call-status-badge ${hasError ? 'error' : isInProgress ? 'loading' : needsApproval ? 'pending-approval' : alreadyDecided ? 'decided' : 'done'}`}>
                     {hasError ? 'Error' : isInProgress ? 'Running' : needsApproval ? 'Awaiting Approval' : alreadyDecided ? (decisions.get(toolCallId) ? 'Approved' : 'Rejected') : 'Done'}
                   </span>

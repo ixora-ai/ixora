@@ -63,13 +63,13 @@ export default function HomePageClient() {
         {hasAgents && (
           <CollapsibleSection title="Agents" count={agents.length} defaultOpen>
             <div style={{
-              display: 'flex',
-              flexWrap: 'wrap',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(18rem, 1fr))',
               gap: '1rem',
               marginTop: '0.5rem',
             }}>
               {agents.map((agent) => (
-                <div key={agent.id} style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
+                <div key={agent.id}>
                   <EntityTile entity={agent} entityType="agent" />
                 </div>
               ))}
@@ -80,13 +80,13 @@ export default function HomePageClient() {
         {hasTeams && (
           <CollapsibleSection title="Teams" count={teams.length} defaultOpen>
             <div style={{
-              display: 'flex',
-              flexWrap: 'wrap',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(18rem, 1fr))',
               gap: '1rem',
               marginTop: '0.5rem',
             }}>
               {teams.map((team) => (
-                <div key={team.id} style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
+                <div key={team.id}>
                   <EntityTile entity={team} entityType="team" />
                 </div>
               ))}
@@ -104,9 +104,9 @@ function SkeletonSection({ count }: { count: number }) {
       <div style={{ marginBottom: '1rem' }}>
         <SkeletonText heading width="8rem" />
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(18rem, 1fr))', gap: '1rem' }}>
         {Array.from({ length: count }).map((_, i) => (
-          <div key={i} style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
+          <div key={i}>
             <Tile style={{ height: '6rem' }}>
               <SkeletonText />
             </Tile>

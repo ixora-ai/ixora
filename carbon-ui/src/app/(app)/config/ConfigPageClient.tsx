@@ -126,9 +126,16 @@ export default function ConfigPageClient() {
           gap: '0.75rem'
         }}
       >
-        <h1 className="cds--heading-04">
-          {config?.name || currentEntity?.name || configEntityId}
-        </h1>
+        <div>
+          <h1 className="cds--heading-04">
+            {config?.name || currentEntity?.name || configEntityId}
+          </h1>
+          {(config?.description || currentEntity?.description) && (
+            <p className="cds--body-01" style={{ color: 'var(--cds-text-secondary)', marginTop: '0.25rem' }}>
+              {config?.description || currentEntity?.description}
+            </p>
+          )}
+        </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <Button kind="primary" size="sm" onClick={handleOpenInChat}>
             Open in Chat

@@ -222,6 +222,7 @@ export interface ChatMessage {
 export interface AgentDetails {
   id: string
   name?: string
+  description?: string
   db_id?: string
   // Model
   model?: Model
@@ -230,6 +231,7 @@ export interface AgentDetails {
 export interface TeamDetails {
   id: string
   name?: string
+  description?: string
   db_id?: string
 
   // Model
@@ -390,6 +392,7 @@ export interface AgentSystemMessageConfig {
 export interface AgentFullConfig {
   id: string
   name?: string
+  description?: string
   db_id?: string
   model?: Model
   tools?: AgentToolsConfig
