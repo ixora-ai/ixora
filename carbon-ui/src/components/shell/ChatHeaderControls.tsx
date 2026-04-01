@@ -235,6 +235,8 @@ export default function ChatHeaderControls({ onOpenConfigModal }: ChatHeaderCont
                   <div
                     key={entity.id}
                     onClick={() => {
+                      const currentId = mode === 'agent' ? agentId : teamId
+                      if (entity.id !== currentId) clearChat()
                       if (mode === 'agent') { setAgentId(entity.id); setTeamId(null) }
                       else { setTeamId(entity.id); setAgentId(null) }
                       setAgentOpen(false)

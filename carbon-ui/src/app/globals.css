@@ -1066,16 +1066,6 @@ body.dark-mode .chat-input-icon-btn:hover {
 }
 
 /* ============================================================================
-   CHAT NAV BAR FIXES
-   ============================================================================ */
-
-/* Ensure ChatNavBar is properly contained and respects z-index layering */
-.chat-nav-bar {
-  position: relative !important;
-  z-index: 1 !important;
-  overflow: hidden !important;
-}
-/* ============================================================================
    CODE BLOCK STYLES (Enhanced with Syntax Highlighting)
    ============================================================================ */
 
