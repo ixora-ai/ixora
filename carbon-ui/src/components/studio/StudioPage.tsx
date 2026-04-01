@@ -142,6 +142,7 @@ export default function StudioPage() {
             <AgentGraph
               nodeStates={nodeStates}
               toolNodes={toolNodes}
+              toolCallHistory={toolCallHistory}
               activeEdge={activeEdge}
               completedEdges={completedEdges}
               agentName={agentDisplayName}
