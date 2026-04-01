@@ -1631,7 +1631,7 @@ main() {
                 ;;
             --version)
                 [ -n "${2:-}" ] || die "--version requires a value (e.g., --version 0.0.3). Use 'ixora version' to show versions."
-                OPT_VERSION="${2#v}"
+                OPT_VERSION="$2"
                 shift 2
                 ;;
             --no-pull)
