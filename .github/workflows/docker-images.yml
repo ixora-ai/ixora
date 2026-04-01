@@ -62,8 +62,8 @@ jobs:
             dockerfile: Dockerfile
             context: .
           - name: ixora-ui
-            dockerfile: agent-ui/Dockerfile
-            context: agent-ui
+            dockerfile: carbon-ui/Dockerfile
+            context: carbon-ui
           - name: ixora-mcp-server
             dockerfile: Dockerfile.mcp-tools
             context: .

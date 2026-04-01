@@ -131,10 +131,10 @@ services:
     networks:
       - agentos
 
-  agent-ui:
-    container_name: agent-ui
+  carbon-ui:
+    container_name: carbon-ui
     build:
-      context: ./agent-ui
+      context: ./carbon-ui
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:

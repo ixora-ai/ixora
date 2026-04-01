@@ -23,9 +23,6 @@ importers:
       '@ibm/plex':
         specifier: ^6.4.1
         version: 6.4.1
-      '@types/react-syntax-highlighter':
-        specifier: ^15.5.13
-        version: 15.5.13
       '@xyflow/react':
         specifier: ^12.3.6
         version: 12.10.2(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -84,6 +81,9 @@ importers:
       '@types/react-dom':
         specifier: ^18
         version: 18.3.7(@types/react@18.3.28)
+      '@types/react-syntax-highlighter':
+        specifier: ^15.5.13
+        version: 15.5.13
       typescript:
         specifier: ^5
         version: 5.9.3
