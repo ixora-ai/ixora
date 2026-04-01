@@ -117,7 +117,7 @@ export default function ChatHeader({
         <HeaderGlobalBar>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '0 1rem' }}>
             {/* Endpoint Selector */}
-            <div ref={endpointDropdownRef} style={{ position: 'relative' }}>
+            <div ref={endpointDropdownRef} style={{ position: 'relative', flexShrink: 0 }}>
               <button
                 onClick={() => setEndpointDropdownOpen(!endpointDropdownOpen)}
                 style={{
@@ -132,8 +132,8 @@ export default function ChatHeader({
                   cursor: 'pointer',
                   fontSize: '0.875rem',
                   fontFamily: 'IBM Plex Sans, sans-serif',
-                  minWidth: '140px',
-                  transition: 'background-color 0.11s'
+                  transition: 'background-color 0.11s',
+                  whiteSpace: 'nowrap'
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.backgroundColor = '#333333'
@@ -143,7 +143,7 @@ export default function ChatHeader({
                 }}
               >
                 <Screen size={20} style={{ flexShrink: 0 }} />
-                <span style={{ flex: 1, textAlign: 'left' }}>
+                <span className="endpoint-name-text">
                   {activeEndpoint?.name || 'Default'}
                 </span>
                 <div
