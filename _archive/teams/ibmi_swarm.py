@@ -31,7 +31,7 @@ from agents.db_utility_agent import db_utility_team_member
 from agents.ifs_agent import ifs_team_member
 from agents.job_agent import job_team_member
 from agents.journal_agent import journal_team_member
-from agents.learn import get_team_learning
+from learnings import get_team_learning
 from agents.library_list_security_agent import library_list_team_member
 from agents.message_queue_agent import message_queue_team_member
 from agents.migration_agent import migration_team_member

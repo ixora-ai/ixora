@@ -17,7 +17,7 @@ Tier 2: Agent Learning Machines
 
 ## Tier 1: Shared Knowledge Base
 
-**File:** `agents/learn/knowledge.py`
+**File:** `learnings/knowledge.py`
 
 A single `Knowledge` instance backed by PgVector with hybrid search (semantic + keyword):
 
@@ -41,7 +41,7 @@ All agents share this knowledge base. Each agent writes and searches within its 
 
 ## Tier 2: Agent Learning Machines
 
-**File:** `agents/learn/helpers.py`
+**File:** `learnings/helpers.py`
 
 ### Standalone Agents — `get_agent_learning(domain)`
 
@@ -77,7 +77,7 @@ LearningMachine(
 | `security_review` | Security Devil's Advocate (workflow) |
 | `global` | IBM i Team (cross-domain) |
 
-Additional namespaces exist in `agents/learn/namespaces.py` for archived agents. Agents sharing a namespace can see each other's learned insights.
+Additional namespaces exist in `learnings/namespaces.py` for archived agents. Agents sharing a namespace can see each other's learned insights.
 
 #### Dual Search Capability
 
@@ -88,7 +88,7 @@ Every standalone agent has two search tools:
 | `search_learnings` | Agent's own domain namespace | Default search — find insights relevant to this domain |
 | `search_all_learnings` | All namespaces (read-only) | Cross-domain discovery — find insights from other agents |
 
-`search_all_learnings` is provided by the `GlobalSearchStore` custom store (`agents/learn/global_search_store.py`). It queries the shared knowledge base without namespace filtering, so a `perf` agent can discover insights saved by `security`, `sql`, or any other domain. Agents still save exclusively to their own domain — global search is read-only.
+`search_all_learnings` is provided by the `GlobalSearchStore` custom store (`learnings/global_search_store.py`). It queries the shared knowledge base without namespace filtering, so a `perf` agent can discover insights saved by `security`, `sql`, or any other domain. Agents still save exclusively to their own domain — global search is read-only.
 
 ### Team Leader — `get_team_learning()`
 
@@ -105,7 +105,7 @@ The triage team leader gets a full learning suite:
 
 ## IBM i System Profile Store
 
-**File:** `agents/learn/system_profile_store.py`
+**File:** `learnings/system_profile_store.py`
 
 A custom `LearningStore` that maintains a structured profile of the connected IBM i system. Unlike other learning components that extract unstructured knowledge, this stores a typed dataclass:
 
@@ -139,7 +139,7 @@ The profile is injected into the team leader's context via `build_context()`, re
 ## File Inventory
 
 ```
-agents/learn/
+learnings/
 ├── __init__.py                 # Re-exports: ibmi_knowledge, get_agent_learning, get_team_learning, GlobalSearchStore, Namespace
 ├── global_search_store.py      # GlobalSearchStore — cross-namespace search tool
 ├── helpers.py                  # LearningMachine factories

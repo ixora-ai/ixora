@@ -18,10 +18,10 @@ from agno.learn import (
     UserMemoryConfig,
 )
 
-from agents.learn.global_search_store import GlobalSearchStore
-from agents.learn.knowledge import ibmi_knowledge
-from agents.learn.namespaces import Namespace
-from agents.learn.system_profile_store import IBMiSystemProfileStore
+from learnings.global_search_store import GlobalSearchStore
+from learnings.knowledge import ibmi_knowledge
+from learnings.namespaces import Namespace
+from learnings.system_profile_store import IBMiSystemProfileStore
 from db.session import get_postgres_db
 
 

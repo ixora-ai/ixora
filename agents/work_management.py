@@ -30,7 +30,7 @@ from agents.config import (
     SQL_CONFIRMATION_TOOLS,
     SYSTEM_ACTION_TOOLS,
 )
-from agents.learn import Namespace, get_agent_learning
+from learnings import Namespace, get_agent_learning
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,

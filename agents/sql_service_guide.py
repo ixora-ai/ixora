@@ -27,7 +27,7 @@ from agents.config import (
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
 )
-from agents.learn import Namespace, get_agent_learning
+from learnings import Namespace, get_agent_learning
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,

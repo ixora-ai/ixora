@@ -21,7 +21,7 @@ from agno.tools.workflow import WorkflowTools
 
 from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID
-from agents.learn import get_team_learning
+from learnings import get_team_learning
 from agents.sample_data_agent import sample_team_member
 from agents.utils.toolsets import collect_tools, slack_tools
 from db.session import db_url
