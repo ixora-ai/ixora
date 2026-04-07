@@ -99,7 +99,7 @@ The `ixora-systems.yaml` config file contains only non-sensitive data (system ID
 
 ### Known Limitations
 
-- **UI connects to primary system only** — the agent-ui on port 3000 points to `http://localhost:8000` (the primary system). To interact with other systems, use their API ports directly (e.g., `http://localhost:8001`) or the Agno UI at `os.agno.com` pointed at the desired port.
+- **UI connects to primary system only** — the carbon-ui on port 3000 points to `http://localhost:8000` (the primary system). To interact with other systems, use their API ports directly (e.g., `http://localhost:8001`) or the Agno UI at `os.agno.com` pointed at the desired port.
 - **Port assignments are positional** — ports are assigned in order (8000, 8001, 8002...) based on system configuration order. Removing and re-adding systems changes port assignments. Don't hardcode ports in external load balancers.
 - **The `default` system ID is reserved** — the primary system from `ixora install` always uses ID `default`. The `system add` command blocks this ID.
 

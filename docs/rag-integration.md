@@ -19,7 +19,7 @@ The RAG (Retrieval-Augmented Generation) integration adds powerful IBM i documen
 ├──────────────────────────────────────────────────────────────────┤
 │                                                                    │
 │  ┌──────────────┐         ┌────────────────────────────────┐    │
-│  │  agent-ui    │────────▶│      agentos-api               │    │
+│  │  carbon-ui   │────────▶│      agentos-api               │    │
 │  │  Port: 3000  │         │      Port: 8000                │    │
 │  └──────────────┘         │                                │    │
 │                           │  ┌──────────────────────────┐  │    │

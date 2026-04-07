@@ -7,7 +7,7 @@
 | `agentos-db` | 5432 | PostgreSQL + pgvector | Agent sessions, memories, knowledge embeddings |
 | `agentos-api` | 8000 | `python -m app.main` | FastAPI/AgentOS backend |
 | `ibmi-mcp-server` | 3010 | `ghcr.io/ibm/ibmi-mcp-server` | MCP tool server connecting to IBM i |
-| `agent-ui` | 3000 | Next.js 15 | Chat frontend |
+| `carbon-ui` | 3000 | Next.js 16 (IBM Carbon Design) | Chat frontend |
 
 ## Model Configuration
 
@@ -18,7 +18,7 @@ agent_models.yaml (per-agent overrides)
         ↓ fallback
 Environment variables (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL)
         ↓ fallback
-Hardcoded defaults (claude-sonnet-4-5, claude-haiku-4-5)
+Hardcoded defaults (claude-sonnet-4-6, claude-haiku-4-5)
 ```
 
 **`agent_models.yaml`** — Central config at the project root:
@@ -138,6 +138,7 @@ ixora/
 │   │   ├── ibmi-work-management.md
 │   │   ├── ibmi-system-config.md
 │   │   ├── ibmi-sql-service-guide.md
+│   │   ├── ibmi-text2sql.md
 │   │   └── ibmi-knowledge-agent.md
 │   ├── utils/
 │   │   ├── common.py                   # Shared instruction blocks, build_instructions()
@@ -150,9 +151,10 @@ ixora/
 │   ├── work_management.py              # Work Management Agent
 │   ├── system_config.py                # System Configuration Agent
 │   ├── sql_service_guide.py            # SQL Service Guide
+│   ├── text2sql.py                     # Text-to-SQL Agent
 │   └── knowledge_agent.py             # IBM i Knowledge Agent
 ├── teams/
-│   ├── ibmi_team.py                    # Coordinator team (3 specialists)
+│   ├── ibmi_team.py                    # Coordinator team (9 specialists)
 │   └── multi_system_security.py        # Dynamic multi-system security team
 ├── workflows/
 │   ├── security_assessment.py          # 5-step security assessment pipeline
@@ -179,5 +181,5 @@ ixora/
 ├── _archive/                           # Experimental agents, teams, workflows
 ├── agent_models.yaml                   # Model configuration
 ├── cli.py                              # CLI runner
-└── agent-ui/                           # Next.js frontend
+└── carbon-ui/                          # Next.js 16 frontend (IBM Carbon Design)
 ```

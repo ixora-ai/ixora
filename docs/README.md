@@ -9,9 +9,9 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
   |
   v
 +------------+     +----------------+     +---------------------------+
-| Agent UI   |---->| AgentOS API    |---->| Agents / Teams / Workflows|
+| Carbon UI  |---->| AgentOS API    |---->| Agents / Teams / Workflows|
 | (Next.js)  |     | (FastAPI)      |     |                           |
-| :3000      |     | :8000          |     |  3 agents, 2 teams,       |
+| :3000      |     | :8000          |     |  9 agents, 2 teams,       |
 +------------+     +----------------+     |  1 workflow               |
                           |               +---------------------------+
                           |                           |
@@ -39,6 +39,7 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
 | [Workflows](workflows.md) | Multi-step workflow pipelines |
 | [Learning](learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
 | [Knowledge](knowledge.md) | Curated knowledge bases: loading, Railway deployment, adding new domains |
+| [Docker Guide](docker-guide.md) | End-to-end local development with Docker/Podman: setup, profiles, auth, RAG, troubleshooting |
 | [Deployment](deployment.md) | Component registry and dependency-aware deployment configuration |
 | [Instances](instances.md) | Multi-instance AgentOS: config, routing, lifecycle |
 | [Authentication](../auth/README.md) | API key auth, multi-user IBM i auth, connection management |

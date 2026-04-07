@@ -1,7 +1,7 @@
 # iXora Carbon UI
 
 > IBM Carbon Design System frontend for the **iXora** AgentOS platform.
-> Built with Next.js 15 (App Router), TypeScript, and `@carbon/react` v11.
+> Built with Next.js 16 (App Router), TypeScript, and `@carbon/react` v11.
 
 ---
 
