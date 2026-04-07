@@ -127,6 +127,9 @@ _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.security_identity_scanner", "security_identity_scanner"),
     ("agents.security_liblist_scanner", "security_liblist_scanner"),
     ("agents.security_sysconfig_scanner", "security_sysconfig_scanner"),
+    ("agents.security_network_scanner", "security_network_scanner"),
+    ("agents.security_audit_scanner", "security_audit_scanner"),
+    ("agents.security_remediation_planner", "security_remediation_planner"),
 )
 
 
@@ -259,6 +262,9 @@ TEAMS: dict[str, ComponentSpec] = {
             _agent_ref("agents.security_identity_scanner"),
             _agent_ref("agents.security_liblist_scanner"),
             _agent_ref("agents.security_sysconfig_scanner"),
+            _agent_ref("agents.security_network_scanner"),
+            _agent_ref("agents.security_audit_scanner"),
+            _agent_ref("agents.security_remediation_planner"),
             ref("knowledge", "security-knowledge"),
         ),
     ),

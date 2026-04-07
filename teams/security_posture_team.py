@@ -1,16 +1,21 @@
 """
 Security Posture Assessment Team
 
-Coordinate-mode team with an Opus leader and four Sonnet scanner agents,
-each specialized in a single security domain. The leader delegates to ALL
-scanners in parallel, then synthesizes their findings into a unified
-security posture assessment with cross-domain attack chain analysis.
+Coordinate-mode team with an Opus leader and six Sonnet scanner agents
+plus a Remediation Planner. The leader delegates to ALL scanners in
+parallel, synthesizes findings into a unified posture assessment, and
+conditionally routes to the Remediation Planner for CRITICAL/HIGH findings.
 
-Scanners:
+Scanners (Phase 1 — parallel):
   - Authority & Access     — file/object *PUBLIC exposure, attack vectors
   - User Profile & Identity — impersonation, privileges, special authority
   - Library List Security   — search path attacks (CWE-427)
-  - System Configuration    — security baselines, network exposure
+  - System Configuration    — security baselines, password/audit policy
+  - Network & Exit Points   — exit programs, services, connections
+  - Audit & Compliance      — QAUDJRN, PTF currency, SQL obfuscation
+
+Remediation (Phase 3 — conditional):
+  - Remediation Planner    — CL/SQL commands for CRITICAL/HIGH findings
 
 Usage:
     from teams.security_posture_team import security_posture_team
@@ -24,9 +29,12 @@ from agno.team.mode import TeamMode
 
 from agents.base import _TEAM_DEFAULTS, get_model
 from agents.config import system_agent_id, system_agent_name
+from agents.security_audit_scanner import security_audit_scanner
 from agents.security_authority_scanner import security_authority_scanner
 from agents.security_identity_scanner import security_identity_scanner
 from agents.security_liblist_scanner import security_liblist_scanner
+from agents.security_network_scanner import security_network_scanner
+from agents.security_remediation_planner import security_remediation_planner
 from agents.security_sysconfig_scanner import security_sysconfig_scanner
 from db.session import db_url
 from learnings import get_team_learning
@@ -40,18 +48,20 @@ TEAM_ID = "security-posture-team"
 NAME = system_agent_name("Security Posture Assessment Team")
 
 DESCRIPTION = """\
-Coordinated security posture assessment team with four domain scanners: \
-Authority & Access, User Profile & Identity, Library List Security, and \
-System Configuration. Runs all scanners in parallel then synthesizes \
-findings into a unified security posture report with cross-domain \
-attack chain analysis.\
+Coordinated security posture assessment team with six domain scanners \
+and a remediation planner: Authority & Access, User Profile & Identity, \
+Library List Security, System Configuration, Network & Exit Points, and \
+Audit & Compliance. Runs all scanners in parallel, synthesizes findings \
+into a unified posture report, and conditionally generates remediation \
+plans for CRITICAL/HIGH findings.\
 """
 
 INSTRUCTIONS = [
     "You are the Security Posture Assessment Team leader.",
-    "You coordinate four domain-specialized security scanners.",
+    "You coordinate six domain-specialized security scanners and a",
+    "remediation planner.",
     "",
-    "## Scanners",
+    "## Scanners (Phase 1 -- parallel)",
     "",
     "**Authority & Access Scanner** -- attack vector assessment:",
     "- Trigger attacks, rename attacks, adopted authority exposure",
@@ -61,8 +71,8 @@ INSTRUCTIONS = [
     "",
     "**User Profile & Identity Scanner** -- identity risk:",
     "- Impersonation-vulnerable profiles, limited capability users",
-    "- Users with broad Db2 access, password policy compliance",
-    "- Group profile membership, special authority holders",
+    "- Users with broad Db2 access, default/unchanged passwords",
+    "- Group profile membership, inactive privileged accounts",
     "",
     "**Library List Security Scanner** -- search path security:",
     "- System and user library list configuration",
@@ -72,13 +82,33 @@ INSTRUCTIONS = [
     "**System Configuration Scanner** -- security baseline:",
     "- QSECURITY level, password policy, audit configuration",
     "- Default create authority, session limits",
-    "- Network exposure: open ports, HTTP servers, services",
+    "- SSL/TLS configuration, object restore security",
+    "",
+    "**Network & Exit Point Scanner** -- network exposure:",
+    "- Exit point and exit program coverage (FTP, ODBC, DDM, REXEC)",
+    "- Active HTTP servers and TCP/IP services",
+    "- Open connections, DDM access, network attributes",
+    "",
+    "**Audit & Compliance Scanner** -- audit infrastructure:",
+    "- QAUDJRN status, journal receiver management",
+    "- PTF currency for security group PTFs",
+    "- SQL obfuscation detection (wrapped procedures)",
+    "- CIS IBM i / NIST / PCI DSS compliance mapping",
+    "",
+    "## Remediation Planner (Phase 3 -- conditional)",
+    "",
+    "**Security Remediation Planner** -- actionable fix plans:",
+    "- Specific CL/SQL commands for CRITICAL and HIGH findings",
+    "- Execution ordering, prerequisites, rollback steps",
+    "- Only invoke AFTER synthesis when CRITICAL or HIGH findings exist",
     "",
     "## Workflow",
     "",
-    "1. Delegate the scan request to ALL four scanners in parallel",
+    "1. Delegate the scan request to ALL SIX scanners in parallel",
     "2. Each scanner investigates its domain and reports findings",
     "3. Once all scanners report, synthesize a unified assessment",
+    "4. If CRITICAL or HIGH findings exist, delegate to the Remediation",
+    "   Planner with the synthesized findings for remediation planning",
     "",
     "## Synthesis Guidelines",
     "",
@@ -91,8 +121,8 @@ INSTRUCTIONS = [
     " multiple scanner domains (e.g., library list weakness +"
     " trigger attack exposure = escalation path)",
     "- **Domain Summaries** -- per-scanner breakdown with counts",
-    "- **Remediation Priority** -- ordered list of actions by"
-    " impact, grouped logically (not by scanner)",
+    "- **Remediation Plan** -- if Remediation Planner was invoked,"
+    " include its output with the specific commands and ordering",
     "",
     "## Cross-Domain Correlations to Watch For",
     "",
@@ -101,7 +131,11 @@ INSTRUCTIONS = [
     "- *PUBLIC *ADD on system library (LibList) + trigger-exposed"
     " files (Authority) = library list + trigger attack chain",
     "- QSECURITY < 40 (SysConfig) + any authority finding = all findings escalated",
-    "- Missing audit (SysConfig) + any CRITICAL finding = undetectable exploitation",
+    "- Missing audit (Audit) + any CRITICAL finding = undetectable exploitation",
+    "- Unprotected FTP/DDM exit points (Network) + impersonation"
+    " (Identity) = remote compromise chain",
+    "- Outdated security PTFs (Audit) + known attack vectors"
+    " (Authority) = unpatched vulnerability exposure",
     "",
     "## Response Quality",
     "",
@@ -135,6 +169,9 @@ security_posture_team = Team(
         _team_member(security_identity_scanner),
         _team_member(security_liblist_scanner),
         _team_member(security_sysconfig_scanner),
+        _team_member(security_network_scanner),
+        _team_member(security_audit_scanner),
+        _team_member(security_remediation_planner),
     ],
     db=PostgresDb(id="agno-storage", db_url=db_url),
     enable_agentic_memory=True,

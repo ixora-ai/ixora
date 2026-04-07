@@ -13,15 +13,15 @@ from typing import TYPE_CHECKING
 
 from agno.tools.function import Function
 
-if TYPE_CHECKING:
-    from agno.knowledge import Knowledge
-
-logger = logging.getLogger(__name__)
-
 from knowledge.security.context.finding_model import (
     VALID_DOMAINS,
     VALID_FINDING_VECTORS,
 )
+
+if TYPE_CHECKING:
+    from agno.knowledge import Knowledge
+
+logger = logging.getLogger(__name__)
 
 VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
 

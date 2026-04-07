@@ -126,17 +126,19 @@ def format_finding_model() -> str:
         desc = field.description or ""
         lines.append(f"| `{name}` | {req} | {desc} |")
 
-    lines.extend([
-        "",
-        f"**Valid domains**: {', '.join(sorted(VALID_DOMAINS))}",
-        "",
-        "**Valid attack vectors**: " + ", ".join(sorted(VALID_FINDING_VECTORS)),
-        "",
-        "**Severity levels**: CRITICAL, HIGH, MEDIUM, LOW, INFO",
-        "",
-        "**Verdict levels**: confirmed (tool evidence), likely (strong "
-        "indicators), inconclusive (needs investigation)",
-    ])
+    lines.extend(
+        [
+            "",
+            f"**Valid domains**: {', '.join(sorted(VALID_DOMAINS))}",
+            "",
+            "**Valid attack vectors**: " + ", ".join(sorted(VALID_FINDING_VECTORS)),
+            "",
+            "**Severity levels**: CRITICAL, HIGH, MEDIUM, LOW, INFO",
+            "",
+            "**Verdict levels**: confirmed (tool evidence), likely (strong "
+            "indicators), inconclusive (needs investigation)",
+        ]
+    )
     return "\n".join(lines)
 
 
