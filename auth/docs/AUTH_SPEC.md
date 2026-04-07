@@ -40,7 +40,7 @@ When both layers are disabled, agents connect to the MCP server using shared cre
 
 ```
                                 ┌──────────────┐
-                                │  agent-ui    │
+                                │  carbon-ui   │
                                 │  system-ui   │
                                 └──────┬───────┘
                                        │ Authorization: Bearer ixr_...
@@ -71,7 +71,7 @@ When both layers are disabled, agents connect to the MCP server using shared cre
 
 **Credentials never leave the boundary they're needed in.** IBM i passwords are encrypted at rest in PostgreSQL, decrypted only in memory during MCP token acquisition, and immediately discarded. MCP tokens are cached; passwords are not.
 
-**Server-side authority.** All authorization decisions are made server-side. Client applications (agent-ui, system-ui) are convenience layers — they cannot bypass server-side enforcement. Tenant scoping is derived from the authenticated request, never from client-supplied user identity.
+**Server-side authority.** All authorization decisions are made server-side. Client applications (carbon-ui, system-ui) are convenience layers — they cannot bypass server-side enforcement. Tenant scoping is derived from the authenticated request, never from client-supplied user identity.
 
 **Fail closed.** If the auth service fails to initialize, the middleware rejects all requests. If a connection cannot be resolved, the request proceeds without MCP credentials and agents receive an unauthenticated tool context. Status is surfaced to the client via the `X-MCP-Auth-Status` response header.
 

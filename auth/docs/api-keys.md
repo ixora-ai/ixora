@@ -106,9 +106,9 @@ Request --> APIKeyAuthMiddleware --> AgentOS routes
               +-- Nothing matched --> 401
 ```
 
-## agent-ui Integration
+## carbon-ui Integration
 
 The frontend sends `Authorization: Bearer <token>` on every request. To use with auth enabled:
 
 - **Local dev**: Paste your API key into the AgentOS endpoint selector's "Auth token" field
-- **Or**: Set `NEXT_PUBLIC_OS_SECURITY_KEY=ixr_<key>` in agent-ui's environment
+- **Or**: Set `NEXT_PUBLIC_OS_SECURITY_KEY=ixr_<key>` in carbon-ui's environment

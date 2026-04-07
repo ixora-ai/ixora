@@ -71,12 +71,13 @@ knowledge: all
 | `ibmi-work-management` | `agents.work_management` | `work_management_agent` | — |
 | `ibmi-system-config` | `agents.system_config` | `system_config_agent` | — |
 | `ibmi-sql-service-guide` | `agents.sql_service_guide` | `sql_service_guide_agent` | — |
+| `ibmi-text2sql` | `agents.text2sql` | `text2sql_agent` | — |
 
 ### Teams
 
 | Key | Module | Object | Dependencies |
 |---|---|---|---|
-| `ibmi-team` | `teams.ibmi_team` | `ibmi_team` | `agents:ibmi-security-assistant`, `agents:ibmi-system-health`, `agents:ibmi-db-explorer`, `agents:ibmi-db-performance`, `agents:ibmi-work-management`, `agents:ibmi-system-config`, `agents:ibmi-sql-service-guide`, `agents:ibmi-knowledge-agent`, `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
+| `ibmi-team` | `teams.ibmi_team` | `ibmi_team` | `agents:ibmi-security-assistant`, `agents:ibmi-system-health`, `agents:ibmi-db-explorer`, `agents:ibmi-db-performance`, `agents:ibmi-work-management`, `agents:ibmi-system-config`, `agents:ibmi-sql-service-guide`, `agents:ibmi-text2sql`, `agents:ibmi-knowledge-agent`, `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
 | `multi-system-security` | `teams.multi_system_security` | `multi_system_security_team` | `agents:ibmi-security-assistant`, `knowledge:security-knowledge` |
 
 ### Workflows

@@ -54,6 +54,7 @@ Core mission instructions live in markdown files under `agents/instructions/`:
 | `agents/instructions/ibmi-work-management.md` | Work Management Agent |
 | `agents/instructions/ibmi-system-config.md` | System Configuration Agent |
 | `agents/instructions/ibmi-sql-service-guide.md` | SQL Service Guide |
+| `agents/instructions/ibmi-text2sql.md` | Text-to-SQL Agent |
 | `agents/instructions/ibmi-knowledge-agent.md` | Knowledge Agent |
 
 `build_instructions()` in `agents/utils/common.py` loads the mission from file via `agent_id=` and composes it with shared blocks (GUARDRAILS, LEARNING, SQL_POLICY, etc.). Agent-specific instruction blocks (e.g., SECURITY_LEARNING) remain inline in the agent file.
@@ -70,6 +71,9 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 | `AUDIT` | Action logging, reasoning visibility |
 | `SQL_POLICY` | SQL execution rules — prefer MCP tools, validate before executing |
 | `LEARNING` | Generic learning protocol (search before save, tagging) |
+| `DOMAIN_RULES` | IBM i domain-specific SQL conventions, object naming, authority levels |
+| `SLACK_POLICY` | Rules for Slack integration and message handling |
+| `FORMATTING` | Markdown response style — no emojis in headings, clean tables, lead with the answer |
 | `USER_CONTEXT` | User ID context footer (appended automatically) |
 
 ## Base Utilities (`agents/base.py`)
@@ -84,6 +88,7 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 | `num_history_sessions` | `2` | Sessions to search |
 | `num_history_runs` | `3` | Recent runs in context |
 | `read_chat_history` | `True` | Chat history tool |
+| `add_history_to_context` | `True` | Include history in context |
 | `read_tool_call_history` | `True` | Tool call history tool |
 | `retries` | `3` | Auto-retry on failure |
 | `enable_agentic_memory` | `True` | Auto-extract facts |
@@ -101,6 +106,7 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 | `ibmi-work-management` | Work Management Agent | Operations | `agents/work_management.py` | `jobs` |
 | `ibmi-system-config` | System Configuration Agent | Operations | `agents/system_config.py` | `sys_config` |
 | `ibmi-sql-service-guide` | SQL Service Guide | Operations | `agents/sql_service_guide.py` | `sysadmin` |
+| `ibmi-text2sql` | IBM i Text-to-SQL Agent | Database | `agents/text2sql.py` | `sql` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | Documentation (RAG) | `agents/knowledge_agent.py` | `knowledge` |
 
 ### IBM i Security Agent
@@ -132,6 +138,12 @@ Inspects and documents IBM i system values, network attributes, PTFs, and system
 ### SQL Service Guide
 
 Discovers and explains IBM i SQL Services (QSYS2/SYSTOOLS views and procedures). Helps users find the right SQL Service for their task.
+
+### Text-to-SQL Agent
+
+Translates natural language questions into Db2 for i SQL queries — schema exploration, query generation, validation, and execution against IBM i systems. The go-to agent for ad-hoc SQL work. Includes skills for schema exploration and SQL error diagnosis.
+
+**Tools:** SQL tools (`execute_sql`, `validate_query`, `describe_sql_object`, etc.), Exa web search
 
 ### IBM i Knowledge Agent
 

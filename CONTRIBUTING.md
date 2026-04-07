@@ -6,16 +6,16 @@ This guide is written for internal IBM team members and AI agents working on the
 
 ## Architecture Overview
 
-Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is Python 3.12+ (FastAPI backend via AgentOS), a Next.js 15 frontend, PostgreSQL with pgvector for session storage and embeddings, and an IBM i MCP tool server.
+Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is Python 3.12+ (FastAPI backend via AgentOS), a Next.js 16 frontend (IBM Carbon Design System), PostgreSQL with pgvector for session storage and embeddings, and an IBM i MCP tool server.
 
-Services connect in a linear pipeline: the browser-based **agent-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
+Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
 
 Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are registered in `app/registry.py`, which the deployment system reads to resolve dependencies and load components into AgentOS at startup.
 
 ### Service Flow
 
 ```
-agent-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
+carbon-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
                        |         |
                   agentos-db   rag-api (8003) --> opensearch (9200)
                     (5432)
@@ -28,7 +28,7 @@ agent-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
 | `agentos-db` | 5432 | — | PostgreSQL + pgvector (sessions, memory, embeddings) |
 | `ibmi-mcp-server` | 3010 | — | IBM i MCP tool server (Node.js) |
 | `agentos-api` | 8000 | — | FastAPI/AgentOS backend |
-| `agent-ui` | 3000 | — | Next.js frontend |
+| `carbon-ui` | 3000 | — | Next.js 16 frontend (IBM Carbon Design) |
 | `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
 | `opensearch` | 9200 | `rag` | Full-text + vector search engine |
 | `rag-api` | 8003 | `rag` | RAG retrieval API |
@@ -47,7 +47,7 @@ The registry tracks four component kinds: `agents`, `teams`, `workflows`, and `k
 Model selection follows a three-tier priority:
 
 1. **Per-agent override** — `app/config/agent_models.yaml` can specify `model` and `team_model` for any agent by its `AGENT_ID`
-2. **Environment variables** — `DEFAULT_MODEL_ID` and `DEFAULT_TEAM_MODEL_ID` (defaults: `anthropic:claude-sonnet-4-5` and `anthropic:claude-haiku-4-5`)
+2. **Environment variables** — `DEFAULT_MODEL_ID` and `DEFAULT_TEAM_MODEL_ID` (defaults: `anthropic:claude-sonnet-4-6` and `anthropic:claude-haiku-4-5`)
 3. **Hardcoded defaults** in `agents/base.py` — used when neither of the above is set
 
 The `get_model()` function in `agents/base.py` resolves this chain and returns an Agno model instance.
@@ -101,7 +101,7 @@ curl http://localhost:8000/health
 open http://localhost:3000
 ```
 
-### Connect agent-ui to the API
+### Connect carbon-ui to the API
 
 Click the endpoint selector in the top bar, press `+`, enter `localhost:8000`, and select it.
 
@@ -140,7 +140,7 @@ Your machine must be reachable from the browser (use your LAN IP, not `localhost
 
 | Profile | Services Added | Use Case |
 |---------|----------------|----------|
-| *(default)* | agentos-db, ibmi-mcp-server, agentos-api, agent-ui | Core development and testing |
+| *(default)* | agentos-db, ibmi-mcp-server, agentos-api, carbon-ui | Core development and testing |
 | `auth` | + system-ui (3001) | Admin dashboard for connections and API keys |
 | `rag` | + opensearch (9200), rag-api (8003) | Knowledge base retrieval |
 | `multi` | + agentos-api-multi (8100) | Secondary API server instance |
@@ -311,7 +311,7 @@ The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L
 |------|------|--------|
 | 1 | `agents/your_agent.py` | Create agent module with `AGENT_ID` constant |
 | 2 | `agents/instructions/{agent-id}.md` | Create mission/instructions markdown |
-| 3 | `agents/learn/namespaces.py` | Add namespace constant to `Namespace` class |
+| 3 | `agents/learn/namespaces.py` | Select an existing namespace or add a new one if introducing a novel domain |
 | 4 | `app/registry.py` | Add `(module, export)` tuple to the correct list |
 | 5 | `app/config/deployments/full.yaml` | Add to agents list (or leave `agents: all`) |
 | 6 | `docs/agents.md` | Add row to agent inventory table |
@@ -345,7 +345,7 @@ INSTRUCTIONS = build_instructions(
 )
 ```
 
-Shared instruction blocks: `GUARDRAILS`, `DATA_HANDLING`, `ERROR_HANDLING`, `AUDIT`, `SQL_POLICY`, `LEARNING`, `FORMATTING`. The `USER_CONTEXT` block is auto-appended by `build_instructions()`.
+Shared instruction blocks: `GUARDRAILS`, `DATA_HANDLING`, `ERROR_HANDLING`, `AUDIT`, `SQL_POLICY`, `LEARNING`, `DOMAIN_RULES`, `SLACK_POLICY`, `FORMATTING`. The `USER_CONTEXT` block is auto-appended by `build_instructions()`.
 
 **`AGENT_ID` is the deployment key.** It is extracted via AST from the module source file — the module is never imported during registration. This means the constant must be a simple string assignment at module level.
 
@@ -498,11 +498,13 @@ All blocks are defined in `agents/utils/common.py`:
 | Block | Purpose |
 |-------|---------|
 | `GUARDRAILS` | Safety boundaries — data protection, scope limits, prompt injection defense |
+| `DOMAIN_RULES` | IBM i domain-specific SQL conventions, object naming, authority levels |
 | `DATA_HANDLING` | Query best practices — parameterized queries, result presentation, performance |
 | `ERROR_HANDLING` | Error explanation protocol — user-friendly messages, suggestions, no silent failures |
 | `AUDIT` | Action logging and reasoning visibility |
 | `SQL_POLICY` | SQL execution rules — prefer MCP tools, validate before executing, use FETCH FIRST |
 | `LEARNING` | Knowledge persistence — search before save, structured learnings with tags |
+| `SLACK_POLICY` | Rules for Slack integration and message handling |
 | `FORMATTING` | Markdown style — no emojis in headings, clean tables, lead with the answer |
 
 </details>
@@ -521,9 +523,9 @@ All blocks are defined in `agents/utils/common.py`:
 ### Conventions
 
 - **Always use `uv run`** for all Python commands (`uv run python`, `uv run ruff`, `uv run mypy`)
-- **Line length**: 120 characters (configured in `pyproject.toml`)
+- **Line length**: 88 characters (configured in `pyproject.toml`)
 - **Python**: 3.12+
-- **Models**: `claude-sonnet-4-5` for main agents, `claude-haiku-4-5` for team members
+- **Models**: `claude-sonnet-4-6` for main agents, `claude-haiku-4-5` for team members
 - **After editing `tools/*.yaml`**: run `uv run python parse_mcp_tools.py`
 - **GitHub operations**: always use the `gh` CLI, never the API directly
 
@@ -568,11 +570,11 @@ docker compose build agentos-api
 ### Frontend Development
 
 ```bash
-cd agent-ui && pnpm install && pnpm dev   # Dev server on :3000
-pnpm run validate                          # Lint + format + typecheck
+cd carbon-ui && pnpm install && pnpm dev   # Dev server on :3001
+pnpm run validate                           # Lint + format + typecheck
 ```
 
-The frontend is a Next.js 15 app in the `agent-ui/` directory. It connects to the AgentOS API and provides the chat interface for interacting with agents.
+The frontend is a Next.js 16 app (IBM Carbon Design System) in the `carbon-ui/` directory. It connects to the AgentOS API and provides the chat interface for interacting with agents.
 
 ### Environment Variable Reference
 

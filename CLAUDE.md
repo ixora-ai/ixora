@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is: FastAPI backend (AgentOS) + Next.js 15 frontend + PostgreSQL (pgvector) + IBM i MCP server, fully containerized with Docker Compose.
+Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is: FastAPI backend (AgentOS) + Next.js 16 frontend (IBM Carbon Design) + PostgreSQL (pgvector) + IBM i MCP server, fully containerized with Docker Compose.
 
 ## Commands
 
@@ -70,10 +70,10 @@ uv run mypy . --config-file pyproject.toml  # Type check only
 uv run python parse_mcp_tools.py      # Regenerates tools/toolsets.json
 ```
 
-### Frontend (agent-ui/)
+### Frontend (carbon-ui/)
 ```bash
-cd agent-ui && pnpm install && pnpm dev   # Dev server on :3000
-pnpm run validate                          # Lint + format + typecheck
+cd carbon-ui && pnpm install && pnpm dev   # Dev server on :3001
+pnpm run validate                           # Lint + format + typecheck
 ```
 
 ## Architecture
@@ -96,8 +96,8 @@ The `_archive/` directory contains agents that were experimented with but ultima
 
 ### Quick Summary
 
-- **3 agents** in `agents/` — Security, SQL Services, Knowledge — instructions in `agents/instructions/*.md`
-- **2 teams** in `teams/` — IBM i Team (coordinator with 3 specialists) + Multi-System Security (dynamic)
+- **9 agents** in `agents/` — Security, System Health, DB Explorer, DB Performance, Work Management, System Config, SQL Service Guide, Text-to-SQL, Knowledge — instructions in `agents/instructions/*.md`
+- **2 teams** in `teams/` — IBM i Team (coordinator with 9 specialists) + Multi-System Security (dynamic)
 - **1 workflow** in `workflows/` — Security Assessment (5-step pipeline)
 - **Component registry** in `app/registry.py` — single source of truth for specs and dependencies
 - **MCP tools** defined in `tools/*.yaml`, compiled to `tools/toolsets.json`, served by `ibmi-mcp-server:3010`
@@ -111,7 +111,7 @@ The `_archive/` directory contains agents that were experimented with but ultima
 | `agentos-db` | 5432 | — | PostgreSQL with pgvector |
 | `ibmi-mcp-server` | 3010 | — | IBM i MCP tool server (Node.js) |
 | `agentos-api` | 8000 | — | FastAPI/AgentOS backend |
-| `agent-ui` | 3000 | — | Next.js frontend |
+| `carbon-ui` | 3000 | — | Next.js 16 frontend (IBM Carbon Design) |
 | `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
 | `agentos-api-multi` | 8100 | `multi` | Multi-instance API server |
 | `agentos-gateway` | 8200 | `gateway` | A2A federation gateway |
@@ -181,9 +181,9 @@ Gitignored scratch space for project-level artifacts that Claude can read and wr
 ## Key Conventions
 
 - **Always use `uv run`**: All Python commands must be run via `uv run` (e.g., `uv run python`, `uv run ruff`, `uv run mypy`). Never invoke `python`, `ruff`, `mypy`, or other Python tools directly.
-- **Line length**: 120 characters (ruff + mypy config in `pyproject.toml`)
+- **Line length**: 88 characters (ruff + mypy config in `pyproject.toml`)
 - **Python**: 3.12+, managed with `uv`
-- **Models**: Main agents use `claude-sonnet-4-5`, team members use `claude-haiku-4-5`
+- **Models**: Main agents use `claude-sonnet-4-6`, team members use `claude-haiku-4-5`
 - **MCP URL**: Defaults to `http://ibmi-mcp-server:3010/mcp` in Docker; `cli.py` overrides to `http://localhost:3010/mcp` for local dev
 - **Agent instructions**: Compose shared blocks from `agents/utils/common.py` via f-string interpolation (e.g., `{GUARDRAILS}`)
 - **CI**: GitHub Actions runs `ruff format --check`, `ruff check`, and `mypy` on every push/PR

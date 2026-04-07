@@ -5,17 +5,20 @@
 Teams use Agno's `TeamMode.coordinate` — a leader model triages requests to specialist agents and synthesizes cross-domain responses.
 
 ```
-                +---------------------+
-                |    IBM i Team       |
-                |  (Coordinator)      |
-                |  Opus 4.6 leader    |
-                +---------------------+
-                 /        |         \
-    +-----------+   +-----------+   +-----------+
-    | Security  |   | SQL Svcs  |   | Knowledge |
-    | Agent     |   | Agent     |   | Agent     |
-    | (Sonnet)  |   | (Sonnet)  |   | (Sonnet)  |
-    +-----------+   +-----------+   +-----------+
+                    +---------------------+
+                    |    IBM i Team       |
+                    |  (Coordinator)      |
+                    |  Opus 4.6 leader    |
+                    +---------------------+
+                   /    |    |    |    \
+    +----------+ +----------+ +----------+ +----------+ +----------+
+    | Security | | Sys      | | DB       | | DB Perf  | | Work     |
+    | Agent    | | Health   | | Explorer | | Agent    | | Mgmt     |
+    +----------+ +----------+ +----------+ +----------+ +----------+
+    +----------+ +----------+ +----------+ +----------+
+    | Sys      | | SQL Svc  | | Text-to- | | Knowledge|
+    | Config   | | Guide    | | SQL      | | Agent    |
+    +----------+ +----------+ +----------+ +----------+
 
     +-------------------------------+
     | Multi-System Security Team    |
@@ -29,7 +32,7 @@ Teams use Agno's `TeamMode.coordinate` — a leader model triages requests to sp
 
 | Team ID | Name | File | Members |
 |---------|------|------|---------|
-| `ibmi-team` | IBM i Team | `teams/ibmi_team.py` | Security, SQL Services, Knowledge |
+| `ibmi-team` | IBM i Team | `teams/ibmi_team.py` | Security, System Health, DB Explorer, DB Performance, Work Management, System Config, SQL Service Guide, Text-to-SQL, Knowledge |
 | `multi-system-security` | Multi-System Security | `teams/multi_system_security.py` | Dynamic (one Security Agent per connected system) |
 
 ### IBM i Team
@@ -46,9 +49,15 @@ The primary team. Routes requests to the right specialist based on domain.
 | Learning | Full team learning suite |
 
 **Routing rules:**
-- Security questions (authorities, vulnerabilities, compliance) → Security Agent
-- Operational questions (health, jobs, performance, spool, schemas, troubleshooting) → SQL Services Agent
-- "What is..." / "How does..." questions → Knowledge Agent
+- System health / CPU / memory / ASP → System Health Agent
+- Schema discovery / table inspection / file comparison → Database Explorer
+- Query performance / indexes / MTI / database monitors → DB Performance Agent
+- Jobs / locks / spool files / CL commands → Work Management Agent
+- PTF currency / hardware / licensing / system values → System Configuration Agent
+- SQL Service discovery / "find a service" → SQL Service Guide
+- Ad-hoc SQL / "write me a query" / natural language to SQL → Text-to-SQL Agent
+- Security posture / authorities / vulnerabilities / compliance → Security Agent
+- "What is..." / "How does..." / IBM i concepts → Knowledge Agent
 - Cross-domain requests → multiple specialists, synthesized response
 
 ### Multi-System Security Team

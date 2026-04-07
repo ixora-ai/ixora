@@ -29,13 +29,13 @@ ibmi_knowledge = Knowledge(
         search_type=SearchType.hybrid,
         embedder=get_embedder(),  # text-embedding-3-small
     ),
-    contents_db=get_postgres_db(contents_table="ibmi_learned_contents"),
+    contents_db=get_postgres_db(contents_table="ibmi_learned_knowledge_contents"),
 )
 ```
 
 **Tables:**
 - `ibmi_learned_knowledge` — PgVector embeddings + metadata
-- `ibmi_learned_contents` — Full document content storage
+- `ibmi_learned_knowledge_contents` — Full document content storage
 
 All agents share this knowledge base. Each agent writes and searches within its own domain namespace — agents sharing a namespace (e.g., all security agents share `"security"`) see each other's learnings, but not learnings from other domains. The team leader uses `namespace="global"` for cross-domain writes and searches.
 
@@ -52,7 +52,7 @@ LearningMachine(
     knowledge=ibmi_knowledge,
     learned_knowledge=LearnedKnowledgeConfig(
         mode=LearningMode.AGENTIC,    # Agent decides when to learn
-        namespace=domain,              # e.g., "perf", "sql", "security"
+        namespace=domain,              # e.g., "db_perf", "sql", "security_research"
     ),
     custom_stores={
         "global_search": GlobalSearchStore(knowledge=ibmi_knowledge),
@@ -71,6 +71,7 @@ LearningMachine(
 | `jobs` | Work Management Agent |
 | `sys_config` | System Configuration Agent |
 | `sysadmin` | SQL Service Guide |
+| `sql` | Text-to-SQL Agent |
 | `knowledge` | IBM i Knowledge Agent |
 | `security_analysis` | Security Analyst (workflow) |
 | `security_review` | Security Devil's Advocate (workflow) |
@@ -139,7 +140,7 @@ The profile is injected into the team leader's context via `build_context()`, re
 
 ```
 agents/learn/
-├── __init__.py                 # Re-exports: ibmi_knowledge, get_agent_learning, get_team_learning, GlobalSearchStore
+├── __init__.py                 # Re-exports: ibmi_knowledge, get_agent_learning, get_team_learning, GlobalSearchStore, Namespace
 ├── global_search_store.py      # GlobalSearchStore — cross-namespace search tool
 ├── helpers.py                  # LearningMachine factories
 ├── knowledge.py                # Shared PgVector knowledge base

@@ -230,6 +230,7 @@ TEAMS: dict[str, ComponentSpec] = {
             _agent_ref("agents.work_management"),
             _agent_ref("agents.system_config"),
             _agent_ref("agents.sql_service_guide"),
+            _agent_ref("agents.text2sql"),
             _agent_ref("agents.knowledge_agent"),
             ref("knowledge", "ibmi-knowledge"),
             ref("knowledge", "security-knowledge"),
