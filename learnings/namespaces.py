@@ -49,6 +49,9 @@ class Namespace:
     SECURITY_IDENTITY = "security_identity"
     SECURITY_LIBLIST = "security_liblist"
     SECURITY_SYSCONFIG = "security_sysconfig"
+    SECURITY_NETWORK = "security_network"
+    SECURITY_AUDIT_COMPLIANCE = "security_audit_compliance"
+    SECURITY_REMEDIATION = "security_remediation"
 
     # Team domain
     GLOBAL = "global"
@@ -89,6 +92,9 @@ class Namespace:
         SECURITY_IDENTITY: ["Security Identity Scanner"],
         SECURITY_LIBLIST: ["Security Library List Scanner"],
         SECURITY_SYSCONFIG: ["Security System Config Scanner"],
+        SECURITY_NETWORK: ["Security Network Scanner"],
+        SECURITY_AUDIT_COMPLIANCE: ["Security Audit & Compliance Scanner"],
+        SECURITY_REMEDIATION: ["Security Remediation Planner"],
         SKILLS: ["Management Skills"],
         SPOOL: ["Spool File Manager"],
         SQL: ["Text-to-SQL"],

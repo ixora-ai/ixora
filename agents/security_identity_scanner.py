@@ -102,6 +102,7 @@ tools = collect_tools(
 # =============================================================================
 
 IDENTITY_SKILLS = [
+    "identity-investigation",
     "security-sql-services",
     "severity-classification",
 ]
