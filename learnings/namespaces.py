@@ -44,6 +44,12 @@ class Namespace:
     SECURITY_ANALYSIS = "security_analysis"
     SECURITY_REVIEW = "security_review"
 
+    # Security posture scanner domains
+    SECURITY_AUTHORITY = "security_authority"
+    SECURITY_IDENTITY = "security_identity"
+    SECURITY_LIBLIST = "security_liblist"
+    SECURITY_SYSCONFIG = "security_sysconfig"
+
     # Team domain
     GLOBAL = "global"
 
@@ -79,6 +85,10 @@ class Namespace:
         SECURITY_RESEARCH: ["Security Assistant"],
         SECURITY_ANALYSIS: ["Security Analyst"],
         SECURITY_REVIEW: ["Security Devil's Advocate"],
+        SECURITY_AUTHORITY: ["Security Authority Scanner"],
+        SECURITY_IDENTITY: ["Security Identity Scanner"],
+        SECURITY_LIBLIST: ["Security Library List Scanner"],
+        SECURITY_SYSCONFIG: ["Security System Config Scanner"],
         SKILLS: ["Management Skills"],
         SPOOL: ["Spool File Manager"],
         SQL: ["Text-to-SQL"],
