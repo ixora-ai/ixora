@@ -30,6 +30,11 @@ from agno.team.mode import TeamMode
 
 from agents.base import _TEAM_DEFAULTS, get_model
 from agents.config import system_agent_id, system_agent_name
+from agents.schemas import (
+    RemediationReport,
+    ScannerReport,
+    SecurityPostureReport,
+)
 from agents.security_audit_scanner import security_audit_scanner
 from agents.security_authority_scanner import security_authority_scanner
 from agents.security_identity_scanner import security_identity_scanner
@@ -38,11 +43,6 @@ from agents.security_network_scanner import security_network_scanner
 from agents.security_remediation_planner import security_remediation_planner
 from agents.security_sysconfig_scanner import security_sysconfig_scanner
 from db.session import db_url
-from knowledge.security.context.finding_model import (
-    RemediationReport,
-    ScannerReport,
-    SecurityPostureReport,
-)
 from learnings import get_team_learning
 from teams.utils import _team_member
 

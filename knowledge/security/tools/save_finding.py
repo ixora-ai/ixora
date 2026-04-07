@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from agno.tools.function import Function
 
-from knowledge.security.context.finding_model import (
+from agents.schemas import (
     VALID_DOMAINS,
     VALID_FINDING_VECTORS,
     VALID_VERDICTS,
