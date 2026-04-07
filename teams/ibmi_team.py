@@ -11,16 +11,9 @@ Usage:
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
-
-from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.team import Team
 from agno.team.mode import TeamMode
-from agno.tools import Toolkit
-from agno.tools.function import Function
-from agno.tools.mcp import MCPTools
 
 from agents.base import _TEAM_DEFAULTS, get_model
 from agents.config import system_agent_id, system_agent_name
@@ -37,42 +30,10 @@ from agents.work_management import work_management_agent
 from db.session import db_url
 
 # =============================================================================
-# Member Configuration — Sonnet 4.6 (no agent IDs in team context)
+# Member Configuration
 # =============================================================================
 
-MEMBER_MODEL = get_model(model_id="anthropic:claude-sonnet-4-6")
-
-
-def _team_member(agent: Agent) -> Agent:
-    """Create a team-variant: Sonnet 4.6, no ID conflicts, no tool confirmations.
-
-    Disables requires_confirmation_tools as workaround for os.agno.com routing
-    team continuations to /agents/ (404). See #4.
-    Members already validate SQL via validate_query before execute_sql.
-
-    NOTE: deep_copy shares MCPTools objects with the original agent. We must
-    replace the tools list with new MCPTools instances to avoid mutating the
-    original agent's confirmation config.
-    """
-    copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
-    if copy.tools and isinstance(copy.tools, list):
-        new_tools: list[Toolkit | Callable[..., Any] | Function | dict[str, Any]] = []
-        for tool in copy.tools:
-            if isinstance(tool, MCPTools):
-                new_mcp = MCPTools(
-                    url=tool.url,
-                    transport=tool.transport,
-                    timeout_seconds=tool.timeout_seconds,
-                    include_tools=list(tool.include_tools)
-                    if tool.include_tools
-                    else None,
-                    requires_confirmation_tools=[],
-                )
-                new_tools.append(new_mcp)
-            else:
-                new_tools.append(tool)
-        copy.tools = new_tools
-    return copy
+from teams.utils import _team_member  # noqa: E402
 
 
 # =============================================================================
