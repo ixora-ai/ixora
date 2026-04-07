@@ -1,15 +1,15 @@
-"""SecurityFinding model — structured output schema for scanner agents.
+"""SecurityFinding and SecurityPostureReport models.
 
-Defines the canonical finding format used across all security posture
-scanners. The model is used in two ways:
+Two complementary models for the security posture assessment pipeline:
 
-1. **Validation** — ``save_finding`` validates fields against this schema
-2. **Prompt context** — ``FINDING_MODEL_STR`` is injected into scanner
-   instructions so agents produce consistently structured output
+1. **SecurityFinding** — schema for individual findings persisted via
+   ``save_finding``. Field names and types match the tool's parameters
+   so validation stays in sync.
 
-The model intentionally avoids being set as ``response_model`` on agents,
-since coordinate-mode teams require prose responses for leader synthesis.
-Instead, agents reference the schema when calling ``save_finding``.
+2. **SecurityPostureReport** — structured output schema for the Security
+   Posture Assessment Team. Set as ``output_schema`` on the Team so the
+   leader returns a validated Pydantic object after synthesizing scanner
+   results.
 """
 
 from __future__ import annotations
@@ -18,49 +18,50 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+# ---------------------------------------------------------------------------
+# Individual finding (mirrors save_finding tool interface)
+# ---------------------------------------------------------------------------
+
 
 class SecurityFinding(BaseModel):
     """A single validated security finding from a scanner agent."""
 
-    id: str = Field(
-        description="Unique finding ID: {domain}_{vector}_{seq} "
-        "(e.g., authority_trigger_attack_001)"
-    )
     domain: str = Field(
-        description="Scanner domain that produced this finding: "
-        "authority, identity, library_list, system_config, "
-        "network, audit_compliance"
+        default="",
+        description="Scanner domain: authority, identity, library_list, "
+        "system_config, network, audit_compliance",
     )
     attack_vector: str = Field(
-        description="Attack vector ID from the 12 known vectors, "
-        "or 'system_config', 'network_exposure', 'audit_gap' "
-        "for non-vector findings"
+        description="Attack vector or finding type ID "
+        "(e.g., 'trigger_attack', 'system_config', 'network_exposure')"
     )
     title: str = Field(description="Short, searchable finding title")
     severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"] = Field(
-        description="Severity classification per severity-classification skill"
+        description="Severity classification"
     )
     verdict: Literal["confirmed", "likely", "inconclusive"] = Field(
-        description="Confidence level: confirmed = tool returned evidence, "
-        "likely = strong indicators but no direct tool, "
-        "inconclusive = needs further investigation"
+        default="confirmed",
+        description="Confidence: confirmed = tool evidence, "
+        "likely = strong indicators, inconclusive = needs investigation",
     )
     description: str = Field(
-        description="What was found — specific objects, counts, authority levels"
+        description="What was found — objects, counts, authority levels"
+    )
+    affected_objects: str = Field(
+        default="",
+        description="Comma-separated affected objects or profiles",
     )
     evidence: str = Field(
         default="",
-        description="Raw data supporting the finding: tool name called, "
-        "row counts, key object names from results",
+        description="Tool name called, row counts, key object names",
     )
     cwe_id: str | None = Field(
         default=None,
-        description="CWE classification (e.g., CWE-427 for library list attacks)",
+        description="CWE classification (e.g., CWE-427)",
     )
-    compliance: list[str] = Field(
-        default_factory=list,
-        description="Compliance framework references "
-        "(e.g., 'CIS 5.4', 'NIST AC-6', 'PCI DSS 7.1')",
+    compliance_refs: str = Field(
+        default="",
+        description="Compliance references (e.g., 'CIS 5.4, NIST AC-6')",
     )
     remediation: str = Field(
         default="",
@@ -68,12 +69,63 @@ class SecurityFinding(BaseModel):
     )
     remediation_risk: str = Field(
         default="",
-        description="Impact and risk of applying the remediation "
-        "(e.g., 'may break applications using *PUBLIC access')",
+        description="Impact of applying the remediation",
     )
 
 
-# Valid domains for the domain field
+# ---------------------------------------------------------------------------
+# Team structured output (leader synthesizes scanners into this)
+# ---------------------------------------------------------------------------
+
+
+class SecurityPostureReport(BaseModel):
+    """Structured output for the Security Posture Assessment Team."""
+
+    posture_rating: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"] = Field(
+        description="Overall security posture risk level"
+    )
+    executive_summary: str = Field(
+        description="One-paragraph overview of the security posture"
+    )
+    critical_findings: list[SecurityFinding] = Field(
+        default_factory=list,
+        description="CRITICAL severity findings across all domains",
+    )
+    high_findings: list[SecurityFinding] = Field(
+        default_factory=list,
+        description="HIGH severity findings across all domains",
+    )
+    medium_findings: list[SecurityFinding] = Field(
+        default_factory=list,
+        description="MEDIUM severity findings",
+    )
+    low_findings: list[SecurityFinding] = Field(
+        default_factory=list,
+        description="LOW/INFO findings",
+    )
+    attack_chains: list[str] = Field(
+        default_factory=list,
+        description="Cross-domain compound risk descriptions",
+    )
+    remediation_plan: str = Field(
+        default="",
+        description="Remediation commands and execution plan "
+        "(populated when CRITICAL/HIGH findings exist)",
+    )
+    scanners_reporting: list[str] = Field(
+        default_factory=list,
+        description="Names of scanners that successfully reported",
+    )
+    scanners_failed: list[str] = Field(
+        default_factory=list,
+        description="Names of scanners that failed or returned errors",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Validation sets (used by save_finding tool)
+# ---------------------------------------------------------------------------
+
 VALID_DOMAINS = {
     "authority",
     "identity",
@@ -83,8 +135,8 @@ VALID_DOMAINS = {
     "audit_compliance",
 }
 
-# Extended attack vector IDs (original 12 + scanner-specific)
 VALID_FINDING_VECTORS = {
+    # Original 12 attack vectors
     "trigger_attack",
     "rename_attack",
     "library_list_attack",
@@ -97,7 +149,7 @@ VALID_FINDING_VECTORS = {
     "command_authority",
     "limited_capabilities",
     "sql_injection",
-    # Non-vector finding types
+    # Scanner-specific finding types
     "system_config",
     "password_policy",
     "audit_config",
@@ -110,36 +162,4 @@ VALID_FINDING_VECTORS = {
     "group_profile",
 }
 
-
-def format_finding_model() -> str:
-    """Build a prompt-friendly representation of the SecurityFinding schema."""
-    lines = [
-        "## SecurityFinding Schema",
-        "",
-        "When saving findings via `save_finding`, structure each finding with:",
-        "",
-        "| Field | Required | Description |",
-        "|-------|----------|-------------|",
-    ]
-    for name, field in SecurityFinding.model_fields.items():
-        req = "Yes" if field.is_required() else "No"
-        desc = field.description or ""
-        lines.append(f"| `{name}` | {req} | {desc} |")
-
-    lines.extend(
-        [
-            "",
-            f"**Valid domains**: {', '.join(sorted(VALID_DOMAINS))}",
-            "",
-            "**Valid attack vectors**: " + ", ".join(sorted(VALID_FINDING_VECTORS)),
-            "",
-            "**Severity levels**: CRITICAL, HIGH, MEDIUM, LOW, INFO",
-            "",
-            "**Verdict levels**: confirmed (tool evidence), likely (strong "
-            "indicators), inconclusive (needs investigation)",
-        ]
-    )
-    return "\n".join(lines)
-
-
-FINDING_MODEL_STR: str = format_finding_model()
+VALID_VERDICTS = {"confirmed", "likely", "inconclusive"}

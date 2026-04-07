@@ -16,6 +16,7 @@ from agno.tools.function import Function
 from knowledge.security.context.finding_model import (
     VALID_DOMAINS,
     VALID_FINDING_VECTORS,
+    VALID_VERDICTS,
 )
 
 if TYPE_CHECKING:
@@ -89,6 +90,13 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
             return (
                 f"Invalid domain '{domain}'. "
                 f"Must be one of: {', '.join(sorted(VALID_DOMAINS))}"
+            )
+
+        verdict = verdict.strip().lower()
+        if verdict not in VALID_VERDICTS:
+            return (
+                f"Invalid verdict '{verdict}'. "
+                f"Must be one of: {', '.join(sorted(VALID_VERDICTS))}"
             )
 
         finding = {

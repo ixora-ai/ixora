@@ -37,6 +37,7 @@ from agents.security_network_scanner import security_network_scanner
 from agents.security_remediation_planner import security_remediation_planner
 from agents.security_sysconfig_scanner import security_sysconfig_scanner
 from db.session import db_url
+from knowledge.security.context.finding_model import SecurityPostureReport
 from learnings import get_team_learning
 from teams.utils import _team_member
 
@@ -176,6 +177,7 @@ security_posture_team = Team(
     db=PostgresDb(id="agno-storage", db_url=db_url),
     enable_agentic_memory=True,
     learning=get_team_learning(),
+    output_schema=SecurityPostureReport,
     show_members_responses=True,
     **_TEAM_DEFAULTS,
 )
