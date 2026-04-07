@@ -103,11 +103,7 @@ SYSCONFIG_SKILLS = [
     "ibmi-security-fundamentals",
 ]
 
-skills = Skills(
-    loaders=[
-        LocalSkills(str(SKILLS_DIR / s)) for s in SYSCONFIG_SKILLS
-    ]
-)
+skills = Skills(loaders=[LocalSkills(str(SKILLS_DIR / s)) for s in SYSCONFIG_SKILLS])
 
 # =============================================================================
 # Agent Instance
@@ -132,14 +128,12 @@ security_sysconfig_scanner = Agent(
 # Team Member Variant
 # =============================================================================
 
-security_sysconfig_scanner_team_member = (
-    security_sysconfig_scanner.deep_copy(
-        update={
-            "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
-            "role": DESCRIPTION,
-            "id": None,
-        }
-    )
+security_sysconfig_scanner_team_member = security_sysconfig_scanner.deep_copy(
+    update={
+        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "role": DESCRIPTION,
+        "id": None,
+    }
 )
 
 if __name__ == "__main__":

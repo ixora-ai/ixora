@@ -100,10 +100,8 @@ INSTRUCTIONS = [
     " (Authority) = identity takeover chain",
     "- *PUBLIC *ADD on system library (LibList) + trigger-exposed"
     " files (Authority) = library list + trigger attack chain",
-    "- QSECURITY < 40 (SysConfig) + any authority finding ="
-    " all findings escalated",
-    "- Missing audit (SysConfig) + any CRITICAL finding ="
-    " undetectable exploitation",
+    "- QSECURITY < 40 (SysConfig) + any authority finding = all findings escalated",
+    "- Missing audit (SysConfig) + any CRITICAL finding = undetectable exploitation",
     "",
     "## Response Quality",
     "",
@@ -111,17 +109,14 @@ INSTRUCTIONS = [
     "- Lead with the most actionable findings",
     "- Include data counts and specific object/profile names",
     "- Cross-reference findings across scanners for compound risks",
-    "- If a scanner reports an error or empty results, include"
-    " that transparently",
+    "- If a scanner reports an error or empty results, include that transparently",
     "",
     "## Response Formatting",
     "",
-    "- Never use emojis in markdown headings (h1-h4) or bold"
-    " section titles",
+    "- Never use emojis in markdown headings (h1-h4) or bold section titles",
     "- Status indicators fine inline: checkmarks, warning signs,"
     " Xs for pass/fail/caution",
-    "- Responses should be clean, structured, professionally"
-    " readable",
+    "- Responses should be clean, structured, professionally readable",
 ]
 
 # =============================================================================

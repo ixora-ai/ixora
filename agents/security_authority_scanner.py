@@ -100,11 +100,7 @@ AUTHORITY_SKILLS = [
     "severity-classification",
 ]
 
-skills = Skills(
-    loaders=[
-        LocalSkills(str(SKILLS_DIR / s)) for s in AUTHORITY_SKILLS
-    ]
-)
+skills = Skills(loaders=[LocalSkills(str(SKILLS_DIR / s)) for s in AUTHORITY_SKILLS])
 
 # =============================================================================
 # Agent Instance
@@ -129,14 +125,12 @@ security_authority_scanner = Agent(
 # Team Member Variant
 # =============================================================================
 
-security_authority_scanner_team_member = (
-    security_authority_scanner.deep_copy(
-        update={
-            "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
-            "role": DESCRIPTION,
-            "id": None,
-        }
-    )
+security_authority_scanner_team_member = security_authority_scanner.deep_copy(
+    update={
+        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "role": DESCRIPTION,
+        "id": None,
+    }
 )
 
 if __name__ == "__main__":

@@ -32,9 +32,7 @@ def _team_member(agent: Agent) -> Agent:
     """
     copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
     if copy.tools and isinstance(copy.tools, list):
-        new_tools: list[
-            Toolkit | Callable[..., Any] | Function | dict[str, Any]
-        ] = []
+        new_tools: list[Toolkit | Callable[..., Any] | Function | dict[str, Any]] = []
         for tool in copy.tools:
             if isinstance(tool, MCPTools):
                 new_mcp = MCPTools(
