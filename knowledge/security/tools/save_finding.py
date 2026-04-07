@@ -18,22 +18,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW"}
+from knowledge.security.context.finding_model import (
+    VALID_DOMAINS,
+    VALID_FINDING_VECTORS,
+)
 
-VALID_ATTACK_VECTOR_IDS = {
-    "trigger_attack",
-    "rename_attack",
-    "library_list_attack",
-    "adopted_authority",
-    "impersonation",
-    "public_read",
-    "public_write",
-    "public_delete",
-    "public_update",
-    "command_authority",
-    "limited_capabilities",
-    "sql_injection",
-}
+VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
 
 
 def create_save_finding_tool(knowledge: "Knowledge") -> Function:
@@ -44,8 +34,13 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
         attack_vector_id: str,
         severity: str,
         description: str,
+        domain: str = "",
+        verdict: str = "confirmed",
         affected_objects: str = "",
+        evidence: str = "",
+        cwe_id: str = "",
         remediation: str = "",
+        remediation_risk: str = "",
         compliance_refs: str = "",
     ) -> str:
         """Save a validated security finding to the knowledge base.
@@ -58,11 +53,18 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
 
         Args:
             title: Short, searchable title for the finding.
-            attack_vector_id: One of the 12 known vector IDs (e.g., 'trigger_attack').
-            severity: CRITICAL, HIGH, MEDIUM, or LOW.
+            attack_vector_id: Attack vector or finding type ID
+                (e.g., 'trigger_attack', 'system_config', 'network_exposure').
+            severity: CRITICAL, HIGH, MEDIUM, LOW, or INFO.
             description: Detailed description of the finding.
+            domain: Scanner domain (authority, identity, library_list,
+                system_config, network, audit_compliance).
+            verdict: Confidence level — confirmed, likely, or inconclusive.
             affected_objects: Comma-separated list of affected objects/profiles.
+            evidence: Raw data supporting the finding (tool name, row counts).
+            cwe_id: CWE classification (e.g., 'CWE-427').
             remediation: Suggested remediation steps.
+            remediation_risk: Impact of applying the remediation.
             compliance_refs: Relevant compliance references (CIS, NIST, PCI DSS).
 
         Returns:
@@ -70,13 +72,23 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
         """
         severity = severity.upper().strip()
         if severity not in VALID_SEVERITIES:
-            return f"Invalid severity '{severity}'. Must be one of: {', '.join(sorted(VALID_SEVERITIES))}"
+            return (
+                f"Invalid severity '{severity}'. "
+                f"Must be one of: {', '.join(sorted(VALID_SEVERITIES))}"
+            )
 
         attack_vector_id = attack_vector_id.strip().lower()
-        if attack_vector_id not in VALID_ATTACK_VECTOR_IDS:
+        if attack_vector_id not in VALID_FINDING_VECTORS:
             return (
                 f"Invalid attack_vector_id '{attack_vector_id}'. "
-                f"Must be one of: {', '.join(sorted(VALID_ATTACK_VECTOR_IDS))}"
+                f"Must be one of: {', '.join(sorted(VALID_FINDING_VECTORS))}"
+            )
+
+        domain = domain.strip().lower()
+        if domain and domain not in VALID_DOMAINS:
+            return (
+                f"Invalid domain '{domain}'. "
+                f"Must be one of: {', '.join(sorted(VALID_DOMAINS))}"
             )
 
         finding = {
@@ -84,11 +96,16 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
             "title": title.strip(),
             "attack_vector_id": attack_vector_id,
             "severity": severity,
+            "domain": domain,
+            "verdict": verdict.strip().lower(),
             "description": description.strip(),
             "affected_objects": [
                 o.strip() for o in affected_objects.split(",") if o.strip()
             ],
+            "evidence": evidence.strip(),
+            "cwe_id": cwe_id.strip() or None,
             "remediation": remediation.strip(),
+            "remediation_risk": remediation_risk.strip(),
             "compliance_refs": compliance_refs.strip(),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
