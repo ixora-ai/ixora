@@ -23,6 +23,7 @@ Usage:
 
 from __future__ import annotations
 
+from agno.agent import Agent
 from agno.db.postgres import PostgresDb
 from agno.team import Team
 from agno.team.mode import TeamMode
@@ -37,7 +38,11 @@ from agents.security_network_scanner import security_network_scanner
 from agents.security_remediation_planner import security_remediation_planner
 from agents.security_sysconfig_scanner import security_sysconfig_scanner
 from db.session import db_url
-from knowledge.security.context.finding_model import SecurityPostureReport
+from knowledge.security.context.finding_model import (
+    RemediationReport,
+    ScannerReport,
+    SecurityPostureReport,
+)
 from learnings import get_team_learning
 from teams.utils import _team_member
 
@@ -155,6 +160,34 @@ INSTRUCTIONS = [
 ]
 
 # =============================================================================
+# Member Construction — scanners get ScannerReport, planner gets RemediationReport
+# =============================================================================
+
+_SCANNERS = [
+    security_authority_scanner,
+    security_identity_scanner,
+    security_liblist_scanner,
+    security_sysconfig_scanner,
+    security_network_scanner,
+    security_audit_scanner,
+]
+
+
+def _scanner_member(agent: Agent) -> Agent:
+    """Team member with structured ScannerReport output."""
+    member = _team_member(agent)
+    member.output_schema = ScannerReport
+    return member
+
+
+def _planner_member(agent: Agent) -> Agent:
+    """Team member with structured RemediationReport output."""
+    member = _team_member(agent)
+    member.output_schema = RemediationReport
+    return member
+
+
+# =============================================================================
 # Team Instance
 # =============================================================================
 
@@ -166,13 +199,8 @@ security_posture_team = Team(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     members=[
-        _team_member(security_authority_scanner),
-        _team_member(security_identity_scanner),
-        _team_member(security_liblist_scanner),
-        _team_member(security_sysconfig_scanner),
-        _team_member(security_network_scanner),
-        _team_member(security_audit_scanner),
-        _team_member(security_remediation_planner),
+        *[_scanner_member(s) for s in _SCANNERS],
+        _planner_member(security_remediation_planner),
     ],
     db=PostgresDb(id="agno-storage", db_url=db_url),
     enable_agentic_memory=True,

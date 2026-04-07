@@ -74,12 +74,86 @@ class SecurityFinding(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Scanner structured output (each scanner returns this to the leader)
+# ---------------------------------------------------------------------------
+
+
+class ScannerReport(BaseModel):
+    """Structured output from a domain scanner agent.
+
+    Each scanner returns this to the team leader so the leader can
+    aggregate findings programmatically instead of parsing prose.
+    """
+
+    domain: str = Field(
+        description="Scanner domain: authority, identity, library_list, "
+        "system_config, network, audit_compliance"
+    )
+    findings: list[SecurityFinding] = Field(
+        default_factory=list,
+        description="All findings discovered during the scan",
+    )
+    summary: str = Field(description="Brief narrative summary of scan results")
+    checks_performed: int = Field(
+        default=0, description="Number of checks/tools executed"
+    )
+    checks_failed: int = Field(
+        default=0,
+        description="Number of checks that errored or returned no data",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Remediation planner structured output
+# ---------------------------------------------------------------------------
+
+
+class RemediationCommand(BaseModel):
+    """A single remediation action with rollback."""
+
+    finding_title: str = Field(description="Finding this remediates")
+    command: str = Field(description="CL or SQL command to execute")
+    command_type: Literal["CL", "SQL"] = Field(description="Command language type")
+    phase: int = Field(
+        default=1,
+        description="Execution phase (1 = no deps, 2 = depends on phase 1)",
+    )
+    prerequisite: str = Field(
+        default="", description="Required authority or system state"
+    )
+    rollback: str = Field(default="", description="Command to reverse this change")
+    impact: str = Field(
+        default="",
+        description="Applications or users affected by this change",
+    )
+
+
+class RemediationReport(BaseModel):
+    """Structured output from the Remediation Planner agent."""
+
+    commands: list[RemediationCommand] = Field(
+        default_factory=list,
+        description="Ordered remediation commands grouped by phase",
+    )
+    summary: str = Field(description="Overview of the remediation plan")
+    disclaimer: str = Field(
+        default="PREVIEW ONLY — requires administrator review and approval",
+        description="Mandatory disclaimer for all remediation plans",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Team structured output (leader synthesizes scanners into this)
 # ---------------------------------------------------------------------------
 
 
 class SecurityPostureReport(BaseModel):
-    """Structured output for the Security Posture Assessment Team."""
+    """Structured output for the Security Posture Assessment Team.
+
+    The leader aggregates ``ScannerReport`` objects from each scanner
+    and optionally a ``RemediationReport`` from the planner into this
+    unified posture assessment.
+    """
 
     posture_rating: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"] = Field(
         description="Overall security posture risk level"
@@ -107,14 +181,14 @@ class SecurityPostureReport(BaseModel):
         default_factory=list,
         description="Cross-domain compound risk descriptions",
     )
-    remediation_plan: str = Field(
-        default="",
-        description="Remediation commands and execution plan "
+    remediation_plan: RemediationReport | None = Field(
+        default=None,
+        description="Structured remediation plan "
         "(populated when CRITICAL/HIGH findings exist)",
     )
-    scanners_reporting: list[str] = Field(
+    scanner_reports: list[ScannerReport] = Field(
         default_factory=list,
-        description="Names of scanners that successfully reported",
+        description="Raw reports from each scanner for traceability",
     )
     scanners_failed: list[str] = Field(
         default_factory=list,
