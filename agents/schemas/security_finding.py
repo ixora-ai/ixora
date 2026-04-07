@@ -12,8 +12,10 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
-# Validation sets (used by save_finding tool + model definitions)
+# Validation sets — single source of truth for save_finding + models
 # ---------------------------------------------------------------------------
+
+VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
 
 VALID_DOMAINS = {
     "authority",

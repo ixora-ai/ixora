@@ -8,25 +8,21 @@ Organized by concern:
 """
 
 from agents.schemas.posture_report import SecurityPostureReport
-from agents.schemas.remediation import (
-    RemediationCommand,
-    RemediationReport,
-)
+from agents.schemas.remediation import RemediationReport
 from agents.schemas.scanner_report import ScannerReport
 from agents.schemas.security_finding import (
     VALID_DOMAINS,
     VALID_FINDING_VECTORS,
+    VALID_SEVERITIES,
     VALID_VERDICTS,
-    SecurityFinding,
 )
 
 __all__ = [
-    "RemediationCommand",
     "RemediationReport",
     "ScannerReport",
-    "SecurityFinding",
     "SecurityPostureReport",
     "VALID_DOMAINS",
     "VALID_FINDING_VECTORS",
+    "VALID_SEVERITIES",
     "VALID_VERDICTS",
 ]

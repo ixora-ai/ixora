@@ -24,7 +24,6 @@ from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import (
     CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
     system_agent_id,
@@ -121,17 +120,6 @@ security_authority_scanner = Agent(
     **_AGENT_DEFAULTS,
 )
 
-# =============================================================================
-# Team Member Variant
-# =============================================================================
-
-security_authority_scanner_team_member = security_authority_scanner.deep_copy(
-    update={
-        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
 
 if __name__ == "__main__":
     security_authority_scanner.print_response(

@@ -13,9 +13,10 @@ from typing import TYPE_CHECKING
 
 from agno.tools.function import Function
 
-from agents.schemas import (
+from agents.schemas.security_finding import (
     VALID_DOMAINS,
     VALID_FINDING_VECTORS,
+    VALID_SEVERITIES,
     VALID_VERDICTS,
 )
 
@@ -23,8 +24,6 @@ if TYPE_CHECKING:
     from agno.knowledge import Knowledge
 
 logger = logging.getLogger(__name__)
-
-VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
 
 
 def create_save_finding_tool(knowledge: "Knowledge") -> Function:

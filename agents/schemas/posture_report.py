@@ -45,6 +45,11 @@ class SecurityPostureReport(BaseModel):
         default_factory=list,
         description="Cross-domain compound risk descriptions",
     )
+    domain_summaries: dict[str, str] = Field(
+        default_factory=dict,
+        description="Per-scanner domain summary keyed by domain name "
+        "(e.g., {'authority': '15 findings, 3 CRITICAL', ...})",
+    )
     remediation_plan: RemediationReport | None = Field(
         default=None,
         description="Structured remediation plan "
