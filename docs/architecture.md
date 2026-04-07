@@ -143,7 +143,6 @@ ixora/
 │   ├── utils/
 │   │   ├── common.py                   # Shared instruction blocks, build_instructions()
 │   │   └── toolsets.py                 # mcp_tools(), exa_tools(), collect_tools()
-│   ├── learn/                          # Learning infrastructure
 │   ├── security_assistant.py           # IBM i Security Agent
 │   ├── system_health.py                # System Health Agent
 │   ├── db_explorer.py                  # Database Explorer
@@ -176,6 +175,7 @@ ixora/
 │       ├── instances.yaml              # Multi-instance mount config
 │       └── deployments/
 │           └── full.yaml               # Deployed component selection
+├── learnings/                          # Learning infrastructure (namespaces, knowledge, stores)
 ├── auth/                               # API key + multi-user IBM i auth
 ├── db/                                 # PostgreSQL connection management
 ├── _archive/                           # Experimental agents, teams, workflows

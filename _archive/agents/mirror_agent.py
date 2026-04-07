@@ -18,7 +18,7 @@ from agents.config import (
     SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
 )
-from agents.learn import Namespace, get_agent_learning
+from learnings import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
     DATA_HANDLING,

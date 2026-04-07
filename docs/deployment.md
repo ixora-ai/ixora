@@ -90,7 +90,7 @@ knowledge: all
 
 | Key | Module | Object |
 |---|---|---|
-| `ibmi-knowledge` | `agents.learn` | `ibmi_knowledge` |
+| `ibmi-knowledge` | `learnings` | `ibmi_knowledge` |
 | `security-knowledge` | `knowledge.security.knowledge_base` | `security_knowledge` |
 
 ## Configuration Examples

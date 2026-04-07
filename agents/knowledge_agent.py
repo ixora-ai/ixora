@@ -14,7 +14,7 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, SKILLS_DIR
-from agents.learn import Namespace, get_agent_learning
+from learnings import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,

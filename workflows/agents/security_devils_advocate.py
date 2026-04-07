@@ -20,7 +20,7 @@ from agents.config import (
     system_agent_id,
     system_agent_name,
 )
-from agents.learn import Namespace, get_agent_learning
+from learnings import Namespace, get_agent_learning
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,

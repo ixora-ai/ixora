@@ -293,7 +293,7 @@ def cmd_structured(args: argparse.Namespace) -> None:
 
 
 def cmd_profile(_args: argparse.Namespace) -> None:
-    from agents.learn.system_profile_store import IBMiSystemProfile
+    from learnings.system_profile_store import IBMiSystemProfile
 
     result = get_system_profile()
     if not result or not result.get("content"):
@@ -397,7 +397,7 @@ def cmd_delete(args: argparse.Namespace) -> None:
 
 
 def cmd_namespaces(_args: argparse.Namespace) -> None:
-    from agents.learn.namespaces import Namespace
+    from learnings.namespaces import Namespace
 
     t = Table(title="Learning Namespaces")
     t.add_column("Namespace", style="cyan")

@@ -311,7 +311,7 @@ The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L
 |------|------|--------|
 | 1 | `agents/your_agent.py` | Create agent module with `AGENT_ID` constant |
 | 2 | `agents/instructions/{agent-id}.md` | Create mission/instructions markdown |
-| 3 | `agents/learn/namespaces.py` | Select an existing namespace or add a new one if introducing a novel domain |
+| 3 | `learnings/namespaces.py` | Select an existing namespace or add a new one if introducing a novel domain |
 | 4 | `app/registry.py` | Add `(module, export)` tuple to the correct list |
 | 5 | `app/config/deployments/full.yaml` | Add to agents list (or leave `agents: all`) |
 | 6 | `docs/agents.md` | Add row to agent inventory table |
@@ -398,7 +398,7 @@ from agno.db.postgres import PostgresDb
 
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
-from agents.learn import Namespace, get_agent_learning
+from learnings import Namespace, get_agent_learning
 from agents.utils.common import FORMATTING, GUARDRAILS, build_instructions
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
 from db.session import db_url
@@ -470,7 +470,7 @@ if __name__ == "__main__":
 
 ### Namespace Setup
 
-In `agents/learn/namespaces.py`, add a constant to the `Namespace` class and a corresponding entry in the `AGENTS` dict:
+In `learnings/namespaces.py`, add a constant to the `Namespace` class and a corresponding entry in the `AGENTS` dict:
 
 ```python
 class Namespace:

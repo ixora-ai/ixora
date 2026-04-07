@@ -252,7 +252,7 @@ TEAMS: dict[str, ComponentSpec] = {
 # ===========================================================================
 
 KNOWLEDGE: dict[str, ComponentSpec] = {
-    "ibmi-knowledge": ComponentSpec("ibmi-knowledge", "agents.learn", "ibmi_knowledge"),
+    "ibmi-knowledge": ComponentSpec("ibmi-knowledge", "learnings", "ibmi_knowledge"),
     "security-knowledge": ComponentSpec(
         "security-knowledge", "knowledge.security.knowledge_base", "security_knowledge"
     ),
