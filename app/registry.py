@@ -122,6 +122,11 @@ _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.system_config", "system_config_agent"),
     ("agents.sql_service_guide", "sql_service_guide_agent"),
     ("agents.text2sql", "text2sql_agent"),
+    # Security posture scanner agents
+    ("agents.security_authority_scanner", "security_authority_scanner"),
+    ("agents.security_identity_scanner", "security_identity_scanner"),
+    ("agents.security_liblist_scanner", "security_liblist_scanner"),
+    ("agents.security_sysconfig_scanner", "security_sysconfig_scanner"),
 )
 
 
@@ -242,6 +247,18 @@ TEAMS: dict[str, ComponentSpec] = {
         "multi_system_security_team",
         dependencies=(
             _agent_ref("agents.security_assistant"),
+            ref("knowledge", "security-knowledge"),
+        ),
+    ),
+    "security-posture-team": ComponentSpec(
+        "security-posture-team",
+        "teams.security_posture_team",
+        "security_posture_team",
+        dependencies=(
+            _agent_ref("agents.security_authority_scanner"),
+            _agent_ref("agents.security_identity_scanner"),
+            _agent_ref("agents.security_liblist_scanner"),
+            _agent_ref("agents.security_sysconfig_scanner"),
             ref("knowledge", "security-knowledge"),
         ),
     ),
