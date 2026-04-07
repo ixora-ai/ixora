@@ -8,7 +8,7 @@ Ixora has two distinct knowledge systems that serve different purposes. This doc
 Curated Knowledge (this doc)           Dynamic Learning (docs/learning.md)
 ├── Security Knowledge Base            ├── Shared ibmi_knowledge (PgVector)
 │   ├── attack_vectors/ (12 JSON)      │   └── Agent-written learnings
-│   ├── rules/ (3 JSON)               └── Agent Learning Machines
+│   ├── rules/ (3 JSON)                └── Agent Learning Machines
 │   └── services/ (3 JSON)                └── Domain-namespaced stores
 └── (extensible to other domains)
 ```

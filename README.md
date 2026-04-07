@@ -1,4 +1,4 @@
-# iAssist
+# ixora
 
 Multi-agent AI platform for IBM i systems, built with [AgentOS](https://docs.agno.com/agent-os/introduction) and the [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server).
 
@@ -10,7 +10,7 @@ Multi-agent AI platform for IBM i systems, built with [AgentOS](https://docs.agn
 
 ## Overview
 
-iAssist helps IBM i teams get answers and take action faster by bringing key operational tasks into one AI assistant experience. It combines focused
+ixora helps IBM i teams get answers and take action faster by bringing key operational tasks into one AI assistant experience. It combines focused
 assistants for areas like system health, security, and data, so teams can troubleshoot issues, run checks, and follow consistent workflows with less manual
 effort. The goal is to reduce time spent hunting for information and make day-to-day IBM i operations more reliable and repeatable.
 
