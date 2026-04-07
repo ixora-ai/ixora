@@ -7,9 +7,8 @@ policy, audit configuration, session controls, and network exposure.
 Baseline findings affect the severity of all other scanner results.
 
 Toolsets:
-  - performance              (11 tools — includes system_values)
-  - communication_services   (8 tools — network exposure)
-  - CORE_SQL_TOOLS           (execute_sql, validate_query, describe_sql_object)
+  - performance    (11 tools — includes system_values)
+  - CORE_SQL_TOOLS (execute_sql, validate_query, describe_sql_object)
   - introspect_security       (pre-built SQL recipes for security baselines)
   - Exa MCP                  (web search)
   - save_finding              (persist to security knowledge base)
@@ -59,10 +58,9 @@ DESCRIPTION = """\
 Evaluates IBM i security configuration baselines: security level \
 (QSECURITY), password policy (QPWDxxx), audit configuration \
 (QAUDCTL/QAUDLVL), default create authority (QCRTAUT), session \
-controls, and network exposure (HTTP servers, TCP/IP services, open \
-connections). Baseline weaknesses escalate the severity of all other \
-security findings. Does NOT handle file authority, user profiles, or \
-library lists.\
+controls, and object restore security. Baseline weaknesses escalate \
+the severity of all other security findings. Does NOT handle file \
+authority, user profiles, library lists, or network exposure.\
 """
 
 # =============================================================================
@@ -84,7 +82,7 @@ INSTRUCTIONS = build_instructions(
 
 tools = collect_tools(
     mcp_tools(
-        ["performance", "communication_services"],
+        ["performance"],
         include_tools=CORE_SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
