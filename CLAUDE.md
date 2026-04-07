@@ -82,6 +82,7 @@ For detailed architecture documentation, see the [`docs/`](docs/) folder:
 
 | Document | Description |
 |----------|-------------|
+| [`docs/docker-guide.md`](docs/docker-guide.md) | End-to-end local development with Docker/Podman |
 | [`docs/architecture.md`](docs/architecture.md) | System architecture, services, model config, tool pipeline, storage |
 | [`docs/agents.md`](docs/agents.md) | Agent pattern, instructions, base utilities, agent inventory |
 | [`docs/teams.md`](docs/teams.md) | Team coordination, deep_copy pattern, routing rules |
