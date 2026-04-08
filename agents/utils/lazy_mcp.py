@@ -83,7 +83,7 @@ class LazyMCPTools(MCPTools):
             if self.transport == "streamable-http"
             else SSEClientParams
         )
-        if self.server_params is None:
+        if self.server_params is None:  # type: ignore[has-type]
             self.server_params = ParamsCls(url=self.url or "", headers=headers)
         else:
             existing = getattr(self.server_params, "headers", None) or {}

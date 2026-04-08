@@ -37,7 +37,7 @@ from agents.utils.common import (
     SQL_POLICY,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, mcp_tools
 from db.session import db_url
 from knowledge.security.knowledge_base import security_knowledge
 from knowledge.security.tools import create_introspect_security_tool
@@ -88,7 +88,6 @@ tools = collect_tools(
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS
         + SECURITY_CONFIRMATION_TOOLS,
     ),
-    exa_tools(),
     create_introspect_security_tool(),
 )
 

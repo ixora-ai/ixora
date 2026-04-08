@@ -1,3 +1,4 @@
+# mypy: disable-error-code="has-type"
 """
 FilteredMCPTools - Extends agno's MCPTools with toolset-based filtering
 

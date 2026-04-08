@@ -39,7 +39,7 @@ from agents.utils.common import (
     SQL_POLICY,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, mcp_tools
 from db.session import db_url
 from knowledge.security.knowledge_base import security_knowledge
 from knowledge.security.tools import create_save_finding_tool
@@ -87,7 +87,6 @@ tools = collect_tools(
         include_tools=CORE_SQL_TOOLS + LIBLIST_EXTRA_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
-    exa_tools(),
     create_save_finding_tool(security_knowledge),
 )
 
