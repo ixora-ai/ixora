@@ -202,6 +202,7 @@ def _agent_ref(module: str) -> ComponentRef:
 
 _WORKFLOW_DEFS: tuple[tuple[str, str, str], ...] = (
     ("workflows.security_assessment", "security_assessment", "security-assessment-v2"),
+    ("workflows.security_posture_scan", "security_posture_scan", "security-posture-scan"),
 )
 
 WORKFLOWS: dict[str, ComponentSpec] = {}
