@@ -9,7 +9,8 @@ findings.
 Architecture:
   Parallel(6 scanners → ScannerReport each)
     → Aggregate → SecurityPostureReport
-    → Condition(CRITICAL/HIGH?) → Remediation Planner → RemediationReport
+    → Condition(CRITICAL/HIGH?) → Remediation Planner (prose)
+    → Final Report (consolidated markdown)
 
 Scanners use ``use_json_mode=True`` so the schema is injected into the
 system prompt instead of Anthropic's native ``output_format``. This avoids
@@ -30,7 +31,6 @@ from agno.workflow import Condition, Parallel, Step, StepInput, Workflow
 from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID, system_agent_id, system_agent_name
 from agents.schemas.posture_report import SecurityPostureReport
-from agents.schemas.remediation import RemediationReport
 from agents.schemas.scanner_report import ScannerReport
 from agents.security_audit_scanner import security_audit_scanner
 from agents.security_authority_scanner import security_authority_scanner
@@ -194,14 +194,44 @@ def has_critical_or_high(step_input: StepInput) -> bool:
 
 
 # =============================================================================
-# Remediation step
+# Remediation step — prose output (CL/SQL commands for human review)
 # =============================================================================
 
-remediation_agent = derive_agent(
-    security_remediation_planner, update={"use_json_mode": True}
-)
-remediation_agent.output_schema = RemediationReport
+remediation_agent = derive_agent(security_remediation_planner)
 
+# =============================================================================
+# Final report synthesis
+# =============================================================================
+
+report_agent = Agent(
+    name="Security Report Synthesizer",
+    description="Produces the final consolidated security posture report.",
+    instructions=(
+        "You produce the final security posture report by consolidating all "
+        "previous workflow outputs: scanner findings, posture assessment, and "
+        "remediation commands (if generated).\n\n"
+        "## Report Structure\n\n"
+        "1. **Executive Summary** -- overall posture rating (CRITICAL/HIGH/"
+        "MEDIUM/LOW), one-paragraph overview\n"
+        "2. **Critical & High Findings** -- most urgent items with specific "
+        "objects, authority levels, and compliance references\n"
+        "3. **Attack Chain Analysis** -- compound risks spanning multiple "
+        "domains\n"
+        "4. **Domain Summaries** -- per-scanner breakdown with counts\n"
+        "5. **Remediation Plan** -- if remediation was generated, include "
+        "the specific CL/SQL commands with execution order, prerequisites, "
+        "and rollback steps\n"
+        "6. **Coverage Summary** -- which checks passed, which failed or "
+        "returned errors\n\n"
+        "## Quality Standards\n\n"
+        "- Lead with the most actionable findings\n"
+        "- Include specific object names, counts, authority levels\n"
+        "- Never use emojis in headings\n"
+        "- Clean, structured, professionally readable markdown"
+    ),
+    model=get_model(model_id=DEFAULT_MODEL_ID),
+    markdown=True,
+)
 
 # =============================================================================
 # Workflow
@@ -223,5 +253,6 @@ security_posture_scan = Workflow(
             evaluator=has_critical_or_high,
             steps=[Step(name="Remediation Planning", agent=remediation_agent)],
         ),
+        Step(name="Final Report", agent=report_agent),
     ],
 )
