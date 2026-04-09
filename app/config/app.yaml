@@ -44,3 +44,7 @@ chat:
     security-assessment-v2:
       - "Run the security assessment workflow"
       - "Perform a comprehensive security audit"
+    ibmi-agent-builder:
+      - "Build me an agent that monitors active jobs"
+      - "Create an agent with tools for querying employee data"
+      - "Help me build a system health monitoring agent"
