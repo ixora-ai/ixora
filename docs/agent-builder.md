@@ -1,0 +1,120 @@
+# Agent Builder
+
+The agent builder is a conversational agent that helps users create custom IBM i agents without writing code. It introspects the target system, generates validated YAML tool definitions, and registers agent components via the AgentOS API.
+
+**Local-only** — gated behind the `IXORA_ENABLE_BUILDER` env var, set in `compose.yaml` for local Docker deployments. Not available on Railway.
+
+## Architecture
+
+```
+User ──► Agent Builder Agent ──► creates:
+  1. ~/.ixora/user_tools/<agent-id>/tools.yaml   (YAML tool definitions)
+  2. POST /components                             (agent registration in DB)
+
+Created agents run with IBMiCLITools:
+  run_tool("active_jobs")      ← prefers named YAML tools
+  run_sql("SELECT ...")        ← guardrailed, requires confirmation
+  list_schemas / list_tables   ← introspection
+  describe("SCHEMA.TABLE")    ← DDL generation
+  validate_sql("SELECT ...")   ← dry-run validation
+```
+
+## Builder Workflow
+
+The agent follows a 7-step conversational workflow (defined in `agents/instructions/ibmi-agent-builder.md`):
+
+1. **Understand the goal** — what the agent should do and which data it needs
+2. **Introspect the system** — explore schemas, tables, columns via CLI tools
+3. **Craft SQL tools** — write and validate SQL statements
+4. **Review with user** — display all tools in a table before creating anything
+5. **Generate YAML** — write validated tool definitions to disk
+6. **Define the agent** — collaborate on name, description, instructions
+7. **Register** — create the agent component via the AgentOS API
+
+## Components
+
+### IBM i CLI Toolkit (`agents/tools/ibmi_cli.py`)
+
+`IBMiCLITools` — Agno `Toolkit` wrapping the `ibmi` CLI binary with 7 tools:
+
+| Tool | Description | Notes |
+|------|-------------|-------|
+| `run_sql` | Execute SQL | Read-only, requires confirmation |
+| `run_tool` | Run a named YAML tool | Resolves from `USER_TOOLS_DIR` |
+| `list_schemas` | List database schemas | Optional LIKE filter |
+| `list_tables` | List tables in a schema | |
+| `list_columns` | List columns for a table | |
+| `describe` | Generate DDL for an object | |
+| `validate_sql` | Dry-run SQL validation | |
+
+All tools call `_run_cli()` which runs `subprocess.run()` with `--format json` and handles semantic exit codes (0=success, 1=general, 2=usage, 3=query, 4=security, 5=auth).
+
+### Builder Tools (`agents/tools/builder.py`)
+
+`AgentBuilderTools` — Agno `Toolkit` with 3 tools for scaffolding:
+
+| Tool | Description |
+|------|-------------|
+| `create_tool_yaml` | Validates YAML against `tools/sql-tools-config.schema.json`, injects default sources, writes to `USER_TOOLS_DIR/<agent_id>/tools.yaml` |
+| `register_agent` | POSTs component to `/components` API with unique ID suffix |
+| `list_user_agents` | Scans `USER_TOOLS_DIR` for existing agent tool files |
+
+### Agent Module (`agents/agent_builder.py`)
+
+Standard agent pattern combining both toolkits. `AGENT_ID = "ibmi-agent-builder"`, registered conditionally in `app/registry.py`.
+
+## Configuration
+
+| Env Var | Default | Purpose |
+|---------|---------|---------|
+| `IXORA_ENABLE_BUILDER` | (unset) | Feature flag — must be set to enable |
+| `IXORA_USER_TOOLS_DIR` | `/data/user_tools` | Where YAML tool files are stored |
+| `IXORA_URL` | `http://localhost:8000` | AgentOS API URL for component registration |
+| `IBMI_CLI` | `ibmi` | Path to the CLI binary |
+| `IBMI_CLI_TIMEOUT` | `120` | Subprocess timeout in seconds |
+| `DB2i_HOST` | (unset) | IBM i host for default source injection |
+| `DB2i_USER` | (unset) | IBM i user |
+| `DB2i_PASS` | (unset) | IBM i password |
+
+## YAML Tool Format
+
+Tools are defined in standard `ibmi-mcp-server` YAML format:
+
+```yaml
+tools:
+  tool_name:
+    source: default
+    description: "Clear description for AI agent consumption"
+    statement: |
+      SELECT column FROM table
+      WHERE field = :param_name
+      FETCH FIRST :limit ROWS ONLY
+    parameters:
+      - name: param_name
+        type: string
+        required: true
+        description: "What this parameter filters"
+      - name: limit
+        type: integer
+        default: 50
+    security:
+      readOnly: true
+```
+
+The builder validates all YAML against the official JSON Schema at `tools/sql-tools-config.schema.json` before writing.
+
+## Docker Setup
+
+The `ibmi` CLI is installed via a multi-stage Docker build from `node:20-slim`. User tool files persist on the host at `~/.ixora/user_tools/` via a bind mount with `create_host_path: true`.
+
+```yaml
+# compose.yaml (agentos-api)
+volumes:
+  - type: bind
+    source: ${HOME}/.ixora/user_tools
+    target: /data/user_tools
+    bind:
+      create_host_path: true
+environment:
+  IXORA_ENABLE_BUILDER: "true"
+```
