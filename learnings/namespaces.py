@@ -44,6 +44,9 @@ class Namespace:
     SECURITY_ANALYSIS = "security_analysis"
     SECURITY_REVIEW = "security_review"
 
+    # Builder domain
+    BUILDER = "builder"
+
     # Team domain
     GLOBAL = "global"
 
@@ -55,6 +58,7 @@ class Namespace:
         DB_APP: ["Database Application"],
         DB_PERF: ["Database Performance"],
         DB_UTIL: ["Database Utility"],
+        BUILDER: ["Agent Builder"],
         GLOBAL: ["IBM i Team (cross-domain)"],
         HEALTH: ["System Health"],
         IBMI_SERVICES: ["IBM i SQL Services"],

@@ -21,6 +21,7 @@ from app.deployment import (
     load_deployment_selection,
 )
 from db import get_postgres_db
+from registry import create_registry
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ def create_agent_os(
         "name": name,
         "tracing": tracing,
         "db": get_postgres_db(),
+        "registry": create_registry(),
         "agents": deployment.agents,
         "teams": deployment.teams,
         "workflows": deployment.workflows,

@@ -30,11 +30,21 @@ RUN if [ -n "$PPC64LE_WHEELS" ]; then \
       uv pip sync requirements.txt --system; \
     fi
 
+# Node stage — install ibmi CLI in a slim Node image
+FROM node:20-slim AS node-builder
+RUN npm install -g @ibm/ibmi-mcp-server
+
 # Runtime stage — slim image with only what's needed to run
 FROM python:3.12-slim-bookworm
 
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
+
+# Copy Node.js runtime + ibmi CLI from node stage (symlinks resolved by COPY)
+COPY --from=node-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-builder /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/@ibm/ibmi-mcp-server/dist/cli/index.js /usr/local/bin/ibmi \
+    && ln -s ../lib/node_modules/@ibm/ibmi-mcp-server/dist/index.js /usr/local/bin/ibmi-mcp-server
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -47,7 +57,8 @@ ARG DATA_DIR=/data
 RUN groupadd -g 61000 ${USER} \
     && useradd -g 61000 -u 61000 -ms /bin/bash -d ${APP_DIR} ${USER} \
     && mkdir -p ${DATA_DIR} \
-    && chown -R ${USER}:${USER} ${DATA_DIR}
+    && mkdir -p ${APP_DIR}/.ixora/user_tools \
+    && chown -R ${USER}:${USER} ${DATA_DIR} ${APP_DIR}/.ixora
 
 WORKDIR ${APP_DIR}
 

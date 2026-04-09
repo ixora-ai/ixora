@@ -124,6 +124,14 @@ _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.text2sql", "text2sql_agent"),
 )
 
+# Conditionally add the agent builder (local Docker only).
+from os import getenv as _getenv  # noqa: E402
+
+if _getenv("IXORA_ENABLE_BUILDER"):
+    _STANDALONE_AGENT_MODULES += (  # type: ignore[assignment]
+        ("agents.agent_builder", "agent_builder_agent"),
+    )
+
 
 def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
     registry: dict[str, ComponentSpec] = {}
@@ -281,6 +289,9 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.text2sql",
     "agents.knowledge_agent",
 )
+
+if _getenv("IXORA_ENABLE_BUILDER"):
+    _DEFAULT_AGENT_MODULE_ORDER += ("agents.agent_builder",)  # type: ignore[assignment]
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],

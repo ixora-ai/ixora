@@ -1,103 +1,84 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## Project Overview
 
-Ixora is a multi-agent AI platform for IBM i systems built on **Agno AgentOS**. Nine specialized agents handle security auditing, database queries, system health, work management, and more — coordinated by teams and backed by a learning system that accumulates IBM i knowledge over time.
+Ixora is a multi-agent AI platform for IBM i systems built on **Agno AgentOS**. Specialized agents handle security auditing, database queries, system health, work management, and more — coordinated by teams and backed by a learning system.
 
 Stack: Python 3.12+ (FastAPI/AgentOS) · Next.js 16 frontend (IBM Carbon) · PostgreSQL + pgvector · IBM i MCP server · Docker Compose.
+
+## Workflow Rules
+
+1. **Validate before done** — after any Python change, run `uv run ruff check .` and `uv run mypy . --config-file pyproject.toml`
+2. **Restart Docker after code changes** — `docker compose restart agentos-api` (uvicorn reload is unreliable for new files, import changes, or startup modules)
+3. **Always use `uv run`** for Python commands — never bare `python`, `ruff`, `mypy`
+4. **Use `gh` CLI** for all GitHub operations — never MCP GitHub tools or raw API
+5. **After editing `tools/*.yaml`** — run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`
 
 ## Commands
 
 ```bash
-# --- Docker (primary workflow) ---
-docker compose up -d                                        # Core stack (no auth)
-docker compose -f compose.yaml -f compose.auth.yaml up -d   # With auth
-docker compose --profile rag up -d                          # With knowledge base
-docker compose down                                         # Stop all
+# Docker (primary workflow)
+docker compose up -d                  # Start core stack
+docker compose restart agentos-api    # Pick up code changes
+docker compose down                   # Stop all
 
-# --- Local development ---
+# Code quality
+uv run ruff check .                          # Lint
+uv run mypy . --config-file pyproject.toml   # Type check
+./scripts/format.sh                          # Auto-format
+
+# Tool pipeline
+uv run python parse_mcp_tools.py             # Regenerate toolsets.json
+
+# Local dev (without Docker)
 uv run python -m app.main                    # API server
-uv run python cli.py --agent text2sql        # Interactive agent REPL
-uv run python cli.py --list                  # List all agents/teams/workflows
-
-# --- Code quality (CI runs these on every push/PR) ---
-./scripts/format.sh                          # ruff format + import sorting
-./scripts/validate.sh                        # ruff check + mypy
-uv run ruff check .                          # Lint only
-uv run mypy . --config-file pyproject.toml   # Type check only
-
-# --- After editing tools/*.yaml ---
-uv run python parse_mcp_tools.py             # Regenerate tools/toolsets.json
-
-# --- Dependencies ---
-# Edit pyproject.toml, then:
-./scripts/generate_requirements.sh           # Compile requirements.txt
-
-# --- Frontend ---
-cd carbon-ui && pnpm install && pnpm dev     # Dev server on :3001
-
-# --- Auth CLIs ---
-uv run setup-auth                            # Generate RSA keys + master API key
-uv run apikeys create --name "dev"           # Create dev API key
-uv run connections list                      # Manage IBM i connections
+uv run python cli.py --agent text2sql        # Agent REPL
 ```
 
 ## Architecture
 
-### Request Flow
-
 ```
 carbon-ui (:3000) → agentos-api (:8000) → ibmi-mcp-server (:3010) → IBM i
                           ↕                         ↕
-                     agentos-db (:5432)     tools/*.yaml (compiled to toolsets.json)
+                     agentos-db (:5432)     tools/*.yaml → toolsets.json
 ```
 
 ### Component Model
 
-There are four component kinds: **agents**, **teams**, **workflows**, **knowledge**. All are declared in the **component registry** (`app/registry.py`) — the single source of truth for what exists, module paths, export names, and dependency relationships.
+Four component kinds: **agents**, **teams**, **workflows**, **knowledge**. All declared in `app/registry.py` — the single source of truth for module paths, export names, and dependencies.
 
-At startup, `app/factory.py` reads `app/config/deployments/full.yaml`, resolves dependencies transitively via `app/deployment.py`, and loads components with `importlib`. If you deploy a team, all its member agents and their knowledge bases are loaded automatically.
+At startup, `app/factory.py` reads `app/config/deployments/full.yaml`, resolves dependencies via `app/deployment.py`, and loads components with `importlib`.
 
-**Agent IDs are extracted via AST** — the registry reads each module's `AGENT_ID` string constant without importing it. This means `AGENT_ID` must be a simple string assignment at module level.
+**Agent IDs are extracted via AST** — `AGENT_ID` must be a simple string assignment at module level.
 
 ### Agent Pattern
 
-Every agent follows a two-variant pattern (see `agents/system_health.py` as reference):
+Every agent follows a two-variant pattern (reference: `agents/system_health.py`):
 
-1. **Main agent** — Full-featured, registered in AgentOS, has an `AGENT_ID`
-2. **Team member** — Created via `Agent.deep_copy()` by the team, model swapped to Haiku, `id=None`
+1. **Main agent** — registered in AgentOS, has `AGENT_ID`
+2. **Team member** — `Agent.deep_copy()`, model swapped to Haiku, `id=None`
 
 Key building blocks:
-- `AGENT_ID` — deployment key, must be a simple string at module level
-- `build_instructions(GUARDRAILS, FORMATTING, ..., agent_id=AGENT_ID)` — composes shared blocks from `agents/utils/common.py` with the mission from `agents/instructions/{AGENT_ID}.md`
-- `mcp_tools(["performance", "daily_health"])` — resolves toolset names from `tools/toolsets.json` into MCP tool connections
-- `collect_tools(mcp_tools(...), exa_tools())` — aggregates tools, filters `None` (so optional tools like Exa are safe)
-- `get_agent_learning(Namespace.HEALTH)` — domain-namespaced learning from shared PgVector knowledge base
-
-### Model Configuration
-
-Three-tier priority: `agent_models.yaml` per-agent overrides → env vars (`IXORA_AGENT_MODEL`, `IXORA_TEAM_MODEL`) → hardcoded defaults (`claude-sonnet-4-6`, `claude-haiku-4-5`). Resolved by `get_model()` in `agents/base.py`.
+- `AGENT_ID` — deployment key, simple string at module level
+- `build_instructions(GUARDRAILS, FORMATTING, ..., agent_id=AGENT_ID)` — composes shared blocks with mission from `agents/instructions/{AGENT_ID}.md`
+- `mcp_tools(["performance", "daily_health"])` — resolves toolset names into MCP connections
+- `collect_tools(mcp_tools(...), exa_tools())` — aggregates tools, filters `None`
+- `get_agent_learning(Namespace.HEALTH)` — domain-namespaced learning
 
 ### Tool Pipeline
 
-`tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `mcp_tools()` factory → MCPTools connecting to `ibmi-mcp-server:3010`. **Always run `uv run python parse_mcp_tools.py` after editing any YAML tool definition.**
+`tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `mcp_tools()` → MCPTools → `ibmi-mcp-server:3010`
+
+### Model Configuration
+
+Three-tier priority: `agent_models.yaml` per-agent overrides → env vars (`IXORA_AGENT_MODEL`, `IXORA_TEAM_MODEL`) → hardcoded defaults (`claude-sonnet-4-6`, `claude-haiku-4-5`).
 
 ### Registry Lists
 
-When adding an agent, place it in the correct tuple in `app/registry.py`:
+When adding an agent to `app/registry.py`:
 - `_STANDALONE_AGENT_MODULES` — no auto-injected dependencies (most agents)
 - `_IBMI_AGENT_MODULES` — auto-injects `ibmi-knowledge` + `security-knowledge`
 - `_RAG_AGENT_MODULES` — auto-injects `ibmi-knowledge`
-
-### Auth System
-
-Off by default. Two independent layers controlled by `compose.auth.yaml`:
-- **API Key Auth** (`AUTH_ENABLED=true`) — `Authorization: Bearer ixr_<token>`
-- **Multi-User IBM i Auth** (`MCP_AUTH_MODE=ibmi`) — per-user encrypted connections, RSA+AES token exchange with MCP server
-
-Key modules: `auth/middleware.py` (orchestration), `auth/mcp_tokens.py` (RSA flow), `auth/connections.py` (CRUD), `agents/utils/lazy_mcp.py` (deferred MCP connect for per-request auth).
 
 ## Documentation
 
@@ -105,24 +86,21 @@ Detailed docs in [`docs/`](docs/):
 
 | Document | Focus |
 |----------|-------|
-| [`docs/docker-guide.md`](docs/docker-guide.md) | End-to-end Docker/Podman setup, profiles, troubleshooting |
 | [`docs/architecture.md`](docs/architecture.md) | Services, model config, tool pipeline, storage |
 | [`docs/agents.md`](docs/agents.md) | Agent pattern, shared blocks, inventory |
-| [`docs/teams.md`](docs/teams.md) | Team coordination, routing rules, deep_copy |
-| [`docs/learning.md`](docs/learning.md) | Two-tier learning: shared knowledge + agent machines |
-| [`docs/knowledge.md`](docs/knowledge.md) | Curated knowledge bases, loading, adding domains |
+| [`docs/teams.md`](docs/teams.md) | Team coordination, routing rules |
+| [`docs/registry.md`](docs/registry.md) | Agno Registry, MCP rehydration |
+| [`docs/agent-builder.md`](docs/agent-builder.md) | Agent builder, IBM i CLI toolkit, YAML tools |
 | [`docs/deployment.md`](docs/deployment.md) | Registry, dependency resolution, YAML config |
-| [`auth/README.md`](auth/README.md) | API keys, multi-user auth, connection management |
-
-The `_archive/` directory contains experimental agents not in the main inventory.
+| [`docs/docker-guide.md`](docs/docker-guide.md) | Docker/Podman setup, profiles |
+| [`docs/learning.md`](docs/learning.md) | Shared knowledge + agent learning |
+| [`docs/knowledge.md`](docs/knowledge.md) | Curated knowledge bases |
+| [`auth/README.md`](auth/README.md) | API keys, multi-user auth |
 
 ## Conventions
 
-- **Always use `uv run`** for all Python commands — never invoke `python`, `ruff`, `mypy` directly
 - **Line length**: 88 characters (ruff + mypy in `pyproject.toml`)
-- **GitHub**: Use the `gh` CLI for all GitHub operations — never the API directly
 - **MCP URL**: `http://ibmi-mcp-server:3010/mcp` in Docker; `cli.py` auto-overrides to `http://localhost:3010/mcp`
+- **`.project/`**: Gitignored scratch space for drafts and generated artifacts
 
-## `.project/` — AI Workspace
-
-Gitignored scratch space for drafts, reports, reference materials, and project notes that don't belong in the repo. Use it for any generated artifact that supports the project but isn't source code.
+The `_archive/` directory contains experimental agents not in the main inventory.

@@ -12,7 +12,157 @@
     ],
     "source": "application.yaml",
     "title": "Application Services",
-    "description": "Read-only tools for querying IBM i application objects: commands, data areas, data queues, environment variables, programs, exit programs, and watches."
+    "description": "Read-only tools for querying IBM i application objects: commands, data areas, data queues, environment variables, programs, exit programs, and watches.",
+    "tool_metadata": {
+      "list_commands": {
+        "description": "List CL commands on the IBM i system with library, type, and proxy information. Use this to discover available commands and their attributes in a specific library.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Library name to filter commands (e.g., 'QSYS', 'QGPL'). Use '*ALL' for all libraries.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of commands to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_data_areas": {
+        "description": "List data areas on the IBM i system showing their library, name, type, length, and current value. Use this for a broad search across libraries.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Library name to filter data areas. Use '*ALL' for all libraries.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of data areas to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_data_area_value": {
+        "description": "Get the value of a specific data area by name using the library list or a specific library. Use this for targeted data area lookups when you know the name.",
+        "parameters": [
+          {
+            "name": "data_area_name",
+            "type": "string",
+            "description": "Name of the data area to retrieve.",
+            "required": true
+          },
+          {
+            "name": "data_area_library",
+            "type": "string",
+            "description": "Library containing the data area. Use '*LIBL' to search the library list.",
+            "default": "*LIBL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_data_queues": {
+        "description": "List data queues on the IBM i system showing their library, name, type, current message count, and maximum message length. Use this to find data queues and their status.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Library name to filter data queues. Use '*ALL' for all libraries.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of data queues to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_environment_variables": {
+        "description": "List environment variables on the IBM i system. Can filter by type (SYSTEM or JOB) to show system-level or job-level environment variables.",
+        "parameters": [
+          {
+            "name": "env_type_filter",
+            "type": "string",
+            "description": "Filter by environment variable type: 'SYSTEM' for system-level, 'JOB' for job-level. Leave empty for all types.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of environment variables to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_programs": {
+        "description": "List ILE and OPM programs on the IBM i system showing type, creation date, activation group, and attributes. Use this to inventory programs in a library.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Library name to filter programs (e.g., 'APPLIB', 'QGPL'). Use '*ALL' for all libraries.",
+            "default": "*ALL"
+          },
+          {
+            "name": "program_type_filter",
+            "type": "string",
+            "description": "Filter by program type: 'ILE' or 'OPM'. Leave empty for all types.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of programs to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_exit_programs": {
+        "description": "List registered exit programs on the IBM i system. Shows exit point names and their associated exit programs. Useful for auditing what custom exit programs are registered on the system.",
+        "parameters": [
+          {
+            "name": "exit_point_filter",
+            "type": "string",
+            "description": "Filter by exit point name pattern (e.g., 'QIBM_QSY%' for security exit points). Leave empty for all exit points.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of exit programs to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_watches": {
+        "description": "List watch sessions on the IBM i system showing their status, type, user, and configuration. Use this to monitor active watches and service monitors.",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by watch status (e.g., 'ACTIVE', 'ENDED'). Leave empty for all statuses.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of watch sessions to return.",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "backup_recovery": {
     "tools": [
@@ -24,7 +174,118 @@
     ],
     "source": "backup.yaml",
     "title": "Backup & Recovery",
-    "description": "Read-only tools for querying save files, save file contents, media library devices, and tape cartridge inventory."
+    "description": "Read-only tools for querying save files, save file contents, media library devices, and tape cartridge inventory.",
+    "tool_metadata": {
+      "get_save_file_info": {
+        "description": "List save files with details including save timestamp, objects saved, library saved from, and save file size. Use this to audit backup history, find save files for a specific library, or verify backup completeness.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Filter by save file library (e.g., 'BACKUP'). Leave empty for all libraries.",
+            "default": ""
+          },
+          {
+            "name": "source_library_filter",
+            "type": "string",
+            "description": "Filter by the library that was saved (e.g., 'APPLIB'). Leave empty for all source libraries.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of save file records to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_save_file_objects_view": {
+        "description": "List objects contained in save files across the system. This VIEW variant scans all save files \u2014 useful for broad searches like finding where a specific object was saved. Can be long-running on systems with many save files.",
+        "parameters": [
+          {
+            "name": "object_name_filter",
+            "type": "string",
+            "description": "Filter by object name (supports pattern like 'CUST%'). Leave empty for all objects.",
+            "default": ""
+          },
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Filter by save file library. Leave empty for all libraries.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of object records to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_save_file_objects_detail": {
+        "description": "List objects in a specific save file using the TABLE FUNCTION variant. Faster and more targeted than the VIEW \u2014 requires specifying the save file name and library. Supports filtering by object type and includes detailed info.",
+        "parameters": [
+          {
+            "name": "save_file",
+            "type": "string",
+            "description": "Name of the save file to inspect (e.g., 'SAVF1').",
+            "required": true
+          },
+          {
+            "name": "save_file_library",
+            "type": "string",
+            "description": "Library containing the save file (e.g., 'MYLIB').",
+            "required": true
+          },
+          {
+            "name": "object_type_filter",
+            "type": "string",
+            "description": "Filter by object type (e.g., '*PGM', '*FILE', '*OUTQ'). Leave empty for all types.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of object records to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_media_library_info": {
+        "description": "Return media library (tape library) device information including device status, resource name, and configuration. Use this to check tape drive availability, find unavailable devices, or inventory media hardware.",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by device status (e.g., 'VARIED OFF', 'VARIED ON'). Leave empty for all statuses.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of media library entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_tape_cartridge_info": {
+        "description": "Return information about tape cartridges including status, volume ID, location, and usage. Use this to check cartridge availability, find cartridges by status, or audit tape inventory.",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by cartridge status (e.g., 'AVAILABLE', 'MOUNTED'). Leave empty for all statuses.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of tape cartridge entries to return.",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "communication_services": {
     "tools": [
@@ -39,7 +300,97 @@
     ],
     "source": "communication.yaml",
     "title": "Communication & Network Services",
-    "description": "Read-only tools for querying network connections, interfaces, routing, HTTP servers, and TCP/IP configuration."
+    "description": "Read-only tools for querying network connections, interfaces, routing, HTTP servers, and TCP/IP configuration.",
+    "tool_metadata": {
+      "get_netstat_info": {
+        "description": "List active network connections with bytes sent/received, local and remote addresses, ports, and connection state. Use this to monitor network traffic and identify the busiest connections.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of connections to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_netstat_interface_info": {
+        "description": "List TCP/IP network interfaces with IP addresses, subnet masks, line descriptions, and interface status. Use this to review how the system's network interfaces are configured.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of interfaces to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_netstat_job_info": {
+        "description": "List network jobs associated with TCP/IP connections, including job name, remote address, local port, and server type. Use this to identify which jobs are handling network traffic from specific IP addresses.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of network job entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_netstat_route_info": {
+        "description": "List TCP/IP routing table entries with route destination, subnet mask, next hop, route type, and route precedence. Use this to review network routing configuration.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of routes to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_http_server_info": {
+        "description": "List HTTP server instances with server name, status, listening port, document root, and server type. Use this to monitor web server configurations and their current state.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of HTTP servers to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_tcpip_info": {
+        "description": "Retrieve TCP/IP stack configuration including local hostname, domain name, IBM i OS version, client IP address, and DNS server settings. Use this for basic network identity and configuration checks.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 10
+          }
+        ]
+      },
+      "get_network_attribute_info": {
+        "description": "Retrieve system network attributes including system name, default local domain, DNS configuration, DDNS settings, and network authentication parameters. Use this for a comprehensive view of network-level system settings.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 10
+          }
+        ]
+      },
+      "get_time_protocol_info": {
+        "description": "List registered time protocol (NTP/SNTP) servers with server address, protocol type, polling interval, and synchronization status. Use this to verify time synchronization configuration.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of time servers to return.",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "daily_health": {
     "tools": [
@@ -48,7 +399,43 @@
     ],
     "source": "daily-health.yaml",
     "title": "Daily Health Check Tools",
-    "description": "Job log and system value tools for daily IBM i health monitoring. Use with 'performance' toolset for complete coverage."
+    "description": "Job log and system value tools for daily IBM i health monitoring. Use with 'performance' toolset for complete coverage.",
+    "tool_metadata": {
+      "joblog_info": {
+        "description": "Troubleshoot job errors by retrieving job log messages. Returns\nmessage ID, type, severity, text, second-level text, and the\noriginating program/module/procedure. Use job_name '*' for the\ncurrent job; otherwise pass a qualified name (number/user/name).\nFilter by message_type_filter: 'ESCAPE' for errors, 'DIAGNOSTIC'\nfor warnings, 'COMPLETION' for success confirmations. Use after\njob_info to investigate why a specific job failed or is stuck.\n",
+        "parameters": [
+          {
+            "name": "job_name",
+            "type": "string",
+            "description": "Qualified job name (e.g., '123456/MYUSER/MYJOB') or '*' for the current job",
+            "required": true
+          },
+          {
+            "name": "message_type_filter",
+            "type": "string",
+            "description": "Filter by message type: 'DIAGNOSTIC', 'ESCAPE', 'INFORMATIONAL', 'COMPLETION', 'NOTIFY', 'REQUEST', 'SENDER', or '*ALL'",
+            "default": "*ALL"
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Maximum number of messages to return (1-200)",
+            "default": 50
+          }
+        ]
+      },
+      "system_value_lookup": {
+        "description": "Find system configuration values by name pattern using LIKE\nsyntax (use % as wildcard). Returns both numeric and character\nvalues \u2014 unlike system_values in the performance toolset which\nreturns only numeric values for all settings, this tool searches\nby pattern for targeted lookup. Useful patterns: '%SEC%' for\nsecurity, '%LOG%' for logging, '%LMT%' for limits, '%AUD%'\nfor auditing. Use when investigating a specific config area\nrather than reviewing all settings.\n",
+        "parameters": [
+          {
+            "name": "name_pattern",
+            "type": "string",
+            "description": "Pattern to match system value names (e.g., '%LMT%', '%SEC%', 'QCCSID', '%AUD%')",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "database_investigation": {
     "tools": [
@@ -57,7 +444,67 @@
     ],
     "source": "database-investigation.yaml",
     "title": "Database Investigation Tools",
-    "description": "Tools for exploring objects, comparing files across environments, validating data integrity, and finding unused objects"
+    "description": "Tools for exploring objects, comparing files across environments, validating data integrity, and finding unused objects",
+    "tool_metadata": {
+      "object_statistics": {
+        "description": "Inventory objects in a library \u2014 returns name, type, owner,\ncreation date, last-used timestamp, days-used count, size, and\nsource file info. Use '*ALLSIMPLE' for fast listing on large\nlibraries (returns name and type only). Unlike SYSTABLES (which\nshows SQL table/view metadata), this covers all IBM i object\ntypes: *PGM, *FILE, *SRVPGM, *MODULE, *CMD, etc. Use as the\nfirst step before find_unused_objects to understand what exists\nin a library.\n",
+        "parameters": [
+          {
+            "name": "library_name",
+            "type": "string",
+            "description": "Library name to list objects from (e.g., 'MYLIB', 'QGPL'). Use '*ALLSIMPLE' with object_type '*LIB' for fast library listing.",
+            "required": true
+          },
+          {
+            "name": "object_type",
+            "type": "string",
+            "description": "Object type filter: '*ALL', '*PGM', '*FILE', '*SRVPGM', '*MODULE', '*DTAARA', '*CMD', '*LIB', '*ALLSIMPLE' (fast, name/type only)",
+            "default": "*ALL"
+          },
+          {
+            "name": "name_filter",
+            "type": "string",
+            "description": "Filter object names by pattern (e.g., 'CUST%', 'ORD%') or '*ALL'",
+            "default": "*ALL"
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Maximum number of objects to return (1-500)",
+            "default": 100
+          }
+        ]
+      },
+      "find_unused_objects": {
+        "description": "Identify cleanup candidates \u2014 objects not used within a\nspecified number of days. Objects with LAST_USED_TIMESTAMP\nNULL (never used) are included and sorted first. Returns name,\ntype, owner, creation date, last-used timestamp, and size.\nPair with object_statistics for full context before removing\nanything. Use to find dead code, obsolete files, or abandoned\nprograms in a library.\n",
+        "parameters": [
+          {
+            "name": "library_name",
+            "type": "string",
+            "description": "Library to search for unused objects",
+            "required": true
+          },
+          {
+            "name": "object_type",
+            "type": "string",
+            "description": "Object type: '*ALL', '*PGM', '*FILE', '*SRVPGM', etc.",
+            "default": "*ALL"
+          },
+          {
+            "name": "unused_days",
+            "type": "integer",
+            "description": "Number of days since last use to consider 'unused' (e.g., 365, 730)",
+            "default": 365
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Maximum results to return",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "db_application": {
     "tools": [
@@ -68,7 +515,95 @@
     ],
     "source": "db-application.yaml",
     "title": "Database Application",
-    "description": "Read-only tools for SQL error log analysis, statement parsing, SQLCODE lookup, and SQL name delimiting."
+    "description": "Read-only tools for SQL error log analysis, statement parsing, SQLCODE lookup, and SQL name delimiting.",
+    "tool_metadata": {
+      "list_sql_error_log": {
+        "description": "Query the SQL error log from QSYS2.SQL_ERROR_LOG. Shows SQL errors recorded by the system including SQLCODE, SQLSTATE, program name, statement text, and timestamp. Use this to investigate application SQL failures and recurring error patterns.",
+        "parameters": [
+          {
+            "name": "program_library",
+            "type": "string",
+            "description": "Filter by program library name. Leave empty for all libraries.",
+            "default": ""
+          },
+          {
+            "name": "program_name",
+            "type": "string",
+            "description": "Filter by program name. Leave empty for all programs.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of error log entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "parse_sql_statement": {
+        "description": "Parse a SQL statement to extract referenced tables, views, and other objects using QSYS2.PARSE_STATEMENT. Returns the schema, name, and type of each object referenced in the SQL text. Useful for static analysis of SQL embedded in programs.",
+        "parameters": [
+          {
+            "name": "sql_statement",
+            "type": "string",
+            "description": "The SQL statement text to parse.",
+            "required": true
+          },
+          {
+            "name": "naming_mode",
+            "type": "string",
+            "description": "Naming convention: 'SQL' for schema.table or 'SYS' for library/file.",
+            "default": "SQL"
+          },
+          {
+            "name": "decimal_point",
+            "type": "string",
+            "description": "Decimal point character: '.' (period) or ',' (comma).",
+            "default": "."
+          },
+          {
+            "name": "string_delimiter",
+            "type": "string",
+            "description": "String delimiter character: apostrophe (') or quote (\").",
+            "default": "'"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of parsed objects to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_sqlcode_info": {
+        "description": "Look up the message information for a given SQLCODE using SYSTOOLS.SQLCODE_INFO. Returns the message ID, message text, severity, and help text for the SQL return code. Essential for diagnosing SQL errors.",
+        "parameters": [
+          {
+            "name": "sqlcode",
+            "type": "integer",
+            "description": "The SQLCODE value to look up (e.g., -204, -811, 100).",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 10
+          }
+        ]
+      },
+      "delimit_name": {
+        "description": "Properly delimit a SQL identifier using QSYS2.DELIMIT_NAME. Takes a name and returns it quoted/delimited only if necessary (e.g., when it contains special characters or is a reserved word). Useful for generating safe dynamic SQL.",
+        "parameters": [
+          {
+            "name": "name_value",
+            "type": "string",
+            "description": "The SQL name/identifier to delimit.",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "db_performance": {
     "tools": [
@@ -79,7 +614,83 @@
     ],
     "source": "db-performance.yaml",
     "title": "Database Performance",
-    "description": "Read-only tools for monitoring database performance, query supervisors, active queries, and maintained temporary indexes."
+    "description": "Read-only tools for monitoring database performance, query supervisors, active queries, and maintained temporary indexes.",
+    "tool_metadata": {
+      "get_database_monitor_info": {
+        "description": "Inventory of database monitors and plan cache event monitors\nfrom QSYS2.DATABASE_MONITOR_INFO. Returns monitor ID,\nlibrary/file/member, status (ACTIVE/INACTIVE/CLOSING), type\n(PUBLIC/PRIVATE/EVENT), record type, row count, and data\nsize. Public monitors are started via STRDBMON; event monitors\nvia QSYS2.START_PLAN_CACHE_EVENT_MONITOR. Use to verify a\nmonitor is running before analyzing its output, or to\nfind monitors with large outfiles consuming disk space.\nNo special authority required.\n",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by monitor status (e.g., 'ACTIVE', 'INACTIVE'). Use '*ALL' for all statuses.",
+            "default": "*ALL"
+          },
+          {
+            "name": "type_filter",
+            "type": "string",
+            "description": "Filter by monitor type (e.g., 'PUBLIC', 'PRIVATE'). Use '*ALL' for all types.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of monitors to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_query_supervisor_thresholds": {
+        "description": "Lists Query Supervisor threshold rules from\nQSYS2.QUERY_SUPERVISOR. Returns threshold name, type\n(CPU TIME, ELAPSED TIME, TEMPORARY STORAGE, or TOTAL IO\nCOUNT), value, included/excluded users, subsystems,\ndetection frequency, and description. When a running query\nexceeds a threshold, the SQE engine interrupts execution\nand calls a user exit program. Use to audit what guardrails\nexist before running expensive queries, or to verify\nthresholds were applied after configuration. Requires\n*JOBCTL or QIBM_DB_SQLADM authorization.\n",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of threshold rules to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_active_query_info": {
+        "description": "Real-time view of currently executing SQL statements via\nQSYS2.ACTIVE_QUERY_INFO(). Returns qualified job name,\nuser, current runtime, current row count, current database\nreads, current temporary storage, current page faults, and\nMTI count/size. Filter by job name or use '*ALL' for\nsystem-wide visibility. Use to find queries that are\ncreating many temporary indexes or consuming significant\nresources right now. For historical query analysis, use a\ndatabase monitor instead. For MTI details on a specific\ntable, follow up with get_mti_info.\n",
+        "parameters": [
+          {
+            "name": "job_name_filter",
+            "type": "string",
+            "description": "Job name to filter (e.g., 'QZDASOINIT'). Use '*ALL' for all jobs.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of active query entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_mti_info": {
+        "description": "Maintained Temporary Index (MTI) analysis for a specific\ntable via QSYS2.MTI_INFO(). Returns MTI state, key count,\nkey definition, size, creation and build timestamps, and\nreference count. MTIs are indexes the SQE engine builds\nand maintains automatically; high-reference-count MTIs are\nstrong candidates for permanent index creation. Requires\nboth schema_name and table_name. Use after\nget_active_query_info reveals high MTI counts on a job,\nor proactively to find index optimization opportunities.\n",
+        "parameters": [
+          {
+            "name": "schema_name",
+            "type": "string",
+            "description": "Schema (library) containing the table (e.g., 'TOYSTORE', 'QIWS').",
+            "required": true
+          },
+          {
+            "name": "table_name",
+            "type": "string",
+            "description": "Table name to inspect for MTIs.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of MTI entries to return.",
+            "default": 50
+          }
+        ]
+      }
+    }
   },
   "db_utility": {
     "tools": [
@@ -92,7 +703,153 @@
     ],
     "source": "db-utility.yaml",
     "title": "Database Utility",
-    "description": "Read-only tools for database file inventory, member statistics, catalog analysis, file comparison, dependency analysis, and data validation."
+    "description": "Read-only tools for database file inventory, member statistics, catalog analysis, file comparison, dependency analysis, and data validation.",
+    "tool_metadata": {
+      "list_sysfiles": {
+        "description": "Inventory database files in a library. Returns file name,\nlibrary, file type, text description, record length, REUSEDLT\nsetting, member count, and native type from QSYS2.SYSFILES.\nUse this as the first step when exploring an unfamiliar\nlibrary before drilling into get_member_statistics for\nper-member detail (including row counts). For column-level\nschema info, use describe_sql_object instead.\n",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Library name to filter files. Use '*ALL' for all libraries.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of files to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_member_statistics": {
+        "description": "Per-member storage and activity statistics. Returns row count,\ndeleted row count, data size in bytes, last-used timestamp,\nlast-change timestamp, and last-save timestamp from\nQSYS2.SYSMEMBERSTAT. Use to find unused members (stale\nLAST_USED_TIMESTAMP), bloated files (high NUMBER_DELETED_ROWS),\nor unsaved members. Unlike list_sysfiles which shows file-level\nattributes, this drills into individual member partitions.\n",
+        "parameters": [
+          {
+            "name": "schema_filter",
+            "type": "string",
+            "description": "Schema (library) to filter. Use '*ALL' for all schemas.",
+            "default": "*ALL"
+          },
+          {
+            "name": "table_filter",
+            "type": "string",
+            "description": "Table (file) name to filter. Leave empty for all tables in the schema.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of member rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "analyze_catalog": {
+        "description": "Check the SQL catalog for internal inconsistencies via\nQSYS2.ANALYZE_CATALOG. The DBXREF option verifies that\nconstraint definitions in *FILE objects match the database\ncross-reference tables -- catches orphaned constraints and\nmismatched catalog entries that RCLDBXREF *CHECK alone may\nmiss. Returns severity, category, and description for each\nissue found; no rows means the catalog is clean. Requires\n*ALLOBJ authority. May block briefly while DBXREF server\njobs finish in-progress work.\n",
+        "parameters": [
+          {
+            "name": "option",
+            "type": "string",
+            "description": "Analysis option: 'DBXREF' for cross-reference/constraint checks.",
+            "default": "DBXREF"
+          },
+          {
+            "name": "library_name",
+            "type": "string",
+            "description": "Library to analyze.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of results to return.",
+            "default": 100
+          }
+        ]
+      },
+      "compare_file": {
+        "description": "Diff two copies of a database file across libraries using\nQSYS2.COMPARE_FILE. Returns one row per attribute or data\ndifference, showing the attribute name and each file's value.\nCompares structure, triggers, constraints, and row-level data\nby default. Ideal for verifying test-vs-production parity or\nconfirming a save/restore was clean. No rows returned means\nthe files are identical. Both files must exist and cannot be\nthe same object; caller needs *OBJOPR and *READ on each.\n",
+        "parameters": [
+          {
+            "name": "library1",
+            "type": "string",
+            "description": "First library (e.g., 'TEST').",
+            "required": true
+          },
+          {
+            "name": "file1",
+            "type": "string",
+            "description": "File name in the first library.",
+            "required": true
+          },
+          {
+            "name": "library2",
+            "type": "string",
+            "description": "Second library (e.g., 'PROD').",
+            "required": true
+          },
+          {
+            "name": "file2",
+            "type": "string",
+            "description": "File name in the second library.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of attribute differences to return.",
+            "default": 100
+          }
+        ]
+      },
+      "find_related_objects": {
+        "description": "Impact analysis for a database file via\nSYSTOOLS.RELATED_OBJECTS. Recursively walks the catalog to\nreturn every dependent object: views, logical files, indexes,\ntriggers, foreign keys, MQTs, masks, permissions, functions,\nprocedures, and global variables. Use before altering or\ndropping a file to understand the blast radius. Returns\nSQL_OBJECT_TYPE, schema, owner, and last-altered timestamp\nfor each dependent. No rows means no recorded dependencies.\n",
+        "parameters": [
+          {
+            "name": "library_name",
+            "type": "string",
+            "description": "Library containing the file.",
+            "required": true
+          },
+          {
+            "name": "file_name",
+            "type": "string",
+            "description": "Name of the file to find dependents for.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of related objects to return.",
+            "default": 100
+          }
+        ]
+      },
+      "validate_data": {
+        "description": "Scan a file for invalid packed/zoned numeric data using\nSYSTOOLS.VALIDATE_DATA. Returns the relative record number,\ncolumn name, SQL warning code, reason code, and warning text\nfor each bad row found (typically SQL0802 reason 6 for invalid\nnumeric digits). Essential after data migrations, CPYF\noperations, or loading external data where packed fields may\ncontain non-numeric bytes. No rows returned means all data\nis valid. Can be slow on large files -- test on smaller\ntables first.\n",
+        "parameters": [
+          {
+            "name": "library_name",
+            "type": "string",
+            "description": "Library containing the file to validate.",
+            "required": true
+          },
+          {
+            "name": "file_name",
+            "type": "string",
+            "description": "Name of the file to validate.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of validation results to return.",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "employee_information": {
     "tools": [
@@ -103,7 +860,85 @@
     ],
     "source": "employee-info.yaml",
     "title": "Employee Information",
-    "description": "Tools for retrieving and analyzing employee data"
+    "description": "Tools for retrieving and analyzing employee data",
+    "tool_metadata": {
+      "get_employee_details": {
+        "description": "Retrieve detailed information about an employee including department and manager",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "type": "string",
+            "description": "Employee ID (e.g., '000010') - Must be 6 digits",
+            "required": true,
+            "pattern": "^[0-9]{6}$"
+          }
+        ]
+      },
+      "find_employees_by_department": {
+        "description": "List employees in a specific department",
+        "parameters": [
+          {
+            "name": "department_id",
+            "type": "string",
+            "description": "Department ID - Select from predefined departments",
+            "required": true,
+            "enum": [
+              "A00",
+              "B01",
+              "C01",
+              "D01",
+              "E01"
+            ]
+          }
+        ]
+      },
+      "find_employees_by_job": {
+        "description": "Find employees with a specific job title",
+        "parameters": [
+          {
+            "name": "job_title",
+            "type": "string",
+            "description": "Job title - Select from common job titles",
+            "required": true,
+            "enum": [
+              "MANAGER",
+              "ANALYST",
+              "DESIGNER",
+              "CLERK",
+              "SALESREP",
+              "PRES"
+            ]
+          }
+        ]
+      },
+      "search_employees": {
+        "description": "Search for employees by name with pagination",
+        "parameters": [
+          {
+            "name": "name_search",
+            "type": "string",
+            "description": "Name to search for (partial match)",
+            "required": true,
+            "minLength": 2
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Number of results per page",
+            "default": 10,
+            "min": 1,
+            "max": 100
+          },
+          {
+            "name": "page_number",
+            "type": "integer",
+            "description": "Page number (starting from 1)",
+            "default": 1,
+            "min": 1
+          }
+        ]
+      }
+    }
   },
   "project_management": {
     "tools": [
@@ -112,7 +947,41 @@
     ],
     "source": "employee-info.yaml",
     "title": "Project Management",
-    "description": "Tools for managing project assignments and team members"
+    "description": "Tools for managing project assignments and team members",
+    "tool_metadata": {
+      "get_employee_projects": {
+        "description": "List projects an employee is working on",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "type": "string",
+            "description": "Employee ID (e.g., '000010') - Must be 6 digits",
+            "required": true,
+            "pattern": "^[0-9]{6}$"
+          },
+          {
+            "name": "include_completed",
+            "type": "boolean",
+            "description": "Include completed projects (true) or only active projects (false)",
+            "default": true
+          }
+        ]
+      },
+      "find_project_team_members": {
+        "description": "Find all employees working on specific projects. Accepts a JSON array of project IDs.",
+        "parameters": [
+          {
+            "name": "project_ids",
+            "type": "array",
+            "itemType": "string",
+            "description": "Array of project IDs to search for. Must be a JSON array, not a string. Example: [\"MA2100\", \"AD3100\", \"AD3110\"]",
+            "required": true,
+            "minLength": 1,
+            "maxLength": 10
+          }
+        ]
+      }
+    }
   },
   "salary_analysis": {
     "tools": [
@@ -121,7 +990,57 @@
     ],
     "source": "employee-info.yaml",
     "title": "Salary Analysis",
-    "description": "Tools for analyzing salary data across departments"
+    "description": "Tools for analyzing salary data across departments",
+    "tool_metadata": {
+      "get_department_salary_stats": {
+        "description": "Salary statistics by department with optional salary range filter",
+        "parameters": [
+          {
+            "name": "department_id",
+            "type": "string",
+            "description": "Department ID (e.g., 'A00') or '*ALL' for all departments",
+            "default": "*ALL"
+          },
+          {
+            "name": "min_salary",
+            "type": "integer",
+            "description": "Minimum salary filter (optional)",
+            "min": 0,
+            "max": 100000,
+            "default": 0
+          },
+          {
+            "name": "max_salary",
+            "type": "integer",
+            "description": "Maximum salary filter (optional)",
+            "min": 0,
+            "max": 100000,
+            "default": 100000
+          }
+        ]
+      },
+      "calculate_employee_bonus": {
+        "description": "Calculate potential bonus for an employee based on performance rating and salary",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "type": "string",
+            "description": "Employee ID (e.g., '000010')",
+            "required": true,
+            "pattern": "^[0-9]{6}$"
+          },
+          {
+            "name": "performance_multiplier",
+            "type": "float",
+            "description": "Performance rating multiplier (0.0-0.3)",
+            "required": true,
+            "min": 0.0,
+            "max": 0.3,
+            "default": 0.1
+          }
+        ]
+      }
+    }
   },
   "sample_all": {
     "tools": [
@@ -136,7 +1055,165 @@
     ],
     "source": "employee-info.yaml",
     "title": "Sample Database - All Tools",
-    "description": "Complete set of employee information, project management, and salary analysis tools"
+    "description": "Complete set of employee information, project management, and salary analysis tools",
+    "tool_metadata": {
+      "get_employee_details": {
+        "description": "Retrieve detailed information about an employee including department and manager",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "type": "string",
+            "description": "Employee ID (e.g., '000010') - Must be 6 digits",
+            "required": true,
+            "pattern": "^[0-9]{6}$"
+          }
+        ]
+      },
+      "find_employees_by_department": {
+        "description": "List employees in a specific department",
+        "parameters": [
+          {
+            "name": "department_id",
+            "type": "string",
+            "description": "Department ID - Select from predefined departments",
+            "required": true,
+            "enum": [
+              "A00",
+              "B01",
+              "C01",
+              "D01",
+              "E01"
+            ]
+          }
+        ]
+      },
+      "find_employees_by_job": {
+        "description": "Find employees with a specific job title",
+        "parameters": [
+          {
+            "name": "job_title",
+            "type": "string",
+            "description": "Job title - Select from common job titles",
+            "required": true,
+            "enum": [
+              "MANAGER",
+              "ANALYST",
+              "DESIGNER",
+              "CLERK",
+              "SALESREP",
+              "PRES"
+            ]
+          }
+        ]
+      },
+      "get_employee_projects": {
+        "description": "List projects an employee is working on",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "type": "string",
+            "description": "Employee ID (e.g., '000010') - Must be 6 digits",
+            "required": true,
+            "pattern": "^[0-9]{6}$"
+          },
+          {
+            "name": "include_completed",
+            "type": "boolean",
+            "description": "Include completed projects (true) or only active projects (false)",
+            "default": true
+          }
+        ]
+      },
+      "get_department_salary_stats": {
+        "description": "Salary statistics by department with optional salary range filter",
+        "parameters": [
+          {
+            "name": "department_id",
+            "type": "string",
+            "description": "Department ID (e.g., 'A00') or '*ALL' for all departments",
+            "default": "*ALL"
+          },
+          {
+            "name": "min_salary",
+            "type": "integer",
+            "description": "Minimum salary filter (optional)",
+            "min": 0,
+            "max": 100000,
+            "default": 0
+          },
+          {
+            "name": "max_salary",
+            "type": "integer",
+            "description": "Maximum salary filter (optional)",
+            "min": 0,
+            "max": 100000,
+            "default": 100000
+          }
+        ]
+      },
+      "find_project_team_members": {
+        "description": "Find all employees working on specific projects. Accepts a JSON array of project IDs.",
+        "parameters": [
+          {
+            "name": "project_ids",
+            "type": "array",
+            "itemType": "string",
+            "description": "Array of project IDs to search for. Must be a JSON array, not a string. Example: [\"MA2100\", \"AD3100\", \"AD3110\"]",
+            "required": true,
+            "minLength": 1,
+            "maxLength": 10
+          }
+        ]
+      },
+      "calculate_employee_bonus": {
+        "description": "Calculate potential bonus for an employee based on performance rating and salary",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "type": "string",
+            "description": "Employee ID (e.g., '000010')",
+            "required": true,
+            "pattern": "^[0-9]{6}$"
+          },
+          {
+            "name": "performance_multiplier",
+            "type": "float",
+            "description": "Performance rating multiplier (0.0-0.3)",
+            "required": true,
+            "min": 0.0,
+            "max": 0.3,
+            "default": 0.1
+          }
+        ]
+      },
+      "search_employees": {
+        "description": "Search for employees by name with pagination",
+        "parameters": [
+          {
+            "name": "name_search",
+            "type": "string",
+            "description": "Name to search for (partial match)",
+            "required": true,
+            "minLength": 2
+          },
+          {
+            "name": "page_size",
+            "type": "integer",
+            "description": "Number of results per page",
+            "default": 10,
+            "min": 1,
+            "max": 100
+          },
+          {
+            "name": "page_number",
+            "type": "integer",
+            "description": "Page number (starting from 1)",
+            "default": 1,
+            "min": 1
+          }
+        ]
+      }
+    }
   },
   "ifs_operations": {
     "tools": [
@@ -146,7 +1223,54 @@
     ],
     "source": "ifs-operations.yaml",
     "title": "IFS Operations Tools",
-    "description": "Tools for browsing, inspecting, and searching the IBM i Integrated File System (IFS)."
+    "description": "Tools for browsing, inspecting, and searching the IBM i Integrated File System (IFS).",
+    "tool_metadata": {
+      "list_ifs_directory": {
+        "description": "List contents of an IFS directory including file type, size, owner, and timestamps. Does not recurse into subdirectories.",
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "IFS directory path to list (e.g., '/', '/home', '/QSYS.LIB')",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of entries to return",
+            "default": 100
+          }
+        ]
+      },
+      "get_ifs_object_info": {
+        "description": "Get detailed information about a specific IFS object including size, ownership, timestamps, CCSID, and authorization list.",
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Full IFS path to the object (e.g., '/home/myuser/myfile.txt')",
+            "required": true
+          }
+        ]
+      },
+      "search_ifs_by_name": {
+        "description": "Search for files in the IFS matching a name pattern, recursing into subdirectories.",
+        "parameters": [
+          {
+            "name": "path",
+            "type": "string",
+            "description": "Starting IFS path to search from (e.g., '/home', '/tmp')",
+            "required": true
+          },
+          {
+            "name": "name_pattern",
+            "type": "string",
+            "description": "Name pattern to search for using SQL LIKE syntax (e.g., '.log', 'config')",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "job_management": {
     "tools": [
@@ -159,7 +1283,60 @@
     ],
     "source": "job-management.yaml",
     "title": "Job Management Tools",
-    "description": "Tools for monitoring and inspecting IBM i jobs, subsystems,\njob queues, and job logs. Covers active job analysis,\nindividual job detail, scheduled jobs, subsystem summaries,\nqueue status, and job log retrieval.\n"
+    "description": "Tools for monitoring and inspecting IBM i jobs, subsystems,\njob queues, and job logs. Covers active job analysis,\nindividual job detail, scheduled jobs, subsystem summaries,\nqueue status, and job log retrieval.\n",
+    "tool_metadata": {
+      "list_active_jobs": {
+        "description": "Find active jobs ranked by CPU consumption, with optional\nsubsystem filtering. Returns job name, type, status, subsystem,\nfunction, CPU time, temp storage, thread count, and run priority\nvia QSYS2.ACTIVE_JOB_INFO. Use to identify heavy CPU consumers\nor survey a specific subsystem's workload. For deeper job-level\ndetail on a single job, use get_job_info instead.\n",
+        "parameters": [
+          {
+            "name": "subsystem",
+            "type": "string",
+            "description": "Subsystem name to filter by (e.g., 'QBATCH', 'QINTER'). Leave empty for all subsystems.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of jobs to return",
+            "default": 50
+          }
+        ]
+      },
+      "get_job_info": {
+        "description": "Retrieve comprehensive attributes for a single job identified\nby its qualified name (number/user/name). Returns 50+ columns\nfrom QSYS2.GET_JOB_INFO including status, type, subsystem,\nrun priority, logging settings, date/time config, CCSID, and\njob queue details. Use when you already know the job name and\nneed full detail. To find jobs first, use list_active_jobs or\nthe troubleshooting job_info tool.\n",
+        "parameters": [
+          {
+            "name": "job_name",
+            "type": "string",
+            "description": "Qualified job name in format 'number/user/name' (e.g., '123456/QUSER/MYJOB')",
+            "required": true
+          }
+        ]
+      },
+      "list_scheduled_jobs": {
+        "description": "List all entries from the IBM i job scheduler\n(QSYS2.SCHEDULED_JOB_INFO). Returns scheduled job name,\nscheduled date/time, frequency (e.g. *WEEKLY, *MONTHLY),\nrelative days of month, status, and description. Use to audit\nbatch scheduling, verify nightly jobs are configured, or check\nif a scheduled job is held. Does NOT show ad-hoc submitted\njobs \u2014 use list_active_jobs or list_job_queues for those.\n",
+        "parameters": []
+      },
+      "list_subsystems": {
+        "description": "Subsystem-level summary showing aggregated job counts, total\nCPU time, temp storage, and thread counts per active subsystem.\nBuilt from QSYS2.ACTIVE_JOB_INFO with GROUP BY SUBSYSTEM. Use\nas an overview to spot which subsystem is consuming the most\nresources, then drill into list_active_jobs with a subsystem\nfilter for job-level detail. Only shows subsystems with at\nleast one active job.\n",
+        "parameters": []
+      },
+      "list_job_queues": {
+        "description": "List all job queues from QSYS2.JOB_QUEUE_INFO with their\nstatus, owning subsystem, total job count, maximum active\njobs, and breakdown of active/held/released jobs. Use to\nfind queues with held jobs, verify queue capacity, or check\nif a subsystem's job queue is accepting work. Results are\nordered by job count descending. For jobs waiting on a\nspecific queue, use the troubleshooting job_info tool with\nstatus_filter '*JOBQ'.\n",
+        "parameters": []
+      },
+      "get_job_log_entries": {
+        "description": "Retrieve the 50 most recent job log messages for a specific\njob via QSYS2.JOBLOG_INFO. Returns message ID, type, text,\nsecond-level help text, sending program/module, and timestamp.\nUse to diagnose why a job failed, is in MSGW status, or is\nbehaving unexpectedly. Requires the qualified job name\n(number/user/name) \u2014 find it first with list_active_jobs or\nthe troubleshooting job_info tool. Authority: no auth needed\nfor your own jobs; *JOBCTL for other users' jobs.\n",
+        "parameters": [
+          {
+            "name": "job_name",
+            "type": "string",
+            "description": "Qualified job name in format 'number/user/name' (e.g., '123456/QUSER/MYJOB')",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "journal_management": {
     "tools": [
@@ -169,7 +1346,54 @@
     ],
     "source": "journal-management.yaml",
     "title": "Journal Management Tools",
-    "description": "Tools for inspecting IBM i journals, journal receivers, and journaled objects."
+    "description": "Tools for inspecting IBM i journals, journal receivers, and journaled objects.",
+    "tool_metadata": {
+      "list_journal_receivers": {
+        "description": "List journal receivers with attach/detach timestamps, status, and size. Optionally filter by library and journal name.",
+        "parameters": [
+          {
+            "name": "library",
+            "type": "string",
+            "description": "Library to filter by, or '*ALL' for all libraries",
+            "default": "*ALL"
+          },
+          {
+            "name": "journal_name",
+            "type": "string",
+            "description": "Journal name to filter by, or '*ALL' for all journals",
+            "default": "*ALL"
+          }
+        ]
+      },
+      "list_journaled_objects": {
+        "description": "List objects being journaled by a specific journal, including journaling options.",
+        "parameters": [
+          {
+            "name": "library",
+            "type": "string",
+            "description": "Library containing the journal",
+            "required": true
+          },
+          {
+            "name": "journal_name",
+            "type": "string",
+            "description": "Journal name",
+            "required": true
+          }
+        ]
+      },
+      "list_journals": {
+        "description": "List journals on the system with their type, attached receiver, and message queue configuration.",
+        "parameters": [
+          {
+            "name": "library",
+            "type": "string",
+            "description": "Library to filter by, or '*ALL' for all libraries",
+            "default": "*ALL"
+          }
+        ]
+      }
+    }
   },
   "library_list_configuration": {
     "tools": [
@@ -180,7 +1404,21 @@
     ],
     "source": "library-list-security.yaml",
     "title": "Library List Configuration",
-    "description": "Tools for retrieving and analyzing library list configuration"
+    "description": "Tools for retrieving and analyzing library list configuration",
+    "tool_metadata": {
+      "get_system_library_list_config": {
+        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n"
+      },
+      "get_user_library_list_config": {
+        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n"
+      },
+      "get_system_library_list_details": {
+        "description": "Detailed metadata for each library in the system portion of the\nlibrary list, including schema name, type, and sequence. Use to\nsee the exact search order for system libraries. See also:\nget_system_library_list_config for the raw QSYSLIBL system value,\nand analyze_library_list_security for *PUBLIC authority on each\nlibrary.\n"
+      },
+      "get_complete_library_list": {
+        "description": "Full library list (system, product, current, and user portions)\nwith schema name, type, and ordering. Use for a complete view of\nthe program resolution search path. For security analysis of each\nlibrary's *PUBLIC authority, follow up with\nanalyze_library_list_security.\n"
+      }
+    }
   },
   "library_list_security": {
     "tools": [
@@ -191,7 +1429,29 @@
     ],
     "source": "library-list-security.yaml",
     "title": "Library List Security",
-    "description": "Tools for analyzing and identifying security vulnerabilities in the library list"
+    "description": "Tools for analyzing and identifying security vulnerabilities in the library list",
+    "tool_metadata": {
+      "check_chgsyslibl_security": {
+        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n"
+      },
+      "analyze_library_list_security": {
+        "description": "Join every library in the library list with its *PUBLIC object\nprivileges to show the authority granted to all users. Returns\nlibrary details alongside object_authority, data/object privilege\nflags for *PUBLIC. Libraries with *PUBLIC authority beyond *USE\nare potential search-path attack vectors. See also:\nfind_vulnerable_libraries for a filtered view of only the risky\nlibraries.\n"
+      },
+      "find_vulnerable_libraries": {
+        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n"
+      },
+      "check_library_security": {
+        "description": "Check *PUBLIC object privileges for a single named library.\nReturns the full privilege breakdown (object_authority, data_read,\ndata_add, data_execute, etc.) for *PUBLIC on the specified\nlibrary. Use to drill into a specific library flagged by\nfind_vulnerable_libraries or analyze_library_list_security.\n",
+        "parameters": [
+          {
+            "name": "library_name",
+            "type": "string",
+            "description": "Name of the library to check",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "library_list_security_assessment": {
     "tools": [
@@ -202,7 +1462,21 @@
     ],
     "source": "library-list-security.yaml",
     "title": "Library List Security Assessment",
-    "description": "Comprehensive tools for assessing the security of the library list configuration"
+    "description": "Comprehensive tools for assessing the security of the library list configuration",
+    "tool_metadata": {
+      "get_system_library_list_config": {
+        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n"
+      },
+      "get_user_library_list_config": {
+        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n"
+      },
+      "check_chgsyslibl_security": {
+        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n"
+      },
+      "find_vulnerable_libraries": {
+        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n"
+      }
+    }
   },
   "library_list_all": {
     "tools": [
@@ -217,7 +1491,41 @@
     ],
     "source": "library-list-security.yaml",
     "title": "Library List Security - All Tools",
-    "description": "Complete set of library list configuration and security analysis tools"
+    "description": "Complete set of library list configuration and security analysis tools",
+    "tool_metadata": {
+      "get_system_library_list_config": {
+        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n"
+      },
+      "get_system_library_list_details": {
+        "description": "Detailed metadata for each library in the system portion of the\nlibrary list, including schema name, type, and sequence. Use to\nsee the exact search order for system libraries. See also:\nget_system_library_list_config for the raw QSYSLIBL system value,\nand analyze_library_list_security for *PUBLIC authority on each\nlibrary.\n"
+      },
+      "check_chgsyslibl_security": {
+        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n"
+      },
+      "get_user_library_list_config": {
+        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n"
+      },
+      "get_complete_library_list": {
+        "description": "Full library list (system, product, current, and user portions)\nwith schema name, type, and ordering. Use for a complete view of\nthe program resolution search path. For security analysis of each\nlibrary's *PUBLIC authority, follow up with\nanalyze_library_list_security.\n"
+      },
+      "analyze_library_list_security": {
+        "description": "Join every library in the library list with its *PUBLIC object\nprivileges to show the authority granted to all users. Returns\nlibrary details alongside object_authority, data/object privilege\nflags for *PUBLIC. Libraries with *PUBLIC authority beyond *USE\nare potential search-path attack vectors. See also:\nfind_vulnerable_libraries for a filtered view of only the risky\nlibraries.\n"
+      },
+      "find_vulnerable_libraries": {
+        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n"
+      },
+      "check_library_security": {
+        "description": "Check *PUBLIC object privileges for a single named library.\nReturns the full privilege breakdown (object_authority, data_read,\ndata_add, data_execute, etc.) for *PUBLIC on the specified\nlibrary. Use to drill into a specific library flagged by\nfind_vulnerable_libraries or analyze_library_list_security.\n",
+        "parameters": [
+          {
+            "name": "library_name",
+            "type": "string",
+            "description": "Name of the library to check",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "message_queue": {
     "tools": [
@@ -227,7 +1535,60 @@
     ],
     "source": "message-queue.yaml",
     "title": "Message Queue Tools",
-    "description": "Tools for reading message queues and searching the system history log on IBM i."
+    "description": "Tools for reading message queues and searching the system history log on IBM i.",
+    "tool_metadata": {
+      "read_message_queue": {
+        "description": "Read messages from a message queue with message text, severity, sender, and timestamps. Defaults to the system operator message queue (QSYSOPR).",
+        "parameters": [
+          {
+            "name": "queue_name",
+            "type": "string",
+            "description": "Message queue name (e.g., 'QSYSOPR', 'QPGMR')",
+            "default": "QSYSOPR"
+          },
+          {
+            "name": "queue_library",
+            "type": "string",
+            "description": "Library containing the message queue",
+            "default": "*LIBL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of messages to return",
+            "default": 50
+          }
+        ]
+      },
+      "get_history_log": {
+        "description": "Retrieve system history log (QHST) entries filtered by minimum severity level.",
+        "parameters": [
+          {
+            "name": "severity_min",
+            "type": "integer",
+            "description": "Minimum message severity to include (0-99)",
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of entries to return",
+            "default": 100
+          }
+        ]
+      },
+      "search_history_log": {
+        "description": "Search the system history log by message ID or message text content.",
+        "parameters": [
+          {
+            "name": "search_term",
+            "type": "string",
+            "description": "Search term to match against message ID or message text",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "migration_monitoring": {
     "tools": [
@@ -242,7 +1603,139 @@
     ],
     "source": "migration.yaml",
     "title": "Migration Monitoring",
-    "description": "Read-only tools for monitoring IBM i Migrate While Active environments, tracking library and IFS object migration progress, and estimating synchronization times."
+    "description": "Read-only tools for monitoring IBM i Migrate While Active environments, tracking library and IFS object migration progress, and estimating synchronization times.",
+    "tool_metadata": {
+      "get_migration_manager_info": {
+        "description": "Get the current state of the IBM i Migrate While Active environment including source/copy node states, migration stage, phase, and job information. Use this first to understand the overall migration status.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 50
+          }
+        ]
+      },
+      "list_library_migration": {
+        "description": "List library-based objects that are being tracked for migration to the copy node. Shows library name, object name, type, tracking state, size, and any failure information. Use this to monitor library migration progress.",
+        "parameters": [
+          {
+            "name": "tracking_state_filter",
+            "type": "string",
+            "description": "Filter by tracking state (e.g., 'MIGRATING', 'TRACKED', 'COMPLETED'). Leave empty for all states.",
+            "default": ""
+          },
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Filter by library name. Leave empty for all libraries.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of objects to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_ifs_migration": {
+        "description": "List IFS (Integrated File System) objects that are being tracked for migration to the copy node. Shows path, object type, tracking state, size, and any failure information.",
+        "parameters": [
+          {
+            "name": "tracking_state_filter",
+            "type": "string",
+            "description": "Filter by tracking state (e.g., 'MIGRATING', 'TRACKED'). Leave empty for all states.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of objects to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_migrated_libraries": {
+        "description": "List library-based objects that have successfully completed migration to the copy node. Shows migration start/end times, count of successful migrations, and object sizes. Useful for verifying migration completion.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Filter by library name. Leave empty for all libraries.",
+            "default": ""
+          },
+          {
+            "name": "hours_ago",
+            "type": "integer",
+            "description": "Only show objects migrated within the last N hours. Use 0 for no time filter.",
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of objects to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_migrated_ifs": {
+        "description": "List IFS objects that have successfully completed migration to the copy node. Shows migration timing, success count, and object sizes. Useful for verifying IFS migration completion.",
+        "parameters": [
+          {
+            "name": "hours_ago",
+            "type": "integer",
+            "description": "Only show objects migrated within the last N hours. Use 0 for no time filter.",
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of objects to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_data_compression_factor": {
+        "description": "List the compression factors used for different types of compression in IBM i Migrate While Active. Shows compression type and factors for IFS, OS, and overall compression.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 20
+          }
+        ]
+      },
+      "estimate_final_sync_time": {
+        "description": "Estimate the length of time required to complete final synchronization of objects to the copy node in a Migrate While Active environment. Critical for planning migration cutover windows.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 10
+          }
+        ]
+      },
+      "check_migration_network_bandwidth": {
+        "description": "Check the network bandwidth to the copy node in a Migrate While Active environment. Takes multiple measurements to calculate average, minimum, and maximum bandwidth values.",
+        "parameters": [
+          {
+            "name": "measurement_count",
+            "type": "integer",
+            "description": "Number of bandwidth measurements to take for calculating values.",
+            "default": 3
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 10
+          }
+        ]
+      }
+    }
   },
   "mirror_monitoring": {
     "tools": [
@@ -259,7 +1752,143 @@
     ],
     "source": "mirror.yaml",
     "title": "Db2 Mirror Monitoring",
-    "description": "Read-only tools for monitoring Db2 Mirror replication status, cluster health, network redundancy, and resynchronization across all mirror categories."
+    "description": "Read-only tools for monitoring Db2 Mirror replication status, cluster health, network redundancy, and resynchronization across all mirror categories.",
+    "tool_metadata": {
+      "list_mirror_status": {
+        "description": "List the current Db2 Mirror replication status for SYSBAS and all configured IASPs. Shows replication state, role (primary/secondary), suspend state, and auto-resume settings. Use this as the primary health check for mirror replication.",
+        "parameters": [
+          {
+            "name": "replication_state_filter",
+            "type": "string",
+            "description": "Filter by replication state (e.g., 'ACTIVE', 'SUSPENDED', 'INACTIVE'). Leave empty for all states.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_mirror_cluster": {
+        "description": "View cluster information about the Db2 Mirror nodes including node names, IP addresses, cluster name, device domain, and node status. Essential for understanding the mirror topology.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_mirror_health_monitor": {
+        "description": "Review the current Db2 Mirror Health Monitor configuration including storage thresholds, monitoring intervals, and alert settings. Use this to verify health monitoring is properly configured.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_mirror_takeover": {
+        "description": "List takeover IP address groups and their current state. Shows preferred node, current node, IP addresses, and auto-switchback settings. Useful for verifying IP takeover readiness and identifying groups not on their preferred node.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_nrg_info": {
+        "description": "Show network redundancy group (NRG) configuration including active link counts, load balance settings, and NRG status. Use this to verify network redundancy for mirror communication.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_nrg_links": {
+        "description": "Review all links defined for network redundancy groups including source/target addresses, link priority, status, and traffic statistics. Use this to check link health and identify connectivity issues.",
+        "parameters": [
+          {
+            "name": "nrg_name_filter",
+            "type": "string",
+            "description": "Filter by NRG name (e.g., '*MIRROR'). Leave empty for all NRGs.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_rdma_links": {
+        "description": "Examine RDMA link information including traffic statistics, link state, and connection details. Use this to monitor RDMA performance and identify links with heavy traffic or errors.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_replication_criteria": {
+        "description": "List all active replication criteria rules that determine which objects are included or excluded from Db2 Mirror replication. Shows IASP, library, object type, and inclusion state.",
+        "parameters": [
+          {
+            "name": "iasp_filter",
+            "type": "string",
+            "description": "Filter by IASP name (e.g., '*SYSBAS'). Leave empty for all IASPs.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_resync_status": {
+        "description": "Show the current resynchronization tracking list (OTL) entries. Displays objects pending resync, their tracking time, resync type, and completion status. Use this to monitor resync progress after a mirror event.",
+        "parameters": [
+          {
+            "name": "pending_only",
+            "type": "string",
+            "description": "Set to 'YES' to show only unprocessed entries (ENDTIME IS NULL). Leave empty for all entries.",
+            "default": "YES"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_mirror_flight_recorder": {
+        "description": "Review the Db2 Mirror flight recorder configuration including retention settings, storage limits, and logging levels for each component. Use this to verify diagnostic data capture is properly configured.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "object_management": {
     "tools": [
@@ -270,7 +1899,89 @@
     ],
     "source": "object-management.yaml",
     "title": "Object Management Tools",
-    "description": "Tools for listing, inspecting, and analyzing IBM i objects, libraries, authorities, and locks."
+    "description": "Tools for listing, inspecting, and analyzing IBM i objects, libraries, authorities, and locks.",
+    "tool_metadata": {
+      "list_objects_in_library": {
+        "description": "List objects in a library with type, owner, creation date, size, and description. Optionally filter by object type.",
+        "parameters": [
+          {
+            "name": "library",
+            "type": "string",
+            "description": "Library name to list objects from (e.g., 'QGPL', 'MYLIB')",
+            "required": true
+          },
+          {
+            "name": "object_type",
+            "type": "string",
+            "description": "Object type filter (e.g., '*FILE', '*PGM', '*SRVPGM'). Leave empty for all types.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of objects to return",
+            "default": 100
+          }
+        ]
+      },
+      "get_object_authority": {
+        "description": "Get detailed authority information for a specific object including data and object-level permissions.",
+        "parameters": [
+          {
+            "name": "library",
+            "type": "string",
+            "description": "Library containing the object",
+            "required": true
+          },
+          {
+            "name": "object",
+            "type": "string",
+            "description": "Object name",
+            "required": true
+          },
+          {
+            "name": "object_type",
+            "type": "string",
+            "description": "Object type (e.g., '*FILE', '*PGM')",
+            "default": "*FILE"
+          }
+        ]
+      },
+      "get_object_locks": {
+        "description": "Show current locks on an object including lock state, type, and the job holding each lock.",
+        "parameters": [
+          {
+            "name": "library",
+            "type": "string",
+            "description": "Library containing the object",
+            "required": true
+          },
+          {
+            "name": "object",
+            "type": "string",
+            "description": "Object name",
+            "required": true
+          },
+          {
+            "name": "object_type",
+            "type": "string",
+            "description": "Object type (e.g., '*FILE', '*PGM')",
+            "default": "*FILE"
+          }
+        ]
+      },
+      "list_libraries": {
+        "description": "List libraries on the system with owner, creation date, and description. Optionally filter by name pattern.",
+        "parameters": [
+          {
+            "name": "filter",
+            "type": "string",
+            "description": "Filter library names with a LIKE pattern (e.g., 'MY%', 'Q%'). Leave empty for all libraries.",
+            "default": ""
+          }
+        ]
+      }
+    }
   },
   "performance": {
     "tools": [
@@ -286,7 +1997,60 @@
       "collection_categories",
       "active_job_info"
     ],
-    "source": "performance.yaml"
+    "source": "performance.yaml",
+    "tool_metadata": {
+      "system_status": {
+        "description": "First-call system health check. Returns CPU utilization (total,\ninteractive, batch, database), main storage size and usage, system\nASP capacity, active job counts, and temporary storage consumption.\nUse as the starting point before drilling into memory_pools or\nactive_job_info for specifics. See also: system_activity for\nreal-time per-pool breakdowns.\n",
+        "parameters": []
+      },
+      "system_activity": {
+        "description": "Real-time per-pool CPU utilization, database faulting, and active\nthread counts. Unlike system_status (which gives overall\nsystem-level metrics), this shows activity broken down by memory\npool for identifying which pool is under pressure right now.\nSee also: memory_pools for pool sizing and configuration.\n",
+        "parameters": []
+      },
+      "remote_connections": {
+        "description": "Count of established TCP connections from remote clients, excluding\nloopback (127.0.0.1 and ::1). Use to gauge how many external\nsessions (ODBC, SSH, FTP, HTTP) are active on the system. A sudden\nspike can indicate runaway connection pooling or unauthorized\naccess.\n",
+        "parameters": []
+      },
+      "memory_pools": {
+        "description": "Memory pool sizing, thread utilization, and faulting rates for\neach pool (*MACHINE, *BASE, *INTERACT, *SPOOL, and user-defined\npools). Returns current/defined/reserved size, max active threads,\nand current thread count. Use after system_status to drill into\npool-level memory pressure. See also: system_activity for\nreal-time per-pool CPU and faulting.\n",
+        "parameters": []
+      },
+      "temp_storage_buckets": {
+        "description": "Named temporary storage bucket usage (current and peak sizes).\nTemporary storage on IBM i is auxiliary storage used by jobs for\ninternal objects like open data paths and SQL cursors. High temp\nstorage often indicates runaway queries or jobs that are not\nreleasing resources. See also: unnamed_temp_storage for the\naggregate of unnamed buckets.\n",
+        "parameters": []
+      },
+      "unnamed_temp_storage": {
+        "description": "Aggregate current and peak size of unnamed temporary storage\nbuckets. Unnamed buckets are internal system allocations not tied\nto a named category. Large unnamed temp storage usage can signal\nsystem-level issues that are harder to trace to individual jobs.\nSee also: temp_storage_buckets for a breakdown by named category.\n",
+        "parameters": []
+      },
+      "http_server": {
+        "description": "Performance metrics for all HTTP server instances running on IBM i\n(Apache, IWS, etc.). Returns connections (normal and SSL),\nactive/idle threads, total requests, rejected requests, bytes\nsent/received, and cache vs non-cache processing times. IBM i HTTP\nservers power web services, REST APIs, and admin consoles.\n",
+        "parameters": []
+      },
+      "system_values": {
+        "description": "All system values (QSYS2.SYSTEM_VALUE_INFO) that have a numeric\nvalue, including performance-relevant settings like QMAXACTLVL\n(max active jobs), QBASACTLVL (base pool activity level), QMCHPOOL\n(machine pool size), and QTOTJOB (total jobs). Use to verify\nperformance-related system configuration. Returns name/value pairs\nonly for values with non-null numeric data.\n",
+        "parameters": []
+      },
+      "collection_services": {
+        "description": "Current configuration of IBM i Collection Services, the built-in\nperformance data collection framework. Returns collection status,\ninterval, retention period, library, and active categories. Use to\nverify that performance data collection is enabled and properly\nconfigured before analyzing historical trends. See also:\ncollection_categories for per-category interval detail.\n",
+        "parameters": []
+      },
+      "collection_categories": {
+        "description": "Per-category collection intervals for Collection Services. Shows\nwhich data categories (e.g., *SYSLVL, *JOBMI, *POOL, *DISK, *IOP)\nare being collected and at what interval. Use to verify granularity\nof performance data collection or to check if a specific category\nis active. See also: collection_services for overall Collection\nServices status.\n",
+        "parameters": []
+      },
+      "active_job_info": {
+        "description": "Rank active jobs by CPU consumption to find the heaviest consumers.\nDefaults to QUSRWRK and QSYSWRK subsystems (where most user work\nand system server jobs run). Returns CPU time, job name, user,\nfunction, type, status, and more. Use after system_status shows\nhigh CPU to identify which specific jobs are responsible.\n",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "default": 10,
+            "description": "Number of top CPU consumers to return"
+          }
+        ]
+      }
+    }
   },
   "ptf_management": {
     "tools": [
@@ -299,7 +2063,72 @@
     ],
     "source": "ptf_tools.yaml",
     "title": "PTF Management Tools",
-    "description": "Tools for monitoring and managing Program Temporary Fixes (PTFs) and PTF groups on IBM i systems"
+    "description": "Tools for monitoring and managing Program Temporary Fixes (PTFs) and PTF groups on IBM i systems",
+    "tool_metadata": {
+      "check_ptf_currency": {
+        "description": "First-call PTF health check. Compares installed PTF group\nlevels against IBM's live Preventive Service Planning (PSP)\nfeed via SYSTOOLS.GROUP_PTF_CURRENCY. Returns currency\nstatus (CURRENT/UPDATE AVAILABLE/PSP INFO NOT AVAILABLE),\ninstalled vs. available level, levels-behind count, and\nlast-updated date. Requires outbound HTTPS to IBM's PSP\nsite; returns PSP INFORMATION NOT AVAILABLE if blocked.\nUse summarize_ptf_status for aggregate counts, or\nlist_outdated_ptf_groups to focus on groups needing updates.\n",
+        "parameters": [
+          {
+            "name": "currency_filter",
+            "type": "string",
+            "description": "Filter by currency status (e.g., 'UPDATE AVAILABLE', 'CURRENT', '*ALL')",
+            "default": "*ALL"
+          }
+        ]
+      },
+      "list_outdated_ptf_groups": {
+        "description": "Filtered view of SYSTOOLS.GROUP_PTF_CURRENCY showing only\nPTF groups with UPDATE AVAILABLE status. Returns group ID,\ntitle, installed/available levels, levels-behind count, and\nlast IBM update date. Use the min_levels_behind parameter\nto focus on the most outdated groups. Unlike\ncheck_ptf_currency (which shows all groups including current\nones), this tool surfaces only actionable gaps. Follow up\nwith get_ptf_group_details for individual PTF-level status\nwithin a specific group.\n",
+        "parameters": [
+          {
+            "name": "min_levels_behind",
+            "type": "integer",
+            "description": "Minimum number of levels behind to include in results (1-100)",
+            "default": 1
+          }
+        ]
+      },
+      "get_ptf_group_details": {
+        "description": "Drill-down into a single PTF group from\nQSYS2.GROUP_PTF_INFO. Returns group name, description,\nall installed levels, target release, and status (INSTALLED\nor NOT INSTALLED) for each level. Use after check_ptf_currency\nor list_outdated_ptf_groups identifies a group of interest.\nThe ptf_group_name parameter supports prefix matching\n(e.g., 'SF997' matches SF99730, SF99740). Does NOT compare\nagainst IBM PSP levels; use check_ptf_currency for that.\n",
+        "parameters": [
+          {
+            "name": "ptf_group_name",
+            "type": "string",
+            "description": "PTF group name or prefix (e.g., 'SF99730', 'SF997'), 2-10 characters"
+          }
+        ]
+      },
+      "list_installed_ptf_groups": {
+        "description": "Complete list of PTF groups on the system from\nQSYS2.GROUP_PTF_INFO. Returns group name, description,\nlevel, target release, and status. Filter by status\n(INSTALLED or APPLY AT NEXT IPL) and/or release (e.g.,\nR740, R750). Unlike check_ptf_currency, this does NOT\ncontact IBM PSP, so it works offline and runs faster. Use\nto audit which groups are loaded, or to find groups\npending IPL application.\n",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by status: 'INSTALLED', 'APPLY AT NEXT IPL', or '*ALL'",
+            "default": "*ALL"
+          },
+          {
+            "name": "release_filter",
+            "type": "string",
+            "description": "Filter by release (e.g., 'R740', 'R750') or '*ALL'",
+            "default": "*ALL"
+          }
+        ]
+      },
+      "summarize_ptf_status": {
+        "description": "Aggregate PTF currency dashboard. Returns total group\ncount, number current, number with updates available,\nnumber where PSP info is unavailable, average levels\nbehind, and max levels behind. Queries\nSYSTOOLS.GROUP_PTF_CURRENCY (requires outbound HTTPS to\nIBM PSP). Use as the starting point for PTF assessments\nbefore drilling into check_ptf_currency or\nfind_critical_ptf_updates for specifics.\n"
+      },
+      "find_critical_ptf_updates": {
+        "description": "Finds PTF groups that are critically outdated by filtering\nSYSTOOLS.GROUP_PTF_CURRENCY for groups at or above the\ncritical_threshold levels behind (default: 5). Returns\ngroup ID, title, installed/available levels, levels-behind,\ncurrency status, and last IBM update date, sorted by most\noutdated first. Use after summarize_ptf_status shows a\nconcerning max-levels-behind value. Requires outbound\nHTTPS to IBM PSP. For all outdated groups regardless of\nseverity, use list_outdated_ptf_groups instead.\n",
+        "parameters": [
+          {
+            "name": "critical_threshold",
+            "type": "integer",
+            "description": "Number of levels behind to consider critical (1-100, default: 5)",
+            "default": 5
+          }
+        ]
+      }
+    }
   },
   "security_vulnerability_assessment": {
     "tools": [
@@ -319,7 +2148,49 @@
     ],
     "source": "security-ops.yaml",
     "title": "Security Vulnerability Assessment",
-    "description": "Comprehensive tools for identifying security vulnerabilities, assessing user privileges, file permissions, and potential attack vectors"
+    "description": "Comprehensive tools for identifying security vulnerabilities, assessing user privileges, file permissions, and potential attack vectors",
+    "tool_metadata": {
+      "users_with_limited_capabilities": {
+        "description": "List all user profiles that have LMTCPB(*YES), which restricts\nthem to a limited command set and initial menu. Returns full\nuser_info_basic details for each limited user. Use to verify that\ninteractive users (especially vendor/contractor accounts) are\nproperly restricted. See also:\ncommands_allowed_for_users_with_limited_capabilities to see what\ncommands they can still run.\n"
+      },
+      "commands_allowed_for_users_with_limited_capabilities": {
+        "description": "List the SYSTEM-WIDE set of commands with ALWLMTUSR(*YES) -- this\nis the global allowed list, not per-user. Any command appearing\nhere despite being security-sensitive (e.g., STRSQL, RUNQRY) is\na finding. Returns command details from QSYS2.COMMAND_INFO.\nWorkflow: call users_with_limited_capabilities first to find\nrestricted users, then this tool to see what commands they can\nrun, then correlate to identify over-permissive command exposure.\n",
+        "parameters": []
+      },
+      "list_users_who_can_see_all_db2_data": {
+        "description": "List users with *ALLOBJ or *SAVSYS special authority, both of\nwhich grant unrestricted read access to all Db2 for i data.\n*ALLOBJ bypasses all object-level authority checks; *SAVSYS can\nread any data via save/restore operations. Returns user name and\nauthority type. Run repopulate_special_authority_detail first to\nensure the data mart is current.\n"
+      },
+      "list_db_files_readable_by_any_user": {
+        "description": "Find physical files (PF) in *PUBLIC-accessible libraries where\n*PUBLIC has DATA_READ and OBJECT_OPERATIONAL authority. These\nfiles are readable by every user on the system without explicit\ngrants. High-risk if the files contain sensitive data like\nemployee records, financials, or credentials. See also:\nlist_db_files_writable_by_any_user for write exposure.\n"
+      },
+      "list_db_files_writable_by_any_user": {
+        "description": "Find physical files where *PUBLIC has DATA_ADD authority, allowing\nany user to insert rows. Data integrity risk: unauthorized inserts\ncan corrupt application data or inject malicious records. Returns\nfile and library details. See also:\nlist_db_files_updatable_by_any_user and\nlist_db_files_deletable_by_any_user for other write-path\nexposures.\n"
+      },
+      "list_db_files_deletable_by_any_user": {
+        "description": "Find physical files where *PUBLIC has DATA_DELETE authority,\nallowing any user to remove records. This is a high-severity data\nintegrity finding -- unauthorized deletion can cause application\nfailures or data loss. Returns file and library details with full\nprivilege breakdown.\n"
+      },
+      "list_db_files_updatable_by_any_user": {
+        "description": "Find physical files where *PUBLIC has DATA_UPDATE authority,\nallowing any user to modify existing records. Enables data\ntampering attacks -- an attacker could alter financial records,\nuser credentials, or application configuration. Returns file and\nlibrary details with full privilege breakdown.\n"
+      },
+      "list_db_files_exposed_to_trigger_attack": {
+        "description": "Find physical files where *PUBLIC has DATA_READ +\nOBJECT_OPERATIONAL combined with OBJECT_ALTER or\nOBJECT_MANAGEMENT. This combination lets any user attach a\ntrigger program to the file, which then executes under the file\nowner's authority on every insert/update/delete -- a privilege\nescalation attack vector. This is one of the most critical\nfindings.\n"
+      },
+      "list_user_profiles_vulnerable_to_impersonation": {
+        "description": "Find user profiles where *PUBLIC authority is not *EXCLUDE. When\na profile is not excluded, any user may be able to swap to that\nidentity using adopted authority or profile handles. Returns\nprofile name, current *PUBLIC authority, and owner. Excludes\nsystem-required profiles (QDBSHR, QDBSHRDO, QDOC, QTMPLPD).\nSee also: generate_impersonation_lockdown_commands for\nremediation.\n"
+      },
+      "list_public_authority_on_attack_vector_commands": {
+        "description": "Check *PUBLIC authority on high-risk commands: ADDPFTRG (trigger\nattacks), CRTPGM/CRTSRVPGM (code injection), SAVOBJ/SAVLIB\n(data exfiltration), CRTDUPOBJ/CPYF (unauthorized data copies).\nIf *PUBLIC has *USE or higher on these commands, any user can\nexecute them. Returns command name, type, and *PUBLIC authority\nlevel. See also: check_command_audit_settings to verify audit\nlogging on these commands.\n"
+      },
+      "list_files_exposed_to_rename_attack": {
+        "description": "Find physical files vulnerable to rename attacks. A rename attack\nrequires *PUBLIC to have DATA_EXECUTE + DATA_UPDATE on the library\nand OBJECT_MANAGEMENT + OBJECT_OPERATIONAL on the file. An\nattacker can rename a legitimate file and replace it with a\nmalicious one that captures or redirects data. Returns full\nprivilege details for each exposed file.\n"
+      },
+      "list_system_libraries_allowing_table_creation": {
+        "description": "Find system/product libraries where *PUBLIC has enough authority\nto create tables (OBJECT_OPERATIONAL + DATA_READ + DATA_ADD +\nDATA_EXECUTE). An attacker can create a view or table in a system\nlibrary that shadows a legitimate object, intercepting queries\nsystem-wide. Only checks non-USER type libraries. See also:\nfind_vulnerable_libraries for a broader library list authority\ncheck.\n"
+      },
+      "list_adopted_authority_programs_with_public_access": {
+        "description": "Find programs with USRPRF(*OWNER) adopted authority where *PUBLIC\nis not *EXCLUDE or *AUTL. These programs run with the owner's\nauthority, so any user who can call them gains the owner's\nprivileges -- a direct privilege escalation path. Excludes IBM\nsystem libraries (Q* and SYS*). Returns library, program name,\nobject type, and *PUBLIC authority.\n"
+      }
+    }
   },
   "security_audit": {
     "tools": [
@@ -328,7 +2199,23 @@
     ],
     "source": "security-ops.yaml",
     "title": "Security Audit",
-    "description": "Tools for auditing security configurations and maintaining security data"
+    "description": "Tools for auditing security configurations and maintaining security data",
+    "tool_metadata": {
+      "repopulate_special_authority_detail": {
+        "description": "WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART\nmaterialized query table with current special authority\nassignments. Run once during initial setup, then periodically\n(e.g., daily or before an audit) to keep the data mart current\n-- do NOT call before every query. Must complete before querying\nlist_users_who_can_see_all_db2_data to ensure results reflect\nthe latest authority grants.\n"
+      },
+      "check_command_audit_settings": {
+        "description": "Verify whether object auditing is enabled for specified commands\nin QSYS. Returns the OBJECT_AUDIT value for each command (*NONE,\n*USRPRF, *CHANGE, *ALL). Commands with *NONE auditing leave no\ntrail when executed, which is a finding for security-sensitive\ncommands. Use after list_public_authority_on_attack_vector_commands\nto check if exposed commands are at least being logged.\n",
+        "parameters": [
+          {
+            "name": "command_names",
+            "type": "array",
+            "description": "Array of command names to check audit settings for (e.g., ['ADDPFTRG', 'CRTPGM', 'SAVOBJ']). Common attack vector commands include ADDPFTRG, CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "security_remediation": {
     "tools": [
@@ -337,7 +2224,15 @@
     ],
     "source": "security-ops.yaml",
     "title": "Security Remediation",
-    "description": "Tools for generating and executing security remediation commands"
+    "description": "Tools for generating and executing security remediation commands",
+    "tool_metadata": {
+      "generate_impersonation_lockdown_commands": {
+        "description": "Generate GRTOBJAUT CL commands to set *PUBLIC authority to\n*EXCLUDE on all user profiles currently vulnerable to\nimpersonation. Returns ready-to-execute CL command strings\nwithout running them. Use for review and approval before applying\nremediation. See also: execute_impersonation_lockdown to apply\nthese commands directly, or\nlist_user_profiles_vulnerable_to_impersonation to see the\nfindings first.\n"
+      },
+      "execute_impersonation_lockdown": {
+        "description": "WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to\n*EXCLUDE on all vulnerable user profiles via QCMDEXC. Not\nidempotent -- re-running after profiles are already secured\nproduces SQL errors (no harm, but noisy). No automatic rollback;\nrestoring access requires manual GRTOBJAUT to re-grant authority.\nTiming risk: another admin may change authorities between your\nscan and execution. Required workflow sequence:\nlist_user_profiles_vulnerable_to_impersonation (assess) ->\ngenerate_impersonation_lockdown_commands (review CL) -> user\nconfirmation -> execute_impersonation_lockdown (apply).\n"
+      }
+    }
   },
   "security_all": {
     "tools": [
@@ -361,7 +2256,69 @@
     ],
     "source": "security-ops.yaml",
     "title": "Security Operations - All Tools",
-    "description": "Complete set of security vulnerability assessment, audit, and remediation tools"
+    "description": "Complete set of security vulnerability assessment, audit, and remediation tools",
+    "tool_metadata": {
+      "users_with_limited_capabilities": {
+        "description": "List all user profiles that have LMTCPB(*YES), which restricts\nthem to a limited command set and initial menu. Returns full\nuser_info_basic details for each limited user. Use to verify that\ninteractive users (especially vendor/contractor accounts) are\nproperly restricted. See also:\ncommands_allowed_for_users_with_limited_capabilities to see what\ncommands they can still run.\n"
+      },
+      "commands_allowed_for_users_with_limited_capabilities": {
+        "description": "List the SYSTEM-WIDE set of commands with ALWLMTUSR(*YES) -- this\nis the global allowed list, not per-user. Any command appearing\nhere despite being security-sensitive (e.g., STRSQL, RUNQRY) is\na finding. Returns command details from QSYS2.COMMAND_INFO.\nWorkflow: call users_with_limited_capabilities first to find\nrestricted users, then this tool to see what commands they can\nrun, then correlate to identify over-permissive command exposure.\n",
+        "parameters": []
+      },
+      "repopulate_special_authority_detail": {
+        "description": "WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART\nmaterialized query table with current special authority\nassignments. Run once during initial setup, then periodically\n(e.g., daily or before an audit) to keep the data mart current\n-- do NOT call before every query. Must complete before querying\nlist_users_who_can_see_all_db2_data to ensure results reflect\nthe latest authority grants.\n"
+      },
+      "list_users_who_can_see_all_db2_data": {
+        "description": "List users with *ALLOBJ or *SAVSYS special authority, both of\nwhich grant unrestricted read access to all Db2 for i data.\n*ALLOBJ bypasses all object-level authority checks; *SAVSYS can\nread any data via save/restore operations. Returns user name and\nauthority type. Run repopulate_special_authority_detail first to\nensure the data mart is current.\n"
+      },
+      "list_db_files_readable_by_any_user": {
+        "description": "Find physical files (PF) in *PUBLIC-accessible libraries where\n*PUBLIC has DATA_READ and OBJECT_OPERATIONAL authority. These\nfiles are readable by every user on the system without explicit\ngrants. High-risk if the files contain sensitive data like\nemployee records, financials, or credentials. See also:\nlist_db_files_writable_by_any_user for write exposure.\n"
+      },
+      "list_db_files_writable_by_any_user": {
+        "description": "Find physical files where *PUBLIC has DATA_ADD authority, allowing\nany user to insert rows. Data integrity risk: unauthorized inserts\ncan corrupt application data or inject malicious records. Returns\nfile and library details. See also:\nlist_db_files_updatable_by_any_user and\nlist_db_files_deletable_by_any_user for other write-path\nexposures.\n"
+      },
+      "list_db_files_deletable_by_any_user": {
+        "description": "Find physical files where *PUBLIC has DATA_DELETE authority,\nallowing any user to remove records. This is a high-severity data\nintegrity finding -- unauthorized deletion can cause application\nfailures or data loss. Returns file and library details with full\nprivilege breakdown.\n"
+      },
+      "list_db_files_updatable_by_any_user": {
+        "description": "Find physical files where *PUBLIC has DATA_UPDATE authority,\nallowing any user to modify existing records. Enables data\ntampering attacks -- an attacker could alter financial records,\nuser credentials, or application configuration. Returns file and\nlibrary details with full privilege breakdown.\n"
+      },
+      "list_db_files_exposed_to_trigger_attack": {
+        "description": "Find physical files where *PUBLIC has DATA_READ +\nOBJECT_OPERATIONAL combined with OBJECT_ALTER or\nOBJECT_MANAGEMENT. This combination lets any user attach a\ntrigger program to the file, which then executes under the file\nowner's authority on every insert/update/delete -- a privilege\nescalation attack vector. This is one of the most critical\nfindings.\n"
+      },
+      "list_user_profiles_vulnerable_to_impersonation": {
+        "description": "Find user profiles where *PUBLIC authority is not *EXCLUDE. When\na profile is not excluded, any user may be able to swap to that\nidentity using adopted authority or profile handles. Returns\nprofile name, current *PUBLIC authority, and owner. Excludes\nsystem-required profiles (QDBSHR, QDBSHRDO, QDOC, QTMPLPD).\nSee also: generate_impersonation_lockdown_commands for\nremediation.\n"
+      },
+      "list_public_authority_on_attack_vector_commands": {
+        "description": "Check *PUBLIC authority on high-risk commands: ADDPFTRG (trigger\nattacks), CRTPGM/CRTSRVPGM (code injection), SAVOBJ/SAVLIB\n(data exfiltration), CRTDUPOBJ/CPYF (unauthorized data copies).\nIf *PUBLIC has *USE or higher on these commands, any user can\nexecute them. Returns command name, type, and *PUBLIC authority\nlevel. See also: check_command_audit_settings to verify audit\nlogging on these commands.\n"
+      },
+      "check_command_audit_settings": {
+        "description": "Verify whether object auditing is enabled for specified commands\nin QSYS. Returns the OBJECT_AUDIT value for each command (*NONE,\n*USRPRF, *CHANGE, *ALL). Commands with *NONE auditing leave no\ntrail when executed, which is a finding for security-sensitive\ncommands. Use after list_public_authority_on_attack_vector_commands\nto check if exposed commands are at least being logged.\n",
+        "parameters": [
+          {
+            "name": "command_names",
+            "type": "array",
+            "description": "Array of command names to check audit settings for (e.g., ['ADDPFTRG', 'CRTPGM', 'SAVOBJ']). Common attack vector commands include ADDPFTRG, CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF",
+            "required": true
+          }
+        ]
+      },
+      "generate_impersonation_lockdown_commands": {
+        "description": "Generate GRTOBJAUT CL commands to set *PUBLIC authority to\n*EXCLUDE on all user profiles currently vulnerable to\nimpersonation. Returns ready-to-execute CL command strings\nwithout running them. Use for review and approval before applying\nremediation. See also: execute_impersonation_lockdown to apply\nthese commands directly, or\nlist_user_profiles_vulnerable_to_impersonation to see the\nfindings first.\n"
+      },
+      "execute_impersonation_lockdown": {
+        "description": "WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to\n*EXCLUDE on all vulnerable user profiles via QCMDEXC. Not\nidempotent -- re-running after profiles are already secured\nproduces SQL errors (no harm, but noisy). No automatic rollback;\nrestoring access requires manual GRTOBJAUT to re-grant authority.\nTiming risk: another admin may change authorities between your\nscan and execution. Required workflow sequence:\nlist_user_profiles_vulnerable_to_impersonation (assess) ->\ngenerate_impersonation_lockdown_commands (review CL) -> user\nconfirmation -> execute_impersonation_lockdown (apply).\n"
+      },
+      "list_files_exposed_to_rename_attack": {
+        "description": "Find physical files vulnerable to rename attacks. A rename attack\nrequires *PUBLIC to have DATA_EXECUTE + DATA_UPDATE on the library\nand OBJECT_MANAGEMENT + OBJECT_OPERATIONAL on the file. An\nattacker can rename a legitimate file and replace it with a\nmalicious one that captures or redirects data. Returns full\nprivilege details for each exposed file.\n"
+      },
+      "list_system_libraries_allowing_table_creation": {
+        "description": "Find system/product libraries where *PUBLIC has enough authority\nto create tables (OBJECT_OPERATIONAL + DATA_READ + DATA_ADD +\nDATA_EXECUTE). An attacker can create a view or table in a system\nlibrary that shadows a legitimate object, intercepting queries\nsystem-wide. Only checks non-USER type libraries. See also:\nfind_vulnerable_libraries for a broader library list authority\ncheck.\n"
+      },
+      "list_adopted_authority_programs_with_public_access": {
+        "description": "Find programs with USRPRF(*OWNER) adopted authority where *PUBLIC\nis not *EXCLUDE or *AUTL. These programs run with the owner's\nauthority, so any user who can call them gains the owner's\nprivileges -- a direct privilege escalation path. Excludes IBM\nsystem libraries (Q* and SYS*). Returns library, program name,\nobject type, and *PUBLIC authority.\n"
+      }
+    }
   },
   "service_discovery": {
     "tools": [
@@ -370,7 +2327,26 @@
     ],
     "source": "service-discovery.yaml",
     "title": "SQL Service Discovery",
-    "description": "Tools for discovering available IBM i SQL Services by category."
+    "description": "Tools for discovering available IBM i SQL Services by category.",
+    "tool_metadata": {
+      "list_sql_services": {
+        "description": "Discover IBM i SQL Services available for a given category. Returns service name, schema, SQL object type, and usage example from the system catalog. Use this to find services beyond the agent's curated tool set.",
+        "parameters": [
+          {
+            "name": "category",
+            "type": "string",
+            "description": "Service category to search (e.g., 'SPOOL', 'SECURITY', 'WORK MANAGEMENT', 'STORAGE'). Case-insensitive.",
+            "required": true
+          },
+          {
+            "name": "service_type_filter",
+            "type": "string",
+            "description": "Optional filter by SQL object type (e.g., 'VIEW', 'TABLE FUNCTION', 'PROCEDURE'). Leave empty for all types.",
+            "default": ""
+          }
+        ]
+      }
+    }
   },
   "spool_basic": {
     "tools": [
@@ -379,7 +2355,55 @@
     ],
     "source": "spool-management.yaml",
     "title": "Spool File Management Tools (Basic)",
-    "description": "Lightweight tools for listing and analyzing spooled files using the BASIC output queue view"
+    "description": "Lightweight tools for listing and analyzing spooled files using the BASIC output queue view",
+    "tool_metadata": {
+      "output_queue_entries": {
+        "description": "List pending print output (spooled files) for a user or all\nusers. Returns spool file name, job, creation timestamp, size,\npage count, status, and output queue. Uses the BASIC view\n(14 columns) for fast performance on busy systems. Filter by\nuser profile and status (READY, HELD, SAVED, PRINTING). Use\nas the first step to survey spool files, then old_spool_files\nto find age-based cleanup candidates.\n",
+        "parameters": [
+          {
+            "name": "user_filter",
+            "type": "string",
+            "description": "User profile to filter by (e.g., 'MYUSER', 'QSECOFR') or '*ALL' for all users",
+            "default": "*ALL"
+          },
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by status: 'READY', 'HELD', 'SAVED', 'PRINTING', or '*ALL'",
+            "default": "*ALL"
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Maximum number of spool files to return (1-500)",
+            "default": 50
+          }
+        ]
+      },
+      "old_spool_files": {
+        "description": "Find aged spool files for cleanup planning. Returns spool files\nolder than a specified number of days, ordered oldest first.\nAlways review results before deletion \u2014 this is a discovery\ntool, not a delete tool. The age threshold is relative to the\ncurrent timestamp. Use after output_queue_entries to narrow\nscope, or directly with a days_old threshold (e.g., 90) to\nfind cleanup candidates across all users.\n",
+        "parameters": [
+          {
+            "name": "days_old",
+            "type": "integer",
+            "description": "Find spool files older than this many days (e.g., 30, 60, 90)",
+            "required": true
+          },
+          {
+            "name": "user_filter",
+            "type": "string",
+            "description": "User profile to filter by, or '*ALL'",
+            "default": "*ALL"
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Maximum number of results",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "spool_management": {
     "tools": [
@@ -393,7 +2417,146 @@
     ],
     "source": "spool.yaml",
     "title": "Spool File Management",
-    "description": "Read-only tools for querying spooled files, output queues, and printer configurations."
+    "description": "Read-only tools for querying spooled files, output queues, and printer configurations.",
+    "tool_metadata": {
+      "list_output_queues": {
+        "description": "List output queues on the IBM i system with status, number of files, and writer information. Use this to find which output queues exist and their current state.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Library name to filter output queues. Use '*ALL' for all libraries.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of output queues to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_output_queue_entries": {
+        "description": "List spooled file entries in a specific output queue with detailed information including job name, status, pages, and size. Requires the output queue library and name.",
+        "parameters": [
+          {
+            "name": "output_queue_library",
+            "type": "string",
+            "description": "Library containing the output queue (e.g., 'QUSRSYS', 'QGPL').",
+            "required": true
+          },
+          {
+            "name": "output_queue_name",
+            "type": "string",
+            "description": "Name of the output queue to list entries from.",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "list_output_queue_entries_basic": {
+        "description": "List all spooled file entries system-wide from the basic output queue view. Lighter weight than the detailed TABLE FUNCTION variant \u2014 good for broad searches across all output queues.",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by spool file status (e.g., 'READY', 'HELD', 'SAVED'). Leave empty for all statuses.",
+            "default": ""
+          },
+          {
+            "name": "user_filter",
+            "type": "string",
+            "description": "Filter by user name. Leave empty for all users.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_spooled_file_info": {
+        "description": "Get detailed information about spooled files for a specific job, including file attributes, page count, copies, and output queue placement. Use this for deep inspection of individual job spool output.",
+        "parameters": [
+          {
+            "name": "job_name",
+            "type": "string",
+            "description": "Qualified job name in format 'NUMBER/USER/NAME' (e.g., '012345/QUSER/MYJOB').",
+            "required": true
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of spooled files to return.",
+            "default": 50
+          }
+        ]
+      },
+      "read_spooled_file_data": {
+        "description": "Read the actual content (data lines) of a spooled file. Returns the text data line by line. Useful for previewing report output or extracting data from spool files.",
+        "parameters": [
+          {
+            "name": "job_name",
+            "type": "string",
+            "description": "Qualified job name in format 'NUMBER/USER/NAME' (e.g., '012345/QUSER/MYJOB').",
+            "required": true
+          },
+          {
+            "name": "spooled_file_name",
+            "type": "string",
+            "description": "Name of the spooled file to read.",
+            "required": true
+          },
+          {
+            "name": "spooled_file_number",
+            "type": "integer",
+            "description": "Spooled file number within the job. Use -1 for the latest.",
+            "default": -1
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of lines to return.",
+            "default": 200
+          }
+        ]
+      },
+      "top_spool_consumers": {
+        "description": "Identify the top spool storage consumers by user. Shows total files, total pages, and total size per user across all output queues \u2014 useful for storage analysis and cleanup planning.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Number of top consumers to return.",
+            "default": 20
+          }
+        ]
+      },
+      "get_printer_file_info": {
+        "description": "List printer file definitions on the system showing configuration like output queue, page size, and print attributes. Use this to understand how print output is configured.",
+        "parameters": [
+          {
+            "name": "library_filter",
+            "type": "string",
+            "description": "Library name to filter printer files. Use '*ALL' for all libraries.",
+            "default": "*ALL"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of printer files to return.",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "storage_management": {
     "tools": [
@@ -409,7 +2572,144 @@
     ],
     "source": "storage.yaml",
     "title": "Storage Management",
-    "description": "Read-only tools for querying ASP configuration, disk status, temporary storage, user storage consumption, and NVMe device information."
+    "description": "Read-only tools for querying ASP configuration, disk status, temporary storage, user storage consumption, and NVMe device information.",
+    "tool_metadata": {
+      "get_asp_info": {
+        "description": "Show Auxiliary Storage Pool (ASP) information for the partition including capacity, usage percentage, and storage type. Use this to understand overall disk allocation and ASP health.",
+        "parameters": [
+          {
+            "name": "asp_number_filter",
+            "type": "integer",
+            "description": "Filter by specific ASP number. Use 0 for all ASPs.",
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of ASP entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_asp_job_info": {
+        "description": "Show jobs currently active on an Independent ASP (IASP). Useful for determining what workload is running against a specific IASP before vary-off or maintenance.",
+        "parameters": [
+          {
+            "name": "iasp_name",
+            "type": "string",
+            "description": "Name of the Independent ASP to query (e.g., 'IASP33'). Leave empty for all IASPs.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of job entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_asp_vary_info": {
+        "description": "Analyze vary-on and vary-off history for Independent ASPs. Shows operation timing, duration, and results \u2014 useful for tracking IASP availability and diagnosing slow vary operations.",
+        "parameters": [
+          {
+            "name": "iasp_name",
+            "type": "string",
+            "description": "Filter by IASP name. Leave empty for all IASPs.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of vary operation records to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_disk_status": {
+        "description": "Query storage device status from the SYSDISKSTAT view. Shows percent used, storage type (SSD vs DISK), capacity, and disk unit details. Good for a quick overview without resetting statistics.",
+        "parameters": [
+          {
+            "name": "asp_number_filter",
+            "type": "integer",
+            "description": "Filter by ASP number. Use 0 for all ASPs.",
+            "default": 0
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of disk units to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_disk_status_detailed": {
+        "description": "Return detailed disk statistics using the SYSDISKSTAT table function. Provides I/O counters and performance metrics. Uses RESET_STATISTICS=>'NO' to avoid clearing counters.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of disk units to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_temp_storage": {
+        "description": "Analyze temporary storage usage by active jobs. Shows current and peak bucket sizes per job \u2014 critical for diagnosing runaway temp storage consumption.",
+        "parameters": [
+          {
+            "name": "job_name_filter",
+            "type": "string",
+            "description": "Filter by job name (e.g., 'QZDASOINIT'). Leave empty for all jobs.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_user_storage": {
+        "description": "Review storage consumption by user profile. Shows storage used per user and ASP \u2014 useful for identifying top consumers and enforcing storage limits.",
+        "parameters": [
+          {
+            "name": "user_filter",
+            "type": "string",
+            "description": "Filter by user name. Leave empty for all users.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of user entries to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_nvme_info": {
+        "description": "Return information about NVMe storage devices including firmware, capacity, temperature, and health status. Useful for hardware inventory and health monitoring.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of NVMe devices to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_locking_policy_info": {
+        "description": "List NVMe device locking policy status. Shows whether devices support locking, are eligible for a policy, and whether a policy is currently in effect.",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of devices to return.",
+            "default": 100
+          }
+        ]
+      }
+    }
   },
   "sysadmin_discovery": {
     "tools": [
@@ -420,7 +2720,29 @@
     ],
     "source": "sys-admin.yaml",
     "title": "Sys Admin Discovery",
-    "description": "High-level summaries and counts for services."
+    "description": "High-level summaries and counts for services.",
+    "tool_metadata": {
+      "list_service_categories": {
+        "description": "Summarize all SQL Service categories with service counts.\nStarting point for exploring available IBM i services. Returns\ncategory name and count, sorted by highest count. Use before\nlist_services_by_category to pick a category to drill into.\n"
+      },
+      "count_services_by_schema": {
+        "description": "Count SQL Services by schema (library) to see which system\nlibraries provide services. QSYS2 and SYSTOOLS are the primary\nproviders. Use to discover which schema to explore further\nwith list_services_by_schema.\n"
+      },
+      "count_services_by_sql_object_type": {
+        "description": "Categorize services by SQL object type (VIEW, PROCEDURE,\nTABLE FUNCTION, SCALAR FUNCTION, TABLE). TABLE FUNCTIONs\nare the most common high-value services (ACTIVE_JOB_INFO,\nOBJECT_STATISTICS, etc.). VIEWs are simpler read-only queries.\nUse to understand the implementation landscape of available\nservices.\n"
+      },
+      "list_categories_for_schema": {
+        "description": "Show which service categories exist within a specific schema.\nUse to explore a single schema's capabilities (e.g., 'What\ntroubleshooting services does QSYS2 provide?'). Complement to\nlist_service_categories which shows categories across all\nschemas.\n",
+        "parameters": [
+          {
+            "name": "schema_name",
+            "type": "string",
+            "description": "Schema name to summarize (e.g., QSYS2).",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "sysadmin_browse": {
     "tools": [
@@ -430,7 +2752,50 @@
     ],
     "source": "sys-admin.yaml",
     "title": "Sys Admin Browse",
-    "description": "Explore services by category, schema, and SQL object type; validate metadata."
+    "description": "Explore services by category, schema, and SQL object type; validate metadata.",
+    "tool_metadata": {
+      "list_services_by_category": {
+        "description": "Browse all services within a specific category (e.g., Work\nManagement, Security, Performance). Returns schema, name,\nSQL object type, and release info. Unlike search_services_by_name\n(keyword search), this is category-based exploration. Category\nmust be an exact match from list_service_categories \u2014 use that\ntool first to get valid category names.\n",
+        "parameters": [
+          {
+            "name": "category",
+            "type": "string",
+            "description": "Exact value of SERVICE_CATEGORY to filter by.",
+            "required": true
+          }
+        ]
+      },
+      "list_services_by_schema": {
+        "description": "Explore all services provided by a specific schema (library).\nReturns category, name, SQL object type, and release info.\nUnlike list_services_by_category (category-based), this groups\nby schema \u2014 useful for answering \"What can I do with QSYS2?\"\nMost services live in QSYS2; SYSTOOLS has utility functions.\n",
+        "parameters": [
+          {
+            "name": "schema_name",
+            "type": "string",
+            "description": "Schema name (library), e.g., QSYS2 or SYSTOOLS.",
+            "required": true,
+            "minLength": 1
+          }
+        ]
+      },
+      "list_services_by_sql_object_type": {
+        "description": "Find services by SQL implementation type (VIEW, PROCEDURE,\nTABLE FUNCTION, SCALAR FUNCTION, TABLE). TABLE FUNCTIONs are\nthe most useful for querying (parameterized, tabular output).\nSCALAR FUNCTIONs are typically helpers used inside other\nqueries. Use to find all services of a specific type.\n",
+        "parameters": [
+          {
+            "name": "sql_object_type",
+            "type": "string",
+            "description": "SQL object type to filter by.",
+            "required": true,
+            "enum": [
+              "VIEW",
+              "PROCEDURE",
+              "SCALAR FUNCTION",
+              "TABLE FUNCTION",
+              "TABLE"
+            ]
+          }
+        ]
+      }
+    }
   },
   "sysadmin_search": {
     "tools": [
@@ -441,7 +2806,61 @@
     ],
     "source": "sys-admin.yaml",
     "title": "Sys Admin Search",
-    "description": "Search capabilities for service names and example usage."
+    "description": "Search capabilities for service names and example usage.",
+    "tool_metadata": {
+      "search_services_by_name": {
+        "description": "Find SQL Services by keyword in the service name. Uses\ncase-insensitive LIKE '%keyword%' matching \u2014 partial names\nwork (e.g., 'JOB' finds ACTIVE_JOB_INFO, JOB_INFO, etc.).\nUnlike where_is_service (exact name lookup), this is for\ndiscovery when you don't know the full name. Use first to\nfind candidates, then get_service_example for usage details.\n",
+        "parameters": [
+          {
+            "name": "name_contains",
+            "type": "string",
+            "description": "Substring to search for in SERVICE_NAME.",
+            "required": true,
+            "minLength": 2
+          }
+        ]
+      },
+      "where_is_service": {
+        "description": "Locate a specific SQL Service by exact name and return its\nschema, category, SQL object type, and release info. Unlike\nsearch_services_by_name (partial keyword match), this requires\nthe exact service name but is case-insensitive. Use when you\nknow the service name and need to find which schema provides\nit and its object type.\n",
+        "parameters": [
+          {
+            "name": "service_name",
+            "type": "string",
+            "description": "Exact SERVICE_NAME to locate.",
+            "required": true
+          }
+        ]
+      },
+      "search_examples_for_keyword": {
+        "description": "Find services whose example SQL contains a keyword or phrase.\nCase-insensitive search across all service examples. Returns\nonly the first 300 characters of each example \u2014 use\nget_service_example for the full text. Useful for finding\nlearning examples (e.g., search 'AUTHORITY' to find services\nwith security-related example SQL).\n",
+        "parameters": [
+          {
+            "name": "keyword",
+            "type": "string",
+            "description": "Keyword or phrase to search for within EXAMPLE text.",
+            "required": true,
+            "minLength": 2
+          }
+        ]
+      },
+      "get_service_example": {
+        "description": "Get the complete example SQL for a specific service. Unlike\nsearch_examples_for_keyword (which returns 300-char snippets),\nthis returns the full example text. Some services have no\nexample \u2014 result will be NULL. Requires exact schema and\nservice name; use search_services_by_name first if unsure of\nthe exact name.\n",
+        "parameters": [
+          {
+            "name": "schema_name",
+            "type": "string",
+            "description": "Schema name containing the service (e.g., QSYS2).",
+            "required": true
+          },
+          {
+            "name": "service_name",
+            "type": "string",
+            "description": "Exact SERVICE_NAME (case-insensitive match used).",
+            "required": true
+          }
+        ]
+      }
+    }
   },
   "system_actions": {
     "tools": [
@@ -450,7 +2869,35 @@
     ],
     "source": "system-actions.yaml",
     "title": "System Action Tools",
-    "description": "Write-capable tools that execute CL commands (via QCMDEXC)\nand PASE shell commands on IBM i. These modify system state\nand ALWAYS require explicit human confirmation before use.\n"
+    "description": "Write-capable tools that execute CL commands (via QCMDEXC)\nand PASE shell commands on IBM i. These modify system state\nand ALWAYS require explicit human confirmation before use.\n",
+    "tool_metadata": {
+      "execute_cl_command": {
+        "description": "Execute a CL command on IBM i via the QSYS2.QCMDEXC scalar\nfunction. Returns 1 on success, -1 on failure. WARNING:\nThis is a WRITE operation that can modify system state \u2014\ncreate/delete objects, change jobs, alter security settings,\nand more. Always explain the command's effect to the user\nand wait for explicit confirmation before executing. Common\nuses: CRTLIB, CHGJOB, SNDMSG, CLROUTQ, HLDJOB, RLSJOB.\nDo NOT use for read-only inquiries \u2014 use the dedicated\nquery tools instead.\n",
+        "parameters": [
+          {
+            "name": "cl_command",
+            "type": "string",
+            "description": "CL command to execute (e.g., 'CRTLIB LIB(MYLIB)', 'SNDMSG MSG(''Test'') TOUSR(MYUSER)')",
+            "required": true,
+            "minLength": 3,
+            "maxLength": 5000
+          }
+        ]
+      },
+      "execute_pase_command": {
+        "description": "Execute a shell command in IBM PASE for i (the AIX-compatible\nUNIX environment) via the sample.pase_call UDTF. Returns\nstdout output as result rows. WARNING: This is a WRITE\noperation \u2014 PASE commands can install/remove packages, modify\nIFS files, start/stop services, and run arbitrary scripts.\nAlways explain the command to the user and wait for explicit\nconfirmation. Common uses: yum/rpm package queries, checking\nNode.js/Python versions, listing IFS directories. Requires\nfull paths (e.g. /QOpenSys/pkgs/bin/yum) since PATH is not\nset. The sample.pase_call UDTF must be installed on the\ntarget system.\n",
+        "parameters": [
+          {
+            "name": "pase_command",
+            "type": "string",
+            "description": "Full path to the PASE command to execute (e.g., '/QOpenSys/pkgs/bin/yum list installed', '/QOpenSys/pkgs/bin/node --version', '/QOpenSys/usr/bin/ls /QOpenSys/pkgs/bin')",
+            "required": true,
+            "minLength": 1,
+            "maxLength": 5000
+          }
+        ]
+      }
+    }
   },
   "system_configuration": {
     "tools": [
@@ -466,7 +2913,156 @@
     ],
     "source": "system-config.yaml",
     "title": "System Configuration",
-    "description": "Read-only tools for querying IBM i hardware resources, configuration status, software products, licensing, and Java environments."
+    "description": "Read-only tools for querying IBM i hardware resources, configuration status, software products, licensing, and Java environments.",
+    "tool_metadata": {
+      "get_hardware_resources": {
+        "description": "Broad inventory of configured hardware resources (processors,\nstorage, communication adapters, crypto, optical, tape, and\nworkstations). Returns resource name, category, status, device\ntype/model, serial number, and location code. Use for an\ninitial hardware overview; drill into get_hardware_resource_detail\nfor bus/board/card positioning and part numbers within a\nspecific category.\n",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Filter by resource status (e.g., 'OPERATIONAL', 'FAILED', 'VARIED OFF'). Leave empty for all statuses.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of resources to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_hardware_resource_detail": {
+        "description": "Deep-dive into a single hardware resource category (PROCESSOR,\nSTORAGE, TAPE, COMMUNICATION, CRYPTO, or OPTICAL). Returns\neverything from get_hardware_resources plus part numbers and\nphysical bus/board/card positions. Use after\nget_hardware_resources when you need to locate a specific\nadapter or verify serial/part numbers for a service call.\nRequires the resource_category parameter.\n",
+        "parameters": [
+          {
+            "name": "resource_category",
+            "type": "string",
+            "description": "Resource category to query (e.g., 'PROCESSOR', 'TAPE', 'STORAGE', 'COMMUNICATION', 'CRYPTO', 'OPTICAL').",
+            "required": true
+          },
+          {
+            "name": "detailed_info",
+            "type": "string",
+            "description": "Whether to include detailed information. 'YES' or 'NO'.",
+            "default": "YES"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of resources to return.",
+            "default": 50
+          }
+        ]
+      },
+      "get_configuration_status": {
+        "description": "Status of every configuration description on the system:\ncontrollers (*CTLD), devices (*DEVD), lines (*LIND), and\nnetwork interfaces (*NWID/*NWSD). Returns object name, type,\nattribute, numeric and descriptive status, and timestamps for\ncreation and last use. Use to find varied-off or failed\ndevices, or to audit stale descriptions that have not been\nused recently. Backed by SYSTOOLS.CONFIGURATION_STATUS, which\nwraps the RTVCFGSTS CL command.\n",
+        "parameters": [
+          {
+            "name": "object_type_filter",
+            "type": "string",
+            "description": "Filter by object type (e.g., '*CTLD' for controllers, '*DEVD' for devices, '*LIND' for lines, '*NWID', '*NWSD'). Leave empty for all types.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of objects to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_service_tools_server": {
+        "description": "Service Tools Server (STS) network configuration for HMC\nand DST connectivity. Returns enabled/start-on-IPL flags,\nresource name, IP version, IPv4/IPv6 addresses, gateway,\nsubnet mask, VLAN ID, duplex, and network speed. Use to\nverify that service partition networking is reachable before\na scheduled IPL or when diagnosing HMC connectivity issues.\nRequires *IOSYSCFG authority and a service tools user ID\nwith Display/Alter/Dump privilege \u2014 will error without them.\n",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of rows to return.",
+            "default": 20
+          }
+        ]
+      },
+      "get_license_info": {
+        "description": "Software license compliance data from QSYS2.LICENSE_INFO.\nReturns product ID, usage type (concurrent/registered/\nprocessor), current usage count vs. limit, peak usage with\ntimestamp, compliance type, grace period, and expiration\ndate. Use for license audits, capacity planning, or finding\nproducts approaching their usage limit. Similar to the\nWRKLICINF CL command. For product install state, use\nget_software_products instead.\n",
+        "parameters": [
+          {
+            "name": "installed_only",
+            "type": "string",
+            "description": "Filter to only installed products. 'YES' for installed only, '' for all.",
+            "default": "YES"
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of licenses to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_software_products": {
+        "description": "Installed software product inventory from\nQSYS2.SOFTWARE_PRODUCT_INFO. Returns product ID, option,\nrelease level, symbolic load state (INSTALLED/DEFINED/\nDAMAGED), load error flag, supported flag, and OS\ncompatibility. Use to find products in error state, identify\nunsupported releases, or verify a specific product is\ninstalled. For deeper problem diagnosis, follow up with\ncheck_product_options. For license usage data, use\nget_license_info instead.\n",
+        "parameters": [
+          {
+            "name": "installed_only",
+            "type": "string",
+            "description": "Filter to only installed products. 'YES' for installed only, '' for all.",
+            "default": "YES"
+          },
+          {
+            "name": "error_only",
+            "type": "string",
+            "description": "Filter to only products with load errors. 'YES' for errors only, '' for all.",
+            "default": ""
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of products to return.",
+            "default": 100
+          }
+        ]
+      },
+      "check_product_options": {
+        "description": "Validates every installed product option by running\nCHKPRDOPT under the covers (SYSTOOLS.CHECK_PRODUCT_OPTIONS).\nReturns pass/fail per product option with failure message ID\nand text for any problems found (damaged objects, missing\nloads, invalid signatures). IMPORTANT: this can take several\nminutes on systems with many products. Use after\nget_software_products flags a LOAD_ERROR, or as part of a\npre-upgrade health check.\n",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of issues to return.",
+            "default": 100
+          }
+        ]
+      },
+      "get_jvm_info": {
+        "description": "Quick snapshot of all active JVMs from QSYS2.JVM_INFO view.\nReturns job name/user, thread count, cumulative GC time,\nheap sizes (initial/current/in-use/max), JAVA_HOME path,\nand 32/64-bit mode. Results are ordered by GC time to\nsurface JVMs under memory pressure. Use for a fast overview;\nfor deeper memory breakdown (malloc, JIT, shared class\nsizes), use get_jvm_detail instead. Requires *JOBCTL\nspecial authority for memory columns.\n",
+        "parameters": [
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of JVMs to return.",
+            "default": 50
+          }
+        ]
+      },
+      "get_jvm_detail": {
+        "description": "Extended JVM diagnostics via the QSYS2.JVM_INFO() table\nfunction with configurable wait time. Returns everything\nfrom get_jvm_info plus malloc, internal, JIT, and shared\nclass memory sizes and the GC policy name. The wait_time\nparameter (1-120 seconds, default 10) controls how long to\nwait for each JVM to respond; slow JVMs return only job\nname and PID. Use when get_jvm_info shows a JVM with high\nGC time and you need to identify which memory category is\nthe problem.\n",
+        "parameters": [
+          {
+            "name": "wait_time",
+            "type": "integer",
+            "description": "Maximum seconds to wait for each JVM's data to be returned.",
+            "default": 10
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Maximum number of JVMs to return.",
+            "default": 50
+          }
+        ]
+      }
+    }
   },
   "system_health": {
     "tools": [
@@ -478,7 +3074,29 @@
     ],
     "source": "system-health.yaml",
     "title": "System Health Tools",
-    "description": "Tools for monitoring IBM i system health including disk, ASP, system values, and network status."
+    "description": "Tools for monitoring IBM i system health including disk, ASP, system values, and network status.",
+    "tool_metadata": {
+      "get_system_status_detail": {
+        "description": "Get detailed system status including CPU utilization, memory, jobs, and I/O metrics with statistics reset.",
+        "parameters": []
+      },
+      "list_disk_units": {
+        "description": "List disk units with capacity, percent used, ASP assignment, disk type, and status.",
+        "parameters": []
+      },
+      "list_asp_info": {
+        "description": "List Auxiliary Storage Pool (ASP) information including capacity, available space, and storage status.",
+        "parameters": []
+      },
+      "get_system_values_health": {
+        "description": "Retrieve key system values related to system health, security, and configuration.",
+        "parameters": []
+      },
+      "get_tcp_ip_info": {
+        "description": "List established TCP/IP connections with remote/local addresses, ports, and byte transfer counts.",
+        "parameters": []
+      }
+    }
   },
   "troubleshooting": {
     "tools": [
@@ -490,6 +3108,83 @@
     ],
     "source": "troubleshooting.yaml",
     "title": "Troubleshooting Tools",
-    "description": "Tools for investigating problems \u2014 object lock contention,\njob search by user/status, call stack inspection, and SQL\nerror decoding (SQLSTATE and SQLCODE lookup).\n"
+    "description": "Tools for investigating problems \u2014 object lock contention,\njob search by user/status, call stack inspection, and SQL\nerror decoding (SQLSTATE and SQLCODE lookup).\n",
+    "tool_metadata": {
+      "object_lock_info": {
+        "description": "Show which jobs hold locks on a specific object, and what\nkind of lock each holds. Returns schema, object name, type,\nmember lock type, lock state (*EXCL, *EXCLRD, *SHRUPD, etc.),\nlock status (HELD/WAITING/REQUESTED), scope, and the holding\njob name from QSYS2.OBJECT_LOCK_INFO. Use to diagnose lock\ncontention or record-level conflicts. IMPORTANT: Always\nprovide an object name \u2014 unfiltered queries scan every locked\nobject on the partition and cause excessive resource usage.\n",
+        "parameters": [
+          {
+            "name": "object_name",
+            "type": "string",
+            "description": "Object name to check locks for (e.g., 'CUSTMAST', 'ORDHDR')",
+            "required": true
+          },
+          {
+            "name": "schema_filter",
+            "type": "string",
+            "description": "Schema/library to filter by, or '*ALL' for all schemas",
+            "default": "*ALL"
+          }
+        ]
+      },
+      "job_info": {
+        "description": "Search for jobs by user profile and status using\nQSYS2.JOB_INFO. Returns job name, user, number, status,\ntype, enhanced type, subsystem, active time, logging config\n(level/severity/text), peak temp storage, multi-thread\nsetting, and default wait. Filters: status (*ACTIVE, *JOBQ,\n*OUTQ, *ALL) and user (*ALL or a specific profile). Use to\nfind all jobs for a user or locate jobs in MSGW status.\nFor a single known job, use get_job_info instead.\n",
+        "parameters": [
+          {
+            "name": "status_filter",
+            "type": "string",
+            "description": "Job status filter: '*ACTIVE', '*JOBQ', '*OUTQ', or '*ALL'",
+            "default": "*ACTIVE"
+          },
+          {
+            "name": "user_filter",
+            "type": "string",
+            "description": "User profile to filter by (e.g., 'DEVUSER', 'QSECOFR') or '*ALL'",
+            "default": "*ALL"
+          },
+          {
+            "name": "row_limit",
+            "type": "integer",
+            "description": "Maximum number of jobs to return (1-200)",
+            "default": 50
+          }
+        ]
+      },
+      "stack_info": {
+        "description": "Display the call stack for a job's initial thread via\nQSYS2.STACK_INFO. Returns ordinal position, program name\nand library, module, procedure, statement identifiers,\nactivation group, and request level \u2014 equivalent to DSPJOB\noption 11. Use to debug hung, looping, or MSGW jobs by\nseeing exactly where execution is stopped. Requires the\nqualified job name (number/user/name) \u2014 find it first with\njob_info or list_active_jobs. Authority: *JOBCTL or\nQIBM_SERVICE_THREAD needed for other users' jobs.\n",
+        "parameters": [
+          {
+            "name": "job_name",
+            "type": "string",
+            "description": "Qualified job name (e.g., '123456/MYUSER/MYJOB')",
+            "required": true
+          }
+        ]
+      },
+      "sqlstate_info": {
+        "description": "Decode a 5-character SQLSTATE into its human-readable meaning\nand corresponding SQLCODE(s) from QSYS2.SQLSTATE_INFO. One\nSQLSTATE can map to multiple SQLCODEs. Use as the first step\nwhen a program or query returns an SQLSTATE error. For the\nfull message text of a specific SQLCODE, follow up with\nsqlcode_info. Example: SQLSTATE '42704' means \"object not\nfound\" and maps to SQLCODE -204.\nRequires IBM i 7.5 or later. On older systems this tool will\nreturn an error.\n",
+        "parameters": [
+          {
+            "name": "sqlstate",
+            "type": "string",
+            "description": "5-character SQLSTATE value to look up (e.g., '42601', '42704')",
+            "required": true,
+            "minLength": 5,
+            "maxLength": 5
+          }
+        ]
+      },
+      "sqlcode_info": {
+        "description": "Retrieve the full message text, cause, and recovery details\nfor a specific SQLCODE via SYSTOOLS.SQLCODE_INFO. Returns\nthe message from the QSQLMSG message file. Use after\nsqlstate_info to get the complete error explanation, or\ndirectly when a job log shows a numeric SQLCODE (e.g.,\n-204, -811). Negative SQLCODEs are errors; positive are\nwarnings; 0 means success.\n",
+        "parameters": [
+          {
+            "name": "sqlcode",
+            "type": "integer",
+            "description": "SQLCODE value to look up (e.g., -104, -204, -811)",
+            "required": true
+          }
+        ]
+      }
+    }
   }
 }
