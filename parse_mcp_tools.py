@@ -99,6 +99,21 @@ def parse_yaml_tools(
         if not isinstance(file_toolsets, dict):
             continue
 
+        # Build per-tool metadata lookup from the tools section
+        file_tools = data.get("tools", {})
+        tool_meta_lookup: dict[str, dict[str, Any]] = {}
+        if isinstance(file_tools, dict):
+            for tname, tdef in file_tools.items():
+                if not isinstance(tdef, dict):
+                    continue
+                meta: dict[str, Any] = {}
+                if "description" in tdef:
+                    meta["description"] = tdef["description"]
+                if "parameters" in tdef and isinstance(tdef["parameters"], list):
+                    meta["parameters"] = tdef["parameters"]
+                if meta:
+                    tool_meta_lookup[tname] = meta
+
         for toolset_name, toolset_def in file_toolsets.items():
             if not isinstance(toolset_def, dict):
                 continue
@@ -109,7 +124,7 @@ def parse_yaml_tools(
                 t for t in tools_list if isinstance(t, str) and not t.startswith("#")
             ]
 
-            entry = {
+            entry: dict[str, Any] = {
                 "tools": tools_list,
                 "source": yaml_file.name,
             }
@@ -117,6 +132,13 @@ def parse_yaml_tools(
                 entry["title"] = toolset_def["title"]
             if "description" in toolset_def:
                 entry["description"] = toolset_def["description"]
+
+            # Attach per-tool metadata (description, parameters)
+            tool_metadata = {
+                t: tool_meta_lookup[t] for t in tools_list if t in tool_meta_lookup
+            }
+            if tool_metadata:
+                entry["tool_metadata"] = tool_metadata
 
             if toolset_name in toolsets:
                 all_errors.append(
