@@ -10,6 +10,7 @@ secrets/
 
 # --- Separate services (built as their own images) ---
 agent-ui/
+carbon-ui/
 system-ui/
 services/
 
@@ -28,6 +29,12 @@ tmp/
 Users/
 artifacts/
 .worktrees/
+.project/
+.planning/
+.logs/
+.ibmi-mcp-server/
+*.md
+.gitignore
 
 # --- Build artifacts & caches ---
 .git
