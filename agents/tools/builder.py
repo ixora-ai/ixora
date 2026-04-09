@@ -175,6 +175,7 @@ class AgentBuilderTools(Toolkit):
                     {"name": "describe", "description": "Generate DDL for an object"},
                     {"name": "validate_sql", "description": "Validate SQL syntax"},
                 ],
+                "requires_confirmation_tools": ["run_sql"],
             },
         }
         try:
