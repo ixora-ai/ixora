@@ -38,6 +38,10 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
     for proper MCP lifecycle management.
     """
 
+    _initialized: bool
+    server_params: Any
+    session: Any
+
     def __init__(
         self,
         command: Optional[str] = None,

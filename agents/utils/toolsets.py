@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from os import getenv
-from typing import Any
+from typing import Any, TypeAlias
 
 from agno.tools import Toolkit
 from agno.tools.function import Function
@@ -23,7 +23,7 @@ from auth.context import MCP_AUTH_MODE
 logger = logging.getLogger(__name__)
 
 # Union matching agno's Agent/Team ``tools`` parameter.
-ToolType = Toolkit | Callable[..., Any] | Function | dict[str, Any]
+ToolType: TypeAlias = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 
 
 def exa_tools() -> MCPTools:

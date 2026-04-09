@@ -119,12 +119,9 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 # ---------------------------------------------------------------------------
 
 ENABLE_BUILDER = bool(getenv("IXORA_ENABLE_BUILDER", ""))
-USER_TOOLS_DIR = Path(
-    getenv("IXORA_USER_TOOLS_DIR", "/data/user_tools")
-)
+USER_TOOLS_DIR = Path(getenv("IXORA_USER_TOOLS_DIR", "/data/user_tools"))
 IBMI_CLI = getenv("IBMI_CLI", "ibmi")
 IBMI_CLI_TIMEOUT = int(getenv("IBMI_CLI_TIMEOUT", "120"))
 
 if ENABLE_BUILDER:
     USER_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
-

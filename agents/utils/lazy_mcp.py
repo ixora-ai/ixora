@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 import warnings
 
+from typing import Any
+
 from agno.tools.function import Function
 from agno.tools.mcp import MCPTools, SSEClientParams, StreamableHTTPClientParams
 
@@ -28,6 +30,7 @@ class LazyMCPTools(MCPTools):
     """
 
     _real_connected: bool = False
+    server_params: Any
 
     # ------------------------------------------------------------------
     # connect() — called by Agno at startup AND before each agent run
