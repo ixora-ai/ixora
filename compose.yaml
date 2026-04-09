@@ -100,6 +100,11 @@ services:
     volumes:
       - .:/app
       - agentos-data:/data
+      - type: bind
+        source: ${HOME}/.ixora/user_tools
+        target: /data/user_tools
+        bind:
+          create_host_path: true
     env_file:
       - .env
     environment:
@@ -123,6 +128,12 @@ services:
       MCP_URL: http://ibmi-mcp-server:3010/mcp
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
       A2A_INTERFACE: "${A2A_INTERFACE:-false}"
+      # Agent builder (local only)
+      IXORA_ENABLE_BUILDER: "true"
+      DB2i_HOST: ${DB2i_HOST:-}
+      DB2i_USER: ${DB2i_USER:-}
+      DB2i_PASS: ${DB2i_PASS:-}
+      DB2_PORT: ${DB2_PORT:-8076}
     depends_on:
       agentos-db:
         condition: service_started

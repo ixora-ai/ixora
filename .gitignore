@@ -29,6 +29,11 @@ htmlcov/
 .cache
 
 # =========================
+# IBM i CLI runtime artifacts
+# =========================
+.ibmi-mcp-server/
+
+# =========================
 # Virtual envs + secrets
 # =========================
 .venv/
