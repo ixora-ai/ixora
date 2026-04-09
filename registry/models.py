@@ -19,5 +19,7 @@ def create_model_entries() -> list[Model]:
     for model_id in (DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID):
         if model_id not in seen:
             seen.add(model_id)
-            models.append(get_model(model=model_id))
+            model = get_model(model=model_id)
+            if model is not None:
+                models.append(model)
     return models
