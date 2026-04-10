@@ -42,8 +42,7 @@ services:
       - agentos
 
   ibmi-mcp-server:
-    # Version should match Dockerfile.mcp and Dockerfile.mcp-tools
-    image: ghcr.io/ibm/ibmi-mcp-server:v0.4.5
+    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.4.5}
     container_name: ibmi-mcp-server
     restart: unless-stopped
     ports:

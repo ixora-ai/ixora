@@ -1,4 +1,5 @@
-FROM ghcr.io/ibm/ibmi-mcp-server:v0.4.5
+ARG MCP_SERVER_VERSION=v0.4.5
+FROM ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION}
 
 COPY tools/ /usr/src/app/tools/
 

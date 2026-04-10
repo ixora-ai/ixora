@@ -83,6 +83,7 @@ echo ""
 MCP_VARS=(
     # Build
     --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp"
+    --variables "MCP_SERVER_VERSION=${MCP_SERVER_VERSION:-v0.4.5}"
 
     # IBM i connection
     --variables "DB2i_HOST=${DB2i_HOST}"
