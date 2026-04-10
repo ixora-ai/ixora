@@ -7,25 +7,9 @@
 #    Usage: ./scripts/railway_up.sh
 #
 #    Prerequisites:
-#      - Railway CLI installed
-#      - Logged in via `railway login`
-#      - Environment vars set (or in .env):
-#          ANTHROPIC_API_KEY  - required
-#          DB2i_HOST          - IBM i hostname
-#          DB2i_USER          - IBM i user profile
-#          DB2i_PASS          - IBM i password
-#          OS_SECURITY_KEY    - optional, legacy single-token auth
-#          AUTH_MASTER_KEY    - optional, bootstraps API key auth (recommended)
-#          AUTH_RATE_LIMIT    - optional, rate limit (default: 100/60)
-#          MCP_AUTH_MODE      - set to "ibmi" for multi-user IBM i auth
-#          AUTH_ENCRYPTION_KEY - required when MCP_AUTH_MODE=ibmi
-#          IBMI_AUTH_KEY_ID   - optional, key ID for MCP auth (default: ixora)
-#          IBMI_AUTH_PRIVATE_KEY_B64 - required when MCP_AUTH_MODE=ibmi
-#          IBMI_AUTH_PUBLIC_KEY_B64  - required when MCP_AUTH_MODE=ibmi
-#          OPENAI_API_KEY     - optional, used for embeddings
-#          SLACK_TOKEN        - optional, enables Slack tools for agents
-#          DEPLOY_RAG         - set to "true" to deploy OpenSearch + RAG API
-#          DEPLOY_SYSTEM_UI   - set to "true" to deploy System UI dashboard
+#      - Railway CLI installed and logged in (`railway login`)
+#      - Production vars in .env.railway (or .env as fallback)
+#        See example.env.railway for the full template.
 #
 ############################################################################
 
@@ -49,12 +33,17 @@ cat << 'BANNER'
 BANNER
 echo -e "${NC}"
 
-# Load .env if it exists
-if [[ -f .env ]]; then
+# Load environment: .env.railway preferred, .env as fallback
+if [[ -f .env.railway ]]; then
+    set -a
+    source .env.railway
+    set +a
+    echo -e "${DIM}Loaded .env.railway${NC}"
+elif [[ -f .env ]]; then
     set -a
     source .env
     set +a
-    echo -e "${DIM}Loaded .env${NC}"
+    echo -e "${DIM}Loaded .env (no .env.railway found)${NC}"
 fi
 
 # Preflight

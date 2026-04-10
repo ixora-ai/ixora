@@ -32,34 +32,65 @@ https://<domain>.up.railway.app
 └── /full           → full.yaml (all agents, teams, workflows)
 ```
 
+## First Deployment
+
+Step-by-step guide for deploying Ixora to Railway for the first time.
+
+### 1. Install prerequisites
+
+```bash
+npm install -g @railway/cli    # or: brew install railway
+railway login
+```
+
+Ensure your IBM i system has [Mapepire](https://mapepire.github.io) running on port 8076.
+
+### 2. Configure environment
+
+```bash
+cp example.env.railway .env.railway
+```
+
+Edit `.env.railway` and set at minimum:
+
+| Variable | Section | Required |
+|----------|---------|----------|
+| `ANTHROPIC_API_KEY` | `[api]` | Yes |
+| `DB2i_HOST` | `[mcp]` | Yes |
+| `DB2i_USER` | `[mcp]` | Yes |
+| `DB2i_PASS` | `[mcp]` | Yes |
+
+See `example.env.railway` for the full template with optional auth, integrations, and deploy flags.
+
+### 3. Deploy
+
+```bash
+./scripts/railway_up.sh
+```
+
+The script creates a Railway project, deploys PgVector + MCP server + API, and outputs the public URL (~3-5 minutes).
+
+### 4. Verify
+
+```bash
+curl -s https://<your-domain>.up.railway.app/healthz
+# {"status":"ok","instances_count":1}
+```
+
+### 5. Optional services
+
+Set these in `.env.railway` under `[deploy]` before running `railway_up.sh`:
+
+- `DEPLOY_SYSTEM_UI=true` — admin dashboard for API keys and IBM i connections
+- `DEPLOY_RAG=true` — OpenSearch + RAG API for knowledge retrieval
+
+Or deploy them later — see the System UI and RAG sections below.
+
 ## Prerequisites
 
 - [Railway CLI](https://docs.railway.app/guides/cli) installed and logged in
 - IBM i system with [Mapepire](https://mapepire.github.io) running on port 8076
-- Environment variables set in `.env`:
-
-```bash
-# Required
-ANTHROPIC_API_KEY=sk-ant-***
-DB2i_HOST=your-ibmi-hostname
-DB2i_USER=your-ibmi-user
-DB2i_PASS=your-ibmi-password
-
-# Authentication (recommended)
-AUTH_MASTER_KEY=ixr_***              # Admin API key
-AUTH_ENCRYPTION_KEY=***              # Fernet key for credential encryption
-
-# Multi-user auth (optional — per-user IBM i connections)
-MCP_AUTH_MODE=ibmi
-IBMI_AUTH_PRIVATE_KEY_B64=***        # Base64-encoded RSA private key
-IBMI_AUTH_PUBLIC_KEY_B64=***         # Base64-encoded RSA public key
-
-# Optional features
-EXA_API_KEY=***                      # Exa web research
-SLACK_TOKEN=***                      # Slack integration
-DEPLOY_RAG=true                      # Deploy OpenSearch + RAG API
-DEPLOY_SYSTEM_UI=true                # Deploy admin dashboard
-```
+- Production vars in `.env.railway` (copy from `example.env.railway`)
 
 ## Quick Start
 
@@ -68,14 +99,6 @@ DEPLOY_SYSTEM_UI=true                # Deploy admin dashboard
 ```bash
 ./scripts/railway_up.sh
 ```
-
-The script:
-1. Initializes a Railway project named `ixora`
-2. Deploys a PgVector database
-3. Creates and deploys the MCP server service
-4. Creates and deploys the API service
-5. Creates a public domain for the API
-6. Optionally deploys System UI and/or RAG services
 
 ### Multi-Instance
 
@@ -87,9 +110,12 @@ Same as `railway_up.sh` but sets `AGENTOS_APP=app.multi_main:app` for path-based
 
 ### Subsequent Deploys
 
+The `ixora` API service auto-deploys on commits to main. For other services:
+
 ```bash
-railway up --service ixora -d              # API only
-railway up --service ibmi-mcp-server -d    # MCP server only
+./scripts/railway_redeploy.sh mcp              # Redeploy MCP server
+./scripts/railway_redeploy.sh system-ui        # Redeploy System UI
+./scripts/railway_redeploy.sh all              # Redeploy everything
 ```
 
 ### Switching Between Modes
@@ -256,11 +282,65 @@ railway logs --service ibmi-mcp-server | grep "entrypoint"
 
 > **Note:** The agent run endpoint expects `multipart/form-data` (use `-F`), not JSON (not `-d`).
 
-## Redeploying Services
+## Environment Variable Management
+
+### The .env split
+
+| File | Purpose | Git-tracked |
+|------|---------|-------------|
+| `example.env` | Local dev template | Yes |
+| `.env` | Local dev values (Docker Compose) | No |
+| `example.env.railway` | Railway production template | Yes |
+| `.env.railway` | Railway production values | No |
+
+### Syncing variables to Railway
+
+After changing values in `.env.railway`, sync them to Railway services:
 
 ```bash
-./scripts/railway_redeploy.sh api              # Redeploy API only
-./scripts/railway_redeploy.sh mcp              # Redeploy MCP server only
+./scripts/railway_env.sh              # Sync all services
+./scripts/railway_env.sh api          # Sync API vars only
+./scripts/railway_env.sh mcp          # Sync MCP server vars only
+./scripts/railway_env.sh mcp api      # Sync MCP + API
+```
+
+The script reads `# [service]` section markers in `.env.railway` to route each variable to the correct Railway service. Variables are set with `--skip-deploys` to avoid triggering a deploy per variable. Redeploy affected services after syncing:
+
+```bash
+./scripts/railway_redeploy.sh mcp api
+```
+
+### Section markers
+
+`.env.railway` uses `# [service]` comments to associate variables with Railway services:
+
+```bash
+# [mcp] — ibmi-mcp-server
+DB2i_HOST=my-ibmi.example.com
+LOG_LEVEL=error
+
+# [api] — ixora
+ANTHROPIC_API_KEY=sk-ant-***
+LOG_LEVEL=ERROR
+```
+
+Variables before any marker default to the `api` service. The `# [deploy]` section is skipped by `railway_env.sh` — those flags are only read by `railway_up.sh`.
+
+### What not to sync
+
+Variables set once by `railway_up.sh` as Railway service references should **not** be in `.env.railway`:
+
+- `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE` (Railway pgvector references)
+- `MCP_URL`, `MCP_UPSTREAM_URL`, `RAG_API_URL` (Railway internal DNS references)
+- `RAILWAY_DOCKERFILE_PATH`, `PORT`, `RUNTIME_ENV`, `WAIT_FOR_DB`
+- All `RAILWAY_*` auto-injected variables
+
+## Redeploying Services
+
+The `ixora` API auto-deploys on commits to main. For other services:
+
+```bash
+./scripts/railway_redeploy.sh mcp              # Redeploy MCP server
 ./scripts/railway_redeploy.sh mcp api          # Redeploy MCP + API
 ./scripts/railway_redeploy.sh system-ui        # Redeploy System UI
 ./scripts/railway_redeploy.sh all              # Redeploy everything
@@ -280,7 +360,6 @@ Service name mapping:
 Or use Railway CLI directly:
 
 ```bash
-railway up --service ixora -d
 railway up --service ibmi-mcp-server -d
 railway logs --service ixora
 railway domain --service ixora
@@ -302,6 +381,8 @@ railway domain --service ixora
 | `scripts/railway_up.sh` | One-shot deploy script (single-instance) |
 | `scripts/railway_multi_up.sh` | One-shot deploy script (multi-instance) |
 | `scripts/railway_redeploy.sh` | Redeploy one or more services from local code |
+| `scripts/railway_env.sh` | Sync `.env.railway` variables to Railway services |
+| `example.env.railway` | Production environment template for Railway |
 
 ## Environment Variables Reference
 
