@@ -35,6 +35,14 @@ uv run python -m app.main                    # API server
 uv run python cli.py --agent text2sql        # Agent REPL
 ```
 
+```bash
+# Shortcuts (Makefile)
+make validate                         # Lint + type-check + test
+make fmt                              # Auto-format
+make tools                            # Regenerate toolsets.json
+make up / make down / make restart    # Docker management
+```
+
 ## Architecture
 
 ```

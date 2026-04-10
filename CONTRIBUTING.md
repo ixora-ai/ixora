@@ -520,6 +520,15 @@ All blocks are defined in `agents/utils/common.py`:
 ./scripts/validate.sh    # ruff check + mypy
 ```
 
+A `Makefile` in the repo root provides shortcuts for common commands:
+
+```bash
+make validate            # Lint + type-check + test
+make fmt                 # Auto-format
+make tools               # Regenerate toolsets.json
+make up / make down      # Docker management
+```
+
 ### Conventions
 
 - **Always use `uv run`** for all Python commands (`uv run python`, `uv run ruff`, `uv run mypy`)
