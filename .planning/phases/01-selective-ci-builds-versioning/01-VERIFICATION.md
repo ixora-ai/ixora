@@ -1,9 +1,14 @@
 ---
 phase: 01-selective-ci-builds-versioning
 verified: 2026-04-11T21:30:00Z
-status: gaps_found
-score: 4/5
-overrides_applied: 0
+status: passed
+score: 5/5
+overrides_applied: 1
+overrides:
+  - truth: "All GitHub Actions use current major versions (checkout v6, build-push-action v7, setup-buildx v4, login-action v4, setup-qemu v4, metadata-action v6)"
+    reason: "docker/metadata-action was never used in this workflow — no upgrade path exists. All five actions that ARE used are at current major versions. CI-05 intent is fully satisfied. Plan authoring error."
+    accepted_by: "adamshedivy"
+    accepted_at: "2026-04-11T22:00:00Z"
 gaps:
   - truth: "All GitHub Actions use current major versions (checkout v6, build-push-action v7, setup-buildx v4, login-action v4, setup-qemu v4, metadata-action v6)"
     status: failed
@@ -20,8 +25,8 @@ gaps:
 **Phase Goal:** CI pipeline only rebuilds images for services that actually changed, re-tags unchanged images, and publishes a version manifest — cutting ~70% of build time while maintaining the invariant that every release tag resolves for every image
 
 **Verified:** 2026-04-11T21:30:00Z
-**Status:** gaps_found
-**Re-verification:** No — initial verification
+**Status:** passed (override applied)
+**Re-verification:** Override accepted — metadata-action not used in workflow
 
 ---
 
@@ -35,7 +40,7 @@ gaps:
 | 2 | Unchanged images are re-tagged with the new version without rebuild | VERIFIED | `retag` job at lines 305-361 uses `docker buildx imagetools create` (manifest-level copy, no layer pull) with per-step conditionals `if: needs.detect-changes.outputs.*_changed != 'true'` for all four images |
 | 3 | Shared file changes (tools/*.yaml) trigger rebuilds of both ixora-api and ixora-mcp-server | VERIFIED | `api` filter includes `'tools/**'` (line 99); `mcp` filter includes `'tools/*.yaml'` and `'tools/toolsets.json'` (lines 106-107). Both filters independently cover the shared tool files. |
 | 4 | Infrastructure file changes (.github/workflows/**, Dockerfile*, compose files) trigger rebuild of all images | VERIFIED | `infra` filter at lines 111-116 covers `.github/workflows/**`, `Dockerfile*`, `compose.yaml`, `compose.auth.yaml`, `deploy/docker-compose.yml`. The `Compute build matrix` step (lines 133-135) sets all four service flags to `true` when `INFRA=true`. |
-| 5 | All GitHub Actions use current major versions (checkout v6, build-push-action v7, setup-buildx v4, login-action v4, setup-qemu v4, metadata-action v6) | FAILED | Five of six named actions are at current major versions and verified in the workflow. `docker/metadata-action@v6` is listed in the must-have but was never present in this workflow (old or new). The action is not used. See gap note below. |
+| 5 | All GitHub Actions use current major versions (checkout v6, build-push-action v7, setup-buildx v4, login-action v4, setup-qemu v4, metadata-action v6) | OVERRIDE | All five actions used in the workflow are at current major versions. `docker/metadata-action` was never used — plan authoring error. Override accepted. |
 | 6 | dorny/paths-filter is SHA-pinned to fbd0ab8f3e69293af611ebaee6363fc25e6d187d | VERIFIED | Line 85: `uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d  # v4.0.1` |
 | 7 | First release with no prior tag force-builds all images | VERIFIED | Lines 73-79: when `PREV_TAG` is empty, `force_build=true` is output. Lines 129-131 in `Compute build matrix` set all four service flags to `true` when `FORCE=true`, ensuring all images enter the build matrix. |
 | 8 | A versions.json manifest is published as a GitHub Release asset after every tag push | VERIFIED | `publish-manifest` job at lines 472-584 generates `versions.json` via `generate_entry` + `jq -n`, then uploads via `softprops/action-gh-release@v2` with `if: always() && startsWith(github.ref, 'refs/tags/v')` |
