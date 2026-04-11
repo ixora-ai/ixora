@@ -104,3 +104,16 @@ Detailed docs in [`docs/`](docs/):
 - **`.project/`**: Gitignored scratch space for drafts and generated artifacts
 
 The `_archive/` directory contains experimental agents not in the main inventory.
+
+## CI Pipeline
+
+The `docker-images.yml` workflow uses selective builds — only rebuilds images for services whose source files changed since the previous tag. Unchanged images are re-tagged (zero rebuild).
+
+**Change detection filters** (dorny/paths-filter, SHA-pinned):
+- `api`: `app/`, `agents/`, `auth/`, `db/`, `tools/`, `Dockerfile`, `pyproject.toml`
+- `ui`: `carbon-ui/`
+- `mcp`: `tools/*.yaml`, `tools/toolsets.json`, `Dockerfile.mcp-tools`
+- `db`: `Dockerfile.pgvector`
+- `infra`: `.github/workflows/**`, `Dockerfile*`, compose files — triggers full rebuild
+
+**Release assets**: `versions.json` (per-image digests + changed flags) and `ixora.sh` uploaded to each GitHub Release.
