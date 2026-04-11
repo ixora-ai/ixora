@@ -497,7 +497,14 @@ jobs:
             local image="ghcr.io/${NAMESPACE}/${name}"
             local digest
             digest=$(docker buildx imagetools inspect "${image}:${TAG}" \
-              --format '{{json .Manifest}}' | jq -r '.digest')
+              --format '{{json .Manifest}}' | jq -r '.digest') || {
+              echo "ERROR: Failed to inspect ${image}:${TAG}" >&2
+              exit 1
+            }
+            if [ -z "$digest" ] || [ "$digest" = "null" ]; then
+              echo "ERROR: No digest found for ${image}:${TAG}" >&2
+              exit 1
+            fi
             jq -n \
               --arg image "$image" \
               --arg tag "$TAG" \
