@@ -31,8 +31,8 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans:** 2 plans
 
 Plans:
-- [ ] 01-01-PLAN.md -- Selective builds: change detection, conditional build matrix, re-tagging, action upgrades
-- [ ] 01-02-PLAN.md -- Version manifest: generate and publish versions.json with per-image digests and change flags
+- [x] 01-01-PLAN.md -- Selective builds: change detection, conditional build matrix, re-tagging, action upgrades
+- [x] 01-02-PLAN.md -- Version manifest: generate and publish versions.json with per-image digests and change flags
 
 ### Phase 2: Release Automation
 **Goal**: Releasing a new version is a single command (or automatic on merge) that leverages the selective build pipeline -- no manual image verification, no multi-step process
