@@ -1,5 +1,5 @@
 # ===============================================================
-# Multiplatform Docker Build Workflow
+# Multiplatform Docker Build Workflow (Selective)
 # ===============================================================
 #
 # Builds container images for multiple architectures:
@@ -8,9 +8,18 @@
 #   - linux/ppc64le (QEMU emulation on ubuntu-latest)
 #
 # Pipeline:
-#   1. Build platform images in parallel (3 images x 3 platforms)
-#   2. Create multiplatform manifests (one per image)
-#   3. Attach ixora.sh to release (on release only)
+#   1. Detect which services changed since previous tag
+#   2. Build only changed service images in parallel
+#   3. Re-tag unchanged images with new version (zero rebuild)
+#   4. Create multiplatform manifests
+#   5. Attach ixora.sh to release (on release only)
+#
+# Job dependency graph:
+#   detect-changes
+#     +---> build (if has_builds) ---> manifest (for built images)
+#     +---> build-db (if db_changed) ---> manifest-single-arch
+#     +---> retag (if not force_build, after build completes)
+#     +---> attach-script (on release event, unchanged)
 #
 # ===============================================================
 
@@ -32,6 +41,119 @@ env:
 
 jobs:
   # ---------------------------------------------------------------
+  # Detect which services changed since previous tag
+  # ---------------------------------------------------------------
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      ui: ${{ steps.filter.outputs.ui }}
+      mcp: ${{ steps.filter.outputs.mcp }}
+      db: ${{ steps.filter.outputs.db }}
+      infra: ${{ steps.filter.outputs.infra }}
+      force_build: ${{ steps.prev-tag.outputs.force_build }}
+      prev_tag: ${{ steps.prev-tag.outputs.prev_tag }}
+      build_images: ${{ steps.matrix.outputs.build_images }}
+      has_builds: ${{ steps.matrix.outputs.has_builds }}
+      api_changed: ${{ steps.matrix.outputs.api_changed }}
+      ui_changed: ${{ steps.matrix.outputs.ui_changed }}
+      mcp_changed: ${{ steps.matrix.outputs.mcp_changed }}
+      db_changed: ${{ steps.matrix.outputs.db_changed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Get previous tag
+        id: prev-tag
+        run: |
+          CURRENT_TAG="${GITHUB_REF_NAME}"
+          PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${CURRENT_TAG}$" | head -1)
+          if [ -z "$PREV_TAG" ]; then
+            echo "force_build=true" >> $GITHUB_OUTPUT
+            echo "prev_tag=" >> $GITHUB_OUTPUT
+          else
+            echo "force_build=false" >> $GITHUB_OUTPUT
+            echo "prev_tag=${PREV_TAG}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Detect changed paths
+        if: steps.prev-tag.outputs.force_build == 'false'
+        id: filter
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d  # v4.0.1
+        with:
+          base: ${{ steps.prev-tag.outputs.prev_tag }}
+          filters: |
+            api:
+              - 'app/**'
+              - 'agents/**'
+              - 'auth/**'
+              - 'db/**'
+              - 'knowledge/**'
+              - 'learnings/**'
+              - 'teams/**'
+              - 'workflows/**'
+              - 'scripts/**'
+              - 'tools/**'
+              - 'Dockerfile'
+              - 'requirements*.txt'
+              - 'pyproject.toml'
+            ui:
+              - 'carbon-ui/**'
+            mcp:
+              - 'tools/*.yaml'
+              - 'tools/toolsets.json'
+              - 'Dockerfile.mcp-tools'
+            db:
+              - 'Dockerfile.pgvector'
+            infra:
+              - '.github/workflows/**'
+              - 'Dockerfile*'
+              - 'compose.yaml'
+              - 'compose.auth.yaml'
+              - 'deploy/docker-compose.yml'
+
+      - name: Compute build matrix
+        id: matrix
+        run: |
+          FORCE="${{ steps.prev-tag.outputs.force_build }}"
+          INFRA="${{ steps.filter.outputs.infra }}"
+          API="${{ steps.filter.outputs.api }}"
+          UI="${{ steps.filter.outputs.ui }}"
+          MCP="${{ steps.filter.outputs.mcp }}"
+          DB="${{ steps.filter.outputs.db }}"
+
+          # Default all to true on force build
+          if [ "$FORCE" = "true" ]; then
+            API="true"; UI="true"; MCP="true"; DB="true"
+          fi
+
+          # Infra changes force all rebuilds
+          if [ "$INFRA" = "true" ]; then
+            API="true"; UI="true"; MCP="true"; DB="true"
+          fi
+
+          BUILD_IMAGES="[]"
+          if [ "$API" = "true" ]; then
+            BUILD_IMAGES=$(echo "$BUILD_IMAGES" | jq -c '. + [{"name":"ixora-api","dockerfile":"Dockerfile","context":"."}]')
+          fi
+          if [ "$UI" = "true" ]; then
+            BUILD_IMAGES=$(echo "$BUILD_IMAGES" | jq -c '. + [{"name":"ixora-ui","dockerfile":"carbon-ui/Dockerfile","context":"carbon-ui"}]')
+          fi
+          if [ "$MCP" = "true" ]; then
+            BUILD_IMAGES=$(echo "$BUILD_IMAGES" | jq -c '. + [{"name":"ixora-mcp-server","dockerfile":"Dockerfile.mcp-tools","context":"."}]')
+          fi
+
+          echo "build_images=${BUILD_IMAGES}" >> $GITHUB_OUTPUT
+          echo "has_builds=$([ "$BUILD_IMAGES" != "[]" ] && echo true || echo false)" >> $GITHUB_OUTPUT
+
+          # Compute effective per-service changed flags (incorporating force_build and infra)
+          echo "api_changed=${API}" >> $GITHUB_OUTPUT
+          echo "ui_changed=${UI}" >> $GITHUB_OUTPUT
+          echo "mcp_changed=${MCP}" >> $GITHUB_OUTPUT
+          echo "db_changed=${DB}" >> $GITHUB_OUTPUT
+
+  # ---------------------------------------------------------------
   # Attach deploy script to release
   # ---------------------------------------------------------------
   attach-script:
@@ -40,16 +162,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Attach ixora.sh to release
         run: gh release upload "${{ github.event.release.tag_name }}" deploy/ixora.sh --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # ---------------------------------------------------------------
-  # Build each image × platform in parallel
+  # Build each changed image x platform in parallel
   # ---------------------------------------------------------------
   build:
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.has_builds == 'true'
     runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
@@ -57,29 +181,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - name: ixora-api
-            dockerfile: Dockerfile
-            context: .
-          - name: ixora-ui
-            dockerfile: carbon-ui/Dockerfile
-            context: carbon-ui
-          - name: ixora-mcp-server
-            dockerfile: Dockerfile.mcp-tools
-            context: .
-          - name: ixora-db
-            dockerfile: Dockerfile.pgvector
-            context: .
-            ppc64le_only: true
-        exclude:
-          - image:
-              ppc64le_only: true
-            platform:
-              suffix: amd64
-          - image:
-              ppc64le_only: true
-            platform:
-              suffix: arm64
+        image: ${{ fromJSON(needs.detect-changes.outputs.build_images) }}
         platform:
           - arch: linux/amd64
             runner: ubuntu-latest
@@ -94,7 +196,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Extract version tag
         id: tag
@@ -108,22 +210,22 @@ jobs:
 
       - name: Set up QEMU
         if: matrix.platform.qemu
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
         with:
           platforms: ${{ matrix.platform.arch }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.dockerfile }}
@@ -141,17 +243,134 @@ jobs:
           provenance: false
 
   # ---------------------------------------------------------------
-  # Create multiplatform manifests
+  # Build ixora-db (ppc64le-only)
+  # ---------------------------------------------------------------
+  build-db:
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.db_changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Extract version tag
+        id: tag
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="dev-$(echo ${{ github.sha }} | cut -c1-7)"
+          fi
+          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: linux/ppc64le
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.pgvector
+          platforms: linux/ppc64le
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/ixora-db:ppc64le-${{ steps.tag.outputs.tag }}
+          cache-from: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cache/ixora-db:ppc64le
+            type=gha,scope=ixora-db-ppc64le
+          cache-to: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cache/ixora-db:ppc64le,mode=max
+            type=gha,mode=max,scope=ixora-db-ppc64le
+          provenance: false
+
+  # ---------------------------------------------------------------
+  # Re-tag unchanged images with new version (zero rebuild)
+  # ---------------------------------------------------------------
+  retag:
+    needs: [detect-changes, build]
+    if: always() && needs.detect-changes.outputs.force_build == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Re-tag ixora-api
+        if: needs.detect-changes.outputs.api_changed != 'true'
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}/ixora-api"
+          PREV_TAG="${{ needs.detect-changes.outputs.prev_tag }}"
+          NEW_TAG="${{ github.ref_name }}"
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${NEW_TAG}" \
+            "${IMAGE}:${PREV_TAG}"
+
+      - name: Re-tag ixora-ui
+        if: needs.detect-changes.outputs.ui_changed != 'true'
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}/ixora-ui"
+          PREV_TAG="${{ needs.detect-changes.outputs.prev_tag }}"
+          NEW_TAG="${{ github.ref_name }}"
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${NEW_TAG}" \
+            "${IMAGE}:${PREV_TAG}"
+
+      - name: Re-tag ixora-mcp-server
+        if: needs.detect-changes.outputs.mcp_changed != 'true'
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}/ixora-mcp-server"
+          PREV_TAG="${{ needs.detect-changes.outputs.prev_tag }}"
+          NEW_TAG="${{ github.ref_name }}"
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${NEW_TAG}" \
+            "${IMAGE}:${PREV_TAG}"
+
+      - name: Re-tag ixora-db
+        if: needs.detect-changes.outputs.db_changed != 'true'
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.NAMESPACE }}/ixora-db"
+          PREV_TAG="${{ needs.detect-changes.outputs.prev_tag }}"
+          NEW_TAG="${{ github.ref_name }}"
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${NEW_TAG}" \
+            "${IMAGE}:${PREV_TAG}"
+
+  # ---------------------------------------------------------------
+  # Create multiplatform manifests (for built images only)
   # ---------------------------------------------------------------
   manifest:
-    needs: build
+    needs: [detect-changes, build]
+    if: needs.detect-changes.outputs.has_builds == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     strategy:
       matrix:
-        image: [ixora-api, ixora-ui, ixora-mcp-server]
+        image: ${{ fromJSON(needs.detect-changes.outputs.build_images) }}
 
     steps:
       - name: Extract version tag
@@ -165,10 +384,10 @@ jobs:
           echo "tag=${TAG}" >> $GITHUB_OUTPUT
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -177,28 +396,26 @@ jobs:
       - name: Create and push manifest
         run: |
           TAG=${{ steps.tag.outputs.tag }}
-          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
-
+          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image.name }}
           IMAGES="${IMAGE}:amd64-${TAG} ${IMAGE}:arm64-${TAG} ${IMAGE}:ppc64le-${TAG}"
-
           TAGS="--tag ${IMAGE}:${TAG}"
           if [ "${{ github.event_name }}" = "release" ]; then
             TAGS="${TAGS} --tag ${IMAGE}:latest"
           fi
-
           docker buildx imagetools create ${TAGS} ${IMAGES}
 
       - name: Inspect manifest
         run: |
           TAG=${{ steps.tag.outputs.tag }}
-          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
+          IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image.name }}
           docker buildx imagetools inspect "${IMAGE}:${TAG}"
 
   # ---------------------------------------------------------------
   # Create single-arch manifests (ppc64le-only images)
   # ---------------------------------------------------------------
   manifest-single-arch:
-    needs: build
+    needs: [detect-changes, build-db]
+    if: needs.detect-changes.outputs.db_changed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -219,10 +436,10 @@ jobs:
           echo "tag=${TAG}" >> $GITHUB_OUTPUT
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
