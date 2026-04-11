@@ -393,7 +393,18 @@ jobs:
         run: |
           TAG=${{ steps.tag.outputs.tag }}
           IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image.name }}
-          IMAGES="${IMAGE}:amd64-${TAG} ${IMAGE}:arm64-${TAG} ${IMAGE}:ppc64le-${TAG}"
+          IMAGES=""
+          for suffix in amd64 arm64 ppc64le; do
+            if docker buildx imagetools inspect "${IMAGE}:${suffix}-${TAG}" > /dev/null 2>&1; then
+              IMAGES="${IMAGES} ${IMAGE}:${suffix}-${TAG}"
+            else
+              echo "WARNING: ${IMAGE}:${suffix}-${TAG} not found, excluding from manifest"
+            fi
+          done
+          if [ -z "$IMAGES" ]; then
+            echo "ERROR: No platform images found for manifest" >&2
+            exit 1
+          fi
           TAGS="--tag ${IMAGE}:${TAG}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAGS="${TAGS} --tag ${IMAGE}:latest"
