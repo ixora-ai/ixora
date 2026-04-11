@@ -1,0 +1,137 @@
+# ===============================================================
+# Release Workflow
+# ===============================================================
+#
+# Automates the entire release process into a single command:
+#   gh workflow run release.yml -f bump=patch
+#
+# Steps:
+#   1. Determine next version from latest git tag
+#   2. Bump version strings in carbon-ui/package.json and deploy/ixora.sh
+#   3. Commit the version bump to main
+#   4. Create and push a version tag (vX.Y.Z)
+#   5. Create a GitHub Release with auto-generated changelog
+#
+# The tag push triggers docker-images.yml which handles:
+#   - Selective builds (only changed services)
+#   - Re-tagging unchanged images
+#   - Multiplatform manifest creation
+#   - versions.json asset upload to the release
+#
+# Requirements:
+#   - RELEASE_TOKEN repository secret: A fine-grained PAT with
+#     Contents (Read and Write) permission scoped to this repository.
+#     Using RELEASE_TOKEN instead of GITHUB_TOKEN is critical because
+#     GitHub prevents GITHUB_TOKEN pushes from triggering downstream
+#     workflows (to avoid infinite loops). The PAT enables the tag
+#     push to trigger docker-images.yml.
+#
+# ===============================================================
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump type'
+        required: true
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Determine next version
+        id: version
+        run: |
+          CURRENT=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 | sed 's/^v//')
+          if [ -z "$CURRENT" ]; then
+            echo "::error::No valid semver tags found (expected vX.Y.Z format). Create an initial tag first (e.g., v0.0.1)."
+            exit 1
+          fi
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+          case "${{ inputs.bump }}" in
+            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            patch) PATCH=$((PATCH + 1)) ;;
+          esac
+          NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          echo "version=${NEW_VERSION}" >> $GITHUB_OUTPUT
+          echo "tag=v${NEW_VERSION}" >> $GITHUB_OUTPUT
+          echo "prev_tag=v${CURRENT}" >> $GITHUB_OUTPUT
+          echo "### Release Version" >> $GITHUB_STEP_SUMMARY
+          echo "Bumping from v${CURRENT} to v${NEW_VERSION} (${{ inputs.bump }})" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bump version strings
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          # carbon-ui/package.json -- jq for JSON safety
+          jq --arg v "$VERSION" '.version = $v' carbon-ui/package.json > carbon-ui/package.json.tmp
+          mv carbon-ui/package.json.tmp carbon-ui/package.json
+          # deploy/ixora.sh -- sed for shell variable
+          sed -i "s/^SCRIPT_VERSION=.*/SCRIPT_VERSION=\"${VERSION}\"/" deploy/ixora.sh
+          # Verify both files were updated correctly
+          PKG_VER=$(jq -r '.version' carbon-ui/package.json)
+          SCRIPT_VER=$(grep '^SCRIPT_VERSION=' deploy/ixora.sh | sed 's/SCRIPT_VERSION="//' | sed 's/"//')
+          if [ "$PKG_VER" != "$VERSION" ] || [ "$SCRIPT_VER" != "$VERSION" ]; then
+            echo "::error::Version mismatch after bump. package.json=${PKG_VER}, ixora.sh=${SCRIPT_VER}, expected=${VERSION}"
+            exit 1
+          fi
+          echo "Version strings updated to ${VERSION}"
+
+      - name: Commit and tag
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          git add carbon-ui/package.json deploy/ixora.sh
+          git commit -m "chore: bump version to ${VERSION}"
+          git tag "$TAG"
+          git push origin main "$TAG"
+
+      - name: Create GitHub release
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          PREV_TAG="${{ steps.version.outputs.prev_tag }}"
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --generate-notes \
+            --notes-start-tag "$PREV_TAG"
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Summary
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          echo "### Release Created" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **Tag:** ${TAG}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Release:** https://github.com/${{ github.repository }}/releases/tag/${TAG}" >> $GITHUB_STEP_SUMMARY
+          echo "- **CI Build:** docker-images.yml will be triggered by the tag push" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "The docker-images.yml workflow will:" >> $GITHUB_STEP_SUMMARY
+          echo "1. Detect which services changed since the previous tag" >> $GITHUB_STEP_SUMMARY
+          echo "2. Build only changed images, re-tag unchanged ones" >> $GITHUB_STEP_SUMMARY
+          echo "3. Upload versions.json manifest to this release" >> $GITHUB_STEP_SUMMARY
