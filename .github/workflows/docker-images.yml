@@ -562,7 +562,7 @@ jobs:
           printf '%b' "$BODY" > release-body.md
 
       - name: Upload versions.json to release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@c95fe1c2f01ca5c54a4da1ef4ed11cad58c52ea5  # v2.2.2
         with:
           files: versions.json
           body_path: release-body.md
