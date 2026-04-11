@@ -28,7 +28,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A versions.json manifest is published as a GitHub Release asset containing per-image digests and which services changed
   4. All GitHub Actions use current major versions and dorny/paths-filter is SHA-pinned
   5. First release after pipeline migration (no prior tag) force-builds all images successfully
-**Plans**: TBD
+**Plans:** 2 plans
+
+Plans:
+- [ ] 01-01-PLAN.md -- Selective builds: change detection, conditional build matrix, re-tagging, action upgrades
+- [ ] 01-02-PLAN.md -- Version manifest: generate and publish versions.json with per-image digests and change flags
 
 ### Phase 2: Release Automation
 **Goal**: Releasing a new version is a single command (or automatic on merge) that leverages the selective build pipeline -- no manual image verification, no multi-step process
@@ -60,6 +64,6 @@ Phases execute in numeric order: 1 -> 2 -> 3
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Selective CI Builds & Versioning | 0/? | Not started | - |
+| 1. Selective CI Builds & Versioning | 0/2 | Planning complete | - |
 | 2. Release Automation | 0/? | Not started | - |
 | 3. CLI Upgrade Hardening | 0/? | Not started | - |
