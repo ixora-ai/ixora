@@ -590,19 +590,26 @@ jobs:
           # Write to file to handle multiline properly
           printf '%b' "$BODY" > release-body.md
 
-      - name: Upload versions.json to release
-        uses: softprops/action-gh-release@c95fe1c2f01ca5c54a4da1ef4ed11cad58c52ea5  # v2.2.2
-        with:
-          files: versions.json
-          body_path: release-body.md
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Attach ixora.sh to release
+      - name: Upload release assets and update body
         run: |
           TAG="${{ github.ref_name }}"
-          if gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null 2>&1; then
-            gh release upload "$TAG" deploy/ixora.sh --clobber --repo "${{ github.repository }}"
+          REPO="${{ github.repository }}"
+
+          # Create release if it does not exist yet
+          if ! gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --title "$TAG" --notes-file release-body.md
+          fi
+
+          # Upload versions.json
+          gh release upload "$TAG" versions.json --clobber --repo "$REPO"
+
+          # Upload ixora.sh
+          gh release upload "$TAG" deploy/ixora.sh --clobber --repo "$REPO"
+
+          # Append manifest info only if not already present
+          EXISTING=$(gh release view "$TAG" --repo "$REPO" --json body -q '.body')
+          if ! echo "$EXISTING" | grep -q "versions.json"; then
+            gh release edit "$TAG" --repo "$REPO" --notes-file release-body.md
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
