@@ -45,7 +45,7 @@ Plans:
 **Plans:** 1 plan
 
 Plans:
-- [ ] 02-01-PLAN.md -- Release workflow + skill update: workflow_dispatch release.yml with version bump automation, updated /ixora-release skill with selective-build-aware verification
+- [x] 02-01-PLAN.md -- Release workflow + skill update: workflow_dispatch release.yml with version bump automation, updated /ixora-release skill with selective-build-aware verification
 
 ### Phase 3: CLI Upgrade Hardening
 **Goal**: The ixora CLI upgrade path is resilient to partial failures -- images are pulled before config is written, failures trigger rollback, and post-upgrade health checks confirm the system is operational
