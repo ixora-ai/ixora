@@ -116,6 +116,6 @@ The `docker-images.yml` workflow uses selective builds — only rebuilds images 
 - `db`: `Dockerfile.pgvector`
 - `infra`: `.github/workflows/**`, `Dockerfile*`, compose files — triggers full rebuild
 
-**Release workflow**: `release.yml` (`workflow_dispatch`) bumps versions, tags, and creates GitHub Releases. Requires `RELEASE_TOKEN` repo secret (fine-grained PAT with contents:write) for workflow chaining.
+**Release workflow**: `release.yml` (`workflow_dispatch`) bumps versions, tags, creates GitHub Releases, and triggers `docker-images.yml` via workflow_dispatch. No extra secrets needed — uses `GITHUB_TOKEN`.
 
 **Release assets**: `versions.json` (per-image digests + changed flags) uploaded to each GitHub Release.

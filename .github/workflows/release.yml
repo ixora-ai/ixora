@@ -11,20 +11,13 @@
 #   3. Commit the version bump to main
 #   4. Create and push a version tag (vX.Y.Z)
 #   5. Create a GitHub Release with auto-generated changelog
+#   6. Trigger docker-images.yml for selective builds
 #
-# The tag push triggers docker-images.yml which handles:
+# docker-images.yml handles:
 #   - Selective builds (only changed services)
 #   - Re-tagging unchanged images
 #   - Multiplatform manifest creation
 #   - versions.json asset upload to the release
-#
-# Requirements:
-#   - RELEASE_TOKEN repository secret: A fine-grained PAT with
-#     Contents (Read and Write) permission scoped to this repository.
-#     Using RELEASE_TOKEN instead of GITHUB_TOKEN is critical because
-#     GitHub prevents GITHUB_TOKEN pushes from triggering downstream
-#     workflows (to avoid infinite loops). The PAT enables the tag
-#     push to trigger docker-images.yml.
 #
 # ===============================================================
 
@@ -45,6 +38,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: release
@@ -57,7 +51,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_TOKEN }}
 
       - name: Configure git
         run: |
@@ -119,8 +112,14 @@ jobs:
             --title "$TAG" \
             --generate-notes \
             --notes-start-tag "$PREV_TAG"
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Trigger docker builds
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          # GITHUB_TOKEN can trigger workflow_dispatch (explicit GitHub exception
+          # to the "no workflow chaining" rule). Using --ref $TAG so
+          # docker-images.yml sees the tag as GITHUB_REF_NAME.
+          gh workflow run docker-images.yml --ref "$TAG"
 
       - name: Summary
         run: |
@@ -129,7 +128,7 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "- **Tag:** ${TAG}" >> $GITHUB_STEP_SUMMARY
           echo "- **Release:** https://github.com/${{ github.repository }}/releases/tag/${TAG}" >> $GITHUB_STEP_SUMMARY
-          echo "- **CI Build:** docker-images.yml will be triggered by the tag push" >> $GITHUB_STEP_SUMMARY
+          echo "- **CI Build:** docker-images.yml triggered via workflow_dispatch" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "The docker-images.yml workflow will:" >> $GITHUB_STEP_SUMMARY
           echo "1. Detect which services changed since the previous tag" >> $GITHUB_STEP_SUMMARY
