@@ -482,7 +482,7 @@ jobs:
 
           generate_entry() {
             local name=$1
-            local changed=$2
+            local changed=${2:-false}
             local image="ghcr.io/${NAMESPACE}/${name}"
             local digest
             digest=$(docker buildx imagetools inspect "${image}:${TAG}" \
@@ -495,10 +495,10 @@ jobs:
               '{image: $image, tag: $tag, digest: $digest, changed: $changed}'
           }
 
-          API_CHANGED=${{ needs.detect-changes.outputs.api_changed }}
-          UI_CHANGED=${{ needs.detect-changes.outputs.ui_changed }}
-          MCP_CHANGED=${{ needs.detect-changes.outputs.mcp_changed }}
-          DB_CHANGED=${{ needs.detect-changes.outputs.db_changed }}
+          API_CHANGED="${{ needs.detect-changes.outputs.api_changed || 'false' }}"
+          UI_CHANGED="${{ needs.detect-changes.outputs.ui_changed || 'false' }}"
+          MCP_CHANGED="${{ needs.detect-changes.outputs.mcp_changed || 'false' }}"
+          DB_CHANGED="${{ needs.detect-changes.outputs.db_changed || 'false' }}"
 
           jq -n \
             --arg version "$TAG" \
@@ -527,10 +527,10 @@ jobs:
           TAG="${{ github.ref_name }}"
           BODY="## ${TAG}\n\n### Services Changed\n\n"
 
-          API=${{ needs.detect-changes.outputs.api_changed }}
-          UI=${{ needs.detect-changes.outputs.ui_changed }}
-          MCP=${{ needs.detect-changes.outputs.mcp_changed }}
-          DB=${{ needs.detect-changes.outputs.db_changed }}
+          API="${{ needs.detect-changes.outputs.api_changed || 'false' }}"
+          UI="${{ needs.detect-changes.outputs.ui_changed || 'false' }}"
+          MCP="${{ needs.detect-changes.outputs.mcp_changed || 'false' }}"
+          DB="${{ needs.detect-changes.outputs.db_changed || 'false' }}"
 
           if [ "$API" = "true" ]; then
             BODY="${BODY}- **ixora-api** - rebuilt\n"
