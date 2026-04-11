@@ -13,6 +13,7 @@
 #   3. Re-tag unchanged images with new version (zero rebuild)
 #   4. Create multiplatform manifests
 #   5. Attach ixora.sh to release (on release only)
+#   6. Publish versions.json manifest as release asset (on tag push)
 #
 # Job dependency graph:
 #   detect-changes
@@ -20,6 +21,7 @@
 #     +---> build-db (if db_changed) ---> manifest-single-arch
 #     +---> retag (if not force_build, after build completes)
 #     +---> attach-script (on release event, unchanged)
+#     +---> publish-manifest (after all build/retag/manifest jobs, tag push only)
 #
 # ===============================================================
 
@@ -463,3 +465,120 @@ jobs:
           TAG=${{ steps.tag.outputs.tag }}
           IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
           docker buildx imagetools inspect "${IMAGE}:${TAG}"
+
+  # ---------------------------------------------------------------
+  # Publish version manifest as release asset
+  # ---------------------------------------------------------------
+  publish-manifest:
+    needs: [detect-changes, build, build-db, retag, manifest, manifest-single-arch]
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate versions.json
+        run: |
+          TAG="${{ github.ref_name }}"
+          NAMESPACE="${{ github.repository_owner }}"
+
+          generate_entry() {
+            local name=$1
+            local changed=$2
+            local image="ghcr.io/${NAMESPACE}/${name}"
+            local digest
+            digest=$(docker buildx imagetools inspect "${image}:${TAG}" \
+              --format '{{json .Manifest}}' | jq -r '.digest')
+            jq -n \
+              --arg image "$image" \
+              --arg tag "$TAG" \
+              --arg digest "$digest" \
+              --argjson changed "$changed" \
+              '{image: $image, tag: $tag, digest: $digest, changed: $changed}'
+          }
+
+          API_CHANGED=${{ needs.detect-changes.outputs.api_changed }}
+          UI_CHANGED=${{ needs.detect-changes.outputs.ui_changed }}
+          MCP_CHANGED=${{ needs.detect-changes.outputs.mcp_changed }}
+          DB_CHANGED=${{ needs.detect-changes.outputs.db_changed }}
+
+          jq -n \
+            --arg version "$TAG" \
+            --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson api "$(generate_entry ixora-api $API_CHANGED)" \
+            --argjson ui "$(generate_entry ixora-ui $UI_CHANGED)" \
+            --argjson mcp "$(generate_entry ixora-mcp-server $MCP_CHANGED)" \
+            --argjson db "$(generate_entry ixora-db $DB_CHANGED)" \
+            '{
+              version: $version,
+              timestamp: $timestamp,
+              images: {
+                "ixora-api": $api,
+                "ixora-ui": $ui,
+                "ixora-mcp-server": $mcp,
+                "ixora-db": $db
+              }
+            }' > versions.json
+
+          echo "=== versions.json ==="
+          cat versions.json
+
+      - name: Generate release body
+        id: release-body
+        run: |
+          TAG="${{ github.ref_name }}"
+          BODY="## ${TAG}\n\n### Services Changed\n\n"
+
+          API=${{ needs.detect-changes.outputs.api_changed }}
+          UI=${{ needs.detect-changes.outputs.ui_changed }}
+          MCP=${{ needs.detect-changes.outputs.mcp_changed }}
+          DB=${{ needs.detect-changes.outputs.db_changed }}
+
+          if [ "$API" = "true" ]; then
+            BODY="${BODY}- **ixora-api** - rebuilt\n"
+          else
+            BODY="${BODY}- ixora-api - re-tagged (unchanged)\n"
+          fi
+
+          if [ "$UI" = "true" ]; then
+            BODY="${BODY}- **ixora-ui** - rebuilt\n"
+          else
+            BODY="${BODY}- ixora-ui - re-tagged (unchanged)\n"
+          fi
+
+          if [ "$MCP" = "true" ]; then
+            BODY="${BODY}- **ixora-mcp-server** - rebuilt\n"
+          else
+            BODY="${BODY}- ixora-mcp-server - re-tagged (unchanged)\n"
+          fi
+
+          if [ "$DB" = "true" ]; then
+            BODY="${BODY}- **ixora-db** - rebuilt\n"
+          else
+            BODY="${BODY}- ixora-db - re-tagged (unchanged)\n"
+          fi
+
+          BODY="${BODY}\n### Manifest\n\nSee \`versions.json\` release asset for per-image digests."
+
+          # Write to file to handle multiline properly
+          printf '%b' "$BODY" > release-body.md
+
+      - name: Upload versions.json to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: versions.json
+          body_path: release-body.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
