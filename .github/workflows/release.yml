@@ -67,9 +67,9 @@ jobs:
       - name: Determine next version
         id: version
         run: |
-          CURRENT=$(git tag --sort=-v:refname | head -1 | sed 's/^v//')
+          CURRENT=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 | sed 's/^v//')
           if [ -z "$CURRENT" ]; then
-            echo "::error::No existing version tags found. Create an initial tag first (e.g., v0.0.1)."
+            echo "::error::No valid semver tags found (expected vX.Y.Z format). Create an initial tag first (e.g., v0.0.1)."
             exit 1
           fi
           IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
@@ -108,9 +108,8 @@ jobs:
           TAG="${{ steps.version.outputs.tag }}"
           git add carbon-ui/package.json deploy/ixora.sh
           git commit -m "chore: bump version to ${VERSION}"
-          git push origin main
           git tag "$TAG"
-          git push origin "$TAG"
+          git push origin main "$TAG"
 
       - name: Create GitHub release
         run: |

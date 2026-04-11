@@ -12,7 +12,7 @@
 #   2. Build only changed service images in parallel
 #   3. Re-tag unchanged images with new version (zero rebuild)
 #   4. Create multiplatform manifests
-#   5. Publish versions.json manifest + attach ixora.sh as release assets (on tag push)
+#   5. Publish versions.json manifest as release asset and append service info to release notes (on tag push)
 #
 # Job dependency graph:
 #   detect-changes
@@ -603,13 +603,12 @@ jobs:
           # Upload versions.json
           gh release upload "$TAG" versions.json --clobber --repo "$REPO"
 
-          # Upload ixora.sh
-          gh release upload "$TAG" deploy/ixora.sh --clobber --repo "$REPO"
-
-          # Append manifest info only if not already present
+          # Append manifest info to existing release notes (preserve changelog)
           EXISTING=$(gh release view "$TAG" --repo "$REPO" --json body -q '.body')
           if ! echo "$EXISTING" | grep -q "versions.json"; then
-            gh release edit "$TAG" --repo "$REPO" --notes-file release-body.md
+            COMBINED=$(printf '%s\n\n---\n\n%s' "$EXISTING" "$(cat release-body.md)")
+            echo "$COMBINED" > combined-body.md
+            gh release edit "$TAG" --repo "$REPO" --notes-file combined-body.md
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
