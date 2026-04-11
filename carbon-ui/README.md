@@ -27,7 +27,7 @@
 
 ## Overview
 
-`carbon-ui` is a complete rewrite of the original `agent-ui` (shadcn/ui + Tailwind) using IBM's **Carbon Design System**. It maintains full feature parity with the original while adopting Carbon's accessible, enterprise-grade component library.
+`carbon-ui` is a complete rewrite of the original `agent-ui` (shadcn/ui + Tailwind) using IBM's **Carbon Design System**. It maintains full feature parity with the original while adopting Carbon's accessible, enterprise-grade component library. The original agent-ui has been archived to `_archive/agent-ui/`.
 
 ### What it covers
 
@@ -638,7 +638,7 @@ const isDark = mounted && resolvedTheme === 'dark'
 
 ### 3. `clsx` / `tailwind-merge` Not Available
 
-**Issue:** The original `agent-ui` used `clsx` and `tailwind-merge` via a `cn()` utility. These are not in `carbon-ui`'s dependencies.
+**Issue:** The original `agent-ui` (now archived to `_archive/agent-ui/`) used `clsx` and `tailwind-merge` via a `cn()` utility. These are not in `carbon-ui`'s dependencies.
 
 **Fix:** `src/lib/utils.ts` uses plain string joining — no external dependency needed since Carbon doesn't use Tailwind classes.
 

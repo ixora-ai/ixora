@@ -9,7 +9,6 @@ secrets/
 *.pem
 
 # --- Separate services (built as their own images) ---
-agent-ui/
 carbon-ui/
 system-ui/
 services/
