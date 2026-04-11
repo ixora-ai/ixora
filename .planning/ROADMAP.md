@@ -35,16 +35,17 @@ Plans:
 - [x] 01-02-PLAN.md -- Version manifest: generate and publish versions.json with per-image digests and change flags
 
 ### Phase 2: Release Automation
-**Goal**: Releasing a new version is a single command (or automatic on merge) that leverages the selective build pipeline -- no manual image verification, no multi-step process
+**Goal**: Releasing a new version is a single command that leverages the selective build pipeline -- no manual image verification, no multi-step process
 **Depends on**: Phase 1
 **Requirements**: REL-01, REL-02, REL-03
 **Success Criteria** (what must be TRUE):
   1. The /ixora-release skill produces correct releases that work with selective builds (version manifest generation, selective build awareness, updated verification)
   2. Release notes accurately indicate which services changed and which were re-tagged
   3. Cutting a release requires at most a single command from the developer
-**Plans**: TBD
+**Plans:** 1 plan
 
-> **Note on REL-02:** The exact trigger strategy for automatic releases on merge to main needs further discussion. Options include: (a) every merge to main triggers a release, (b) only merges with a specific label/prefix trigger releases, (c) a manual workflow_dispatch that reads the latest main. This should be resolved during phase planning.
+Plans:
+- [ ] 02-01-PLAN.md -- Release workflow + skill update: workflow_dispatch release.yml with version bump automation, updated /ixora-release skill with selective-build-aware verification
 
 ### Phase 3: CLI Upgrade Hardening
 **Goal**: The ixora CLI upgrade path is resilient to partial failures -- images are pulled before config is written, failures trigger rollback, and post-upgrade health checks confirm the system is operational
@@ -65,5 +66,5 @@ Phases execute in numeric order: 1 -> 2 -> 3
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Selective CI Builds & Versioning | 0/2 | Planning complete | - |
-| 2. Release Automation | 0/? | Not started | - |
+| 2. Release Automation | 0/1 | Planning complete | - |
 | 3. CLI Upgrade Hardening | 0/? | Not started | - |
