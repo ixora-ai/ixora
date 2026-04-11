@@ -454,7 +454,10 @@ jobs:
   # ---------------------------------------------------------------
   publish-manifest:
     needs: [detect-changes, build, build-db, retag, manifest, manifest-single-arch]
-    if: always() && startsWith(github.ref, 'refs/tags/v')
+    if: |
+      always() && startsWith(github.ref, 'refs/tags/v') &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     permissions:
       contents: write
