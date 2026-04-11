@@ -78,7 +78,6 @@ tmp
 # .pypirc
 
 compose.override.yaml
-.planning
 .claude
 .playwright-mcp
 .mcp.json
