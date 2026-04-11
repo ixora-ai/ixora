@@ -287,7 +287,10 @@ jobs:
   # ---------------------------------------------------------------
   retag:
     needs: [detect-changes, build]
-    if: always() && needs.detect-changes.outputs.force_build == 'false'
+    if: |
+      always() &&
+      needs.detect-changes.outputs.force_build == 'false' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read
