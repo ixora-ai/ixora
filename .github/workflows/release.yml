@@ -112,6 +112,8 @@ jobs:
             --title "$TAG" \
             --generate-notes \
             --notes-start-tag "$PREV_TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Trigger docker builds
         run: |
@@ -120,6 +122,8 @@ jobs:
           # to the "no workflow chaining" rule). Using --ref $TAG so
           # docker-images.yml sees the tag as GITHUB_REF_NAME.
           gh workflow run docker-images.yml --ref "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Summary
         run: |
