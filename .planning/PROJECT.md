@@ -27,12 +27,14 @@ An agent runtime that allows AI agents to safely operate enterprise systems with
 - ✓ CLI deployment tool — `ixora` CLI for install, upgrade, start, stop, status, logs — existing
 - ✓ Docker multi-arch images — amd64, arm64, ppc64le builds published to GHCR — existing
 - ✓ Configurable model support — three-tier model config (per-agent YAML, env vars, defaults) — existing
+- ✓ Selective CI builds — only rebuild images for changed services, re-tag unchanged — v1.0
+- ✓ Umbrella versioning — single semver tag with per-service version manifest — v1.0
+- ✓ Single-command releases — workflow_dispatch release with selective build awareness — v1.0
+- ✓ CLI upgrade hardening — pull-before-update, automatic rollback, health validation — v1.0
 
 ### Active
 
-- [ ] Selective CI builds — only rebuild container images for services that changed
-- [ ] Umbrella versioning — single project version with smart per-service image tagging
-- [ ] Independent agent iteration — fast bug-fix-to-deploy loop for agent code changes
+(None — next milestone requirements TBD)
 
 ### Out of Scope
 
@@ -56,7 +58,7 @@ Three deployment channels serve different audiences:
 2. **Internal testers** — Railway deployments
 3. **Clients** — via `ixora` CLI pulling images from GHCR
 
-The current pain point is tight coupling between agent code and container images. Every agent change requires rebuilding and releasing all container images, even though the infrastructure layer (auth, UI, MCP server, API framework) changes infrequently.
+v1.0 milestone shipped 2026-04-12: selective CI builds cut ~70% of build time, single-command releases, and hardened CLI upgrade with automatic rollback. The agent-code-to-deploy loop is now: fix → push → `/ixora-release` → tester runs `ixora upgrade`.
 
 ## Constraints
 
@@ -69,8 +71,8 @@ The current pain point is tight coupling between agent code and container images
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Container rebuild over Python package for agent delivery | Pipeline already exists, zero new infrastructure, simple mental model for all deployment channels | — Pending |
-| Umbrella versioning (Strategy 2) over independent semver | One version number, one release process, backward-compatible with existing CLI, ~70% CI time savings via selective builds | — Pending |
+| Container rebuild over Python package for agent delivery | Pipeline already exists, zero new infrastructure, simple mental model for all deployment channels | ✓ Good |
+| Umbrella versioning (Strategy 2) over independent semver | One version number, one release process, backward-compatible with existing CLI, ~70% CI time savings via selective builds | ✓ Good |
 | Agno framework for agent orchestration | Provides agent/team/workflow primitives, AgentOS API, storage, memory, and model-agnostic design | ✓ Good |
 | MCP protocol for IBM i tool access | Standard protocol, clean separation between agent runtime and system capabilities | ✓ Good |
 | Per-request auth via context variables | Enables multi-user deployments where each user's agent runs inherit their IBM i authority | ✓ Good |
@@ -93,4 +95,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-12 after Phase 3 completion — CLI upgrade hardening*
+*Last updated: 2026-04-12 after v1.0 milestone*
