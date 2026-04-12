@@ -56,7 +56,11 @@ Plans:
   2. If any image pull fails mid-upgrade, the CLI reverts .env to the previous version and reports which pulls failed
   3. After a successful upgrade, the CLI verifies all services start and respond before reporting success
   4. The previous version is persisted in .env so that explicit rollback is possible
-**Plans**: TBD
+**Plans:** 2 plans
+
+Plans:
+- [x] 03-01-PLAN.md -- Infrastructure: add throwOnError to runCompose, add IXORA_PREVIOUS_VERSION to KNOWN_KEYS
+- [x] 03-02-PLAN.md -- Upgrade rewrite: hardened upgrade flow with rollback on pull/start/health failure, test coverage
 
 ## Progress
 
@@ -67,4 +71,4 @@ Phases execute in numeric order: 1 -> 2 -> 3
 |-------|----------------|--------|-----------|
 | 1. Selective CI Builds & Versioning | 0/2 | Planning complete | - |
 | 2. Release Automation | 0/1 | Planning complete | - |
-| 3. CLI Upgrade Hardening | 0/? | Not started | - |
+| 3. CLI Upgrade Hardening | 0/2 | Planning complete | - |
