@@ -88,6 +88,7 @@ class IBMiCLITools(Toolkit):
         tools_dir: str | None = None,
         system: str | None = None,
         toolsets: list[str] | None = None,
+        enable_pase: bool = False,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
@@ -111,21 +112,33 @@ class IBMiCLITools(Toolkit):
                 ) from exc
         else:
             self.allowed_tools = frozenset()
+        # PASE shell execution — opt-in because the ``sample.pase_call``
+        # UDTF can install packages, modify IFS, start/stop services, and
+        # run arbitrary scripts. Unlike ``run_cl``, there is no verb
+        # allowlist that cleanly separates reads from writes for PASE.
+        self.enable_pase = enable_pase
+
+        exposed_tools: list[Any] = [
+            self.run_sql,
+            self.run_tool,
+            self.run_cl,
+            self.list_schemas,
+            self.list_tables,
+            self.list_columns,
+            self.describe,
+            self.validate_sql,
+            self.discover_services,
+            self.list_tools,
+        ]
+        confirmation_tools: list[str] = ["run_sql", "run_cl"]
+        if self.enable_pase:
+            exposed_tools.insert(3, self.run_pase)  # after run_cl
+            confirmation_tools.append("run_pase")
+
         super().__init__(
             name="ibmi_cli",
-            tools=[
-                self.run_sql,
-                self.run_tool,
-                self.run_cl,
-                self.list_schemas,
-                self.list_tables,
-                self.list_columns,
-                self.describe,
-                self.validate_sql,
-                self.discover_services,
-                self.list_tools,
-            ],
-            requires_confirmation_tools=["run_sql", "run_cl"],
+            tools=exposed_tools,
+            requires_confirmation_tools=confirmation_tools,
             **kwargs,
         )
 
@@ -383,6 +396,88 @@ class IBMiCLITools(Toolkit):
         """True if the CL command starts with an inquiry verb prefix."""
         token = command.strip().upper().split(None, 1)[0] if command.strip() else ""
         return any(token.startswith(pref) for pref in ("DSP", "RTV", "PRT", "CHK"))
+
+    def run_pase(self, pase_command: str) -> str:
+        """Execute a shell command in IBM i PASE via ``sample.pase_call``.
+
+        WRITE operation — requires confirmation at the agent layer. Only
+        exposed when the toolkit was constructed with ``enable_pase=True``.
+
+        Mirrors the archived ``execute_pase_command`` MCP tool from
+        ``tools/system-actions.yaml``. Dispatches through the
+        ``sample.pase_call`` UDTF, which shells out to PASE and returns
+        stdout as result rows.
+
+        **Prerequisite:** The ``sample.pase_call`` UDTF must be installed
+        on the target system. If it is missing, the underlying SQL call
+        fails with a Db2 catalog error — surface that error to the user
+        so they know to install the UDTF.
+
+        **PASE has no PATH set**, so commands MUST use absolute paths
+        (e.g. ``/QOpenSys/pkgs/bin/yum list installed``,
+        ``/QOpenSys/pkgs/bin/node --version``,
+        ``/QOpenSys/usr/bin/ls /QOpenSys/pkgs/bin``). Relative commands
+        like ``yum list`` will silently fail — reject them at the
+        Python boundary with a helpful hint.
+
+        Args:
+            pase_command: Full path to the PASE command to execute.
+                Length must be 1-5000 characters (matches the archived
+                YAML constraint). Must begin with ``/``.
+
+        Returns:
+            JSON with stdout rows from the PASE command, or a structured
+            error describing the failure (validation, UDTF-missing, or
+            non-zero exit from the command itself).
+        """
+        if not self.enable_pase:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "run_pase is disabled on this IBMiCLITools "
+                        "instance. Construct with enable_pase=True to "
+                        "allow PASE shell execution."
+                    ),
+                }
+            )
+
+        trimmed = pase_command.strip()
+        if not trimmed or len(trimmed) > 5000:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": "pase_command must be 1-5000 characters.",
+                }
+            )
+
+        if not trimmed.startswith("/"):
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "pase_command must be an absolute path — PASE "
+                        "has no PATH set, so relative commands silently "
+                        "fail."
+                    ),
+                    "hint": (
+                        "Use full paths like '/QOpenSys/pkgs/bin/yum "
+                        "list installed' or '/QOpenSys/usr/bin/ls "
+                        "/QOpenSys/pkgs/bin'."
+                    ),
+                }
+            )
+
+        escaped = self._escape_sql_literal(trimmed)
+        # String concat deliberately — f-string SQL is prohibited
+        # (same rule as ``run_cl``). The UDTF signature takes a single
+        # string argument and returns a result set of stdout lines.
+        statement = (
+            "SELECT * FROM TABLE(sample.pase_call('" + escaped + "'))"
+        )
+        # sample.pase_call is write-classified by the CLI gate because
+        # it can mutate system state; ``--no-read-only`` is required.
+        return self._run_cli("sql", statement, "--no-read-only")
 
     def discover_services(self, service_name_filter: str = "") -> str:
         """Enumerate IBM i SQL Services via the catalog view.
