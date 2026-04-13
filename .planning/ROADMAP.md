@@ -20,17 +20,27 @@ Full details: [v1.0-ROADMAP.md](milestones/v1.0-ROADMAP.md)
 
 ### v1.1 Agent Design Experimentation — single phase R&D
 
-- [ ] Phase 4: CLI-Based System Health Experimentation — not started
+- [ ] Phase 4: CLI-Based System Health Experimentation — planned (6 plans, 0/6 complete)
 
 ## Phase 4: CLI-Based System Health Experimentation
 
 **Milestone:** v1.1 Agent Design Experimentation (single-phase)
-**Status:** Not started
+**Status:** Planned — ready to execute
 **Driving issue:** [ibmi-agi/ixora#87 — Seeing Like an IBM i Agent](https://github.com/ibmi-agi/ixora/issues/87)
+**Plans:** 6 plans
 
 ### Goal
 
 Build a working System Health agent variant that uses IBMiShell primitives (expanded from current 7 → ~11 CLI tools) + a new `health-check-sql` skill with inline SQL patterns, running alongside the existing MCP-based System Health agent. Start experimenting interactively via the REPL, iterate on the skill based on what works, and capture informal findings that inform the next milestone. Get back to the core ideas in issue #87 and begin migrating away from MCP for the System Health path.
+
+### Plans
+
+- [ ] 04-01-empirical-baseline-PLAN.md — Wave 1: answer 4 open questions empirically + credential-safety baseline (`.gitignore` / `.dockerignore` for `.ibmi/`)
+- [ ] 04-02-ibmishell-expansion-PLAN.md — Wave 2: expand `IBMiCLITools` 7→11 primitives (`run_cl`, `discover_services`, `list_tools`, `--system` flag) — SHELL-01/02/03/04
+- [ ] 04-03-docker-config-integration-PLAN.md — Wave 2: `compose.yaml` bind mount `~/.ibmi:/root/.ibmi:ro` + env-var fallback + `IXORA_ENABLE_EXPERIMENTAL` default; `docs/cli-agents.md` — SHELL-05/06
+- [ ] 04-04-health-check-sql-skill-PLAN.md — Wave 2: author `.agents/skills/health-check-sql/SKILL.md` with 3-5 SQL patterns + TR notes + recovery clauses — SKL-01/02/03
+- [ ] 04-05-experimental-agent-PLAN.md — Wave 3: create `agents/experimental/system_health_cli.py` (fresh Agent, NOT deep_copy), mission file, registry gate mirroring `IXORA_ENABLE_BUILDER`, `cli.py` entry — AGT-01/02/03/04
+- [ ] 04-06-repl-exploration-PLAN.md — Wave 4 (interactive): human runs 3 canonical questions via REPL, iterates skill once, writes 2-3 observations in `.planning/experiments/` — EXP-01/02
 
 ### Scope
 
@@ -86,13 +96,14 @@ Key research findings worth re-reading before planning:
   3. TR-level column mismatches in SQL patterns
   4. `~/.ibmi/config.yaml` accidentally committed
 
-### Open Questions (Resolve During Planning)
+### Open Questions (Resolved in Plan 01 — empirical baseline)
 
-1. Does `ibmi` CLI support `run_cl` as a first-class command, or wrap `run_sql("CALL QSYS2.QCMDEXC(...)")`?
-2. Does `ibmi` CLI honor `--system <name>` flag?
-3. Does Docker bind mount `~/.ibmi → /root/.ibmi` (read-only) work with env-var fallback?
+The 4 open questions below are addressed empirically at the start of Plan 01 (~65 min total) and their answers captured in `.planning/experiments/open-questions.md` as "Decision for Plan NN" blocks. Plans 02, 03, 06 consume those answers.
 
-(Each is a 10-30 minute empirical test at phase start.)
+1. Does `ibmi` CLI support `run_cl` as a first-class command, or wrap `run_sql("CALL QSYS2.QCMDEXC(...)")`? → Plan 02
+2. Does `ibmi` CLI honor `--system <name>` flag? → Plan 02
+3. Does Docker bind mount `~/.ibmi → /root/.ibmi` (read-only) work with env-var fallback? → Plan 03
+4. Does `Skills.reload()` propagate in Agno without rebinding `agent.skills`? → Plan 06 (REPL iteration loop)
 
 ## Progress
 
@@ -101,4 +112,4 @@ Key research findings worth re-reading before planning:
 | 1. Selective CI Builds & Versioning | v1.0 | 2/2 | Complete | 2026-04-11 |
 | 2. Release Automation | v1.0 | 1/1 | Complete | 2026-04-11 |
 | 3. CLI Upgrade Hardening | v1.0 | 2/2 | Complete | 2026-04-12 |
-| 4. CLI-Based System Health Experimentation | v1.1 | 0/— | Not started | — |
+| 4. CLI-Based System Health Experimentation | v1.1 | 0/6 | Planned | — |
