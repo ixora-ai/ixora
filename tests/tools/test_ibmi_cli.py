@@ -1,0 +1,359 @@
+"""Smoke tests for agents/tools/ibmi_cli.py.
+
+All tests run without a live ``ibmi`` binary — validators are pure
+Python, SQL builders are pure functions, and the dispatcher is
+monkeypatched via ``subprocess.run``. Every assertion reads fields off
+the returned :class:`Envelope` directly (it's a ``dict`` subclass);
+no ``json.loads`` dance is needed.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from typing import Any
+
+import pytest
+
+from agents.tools.ibmi_cli import (
+    ENVELOPE_PARSE_FAILURE,
+    PREFLIGHT_AMBIGUOUS_DISCOVERY,
+    PREFLIGHT_NO_DISCOVERY_SOURCE,
+    PREFLIGHT_READ_ONLY_VIOLATION,
+    PREFLIGHT_TOOL_NOT_IN_SCOPE,
+    RUNTIME_CLI_TIMEOUT,
+    CommandSpec,
+    Envelope,
+    IBMiCLITools,
+    _escape_sql_literal,
+    _scrub_child_env,
+    pase_call_wrap,
+    qcmdexc_wrap,
+    services_info_query,
+)
+
+
+# ---------------------------------------------------------------------
+# §A  Helpers / fixtures
+# ---------------------------------------------------------------------
+
+
+class _CompletedProcess:
+    """Duck-type stand-in for ``subprocess.CompletedProcess``."""
+
+    def __init__(self, stdout: str, stderr: str = "", returncode: int = 0) -> None:
+        self.stdout = stdout
+        self.stderr = stderr
+        self.returncode = returncode
+
+
+@pytest.fixture
+def toolkit() -> IBMiCLITools:
+    """Unscoped toolkit — no toolsets, no PASE."""
+    return IBMiCLITools()
+
+
+@pytest.fixture
+def scoped_toolkit() -> IBMiCLITools:
+    """Scoped toolkit — uses the ``performance`` toolset allowlist."""
+    return IBMiCLITools(toolsets=["performance"])
+
+
+# ---------------------------------------------------------------------
+# §B  Env + SQL builders (pure functions — no subprocess, no toolkit)
+# ---------------------------------------------------------------------
+
+
+def test_scrub_child_env_strips_mcp_vars(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IBMI_HTTP_AUTH_ENABLED", "true")
+    monkeypatch.setenv("MCP_AUTH_MODE", "ibmi")
+    monkeypatch.setenv("PATH", "/usr/bin")
+
+    scrubbed = _scrub_child_env()
+
+    assert "IBMI_HTTP_AUTH_ENABLED" not in scrubbed
+    assert "MCP_AUTH_MODE" not in scrubbed
+    assert scrubbed["PATH"] == "/usr/bin"
+
+
+def test_escape_sql_literal_doubles_quotes() -> None:
+    assert _escape_sql_literal("O'Brien") == "O''Brien"
+    assert _escape_sql_literal("no-quote") == "no-quote"
+    assert _escape_sql_literal("a'b'c") == "a''b''c"
+
+
+def test_qcmdexc_wrap_escapes_quotes() -> None:
+    wrapped = qcmdexc_wrap("DSPJOB JOB(O'Brien)")
+
+    assert "'DSPJOB JOB(O''Brien)'" in wrapped
+    assert wrapped.startswith("SELECT QSYS2.QCMDEXC(")
+    assert wrapped.endswith(" FROM SYSIBM.SYSDUMMY1")
+
+
+def test_pase_call_wrap_escapes_quotes() -> None:
+    wrapped = pase_call_wrap("/bin/echo 'hi'")
+
+    assert "'/bin/echo ''hi'''" in wrapped
+    assert wrapped.startswith("SELECT * FROM TABLE(sample.pase_call(")
+
+
+def test_services_info_query_with_and_without_filter() -> None:
+    unfiltered = services_info_query(None)
+    assert "WHERE" not in unfiltered
+    assert unfiltered.endswith("ORDER BY SERVICE_SCHEMA_NAME, SERVICE_NAME")
+
+    filtered = services_info_query("SYSTEM_%")
+    assert "WHERE SERVICE_NAME LIKE 'SYSTEM_%'" in filtered
+
+    # Apostrophes in filter must be doubled.
+    escaped = services_info_query("O'Brien%")
+    assert "LIKE 'O''Brien%'" in escaped
+
+
+# ---------------------------------------------------------------------
+# §C  Envelope canonical JSON wire-format
+# ---------------------------------------------------------------------
+
+
+def test_envelope_str_is_canonical_json() -> None:
+    env = Envelope({"ok": True, "data": None, "count": 3})
+    rendered = str(env)
+
+    # Canonical JSON: lowercase ``true``/``null``, double-quoted keys.
+    assert rendered == '{"ok": true, "data": null, "count": 3}'
+
+    # And round-trips through json.loads as expected.
+    assert json.loads(rendered) == {"ok": True, "data": None, "count": 3}
+
+
+def test_envelope_is_a_dict_subclass() -> None:
+    env = Envelope({"ok": False, "error": {"code": "X", "message": "y"}})
+    assert isinstance(env, dict)
+    assert env["ok"] is False
+    assert env["error"]["code"] == "X"
+
+
+# ---------------------------------------------------------------------
+# §D  Preflight envelopes — wrapped methods never touch subprocess
+# ---------------------------------------------------------------------
+
+
+def test_preflight_envelope_shape_cl_read_only_violation(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # subprocess.run must NOT be called when preflight fails.
+    def _boom(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        raise AssertionError("subprocess.run should not be called on preflight failure")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+
+    env = toolkit.run_cl("DLTLIB LIB(X)")
+
+    assert env["ok"] is False
+    assert env["command"] == "run_cl"
+    assert env["error"]["code"] == PREFLIGHT_READ_ONLY_VIOLATION
+    assert env["ixora"]["source"] == "preflight"
+    assert env["error"]["details"]["command"] == "DLTLIB LIB(X)"
+
+
+def test_preflight_envelope_run_tool_scope_failure(
+    scoped_toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        raise AssertionError("subprocess.run should not be called on scope failure")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+
+    env = scoped_toolkit.run_tool("not_in_scope")
+
+    assert env["ok"] is False
+    assert env["command"] == "run_tool"
+    assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    assert env["error"]["details"]["toolsets"] == ["performance"]
+    assert "allowed_tools" in env["error"]["details"]
+
+
+# ---------------------------------------------------------------------
+# §E  list_tools — discovery source rules
+# ---------------------------------------------------------------------
+
+
+def test_list_tools_no_discovery_source(toolkit: IBMiCLITools) -> None:
+    env = toolkit.list_tools()
+
+    assert env["ok"] is False
+    assert env["error"]["code"] == PREFLIGHT_NO_DISCOVERY_SOURCE
+    assert env["ixora"]["source"] == "preflight"
+
+
+def test_list_tools_ambiguous_sources(toolkit: IBMiCLITools) -> None:
+    env = toolkit.list_tools(tool_path="tools/performance.yaml", toolsets=["performance"])
+
+    assert env["ok"] is False
+    assert env["error"]["code"] == PREFLIGHT_AMBIGUOUS_DISCOVERY
+    assert env["error"]["details"]["tool_path"] == "tools/performance.yaml"
+    assert env["error"]["details"]["toolsets"] == ["performance"]
+
+
+def test_list_tools_from_scope_unified_shape(scoped_toolkit: IBMiCLITools) -> None:
+    # Zero-arg call falls back to instance-level toolsets scope.
+    env = scoped_toolkit.list_tools()
+
+    assert env["ok"] is True
+    assert env["command"] == "list_tools"
+    assert env["data"]["source"] == "scope"
+    assert env["data"]["toolsets"] == ["performance"]
+    assert isinstance(env["data"]["tools"], list)
+    assert len(env["data"]["tools"]) >= 1
+    assert env["meta"]["rows"] == len(env["data"]["tools"])
+    assert env["ixora"]["source"] == "python"
+
+
+# ---------------------------------------------------------------------
+# §F  Dispatch — CLI envelope passthrough + runtime synthesis
+# ---------------------------------------------------------------------
+
+
+def test_dispatch_cli_success_passthrough(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli_envelope = {
+        "ok": True,
+        "system": "dev",
+        "host": "pub400.com",
+        "command": "execute_sql",
+        "data": [{"COL": 1}],
+        "meta": {"rows": 1, "hasMore": False},
+    }
+
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        return _CompletedProcess(stdout=json.dumps(cli_envelope), returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+
+    # CLI-native fields preserved verbatim.
+    assert env["ok"] is True
+    assert env["command"] == "execute_sql"  # CLI's value, not method name
+    assert env["system"] == "dev"
+    assert env["host"] == "pub400.com"
+    assert env["data"] == [{"COL": 1}]
+    assert env["meta"]["rows"] == 1
+
+    # Ixora metadata merged.
+    assert env["ixora"]["tool"] == "run_sql"
+    assert env["ixora"]["source"] == "cli"
+    assert "elapsed_ms" in env["ixora"]
+
+
+def test_dispatch_cli_error_envelope_passthrough(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli_error_envelope = {
+        "ok": False,
+        "system": "dev",
+        "error": {"code": "SQL_ERROR", "message": "SQL0204 not found"},
+    }
+
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        return _CompletedProcess(
+            stdout=json.dumps(cli_error_envelope),
+            returncode=3,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = toolkit.run_sql("SELECT * FROM DOES_NOT_EXIST")
+
+    assert env["ok"] is False
+    assert env["error"]["code"] == "SQL_ERROR"
+    assert env["error"]["message"] == "SQL0204 not found"
+    # Ixora metadata merged; source is "cli" because envelope parsed.
+    assert env["ixora"]["source"] == "cli"
+    assert env["ixora"]["tool"] == "run_sql"
+
+
+def test_dispatch_cli_timeout_synthesis(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        raise subprocess.TimeoutExpired(cmd="ibmi", timeout=1)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+
+    assert env["ok"] is False
+    assert env["command"] == "run_sql"
+    assert env["error"]["code"] == RUNTIME_CLI_TIMEOUT
+    assert env["ixora"]["source"] == "runtime"
+
+
+def test_dispatch_cli_not_found_synthesis(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        raise FileNotFoundError("no ibmi on PATH")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = toolkit.run_sql("SELECT 1")
+
+    assert env["ok"] is False
+    assert env["error"]["code"] == "RUNTIME_CLI_NOT_FOUND"
+    assert env["ixora"]["source"] == "runtime"
+
+
+def test_dispatch_envelope_parse_failure(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # CLI exited 0 but emitted garbage — runtime-source parse-failure.
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        return _CompletedProcess(stdout="not json at all", returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = toolkit.run_sql("SELECT 1")
+
+    assert env["ok"] is False
+    assert env["error"]["code"] == ENVELOPE_PARSE_FAILURE
+    assert env["ixora"]["source"] == "runtime"
+
+
+# ---------------------------------------------------------------------
+# §G  CommandSpec argv assembly via observable subprocess call
+# ---------------------------------------------------------------------
+
+
+def test_dispatch_builds_argv_with_format_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``--format json`` is always appended; ``--system`` only when set."""
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured["cmd"] = cmd
+        return _CompletedProcess(
+            stdout=json.dumps({"ok": True, "command": "x", "data": []}),
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.delenv("IBMI_SYSTEM", raising=False)
+
+    tk = IBMiCLITools(system="dev")
+    tk._dispatch(CommandSpec(tool_name="run_sql", argv=("sql", "SELECT 1")))
+
+    cmd = captured["cmd"]
+    assert "--format" in cmd
+    assert "json" in cmd
+    assert "--system" in cmd
+    assert cmd[cmd.index("--system") + 1] == "dev"
