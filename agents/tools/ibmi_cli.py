@@ -26,6 +26,7 @@ import yaml
 from agno.tools import Toolkit
 
 from agents.config import IBMI_CLI, IBMI_CLI_TIMEOUT, USER_TOOLS_DIR
+from agents.utils.tools import get_toolsets, list_toolsets
 
 logger = logging.getLogger(__name__)
 
@@ -86,11 +87,30 @@ class IBMiCLITools(Toolkit):
         *,
         tools_dir: str | None = None,
         system: str | None = None,
+        toolsets: list[str] | None = None,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
         # --system precedence: explicit param > IBMI_SYSTEM env > None (CLI default).
         self.system = system or os.environ.get("IBMI_SYSTEM") or None
+        # Toolset scoping — mirrors ``mcp_tools([...])`` shape. When set,
+        # ``run_tool`` rejects tool names outside the allowlist and
+        # ``list_tools()`` returns a scoped inventory instead of requiring
+        # a YAML path. Empty ``toolsets`` => unrestricted (legacy behavior).
+        self.toolsets: tuple[str, ...] = tuple(toolsets) if toolsets else ()
+        if self.toolsets:
+            try:
+                self.allowed_tools: frozenset[str] = frozenset(
+                    get_toolsets(*self.toolsets)
+                )
+            except KeyError as exc:
+                bad = exc.args[0] if exc.args else "?"
+                raise ValueError(
+                    f"Unknown toolset: {bad!r}. "
+                    f"Available: {sorted(list_toolsets())}"
+                ) from exc
+        else:
+            self.allowed_tools = frozenset()
         super().__init__(
             name="ibmi_cli",
             tools=[
@@ -201,6 +221,11 @@ class IBMiCLITools(Toolkit):
     def run_tool(self, tool_name: str, parameters: str = "") -> str:
         """Execute a named YAML-defined tool.
 
+        When the instance was constructed with a ``toolsets`` scope,
+        ``tool_name`` must belong to the resolved allowlist. The agent
+        gets a self-correcting error that names the scope and points
+        at ``list_tools`` for discovery.
+
         Args:
             tool_name: Name of the YAML tool to run.
             parameters: JSON string of key-value pairs for tool parameters,
@@ -209,6 +234,20 @@ class IBMiCLITools(Toolkit):
         Returns:
             JSON result from the tool execution.
         """
+        if self.toolsets and tool_name not in self.allowed_tools:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        f"Tool '{tool_name}' is not in the configured "
+                        f"toolsets {list(self.toolsets)}. Call "
+                        f"list_tools() to see the allowed set."
+                    ),
+                    "toolsets": list(self.toolsets),
+                    "allowed_tools": sorted(self.allowed_tools),
+                }
+            )
+
         cmd_args = ["tool", tool_name]
 
         if parameters:
@@ -379,18 +418,47 @@ class IBMiCLITools(Toolkit):
             statement = base_select + order_by
         return self._run_cli("sql", statement, "--read-only")
 
-    def list_tools(self, yaml_path: str) -> str:
+    def list_tools(self, yaml_path: str = "") -> str:
         """Return the inventory of a YAML toolset file (meta-introspection).
 
-        Resolves the path under ``Path.cwd()`` and refuses paths outside
-        the workspace. Does NOT execute the tools (use ``run_tool``).
+        Two modes:
+
+        1. **Scoped view** — called with no ``yaml_path`` while the
+           instance has a configured ``toolsets`` scope. Returns the
+           resolved allowlist so the agent can discover the tools it is
+           allowed to run without hitting the filesystem.
+        2. **File view** — called with a ``yaml_path``. Resolves the
+           path under ``Path.cwd()`` and refuses paths outside the
+           workspace. Does NOT execute the tools (use ``run_tool``).
 
         Args:
-            yaml_path: Path to a tool YAML file.
+            yaml_path: Path to a tool YAML file. Leave empty to get the
+                scoped inventory (requires ``toolsets`` at construction).
 
         Returns:
-            JSON with ``file`` and ``tools`` (name/description/params).
+            JSON with the scoped view or a ``file`` + ``tools`` inventory.
         """
+        if not yaml_path:
+            if self.toolsets:
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "toolsets": list(self.toolsets),
+                        "tools": sorted(self.allowed_tools),
+                    }
+                )
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "No yaml_path provided and this toolkit has no "
+                        "configured toolsets scope. Either pass a path "
+                        "to a YAML file or construct IBMiCLITools with "
+                        "toolsets=[...]."
+                    ),
+                }
+            )
+
         target = Path(yaml_path).resolve()
         cwd = Path.cwd().resolve()
         try:

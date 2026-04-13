@@ -75,8 +75,13 @@ INSTRUCTIONS = build_instructions(
 # Tools — IBMiCLITools + Exa web search (NO MCP tools)
 # =============================================================================
 
+# Scope to the same YAML toolsets the MCP sibling uses (``performance`` +
+# ``daily_health``) so the R&D comparison is apples-to-apples: same
+# toolset names, same resolved tool allowlist, two transports. The scope
+# also gives ``run_tool`` an allowlist guard and ``list_tools()`` a
+# zero-arg discovery primitive.
 tools = collect_tools(
-    IBMiCLITools(),
+    IBMiCLITools(toolsets=["performance", "daily_health"]),
     exa_tools(),
 )
 
