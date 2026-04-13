@@ -50,6 +50,11 @@ AGENTS: dict[str, AgentSpec] = {
     "knowledge": AgentSpec(
         "agents.knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent (RAG)"
     ),
+    "system-health-cli": AgentSpec(
+        "agents.experimental.system_health_cli",
+        "system_health_cli_agent",
+        "IBM i System Health Agent (CLI/Skills — experimental)",
+    ),
 }
 
 

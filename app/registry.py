@@ -132,6 +132,14 @@ if _getenv("IXORA_ENABLE_BUILDER"):
         ("agents.agent_builder", "agent_builder_agent"),
     )
 
+# Conditionally add experimental agent variants (v1.1 Phase 4 — CLI/Skills R&D).
+# Coexists with production agents for A/B experimentation. Not wired into
+# team routing (teams/ibmi_team.py remains unchanged).
+if _getenv("IXORA_ENABLE_EXPERIMENTAL"):
+    _STANDALONE_AGENT_MODULES += (  # type: ignore[assignment]
+        ("agents.experimental.system_health_cli", "system_health_cli_agent"),
+    )
+
 
 def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
     registry: dict[str, ComponentSpec] = {}
@@ -292,6 +300,11 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
 
 if _getenv("IXORA_ENABLE_BUILDER"):
     _DEFAULT_AGENT_MODULE_ORDER += ("agents.agent_builder",)  # type: ignore[assignment]
+
+if _getenv("IXORA_ENABLE_EXPERIMENTAL"):
+    _DEFAULT_AGENT_MODULE_ORDER += (
+        "agents.experimental.system_health_cli",
+    )  # type: ignore[assignment]
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
