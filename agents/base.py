@@ -39,7 +39,13 @@ def get_model(
     Set team=True to resolve the team_model variant for an agent.
 
     model_id format: "provider:model-name" (e.g. "anthropic:claude-sonnet-4-6")
+
+    When IXORA_OPENAI_BASE_URL is set and the resolved model is an openai:*
+    variant, OpenAIChat is constructed directly with an explicit base_url so
+    the endpoint is scoped to chat only — OpenAIEmbedder (used by get_embedder)
+    does not read this variable and continues to hit api.openai.com.
     """
+    from os import getenv
     from agno.models.utils import get_model as _agno_get_model
 
     mid = model_id
@@ -48,6 +54,18 @@ def get_model(
         mid = _AGENT_OVERRIDES[agent_id].get(key)
     if mid is None:
         mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
+
+    openai_base_url = getenv("IXORA_OPENAI_BASE_URL", "").strip()
+    if openai_base_url and mid.startswith("openai:"):
+        from agno.models.openai import OpenAIChat
+
+        api_key = getenv("OPENAI_API_KEY", "").strip() or "sk-not-required"
+        return OpenAIChat(
+            id=mid.split(":", 1)[1],
+            base_url=openai_base_url,
+            api_key=api_key,
+        )
+
     return _agno_get_model(model=mid)
 
 
