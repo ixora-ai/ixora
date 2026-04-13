@@ -105,6 +105,19 @@ services:
         target: /data/user_tools
         bind:
           create_host_path: true
+      # ---- v1.1 Phase 4 — IBM i CLI credential path ----
+      # Host ~/.ibmi/config.yaml is mounted read-only so IBMiCLITools
+      # can reach the developer's configured IBM i system(s). The target
+      # is /app/.ibmi because the container runs as the `app` user with
+      # HOME=/app (see open-questions.md Post-Plan-01 Notes for the
+      # empirical confirmation). Host dir is created if missing so
+      # fresh clones do not fail the mount.
+      - type: bind
+        source: ${HOME}/.ibmi
+        target: /app/.ibmi
+        read_only: true
+        bind:
+          create_host_path: true
     env_file:
       - .env
     environment:
@@ -134,6 +147,15 @@ services:
       DB2i_USER: ${DB2i_USER:-}
       DB2i_PASS: ${DB2i_PASS:-}
       DB2_PORT: ${DB2_PORT:-8076}
+      # ---- v1.1 Phase 4 — Experimental CLI System Health agent ----
+      IXORA_ENABLE_EXPERIMENTAL: "${IXORA_ENABLE_EXPERIMENTAL:-true}"
+      # IBM i CLI credentials (env var fallback for IBMiCLITools when
+      # ~/.ibmi/config.yaml is unavailable). IBMI_SYSTEM selects a named
+      # system from the mounted config; if unset, the CLI uses its default.
+      IBMI_SYSTEM: "${IBMI_SYSTEM:-}"
+      IBMI_HOST: "${IBMI_HOST:-}"
+      IBMI_USER: "${IBMI_USER:-}"
+      IBMI_PASS: "${IBMI_PASS:-}"
     depends_on:
       agentos-db:
         condition: service_started
