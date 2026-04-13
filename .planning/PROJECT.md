@@ -34,24 +34,30 @@ An agent runtime that allows AI agents to safely operate enterprise systems with
 
 ### Active
 
-## Current Milestone: v1.1 Agent Design Experimentation
+## Current Milestone: v1.1 Agent Design Experimentation (single-phase R&D)
 
-**Goal:** Build fast iteration infrastructure for IBM i CLI-based agent design, then use System Health as the sandbox to experiment with the skills + primitives + harness composition model from issue #87. Pattern is the outcome of this milestone, not the starting assumption.
+**Goal:** Build a working CLI-based System Health agent variant that uses IBMiShell primitives + SQL-pattern skills instead of MCP tools. Run it interactively via REPL, iterate on the skill, capture informal findings. Get back to the core ideas in issue #87 and start migrating away from MCP for the System Health path.
 
-**Target features:**
-- IBM i CLI config integration — leverage the CLI's native config system (`~/.ibmi/config.yaml`, `DB2i_*` env vars, `IBMI_SYSTEM`) so experimentation agents work against real systems
-- IBMiShell primitive expansion — evolve `IBMiCLITools` (7 → ~12 tools): add `run_cl`, `run_pase`, `discover_services`, `validate_sql`, `list_tools`
-- Experimentation harness — run same question against multiple agent variants and compare tool calls / SQL / tokens / answer quality
-- System Health sandbox — rebuild with IBMiShell + SQL-pattern skills, side-by-side comparison vs current 13-tool MCP version
-- Minimal audit (System Health only) — classify its 13 tools into skill patterns, primitives, or retire
-- Findings capture — lightweight experiment log driving v1.2 decisions
+**Framing:** v1.1 is a **single-phase R&D milestone** — Phase 4: CLI-Based System Health Experimentation. Pivoted from an initial 5-phase multi-milestone scoping to one focused R&D phase. The pattern is the outcome, not the starting assumption.
+
+**Target features (Phase 4 only):**
+- IBMiShell primitive expansion — add `run_cl`, `discover_services`, `list_tools`, and `--system` flag support to `IBMiCLITools` (7 → ~11 tools)
+- CLI config integration — Docker bind-mount `~/.ibmi/config.yaml` (read-only) into `agentos-api`; env-var fallback for headless contexts
+- `health-check-sql` skill — SQL patterns for 3-5 key System Health investigations (no full 13-tool audit)
+- Experimental variant agent — `agents/experimental/system_health_cli.py` with own `AGENT_ID`, gated by `IXORA_ENABLE_EXPERIMENTAL` (mirrors existing `IXORA_ENABLE_BUILDER` pattern)
+- REPL access via `cli.py --agent system-health-cli`
+- Informal findings capture in `.planning/experiments/` — 2-3 observations informing v1.2 direction
 
 **Explicitly deferred to v1.2+:**
+- Harness / variant comparison / pre-registered fixtures / HTML diff viewer / aggregate metrics
+- CI scope allowlist, AST lint rules, pre-commit guardrails (manual discipline this phase)
+- Full 13-tool audit, layer-boundaries doc, references directory for skill
+- `run_pase` primitive (adds security surface without System Health need)
+- Formal tracing setup (`setup_tracing` wiring)
+- Human domain-expert formal review of skills
+- Formal decision memo / ≥3 runs / ≥3 failures / panic test
 - Migrating remaining agents (Security, Work Management, Text2SQL, DB Explorer, DB Performance, System Config)
-- Full 177-tool / 40-toolset audit
-- `filtered_mcp_tools.py` retirement, `toolsets.json` cleanup
-- Canonical `AGENT_DESIGN.md` rewrite
-- Team coordination simplification
+- Canonical `docs/AGENT_DESIGN.md` rewrite
 
 ### Out of Scope
 
