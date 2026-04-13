@@ -37,6 +37,33 @@ agents:                    # Per-agent overrides (optional)
 
 The `get_model()` function in `agents/base.py` resolves this chain. Pass `team=True` to get the team model variant.
 
+### OpenAI-Compatible Endpoints
+
+To point `openai:*` models at a self-hosted OpenAI-protocol server (vLLM, LiteLLM, LocalAI, llama.cpp, Ollama's OpenAI shim, Azure OpenAI, etc.) instead of `api.openai.com`, set:
+
+```bash
+IXORA_OPENAI_BASE_URL=http://host.docker.internal:8080/v1
+IXORA_AGENT_MODEL=openai:your-model-name
+IXORA_TEAM_MODEL=openai:your-model-name
+# OPENAI_API_KEY=                    # optional; leave blank for endpoints without auth
+# IXORA_MODEL_PROVIDER=openai-compatible   # informational flag (read by ixora-cli's `config` output)
+```
+
+`get_model()` applies two conditions before overriding the base URL:
+
+1. `IXORA_OPENAI_BASE_URL` is non-empty after `.strip()` (whitespace-only collapses to empty and falls through).
+2. The resolved model id starts with `openai:`.
+
+When both hold, `get_model()` constructs `OpenAIChat(id=..., base_url=..., api_key=...)` directly. The API key falls back to `"sk-not-required"` when `OPENAI_API_KEY` is empty, so endpoints without auth Just Work.
+
+**Scope of the override**:
+
+- Chat completions from agents and team members route through the custom base URL.
+- Embeddings (`OpenAIEmbedder` in `get_embedder()`) do **not** read `IXORA_OPENAI_BASE_URL` and continue to hit `api.openai.com`. If you need fully offline embeddings, change `embedding_provider` in `agent_models.yaml` and supply your own embedder implementation.
+- Non-`openai:*` models (e.g., `anthropic:*`, `google:*`, `ollama:*`) are unaffected — the gate lets Agno's native factory handle them.
+
+**Container networking**: from inside the `agentos-api` container, use `host.docker.internal` (macOS/Windows Docker Desktop) or the host bridge IP (Linux) to reach a server running on the host. The base URL should include the API version path (e.g., `/v1`) — most OpenAI-compatible servers require it.
+
 ## Tool Pipeline
 
 ```

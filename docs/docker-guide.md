@@ -113,7 +113,11 @@ cp example.env .env
 | `DB_PASS` | `ai` | PostgreSQL password |
 | `DB_DATABASE` | `ai` | PostgreSQL database name |
 | `EXA_API_KEY` | — | Exa API key (enables web search tool) |
-| `OPENAI_API_KEY` | — | OpenAI key (used for embeddings in learning system) |
+| `OPENAI_API_KEY` | — | OpenAI key (used for embeddings, and for agent chat if `IXORA_AGENT_MODEL` is `openai:*`) |
+| `IXORA_AGENT_MODEL` | `anthropic:claude-sonnet-4-6` | Default model for all agents (format: `provider:model-name`) |
+| `IXORA_TEAM_MODEL` | `anthropic:claude-haiku-4-5` | Default model for team members |
+| `IXORA_MODEL_PROVIDER` | — | Set to `openai-compatible` to flag a self-hosted OpenAI-protocol endpoint (informational; the behaviour is gated by `IXORA_OPENAI_BASE_URL`) |
+| `IXORA_OPENAI_BASE_URL` | — | Base URL of an OpenAI-compatible server (e.g., `http://host.docker.internal:8080/v1`). When set, `openai:*` models route here instead of `api.openai.com`. Embeddings are not affected. See [Model Configuration](architecture.md#model-configuration). |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
 | `RAG_API_URL` | `http://localhost:8003` | RAG API endpoint (for CLI; Docker overrides internally) |
 | `RAG_API_TIMEOUT` | `120` | RAG API request timeout in seconds |
