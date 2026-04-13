@@ -7,6 +7,9 @@ secrets/
 .env
 .envrc
 *.pem
+.ibmi/
+config.yaml
+token.json
 
 # --- Separate services (built as their own images) ---
 carbon-ui/

@@ -95,3 +95,11 @@ services/rag-api/model-onnx/
 
 docs/superpowers/
 .project
+
+# =========================
+# IBM i CLI credentials (v1.1 Phase 4)
+# Never commit CLI credential files — config.yaml is YAML with plaintext passwords.
+# =========================
+.ibmi/
+config.yaml
+token.json
