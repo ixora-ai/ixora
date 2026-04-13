@@ -34,7 +34,24 @@ An agent runtime that allows AI agents to safely operate enterprise systems with
 
 ### Active
 
-(None — next milestone requirements TBD)
+## Current Milestone: v1.1 Agent Design Experimentation
+
+**Goal:** Build fast iteration infrastructure for IBM i CLI-based agent design, then use System Health as the sandbox to experiment with the skills + primitives + harness composition model from issue #87. Pattern is the outcome of this milestone, not the starting assumption.
+
+**Target features:**
+- IBM i CLI config integration — leverage the CLI's native config system (`~/.ibmi/config.yaml`, `DB2i_*` env vars, `IBMI_SYSTEM`) so experimentation agents work against real systems
+- IBMiShell primitive expansion — evolve `IBMiCLITools` (7 → ~12 tools): add `run_cl`, `run_pase`, `discover_services`, `validate_sql`, `list_tools`
+- Experimentation harness — run same question against multiple agent variants and compare tool calls / SQL / tokens / answer quality
+- System Health sandbox — rebuild with IBMiShell + SQL-pattern skills, side-by-side comparison vs current 13-tool MCP version
+- Minimal audit (System Health only) — classify its 13 tools into skill patterns, primitives, or retire
+- Findings capture — lightweight experiment log driving v1.2 decisions
+
+**Explicitly deferred to v1.2+:**
+- Migrating remaining agents (Security, Work Management, Text2SQL, DB Explorer, DB Performance, System Config)
+- Full 177-tool / 40-toolset audit
+- `filtered_mcp_tools.py` retirement, `toolsets.json` cleanup
+- Canonical `AGENT_DESIGN.md` rewrite
+- Team coordination simplification
 
 ### Out of Scope
 
@@ -42,6 +59,7 @@ An agent runtime that allows AI agents to safely operate enterprise systems with
 - S112 story — platform packaging concern, handled separately
 - Python package agent delivery — deferred unless container rebuild cycle becomes a bottleneck (see `.planning/seeds/python-package-agent-delivery.md`)
 - Open source distribution — agents are private, distributed via GHCR with token auth
+- Multi-user per-request auth for CLI-based agents — CLI agents run as the CLI's configured identity (single-system). No bridge between `ConnectionsService` and CLI auth. Multi-user per-request auth stays MCP-only.
 
 ## Context
 
@@ -76,6 +94,7 @@ v1.0 milestone shipped 2026-04-12: selective CI builds cut ~70% of build time, s
 | Agno framework for agent orchestration | Provides agent/team/workflow primitives, AgentOS API, storage, memory, and model-agnostic design | ✓ Good |
 | MCP protocol for IBM i tool access | Standard protocol, clean separation between agent runtime and system capabilities | ✓ Good |
 | Per-request auth via context variables | Enables multi-user deployments where each user's agent runs inherit their IBM i authority | ✓ Good |
+| CLI-based agents use CLI's native auth, not ConnectionsService | Avoids building a second credential pipeline. Single-system CLI config (`~/.ibmi/config.yaml`, `DB2i_*` env vars) is sufficient for experimentation and single-user deployments. Multi-user per-request auth stays MCP-only. | ✓ v1.1 |
 
 ## Evolution
 
@@ -95,4 +114,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-12 after v1.0 milestone*
+*Last updated: 2026-04-13 — started v1.1 Agent Design Experimentation milestone*
