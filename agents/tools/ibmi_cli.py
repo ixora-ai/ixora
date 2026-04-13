@@ -1,16 +1,27 @@
-"""IBM i CLI toolkit — wraps the ``ibmi`` binary for database interaction.
+"""IBM i CLI toolkit — wraps the ``ibmi`` binary for DB and CL interaction.
 
-Provides 7 tools for SQL execution, YAML tool invocation, and schema
-introspection.  All tools call the CLI via :func:`subprocess.run` and
-return structured JSON strings.
+Tools cover SQL execution, CL commands via QCMDEXC, YAML tool invocation,
+schema introspection, SQL Services discovery, and YAML tool introspection.
+Subprocess calls use list-of-args with ``shell`` disabled. Multi-system
+routing via the ``--system`` flag (explicit param > ``IBMI_SYSTEM`` env >
+CLI default). Credentials load from ``~/.ibmi/config.yaml`` (bind-mounted)
+or env var fallback (``IBMI_HOST``/``USER``/``PASS``/``SYSTEM``).
+
+SECURITY: SQL literals are escaped by doubling single quotes (Db2 rule);
+f-string SQL is prohibited. Read-only is a method-signature default.
+``list_tools`` refuses paths outside the project workspace.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from agno.tools import Toolkit
 
@@ -34,6 +45,33 @@ _EXIT_MESSAGES = {
     _EXIT_AUTH: "Authentication failure",
 }
 
+# MCP-server-only env vars that leak into the child ``ibmi`` CLI and
+# cause a startup crash when ``.env`` sets them without matching key
+# paths (the CLI and server share env-var namespace via the
+# ``@ibm/ibmi-mcp-server`` npm package). Stripped from child env so
+# the CLI falls back to ``~/.ibmi/config.yaml``.
+_IBMI_MCP_SERVER_ENV_VARS = frozenset(
+    {
+        "IBMI_HTTP_AUTH_ENABLED",
+        "IBMI_AUTH_PRIVATE_KEY_PATH",
+        "IBMI_AUTH_PUBLIC_KEY_PATH",
+        "IBMI_AUTH_KEY_ID",
+        "IBMI_AUTH_ALLOW_HTTP",
+        "IBMI_AUTH_TOKEN_EXPIRY_SECONDS",
+        "IBMI_AUTH_MAX_CONCURRENT_SESSIONS",
+        "MCP_AUTH_MODE",
+    }
+)
+
+
+def _scrub_child_env() -> dict[str, str]:
+    """Copy of ``os.environ`` with MCP-server-only vars removed."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k not in _IBMI_MCP_SERVER_ENV_VARS
+    }
+
 
 class IBMiCLITools(Toolkit):
     """IBM i CLI toolkit for database introspection and SQL execution.
@@ -43,20 +81,31 @@ class IBMiCLITools(Toolkit):
     definitions from that directory via ``--tools <dir>``.
     """
 
-    def __init__(self, *, tools_dir: str | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *,
+        tools_dir: str | None = None,
+        system: str | None = None,
+        **kwargs: Any,
+    ) -> None:
         self.tools_dir = tools_dir
+        # --system precedence: explicit param > IBMI_SYSTEM env > None (CLI default).
+        self.system = system or os.environ.get("IBMI_SYSTEM") or None
         super().__init__(
             name="ibmi_cli",
             tools=[
                 self.run_sql,
                 self.run_tool,
+                self.run_cl,
                 self.list_schemas,
                 self.list_tables,
                 self.list_columns,
                 self.describe,
                 self.validate_sql,
+                self.discover_services,
+                self.list_tools,
             ],
-            requires_confirmation_tools=["run_sql"],
+            requires_confirmation_tools=["run_sql", "run_cl"],
             **kwargs,
         )
 
@@ -64,10 +113,31 @@ class IBMiCLITools(Toolkit):
     # Internal helper
     # ------------------------------------------------------------------
 
-    def _run_cli(self, *args: str, tools_path: str | None = None) -> str:
-        """Execute an ``ibmi`` CLI command and return the JSON output."""
+    def _run_cli(
+        self,
+        *args: str,
+        tools_path: str | None = None,
+        system: str | None = None,
+    ) -> str:
+        """Execute an ``ibmi`` CLI command and return the JSON output.
+
+        Args:
+            *args: CLI subcommand args (e.g., ``"sql"``, statement).
+            tools_path: Optional ``--tools`` path passthrough.
+            system: Optional ``--system`` flag value. Precedence:
+                explicit method param > ``self.system``.
+
+        SECURITY: Uses list-of-args subprocess with ``shell`` disabled.
+        NEVER string concat into a shell command.
+        """
         cmd = [IBMI_CLI, *args, "--format", "json"]
-        # TODO: add --system flag for multi-system support (SYSTEM_ID from config)
+
+        # Resolve --system: method param > instance default.
+        # Commander parses flags anywhere, so trailing position is safe.
+        resolved_system = system or self.system
+        if resolved_system:
+            cmd.extend(["--system", resolved_system])
+
         if tools_path:
             cmd.extend(["--tools", tools_path])
 
@@ -77,6 +147,8 @@ class IBMiCLITools(Toolkit):
                 capture_output=True,
                 text=True,
                 timeout=IBMI_CLI_TIMEOUT,
+                shell=False,  # explicit: never spawn a shell
+                env=_scrub_child_env(),
             )
         except FileNotFoundError:
             return json.dumps(
@@ -210,3 +282,164 @@ class IBMiCLITools(Toolkit):
             JSON validation result.
         """
         return self._run_cli("validate", statement)
+
+    # ------------------------------------------------------------------
+    # v1.1 Phase 4 additions — CL commands, service discovery, YAML
+    # tool introspection, and multi-system routing primitives.
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _escape_sql_literal(value: str) -> str:
+        """Double single quotes (Db2 SQL literal escape).
+
+        The only sanctioned way to embed untrusted text into a SQL
+        literal in this module; f-string interpolation is prohibited.
+        """
+        return value.replace("'", "''")
+
+    def run_cl(self, command: str, *, read_only: bool = True) -> str:
+        """Execute an IBM i CL command via ``QSYS2.QCMDEXC``.
+
+        Read-only by default — the flag is on the method signature, not
+        a runtime toggle. Requires user confirmation. The CLI does not
+        expose parameter binding (see open-questions.md Q1), so the
+        command is embedded into SQL with single-quote doubling
+        (``_escape_sql_literal``) and passed to ``ibmi sql`` via
+        list-of-args subprocess.
+
+        Args:
+            command: CL command text (e.g., ``"DSPSYSVAL SYSVAL(QMODEL)"``).
+            read_only: If True (default), rejects CL verbs outside the
+                inquiry allowlist (DSP/RTV/PRT/CHK) at the Python boundary.
+
+        Returns:
+            JSON result. QCMDEXC returns ``1`` on success; raw CL output
+            goes to the joblog — QCMDEXC limitation, acceptable for R&D.
+        """
+        if read_only and not self._is_inquiry_cl(command):
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "Read-only mode: CL command does not match inquiry "
+                        "verb allowlist. Set read_only=False to override."
+                    ),
+                    "command": command,
+                }
+            )
+
+        escaped = self._escape_sql_literal(command)
+        # String concat deliberately — f-string SQL is prohibited.
+        statement = (
+            "SELECT QSYS2.QCMDEXC('"
+            + escaped
+            + "') AS QCMDEXC_OK FROM SYSIBM.SYSDUMMY1"
+        )
+        # QCMDEXC is write-classified by the CLI gate; --no-read-only
+        # is required. Python-side read-only is enforced above.
+        return self._run_cli("sql", statement, "--no-read-only")
+
+    @staticmethod
+    def _is_inquiry_cl(command: str) -> bool:
+        """True if the CL command starts with an inquiry verb prefix."""
+        token = command.strip().upper().split(None, 1)[0] if command.strip() else ""
+        return any(token.startswith(pref) for pref in ("DSP", "RTV", "PRT", "CHK"))
+
+    def discover_services(self, service_name_filter: str = "") -> str:
+        """Enumerate IBM i SQL Services via the catalog view.
+
+        Progressive disclosure primitive — agent-facing "grep" for IBM i
+        capabilities without a hand-curated tool registry. Pure read.
+        The LIKE pattern is sanitized via ``_escape_sql_literal``.
+
+        Args:
+            service_name_filter: Optional SQL LIKE pattern for
+                ``SERVICE_NAME`` (e.g., ``'SYSTEM_%'``).
+
+        Returns:
+            JSON list with schema/name/example columns.
+        """
+        # Column names verified against the catalog view on an i 7.5
+        # system (TR notes: SERVICE_SCHEMA_NAME, not SERVICE_SCHEMA).
+        base_select = (
+            "SELECT SERVICE_SCHEMA_NAME, SERVICE_NAME, "
+            "SERVICE_CATEGORY, EXAMPLE FROM QSYS2.SERVICES_INFO "
+        )
+        order_by = "ORDER BY SERVICE_SCHEMA_NAME, SERVICE_NAME"
+        if service_name_filter:
+            escaped = self._escape_sql_literal(service_name_filter)
+            statement = (
+                base_select
+                + "WHERE SERVICE_NAME LIKE '"
+                + escaped
+                + "' "
+                + order_by
+            )
+        else:
+            statement = base_select + order_by
+        return self._run_cli("sql", statement, "--read-only")
+
+    def list_tools(self, yaml_path: str) -> str:
+        """Return the inventory of a YAML toolset file (meta-introspection).
+
+        Resolves the path under ``Path.cwd()`` and refuses paths outside
+        the workspace. Does NOT execute the tools (use ``run_tool``).
+
+        Args:
+            yaml_path: Path to a tool YAML file.
+
+        Returns:
+            JSON with ``file`` and ``tools`` (name/description/params).
+        """
+        target = Path(yaml_path).resolve()
+        cwd = Path.cwd().resolve()
+        try:
+            target.relative_to(cwd)
+        except ValueError:
+            return json.dumps(
+                {"ok": False, "error": f"Path outside workspace: {yaml_path}"}
+            )
+
+        if not target.is_file():
+            return json.dumps(
+                {"ok": False, "error": f"File not found: {yaml_path}"}
+            )
+
+        try:
+            with target.open("r", encoding="utf-8") as fh:
+                data = yaml.safe_load(fh) or {}
+        except yaml.YAMLError as exc:
+            return json.dumps({"ok": False, "error": f"Invalid YAML: {exc}"})
+
+        # Canonical ixora/ibmi YAML shape: tools is a mapping of
+        # tool-name -> body (description, parameters, ...).
+        tools_section = data.get("tools") or {}
+        inventory: list[dict[str, Any]] = []
+        if not isinstance(tools_section, dict):
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": "tools section must be a mapping",
+                    "file": str(target),
+                }
+            )
+        for name, body in tools_section.items():
+            if not isinstance(body, dict):
+                continue
+            params_obj = body.get("parameters") or {}
+            if isinstance(params_obj, dict):
+                param_names = list(params_obj.keys())
+            elif isinstance(params_obj, list):
+                param_names = [str(p) for p in params_obj]
+            else:
+                param_names = []
+            inventory.append(
+                {
+                    "name": str(body.get("name", name)),
+                    "description": body.get("description", ""),
+                    "parameters": param_names,
+                }
+            )
+        return json.dumps(
+            {"ok": True, "file": str(target), "tools": inventory}
+        )
