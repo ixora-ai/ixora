@@ -1,173 +1,339 @@
-# Project Research Summary
+# Project Research Summary — v1.1 Agent Design Experimentation
 
-**Project:** Ixora Release Pipeline Improvements
-**Domain:** CI/CD selective builds, multi-image versioning, CLI-driven deployment upgrades
-**Researched:** 2026-04-11
-**Confidence:** HIGH
+**Project:** Ixora v1.1 — Agent Design Experimentation Milestone
+**Domain:** R&D infrastructure for IBM i CLI-based agent design (skills + primitives + harness composition)
+**Researched:** 2026-04-13
+**Confidence:** HIGH on stack, architecture, and process pitfalls; MEDIUM on novel technical details (hot-reload semantics, CLI-in-container)
+**Driving issue:** [ibmi-agi/ixora#87 — Seeing Like an IBM i Agent](https://github.com/ibmi-agi/ixora/issues/87)
 
 ## Executive Summary
 
-Ixora's current release pipeline rebuilds all three container images (API, UI, MCP server) on every version tag, regardless of what changed. Research confirms this is a well-understood monorepo CI/CD problem with proven solutions. The recommended approach is a four-phase pipeline -- detect changes via `dorny/paths-filter`, build only changed images, re-tag unchanged images via `docker buildx imagetools create`, and publish a version manifest to GitHub Releases. This requires one new GitHub Action dependency and zero new infrastructure. All existing tooling (GHCR, buildx, `gh` CLI, Docker Compose) is sufficient.
+All four research streams converge on a single thesis: **the entire v1.1 toolkit is already installed, and the work is wiring it together in a specific order — not adding new technology, not choosing a framework, not standing up an eval platform.** Agno 2.5.14 already ships `Skills` (progressive disclosure), `AccuracyEval`/`ReliabilityEval`/`PerformanceEval` (the A/B harness), `setup_tracing()` (one-line OTel), and `RunMetrics` (per-run tokens/cost/TTFT) — every capability the milestone needs. The skills format that issue #87 proposes is the [Anthropic Agent Skills open spec](https://agentskills.io/specification), now adopted by Claude Code, Codex, Gemini, GitHub Copilot, Cursor, Microsoft Agent Framework, Spring AI, and Agno itself. The composition model is industry standard — v1.1's job is to build the iteration infrastructure that makes it cheap to test variations of it against real IBM i questions, not to validate that the model works.
 
-The architecture is straightforward: CI decides what changed, the manifest records it, images carry the version tag (built or re-tagged), and the CLI reads the manifest to pull selectively. The umbrella versioning strategy (single `vX.Y.Z` for all images) is the right call for 3-4 images with a small team -- independent per-service semver would add complexity without benefit. The CLI upgrade flow already works correctly and is transparent to selective builds; the enhancement is optional digest-based selective pulls.
+The recommended approach is **additive, not replacement**: build a second System Health agent in `agents/experimental/system_health_cli.py` with its own `AGENT_ID` and its own `health-check-sql` skill, alongside the existing MCP-based agent which is untouched. Ship a ~150-line Python harness script (`scripts/harness/compare.py`) that runs both variants against a pre-registered 20-question fixture set, captures trajectories, and produces side-by-side diffs. Zero deletions, zero MCP retirement, zero team-coordinator changes, zero new Python dependencies. The pattern is the outcome of this milestone — the data from the harness drives v1.2 decisions.
 
-The primary risks are concentrated in the CI change detection layer. `dorny/paths-filter` does not work with default settings on tag pushes (requires explicit `base` tag), shared files like `tools/*.yaml` must trigger rebuilds for both API and MCP server images, and re-tagging fails if the previous release tag is missing from the registry. All three risks have clear mitigations documented in the research. Secondary risks around CLI upgrade atomicity (partial pull failures, stale cached images, compose variable traps) should be addressed after the CI pipeline is stable.
+The primary risks are not technical; they are scope and discipline. **Scope creep into other agents** (Security has the biggest tool count → biggest migration temptation) is the #1 documented cause of R&D overrun. **Iterating on vibes** without a pre-registered fixture set produces decisions that feel good but lack evidence. **Harness over-engineering** builds a beautiful framework while no experiments actually run. **Premature commitment** ships the first skill that works. Mitigation is structural: a one-agent CI allowlist, a pre-registered 20-question fixture set before any authoring begins, an explicit 2-day time box on harness infrastructure, and a numeric success threshold that must be met before the v1.2 decision memo can be written.
+
+## The One Success Criterion
+
+All four researchers independently validated the same metric:
+
+> **"Edit a skill, see whether it helps, in under 2 minutes, against a fixed canonical 20-question fixture set."**
+
+This is THE milestone success metric. If the harness can do this on day 7, v1.1 succeeds; every other feature is a distraction. It constrains:
+
+- **Harness scope** — must be in-process Python (no HTTP round-trip, no container restart) to hit the 2-minute budget
+- **Fixture set size** — 20 questions is large enough for signal, small enough to run in ~2 minutes serially
+- **Iteration loop** — `edit SKILL.md → run harness → read diff → append finding → repeat`
+- **Anti-over-engineering** — anything that slows the loop below 2 minutes is rejected regardless of technical merit
 
 ## Key Findings
 
-### Recommended Stack
+### Verified Stack Baseline (HIGH confidence)
 
-The pipeline uses exclusively existing infrastructure plus one new GitHub Action. All action versions have been verified against April 2026 releases. The current workflow needs version bumps (checkout v4->v6, docker actions v3->v4, build-push v6->v7) but these are Node 24 runtime migrations with no API changes.
+**Zero new Python packages required for P0.** Every capability is either already in `pyproject.toml` or ships with `agno 2.5.14`:
 
-**Core technologies:**
-- `dorny/paths-filter@v4` (SHA-pinned): change detection between release tags -- only third-party action, single maintainer, pin by SHA
-- `docker buildx imagetools create`: re-tag unchanged images server-side in registry -- zero compute, seconds to complete
-- `versions.json` (GitHub Release asset): version manifest recording per-image digests and change status -- CLI reads this for selective pulls
-- Umbrella `vX.Y.Z` tagging: single version for all images -- matches existing CLI expectations, no compatibility matrix needed
-- Registry + GHA dual cache: persistent registry cache primary, GHA 10GB cache fallback -- already in use, already correct
+| Capability | How | Status |
+|---|---|---|
+| Skills with progressive disclosure | `agno.skills.LocalSkills` (Anthropic Agent Skills spec) | Already imported in `agents/system_health.py` |
+| LLM-as-judge accuracy scoring | `agno.eval.AccuracyEval` | Zero install; override `o4-mini` default with Anthropic Claude judge |
+| Tool-call trajectory validation | `agno.eval.ReliabilityEval` (v2.5.13, Apr 2026) | **The critical primitive for issue #87's core claim** — asserts which tools were called with which argument patterns |
+| Runtime/memory/p95 metrics | `agno.eval.PerformanceEval` | Zero install |
+| OpenTelemetry tracing → PostgreSQL | `agno.tracing.setup_tracing(db)` | One line in `app/factory.py` |
+| Per-run tokens/cost/TTFT | `RunResponse.metrics` (already populated) | Read and serialize |
+| A/B matrix runner | `pytest.mark.parametrize` | Already installed |
+| Subprocess with retry | stdlib `subprocess.run` + `tenacity 9.1.2` | Both installed |
+| Skill hot-reload | `Skills.reload()` (explicit, not automatic) | Implemented in Agno source; **needs 10-min empirical test** |
 
-**Critical version requirements:**
-- Actions Runner v2.327.1+ for Node 24 actions (GitHub-hosted runners meet this)
-- `fetch-depth: 0` required on checkout for tag-to-tag diffs
-- Classic PATs for GHCR client pulls (fine-grained tokens do NOT support GHCR)
+**P1 optional:** `langfuse >=3.0` if Agno's DB-backed traces prove unusable. **Rejected:** Braintrust/LangSmith/Phoenix/Inspect AI/DeepEval/RAGAS/wandb — cover the same ground but add dependencies and cost weeks for R&D.
 
-### Expected Features
+### Must-Have Features (P1 Iteration Unblockers)
 
-**Must have (table stakes):**
-- Selective CI builds + image re-tagging -- unblocks fast iteration, every subsequent feature benefits
-- Umbrella versioning in CI -- completes the release pipeline, already decided
-- Automated release workflow -- tag push triggers everything, no manual steps beyond tagging
-- Entitlement checking (GitHub #61) -- MVP label, hard external dependency (June 15 deadline)
-- OTel tracing + session inspection (GitHub #62) -- non-negotiable for enterprise; Agno has built-in support
-- CI test execution + Makefile (GitHub #78, #83) -- basic developer experience, do alongside other work
+1. **IBMiShell primitive expansion (7 → ~12 tools)** — add `run_cl`, `run_pase`, `discover_services`, `list_tools`. No filesystem primitives.
 
-**Should have (competitive):**
-- Thumbs up/down feedback (GitHub #63) -- low complexity, captures advisory board signal from day one
-- Token budget management + tool result offloading (GitHub #65) -- critical for production IBM i queries returning 10K+ rows
-- Agent version metadata + drift detection -- IBM i ops teams expect configuration management
-- Version rollback (explicit `ixora rollback` command) -- store previous version in `.env`
+2. **CLI config integration** — Docker bind-mount `~/.ibmi/config.yaml` (read-only); honor `IBMI_SYSTEM` env; resolve the `--system` flag TODO in `ibmi_cli.py:70`. Explicitly **does not** bridge ConnectionsService.
 
-**Defer (v2+):**
-- Feedback-driven agent improvement automation -- start with manual curation, automate later
-- All-in-one container image -- build only if a customer requires it
-- Multi-system agent routing -- current per-deployment system support is adequate
-- On-prem deployment validation -- largely documentation + testing, can run in parallel
-- Python package agent delivery -- zero proven need, container rebuild is sufficient
+3. **Canonical fixture set** — 20 System Health questions in JSONL with `id`, `prompt`, `category` (5 happy / 5 edge / 5 failure / 5 multi-step). Pre-registered before skill authoring. Stored at `tests/fixtures/system_health.jsonl`.
 
-### Architecture Approach
+4. **Variant runner + trajectory capture** — ~150-line Python script under `scripts/harness/compare.py`. Runs N variants against M fixtures, captures trajectory, tokens, latency, answer. Each row records `git_sha`, `model_id`, `variant_id`.
 
-The release pipeline has four components communicating through a version manifest: CI Pipeline (detects changes, builds/re-tags, publishes manifest), Version Manifest (records per-image digests and change status as a GitHub Release asset), Compose Template (generates docker-compose.yml with `${IXORA_VERSION}` -- no structural changes needed), and CLI Upgrade (fetches manifest, compares digests, pulls selectively). The key invariant is that every release tag resolves for every image, maintained by the re-tag step.
+5. **Side-by-side diff viewer** — static HTML generator matching Anthropic's `skill-creator` reference workflow.
+
+6. **Aggregate metrics report** — per-variant mean/median/stddev on tokens, tool calls, latency, human quality (1-5).
+
+7. **Findings log** — `.planning/experiments/log.md` (append-only) + `.planning/experiments/failures.md` (non-empty by Phase 4).
+
+### Anti-Features (Explicit Don't-Build List)
+
+All four researchers agreed:
+
+- **No migrating other agents** — deferred to v1.2+
+- **No full 177-tool audit** — only System Health's 13 tools
+- **No ConnectionsService ↔ CLI auth bridge** — permanent out-of-scope
+- **No `AGENT_DESIGN.md` rewrite** — v1.2+
+- **No filesystem primitives** in IBMiShell — database shell, not coding shell
+- **No custom skill format** — use Agno's `LocalSkills` (Anthropic open spec)
+- **No new abstraction over Agno's Tool/Toolkit/Agent classes**
+- **No LLM-as-judge for v1.1 grading** — regex + human grading
+- **No cross-model comparison** — pin `claude-sonnet-4-6` across all variants
+- **No AgentOS endpoint for harness** — pure Python script only
+- **No live uvicorn hot-reload** — CLAUDE.md unambiguous about unreliability
+- **No Braintrust/LangSmith/Phoenix/Inspect AI** — wrong fit for local R&D
+- **No CrewAI/AutoGen/LangGraph switch** — zero R&D value
+
+### Architecture Approach (Dual-Architecture Coexistence)
+
+**The v1.1 architecture is additive: one codebase, one registry, two agents side-by-side.**
+
+```
+agents/
+├── system_health.py                  # EXISTING — AGENT_ID = "ibmi-system-health" (MCP, 13 tools)
+├── experimental/                     # NEW
+│   ├── __init__.py
+│   └── system_health_cli.py          # NEW — AGENT_ID = "ibmi-system-health-cli"
+agents/instructions/
+└── ibmi-system-health-cli.md         # NEW mission file (30-60 lines)
+.agents/skills/
+├── health-check/                     # EXISTING (unchanged)
+└── health-check-sql/                 # NEW (SQL patterns + references/)
+    ├── SKILL.md                      # 200-400 lines
+    └── references/
+        ├── severity-thresholds.md
+        ├── sql-gotchas.md            # TR-level, RESET_STATISTICS, CCSID
+        └── parameter-patterns.md
+scripts/harness/
+├── compare.py                        # NEW entry point (~150 LOC)
+├── runner.py                         # async variant invocation
+├── trace.py                          # Agno RunOutput → trajectory extraction
+├── diff.py                           # side-by-side rendering
+└── store.py                          # JSONL + markdown artifacts
+tests/fixtures/
+└── system_health.jsonl               # 20 canonical questions
+```
 
 **Major components:**
-1. **CI Pipeline** (`.github/workflows/docker-images.yml`) -- detect-changes -> build (changed) -> retag (unchanged) -> manifest -> publish
-2. **Version Manifest** (`versions.json` in GitHub Release) -- per-image digest, changed flag, previous_tag, cli_min_version, breaking_changes
-3. **CLI Upgrade** (`ixora-cli/src/commands/upgrade.ts`) -- fetch manifest, compare local digests, pull selectively, health check
-4. **Compose Template** (unchanged) -- `${IXORA_VERSION:-latest}` interpolation continues to work as-is
+1. **Experimental agent module** — new file, own `AGENT_ID`, imports `IBMiCLITools` directly. Gated with `IXORA_ENABLE_EXPERIMENTAL` env var mirroring existing `IXORA_ENABLE_BUILDER` pattern at `app/registry.py:130-133`.
+2. **IBMiShell expansion** — `agents/tools/ibmi_cli.py` grows 7 → ~12 tools. Pure subprocess wrapper with `tenacity` retry.
+3. **Skills via existing Agno `LocalSkills`** — zero Agno changes.
+4. **CLI config bootstrap** — bind mount `~/.ibmi` → `/root/.ibmi` read-only; `IBMI_SYSTEM` passthrough.
+5. **Harness script** — standalone Python, reuses `cli.py:load_agent`, writes to `.planning/experiments/`. **In-process, not HTTP** — dodges uvicorn reload unreliability.
 
-### Critical Pitfalls
+**Why not `deep_copy`?** `deep_copy` shares MCP tools by reference, blocks registry insertion if `AGENT_ID` isn't nulled, designed for per-request model swaps — not architecture forking. Use distinct modules.
 
-1. **paths-filter fails on tag pushes** -- must set explicit `base` parameter to previous release tag; default behavior returns all files as changed. This is the single most important thing to get right.
-2. **Shared files missed by path filters** -- `tools/*.yaml` affects both API and MCP server images. Must map every file to which image(s) it affects. Miscategorization causes tool definition drift between images.
-3. **Re-tagging non-existent previous tag** -- first release, deleted tag, or failed previous build breaks the re-tag chain. Verify source exists before re-tagging; fall back to full build.
-4. **Partial upgrade failure leaves mixed versions** -- CLI updates `.env` BEFORE pulling images. If a pull fails, client is stuck with mismatched versions. Reverse the order: pull first, then update config.
-5. **ppc64le QEMU builds are fragile** -- 2-5x slower, prone to segfaults during C extension compilation. Wheel server health check before build; consider making ppc64le optional for releases.
+### Critical Pitfalls (The 7 That Matter Most for Planning)
+
+1. **Scope creep into other agents** — Enforce via CI allowlist check that fails PRs touching files outside v1.1 scope on v1.1 branches.
+
+2. **Iterating on vibes** — JSONL logger + model/git_sha recording mandatory in Phase 1.
+
+3. **Harness over-engineering** — **2-day time box on harness infrastructure. MVP ~150 LOC. Harness work forbidden after Phase 1 except bugfixes.**
+
+4. **SQL/command injection via `run_cl`/`run_pase`** — `shell=True` lint rule, list-of-args only, `--read-only` default, CL allowlist, PASE input validation.
+
+5. **Model writes wrong SQL due to TR-level column differences** — Mandatory `describe_object` before `run_sql` against QSYS2 views, TR-level check at startup, `# TR:` annotation required in skills.
+
+6. **Credentials leaking into Git or Docker images** — `.gitignore` + `.dockerignore` + pre-commit hook blocking `.ibmi/`, `config.yaml`, `token.json`. Bind mount never copy.
+
+7. **Skills that are tool-dispatch tables in disguise** — Zero `run_tool`/named-tool references in any skill. Pre-commit grep rule enforces.
+
+**Also required structural defenses:**
+- Harness records git SHA per run (defeats stale-code bugs)
+- Harness asserts model consistency (refuses to run if variants use different models)
+- `AGENT_ID` is plain string literal — AST lint rule enforces
+- `failures.md` mandatory and non-empty by Phase 4
 
 ## Implications for Roadmap
 
-Based on research, the work divides into four natural phases ordered by dependency chain and risk profile.
+### Phase 1: Harness + Fixtures + Guardrails (Foundation)
 
-### Phase 1: CI Selective Builds + Re-tagging
-**Rationale:** Everything downstream depends on accurate change detection and working re-tags. Pure CI infrastructure with zero client-facing impact. If anything breaks, revert to building everything.
-**Delivers:** detect-changes job, conditional build/retag matrix, `versions.json` manifest published to GitHub Releases, workflow_dispatch override for force-builds
-**Addresses:** Selective CI builds, image re-tagging, umbrella versioning in CI, automated release workflow
-**Avoids:** paths-filter tag push failure (Pitfall #1), shared file miscategorization (Pitfall #3), missing previous tag (Pitfall #2), manifest type conversion (Pitfall #13)
-**Includes:** Action version upgrades (checkout v6, docker actions v4, build-push v7), SHA pinning for dorny/paths-filter
+**Goal:** Build the minimum viable iteration loop and lock in scope/measurement discipline before any skill or agent work begins.
 
-### Phase 2: CLI Manifest Consumption + Upgrade Hardening
-**Rationale:** Depends on Phase 1 producing manifests. The CLI enhancement is additive -- falls back to full pull if manifest unavailable. Also addresses the existing vulnerability where `.env` is updated before pulls succeed.
-**Delivers:** `fetchVersionManifest()` in CLI, digest-based selective pull, `cli_min_version` check, upgrade output showing changed vs skipped, pull-before-config-update ordering fix
-**Addresses:** Version rollback, service-level health checks, upgrade pre-flight checks, breaking change handling
-**Avoids:** Partial upgrade failure (Pitfall #4), stale cached images (Pitfall #5), compose variable substitution traps (Pitfall #9)
+**Delivers:**
+- `scripts/harness/compare.py` + `runner.py` + `trace.py` + `diff.py` + `store.py` (~150 LOC total, hard budget)
+- `tests/fixtures/system_health.jsonl` — 20 pre-registered questions (5/5/5/5 distribution)
+- `.planning/experiments/log.md` + `failures.md` (format docs)
+- CI allowlist check (fails PRs outside v1.1 scope)
+- AST lint rule for `AGENT_ID = <literal>`
+- `.gitignore` + `.dockerignore` entries for `.ibmi/`, `config.yaml`, `token.json`
+- JSONL schema with `git_sha`, `model_id`, `variant_id`, `tokens_in`, `tokens_out`, `tool_calls`, `duration_ms`, `response`, `human_quality`
+- One demonstrable comparison run against existing MCP agent
 
-### Phase 3: Observability + Entitlement
-**Rationale:** These are the two highest-priority non-pipeline features. Entitlement has a hard external deadline (June 15). Observability is table stakes for enterprise V1. Both are independent of each other and of the pipeline work, but benefit from faster releases enabled by Phases 1-2.
-**Delivers:** Agno OTel tracing integration, session inspection UI, LLM audit logging, basic cost tracking, license validation on IBM i connection, license status API/UI
-**Addresses:** OTel tracing (GitHub #62), entitlement checking (GitHub #61), session inspection, cost tracking
-**Avoids:** No critical pipeline pitfalls; standard integration work
+**Success criteria:**
+- Harness runs single fixture against one variant in under 15 seconds cold
+- Harness infrastructure total LOC under 500
+- CI allowlist blocks test PR touching `security_assistant.py`
+- One complete comparison run recorded before Phase 2 starts
 
-### Phase 4: Feedback + Developer Experience
-**Rationale:** Lower urgency, high value. Feedback collection captures advisory board signal. Developer experience items (Makefile, CI tests, env cleanup) are low complexity and can be interleaved with other work.
-**Delivers:** Thumbs up/down UI component, feedback storage API, session data export mechanism, Makefile, CI pytest execution, env var cleanup
-**Addresses:** Feedback collection (GitHub #63), Makefile (GitHub #83), CI tests (GitHub #78), env config (GitHub #82)
+**Avoids pitfalls:** #1, #2, #3, plus structural defenses for #15, #16, #18, #26
 
-### Phase 5 (Future): Token Optimization + Deployment Hardening
-**Rationale:** High complexity features that need design iteration. Not blocking initial enterprise deployment but critical for production scale.
-**Delivers:** Tool result offloading for large SQL results, session summarization, token budget management, on-prem deployment validation, optional all-in-one container
-**Addresses:** Token optimization (GitHub #65), deployment hardening (GitHub #64)
+### Phase 2: CLI Config + IBMiShell Expansion (Primitives Layer)
+
+**Goal:** Wire the `ibmi` CLI into `agentos-api` and grow `IBMiCLITools` from 7 to ~12 tools.
+
+**Delivers:**
+- `compose.yaml` changes: `~/.ibmi` bind mount (read-only), `IXORA_ENABLE_EXPERIMENTAL=true`, `IBMI_SYSTEM` passthrough
+- **Empirical verification** (critical checkpoint): `docker exec agentos-api ibmi sql "SELECT 1 FROM SYSIBM.SYSDUMMY1" --format json` works with mounted config and env-only
+- `agents/tools/ibmi_cli.py` additions: `run_cl`, `run_pase`, `discover_services`, `list_tools`
+- Resolved `--system` flag TODO (`ibmi_cli.py:70`)
+- Rich docstrings on all 12 tools (self-introspectable via `list_tools`)
+- Startup health check: `ibmi ping` logged on boot
+- Pinned `ibmi` CLI version in Dockerfile
+- `docs/cli-agents.md`
+- Security hardening: `shell=True` lint rule, `--read-only` structural default, `run_cl` allowlist, `run_pase` validation
+
+**Success criteria:**
+- `agentos-api` boots with `ibmi ping` logged successfully
+- All 12 tools return `{"ok": true, ...}` for smoke test
+- `list_tools` returns all 12 with docstrings
+- CI `shell=True` lint blocks test PR adding `subprocess.run(..., shell=True)`
+- `describe_object` → `run_sql` flow works against `QSYS2.SYSTEM_STATUS`
+
+**Avoids pitfalls:** #3 (command injection), #12 (CLI binary), #13 (credentials), #20 (CLI format drift), #21 (partial output)
+
+**Research flag:** POSSIBLE RESEARCH — **Phase 2 opens with 30-minute empirical test** on CLI-in-Docker bind mount + env-var fallback.
+
+### Phase 3: Tool Audit + Skill Authoring (Procedural Knowledge Layer)
+
+**Goal:** Classify System Health's 13 MCP tools, author `health-check-sql/SKILL.md` with TR-annotated SQL patterns.
+
+**Delivers:**
+- `.planning/audit/system-health-tools.md` — 13-row classification table
+- **Layer boundaries doc** (`.planning/v1.1/layer-boundaries.md`) — defines instructions vs skills vs tools with concrete examples
+- `.agents/skills/health-check-sql/SKILL.md` — 200-400 lines, SQL patterns inline, TR annotations on every SQL block, recovery clauses on every pattern
+- `.agents/skills/health-check-sql/references/severity-thresholds.md`
+- `.agents/skills/health-check-sql/references/sql-gotchas.md`
+- `.agents/skills/health-check-sql/references/parameter-patterns.md`
+- Pre-commit skill lint: flags `run_tool(` or named YAML tool references
+
+**Success criteria:**
+- Audit classifies all 13 tools with documented rationale
+- `health-check-sql/SKILL.md` contains zero `run_tool` references, zero identity text, ≥5 SQL patterns with TR annotations, ≥1 recovery clause per pattern
+- Skill under 500 lines
+- Pre-commit skill lint catches test skill containing `run_tool('system_status')`
+- Human domain-expert reviews SQL quality vs YAML source
+
+**Avoids pitfalls:** #4 (TR-level), #8 (tool-dispatch skills), #9 (instruction duplication), #10 (curated quality loss), #24 (staleness), #25 (missing recovery)
+
+### Phase 4: Experimental Agent + Variant Wiring (Assembly)
+
+**Goal:** Wire `system_health_cli_agent` using expanded IBMiShell, new skill, existing shared instruction blocks.
+
+**Delivers:**
+- `agents/experimental/__init__.py` + `system_health_cli.py` (fresh `Agent(...)` — NOT `deep_copy`)
+- `agents/instructions/ibmi-system-health-cli.md` — 30-60 line mission file
+- `app/registry.py` — `IXORA_ENABLE_EXPERIMENTAL` gate
+- `cli.py` — adds `system-health-cli` to `AGENTS` dict
+- Variant isolation test (skill mutation on main variant not visible to CLI variant)
+- Team routing verification: CLI variant NOT in `teams/ibmi_team.py`
+- Tracing: `setup_tracing(db=shared_postgres_db)` in `app/factory.py`
+
+**Success criteria:**
+- `docker compose restart agentos-api` + logs show agent loaded
+- `uv run python cli.py --agent system-health-cli` launches REPL
+- First 2-3 smoke-test questions produce sensible responses with `describe_object` called before `run_sql`
+- Team coordinator does NOT route to CLI variant under chat traffic
+- Agno tracing tables populate with spans
+
+**Avoids pitfalls:** #14 (`deep_copy` shared state), #15 (AGENT_ID AST), #17 (team routing), #19 (eager skill loading)
+
+### Phase 5: Experimentation + Findings Capture (The Actual Deliverable)
+
+**Goal:** Run harness on 20 fixtures, iterate skill 3-5 times, produce v1.2 decision memo grounded in numbers.
+
+**Delivers:**
+- ≥3 full comparison runs (MCP vs CLI) on 20 fixtures in JSONL
+- ≥1 skill iteration documented in `.planning/experiments/log.md`
+- Non-empty `failures.md` with ≥3 documented rejected approaches
+- Aggregate benchmark report (mean/median/stddev)
+- Per-question side-by-side HTML diffs
+- **v1.2 decision memo** (`.planning/v1.2-decision-memo.md`) — starts with a data table
+- "Panic test" result (one fixture outside any skill's coverage)
+- Token economics comparison
+
+**Success criteria:**
+- ≥20 recorded runs per variant across ≥3 sessions
+- Human quality rating (1-5) for every run — NOT an LLM judge
+- `failures.md` has ≥3 rejected approaches
+- Decision memo has filled data table
+- At least one run shows CLI outperforming MCP AND one run shows the reverse (harness detects both directions)
+- Panic test documented with recovery behavior
+
+**Avoids pitfalls:** #2 (vibes), #4 (TR-level), #5 (premature commitment), #7 (missing negatives), #11 (token bloat), #22 (generalization), #23 (biased eval)
 
 ### Phase Ordering Rationale
 
-- Phase 1 before Phase 2: The CLI cannot consume manifests that do not exist yet. CI produces, CLI consumes.
-- Phase 1-2 before Phase 3-4: Faster release cycle from selective builds accelerates all subsequent feature delivery. Every bug fix, every feature addition benefits from not rebuilding 3 images.
-- Phase 3 (entitlement) has an external deadline: June 15 dependency on IBM LPP/LPO team means work should start early even if the API shape is uncertain. Start with stub implementation.
-- Phase 4 is interleave-friendly: Feedback UI and Makefile are small, independent items that can fill gaps between larger phases.
-- Phase 5 deferred deliberately: Tool result offloading and session summarization need prototyping against Agno's internals. Attempting them before the pipeline is stable creates too many moving parts.
+- **Harness-first** is essential for R&D. Pitfall #3 mitigated by LOC budget and time box.
+- **Primitives before skills** because skills reference primitives.
+- **Skills before agent wiring** because agent module is thin composition.
+- **Agent wiring before experimentation** because both variants must be loadable to compare.
+- **Experimentation last** because Phase 5 IS the deliverable.
+
+Critical path: **P1 → P2 → (P3 ∥ P4 stub) → P4 full → P5**
 
 ### Research Flags
 
-Phases likely needing deeper research during planning:
-- **Phase 1 (CI Selective Builds):** The GitHub Actions matrix `if` conditions cannot dynamically reference matrix variables. The actual implementation needs `fromJSON()` or per-image job separation. Research the exact YAML syntax before writing the workflow.
-- **Phase 3 (Entitlement):** External dependency on IBM LPP/LPO registration API. The Ixora-side implementation is straightforward, but the entitlement API shape depends on what the IBM i team delivers. Research needed once API spec is available.
-- **Phase 3 (Observability):** Agno OTel integration is documented but the specific Langfuse self-hosted deployment alongside the existing Docker Compose stack needs validation. Research whether Langfuse can share the existing PostgreSQL instance.
-- **Phase 5 (Token Optimization):** Tool result offloading pattern against Agno's tool result handling needs prototyping. Session summarization may have upstream support (Agno issue #19). Check before building.
+**Likely needs `/gsd-research-phase` during planning:**
+- **Phase 2** — MEDIUM confidence on CLI-in-Docker bind mount. 30-minute empirical test opens the phase.
 
-Phases with standard patterns (skip research-phase):
-- **Phase 2 (CLI Manifest):** Well-documented Node.js patterns. `docker image inspect`, JSON parsing, digest comparison are all standard.
-- **Phase 4 (Feedback + DX):** Thumbs up/down is a trivial UI + API pattern. Makefile and CI pytest are boilerplate.
+**Standard patterns, skip phase research:** Phases 1, 3, 4, 5
+
+## Open Questions That Must Be Resolved During Planning
+
+1. **Does `Skills.reload()` propagate without rebinding `agent.skills`?** — Phase 1 empirical test (10 min). Determines whether Phase 5 iteration loop hot-swaps or restarts.
+
+2. **Does `ibmi` CLI support `run_cl` and `run_pase` as first-class commands?** — Phase 2 blocker (15 min).
+
+3. **Does `ibmi` CLI honor `--system <name>`?** — Phase 2 blocker.
+
+4. **Does `Docker bind mount ~/.ibmi → /root/.ibmi (read-only)` + env-var fallback work as described?** — Phase 2 opens with this test (30 min).
+
+5. **Does CLI variant share `Namespace.HEALTH` with MCP variant, or need `Namespace.HEALTH_CLI`?** — Default to sharing; split only if contamination measured.
+
+6. **Minimum fixture count — is 20 right?** — Accept 20 minimum; aim for 25-30.
+
+7. **Phase 5 numeric success threshold — what delta on `human_quality` means "pattern works"?** — Define BEFORE Phase 5. Recommended floor: CLI ≥ MCP on quality, ±20% on net tokens, no regression on 5 failure fixtures.
+
+8. **Does `AccuracyEval`'s default `o4-mini` require `OPENAI_API_KEY`?** — YES. Override with `AccuracyEval(model=Anthropic(id="claude-sonnet-4-6"))` in Phase 1.
 
 ## Confidence Assessment
 
 | Area | Confidence | Notes |
 |------|------------|-------|
-| Stack | HIGH | All action versions verified against GitHub release pages (April 2026). `dorny/paths-filter` base parameter for tags confirmed in issue tracker. `imagetools create` verified against Docker docs. No ambiguity. |
-| Features | HIGH | Table stakes features well-understood from industry patterns and GitHub issues. Entitlement checking drops to MEDIUM due to external dependency. Token optimization is MEDIUM due to Agno-specific implementation unknowns. |
-| Architecture | HIGH | Four-component architecture (CI, manifest, compose, CLI) has clear boundaries and proven patterns. The key design decisions (umbrella version, manifest as release asset, re-tag via imagetools) are all well-documented. |
-| Pitfalls | HIGH | 13 pitfalls identified with specific prevention strategies. Critical pitfalls (#1-#5) all have GitHub issue references or Docker documentation confirming the failure modes. ppc64le fragility (#6) is directly observed in the current build. |
+| Stack | **HIGH** | Every row verified via `uv pip show` and local Agno source. Zero new packages required. |
+| Features | **HIGH** | Skills format is industry-standard. Cross-researcher validation of "under 2 minutes" metric. |
+| Architecture | **HIGH** | Dual-agent pattern verified against existing `IXORA_ENABLE_BUILDER` gate. MEDIUM on CLI bind mount. LOW on learning namespace. |
+| Pitfalls | **HIGH** on process + structural technical pitfalls; **MEDIUM** on predicted technical pitfalls |
 
-**Overall confidence:** HIGH
+**Overall confidence:** HIGH on the plan; MEDIUM on small number of execution details cheap to verify in Phase 1-2.
 
 ### Gaps to Address
 
-- **GitHub Actions matrix dynamic `if` conditions:** The architecture describes conditional build vs retag per image, but the exact YAML syntax for dynamically conditioning matrix jobs needs validation. May require separate jobs per image instead of a single matrix.
-- **Entitlement API shape:** Depends on IBM LPP/LPO team (June 15). Start with interface definition, implement against stub, swap to real API when available.
-- **Langfuse deployment model:** Can Langfuse share the existing PostgreSQL instance or does it need its own? Does it fit within the existing Docker Compose stack or require a separate profile?
-- **Shell script (`ixora.sh`) deprecation timeline:** Two CLIs are drifting (Pitfall #11). Need a decision: backport selective pull to shell script, or set a cutover date and deprecate.
-- **ppc64le as optional platform:** Research suggests making ppc64le non-blocking for releases. Need to validate with stakeholders whether any current clients depend on ppc64le images.
+- **Hot-reload semantics** — Phase 1 test (10 min)
+- **CLI binary command coverage** — Phase 2 test (15 min)
+- **Docker bind mount + env-var fallback** — Phase 2 test (30 min)
+- **Phase 5 numeric success threshold** — define before Phase 5
+- **Learning namespace split** — default shared; revisit if contamination measured
+- **Langfuse vs Agno DB traces** — defer post-milestone
 
 ## Sources
 
-### Primary (HIGH confidence)
-- [dorny/paths-filter v4](https://github.com/dorny/paths-filter) -- change detection, base parameter for tags
-- [Docker buildx imagetools create](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/) -- registry-side re-tagging
-- [Docker build-push-action v7](https://github.com/docker/build-push-action/releases) -- current build action
-- [GHCR Container Registry docs](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) -- registry constraints
-- [Docker build cache backends](https://docs.docker.com/build/cache/backends/) -- registry vs GHA cache
-- [CVE-2025-30066 CISA advisory](https://www.cisa.gov/news-events/alerts/2025/03/18/supply-chain-compromise-third-party-github-action-cve-2025-30066) -- tj-actions compromise
-- [Agno OpenTelemetry docs](https://docs.agno.com/integrations/observability/overview) -- OTel integration
-- [Agno + Langfuse integration](https://langfuse.com/integrations/frameworks/agno-agents) -- observability backend
+**Ixora internal:** `.planning/PROJECT.md`, `/tmp/issue-87.txt`, `agents/system_health.py`, `agents/agent_builder.py`, `agents/tools/ibmi_cli.py`, `app/registry.py`, `compose.yaml`, `.agents/skills/health-check/SKILL.md`, `tools/performance.yaml`, `tools/daily-health.yaml`
 
-### Secondary (MEDIUM confidence)
-- [GitHub Actions monorepo guide (2026)](https://dev.to/pockit_tools/github-actions-in-2026-the-complete-guide-to-monorepo-cicd-and-self-hosted-runners-1jop) -- CI/CD patterns
-- [STN-DTS selective CI guide](https://stn-dts.github.io/2025/10/21/monorepo-github-actions.html) -- monorepo filtering
-- [docker/buildx#2481](https://github.com/docker/buildx/issues/2481) -- manifest type conversion
-- [docker/buildx#2229](https://github.com/docker/buildx/issues/2229) -- imagetools concurrent map panic
-- [docker/compose#8548](https://github.com/docker/compose/issues/8548) -- pull abort behavior
-- [GitHub community #177617](https://github.com/orgs/community/discussions/177617) -- classic PAT sunset
+**Agno framework (source read):** `agno/skills/loaders/local.py`, `agno/skills/agent_skills.py`, `agno/eval/accuracy.py`, `agno/eval/reliability.py`, `agno/eval/performance.py`, `agno/tracing/setup.py`, `agno/metrics.py`, `agno/agent/_utils.py:168-193`
 
-### Tertiary (LOW confidence)
-- Agno issue #19 (session summarization) -- upstream feature, status unknown
-- ppc64le self-hosted runner feasibility -- no concrete investigation yet
+**External (HIGH confidence):**
+- [Seeing Like an Agent — Anthropic (Apr 2026)](https://claude.com/blog/seeing-like-an-agent)
+- [Equipping Agents with Agent Skills](https://claude.com/blog/equipping-agents-for-the-real-world-with-agent-skills)
+- [Agent Skills Specification](https://agentskills.io/specification)
+- [Anthropic Skills Repository](https://github.com/anthropics/skills)
+- [Demystifying Evals for AI Agents — Anthropic](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)
+- [IBM QSYS2.SYSDISKSTAT TR-level column history](https://www.ibm.com/support/pages/qsys2sysdiskstat)
+- [Agno Skills docs](https://docs.agno.com/skills/creating-skills), [Agno Reliability Eval](https://docs.agno.com/concepts/evals/reliability)
 
----
-*Research completed: 2026-04-11*
-*Ready for roadmap: yes*
+**External (MEDIUM confidence):**
+- [Agent Skills progressive disclosure analysis — SwirlAI](https://www.newsletter.swirlai.com/p/agent-skills-progressive-disclosure)
+- [How we build evals for Deep Agents — LangChain](https://blog.langchain.com/how-we-build-evals-for-deep-agents/)
+- [Anatomy of an Agent Harness — LangChain](https://blog.langchain.com/the-anatomy-of-an-agent-harness/)
+- [Harness Engineering for Coding Agents — Martin Fowler](https://martinfowler.com/articles/harness-engineering.html)
+
+Detailed source lists in the 4 individual research documents.
