@@ -20,14 +20,14 @@ Full details: [v1.0-ROADMAP.md](milestones/v1.0-ROADMAP.md)
 
 ### v1.1 Agent Design Experimentation — single phase R&D
 
-- [ ] Phase 4: CLI-Based System Health Experimentation — planned (6 plans, 0/6 complete)
+- [ ] Phase 4: CLI-Based System Health Experimentation — planned (2 plans, 0/2 complete)
 
 ## Phase 4: CLI-Based System Health Experimentation
 
 **Milestone:** v1.1 Agent Design Experimentation (single-phase)
 **Status:** Planned — ready to execute
 **Driving issue:** [ibmi-agi/ixora#87 — Seeing Like an IBM i Agent](https://github.com/ibmi-agi/ixora/issues/87)
-**Plans:** 6 plans
+**Plans:** 2 plans
 
 ### Goal
 
@@ -35,12 +35,8 @@ Build a working System Health agent variant that uses IBMiShell primitives (expa
 
 ### Plans
 
-- [ ] 04-01-empirical-baseline-PLAN.md — Wave 1: answer 4 open questions empirically + credential-safety baseline (`.gitignore` / `.dockerignore` for `.ibmi/`)
-- [ ] 04-02-ibmishell-expansion-PLAN.md — Wave 2: expand `IBMiCLITools` 7→11 primitives (`run_cl`, `discover_services`, `list_tools`, `--system` flag) — SHELL-01/02/03/04
-- [ ] 04-03-docker-config-integration-PLAN.md — Wave 2: `compose.yaml` bind mount `~/.ibmi:/root/.ibmi:ro` + env-var fallback + `IXORA_ENABLE_EXPERIMENTAL` default; `docs/cli-agents.md` — SHELL-05/06
-- [ ] 04-04-health-check-sql-skill-PLAN.md — Wave 2: author `.agents/skills/health-check-sql/SKILL.md` with 3-5 SQL patterns + TR notes + recovery clauses — SKL-01/02/03
-- [ ] 04-05-experimental-agent-PLAN.md — Wave 3: create `agents/experimental/system_health_cli.py` (fresh Agent, NOT deep_copy), mission file, registry gate mirroring `IXORA_ENABLE_BUILDER`, `cli.py` entry — AGT-01/02/03/04
-- [ ] 04-06-repl-exploration-PLAN.md — Wave 4 (interactive): human runs 3 canonical questions via REPL, iterates skill once, writes 2-3 observations in `.planning/experiments/` — EXP-01/02
+- [ ] 04-01-ibmi-cli-toolset-PLAN.md — Wave 1 (autonomous): expand `IBMiCLITools` with `run_cl`/`discover_services`/`list_tools`/`--system` flag + Docker bind mount `~/.ibmi:/root/.ibmi:ro` + env-var fallback + credential-safety (`.gitignore`/`.dockerignore`) + inline empirical verification of 4 open questions — SHELL-01/02/03/04/05/06
+- [ ] 04-02-experimental-system-health-agent-PLAN.md — Wave 2 (human-verify checkpoint): author `health-check-sql` skill (3 inline SQL patterns), create `agents/experimental/system_health_cli.py` (fresh `Agent`, NOT `deep_copy`), mission file, `IXORA_ENABLE_EXPERIMENTAL` registry gate, `cli.py` entry, run REPL against 3 canonical questions, iterate skill, capture 2-3 observations in `.planning/experiments/` — AGT-01/02/03/04 + SKL-01/02/03 + EXP-01/02
 
 ### Scope
 
@@ -96,14 +92,14 @@ Key research findings worth re-reading before planning:
   3. TR-level column mismatches in SQL patterns
   4. `~/.ibmi/config.yaml` accidentally committed
 
-### Open Questions (Resolved in Plan 01 — empirical baseline)
+### Open Questions (Resolved in Plan 01 Task 1 — empirical baseline folded into the CLI toolset plan)
 
-The 4 open questions below are addressed empirically at the start of Plan 01 (~65 min total) and their answers captured in `.planning/experiments/open-questions.md` as "Decision for Plan NN" blocks. Plans 02, 03, 06 consume those answers.
+The 4 open questions below are addressed empirically at the start of Plan 01 (~65 min total) and their answers captured in `.planning/experiments/open-questions.md` as "Decision for Plan NN" blocks. Plan 01 Task 2 (CLI expansion) and Task 3 (Docker wiring) consume Q1/Q2/Q3; Plan 02 Task 3 (REPL checkpoint) consumes Q4.
 
-1. Does `ibmi` CLI support `run_cl` as a first-class command, or wrap `run_sql("CALL QSYS2.QCMDEXC(...)")`? → Plan 02
-2. Does `ibmi` CLI honor `--system <name>` flag? → Plan 02
-3. Does Docker bind mount `~/.ibmi → /root/.ibmi` (read-only) work with env-var fallback? → Plan 03
-4. Does `Skills.reload()` propagate in Agno without rebinding `agent.skills`? → Plan 06 (REPL iteration loop)
+1. Does `ibmi` CLI support `run_cl` as a first-class command, or wrap `run_sql("CALL QSYS2.QCMDEXC(...)")`? → Plan 01 Task 2 (CLI expansion)
+2. Does `ibmi` CLI honor `--system <name>` flag? → Plan 01 Task 2 (CLI expansion)
+3. Does Docker bind mount `~/.ibmi → /root/.ibmi` (read-only) work with env-var fallback? → Plan 01 Task 3 (Docker wiring)
+4. Does `Skills.reload()` propagate in Agno without rebinding `agent.skills`? → Plan 02 Task 3 (REPL human-verify checkpoint)
 
 ## Progress
 
@@ -112,4 +108,4 @@ The 4 open questions below are addressed empirically at the start of Plan 01 (~6
 | 1. Selective CI Builds & Versioning | v1.0 | 2/2 | Complete | 2026-04-11 |
 | 2. Release Automation | v1.0 | 1/1 | Complete | 2026-04-11 |
 | 3. CLI Upgrade Hardening | v1.0 | 2/2 | Complete | 2026-04-12 |
-| 4. CLI-Based System Health Experimentation | v1.1 | 0/6 | Planned | — |
+| 4. CLI-Based System Health Experimentation | v1.1 | 0/2 | Planned | — |
