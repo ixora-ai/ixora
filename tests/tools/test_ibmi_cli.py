@@ -359,3 +359,40 @@ def test_dispatch_builds_argv_with_format_flag(
     assert "json" in cmd
     assert "--system" in cmd
     assert cmd[cmd.index("--system") + 1] == "dev"
+
+
+def test_run_tool_dispatch_includes_project_tools_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """``run_tool`` must pass ``--tools <path>`` so the CLI can resolve names.
+
+    Regression: the resolver previously returned only ``USER_TOOLS_DIR``
+    (empty in Docker). ``run_tool('system_status')`` then hit the CLI
+    without any ``--tools`` entry, which reported "Available tools:
+    (none)" for any scoped toolset lookup.
+    """
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured["cmd"] = cmd
+        return _CompletedProcess(
+            stdout=json.dumps({"ok": True, "command": "tool:x", "data": []}),
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    # Point the toolkit at a real directory so the path branch fires
+    # without depending on host filesystem layout.
+    fake_tools_dir = tmp_path / "fake_tools"
+    fake_tools_dir.mkdir()
+    tk = IBMiCLITools(tools_dir=str(fake_tools_dir), toolsets=["performance"])
+    tk.run_tool("system_status")
+
+    cmd = captured["cmd"]
+    assert "--tools" in cmd
+    assert cmd[cmd.index("--tools") + 1] == str(fake_tools_dir)
+    # And the subcommand is ``tool <name>``.
+    assert "tool" in cmd
+    assert "system_status" in cmd

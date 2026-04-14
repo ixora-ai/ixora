@@ -24,7 +24,12 @@ import yaml
 
 from agno.tools import Toolkit
 
-from agents.config import IBMI_CLI, IBMI_CLI_TIMEOUT, USER_TOOLS_DIR
+from agents.config import (
+    IBMI_CLI,
+    IBMI_CLI_TIMEOUT,
+    PROJECT_TOOLS_DIR,
+    USER_TOOLS_DIR,
+)
 from agents.utils.tools import get_toolsets, list_toolsets
 
 from ._env import _scrub_child_env
@@ -132,12 +137,22 @@ class IBMiCLITools(Toolkit):
     # ------------------------------------------------------------------
 
     def _resolve_tools_path(self) -> str | None:
-        """Explicit ``tools_dir`` if set, else ``USER_TOOLS_DIR`` if it exists."""
+        """Resolve ``--tools <path>`` for CLI subcommands that need YAML lookup.
+
+        Precedence: explicit ``tools_dir`` wins. Otherwise return a
+        comma-separated path list that the CLI accepts natively —
+        project tools first (where repo YAML lives), then user tools
+        (where the agent builder writes new YAML at runtime). Both are
+        optional; whichever exists contributes to the list.
+        """
         if self.tools_dir:
             return self.tools_dir
+        candidates: list[str] = []
+        if PROJECT_TOOLS_DIR.is_dir():
+            candidates.append(str(PROJECT_TOOLS_DIR))
         if USER_TOOLS_DIR.is_dir():
-            return str(USER_TOOLS_DIR)
-        return None
+            candidates.append(str(USER_TOOLS_DIR))
+        return ",".join(candidates) if candidates else None
 
     def _dispatch(self, spec: CommandSpec) -> Envelope:
         """Run the CLI subprocess for ``spec`` and normalize the response.
