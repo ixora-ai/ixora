@@ -114,7 +114,7 @@ Requires `AUTH_ENABLED=true`. Run `uv run setup-auth` to generate all values.
 |---|---|---|---|---|---|
 | `EXA_API_KEY` | — | local · railway · cli | Enables `exa_tools()` for web research. | `exa_...` | `agents/utils/tools.py` |
 | `SLACK_TOKEN` | — | local · railway | Slack bot token (`xoxb-*`). Enables Slack tools for agents. | `xoxb-...` | Slack tools |
-| `RAG_API_URL` | `http://rag-api:8000` (Docker, hardcoded) · `http://localhost:8003` (local CLI dev) | local · railway | Base URL of the RAG documentation retrieval service. | `http://rag-api:8000` | RAG tools |
+| `RAG_API_URL` | `http://rag-api:8000` (Docker default) · `http://localhost:8003` (local CLI dev) | local · railway | Base URL of the RAG documentation retrieval service. Override in `.env` to point at a remote endpoint (e.g. a hosted RAG API) and skip running `opensearch`/`rag-api` locally. | `https://ixora-rag-api.up.railway.app` | RAG tools |
 | `RAG_API_TIMEOUT` | `120` | local · railway | RAG request timeout in seconds. | `120` | RAG tools |
 
 ### Internal
