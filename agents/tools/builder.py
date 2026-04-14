@@ -171,8 +171,7 @@ def _read_agent_yaml_scope(
         params_obj = body.get("parameters") or []
         if isinstance(params_obj, list):
             param_names = [
-                str(p.get("name", "") if isinstance(p, dict) else p)
-                for p in params_obj
+                str(p.get("name", "") if isinstance(p, dict) else p) for p in params_obj
             ]
         elif isinstance(params_obj, dict):
             param_names = list(params_obj.keys())
@@ -255,9 +254,7 @@ class AgentBuilderTools(Toolkit):
             return json.dumps(
                 {
                     "ok": False,
-                    "error": (
-                        f"SQL tools schema not found at {_SCHEMA_PATH}"
-                    ),
+                    "error": (f"SQL tools schema not found at {_SCHEMA_PATH}"),
                 }
             )
 
@@ -464,8 +461,7 @@ class AgentBuilderTools(Toolkit):
                 {
                     "ok": False,
                     "error": (
-                        f"Unknown toolsets: {unknown}. "
-                        f"Available: {sorted(available)}"
+                        f"Unknown toolsets: {unknown}. Available: {sorted(available)}"
                     ),
                 }
             )
@@ -474,9 +470,7 @@ class AgentBuilderTools(Toolkit):
         # hard-coded strings, no drift from registry/databases.py.
         from registry.databases import create_db_entries
 
-        available_db_ids = [
-            getattr(db, "id", None) for db in create_db_entries()
-        ]
+        available_db_ids = [getattr(db, "id", None) for db in create_db_entries()]
         if db_id not in available_db_ids:
             return json.dumps(
                 {
@@ -632,8 +626,7 @@ class AgentBuilderTools(Toolkit):
                 {
                     "ok": False,
                     "error": (
-                        f"Unknown toolsets: {unknown}. "
-                        f"Available: {sorted(available)}"
+                        f"Unknown toolsets: {unknown}. Available: {sorted(available)}"
                     ),
                 }
             )
@@ -657,17 +650,13 @@ class AgentBuilderTools(Toolkit):
                 component_id,
                 exc,
             )
-            return json.dumps(
-                {"ok": False, "error": f"Fetch failed: {exc}"}
-            )
+            return json.dumps({"ok": False, "error": f"Fetch failed: {exc}"})
 
         try:
             current_config_row = resp.json()
             current_config = current_config_row.get("config") or {}
         except Exception as exc:
-            return json.dumps(
-                {"ok": False, "error": f"Config parse failed: {exc}"}
-            )
+            return json.dumps({"ok": False, "error": f"Config parse failed: {exc}"})
 
         new_config = dict(current_config)
         new_config["dependencies"] = {
@@ -697,9 +686,7 @@ class AgentBuilderTools(Toolkit):
                 component_id,
                 exc,
             )
-            return json.dumps(
-                {"ok": False, "error": f"New version POST failed: {exc}"}
-            )
+            return json.dumps({"ok": False, "error": f"New version POST failed: {exc}"})
 
         new_version = post_resp.json().get("version")
         logger.info(

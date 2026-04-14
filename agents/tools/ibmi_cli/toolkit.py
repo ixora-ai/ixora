@@ -218,7 +218,8 @@ class IBMiCLITools(Toolkit):
                 deps = candidate
 
         has_ibmi_dep = any(
-            key in deps for key in ("ibmi_toolsets", "ibmi_extra_tools", "ibmi_extra_inventory")
+            key in deps
+            for key in ("ibmi_toolsets", "ibmi_extra_tools", "ibmi_extra_inventory")
         )
         if not has_ibmi_dep:
             return self.toolsets, self.allowed_tools, ()
@@ -751,14 +752,10 @@ class IBMiCLITools(Toolkit):
         if toolsets is not None:
             return self._list_tools_from_scope(list(toolsets), start=start)
 
-        resolved_toolsets, _allowed, extra_inventory = self._resolve_scope(
-            run_context
-        )
+        resolved_toolsets, _allowed, extra_inventory = self._resolve_scope(run_context)
 
         if resolved_toolsets:
-            return self._list_tools_from_scope(
-                list(resolved_toolsets), start=start
-            )
+            return self._list_tools_from_scope(list(resolved_toolsets), start=start)
 
         if extra_inventory:
             inventory = sorted(
