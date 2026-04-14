@@ -17,16 +17,41 @@ Usage:
 
 import json
 from pathlib import Path
-from typing import List
+from typing import List, TypedDict
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _TOOLSETS_FILE = _PROJECT_ROOT / "tools" / "toolsets.json"
 _TOOLSETS: dict = json.loads(_TOOLSETS_FILE.read_text())
 
 
+class ToolInventoryEntry(TypedDict):
+    """A tool entry enriched with description metadata."""
+
+    name: str
+    description: str
+
+
 def get_toolset(name: str) -> List[str]:
     """Get tool names for a toolset. Raises KeyError if not found."""
     return list(_TOOLSETS[name]["tools"])
+
+
+def get_toolset_inventory(name: str) -> List[ToolInventoryEntry]:
+    """Get tool entries (name + description) for a toolset.
+
+    Reads descriptions from ``tool_metadata`` in ``toolsets.json``. Falls
+    back to an empty string when a tool has no recorded description.
+    Raises ``KeyError`` if the toolset is not found.
+    """
+    toolset = _TOOLSETS[name]
+    metadata = toolset.get("tool_metadata", {})
+    return [
+        ToolInventoryEntry(
+            name=tool,
+            description=metadata.get(tool, {}).get("description", ""),
+        )
+        for tool in toolset["tools"]
+    ]
 
 
 def get_toolsets(*names: str) -> List[str]:
@@ -38,6 +63,22 @@ def get_toolsets(*names: str) -> List[str]:
             if tool not in seen:
                 seen.add(tool)
                 result.append(tool)
+    return result
+
+
+def get_toolsets_inventory(*names: str) -> List[ToolInventoryEntry]:
+    """Combine multiple toolsets into a single deduplicated inventory.
+
+    Deduplication is by tool name (first occurrence wins), preserving
+    input order across toolsets. Mirrors ``get_toolsets`` semantics.
+    """
+    seen: set[str] = set()
+    result: List[ToolInventoryEntry] = []
+    for name in names:
+        for entry in get_toolset_inventory(name):
+            if entry["name"] not in seen:
+                seen.add(entry["name"])
+                result.append(entry)
     return result
 
 

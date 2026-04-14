@@ -33,21 +33,55 @@ The agent follows a 7-step conversational workflow (defined in `agents/instructi
 
 ## Components
 
-### IBM i CLI Toolkit (`agents/tools/ibmi_cli.py`)
+### IBM i CLI Toolkit (`agents/tools/ibmi_cli/`)
 
-`IBMiCLITools` — Agno `Toolkit` wrapping the `ibmi` CLI binary with 7 tools:
+`IBMiCLITools` — Agno `Toolkit` wrapping the `ibmi` CLI binary. See the
+package [`README`](../agents/tools/ibmi_cli/README.md) for the full tool
+list and security invariants; the tools most relevant to the builder flow
+are:
 
 | Tool | Description | Notes |
 |------|-------------|-------|
 | `run_sql` | Execute SQL | Read-only, requires confirmation |
-| `run_tool` | Run a named YAML tool | Resolves from `USER_TOOLS_DIR` |
-| `list_schemas` | List database schemas | Optional LIKE filter |
-| `list_tables` | List tables in a schema | |
-| `list_columns` | List columns for a table | |
+| `list_tools` | List YAML-defined tools in scope for this component | Accepts `tool_path` or `toolsets`; falls back to the instance's construction-time `toolsets` scope when called with no args |
+| `describe_tool` | Show parameter schema for a YAML tool | Must be called before `run_tool` |
+| `run_tool` | Run a named YAML tool | Gated by the per-component scope (curated toolsets + the agent's own YAML tool names) |
+| `list_schemas` / `list_tables` / `list_columns` | Database introspection | |
 | `describe` | Generate DDL for an object | |
 | `validate_sql` | Dry-run SQL validation | |
 
-All tools call `_run_cli()` which runs `subprocess.run()` with `--format json` and handles semantic exit codes (0=success, 1=general, 2=usage, 3=query, 4=security, 5=auth).
+Per-component scope lives in `config.dependencies` on the agent
+component — not on tool dicts and not on a per-component
+`IBMiCLITools` instance. When `register_agent(..., toolsets=[...])`
+runs, the builder writes:
+
+```json
+"dependencies": {
+  "ibmi_toolsets": [...],
+  "ibmi_extra_tools": [...],
+  "ibmi_extra_inventory": [...]
+}
+```
+
+Agno deep-copies `config.dependencies` into `run_context.dependencies`
+fresh on every run via `resolve_run_options`. The shared
+`IBMiCLITools` singleton's `run_tool` / `describe_tool` /
+`list_tools` methods read their scope from `run_context.dependencies`
+at call time via `_resolve_scope`, falling back to construction-time
+instance state only when the dependencies are absent (the static-agent
+path, e.g. `system_health_cli`).
+
+**Editing an agent**: `update_agent_scope(component_id, agent_id, toolsets=[...])`
+fetches the current config via `GET /components/{id}/configs/current`,
+replaces `dependencies` with a refreshed scope (re-reading the agent's
+YAML for the extras inventory), and POSTs a new published version to
+`/components/{id}/configs`. Agno promotes the new version to current
+on write.
+
+**No restart required**: new builder-created agents appear in
+`GET /agents` immediately (live DB query), their first run resolves
+the scope fresh from `config.dependencies`, and re-POSTing a new
+config version takes effect on the next run with no restart.
 
 ### Builder Tools (`agents/tools/builder.py`)
 

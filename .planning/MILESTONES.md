@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.1 Agent Design Experimentation (Shipped: 2026-04-14)
+
+**Phases completed:** 1 phases, 2 plans, 3 tasks
+
+**Key accomplishments:**
+
+- Expanded IBMiCLITools from 7 to 10 primitives (run_cl via QCMDEXC + discover_services + list_tools), wired multi-system --system flag routing, and bind-mounted ~/.ibmi into agentos-api so the experimental CLI-based agent in Plan 02 has a working, credential-safe CLI backbone.
+
+---
+
 ## v1.0 Release Pipeline & Deployment Hardening (Shipped: 2026-04-12)
 
 **Phases completed:** 3 phases, 5 plans, 6 tasks

@@ -52,31 +52,58 @@ class IxoraRegistry(Registry):
     """
 
     _mcp_tool_names: set[str] = field(default_factory=set, repr=False)
+    _function_lookup: dict[str, Function] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         self._mcp_tool_names = set()
+        self._function_lookup = {}
         for tool in self.tools:
             if isinstance(tool, Toolkit):
                 for func in tool.functions.values():
                     # Only metadata-only functions (no entrypoint) are MCP tools.
                     # Toolkits with real entrypoints (e.g. IBMiCLITools) use
-                    # standard rehydration via _entrypoint_lookup.
+                    # standard rehydration via the function_lookup below.
                     if func.entrypoint is None:
                         self._mcp_tool_names.add(func.name)
+                    else:
+                        # Cache the live Function object (carries
+                        # requires_confirmation, pre_hook, description,
+                        # parameter schema, and the bound entrypoint)
+                        # so rehydrate_function can return it verbatim
+                        # instead of losing flags on Function.from_dict.
+                        self._function_lookup[func.name] = func
 
     def rehydrate_function(self, func_dict: dict[str, Any]) -> Function | Any:
         """Reconstruct a tool from its serialized dict.
 
-        MCP tools get a live :class:`MCPTools` connection; other tools
-        fall back to the standard entrypoint lookup.
+        - **MCP tools**: return a live :class:`MCPTools` connection.
+        - **Toolkit-backed tools** (e.g. ``IBMiCLITools`` methods):
+          return the Toolkit's live :class:`Function` object
+          verbatim. This preserves ``requires_confirmation``,
+          ``pre_hook``, the full parameter schema, and the
+          description — all flags the Toolkit wires up at
+          construction time. Rebuilding via ``Function.from_dict``
+          would silently drop these.
+        - **Unknown non-MCP tools**: fall back to ``Function.from_dict``
+          with an entrypoint looked up through
+          ``_entrypoint_lookup`` (legacy path).
+
+        Per-component scope for builder-registered agents is
+        **not** applied here — it's resolved at tool-call time from
+        ``run_context.dependencies`` inside the tool method bodies.
+        See :meth:`agents.tools.ibmi_cli.IBMiCLITools._resolve_scope`.
         """
         name = func_dict.get("name", "")
+
         if name in self._mcp_tool_names:
             from agents.utils.toolsets import mcp_tools
 
             return mcp_tools(include_tools=[name])
 
-        # Non-MCP tool — standard rehydration
+        live_fn = self._function_lookup.get(name)
+        if live_fn is not None:
+            return live_fn
+
         func_dict.setdefault("parameters", {"type": "object", "properties": {}})
         func = Function.from_dict(func_dict)
         func.entrypoint = self._entrypoint_lookup.get(func.name)
@@ -91,6 +118,8 @@ def create_registry() -> IxoraRegistry:
     ]
 
     # Register CLI toolkit when the agent builder is enabled (local only).
+    # The shared instance carries no scope — per-component scope is
+    # applied at runtime via :meth:`IxoraRegistry.rehydrate_function`.
     if getenv("IXORA_ENABLE_BUILDER"):
         from agents.tools.ibmi_cli import IBMiCLITools
 
