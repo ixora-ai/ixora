@@ -91,10 +91,18 @@ def create_registry() -> IxoraRegistry:
     ]
 
     # Register CLI toolkit when the agent builder is enabled (local only).
+    # ``tool_dirs=[USER_TOOLS_DIR]`` scopes list_tools/run_tool to any
+    # YAML the agent builder has written to a subdirectory under
+    # ``~/.ixora/user_tools`` — walked one level deep at construction.
+    # Newly-created YAMLs require a restart to appear in list_tools.
     if getenv("IXORA_ENABLE_BUILDER"):
+        from agents.config import USER_TOOLS_DIR
         from agents.tools.ibmi_cli import IBMiCLITools
 
-        toolkits.append(IBMiCLITools())
+        user_tools_dir = str(USER_TOOLS_DIR) if USER_TOOLS_DIR.is_dir() else None
+        toolkits.append(
+            IBMiCLITools(tool_dirs=[user_tools_dir] if user_tools_dir else None)
+        )
 
     models = create_model_entries()
     dbs = create_db_entries()

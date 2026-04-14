@@ -17,7 +17,6 @@ import pytest
 
 from agents.tools.ibmi_cli import (
     ENVELOPE_PARSE_FAILURE,
-    PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
     PREFLIGHT_READ_ONLY_VIOLATION,
     PREFLIGHT_SCHEMA_NOT_DISCLOSED,
@@ -189,29 +188,155 @@ def test_list_tools_no_discovery_source(toolkit: IBMiCLITools) -> None:
     assert env["ixora"]["source"] == "preflight"
 
 
-def test_list_tools_ambiguous_sources(toolkit: IBMiCLITools) -> None:
-    env = toolkit.list_tools(
-        tool_path="tools/performance.yaml", toolsets=["performance"]
-    )
-
-    assert env["ok"] is False
-    assert env["error"]["code"] == PREFLIGHT_AMBIGUOUS_DISCOVERY
-    assert env["error"]["details"]["tool_path"] == "tools/performance.yaml"
-    assert env["error"]["details"]["toolsets"] == ["performance"]
-
-
-def test_list_tools_from_scope_unified_shape(scoped_toolkit: IBMiCLITools) -> None:
-    # Zero-arg call falls back to instance-level toolsets scope.
+def test_list_tools_scoped_instance(scoped_toolkit: IBMiCLITools) -> None:
+    """Zero-arg list_tools on a toolset-scoped instance returns that toolset."""
     env = scoped_toolkit.list_tools()
 
     assert env["ok"] is True
     assert env["command"] == "list_tools"
-    assert env["data"]["source"] == "scope"
     assert env["data"]["toolsets"] == ["performance"]
+    assert env["data"]["tool_dirs"] == []
     assert isinstance(env["data"]["tools"], list)
     assert len(env["data"]["tools"]) >= 1
     assert env["meta"]["rows"] == len(env["data"]["tools"])
     assert env["ixora"]["source"] == "python"
+    # Collisions field is omitted when there are none.
+    assert "collisions" not in env["data"]
+    # No legacy ``source`` key — aggregated shape always.
+    assert "source" not in env["data"]
+
+
+def test_list_tools_from_tool_dirs(tmp_path: Any) -> None:
+    """Zero-arg list_tools on a tool_dirs-only instance enumerates YAML files."""
+    tool_file = tmp_path / "tools.yaml"
+    tool_file.write_text(
+        """
+tools:
+  local_widget:
+    name: local_widget
+    description: A custom widget.
+    parameters:
+      foo:
+        type: string
+  local_gadget:
+    description: Another one.
+    parameters: []
+"""
+    )
+
+    tk = IBMiCLITools(tool_dirs=[str(tmp_path)])
+    env = tk.list_tools()
+
+    assert env["ok"] is True
+    assert env["data"]["toolsets"] == []
+    assert env["data"]["tool_dirs"] == [str(tmp_path)]
+    names = [t["name"] for t in env["data"]["tools"]]
+    assert names == sorted(names)  # deterministic
+    assert "local_widget" in names
+    assert "local_gadget" in names
+    assert env["meta"]["rows"] == 2
+    assert "collisions" not in env["data"]
+
+
+def test_list_tools_aggregates_toolsets_and_tool_dirs(tmp_path: Any) -> None:
+    """Both sources merge; file-sourced tools extend the scope set."""
+    tool_file = tmp_path / "extras.yaml"
+    tool_file.write_text(
+        """
+tools:
+  file_only_tool:
+    name: file_only_tool
+    description: Only in the file.
+    parameters: []
+"""
+    )
+
+    tk = IBMiCLITools(toolsets=["performance"], tool_dirs=[str(tmp_path)])
+    env = tk.list_tools()
+
+    assert env["ok"] is True
+    assert env["data"]["toolsets"] == ["performance"]
+    assert env["data"]["tool_dirs"] == [str(tmp_path)]
+    names = [t["name"] for t in env["data"]["tools"]]
+    # Contains both performance toolset entries AND the file-only one.
+    assert "file_only_tool" in names
+    assert len(names) >= 2
+    # Scope gate expanded — file_only_tool must be in allowed_tools.
+    assert "file_only_tool" in tk.allowed_tools
+
+
+def test_list_tools_collision_toolset_wins(tmp_path: Any) -> None:
+    """When a file declares a name that exists in a toolset, toolset wins."""
+    from agents.utils.tools import get_toolsets_inventory
+
+    collide_name = get_toolsets_inventory("performance")[0]["name"]
+
+    tool_file = tmp_path / "overlay.yaml"
+    tool_file.write_text(
+        f"""
+tools:
+  {collide_name}:
+    name: {collide_name}
+    description: Shadow attempt from file.
+    parameters: []
+"""
+    )
+
+    tk = IBMiCLITools(toolsets=["performance"], tool_dirs=[str(tmp_path)])
+    env = tk.list_tools()
+
+    assert env["ok"] is True
+    assert "collisions" in env["data"]
+    assert len(env["data"]["collisions"]) == 1
+    collision = env["data"]["collisions"][0]
+    assert collision["name"] == collide_name
+    assert collision["winner"].startswith("toolset:")
+    assert collision["shadowed"].startswith("file:")
+    # Only one entry with that name in the merged inventory.
+    matching = [t for t in env["data"]["tools"] if t["name"] == collide_name]
+    assert len(matching) == 1
+
+
+def test_list_tools_unknown_tool_dir_raises(tmp_path: Any) -> None:
+    """Non-existent tool_dirs entry raises at construction (fail loud)."""
+    missing = tmp_path / "does_not_exist"
+    with pytest.raises(ValueError, match="not a directory"):
+        IBMiCLITools(tool_dirs=[str(missing)])
+
+
+def test_run_tool_scope_gate_includes_file_sourced_tools(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """Scope gate must accept tools discovered via tool_dirs."""
+    tool_file = tmp_path / "tools.yaml"
+    tool_file.write_text(
+        """
+tools:
+  my_file_tool:
+    name: my_file_tool
+    description: From a file.
+    parameters: []
+"""
+    )
+
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured["cmd"] = cmd
+        return _CompletedProcess(
+            stdout=json.dumps({"ok": True, "command": "tool:x", "data": []}),
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    tk = IBMiCLITools(tool_dirs=[str(tmp_path)])
+    tk.run_tool("my_file_tool")
+
+    # Reached dispatch — scope gate passed.
+    assert "cmd" in captured
+    assert "--tools" in captured["cmd"]
 
 
 # ---------------------------------------------------------------------
@@ -392,7 +517,7 @@ def test_run_tool_dispatch_includes_project_tools_path(
     # without depending on host filesystem layout.
     fake_tools_dir = tmp_path / "fake_tools"
     fake_tools_dir.mkdir()
-    tk = IBMiCLITools(tools_dir=str(fake_tools_dir), toolsets=["performance"])
+    tk = IBMiCLITools(tool_dirs=[str(fake_tools_dir)], toolsets=["performance"])
     # Direct method call — bypasses Agno's Function machinery, so the
     # run_tool pre_hook does NOT fire here. The gate is unit-tested in
     # §I below. This test targets argv assembly only.
@@ -449,10 +574,10 @@ def test_describe_tool_dispatches_tools_show_argv(
 
     monkeypatch.setattr(subprocess, "run", _fake_run)
 
-    # Provide an explicit tools_dir so use_tools_path=True surfaces
+    # Provide an explicit tool_dirs so use_tools_path=True surfaces
     # --tools <path> in the captured argv (USER_TOOLS_DIR isn't present
     # in the test environment).
-    tk = IBMiCLITools(tools_dir=str(tmp_path))
+    tk = IBMiCLITools(tool_dirs=[str(tmp_path)])
     env = tk.describe_tool("active_job_info")
 
     # CLI envelope is passed through unchanged — no Python-side rewrite.

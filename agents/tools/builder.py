@@ -169,6 +169,14 @@ class AgentBuilderTools(Toolkit):
                 "tools": [
                     {"name": "run_sql", "description": "Execute SQL against IBM i"},
                     {"name": "run_tool", "description": "Execute a named YAML tool"},
+                    {
+                        "name": "describe_tool",
+                        "description": "Show a YAML tool's parameter schema",
+                    },
+                    {
+                        "name": "list_tools",
+                        "description": "List available YAML-defined IBM i tools",
+                    },
                     {"name": "list_schemas", "description": "List database schemas"},
                     {"name": "list_tables", "description": "List tables in a schema"},
                     {"name": "list_columns", "description": "List columns for a table"},

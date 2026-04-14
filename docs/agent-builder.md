@@ -33,21 +33,33 @@ The agent follows a 7-step conversational workflow (defined in `agents/instructi
 
 ## Components
 
-### IBM i CLI Toolkit (`agents/tools/ibmi_cli.py`)
+### IBM i CLI Toolkit (`agents/tools/ibmi_cli/`)
 
-`IBMiCLITools` — Agno `Toolkit` wrapping the `ibmi` CLI binary with 7 tools:
+`IBMiCLITools` — Agno `Toolkit` wrapping the `ibmi` CLI binary. See the
+package [`README`](../agents/tools/ibmi_cli/README.md) for the full tool
+list and security invariants; the tools most relevant to the builder flow
+are:
 
 | Tool | Description | Notes |
 |------|-------------|-------|
 | `run_sql` | Execute SQL | Read-only, requires confirmation |
-| `run_tool` | Run a named YAML tool | Resolves from `USER_TOOLS_DIR` |
-| `list_schemas` | List database schemas | Optional LIKE filter |
-| `list_tables` | List tables in a schema | |
-| `list_columns` | List columns for a table | |
+| `list_tools` | List YAML-defined tools curated by this toolkit | Zero-arg; surface is locked at construction by `toolsets` and `tool_dirs` |
+| `describe_tool` | Show parameter schema for a YAML tool | Must be called before `run_tool` |
+| `run_tool` | Run a named YAML tool | Resolves from the configured `tool_dirs` |
+| `list_schemas` / `list_tables` / `list_columns` | Database introspection | |
 | `describe` | Generate DDL for an object | |
 | `validate_sql` | Dry-run SQL validation | |
 
-All tools call `_run_cli()` which runs `subprocess.run()` with `--format json` and handles semantic exit codes (0=success, 1=general, 2=usage, 3=query, 4=security, 5=auth).
+The registry-level `IBMiCLITools` used by builder-registered agents is
+constructed with `tool_dirs=[USER_TOOLS_DIR]` at startup
+(`registry/__init__.py`), so `list_tools()` enumerates every YAML file
+the builder has written under `~/.ixora/user_tools/<agent_id>/tools.yaml`.
+
+**Freshness note**: because the toolkit walks `tool_dirs` once at
+construction, YAML files created post-startup by `create_tool_yaml` do
+not appear in `list_tools()` until the `agentos-api` container is
+restarted. The builder's own `list_user_agents` tool still reports them
+immediately — use that to confirm a create succeeded.
 
 ### Builder Tools (`agents/tools/builder.py`)
 

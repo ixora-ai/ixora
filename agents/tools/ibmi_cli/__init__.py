@@ -32,7 +32,6 @@ from .dispatch import CommandSpec
 from .envelope import (
     ENVELOPE_MISSING_OK,
     ENVELOPE_PARSE_FAILURE,
-    PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_FILE_NOT_FOUND,
     PREFLIGHT_INVALID_JSON,
     PREFLIGHT_INVALID_YAML,
@@ -80,7 +79,6 @@ __all__ = [
     # Error codes — imported by tests + referenced internally
     "ENVELOPE_MISSING_OK",
     "ENVELOPE_PARSE_FAILURE",
-    "PREFLIGHT_AMBIGUOUS_DISCOVERY",
     "PREFLIGHT_FILE_NOT_FOUND",
     "PREFLIGHT_INVALID_JSON",
     "PREFLIGHT_INVALID_YAML",

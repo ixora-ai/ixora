@@ -67,7 +67,7 @@ All tools are registered on the Agno `Toolkit`; `run_sql`, `run_cl`, and
 | `list_columns(schema, table)` | List columns for a table |
 | `describe(object_name, object_type="TABLE")` | Generate DDL for a database object |
 | `discover_services(service_name_filter="")` | Enumerate IBM i SQL Services via `QSYS2.SERVICES_INFO` — agent-facing grep of system capabilities |
-| `list_tools(tool_path=None, toolsets=None)` | List YAML-defined tools from a file or a named toolset scope |
+| `list_tools()` | List YAML-defined tools curated by this toolkit (zero-arg; see *Curating the tool surface* below) |
 | `describe_tool(tool_name)` | Return parameter schema for a YAML-defined tool |
 | `run_tool(tool_name, parameters="")` | Execute a named YAML-defined tool (requires prior `describe_tool`) |
 
@@ -79,7 +79,7 @@ Agno converts the `AgentRunException` into a recoverable tool failure
 (`PREFLIGHT_SCHEMA_NOT_DISCLOSED`) so the model self-corrects:
 
 ```
-list_tools(toolsets=["performance"])
+list_tools()
   → describe_tool("SYSTEM_STATUS_ACTIVE")
   → run_tool("SYSTEM_STATUS_ACTIVE", '{"limit": 10}')
 ```
@@ -87,19 +87,41 @@ list_tools(toolsets=["performance"])
 Successful `describe_tool` calls record the tool name in
 `run_context.session_state["ibmi_described"]`, which the pre-hook inspects.
 
-## Toolset Scoping
+## Curating the tool surface
 
-Passing `toolsets=[...]` at construction time mirrors `mcp_tools([...])`:
-`run_tool` and `describe_tool` reject names outside the resolved allowlist,
-and `list_tools()` (with no arguments) returns the scoped inventory. Empty
-`toolsets` = unrestricted (legacy behavior).
+`list_tools()` takes **no arguments**. Its output is determined entirely by
+how the toolkit was constructed, via two independent inputs that aggregate:
+
+- `toolsets=[...]` — named toolsets resolved from `tools/toolsets.json`
+- `tool_dirs=[...]` — directory paths containing YAML tool files (walked
+  one level deep — matches both `<dir>/*.yaml` and
+  `<dir>/<agent_id>/tools.yaml`)
+
+Either, both, or neither may be set. When both are set, `list_tools()`
+returns the union; name collisions resolve to the toolset entry (the
+canonical/curated source) and shadowed file entries are reported in
+`data.collisions`.
 
 ```python
+# Toolset-scoped
 IBMiCLITools(toolsets=["performance", "daily_health"])
+
+# Directory-scoped (e.g. builder-registered user YAMLs)
+IBMiCLITools(tool_dirs=["/data/user_tools"])
+
+# Aggregated
+IBMiCLITools(toolsets=["performance"], tool_dirs=["/data/user_tools"])
 ```
 
-Unknown toolset names fail fast at `__init__` with a `ValueError` listing
-the available toolsets.
+`run_tool` and `describe_tool` enforce the same curated set: names
+discovered from either source pass the scope gate; names outside it are
+rejected with `PREFLIGHT_TOOL_NOT_IN_SCOPE`. An unscoped instance (neither
+argument set) imposes no scope gate — `list_tools()` itself still errors
+with `PREFLIGHT_NO_DISCOVERY_SOURCE` until at least one source is
+configured.
+
+Unknown toolset names or non-existent tool_dirs entries fail fast at
+`__init__` with a `ValueError`.
 
 ## Security Invariants
 
@@ -112,8 +134,9 @@ These rules are enforced structurally, not by convention:
    args; no shell interpreter ever sees user input.
 3. **Scrubbed child env.** `_scrub_child_env` in [`_env.py`](./_env.py)
    builds the child process environment from an allowlist.
-4. **Workspace-confined file reads.** `list_tools(tool_path=...)` refuses
-   paths that resolve outside `cwd` (`PREFLIGHT_PATH_OUTSIDE_WORKSPACE`).
+4. **Construction-time tool curation.** `list_tools()` takes no runtime
+   arguments — the tool surface is locked by the `toolsets` / `tool_dirs`
+   kwargs at `__init__`. The LLM cannot widen its own scope at call time.
 5. **PASE is opt-in.** `run_pase` is only registered when
    `enable_pase=True`, because `sample.pase_call` can install packages,
    modify the IFS, and run arbitrary scripts — there's no clean
@@ -152,15 +175,17 @@ from agents.tools.ibmi_cli import IBMiCLITools
 
 tools = IBMiCLITools(
     system="PROD",                      # --system override; falls back to $IBMI_SYSTEM
-    toolsets=["performance"],           # scope run_tool / describe_tool / list_tools
+    toolsets=["performance"],           # scope via named toolsets
+    tool_dirs=None,                     # OR scope via directories of YAML tool files
     enable_pase=False,                  # set True only for operator-tier agents
-    tools_dir=None,                     # override --tools path (else project + user dirs)
 )
 ```
 
-When `tools_dir` is unset, `_resolve_tools_path` builds a comma-separated
-list — `PROJECT_TOOLS_DIR` first (where repo YAML lives), then
-`USER_TOOLS_DIR` (where the agent builder writes YAML at runtime).
+When neither `tool_dirs` nor fallback directories are relevant,
+`_resolve_tools_path` still builds a comma-separated list for the CLI's
+`--tools` flag — `PROJECT_TOOLS_DIR` first (where repo YAML lives), then
+`USER_TOOLS_DIR` (where the agent builder writes YAML at runtime). Setting
+`tool_dirs=[...]` overrides this fallback with an explicit list.
 
 ## Related
 

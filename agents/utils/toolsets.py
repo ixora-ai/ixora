@@ -65,11 +65,14 @@ def collect_tools(*tools: ToolType | None) -> list[ToolType]:
     return [t for t in tools if t is not None]
 
 
-def ibmi_cli_tools(tools_dir: str | None = None, **kwargs: Any) -> Toolkit:
+def ibmi_cli_tools(
+    tool_dirs: list[str] | None = None,
+    **kwargs: Any,
+) -> Toolkit:
     """IBM i CLI toolkit for direct system interaction via the ``ibmi`` binary."""
     from agents.tools.ibmi_cli import IBMiCLITools
 
-    return IBMiCLITools(tools_dir=tools_dir, **kwargs)
+    return IBMiCLITools(tool_dirs=tool_dirs, **kwargs)
 
 
 def mcp_tools(
