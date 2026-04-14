@@ -31,33 +31,32 @@ An agent runtime that allows AI agents to safely operate enterprise systems with
 - ✓ Umbrella versioning — single semver tag with per-service version manifest — v1.0
 - ✓ Single-command releases — workflow_dispatch release with selective build awareness — v1.0
 - ✓ CLI upgrade hardening — pull-before-update, automatic rollback, health validation — v1.0
+- ✓ IBMiShell primitive expansion — `run_cl` (QCMDEXC wrapper with literal escape + read-only allowlist), `discover_services`, `list_tools`, `--system` flag — v1.1
+- ✓ CLI config integration — Docker bind-mount `~/.ibmi/config.yaml` (read-only) into `agentos-api` + env-var fallback for headless contexts — v1.1
+- ✓ `health-check-sql` skill — 3 inline SQL patterns for System Health investigations — v1.1
+- ✓ Experimental variant agent — `agents/experimental/system_health_cli.py` gated by `IXORA_ENABLE_EXPERIMENTAL` alongside the existing MCP variant, no team-routing interference — v1.1
+- ✓ `IBMiCLITools` toolset scoping + Envelope/CommandSpec dispatcher + opt-in `run_pase` primitive — v1.1 (bonus above original scope)
+- ✓ `list → describe → run` pre-hook gate + `describe_tool` primitive — v1.1 (bonus)
+- ✓ Credential dedup in ixora-cli — `SYSTEM_<ID>_*` consolidated as sole host-level source of truth — v1.1 (post-phase)
+- ✓ `docs/config.md` — single source of truth for all env vars across local / Railway / ixora-cli — v1.1 (post-phase)
 
 ### Active
 
-## Current Milestone: v1.1 Agent Design Experimentation (single-phase R&D)
+## Current State
 
-**Goal:** Build a working CLI-based System Health agent variant that uses IBMiShell primitives + SQL-pattern skills instead of MCP tools. Run it interactively via REPL, iterate on the skill, capture informal findings. Get back to the core ideas in issue #87 and start migrating away from MCP for the System Health path.
+**Shipped:** v1.1 Agent Design Experimentation — 2026-04-14 (tech debt accepted)
 
-**Framing:** v1.1 is a **single-phase R&D milestone** — Phase 4: CLI-Based System Health Experimentation. Pivoted from an initial 5-phase multi-milestone scoping to one focused R&D phase. The pattern is the outcome, not the starting assumption.
+v1.1 was a single-phase R&D milestone. The experimental CLI-based System Health agent ships on the branch alongside the MCP variant, gated by `IXORA_ENABLE_EXPERIMENTAL`. Raw empirical findings live in `.planning/experiments/open-questions.md`. Plan 02's SUMMARY.md and the phase VERIFICATION.md were never written — documentation debt explicitly accepted. See [`milestones/v1.1-MILESTONE-AUDIT.md`](milestones/v1.1-MILESTONE-AUDIT.md) for the full record of what shipped, what partially shipped, and what was deferred.
 
-**Target features (Phase 4 only):**
-- IBMiShell primitive expansion — add `run_cl`, `discover_services`, `list_tools`, and `--system` flag support to `IBMiCLITools` (7 → ~11 tools)
-- CLI config integration — Docker bind-mount `~/.ibmi/config.yaml` (read-only) into `agentos-api`; env-var fallback for headless contexts
-- `health-check-sql` skill — SQL patterns for 3-5 key System Health investigations (no full 13-tool audit)
-- Experimental variant agent — `agents/experimental/system_health_cli.py` with own `AGENT_ID`, gated by `IXORA_ENABLE_EXPERIMENTAL` (mirrors existing `IXORA_ENABLE_BUILDER` pattern)
-- REPL access via `cli.py --agent system-health-cli`
-- Informal findings capture in `.planning/experiments/` — 2-3 observations informing v1.2 direction
+## Next Milestone Goals (v1.2 — TBD)
 
-**Explicitly deferred to v1.2+:**
-- Harness / variant comparison / pre-registered fixtures / HTML diff viewer / aggregate metrics
-- CI scope allowlist, AST lint rules, pre-commit guardrails (manual discipline this phase)
-- Full 13-tool audit, layer-boundaries doc, references directory for skill
-- `run_pase` primitive (adds security surface without System Health need)
-- Formal tracing setup (`setup_tracing` wiring)
-- Human domain-expert formal review of skills
-- Formal decision memo / ≥3 runs / ≥3 failures / panic test
-- Migrating remaining agents (Security, Work Management, Text2SQL, DB Explorer, DB Performance, System Config)
-- Canonical `docs/AGENT_DESIGN.md` rewrite
+The next milestone is not yet scoped. v1.1 findings should drive direction. Candidate questions for `/gsd-new-milestone`:
+
+1. **Promote or keep parallel?** Decide whether `system_health_cli` replaces the MCP-based System Health variant, runs alongside indefinitely, or gets retired.
+2. **Propagate the CLI pattern?** Security, Work Management, Text2SQL, DB Explorer, DB Performance, System Config — which migrate to CLI + skill, in what order?
+3. **Write the EXP-02 synthesis?** Only if v1.2 planning needs a formal observations note — otherwise the raw `open-questions.md` is enough.
+4. **Harness & eval infrastructure?** Only if REPL-based iteration breaks down at scale.
+5. **Propagate bonus primitives?** `run_pase`, toolset scoping, and the `list → describe → run` gate — do they apply to other agents?
 
 ### Out of Scope
 
@@ -101,6 +100,10 @@ v1.0 milestone shipped 2026-04-12: selective CI builds cut ~70% of build time, s
 | MCP protocol for IBM i tool access | Standard protocol, clean separation between agent runtime and system capabilities | ✓ Good |
 | Per-request auth via context variables | Enables multi-user deployments where each user's agent runs inherit their IBM i authority | ✓ Good |
 | CLI-based agents use CLI's native auth, not ConnectionsService | Avoids building a second credential pipeline. Single-system CLI config (`~/.ibmi/config.yaml`, `DB2i_*` env vars) is sufficient for experimentation and single-user deployments. Multi-user per-request auth stays MCP-only. | ✓ v1.1 |
+| Fresh `Agent` for experimental variant, not `deep_copy` | `deep_copy` shares MCP tools by reference and is designed for per-request model swaps, not architecture variants. Fresh `Agent` keeps MCP and CLI paths fully independent. | ✓ v1.1 |
+| Structural read-only for `run_cl` via inquiry-verb allowlist | CLI `--read-only` flag is bypassable; allowlist (`DSP`/`RTV`/`PRT`/`CHK`) is deterministic. Combined with `_escape_sql_literal` (single-quote doubling per Db2 standard), zero dynamic SQL construction, zero `shell=True`. | ✓ v1.1 |
+| Credential dedup — `SYSTEM_<ID>_*` as sole source of truth in ixora-cli | ixora-cli previously wrote both `DB2i_*` (host-side) and `SYSTEM_<ID>_*` (per-system); host-side writes were dead code. Consolidated on `SYSTEM_<ID>_*` injected into each MCP container at runtime. | ✓ v1.1 (post-phase) |
+| Accept v1.1 GSD documentation debt instead of retroactive SUMMARY/VERIFICATION | R&D milestone; retroactive docs would mostly restate `git log`. The audit at `milestones/v1.1-MILESTONE-AUDIT.md` is sufficient for v1.2 planning. | ✓ v1.1 |
 
 ## Evolution
 
@@ -120,4 +123,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-13 — started v1.1 Agent Design Experimentation milestone*
+*Last updated: 2026-04-14 after v1.1 milestone*
