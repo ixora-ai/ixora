@@ -92,9 +92,7 @@ tools = collect_tools(
 HEALTH_SKILLS = ["health-check-sql"]
 
 skills = Skills(
-    loaders=[
-        LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in HEALTH_SKILLS
-    ]
+    loaders=[LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in HEALTH_SKILLS]
 )
 
 # =============================================================================

@@ -26,8 +26,4 @@ _IBMI_MCP_SERVER_ENV_VARS = frozenset(
 
 def _scrub_child_env() -> dict[str, str]:
     """Copy of ``os.environ`` with MCP-server-only vars removed."""
-    return {
-        k: v
-        for k, v in os.environ.items()
-        if k not in _IBMI_MCP_SERVER_ENV_VARS
-    }
+    return {k: v for k, v in os.environ.items() if k not in _IBMI_MCP_SERVER_ENV_VARS}

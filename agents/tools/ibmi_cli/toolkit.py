@@ -93,8 +93,7 @@ class IBMiCLITools(Toolkit):
             except KeyError as exc:
                 bad = exc.args[0] if exc.args else "?"
                 raise ValueError(
-                    f"Unknown toolset: {bad!r}. "
-                    f"Available: {sorted(list_toolsets())}"
+                    f"Unknown toolset: {bad!r}. Available: {sorted(list_toolsets())}"
                 ) from exc
         else:
             self.allowed_tools = frozenset()
@@ -269,9 +268,7 @@ class IBMiCLITools(Toolkit):
         Returns:
             Envelope with the tool execution result.
         """
-        scope_err = require_toolset_scope(
-            tool_name, self.toolsets, self.allowed_tools
-        )
+        scope_err = require_toolset_scope(tool_name, self.toolsets, self.allowed_tools)
         if scope_err is not None:
             return scope_err.to_envelope("run_tool")
 
@@ -296,9 +293,7 @@ class IBMiCLITools(Toolkit):
         argv: tuple[str, ...] = ("schemas",)
         if filter_pattern:
             argv = ("schemas", "--filter", filter_pattern)
-        return self._dispatch(
-            CommandSpec(tool_name="list_schemas", argv=argv)
-        )
+        return self._dispatch(CommandSpec(tool_name="list_schemas", argv=argv))
 
     def list_tables(self, schema: str) -> Envelope:
         """List tables in a database schema.
@@ -401,9 +396,7 @@ class IBMiCLITools(Toolkit):
             return pase_err.to_envelope("run_pase")
 
         trimmed = pase_command.strip()
-        length_err = require_length_bounds(
-            trimmed, min_len=1, max_len=5000
-        )
+        length_err = require_length_bounds(trimmed, min_len=1, max_len=5000)
         if length_err is not None:
             return length_err.to_envelope("run_pase")
 

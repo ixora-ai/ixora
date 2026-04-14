@@ -189,7 +189,9 @@ def test_list_tools_no_discovery_source(toolkit: IBMiCLITools) -> None:
 
 
 def test_list_tools_ambiguous_sources(toolkit: IBMiCLITools) -> None:
-    env = toolkit.list_tools(tool_path="tools/performance.yaml", toolsets=["performance"])
+    env = toolkit.list_tools(
+        tool_path="tools/performance.yaml", toolsets=["performance"]
+    )
 
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_AMBIGUOUS_DISCOVERY

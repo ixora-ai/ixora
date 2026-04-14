@@ -302,9 +302,7 @@ if _getenv("IXORA_ENABLE_BUILDER"):
     _DEFAULT_AGENT_MODULE_ORDER += ("agents.agent_builder",)  # type: ignore[assignment]
 
 if _getenv("IXORA_ENABLE_EXPERIMENTAL"):
-    _DEFAULT_AGENT_MODULE_ORDER += (
-        "agents.experimental.system_health_cli",
-    )  # type: ignore[assignment]
+    _DEFAULT_AGENT_MODULE_ORDER += ("agents.experimental.system_health_cli",)  # type: ignore[assignment]
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],

@@ -75,8 +75,7 @@ def _parse_cli_envelope(
             _error_envelope(
                 tool_name,
                 RUNTIME_EXIT_CODE,
-                stderr.strip()
-                or f"CLI exited with code {returncode} and no output",
+                stderr.strip() or f"CLI exited with code {returncode} and no output",
                 source="runtime",
                 elapsed_ms=elapsed_ms,
                 details={"exit_code": returncode},
