@@ -92,7 +92,10 @@ def _require_schema_disclosed(fc: Any, run_context: Any) -> None:
     if isinstance(session_state, dict):
         described = session_state.get("ibmi_described")
 
-    if not isinstance(described, (set, frozenset)) or tool_name not in described:
+    # ``ibmi_described`` is persisted to the DB via JSON, so it must
+    # be a list — sets are not JSON-serializable. Accept set/frozenset
+    # too for the direct-Python test path where nothing round-trips.
+    if not isinstance(described, (list, set, frozenset)) or tool_name not in described:
         raise AgentRunException(
             f"{PREFLIGHT_SCHEMA_NOT_DISCLOSED}: run_tool('{tool_name}', ...) "
             f"was called before describe_tool('{tool_name}'). "
@@ -116,34 +119,19 @@ class IBMiCLITools(Toolkit):
         tools_dir: str | None = None,
         system: str | None = None,
         toolsets: list[str] | None = None,
-        extra_tools: list[str] | None = None,
-        extra_tools_inventory: list[dict[str, Any]] | None = None,
         enable_pase: bool = False,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
         # --system: explicit param > IBMI_SYSTEM env > None (CLI default).
         self.system = system or os.environ.get("IBMI_SYSTEM") or None
-        # Toolset scoping mirrors ``mcp_tools([...])``. When set,
-        # ``run_tool`` rejects tool names outside the allowlist.
-        # ``extra_tools`` extends the allowlist with flat tool names
-        # (used by the builder to whitelist a component's custom YAML).
-        # ``extra_tools_inventory`` carries full per-tool metadata
-        # (name, description, parameters) for ``list_tools``'s extras
-        # fallback — optional, and if present its entries implicitly
-        # extend ``extra_tools`` so the scope gate and the inventory
-        # stay in sync.
+        # Construction-time scope is the **static-agent** path —
+        # agents like ``system_health_cli`` pass a curated ``toolsets``
+        # list at __init__ and share a single instance. Per-call
+        # dynamic scope (builder-registered agents) comes from
+        # ``run_context.dependencies`` via :meth:`_resolve_scope` and
+        # overrides these instance defaults when present.
         self.toolsets: tuple[str, ...] = tuple(toolsets) if toolsets else ()
-        inventory_meta: tuple[dict[str, Any], ...] = (
-            tuple(extra_tools_inventory) if extra_tools_inventory else ()
-        )
-        self._extra_inventory: tuple[dict[str, Any], ...] = inventory_meta
-        flat_extras: list[str] = list(extra_tools) if extra_tools else []
-        for entry in inventory_meta:
-            name = entry.get("name") if isinstance(entry, dict) else None
-            if isinstance(name, str) and name not in flat_extras:
-                flat_extras.append(name)
-        self.extra_tools: tuple[str, ...] = tuple(flat_extras)
         allowed: set[str] = set()
         if self.toolsets:
             try:
@@ -153,7 +141,6 @@ class IBMiCLITools(Toolkit):
                 raise ValueError(
                     f"Unknown toolset: {bad!r}. Available: {sorted(list_toolsets())}"
                 ) from exc
-        allowed.update(self.extra_tools)
         self.allowed_tools: frozenset[str] = frozenset(allowed)
         # PASE shell execution — opt-in because ``sample.pase_call`` can
         # install packages, modify IFS, start/stop services, and run
@@ -193,6 +180,76 @@ class IBMiCLITools(Toolkit):
         run_tool_fn = self.functions.get("run_tool")
         if run_tool_fn is not None:
             run_tool_fn.pre_hook = _require_schema_disclosed
+
+    # ------------------------------------------------------------------
+    # Internal: per-call scope resolution
+    # ------------------------------------------------------------------
+
+    def _resolve_scope(
+        self,
+        run_context: Any,
+    ) -> tuple[tuple[str, ...], frozenset[str], tuple[dict[str, Any], ...]]:
+        """Resolve per-call (toolsets, allowed_tools, extra_inventory).
+
+        Precedence:
+
+        1. **Builder-registered agents**: ``run_context.dependencies``
+           carries ``ibmi_toolsets`` / ``ibmi_extra_tools`` /
+           ``ibmi_extra_inventory`` keys — Agno copies these fresh
+           from the agent's stored ``dependencies`` dict on every
+           run, so LLM mutations can't leak across runs.
+        2. **Static agents** (no ``run_context`` or no ibmi deps):
+           fall back to ``self.toolsets`` / ``self.allowed_tools``
+           from __init__.
+
+        Returns a 3-tuple:
+
+        - ``toolsets``: the tuple of curated toolset names in scope
+        - ``allowed_tools``: the flat set of tool names the scope
+          gate accepts (curated toolset contents + flat extras)
+        - ``extra_inventory``: full per-tool metadata for extras
+          (name, description, parameters) — used by ``list_tools``
+          for the extras fallback
+        """
+        deps: dict[str, Any] = {}
+        if run_context is not None:
+            candidate = getattr(run_context, "dependencies", None)
+            if isinstance(candidate, dict):
+                deps = candidate
+
+        has_ibmi_dep = any(
+            key in deps for key in ("ibmi_toolsets", "ibmi_extra_tools", "ibmi_extra_inventory")
+        )
+        if not has_ibmi_dep:
+            return self.toolsets, self.allowed_tools, ()
+
+        raw_toolsets = deps.get("ibmi_toolsets") or []
+        raw_extras = deps.get("ibmi_extra_tools") or []
+        raw_inventory = deps.get("ibmi_extra_inventory") or []
+
+        toolsets: tuple[str, ...] = tuple(
+            str(t) for t in raw_toolsets if isinstance(t, str)
+        )
+        inventory_entries: list[dict[str, Any]] = [
+            dict(e) for e in raw_inventory if isinstance(e, dict)
+        ]
+        extras: list[str] = [str(n) for n in raw_extras if isinstance(n, str)]
+        # Inventory entries implicitly extend the flat extras list so
+        # the scope gate and the inventory stay in sync.
+        for entry in inventory_entries:
+            name = entry.get("name")
+            if isinstance(name, str) and name not in extras:
+                extras.append(name)
+
+        allowed: set[str] = set(extras)
+        if toolsets:
+            try:
+                allowed.update(get_toolsets(*toolsets))
+            except KeyError:
+                # Malformed scope — let require_toolset_scope surface
+                # it as PREFLIGHT_TOOL_NOT_IN_SCOPE at gate time.
+                pass
+        return toolsets, frozenset(allowed), tuple(inventory_entries)
 
     # ------------------------------------------------------------------
     # Internal: tools path + dispatcher
@@ -332,7 +389,12 @@ class IBMiCLITools(Toolkit):
             )
         )
 
-    def run_tool(self, tool_name: str, parameters: str = "") -> Envelope:
+    def run_tool(
+        self,
+        tool_name: str,
+        parameters: dict[str, Any] | str | None = None,
+        run_context: Any = None,
+    ) -> Envelope:
         """Execute a named YAML-defined tool.
 
         **You MUST call describe_tool(tool_name) first in the same session.**
@@ -340,29 +402,40 @@ class IBMiCLITools(Toolkit):
         PREFLIGHT_SCHEMA_NOT_DISCLOSED. The workflow is:
         list_tools → describe_tool(name) → run_tool(name, parameters).
 
-        When the instance was constructed with a ``toolsets`` scope,
-        ``tool_name`` must belong to the resolved allowlist.
+        Per-call scope is resolved from ``run_context.dependencies``
+        (for builder-registered agents) with fallback to the
+        construction-time ``toolsets`` scope (for static agents).
 
         Args:
             tool_name: Name of the YAML tool to run.
-            parameters: JSON object of key-value pairs, e.g.
-                ``'{"limit": 10, "schema": "QSYS2"}'``. Defaults to
-                ``""`` (no parameters).
+            parameters: Key-value pairs for the tool's parameters.
+                Accepts either a native dict (preferred — e.g.
+                ``{"limit": 10, "schema": "QSYS2"}``) or a JSON
+                string (legacy). Defaults to ``None`` / no params.
 
         Returns:
             Envelope with the tool execution result on success or a
             canonical error on failure.
         """
-        scope_err = require_toolset_scope(tool_name, self.toolsets, self.allowed_tools)
+        toolsets, allowed, _ = self._resolve_scope(run_context)
+        scope_err = require_toolset_scope(tool_name, toolsets, allowed)
         if scope_err is not None:
             return scope_err.to_envelope("run_tool")
 
-        params, parse_err = parse_tool_parameters(parameters)
-        if parse_err is not None:
-            return parse_err.to_envelope("run_tool")
+        params: dict[str, Any] = {}
+        if parameters is None or parameters == "":
+            params = {}
+        elif isinstance(parameters, dict):
+            params = parameters
+        else:
+            # Legacy JSON-string input: delegate to the existing parser.
+            parsed, parse_err = parse_tool_parameters(parameters)
+            if parse_err is not None:
+                return parse_err.to_envelope("run_tool")
+            params = parsed or {}
 
         argv: list[str] = ["tool", tool_name]
-        for key, value in (params or {}).items():
+        for key, value in params.items():
             argv.extend([f"--{key.replace('_', '-')}", str(value)])
 
         return self._dispatch(
@@ -400,7 +473,8 @@ class IBMiCLITools(Toolkit):
             Envelope with the tool's schema on success or a canonical
             error on failure.
         """
-        scope_err = require_toolset_scope(tool_name, self.toolsets, self.allowed_tools)
+        toolsets, allowed, _ = self._resolve_scope(run_context)
+        scope_err = require_toolset_scope(tool_name, toolsets, allowed)
         if scope_err is not None:
             return scope_err.to_envelope("describe_tool")
 
@@ -414,15 +488,18 @@ class IBMiCLITools(Toolkit):
 
         # Side effect: record successful disclosure so the run_tool
         # pre_hook gate can verify the schema was seen this session.
-        # Guarded so a missing/None run_context or session_state is a
-        # safe no-op (direct Python tests construct without a context).
+        # ``ibmi_described`` is a list (not a set) because session_state
+        # is JSON-serialized to the DB on pause/resume, and sets aren't
+        # JSON. Guarded so a missing/None run_context or session_state
+        # is a safe no-op (direct Python tests construct without one).
         if envelope.get("ok") is True and run_context is not None:
             session_state = getattr(run_context, "session_state", None)
             if isinstance(session_state, dict):
                 described = session_state.get("ibmi_described")
-                if not isinstance(described, set):
-                    described = set()
-                described.add(tool_name)
+                if not isinstance(described, list):
+                    described = []
+                if tool_name not in described:
+                    described.append(tool_name)
                 session_state["ibmi_described"] = described
 
         return envelope
@@ -621,6 +698,7 @@ class IBMiCLITools(Toolkit):
         self,
         tool_path: str | None = None,
         toolsets: list[str] | None = None,
+        run_context: Any = None,
     ) -> Envelope:
         """List available YAML-defined IBM i tools.
 
@@ -629,22 +707,23 @@ class IBMiCLITools(Toolkit):
         - ``tool_path``: inspect a specific YAML file. Returns full
           inventory with names, descriptions, and parameter schemas.
         - ``toolsets``: enumerate tools in one or more named toolsets.
-          Falls back to this instance's construction-time ``toolsets``
-          scope when omitted.
 
-        When neither is given and the instance has no ``toolsets``
-        scope, the fallback enumerates ``self.extra_tools`` (names
-        added via the ``extra_tools`` constructor kwarg — e.g. the
-        per-component custom YAML tools the builder whitelisted). If
-        even that is empty, returns
-        ``PREFLIGHT_NO_DISCOVERY_SOURCE``.
+        When neither is given, the fallback resolves scope via
+        :meth:`_resolve_scope`:
+
+        - Curated toolsets (from ``run_context.dependencies`` or
+          instance ``self.toolsets``) → enumerate each toolset's
+          canonical tool list
+        - Extras inventory (from
+          ``run_context.dependencies['ibmi_extra_inventory']``) →
+          flat list with description + parameter names
+        - Empty → ``PREFLIGHT_NO_DISCOVERY_SOURCE``
 
         Args:
             tool_path: Path to a YAML tool file inside the workspace.
                 Defaults to ``None``.
             toolsets: One or more toolset names to enumerate. Defaults
-                to ``None`` (falls back to instance-level scope when
-                set).
+                to ``None`` (falls back to resolved scope).
 
         Returns:
             Envelope with ``data.source`` (``"file"``, ``"scope"``,
@@ -666,28 +745,24 @@ class IBMiCLITools(Toolkit):
                 elapsed_ms=(time.monotonic() - start) * 1000,
             )
 
-        resolved_toolsets: list[str] | None
-        if toolsets is not None:
-            resolved_toolsets = list(toolsets)
-        elif self.toolsets:
-            resolved_toolsets = list(self.toolsets)
-        else:
-            resolved_toolsets = None
-
         if tool_path:
             return self._list_tools_from_file(tool_path, start=start)
-        if resolved_toolsets:
-            return self._list_tools_from_scope(resolved_toolsets, start=start)
 
-        # Fallback: surface construction-time extras as a flat
-        # inventory so per-component agents whose scope is purely
-        # extras (no curated toolset) can still enumerate their
-        # allowed tools. Prefer the richer ``_extra_inventory`` when
-        # present (carries description + parameter names from the
-        # original YAML); otherwise fall back to the flat name list.
-        if self._extra_inventory:
+        if toolsets is not None:
+            return self._list_tools_from_scope(list(toolsets), start=start)
+
+        resolved_toolsets, _allowed, extra_inventory = self._resolve_scope(
+            run_context
+        )
+
+        if resolved_toolsets:
+            return self._list_tools_from_scope(
+                list(resolved_toolsets), start=start
+            )
+
+        if extra_inventory:
             inventory = sorted(
-                (dict(entry) for entry in self._extra_inventory),
+                (dict(entry) for entry in extra_inventory),
                 key=lambda t: str(t.get("name", "")),
             )
             return _python_success_envelope(
@@ -697,24 +772,6 @@ class IBMiCLITools(Toolkit):
                     "tools": inventory,
                 },
                 rows=len(inventory),
-                elapsed_ms=(time.monotonic() - start) * 1000,
-            )
-        if self.extra_tools:
-            flat_inventory = [
-                {
-                    "name": name,
-                    "description": "",
-                    "parameters": [],
-                }
-                for name in sorted(self.extra_tools)
-            ]
-            return _python_success_envelope(
-                "list_tools",
-                data={
-                    "source": "extras",
-                    "tools": flat_inventory,
-                },
-                rows=len(flat_inventory),
                 elapsed_ms=(time.monotonic() - start) * 1000,
             )
 

@@ -550,7 +550,8 @@ def test_describe_tool_records_session_state(
     assert env["ok"] is True
     assert "ibmi_described" in ctx.session_state
     described = ctx.session_state["ibmi_described"]
-    assert isinstance(described, set)
+    # List — not set — because session_state is JSON-serialized to the DB.
+    assert isinstance(described, list)
     assert "active_job_info" in described
 
 
@@ -641,28 +642,80 @@ def test_describe_tool_function_has_no_pre_hook(toolkit: IBMiCLITools) -> None:
 
 
 # ---------------------------------------------------------------------
-# §J  extra_tools allowlist + broadened scope gate
+# §J  Per-call scope resolution via run_context.dependencies
 # ---------------------------------------------------------------------
 
 
-def test_extra_tools_seed_allowed_tools() -> None:
-    """``extra_tools`` entries land in ``allowed_tools`` at construction."""
-    tk = IBMiCLITools(extra_tools=["foo", "bar"])
+def _ctx(dependencies: dict[str, Any] | None = None) -> Any:
+    from types import SimpleNamespace
 
-    assert "foo" in tk.allowed_tools
-    assert "bar" in tk.allowed_tools
-    assert tk.extra_tools == ("foo", "bar")
-    # No toolsets declared — only the flat allowlist is populated.
-    assert tk.toolsets == ()
+    return SimpleNamespace(dependencies=dependencies, session_state={})
 
 
-def test_extra_tools_merge_with_toolsets() -> None:
-    """``toolsets`` and ``extra_tools`` both contribute to ``allowed_tools``."""
-    tk = IBMiCLITools(toolsets=["performance"], extra_tools=["custom_x"])
+def test_resolve_scope_falls_back_to_instance(toolkit: IBMiCLITools) -> None:
+    """Unscoped instance + run_context without ibmi deps = unrestricted."""
+    toolsets, allowed, inventory = toolkit._resolve_scope(_ctx())
 
-    assert "custom_x" in tk.allowed_tools
-    # performance-toolset entries also present
-    assert len(tk.allowed_tools) >= 2
+    assert toolsets == ()
+    assert allowed == frozenset()
+    assert inventory == ()
+
+
+def test_resolve_scope_static_agent_toolsets(scoped_toolkit: IBMiCLITools) -> None:
+    """Scoped instance + None context = instance-level scope."""
+    toolsets, allowed, inventory = scoped_toolkit._resolve_scope(None)
+
+    assert toolsets == ("performance",)
+    assert len(allowed) >= 1
+    assert inventory == ()
+
+
+def test_resolve_scope_dependencies_override_instance(
+    scoped_toolkit: IBMiCLITools,
+) -> None:
+    """run_context.dependencies wins over instance defaults."""
+    ctx = _ctx(
+        {
+            "ibmi_toolsets": ["daily_health"],
+            "ibmi_extra_tools": ["my_custom"],
+            "ibmi_extra_inventory": [
+                {"name": "my_custom", "description": "custom", "parameters": []}
+            ],
+        }
+    )
+    toolsets, allowed, inventory = scoped_toolkit._resolve_scope(ctx)
+
+    assert toolsets == ("daily_health",)
+    assert "my_custom" in allowed
+    assert inventory == (
+        {"name": "my_custom", "description": "custom", "parameters": []},
+    )
+
+
+def test_resolve_scope_extras_only(toolkit: IBMiCLITools) -> None:
+    """Dependencies with only extras yield an extras-only scope."""
+    ctx = _ctx({"ibmi_extra_tools": ["foo", "bar"]})
+    toolsets, allowed, inventory = toolkit._resolve_scope(ctx)
+
+    assert toolsets == ()
+    assert allowed == frozenset({"foo", "bar"})
+    assert inventory == ()
+
+
+def test_resolve_scope_inventory_extends_extras(toolkit: IBMiCLITools) -> None:
+    """Inventory entries implicitly extend the flat ``extra_tools`` list."""
+    ctx = _ctx(
+        {
+            "ibmi_extra_inventory": [
+                {"name": "foo", "description": "x", "parameters": []},
+                {"name": "bar", "description": "y", "parameters": ["p1"]},
+            ],
+        }
+    )
+    _toolsets, allowed, inventory = toolkit._resolve_scope(ctx)
+
+    assert allowed == frozenset({"foo", "bar"})
+    assert len(inventory) == 2
 
 
 def test_require_toolset_scope_gate_with_only_extras() -> None:
@@ -682,19 +735,52 @@ def test_require_toolset_scope_gate_unrestricted_default() -> None:
     assert require_toolset_scope("anything", (), frozenset()) is None
 
 
-def test_run_tool_extra_tools_scope_gate(
+def test_run_tool_rejects_out_of_scope_via_dependencies(
+    toolkit: IBMiCLITools,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Any,
 ) -> None:
-    """run_tool must reject names outside the extra_tools allowlist."""
+    """run_tool reads scope from ``run_context.dependencies``."""
 
     def _boom(*_a: Any, **_kw: Any) -> _CompletedProcess:
         raise AssertionError("subprocess.run should not be called on scope failure")
 
     monkeypatch.setattr(subprocess, "run", _boom)
 
-    tk = IBMiCLITools(extra_tools=["only_me"])
-    env = tk.run_tool("not_me")
+    ctx = _ctx({"ibmi_extra_tools": ["only_me"]})
+    env = toolkit.run_tool("not_me", run_context=ctx)
 
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
+
+
+def test_list_tools_extras_fallback_from_dependencies(
+    toolkit: IBMiCLITools,
+) -> None:
+    """list_tools zero-arg enumerates extras from run_context.dependencies."""
+    ctx = _ctx(
+        {
+            "ibmi_extra_inventory": [
+                {"name": "alpha", "description": "a", "parameters": []},
+                {"name": "beta", "description": "b", "parameters": ["p"]},
+            ],
+        }
+    )
+    env = toolkit.list_tools(run_context=ctx)
+
+    assert env["ok"] is True
+    assert env["data"]["source"] == "extras"
+    names = [t["name"] for t in env["data"]["tools"]]
+    assert names == ["alpha", "beta"]
+    assert env["data"]["tools"][0]["description"] == "a"
+
+
+def test_list_tools_scope_via_dependencies_toolsets(
+    toolkit: IBMiCLITools,
+) -> None:
+    """list_tools zero-arg uses dependencies.ibmi_toolsets as the scope."""
+    ctx = _ctx({"ibmi_toolsets": ["performance"]})
+    env = toolkit.list_tools(run_context=ctx)
+
+    assert env["ok"] is True
+    assert env["data"]["source"] == "scope"
+    assert env["data"]["toolsets"] == ["performance"]

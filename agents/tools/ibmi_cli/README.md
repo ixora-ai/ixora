@@ -89,37 +89,49 @@ Successful `describe_tool` calls record the tool name in
 
 ## Curating the tool surface
 
-The scope gate draws from two independent construction-time inputs:
+Scope comes from one of two places, in this precedence order:
 
-- `toolsets=[...]` — named toolsets resolved from `tools/toolsets.json`
-- `extra_tools=[...]` — a flat allowlist of individual YAML tool names
-  (used by the agent builder to whitelist a component's custom tools
-  without needing to register them as a curated toolset)
+1. **`run_context.dependencies`** (builder-registered agents): the
+   runtime dict carries `ibmi_toolsets`, `ibmi_extra_tools`, and
+   `ibmi_extra_inventory` keys, populated from the component's
+   persisted `config.dependencies`. Agno deep-copies it fresh per
+   run, so mutations don't leak across runs. This is the per-agent
+   dynamic scope and **overrides** the instance defaults whenever
+   any of the three keys is present.
 
-Either, both, or neither may be set. `run_tool`, `describe_tool`, and
-the scope path of `list_tools()` enforce the union: names inside the
-resolved toolsets **or** in `extra_tools` pass the gate; anything else
-is rejected with `PREFLIGHT_TOOL_NOT_IN_SCOPE`. An instance with
-neither input imposes no scope gate (legacy unrestricted default).
+2. **`toolsets=[...]` at `__init__`** (static agents like
+   `system_health_cli`): a curated list resolved at construction
+   time. Used when the shared singleton is built with a scope
+   (static agents) or when `run_context.dependencies` doesn't
+   include ibmi keys.
+
+`run_tool`, `describe_tool`, and the scope path of `list_tools()`
+enforce the same allowlist: names inside the resolved toolsets **or**
+in the extras list pass the gate; anything else is rejected with
+`PREFLIGHT_TOOL_NOT_IN_SCOPE`. An instance with no toolset scope and
+no dependencies is unrestricted (legacy default).
 
 ```python
-# Toolset-scoped
+# Static agent — construction-time toolset scope
 IBMiCLITools(toolsets=["performance", "daily_health"])
 
-# Extra-tool allowlist (no curated toolsets)
-IBMiCLITools(extra_tools=["charlie_custom_1", "charlie_custom_2"])
-
-# Combined — toolset entries plus a couple of custom extras
-IBMiCLITools(toolsets=["performance"], extra_tools=["charlie_custom_1"])
+# Shared singleton — no scope at __init__; scope comes per-call
+# from run_context.dependencies
+IBMiCLITools()
 ```
 
-`list_tools()` accepts a `tool_path` or `toolsets` argument, or falls
-back to the instance's construction-time `toolsets` scope when called
-with no arguments. It errors with `PREFLIGHT_NO_DISCOVERY_SOURCE` when
-no source is resolvable and with `PREFLIGHT_AMBIGUOUS_DISCOVERY` when
-both are given at the same time.
+`list_tools()` accepts an explicit `tool_path` or `toolsets`
+argument. With no arguments, it falls back to the per-call resolved
+scope: curated toolsets first (enumerated from `tools/toolsets.json`),
+then extras inventory (the flat tool metadata the builder
+whitelisted). It errors with `PREFLIGHT_NO_DISCOVERY_SOURCE` when no
+source is resolvable and with `PREFLIGHT_AMBIGUOUS_DISCOVERY` when
+both `tool_path` and `toolsets` are given at the same time.
 
-Unknown toolset names fail fast at `__init__` with a `ValueError`.
+Unknown toolset names at `__init__` fail fast with a `ValueError`.
+Unknown toolset names in `run_context.dependencies` are silently
+ignored by `_resolve_scope` and surface as
+`PREFLIGHT_TOOL_NOT_IN_SCOPE` at gate time.
 
 ## Security Invariants
 
@@ -174,8 +186,7 @@ from agents.tools.ibmi_cli import IBMiCLITools
 
 tools = IBMiCLITools(
     system="PROD",                      # --system override; falls back to $IBMI_SYSTEM
-    toolsets=["performance"],           # scope via named toolsets
-    extra_tools=None,                   # OR flat allowlist of individual tool names
+    toolsets=["performance"],           # scope via named toolsets (static agents)
     enable_pase=False,                  # set True only for operator-tier agents
 )
 ```

@@ -50,20 +50,38 @@ are:
 | `describe` | Generate DDL for an object | |
 | `validate_sql` | Dry-run SQL validation | |
 
-Per-component scope is applied at **run time**, not startup. The
-registry still holds a single shared `IBMiCLITools()` for the builder's
-own use, but whenever a builder-registered agent runs,
-`IxoraRegistry.rehydrate_function` constructs a fresh
-`IBMiCLITools(toolsets=..., extra_tools=...)` seeded from the
-component's persisted `_ibmi_toolsets` / `_ibmi_extra_tools` stash
-(embedded by `register_agent`). `run_tool`, `describe_tool`, and
-`list_tools` are bound to that per-component instance, so the scope
-gate fires even for DB-loaded agents.
+Per-component scope lives in `config.dependencies` on the agent
+component — not on tool dicts and not on a per-component
+`IBMiCLITools` instance. When `register_agent(..., toolsets=[...])`
+runs, the builder writes:
+
+```json
+"dependencies": {
+  "ibmi_toolsets": [...],
+  "ibmi_extra_tools": [...],
+  "ibmi_extra_inventory": [...]
+}
+```
+
+Agno deep-copies `config.dependencies` into `run_context.dependencies`
+fresh on every run via `resolve_run_options`. The shared
+`IBMiCLITools` singleton's `run_tool` / `describe_tool` /
+`list_tools` methods read their scope from `run_context.dependencies`
+at call time via `_resolve_scope`, falling back to construction-time
+instance state only when the dependencies are absent (the static-agent
+path, e.g. `system_health_cli`).
+
+**Editing an agent**: `update_agent_scope(component_id, agent_id, toolsets=[...])`
+fetches the current config via `GET /components/{id}/configs/current`,
+replaces `dependencies` with a refreshed scope (re-reading the agent's
+YAML for the extras inventory), and POSTs a new published version to
+`/components/{id}/configs`. Agno promotes the new version to current
+on write.
 
 **No restart required**: new builder-created agents appear in
-`GET /agents` immediately (live DB query) and their first run
-materializes the scoped `IBMiCLITools` fresh — no `docker compose
-restart` is needed once the feature is deployed.
+`GET /agents` immediately (live DB query), their first run resolves
+the scope fresh from `config.dependencies`, and re-POSTing a new
+config version takes effect on the next run with no restart.
 
 ### Builder Tools (`agents/tools/builder.py`)
 
