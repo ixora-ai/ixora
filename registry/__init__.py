@@ -40,6 +40,15 @@ logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _TOOLSETS_FILE = _PROJECT_ROOT / "tools" / "toolsets.json"
 
+# Scoped IBMiCLITools tool names — gated by the builder's per-component
+# `_ibmi_toolsets` / `_ibmi_extra_tools` stash. Only these three are
+# rehydrated as per-component instances; the other IBMiCLITools methods
+# (run_sql, list_schemas, ...) keep using the shared singleton because
+# they do not dispatch through the toolset scope gate.
+_IBMI_CLI_SCOPED_TOOLS: frozenset[str] = frozenset(
+    {"list_tools", "run_tool", "describe_tool"}
+)
+
 
 @dataclass
 class IxoraRegistry(Registry):
@@ -67,14 +76,56 @@ class IxoraRegistry(Registry):
     def rehydrate_function(self, func_dict: dict[str, Any]) -> Function | Any:
         """Reconstruct a tool from its serialized dict.
 
-        MCP tools get a live :class:`MCPTools` connection; other tools
-        fall back to the standard entrypoint lookup.
+        MCP tools get a live :class:`MCPTools` connection; scoped
+        IBMiCLITools (``list_tools``/``run_tool``/``describe_tool``)
+        get a fresh per-component :class:`IBMiCLITools` seeded with
+        the builder's ``_ibmi_toolsets`` / ``_ibmi_extra_tools`` stash
+        so the toolset gate enforces per-agent scope. Other tools fall
+        back to the standard entrypoint lookup.
         """
         name = func_dict.get("name", "")
+
         if name in self._mcp_tool_names:
             from agents.utils.toolsets import mcp_tools
 
             return mcp_tools(include_tools=[name])
+
+        # Scoped IBMiCLITools — pop the custom stash keys before any
+        # Function.from_dict path runs, since Function's pydantic model
+        # won't preserve them round-trip.
+        ibmi_toolsets = func_dict.pop("_ibmi_toolsets", None)
+        ibmi_extra = func_dict.pop("_ibmi_extra_tools", None)
+        ibmi_extra_inventory = func_dict.pop("_ibmi_extra_inventory", None)
+        if name in _IBMI_CLI_SCOPED_TOOLS and (
+            ibmi_toolsets or ibmi_extra or ibmi_extra_inventory
+        ):
+            from agents.tools.ibmi_cli import IBMiCLITools
+
+            try:
+                instance = IBMiCLITools(
+                    toolsets=list(ibmi_toolsets) if ibmi_toolsets else None,
+                    extra_tools=list(ibmi_extra) if ibmi_extra else None,
+                    extra_tools_inventory=(
+                        list(ibmi_extra_inventory)
+                        if ibmi_extra_inventory
+                        else None
+                    ),
+                )
+            except ValueError as exc:
+                logger.warning(
+                    "IBMiCLITools rehydration failed for %r: %s — "
+                    "falling back to shared singleton",
+                    name,
+                    exc,
+                )
+            else:
+                scoped_fn = instance.functions.get(name)
+                if scoped_fn is not None:
+                    # instance.functions[name] carries the pre_hook
+                    # (run_tool's list→describe→run gate) and binds
+                    # entrypoint to this per-component instance —
+                    # never the shared singleton.
+                    return scoped_fn
 
         # Non-MCP tool — standard rehydration
         func_dict.setdefault("parameters", {"type": "object", "properties": {}})
@@ -91,18 +142,12 @@ def create_registry() -> IxoraRegistry:
     ]
 
     # Register CLI toolkit when the agent builder is enabled (local only).
-    # ``tool_dirs=[USER_TOOLS_DIR]`` scopes list_tools/run_tool to any
-    # YAML the agent builder has written to a subdirectory under
-    # ``~/.ixora/user_tools`` — walked one level deep at construction.
-    # Newly-created YAMLs require a restart to appear in list_tools.
+    # The shared instance carries no scope — per-component scope is
+    # applied at runtime via :meth:`IxoraRegistry.rehydrate_function`.
     if getenv("IXORA_ENABLE_BUILDER"):
-        from agents.config import USER_TOOLS_DIR
         from agents.tools.ibmi_cli import IBMiCLITools
 
-        user_tools_dir = str(USER_TOOLS_DIR) if USER_TOOLS_DIR.is_dir() else None
-        toolkits.append(
-            IBMiCLITools(tool_dirs=[user_tools_dir] if user_tools_dir else None)
-        )
+        toolkits.append(IBMiCLITools())
 
     models = create_model_entries()
     dbs = create_db_entries()

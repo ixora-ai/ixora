@@ -89,39 +89,37 @@ Successful `describe_tool` calls record the tool name in
 
 ## Curating the tool surface
 
-`list_tools()` takes **no arguments**. Its output is determined entirely by
-how the toolkit was constructed, via two independent inputs that aggregate:
+The scope gate draws from two independent construction-time inputs:
 
 - `toolsets=[...]` — named toolsets resolved from `tools/toolsets.json`
-- `tool_dirs=[...]` — directory paths containing YAML tool files (walked
-  one level deep — matches both `<dir>/*.yaml` and
-  `<dir>/<agent_id>/tools.yaml`)
+- `extra_tools=[...]` — a flat allowlist of individual YAML tool names
+  (used by the agent builder to whitelist a component's custom tools
+  without needing to register them as a curated toolset)
 
-Either, both, or neither may be set. When both are set, `list_tools()`
-returns the union; name collisions resolve to the toolset entry (the
-canonical/curated source) and shadowed file entries are reported in
-`data.collisions`.
+Either, both, or neither may be set. `run_tool`, `describe_tool`, and
+the scope path of `list_tools()` enforce the union: names inside the
+resolved toolsets **or** in `extra_tools` pass the gate; anything else
+is rejected with `PREFLIGHT_TOOL_NOT_IN_SCOPE`. An instance with
+neither input imposes no scope gate (legacy unrestricted default).
 
 ```python
 # Toolset-scoped
 IBMiCLITools(toolsets=["performance", "daily_health"])
 
-# Directory-scoped (e.g. builder-registered user YAMLs)
-IBMiCLITools(tool_dirs=["/data/user_tools"])
+# Extra-tool allowlist (no curated toolsets)
+IBMiCLITools(extra_tools=["charlie_custom_1", "charlie_custom_2"])
 
-# Aggregated
-IBMiCLITools(toolsets=["performance"], tool_dirs=["/data/user_tools"])
+# Combined — toolset entries plus a couple of custom extras
+IBMiCLITools(toolsets=["performance"], extra_tools=["charlie_custom_1"])
 ```
 
-`run_tool` and `describe_tool` enforce the same curated set: names
-discovered from either source pass the scope gate; names outside it are
-rejected with `PREFLIGHT_TOOL_NOT_IN_SCOPE`. An unscoped instance (neither
-argument set) imposes no scope gate — `list_tools()` itself still errors
-with `PREFLIGHT_NO_DISCOVERY_SOURCE` until at least one source is
-configured.
+`list_tools()` accepts a `tool_path` or `toolsets` argument, or falls
+back to the instance's construction-time `toolsets` scope when called
+with no arguments. It errors with `PREFLIGHT_NO_DISCOVERY_SOURCE` when
+no source is resolvable and with `PREFLIGHT_AMBIGUOUS_DISCOVERY` when
+both are given at the same time.
 
-Unknown toolset names or non-existent tool_dirs entries fail fast at
-`__init__` with a `ValueError`.
+Unknown toolset names fail fast at `__init__` with a `ValueError`.
 
 ## Security Invariants
 
@@ -134,9 +132,10 @@ These rules are enforced structurally, not by convention:
    args; no shell interpreter ever sees user input.
 3. **Scrubbed child env.** `_scrub_child_env` in [`_env.py`](./_env.py)
    builds the child process environment from an allowlist.
-4. **Construction-time tool curation.** `list_tools()` takes no runtime
-   arguments — the tool surface is locked by the `toolsets` / `tool_dirs`
-   kwargs at `__init__`. The LLM cannot widen its own scope at call time.
+4. **Construction-time tool curation.** The scope gate used by
+   `run_tool` and `describe_tool` is locked at `__init__` by the
+   `toolsets` and `extra_tools` kwargs. The LLM cannot widen its own
+   scope at call time.
 5. **PASE is opt-in.** `run_pase` is only registered when
    `enable_pase=True`, because `sample.pase_call` can install packages,
    modify the IFS, and run arbitrary scripts — there's no clean
@@ -176,16 +175,16 @@ from agents.tools.ibmi_cli import IBMiCLITools
 tools = IBMiCLITools(
     system="PROD",                      # --system override; falls back to $IBMI_SYSTEM
     toolsets=["performance"],           # scope via named toolsets
-    tool_dirs=None,                     # OR scope via directories of YAML tool files
+    extra_tools=None,                   # OR flat allowlist of individual tool names
     enable_pase=False,                  # set True only for operator-tier agents
 )
 ```
 
-When neither `tool_dirs` nor fallback directories are relevant,
-`_resolve_tools_path` still builds a comma-separated list for the CLI's
-`--tools` flag — `PROJECT_TOOLS_DIR` first (where repo YAML lives), then
-`USER_TOOLS_DIR` (where the agent builder writes YAML at runtime). Setting
-`tool_dirs=[...]` overrides this fallback with an explicit list.
+`_resolve_tools_path` builds the `--tools` flag for CLI subcommands
+that need YAML lookup: explicit `tools_dir` wins, otherwise it returns
+a comma-separated list with `PROJECT_TOOLS_DIR` first (where repo YAML
+lives) then `USER_TOOLS_DIR` (where the agent builder writes YAML at
+runtime).
 
 ## Related
 

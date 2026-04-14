@@ -43,23 +43,27 @@ are:
 | Tool | Description | Notes |
 |------|-------------|-------|
 | `run_sql` | Execute SQL | Read-only, requires confirmation |
-| `list_tools` | List YAML-defined tools curated by this toolkit | Zero-arg; surface is locked at construction by `toolsets` and `tool_dirs` |
+| `list_tools` | List YAML-defined tools in scope for this component | Accepts `tool_path` or `toolsets`; falls back to the instance's construction-time `toolsets` scope when called with no args |
 | `describe_tool` | Show parameter schema for a YAML tool | Must be called before `run_tool` |
-| `run_tool` | Run a named YAML tool | Resolves from the configured `tool_dirs` |
+| `run_tool` | Run a named YAML tool | Gated by the per-component scope (curated toolsets + the agent's own YAML tool names) |
 | `list_schemas` / `list_tables` / `list_columns` | Database introspection | |
 | `describe` | Generate DDL for an object | |
 | `validate_sql` | Dry-run SQL validation | |
 
-The registry-level `IBMiCLITools` used by builder-registered agents is
-constructed with `tool_dirs=[USER_TOOLS_DIR]` at startup
-(`registry/__init__.py`), so `list_tools()` enumerates every YAML file
-the builder has written under `~/.ixora/user_tools/<agent_id>/tools.yaml`.
+Per-component scope is applied at **run time**, not startup. The
+registry still holds a single shared `IBMiCLITools()` for the builder's
+own use, but whenever a builder-registered agent runs,
+`IxoraRegistry.rehydrate_function` constructs a fresh
+`IBMiCLITools(toolsets=..., extra_tools=...)` seeded from the
+component's persisted `_ibmi_toolsets` / `_ibmi_extra_tools` stash
+(embedded by `register_agent`). `run_tool`, `describe_tool`, and
+`list_tools` are bound to that per-component instance, so the scope
+gate fires even for DB-loaded agents.
 
-**Freshness note**: because the toolkit walks `tool_dirs` once at
-construction, YAML files created post-startup by `create_tool_yaml` do
-not appear in `list_tools()` until the `agentos-api` container is
-restarted. The builder's own `list_user_agents` tool still reports them
-immediately — use that to confirm a create succeeded.
+**No restart required**: new builder-created agents appear in
+`GET /agents` immediately (live DB query) and their first run
+materializes the scoped `IBMiCLITools` fresh — no `docker compose
+restart` is needed once the feature is deployed.
 
 ### Builder Tools (`agents/tools/builder.py`)
 

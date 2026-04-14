@@ -35,13 +35,16 @@ def require_toolset_scope(
     toolsets: tuple[str, ...],
     allowed: frozenset[str],
 ) -> PreflightError | None:
-    if not toolsets or tool_name in allowed:
+    # Unrestricted legacy default: no toolsets AND no flat allowlist.
+    if not toolsets and not allowed:
+        return None
+    if tool_name in allowed:
         return None
     return PreflightError(
         code=PREFLIGHT_TOOL_NOT_IN_SCOPE,
         message=(
-            f"Tool '{tool_name}' is not in the configured "
-            f"toolsets {list(toolsets)}. Call list_tools() to "
+            f"Tool '{tool_name}' is not in the configured scope "
+            f"(toolsets={list(toolsets)}). Call list_tools() to "
             f"see the allowed set."
         ),
         details={

@@ -59,9 +59,42 @@ class AgentBuilderTools(Toolkit):
                 self.create_tool_yaml,
                 self.register_agent,
                 self.list_user_agents,
+                self.list_available_toolsets,
             ],
             **kwargs,
         )
+
+    def list_available_toolsets(self) -> str:
+        """List curated IBM i toolsets available to register with a new agent.
+
+        Returns the canonical toolset names (defined in
+        ``tools/toolsets.json``) that ``register_agent`` accepts in its
+        ``toolsets=[...]`` argument, along with how many tools each
+        toolset contains. Call this in the builder flow before
+        ``register_agent`` so the user can pick which curated toolsets
+        the new agent is allowed to invoke.
+
+        Returns:
+            JSON ``{"ok": true, "toolsets": [{"name": str,
+            "tool_count": int}, ...]}``.
+        """
+        from agents.utils.tools import get_toolsets, list_toolsets
+
+        available = sorted(list_toolsets())
+        entries: list[dict[str, Any]] = []
+        for name in available:
+            try:
+                tool_names = sorted(get_toolsets(name))
+            except KeyError:
+                tool_names = []
+            entries.append(
+                {
+                    "name": name,
+                    "tool_count": len(tool_names),
+                    "tools": tool_names,
+                }
+            )
+        return json.dumps({"ok": True, "toolsets": entries})
 
     def create_tool_yaml(self, agent_id: str, tools_yaml: str) -> str:
         """Write a YAML tool definition file for a new agent.
@@ -130,21 +163,99 @@ class AgentBuilderTools(Toolkit):
         name: str,
         description: str,
         instructions: str,
+        toolsets: list[str],
     ) -> str:
         """Register a new agent via the AgentOS components API.
 
         Creates a component and publishes a config version with the
-        IBM i CLI toolkit attached.
+        IBM i CLI toolkit attached. ``toolsets`` is the curated set of
+        named toolsets the new agent is allowed to invoke via
+        ``run_tool``/``describe_tool``; it is stashed on each
+        scoped tool-dict as ``_ibmi_toolsets`` so the registry can
+        rebuild a per-component ``IBMiCLITools`` at rehydration time.
+        Any custom YAML tools the agent authored at
+        ``~/.ixora/user_tools/<agent_id>/tools.yaml`` are stashed on
+        the same dicts as ``_ibmi_extra_tools``.
 
         Args:
             agent_id: Unique agent identifier (lowercase, hyphens).
             name: Human-readable agent name.
             description: What the agent does.
             instructions: System instructions for the agent.
+            toolsets: Named toolsets the agent may use via
+                ``run_tool`` — validated against
+                :func:`agents.utils.tools.list_toolsets`.
 
         Returns:
             JSON with component_id on success or error details.
         """
+        # Validate requested toolsets against the canonical registry.
+        from agents.utils.tools import list_toolsets
+
+        available = list_toolsets()
+        unknown = [ts for ts in toolsets if ts not in available]
+        if unknown:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        f"Unknown toolsets: {unknown}. "
+                        f"Available: {sorted(available)}"
+                    ),
+                }
+            )
+
+        # Extract the custom YAML tool names + metadata the builder
+        # just authored. These extend the per-component allowlist
+        # beyond the curated toolsets. Missing file is fine — means
+        # the agent is toolset-only.
+        extra_tools: list[str] = []
+        extra_inventory: list[dict[str, Any]] = []
+        tool_file = USER_TOOLS_DIR / agent_id / "tools.yaml"
+        if tool_file.is_file():
+            try:
+                yaml_data = yaml.safe_load(tool_file.read_text()) or {}
+            except yaml.YAMLError as exc:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": f"Invalid YAML at {tool_file}: {exc}",
+                    }
+                )
+            tools_section = yaml_data.get("tools") or {}
+            if isinstance(tools_section, dict):
+                for tname, body in tools_section.items():
+                    if not isinstance(body, dict):
+                        continue
+                    tool_name = str(body.get("name", tname))
+                    extra_tools.append(tool_name)
+                    params_obj = body.get("parameters") or []
+                    if isinstance(params_obj, list):
+                        param_names = [
+                            str(p.get("name", "") if isinstance(p, dict) else p)
+                            for p in params_obj
+                        ]
+                    elif isinstance(params_obj, dict):
+                        param_names = list(params_obj.keys())
+                    else:
+                        param_names = []
+                    extra_inventory.append(
+                        {
+                            "name": tool_name,
+                            "description": str(body.get("description", "")),
+                            "parameters": param_names,
+                        }
+                    )
+
+        # Per-component scope stash. The registry pops these at
+        # rehydration time to construct a scoped IBMiCLITools — Agno
+        # preserves unknown tool-dict keys through the DB round-trip.
+        scope_extras: dict[str, Any] = {
+            "_ibmi_toolsets": list(toolsets),
+            "_ibmi_extra_tools": extra_tools,
+            "_ibmi_extra_inventory": extra_inventory,
+        }
+
         # Append a short unique suffix to avoid ID collisions.
         suffix = uuid.uuid4().hex[:6]
         component_id = f"{agent_id}-{suffix}"
@@ -168,14 +279,20 @@ class AgentBuilderTools(Toolkit):
                 },
                 "tools": [
                     {"name": "run_sql", "description": "Execute SQL against IBM i"},
-                    {"name": "run_tool", "description": "Execute a named YAML tool"},
+                    {
+                        "name": "run_tool",
+                        "description": "Execute a named YAML tool",
+                        **scope_extras,
+                    },
                     {
                         "name": "describe_tool",
                         "description": "Show a YAML tool's parameter schema",
+                        **scope_extras,
                     },
                     {
                         "name": "list_tools",
                         "description": "List available YAML-defined IBM i tools",
+                        **scope_extras,
                     },
                     {"name": "list_schemas", "description": "List database schemas"},
                     {"name": "list_tables", "description": "List tables in a schema"},

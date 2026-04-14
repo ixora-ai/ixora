@@ -35,6 +35,8 @@ from agents.utils.tools import get_toolsets, get_toolsets_inventory, list_toolse
 from ._env import _scrub_child_env
 from .dispatch import CommandSpec, _parse_cli_envelope
 from .envelope import (
+    PREFLIGHT_AMBIGUOUS_DISCOVERY,
+    PREFLIGHT_FILE_NOT_FOUND,
     PREFLIGHT_INVALID_YAML,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
     PREFLIGHT_SCHEMA_NOT_DISCLOSED,
@@ -53,6 +55,7 @@ from .preflight import (
     require_length_bounds,
     require_pase_enabled,
     require_toolset_scope,
+    require_workspace_path,
 )
 from .sql import (
     pase_call_wrap,
@@ -61,89 +64,6 @@ from .sql import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _walk_tool_dirs(tool_dirs: tuple[str, ...]) -> list[str]:
-    """Discover YAML tool files under each configured directory.
-
-    Walks one level deep — matches both flat layouts (``<dir>/*.yaml``)
-    and the per-agent layout the builder writes
-    (``<dir>/<agent_id>/tools.yaml``). Missing directories raise
-    ``ValueError`` at construction so configuration errors are loud.
-    """
-    discovered: list[str] = []
-    seen: set[str] = set()
-    for raw in tool_dirs:
-        path = Path(raw)
-        if not path.is_dir():
-            raise ValueError(f"tool_dirs entry is not a directory: {raw}")
-        candidates: list[Path] = []
-        candidates.extend(sorted(path.glob("*.yaml")))
-        candidates.extend(sorted(path.glob("*.yml")))
-        for sub in sorted(p for p in path.iterdir() if p.is_dir()):
-            candidates.extend(sorted(sub.glob("*.yaml")))
-            candidates.extend(sorted(sub.glob("*.yml")))
-        for file in candidates:
-            resolved = str(file.resolve())
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            discovered.append(resolved)
-    return discovered
-
-
-def _extract_tool_names(file_path: str) -> set[str]:
-    """Load a YAML tool file and return the set of declared tool names."""
-    try:
-        with open(file_path, encoding="utf-8") as fh:
-            data = yaml.safe_load(fh) or {}
-    except yaml.YAMLError as exc:
-        raise ValueError(f"Invalid YAML in {file_path}: {exc}") from exc
-    tools_section = data.get("tools") or {}
-    if not isinstance(tools_section, dict):
-        raise ValueError(
-            f"tools section in {file_path} must be a mapping"
-        )
-    names: set[str] = set()
-    for name, body in tools_section.items():
-        if isinstance(body, dict):
-            names.add(str(body.get("name", name)))
-        else:
-            names.add(str(name))
-    return names
-
-
-def _extract_tool_inventory(file_path: str) -> list[dict[str, Any]]:
-    """Load a YAML tool file and return list-of-tool-dict inventory.
-
-    Matches the shape produced by :func:`_list_tools_from_file`: one
-    dict per tool with ``name``, ``description``, and flat
-    ``parameters`` name list.
-    """
-    with open(file_path, encoding="utf-8") as fh:
-        data = yaml.safe_load(fh) or {}
-    tools_section = data.get("tools") or {}
-    if not isinstance(tools_section, dict):
-        return []
-    inventory: list[dict[str, Any]] = []
-    for name, body in tools_section.items():
-        if not isinstance(body, dict):
-            continue
-        params_obj = body.get("parameters") or {}
-        if isinstance(params_obj, dict):
-            param_names = list(params_obj.keys())
-        elif isinstance(params_obj, list):
-            param_names = [str(p) for p in params_obj]
-        else:
-            param_names = []
-        inventory.append(
-            {
-                "name": str(body.get("name", name)),
-                "description": body.get("description", ""),
-                "parameters": param_names,
-            }
-        )
-    return inventory
 
 
 def _require_schema_disclosed(fc: Any, run_context: Any) -> None:
@@ -193,21 +113,37 @@ class IBMiCLITools(Toolkit):
     def __init__(
         self,
         *,
-        toolsets: list[str] | None = None,
-        tool_dirs: list[str] | None = None,
+        tools_dir: str | None = None,
         system: str | None = None,
+        toolsets: list[str] | None = None,
+        extra_tools: list[str] | None = None,
+        extra_tools_inventory: list[dict[str, Any]] | None = None,
         enable_pase: bool = False,
         **kwargs: Any,
     ) -> None:
+        self.tools_dir = tools_dir
         # --system: explicit param > IBMI_SYSTEM env > None (CLI default).
         self.system = system or os.environ.get("IBMI_SYSTEM") or None
-
-        # Construction-time curation: toolkit's tool surface is locked
-        # to the tools reachable via ``toolsets`` and/or ``tool_dirs``.
-        # ``list_tools()`` is a zero-arg call that aggregates both.
+        # Toolset scoping mirrors ``mcp_tools([...])``. When set,
+        # ``run_tool`` rejects tool names outside the allowlist.
+        # ``extra_tools`` extends the allowlist with flat tool names
+        # (used by the builder to whitelist a component's custom YAML).
+        # ``extra_tools_inventory`` carries full per-tool metadata
+        # (name, description, parameters) for ``list_tools``'s extras
+        # fallback — optional, and if present its entries implicitly
+        # extend ``extra_tools`` so the scope gate and the inventory
+        # stay in sync.
         self.toolsets: tuple[str, ...] = tuple(toolsets) if toolsets else ()
-        self.tool_dirs: tuple[str, ...] = tuple(tool_dirs) if tool_dirs else ()
-
+        inventory_meta: tuple[dict[str, Any], ...] = (
+            tuple(extra_tools_inventory) if extra_tools_inventory else ()
+        )
+        self._extra_inventory: tuple[dict[str, Any], ...] = inventory_meta
+        flat_extras: list[str] = list(extra_tools) if extra_tools else []
+        for entry in inventory_meta:
+            name = entry.get("name") if isinstance(entry, dict) else None
+            if isinstance(name, str) and name not in flat_extras:
+                flat_extras.append(name)
+        self.extra_tools: tuple[str, ...] = tuple(flat_extras)
         allowed: set[str] = set()
         if self.toolsets:
             try:
@@ -217,14 +153,7 @@ class IBMiCLITools(Toolkit):
                 raise ValueError(
                     f"Unknown toolset: {bad!r}. Available: {sorted(list_toolsets())}"
                 ) from exc
-        # Walk each configured tool_dir once at init to seed the
-        # scope allowlist. Files that fail to parse raise loudly here
-        # rather than crashing at run_tool time.
-        self._tool_dir_files: tuple[str, ...] = tuple(
-            _walk_tool_dirs(self.tool_dirs)
-        )
-        for file_path in self._tool_dir_files:
-            allowed.update(_extract_tool_names(file_path))
+        allowed.update(self.extra_tools)
         self.allowed_tools: frozenset[str] = frozenset(allowed)
         # PASE shell execution — opt-in because ``sample.pase_call`` can
         # install packages, modify IFS, start/stop services, and run
@@ -272,15 +201,14 @@ class IBMiCLITools(Toolkit):
     def _resolve_tools_path(self) -> str | None:
         """Resolve ``--tools <path>`` for CLI subcommands that need YAML lookup.
 
-        Precedence: explicit ``tool_dirs`` (comma-joined) wins.
-        Otherwise return a comma-separated fallback path list that the
-        CLI accepts natively — project tools first (where repo YAML
-        lives), then user tools (where the agent builder writes new
-        YAML at runtime). Both are optional; whichever exists
-        contributes to the list.
+        Precedence: explicit ``tools_dir`` wins. Otherwise return a
+        comma-separated path list that the CLI accepts natively —
+        project tools first (where repo YAML lives), then user tools
+        (where the agent builder writes new YAML at runtime). Both are
+        optional; whichever exists contributes to the list.
         """
-        if self.tool_dirs:
-            return ",".join(self.tool_dirs)
+        if self.tools_dir:
+            return self.tools_dir
         candidates: list[str] = []
         if PROJECT_TOOLS_DIR.is_dir():
             candidates.append(str(PROJECT_TOOLS_DIR))
@@ -689,105 +617,230 @@ class IBMiCLITools(Toolkit):
             )
         )
 
-    def list_tools(self) -> Envelope:
-        """List available YAML-defined IBM i tools for this toolkit.
+    def list_tools(
+        self,
+        tool_path: str | None = None,
+        toolsets: list[str] | None = None,
+    ) -> Envelope:
+        """List available YAML-defined IBM i tools.
 
-        Zero-argument: the tool surface is locked at construction by
-        the ``toolsets`` and ``tool_dirs`` kwargs. This call aggregates
-        tools from both sources into a single curated inventory.
+        Sources (``tool_path`` and ``toolsets`` are mutually exclusive):
 
-        On name collisions, the toolset source wins; shadowed file
-        entries are reported in ``data.collisions`` (omitted when
-        empty). The ``data.tools`` list is sorted by name.
+        - ``tool_path``: inspect a specific YAML file. Returns full
+          inventory with names, descriptions, and parameter schemas.
+        - ``toolsets``: enumerate tools in one or more named toolsets.
+          Falls back to this instance's construction-time ``toolsets``
+          scope when omitted.
+
+        When neither is given and the instance has no ``toolsets``
+        scope, the fallback enumerates ``self.extra_tools`` (names
+        added via the ``extra_tools`` constructor kwarg — e.g. the
+        per-component custom YAML tools the builder whitelisted). If
+        even that is empty, returns
+        ``PREFLIGHT_NO_DISCOVERY_SOURCE``.
+
+        Args:
+            tool_path: Path to a YAML tool file inside the workspace.
+                Defaults to ``None``.
+            toolsets: One or more toolset names to enumerate. Defaults
+                to ``None`` (falls back to instance-level scope when
+                set).
 
         Returns:
-            Envelope with ``data.toolsets``, ``data.tool_dirs``,
-            ``data.tools``, and optional ``data.collisions`` on
-            success, or ``PREFLIGHT_NO_DISCOVERY_SOURCE`` when neither
-            source is configured.
+            Envelope with ``data.source`` (``"file"``, ``"scope"``,
+            or ``"extras"``) and ``data.tools`` on success or a
+            canonical error on failure.
         """
         start = time.monotonic()
 
-        if not self.toolsets and not self.tool_dirs:
+        if tool_path and toolsets:
             return PreflightError(
-                code=PREFLIGHT_NO_DISCOVERY_SOURCE,
-                message=(
-                    "list_tools requires toolsets or tool_dirs to be "
-                    "configured at IBMiCLITools construction."
-                ),
+                code=PREFLIGHT_AMBIGUOUS_DISCOVERY,
+                message="Provide tool_path or toolsets, not both.",
+                details={
+                    "tool_path": tool_path,
+                    "toolsets": list(toolsets),
+                },
             ).to_envelope(
                 "list_tools",
                 elapsed_ms=(time.monotonic() - start) * 1000,
             )
 
-        merged: dict[str, Any] = {}
-        sources: dict[str, str] = {}
-        collisions: list[dict[str, str]] = []
+        resolved_toolsets: list[str] | None
+        if toolsets is not None:
+            resolved_toolsets = list(toolsets)
+        elif self.toolsets:
+            resolved_toolsets = list(self.toolsets)
+        else:
+            resolved_toolsets = None
 
-        # Toolsets first so they win deterministically on collision.
-        if self.toolsets:
-            try:
-                toolset_inventory = get_toolsets_inventory(*self.toolsets)
-            except KeyError as exc:
-                bad = exc.args[0] if exc.args else "?"
-                return PreflightError(
-                    code=PREFLIGHT_UNKNOWN_TOOLSET,
-                    message=f"Unknown toolset: {bad!r}",
-                    details={
-                        "requested": list(self.toolsets),
-                        "available": sorted(list_toolsets()),
-                    },
-                ).to_envelope(
-                    "list_tools",
-                    elapsed_ms=(time.monotonic() - start) * 1000,
+        if tool_path:
+            return self._list_tools_from_file(tool_path, start=start)
+        if resolved_toolsets:
+            return self._list_tools_from_scope(resolved_toolsets, start=start)
+
+        # Fallback: surface construction-time extras as a flat
+        # inventory so per-component agents whose scope is purely
+        # extras (no curated toolset) can still enumerate their
+        # allowed tools. Prefer the richer ``_extra_inventory`` when
+        # present (carries description + parameter names from the
+        # original YAML); otherwise fall back to the flat name list.
+        if self._extra_inventory:
+            inventory = sorted(
+                (dict(entry) for entry in self._extra_inventory),
+                key=lambda t: str(t.get("name", "")),
+            )
+            return _python_success_envelope(
+                "list_tools",
+                data={
+                    "source": "extras",
+                    "tools": inventory,
+                },
+                rows=len(inventory),
+                elapsed_ms=(time.monotonic() - start) * 1000,
+            )
+        if self.extra_tools:
+            flat_inventory = [
+                {
+                    "name": name,
+                    "description": "",
+                    "parameters": [],
+                }
+                for name in sorted(self.extra_tools)
+            ]
+            return _python_success_envelope(
+                "list_tools",
+                data={
+                    "source": "extras",
+                    "tools": flat_inventory,
+                },
+                rows=len(flat_inventory),
+                elapsed_ms=(time.monotonic() - start) * 1000,
+            )
+
+        return PreflightError(
+            code=PREFLIGHT_NO_DISCOVERY_SOURCE,
+            message=(
+                "list_tools requires tool_path or toolsets "
+                "(or an instance-level scope)."
+            ),
+        ).to_envelope(
+            "list_tools",
+            elapsed_ms=(time.monotonic() - start) * 1000,
+        )
+
+    def _list_tools_from_file(
+        self,
+        tool_path: str,
+        *,
+        start: float,
+    ) -> Envelope:
+        """Inspect a YAML tool file inside the workspace."""
+        target = Path(tool_path).resolve()
+        cwd = Path.cwd().resolve()
+
+        def _env(err: PreflightError) -> Envelope:
+            return err.to_envelope(
+                "list_tools",
+                elapsed_ms=(time.monotonic() - start) * 1000,
+            )
+
+        path_err = require_workspace_path(target, cwd)
+        if path_err is not None:
+            return _env(path_err)
+
+        if not target.is_file():
+            return _env(
+                PreflightError(
+                    code=PREFLIGHT_FILE_NOT_FOUND,
+                    message=f"File not found: {tool_path}",
                 )
-            for entry in toolset_inventory:
-                name = str(entry["name"])
-                merged[name] = entry
-                sources[name] = f"toolset:{','.join(self.toolsets)}"
+            )
 
-        # Files second — toolset entries already in ``merged`` shadow
-        # any duplicate; collisions are recorded but do not overwrite.
-        for file_path in self._tool_dir_files:
-            try:
-                file_inventory = _extract_tool_inventory(file_path)
-            except yaml.YAMLError as exc:
-                return PreflightError(
+        try:
+            with target.open("r", encoding="utf-8") as fh:
+                data = yaml.safe_load(fh) or {}
+        except yaml.YAMLError as exc:
+            return _env(
+                PreflightError(
                     code=PREFLIGHT_INVALID_YAML,
                     message=f"Invalid YAML: {exc}",
-                    details={"file": file_path},
-                ).to_envelope(
-                    "list_tools",
-                    elapsed_ms=(time.monotonic() - start) * 1000,
+                    details={"file": str(target)},
                 )
-            for file_entry in file_inventory:
-                name = str(file_entry["name"])
-                if name in merged:
-                    collisions.append(
-                        {
-                            "name": name,
-                            "winner": sources[name],
-                            "shadowed": f"file:{file_path}",
-                        }
-                    )
-                    continue
-                merged[name] = file_entry
-                sources[name] = f"file:{file_path}"
+            )
 
-        inventory = sorted(merged.values(), key=lambda t: str(t["name"]))
+        tools_section = data.get("tools") or {}
+        if not isinstance(tools_section, dict):
+            return _env(
+                PreflightError(
+                    code=PREFLIGHT_INVALID_YAML,
+                    message="tools section must be a mapping",
+                    details={"file": str(target)},
+                )
+            )
 
-        data: dict[str, Any] = {
-            "toolsets": list(self.toolsets),
-            "tool_dirs": list(self.tool_dirs),
-            "tools": inventory,
-        }
-        if collisions:
-            data["collisions"] = collisions
+        inventory: list[dict[str, Any]] = []
+        for name, body in tools_section.items():
+            if not isinstance(body, dict):
+                continue
+            params_obj = body.get("parameters") or {}
+            if isinstance(params_obj, dict):
+                param_names = list(params_obj.keys())
+            elif isinstance(params_obj, list):
+                param_names = [str(p) for p in params_obj]
+            else:
+                param_names = []
+            inventory.append(
+                {
+                    "name": str(body.get("name", name)),
+                    "description": body.get("description", ""),
+                    "parameters": param_names,
+                }
+            )
 
         return _python_success_envelope(
             "list_tools",
-            data=data,
+            data={
+                "source": "file",
+                "file": str(target),
+                "tools": inventory,
+            },
             rows=len(inventory),
             elapsed_ms=(time.monotonic() - start) * 1000,
         )
 
+    def _list_tools_from_scope(
+        self,
+        toolsets: list[str],
+        *,
+        start: float,
+    ) -> Envelope:
+        """Enumerate tools from one or more named toolsets."""
+        try:
+            inventory = get_toolsets_inventory(*toolsets)
+        except KeyError as exc:
+            bad = exc.args[0] if exc.args else "?"
+            return PreflightError(
+                code=PREFLIGHT_UNKNOWN_TOOLSET,
+                message=f"Unknown toolset: {bad!r}",
+                details={
+                    "requested": list(toolsets),
+                    "available": sorted(list_toolsets()),
+                },
+            ).to_envelope(
+                "list_tools",
+                elapsed_ms=(time.monotonic() - start) * 1000,
+            )
+
+        inventory.sort(key=lambda t: t["name"])
+
+        return _python_success_envelope(
+            "list_tools",
+            data={
+                "source": "scope",
+                "toolsets": list(toolsets),
+                "tools": inventory,
+            },
+            rows=len(inventory),
+            elapsed_ms=(time.monotonic() - start) * 1000,
+        )
