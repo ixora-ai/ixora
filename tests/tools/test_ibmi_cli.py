@@ -20,6 +20,7 @@ from agents.tools.ibmi_cli import (
     PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
     PREFLIGHT_READ_ONLY_VIOLATION,
+    PREFLIGHT_SCHEMA_NOT_DISCLOSED,
     PREFLIGHT_TOOL_NOT_IN_SCOPE,
     RUNTIME_CLI_TIMEOUT,
     CommandSpec,
@@ -371,6 +372,10 @@ def test_run_tool_dispatch_includes_project_tools_path(
     (empty in Docker). ``run_tool('system_status')`` then hit the CLI
     without any ``--tools`` entry, which reported "Available tools:
     (none)" for any scoped toolset lookup.
+
+    This test predates the describe_tool pre-hook gate, so it pre-seeds
+    the session_state with the target tool name to satisfy the gate —
+    the assertion under test is argv assembly, not the gate itself.
     """
     captured: dict[str, Any] = {}
 
@@ -388,6 +393,9 @@ def test_run_tool_dispatch_includes_project_tools_path(
     fake_tools_dir = tmp_path / "fake_tools"
     fake_tools_dir.mkdir()
     tk = IBMiCLITools(tools_dir=str(fake_tools_dir), toolsets=["performance"])
+    # Direct method call — bypasses Agno's Function machinery, so the
+    # run_tool pre_hook does NOT fire here. The gate is unit-tested in
+    # §I below. This test targets argv assembly only.
     tk.run_tool("system_status")
 
     cmd = captured["cmd"]
@@ -396,3 +404,237 @@ def test_run_tool_dispatch_includes_project_tools_path(
     # And the subcommand is ``tool <name>``.
     assert "tool" in cmd
     assert "system_status" in cmd
+
+
+# ---------------------------------------------------------------------
+# §H  describe_tool — schema disclosure primitive
+# ---------------------------------------------------------------------
+
+
+def test_describe_tool_error_code_is_importable() -> None:
+    """The new preflight code is exported from the package surface."""
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED == "PREFLIGHT_SCHEMA_NOT_DISCLOSED"
+
+
+def test_describe_tool_dispatches_tools_show_argv(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """describe_tool wraps `ibmi tools show <name>` with --tools."""
+    cli_envelope = {
+        "ok": True,
+        "command": "tools_show",
+        "data": {
+            "name": "active_job_info",
+            "description": "Active job info from QSYS2.ACTIVE_JOB_INFO",
+            "source": "tools/performance.yaml",
+            "toolsets": ["performance"],
+            "readOnly": True,
+            "parameters": [
+                {
+                    "name": "lookback",
+                    "type": "integer",
+                    "default": 60,
+                    "description": "Lookback window in minutes.",
+                }
+            ],
+            "sql": "SELECT * FROM TABLE(QSYS2.ACTIVE_JOB_INFO())",
+        },
+    }
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured["cmd"] = cmd
+        return _CompletedProcess(stdout=json.dumps(cli_envelope), returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    # Provide an explicit tools_dir so use_tools_path=True surfaces
+    # --tools <path> in the captured argv (USER_TOOLS_DIR isn't present
+    # in the test environment).
+    tk = IBMiCLITools(tools_dir=str(tmp_path))
+    env = tk.describe_tool("active_job_info")
+
+    # CLI envelope is passed through unchanged — no Python-side rewrite.
+    assert env["ok"] is True
+    assert env["command"] == "tools_show"  # CLI's value, not method name
+    assert env["data"]["name"] == "active_job_info"
+    assert env["data"]["parameters"][0]["name"] == "lookback"
+    # Ixora metadata identifies which Python method dispatched.
+    assert env["ixora"]["tool"] == "describe_tool"
+    assert env["ixora"]["source"] == "cli"
+    # argv assembly: tools show <name> --format json --tools <path>
+    cmd = captured["cmd"]
+    assert "tools" in cmd
+    assert "show" in cmd
+    assert "active_job_info" in cmd
+    assert "--tools" in cmd  # use_tools_path=True
+    assert cmd[cmd.index("--tools") + 1] == str(tmp_path)
+
+
+def test_describe_tool_scope_failure_envelope(
+    scoped_toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scoped toolkit rejects out-of-scope describe via preflight."""
+
+    def _boom(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        raise AssertionError("subprocess.run should not be called on scope failure")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+
+    env = scoped_toolkit.describe_tool("not_in_scope")
+
+    assert env["ok"] is False
+    assert env["command"] == "describe_tool"
+    assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    assert env["ixora"]["source"] == "preflight"
+    assert env["error"]["details"]["toolsets"] == ["performance"]
+
+
+def test_describe_tool_in_scope_passes_guard(
+    scoped_toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A name inside the performance allowlist passes the scope guard."""
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured["cmd"] = cmd
+        return _CompletedProcess(
+            stdout=json.dumps(
+                {
+                    "ok": True,
+                    "command": "tools_show",
+                    "data": {"name": "system_status", "parameters": []},
+                }
+            ),
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = scoped_toolkit.describe_tool("system_status")
+
+    assert env["ok"] is True
+    cmd = captured["cmd"]
+    assert "tools" in cmd
+    assert "show" in cmd
+    assert "system_status" in cmd
+
+
+def test_describe_tool_records_session_state(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Successful describe mutates run_context.session_state in place."""
+    from types import SimpleNamespace
+
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        return _CompletedProcess(
+            stdout=json.dumps(
+                {
+                    "ok": True,
+                    "command": "tools_show",
+                    "data": {"name": "active_job_info", "parameters": []},
+                }
+            ),
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    ctx = SimpleNamespace(session_state={})
+    env = toolkit.describe_tool("active_job_info", run_context=ctx)
+
+    assert env["ok"] is True
+    assert "ibmi_described" in ctx.session_state
+    described = ctx.session_state["ibmi_described"]
+    assert isinstance(described, set)
+    assert "active_job_info" in described
+
+
+# ---------------------------------------------------------------------
+# §I  run_tool pre-hook gate (PREFLIGHT_SCHEMA_NOT_DISCLOSED)
+# ---------------------------------------------------------------------
+
+
+def test_pre_hook_blocks_undisclosed_run_tool() -> None:
+    """The hook raises AgentRunException when the tool was not described."""
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={"tool_name": "active_job_info"})
+    ctx = SimpleNamespace(session_state={})
+
+    with pytest.raises(AgentRunException) as exc_info:
+        _require_schema_disclosed(fc, ctx)
+
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info.value)
+
+
+def test_pre_hook_allows_disclosed_run_tool() -> None:
+    """The hook returns silently when the tool name is already disclosed."""
+    from types import SimpleNamespace
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={"tool_name": "active_job_info"})
+    ctx = SimpleNamespace(session_state={"ibmi_described": {"active_job_info"}})
+
+    # No exception raised — successful pass-through is the contract.
+    _require_schema_disclosed(fc, ctx)
+
+
+def test_pre_hook_blocks_when_session_state_missing() -> None:
+    """Missing/None session_state is treated as not-yet-described."""
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={"tool_name": "active_job_info"})
+
+    # run_context is None
+    with pytest.raises(AgentRunException) as exc_info_a:
+        _require_schema_disclosed(fc, None)
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info_a.value)
+
+    # session_state is None
+    ctx_none_state = SimpleNamespace(session_state=None)
+    with pytest.raises(AgentRunException) as exc_info_b:
+        _require_schema_disclosed(fc, ctx_none_state)
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info_b.value)
+
+
+def test_pre_hook_blocks_when_tool_name_missing() -> None:
+    """Defensive: malformed FunctionCall (no tool_name) is rejected."""
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={})
+    ctx = SimpleNamespace(session_state={"ibmi_described": {"active_job_info"}})
+
+    with pytest.raises(AgentRunException) as exc_info:
+        _require_schema_disclosed(fc, ctx)
+
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info.value)
+
+
+def test_run_tool_function_carries_pre_hook(toolkit: IBMiCLITools) -> None:
+    """IBMiCLITools.__init__ wires the hook onto run_tool's Function."""
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    assert toolkit.functions["run_tool"].pre_hook is _require_schema_disclosed
+
+
+def test_describe_tool_function_has_no_pre_hook(toolkit: IBMiCLITools) -> None:
+    """describe_tool is the disclosure primitive — never gated by the hook."""
+    assert toolkit.functions["describe_tool"].pre_hook is None
