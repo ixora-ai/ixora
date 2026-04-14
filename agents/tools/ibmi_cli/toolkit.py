@@ -307,7 +307,8 @@ class IBMiCLITools(Toolkit):
             statement: The SQL statement to execute.
 
         Returns:
-            Envelope with rows on success or a canonical error.
+            Envelope with rows on success or a canonical error on
+            failure.
         """
         return self._dispatch(
             CommandSpec(
@@ -330,10 +331,12 @@ class IBMiCLITools(Toolkit):
         Args:
             tool_name: Name of the YAML tool to run.
             parameters: JSON object of key-value pairs, e.g.
-                ``'{"limit": 10, "schema": "QSYS2"}'``.
+                ``'{"limit": 10, "schema": "QSYS2"}'``. Defaults to
+                ``""`` (no parameters).
 
         Returns:
-            Envelope with the tool execution result.
+            Envelope with the tool execution result on success or a
+            canonical error on failure.
         """
         scope_err = require_toolset_scope(tool_name, self.toolsets, self.allowed_tools)
         if scope_err is not None:
@@ -379,7 +382,8 @@ class IBMiCLITools(Toolkit):
             tool_name: Name of the YAML tool to describe.
 
         Returns:
-            Envelope with the tool's schema on success or a canonical error.
+            Envelope with the tool's schema on success or a canonical
+            error on failure.
         """
         scope_err = require_toolset_scope(tool_name, self.toolsets, self.allowed_tools)
         if scope_err is not None:
@@ -409,7 +413,16 @@ class IBMiCLITools(Toolkit):
         return envelope
 
     def list_schemas(self, filter_pattern: str = "") -> Envelope:
-        """List database schemas (optional SQL LIKE pattern)."""
+        """List database schemas (optional SQL LIKE pattern).
+
+        Args:
+            filter_pattern: SQL LIKE pattern (OBJECT%) to filter schema names.
+                Defaults to ``""`` (no filter).
+
+        Returns:
+            Envelope with the list of schemas on success or a canonical
+            error on failure.
+        """
         argv: tuple[str, ...] = ("schemas",)
         if filter_pattern:
             argv = ("schemas", "--filter", filter_pattern)
@@ -420,6 +433,10 @@ class IBMiCLITools(Toolkit):
 
         Args:
             schema: The schema name to list tables for.
+
+        Returns:
+            Envelope with the list of tables on success or a canonical
+            error on failure.
         """
         return self._dispatch(
             CommandSpec(tool_name="list_tables", argv=("tables", schema))
@@ -431,6 +448,10 @@ class IBMiCLITools(Toolkit):
         Args:
             schema: The schema name.
             table: The table name.
+
+        Returns:
+            Envelope with the list of columns on success or a canonical
+            error on failure.
         """
         return self._dispatch(
             CommandSpec(
@@ -449,6 +470,11 @@ class IBMiCLITools(Toolkit):
         Args:
             object_name: Fully qualified name (SCHEMA.OBJECT).
             object_type: TABLE, VIEW, INDEX, PROCEDURE, ...
+                Defaults to ``"TABLE"``.
+
+        Returns:
+            Envelope with the object's DDL on success or a canonical
+            error on failure.
         """
         return self._dispatch(
             CommandSpec(
@@ -458,7 +484,15 @@ class IBMiCLITools(Toolkit):
         )
 
     def validate_sql(self, statement: str) -> Envelope:
-        """Validate a SQL statement without executing it."""
+        """Validate a SQL statement without executing it.
+
+        Args:
+            statement: The SQL statement to validate.
+
+        Returns:
+            Envelope with validation results on success or a canonical
+            error on failure.
+        """
         return self._dispatch(
             CommandSpec(
                 tool_name="validate_sql",
@@ -477,7 +511,12 @@ class IBMiCLITools(Toolkit):
 
         Args:
             command: CL command text (e.g. ``"DSPSYSVAL SYSVAL(QMODEL)"``).
-            read_only: If True (default), enforce the inquiry allowlist.
+            read_only: If True, enforce the inquiry allowlist. Defaults
+                to ``True``.
+
+        Returns:
+            Envelope with the command execution result on success or a
+            canonical error on failure.
         """
         if read_only:
             err = require_inquiry_verb(command)
@@ -510,6 +549,10 @@ class IBMiCLITools(Toolkit):
         Args:
             pase_command: Full path to the PASE command. 1-5000 chars.
                 Must begin with ``/``.
+
+        Returns:
+            Envelope with the PASE command output on success or a
+            canonical error on failure.
         """
         pase_err = require_pase_enabled(self.enable_pase)
         if pase_err is not None:
@@ -544,8 +587,12 @@ class IBMiCLITools(Toolkit):
         capabilities without a hand-curated tool registry. Pure read.
 
         Args:
-            service_name_filter: Optional SQL LIKE pattern for
-                ``SERVICE_NAME`` (e.g., ``'SYSTEM_%'``).
+            service_name_filter: SQL LIKE pattern for ``SERVICE_NAME``
+                (e.g., ``'SYSTEM_%'``). Defaults to ``""`` (no filter).
+
+        Returns:
+            Envelope with the list of SQL Services on success or a
+            canonical error on failure.
         """
         query = services_info_query(service_name_filter or None)
         return self._dispatch(
@@ -572,11 +619,15 @@ class IBMiCLITools(Toolkit):
 
         Args:
             tool_path: Path to a YAML tool file inside the workspace.
-            toolsets: One or more toolset names to enumerate.
+                Defaults to ``None``.
+            toolsets: One or more toolset names to enumerate. Defaults
+                to ``None`` (falls back to instance-level scope when
+                set).
 
         Returns:
             Envelope with ``data.source`` (``"file"`` or ``"scope"``)
-            and ``data.tools``.
+            and ``data.tools`` on success or a canonical error on
+            failure.
         """
         start = time.monotonic()
 
