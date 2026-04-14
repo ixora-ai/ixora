@@ -106,6 +106,7 @@ class IBMiCLITools(Toolkit):
         exposed_tools: list[Any] = [
             self.run_sql,
             self.run_tool,
+            self.describe_tool,
             self.run_cl,
             self.list_schemas,
             self.list_tables,
@@ -117,7 +118,7 @@ class IBMiCLITools(Toolkit):
         ]
         confirmation_tools: list[str] = ["run_sql", "run_cl"]
         if self.enable_pase:
-            exposed_tools.insert(3, self.run_pase)  # after run_cl
+            exposed_tools.insert(4, self.run_pase)  # after run_cl
             confirmation_tools.append("run_pase")
 
         super().__init__(
@@ -287,6 +288,59 @@ class IBMiCLITools(Toolkit):
                 use_tools_path=True,
             )
         )
+
+    def describe_tool(
+        self,
+        tool_name: str,
+        run_context: Any = None,
+    ) -> Envelope:
+        """Return the parameter schema for a YAML-defined IBM i tool.
+
+        **You MUST call this before calling run_tool for the same tool name.**
+        run_tool enforces this via a pre-hook gate. The workflow is:
+
+            1. list_tools(...)              # get available names
+            2. describe_tool(name)          # get parameter schema
+            3. run_tool(name, parameters)   # execute with informed arguments
+
+        Internally wraps ``ibmi tools show <name>`` and returns the CLI
+        envelope unchanged. The response's ``data`` field contains:
+        ``{name, description, source, toolsets, readOnly, parameters, sql}``
+        where ``parameters`` is a list of ``{name, type, default, description}``
+        objects describing each argument run_tool expects.
+
+        Args:
+            tool_name: Name of the YAML tool to describe.
+
+        Returns:
+            Envelope with the tool's schema on success or a canonical error.
+        """
+        scope_err = require_toolset_scope(tool_name, self.toolsets, self.allowed_tools)
+        if scope_err is not None:
+            return scope_err.to_envelope("describe_tool")
+
+        envelope = self._dispatch(
+            CommandSpec(
+                tool_name="describe_tool",
+                argv=("tools", "show", tool_name),
+                use_tools_path=True,
+            )
+        )
+
+        # Side effect: record successful disclosure so the run_tool
+        # pre_hook gate can verify the schema was seen this session.
+        # Guarded so a missing/None run_context or session_state is a
+        # safe no-op (direct Python tests construct without a context).
+        if envelope.get("ok") is True and run_context is not None:
+            session_state = getattr(run_context, "session_state", None)
+            if isinstance(session_state, dict):
+                described = session_state.get("ibmi_described")
+                if not isinstance(described, set):
+                    described = set()
+                described.add(tool_name)
+                session_state["ibmi_described"] = described
+
+        return envelope
 
     def list_schemas(self, filter_pattern: str = "") -> Envelope:
         """List database schemas (optional SQL LIKE pattern)."""

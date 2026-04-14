@@ -20,6 +20,7 @@ from agents.tools.ibmi_cli import (
     PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
     PREFLIGHT_READ_ONLY_VIOLATION,
+    PREFLIGHT_SCHEMA_NOT_DISCLOSED,
     PREFLIGHT_TOOL_NOT_IN_SCOPE,
     RUNTIME_CLI_TIMEOUT,
     CommandSpec,
@@ -359,3 +360,151 @@ def test_dispatch_builds_argv_with_format_flag(
     assert "json" in cmd
     assert "--system" in cmd
     assert cmd[cmd.index("--system") + 1] == "dev"
+
+
+# ---------------------------------------------------------------------
+# §H  describe_tool — schema disclosure primitive
+# ---------------------------------------------------------------------
+
+
+def test_describe_tool_error_code_is_importable() -> None:
+    """The new preflight code is exported from the package surface."""
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED == "PREFLIGHT_SCHEMA_NOT_DISCLOSED"
+
+
+def test_describe_tool_dispatches_tools_show_argv(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """describe_tool wraps `ibmi tools show <name>` with --tools."""
+    cli_envelope = {
+        "ok": True,
+        "command": "tools_show",
+        "data": {
+            "name": "active_job_info",
+            "description": "Active job info from QSYS2.ACTIVE_JOB_INFO",
+            "source": "tools/performance.yaml",
+            "toolsets": ["performance"],
+            "readOnly": True,
+            "parameters": [
+                {
+                    "name": "lookback",
+                    "type": "integer",
+                    "default": 60,
+                    "description": "Lookback window in minutes.",
+                }
+            ],
+            "sql": "SELECT * FROM TABLE(QSYS2.ACTIVE_JOB_INFO())",
+        },
+    }
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured["cmd"] = cmd
+        return _CompletedProcess(stdout=json.dumps(cli_envelope), returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    # Provide an explicit tools_dir so use_tools_path=True surfaces
+    # --tools <path> in the captured argv (USER_TOOLS_DIR isn't present
+    # in the test environment).
+    tk = IBMiCLITools(tools_dir=str(tmp_path))
+    env = tk.describe_tool("active_job_info")
+
+    # CLI envelope is passed through unchanged — no Python-side rewrite.
+    assert env["ok"] is True
+    assert env["command"] == "tools_show"  # CLI's value, not method name
+    assert env["data"]["name"] == "active_job_info"
+    assert env["data"]["parameters"][0]["name"] == "lookback"
+    # Ixora metadata identifies which Python method dispatched.
+    assert env["ixora"]["tool"] == "describe_tool"
+    assert env["ixora"]["source"] == "cli"
+    # argv assembly: tools show <name> --format json --tools <path>
+    cmd = captured["cmd"]
+    assert "tools" in cmd
+    assert "show" in cmd
+    assert "active_job_info" in cmd
+    assert "--tools" in cmd  # use_tools_path=True
+    assert cmd[cmd.index("--tools") + 1] == str(tmp_path)
+
+
+def test_describe_tool_scope_failure_envelope(
+    scoped_toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scoped toolkit rejects out-of-scope describe via preflight."""
+
+    def _boom(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        raise AssertionError("subprocess.run should not be called on scope failure")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+
+    env = scoped_toolkit.describe_tool("not_in_scope")
+
+    assert env["ok"] is False
+    assert env["command"] == "describe_tool"
+    assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    assert env["ixora"]["source"] == "preflight"
+    assert env["error"]["details"]["toolsets"] == ["performance"]
+
+
+def test_describe_tool_in_scope_passes_guard(
+    scoped_toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A name inside the performance allowlist passes the scope guard."""
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured["cmd"] = cmd
+        return _CompletedProcess(
+            stdout=json.dumps(
+                {
+                    "ok": True,
+                    "command": "tools_show",
+                    "data": {"name": "system_status", "parameters": []},
+                }
+            ),
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = scoped_toolkit.describe_tool("system_status")
+
+    assert env["ok"] is True
+    cmd = captured["cmd"]
+    assert "tools" in cmd
+    assert "show" in cmd
+    assert "system_status" in cmd
+
+
+def test_describe_tool_records_session_state(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Successful describe mutates run_context.session_state in place."""
+    from types import SimpleNamespace
+
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        return _CompletedProcess(
+            stdout=json.dumps(
+                {
+                    "ok": True,
+                    "command": "tools_show",
+                    "data": {"name": "active_job_info", "parameters": []},
+                }
+            ),
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    ctx = SimpleNamespace(session_state={})
+    env = toolkit.describe_tool("active_job_info", run_context=ctx)
+
+    assert env["ok"] is True
+    assert "ibmi_described" in ctx.session_state
+    described = ctx.session_state["ibmi_described"]
+    assert isinstance(described, set)
+    assert "active_job_info" in described
