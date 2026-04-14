@@ -31,7 +31,7 @@ from agents.config import (
     PROJECT_TOOLS_DIR,
     USER_TOOLS_DIR,
 )
-from agents.utils.tools import get_toolsets, list_toolsets
+from agents.utils.tools import get_toolsets, get_toolsets_inventory, list_toolsets
 
 from ._env import _scrub_child_env
 from .dispatch import CommandSpec, _parse_cli_envelope
@@ -757,7 +757,7 @@ class IBMiCLITools(Toolkit):
     ) -> Envelope:
         """Enumerate tools from one or more named toolsets."""
         try:
-            tool_names = sorted(get_toolsets(*toolsets))
+            inventory = get_toolsets_inventory(*toolsets)
         except KeyError as exc:
             bad = exc.args[0] if exc.args else "?"
             return PreflightError(
@@ -772,13 +772,15 @@ class IBMiCLITools(Toolkit):
                 elapsed_ms=(time.monotonic() - start) * 1000,
             )
 
+        inventory.sort(key=lambda t: t["name"])
+
         return _python_success_envelope(
             "list_tools",
             data={
                 "source": "scope",
                 "toolsets": list(toolsets),
-                "tools": tool_names,
+                "tools": inventory,
             },
-            rows=len(tool_names),
+            rows=len(inventory),
             elapsed_ms=(time.monotonic() - start) * 1000,
         )
