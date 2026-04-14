@@ -508,3 +508,89 @@ def test_describe_tool_records_session_state(
     described = ctx.session_state["ibmi_described"]
     assert isinstance(described, set)
     assert "active_job_info" in described
+
+
+# ---------------------------------------------------------------------
+# §I  run_tool pre-hook gate (PREFLIGHT_SCHEMA_NOT_DISCLOSED)
+# ---------------------------------------------------------------------
+
+
+def test_pre_hook_blocks_undisclosed_run_tool() -> None:
+    """The hook raises AgentRunException when the tool was not described."""
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={"tool_name": "active_job_info"})
+    ctx = SimpleNamespace(session_state={})
+
+    with pytest.raises(AgentRunException) as exc_info:
+        _require_schema_disclosed(fc, ctx)
+
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info.value)
+
+
+def test_pre_hook_allows_disclosed_run_tool() -> None:
+    """The hook returns silently when the tool name is already disclosed."""
+    from types import SimpleNamespace
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={"tool_name": "active_job_info"})
+    ctx = SimpleNamespace(session_state={"ibmi_described": {"active_job_info"}})
+
+    # No exception raised — successful pass-through is the contract.
+    _require_schema_disclosed(fc, ctx)
+
+
+def test_pre_hook_blocks_when_session_state_missing() -> None:
+    """Missing/None session_state is treated as not-yet-described."""
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={"tool_name": "active_job_info"})
+
+    # run_context is None
+    with pytest.raises(AgentRunException) as exc_info_a:
+        _require_schema_disclosed(fc, None)
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info_a.value)
+
+    # session_state is None
+    ctx_none_state = SimpleNamespace(session_state=None)
+    with pytest.raises(AgentRunException) as exc_info_b:
+        _require_schema_disclosed(fc, ctx_none_state)
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info_b.value)
+
+
+def test_pre_hook_blocks_when_tool_name_missing() -> None:
+    """Defensive: malformed FunctionCall (no tool_name) is rejected."""
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(arguments={})
+    ctx = SimpleNamespace(session_state={"ibmi_described": {"active_job_info"}})
+
+    with pytest.raises(AgentRunException) as exc_info:
+        _require_schema_disclosed(fc, ctx)
+
+    assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info.value)
+
+
+def test_run_tool_function_carries_pre_hook(toolkit: IBMiCLITools) -> None:
+    """IBMiCLITools.__init__ wires the hook onto run_tool's Function."""
+    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+
+    assert toolkit.functions["run_tool"].pre_hook is _require_schema_disclosed
+
+
+def test_describe_tool_function_has_no_pre_hook(toolkit: IBMiCLITools) -> None:
+    """describe_tool is the disclosure primitive — never gated by the hook."""
+    assert toolkit.functions["describe_tool"].pre_hook is None

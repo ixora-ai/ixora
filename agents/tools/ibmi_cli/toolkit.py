@@ -22,6 +22,7 @@ from typing import Any
 
 import yaml
 
+from agno.exceptions import AgentRunException
 from agno.tools import Toolkit
 
 from agents.config import IBMI_CLI, IBMI_CLI_TIMEOUT, USER_TOOLS_DIR
@@ -34,6 +35,7 @@ from .envelope import (
     PREFLIGHT_FILE_NOT_FOUND,
     PREFLIGHT_INVALID_YAML,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
+    PREFLIGHT_SCHEMA_NOT_DISCLOSED,
     PREFLIGHT_UNKNOWN_TOOLSET,
     RUNTIME_CLI_NOT_FOUND,
     RUNTIME_CLI_TIMEOUT,
@@ -58,6 +60,42 @@ from .sql import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _require_schema_disclosed(fc: Any, run_context: Any) -> None:
+    """Pre-hook enforcing the list → describe → run workflow.
+
+    Agno fires this before ``run_tool`` executes. It inspects the
+    pending call's arguments and the per-session described-tool set
+    carried in ``run_context.session_state``. If the target tool has
+    not been described in this session, it raises
+    :class:`AgentRunException` — Agno catches that, converts it to a
+    recoverable tool failure, and surfaces it to the LLM so the model
+    can correct course by calling ``describe_tool`` first.
+    """
+    arguments = getattr(fc, "arguments", None) or {}
+    tool_name = arguments.get("tool_name")
+    if not tool_name or not isinstance(tool_name, str):
+        raise AgentRunException(
+            f"{PREFLIGHT_SCHEMA_NOT_DISCLOSED}: run_tool requires a "
+            f"'tool_name' argument. Call describe_tool(tool_name) "
+            f"first to obtain the parameter schema, then call "
+            f"run_tool(tool_name, parameters)."
+        )
+
+    session_state = getattr(run_context, "session_state", None)
+    described: Any = None
+    if isinstance(session_state, dict):
+        described = session_state.get("ibmi_described")
+
+    if not isinstance(described, (set, frozenset)) or tool_name not in described:
+        raise AgentRunException(
+            f"{PREFLIGHT_SCHEMA_NOT_DISCLOSED}: run_tool('{tool_name}', ...) "
+            f"was called before describe_tool('{tool_name}'). "
+            f"Call describe_tool('{tool_name}') first to see the "
+            f"parameter schema (name, type, default, description), "
+            f"then call run_tool with informed arguments."
+        )
 
 
 class IBMiCLITools(Toolkit):
@@ -127,6 +165,14 @@ class IBMiCLITools(Toolkit):
             requires_confirmation_tools=confirmation_tools,
             **kwargs,
         )
+
+        # Hard gate: run_tool must be preceded by describe_tool in the
+        # same session. Agno fires pre_hook before the entrypoint;
+        # raising AgentRunException from the hook produces a recoverable
+        # tool failure the LLM can correct by calling describe_tool first.
+        run_tool_fn = self.functions.get("run_tool")
+        if run_tool_fn is not None:
+            run_tool_fn.pre_hook = _require_schema_disclosed
 
     # ------------------------------------------------------------------
     # Internal: tools path + dispatcher
@@ -257,6 +303,11 @@ class IBMiCLITools(Toolkit):
 
     def run_tool(self, tool_name: str, parameters: str = "") -> Envelope:
         """Execute a named YAML-defined tool.
+
+        **You MUST call describe_tool(tool_name) first in the same session.**
+        Calling run_tool before describe_tool for a given tool_name raises
+        PREFLIGHT_SCHEMA_NOT_DISCLOSED. The workflow is:
+        list_tools → describe_tool(name) → run_tool(name, parameters).
 
         When the instance was constructed with a ``toolsets`` scope,
         ``tool_name`` must belong to the resolved allowlist.
