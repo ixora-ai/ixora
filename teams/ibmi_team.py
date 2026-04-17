@@ -27,7 +27,7 @@ from agents.config import system_agent_id, system_agent_name
 from agents.db_explorer import db_explorer_agent
 from agents.db_performance import db_performance_agent
 from agents.knowledge_agent import knowledge_agent
-from learnings import get_team_learning
+from learning import get_learning
 from agents.security_assistant import security_assistant
 from agents.sql_service_guide import sql_service_guide_agent
 from agents.system_config import system_config_agent
@@ -192,7 +192,7 @@ ibmi_team = Team(
     ],
     db=PostgresDb(id="agno-storage", db_url=db_url),
     enable_agentic_memory=True,
-    learning=get_team_learning(),
+    learning=get_learning(),
     show_members_responses=True,
     **_TEAM_DEFAULTS,
 )

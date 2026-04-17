@@ -28,7 +28,7 @@ from agents.config import (
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
 )
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,
@@ -134,7 +134,7 @@ security_assistant = Agent(
     knowledge=security_knowledge,
     search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning(Namespace.SECURITY_RESEARCH),
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
 

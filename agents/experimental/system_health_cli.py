@@ -39,7 +39,7 @@ from agents.utils.common import (
 )
 from agents.utils.toolsets import collect_tools, exa_tools
 from db.session import db_url
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 
 # =============================================================================
 # Agent Configuration
@@ -110,7 +110,7 @@ system_health_cli_agent = Agent(
     db=PostgresDb(id="agno-storage", db_url=db_url),
     # Shared learning namespace with the MCP sibling by default (per
     # ARCHITECTURE.md §1.6 — revisit only if contamination is measured).
-    learning=get_agent_learning(Namespace.HEALTH),
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
 

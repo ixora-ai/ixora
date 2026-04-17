@@ -16,7 +16,7 @@ from agents.tools.builder import AgentBuilderTools
 from agents.tools.ibmi_cli import IBMiCLITools
 from agents.utils.common import FORMATTING, GUARDRAILS, build_instructions
 from agents.utils.toolsets import collect_tools
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 
 # =============================================================================
 # Agent Configuration
@@ -58,7 +58,7 @@ agent_builder_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     db=default_storage(),
-    learning=get_agent_learning(Namespace.BUILDER),
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
 

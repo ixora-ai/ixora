@@ -20,7 +20,7 @@ from agents.config import (
     system_agent_id,
     system_agent_name,
 )
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,
@@ -175,7 +175,7 @@ security_devils_advocate = Agent(
     knowledge=security_knowledge,
     search_knowledge=True,
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning(Namespace.SECURITY_REVIEW),
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
 

@@ -30,7 +30,7 @@ from agents.config import (
     SQL_CONFIRMATION_TOOLS,
     SYSTEM_ACTION_TOOLS,
 )
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,
@@ -112,7 +112,7 @@ work_management_agent = Agent(
     tools=tools,
     skills=skills,
     db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning(Namespace.JOBS),
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
 
