@@ -1,148 +1,135 @@
 # Learning System
 
-Ixora uses a hybrid two-tier learning system that accumulates IBM i knowledge across conversations. Agents learn domain-specific insights while the team builds a cross-domain understanding of the system.
+Ixora's learning system is a thin wrapper over Agno 2.5's `LearningMachine`. Every agent and team share the same configuration, run all stores in `ALWAYS` mode, and write into a single namespace (`"ibmi"`). Cross-domain recall — a security agent seeing a health agent's notes on `QHTTPSVR` — is automatic because there is nothing to isolate.
 
-## Overview
+## What the system captures
 
-```
-Tier 1: Shared Knowledge Base (ibmi_knowledge)
-  All agents read/write to a shared PgVector knowledge base.
-  Each agent writes with a domain namespace; the team reads globally.
+| Axis | Agno store | Scope | Mode |
+|---|---|---|---|
+| User preferences | `UserProfile` + `UserMemory` | per-user (automatic) | ALWAYS |
+| System facts | `EntityMemory` | namespace `"ibmi"` | ALWAYS |
+| Domain insights | `LearnedKnowledge` | namespace `"ibmi"` | ALWAYS |
+| Session continuity | `SessionContext` | per-session (automatic) | ALWAYS |
+| Audit trail | `DecisionLog` | per-agent (automatic) | ALWAYS |
 
-Tier 2: Agent Learning Machines
-  Standalone agents: domain-namespaced LearnedKnowledge
-  Team leader: full suite (EntityMemory, DecisionLog, SessionContext,
-               UserMemory, SystemProfileStore)
-```
+Procedural knowledge lives in **skills** + the **IBM i MCP server**. Learning is only for what those two can't encode: facts about *this* specific system and preferences of *this* specific user.
 
-## Tier 1: Shared Knowledge Base
-
-**File:** `learnings/knowledge.py`
-
-A single `Knowledge` instance backed by PgVector with hybrid search (semantic + keyword):
+## Usage
 
 ```python
-ibmi_knowledge = Knowledge(
-    name="IBM i Learned Knowledge",
-    vector_db=PgVector(
-        table_name="ibmi_learned_knowledge",
-        search_type=SearchType.hybrid,
-        embedder=get_embedder(),  # text-embedding-3-small
-    ),
-    contents_db=get_postgres_db(contents_table="ibmi_learned_knowledge_contents"),
-)
+from learning import get_learning
+
+agent = Agent(..., learning=get_learning())
 ```
 
-**Tables:**
-- `ibmi_learned_knowledge` — PgVector embeddings + metadata
-- `ibmi_learned_knowledge_contents` — Full document content storage
+Every agent, every team. No domain parameter. No namespace to pick.
 
-All agents share this knowledge base. Each agent writes and searches within its own domain namespace — agents sharing a namespace (e.g., all security agents share `"security"`) see each other's learnings, but not learnings from other domains. The team leader uses `namespace="global"` for cross-domain writes and searches.
+## Files
 
-## Tier 2: Agent Learning Machines
+```
+learning/
+├── __init__.py     # exports get_learning, ibmi_knowledge, LearningConfig
+├── factory.py      # LearningConfig + DEFAULT_CONFIG + resolve_namespace() + get_learning()
+├── knowledge.py    # Shared PgVector Knowledge singleton (ibmi_knowledge)
+├── cli.py          # Inspection/export/delete CLI (entry point: `uv run learning`)
+├── schemas/        # Reserved for future IBM i-specific dataclasses
+└── README.md
+```
 
-**File:** `learnings/helpers.py`
+## Storage
 
-### Standalone Agents — `get_agent_learning(domain)`
+| Table | Purpose |
+|---|---|
+| `ibmi_learned_knowledge` + `_contents` | PgVector embeddings for `LearnedKnowledge` (hybrid search: semantic + keyword) |
+| `ai.learnings` | Structured learnings — `user_profile`, `user_memory`, `session_context`, `entity_memory`, `decision_log` |
 
-Each main agent gets a `LearningMachine` with domain-namespaced `LearnedKnowledge` plus a global search store:
+Tables are auto-created by Agno on first use. Rows are tagged with `namespace="ibmi"` via metadata.
+
+## Extending (scale without boilerplate)
+
+Four scale vectors, each with one extension point. **Agent code never changes.**
+
+### 1. Add a custom schema
+
+When Agno's generic extraction doesn't capture enough detail, define an IBM i-specific dataclass in `learning/schemas/` and point `DEFAULT_CONFIG` at it:
 
 ```python
-LearningMachine(
-    knowledge=ibmi_knowledge,
-    learned_knowledge=LearnedKnowledgeConfig(
-        mode=LearningMode.AGENTIC,    # Agent decides when to learn
-        namespace=domain,              # e.g., "db_perf", "sql", "security_research"
-    ),
-    custom_stores={
-        "global_search": GlobalSearchStore(knowledge=ibmi_knowledge),
+# learning/schemas/ibmi_user.py
+from dataclasses import dataclass, field
+
+@dataclass
+class IBMiUserProfile:
+    role: str | None = None              # admin | developer | operator
+    default_library_list: list[str] = field(default_factory=list)
+    risk_tolerance: str | None = None    # conservative | normal | aggressive
+```
+
+```python
+# learning/factory.py
+from learning.schemas.ibmi_user import IBMiUserProfile
+
+DEFAULT_CONFIG = LearningConfig(user_profile_schema=IBMiUserProfile)
+```
+
+Two edits. Zero agent changes. Agno's extractor uses the dataclass metadata to populate fields.
+
+### 2. Change namespace strategy
+
+`resolve_namespace()` in `factory.py` is the single resolution point. Phase 1 returns the literal `"ibmi"`; phase 2 will read the auth contextvar:
+
+```python
+def resolve_namespace() -> str:
+    conn_id = mcp_connection_id.get(None)  # from auth/context.py
+    return f"system:{conn_id}" if conn_id else "ibmi"
+```
+
+One function. Zero agent changes.
+
+### 3. Adjust per-store mode or instructions
+
+Add to `DEFAULT_CONFIG`. Example — attach an extraction hint to user-memory:
+
+```python
+DEFAULT_CONFIG = LearningConfig(
+    extra_instructions={
+        "user_memory": "Focus on IBM i workflow preferences (SQL vs CL, library list style).",
     },
 )
 ```
 
-**Active domain namespaces:**
+### 4. Specialize one agent
 
-| Namespace | Agents |
-|-----------|--------|
-| `security_research` | IBM i Security Agent |
-| `health` | System Health Agent |
-| `db_util` | Database Explorer |
-| `db_perf` | DB Performance Agent |
-| `jobs` | Work Management Agent |
-| `sys_config` | System Configuration Agent |
-| `sysadmin` | SQL Service Guide |
-| `sql` | Text-to-SQL Agent |
-| `knowledge` | IBM i Knowledge Agent |
-| `security_analysis` | Security Analyst (workflow) |
-| `security_review` | Security Devil's Advocate (workflow) |
-| `global` | IBM i Team (cross-domain) |
-
-Additional namespaces exist in `learnings/namespaces.py` for archived agents. Agents sharing a namespace can see each other's learned insights.
-
-#### Dual Search Capability
-
-Every standalone agent has two search tools:
-
-| Tool | Scope | Use case |
-|------|-------|----------|
-| `search_learnings` | Agent's own domain namespace | Default search — find insights relevant to this domain |
-| `search_all_learnings` | All namespaces (read-only) | Cross-domain discovery — find insights from other agents |
-
-`search_all_learnings` is provided by the `GlobalSearchStore` custom store (`learnings/global_search_store.py`). It queries the shared knowledge base without namespace filtering, so a `perf` agent can discover insights saved by `security`, `sql`, or any other domain. Agents still save exclusively to their own domain — global search is read-only.
-
-### Team Leader — `get_team_learning()`
-
-The triage team leader gets a full learning suite:
-
-| Component | Config | Purpose |
-|-----------|--------|---------|
-| `LearnedKnowledge` | `namespace="global"`, `AGENTIC` | Cross-domain knowledge search |
-| `EntityMemory` | `namespace="ibmi:system"`, `ALWAYS` | Auto-extracts IBM i objects from every conversation |
-| `DecisionLog` | `AGENTIC` | Records actions and recommendations for audit |
-| `SessionContext` | default | Tracks investigation state across turns |
-| `UserMemory` | `AGENTIC` | Remembers user preferences |
-| `SystemProfileStore` | custom store | Structured IBM i system profile (see below) |
-
-## IBM i System Profile Store
-
-**File:** `learnings/system_profile_store.py`
-
-A custom `LearningStore` that maintains a structured profile of the connected IBM i system. Unlike other learning components that extract unstructured knowledge, this stores a typed dataclass:
+For rare cases where a single agent needs a different learning profile (e.g. the security assistant should `PROPOSE` learned knowledge before saving):
 
 ```python
-@dataclass
-class IBMiSystemProfile:
-    system_name: Optional[str]
-    os_version: Optional[str]
-    partition_id: Optional[str]
-    serial_number: Optional[str]
-    security_level: Optional[int]
-    libraries: Dict[str, str]       # name → purpose
-    subsystems: Dict[str, str]      # name → description
-    system_values: Dict[str, str]   # sysval → value
-    notes: List[Dict[str, str]]     # timestamped observations
-    updated_at: Optional[str]
+# agents/security_assistant.py
+from learning import LearningConfig, get_learning
+from agno.learn import LearningMode
+
+learning = get_learning(
+    LearningConfig(learned_knowledge_mode=LearningMode.PROPOSE)
+)
 ```
 
-**Mode:** AGENTIC only — the team leader explicitly calls tools when it discovers system facts. No auto-extraction.
+One agent. One line. Everyone else keeps `get_learning()`.
 
-**Tools exposed to the team leader:**
+## CLI
 
-| Tool | Purpose |
-|------|---------|
-| `update_system_profile(field, value)` | Set top-level fields (system_name, os_version, etc.) |
-| `record_system_detail(category, key, value)` | Add to libraries, subsystems, or system_values dicts |
-| `add_system_note(category, content)` | Add timestamped observation (keeps last 50) |
-
-The profile is injected into the team leader's context via `build_context()`, rendered as an `<ibmi_system_profile>` XML block. This gives the leader persistent awareness of the system it's managing.
-
-## File Inventory
-
+```bash
+uv run learning --help
+uv run learning stats                      # counts per namespace + type
+uv run learning knowledge                  # list learned knowledge
+uv run learning knowledge -s "slow query"  # semantic search
+uv run learning structured                 # list entity_memory, decision_log, etc.
+uv run learning structured -t entity_memory
+uv run learning export -o dump.json
+uv run learning delete --all-knowledge -y
 ```
-learnings/
-├── __init__.py                 # Re-exports: ibmi_knowledge, get_agent_learning, get_team_learning, GlobalSearchStore, Namespace
-├── global_search_store.py      # GlobalSearchStore — cross-namespace search tool
-├── helpers.py                  # LearningMachine factories
-├── knowledge.py                # Shared PgVector knowledge base
-└── system_profile_store.py     # IBMiSystemProfileStore
-```
+
+Remote DB: `uv run learning --db-url "postgres://..." stats` or `DATABASE_URL=... uv run learning stats`.
+
+## Design rationale (why one namespace?)
+
+The prior system namespaced every agent by domain (`sql`, `health`, `security_research`, `perf`, …). It was built for a 28-agent generation where domains were loosely coupled. Today's ~10 agents cover tightly integrated IBM i concerns: a security finding depends on system health, which depends on library-list configuration, which depends on job management. Domain-isolated namespaces made an agent's insights invisible to the agents that would most benefit, forcing a `search_all_learnings` escape hatch that was rarely used.
+
+Collapsing to one namespace makes cross-domain recall automatic, eliminates a 32-constant registry, removes the need for the custom `GlobalSearchStore`, and turns adding a new agent from a three-step ritual into `learning=get_learning()`.
