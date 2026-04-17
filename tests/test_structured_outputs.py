@@ -1,11 +1,13 @@
 """Verify that Claude Sonnet 4.6 supports structured outputs.
 
-Demonstrates the issue: Agno's `_supports_structured_outputs()` in
-`agno/models/anthropic/claude.py:192` blocks claude-sonnet-4-6 because
-the pattern check only allows claude-sonnet-4-5.
+Historically, Agno's `_supports_structured_outputs()` in
+`agno/models/anthropic/claude.py` blocked claude-sonnet-4-6 / claude-opus-4-6
+because the pattern check only allowed claude-sonnet-4-5. Fixed upstream in
+agno 2.5.17 (NON_STRUCTURED_OUTPUT_PREFIXES / NON_STRUCTURED_OUTPUT_ALIASES).
 
-This test calls the Anthropic API directly to prove the model supports
-structured outputs, confirming the Agno check is wrong.
+These tests assert the fix is intact end-to-end: direct Anthropic API calls
+prove the 4.6 models accept structured outputs, and a unit test asserts
+Agno's native check returns True for 4.6 without any monkey-patching.
 """
 
 import json
@@ -121,29 +123,28 @@ def test_sonnet_46_pydantic_parse(client: anthropic.Anthropic):
     assert response.parsed_output.email == "jane@corp.io"
 
 
-def test_agno_patch_enables_sonnet_46():
-    """Verify the monkey patch fixes Agno's incorrect block on 4.6 models.
+def test_agno_native_structured_outputs_support():
+    """Verify Agno's native check (no monkey-patching) recognizes 4.6 models.
 
-    Without the patch, agno/models/anthropic/claude.py:192 blocks claude-sonnet-4-6
-    because it only allows claude-sonnet-4-5. The patch in
-    app/_patch_agno_structured_outputs.py replaces the check.
+    Agno 2.5.17+ replaced the old NON_STRUCTURED_OUTPUT_MODELS blocklist with
+    NON_STRUCTURED_OUTPUT_PREFIXES / NON_STRUCTURED_OUTPUT_ALIASES. This test
+    guards against a regression that would re-block claude-sonnet-4-6 /
+    claude-opus-4-6.
     """
     from agno.models.anthropic import Claude
 
-    import app._patch_agno_structured_outputs  # noqa: F401
-
-    # 4.6 models — should be True after patch
+    # 4.6 models — must be True
     assert Claude(id="claude-sonnet-4-6")._supports_structured_outputs()
     assert Claude(id="claude-opus-4-6")._supports_structured_outputs()
 
-    # 4.5 models — should still be True
+    # 4.5 models — must still be True
     assert Claude(id="claude-sonnet-4-5-20250929")._supports_structured_outputs()
     assert Claude(id="claude-haiku-4-5-20251001")._supports_structured_outputs()
 
-    # Pre-4.5 sonnet — should still be False
+    # Pre-4.5 sonnet — must still be False
     assert not Claude(id="claude-sonnet-4-20250514")._supports_structured_outputs()
     assert not Claude(id="claude-sonnet-4")._supports_structured_outputs()
 
-    # Legacy claude-3-* — should still be False
+    # Legacy claude-3-* — must still be False
     assert not Claude(id="claude-3-5-sonnet-20241022")._supports_structured_outputs()
     assert not Claude(id="claude-3-haiku-20240307")._supports_structured_outputs()
