@@ -2,7 +2,9 @@
 Shared SQLAlchemy Engine
 ========================
 
-Single connection pool for all auth/connection services.
+Single connection pool shared across agents, teams, workflows, and
+auth/connection services. One engine per process — sized to serve the
+AgentOS API concurrently rather than each component getting its own pool.
 """
 
 from __future__ import annotations
@@ -18,4 +20,10 @@ from db.url import db_url
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     """Return a cached SQLAlchemy engine with connection pooling."""
-    return create_engine(db_url, pool_pre_ping=True, pool_size=5, max_overflow=2)
+    return create_engine(
+        db_url,
+        pool_pre_ping=True,
+        pool_recycle=3600,
+        pool_size=10,
+        max_overflow=20,
+    )
