@@ -21,7 +21,7 @@ from agno.tools import Toolkit
 from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
-from agents.base import _TEAM_DEFAULTS, get_model
+from agents.base import _TEAM_DEFAULTS, agent_db, get_model
 from agents.config import system_agent_id, system_agent_name
 from agents.db_explorer import db_explorer_agent
 from agents.db_performance import db_performance_agent
@@ -33,7 +33,6 @@ from agents.system_config import system_config_agent
 from agents.text2sql import text2sql_agent
 from agents.system_health import system_health_agent
 from agents.work_management import work_management_agent
-from db.session import get_postgres_db
 
 # =============================================================================
 # Member Configuration — Sonnet 4.6 (no agent IDs in team context)
@@ -189,7 +188,7 @@ ibmi_team = Team(
         _team_member(text2sql_agent),
         _team_member(knowledge_agent),
     ],
-    db=get_postgres_db(),
+    db=agent_db,
     enable_agentic_memory=True,
     learning=get_team_learning(),
     show_members_responses=True,

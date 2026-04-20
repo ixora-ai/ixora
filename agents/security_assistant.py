@@ -19,7 +19,7 @@ Test: uv run python -m agents.security_assistant
 from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
-from agents.base import _AGENT_DEFAULTS, get_model
+from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
     CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
@@ -37,7 +37,6 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
-from db.session import get_postgres_db
 from knowledge.security.knowledge_base import security_knowledge
 from knowledge.security.tools import (
     create_introspect_security_tool,
@@ -132,7 +131,7 @@ security_assistant = Agent(
     skills=skills,
     knowledge=security_knowledge,
     search_knowledge=True,
-    db=get_postgres_db(),
+    db=agent_db,
     learning=get_agent_learning(Namespace.SECURITY_RESEARCH),
     **_AGENT_DEFAULTS,
 )

@@ -11,7 +11,7 @@ Test: uv run python -m agents.knowledge_agent
 from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
-from agents.base import _AGENT_DEFAULTS, get_model
+from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, SKILLS_DIR
 from learnings import Namespace, get_agent_learning
 from agents.utils.common import (
@@ -23,7 +23,6 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools
-from db.session import get_postgres_db
 from tools.rag import (
     RAGAPIClient,
     advanced_search,
@@ -99,7 +98,7 @@ knowledge_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
-    db=get_postgres_db(),
+    db=agent_db,
     learning=get_agent_learning(Namespace.KNOWLEDGE),
     **{**_AGENT_DEFAULTS, "num_history_runs": 5},
 )

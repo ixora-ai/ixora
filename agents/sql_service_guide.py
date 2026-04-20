@@ -18,7 +18,7 @@ Test: uv run python -m agents.sql_service_guide
 from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
-from agents.base import _AGENT_DEFAULTS, get_model
+from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
     CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
@@ -36,7 +36,6 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import mcp_tools
-from db.session import get_postgres_db
 
 # =============================================================================
 # Agent Configuration
@@ -107,7 +106,7 @@ sql_service_guide_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=skills,
-    db=get_postgres_db(),
+    db=agent_db,
     learning=get_agent_learning(Namespace.SYSADMIN),
     **_AGENT_DEFAULTS,
 )
