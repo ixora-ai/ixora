@@ -18,7 +18,6 @@ Test:
 """
 
 from agno.agent import Agent
-from agno.db.postgres import PostgresDb
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
@@ -38,7 +37,7 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools
-from db.session import db_url
+from db.session import get_postgres_db
 from learnings import Namespace, get_agent_learning
 
 # =============================================================================
@@ -107,7 +106,7 @@ system_health_cli_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=skills,
-    db=PostgresDb(id="agno-storage", db_url=db_url),
+    db=get_postgres_db(),
     # Shared learning namespace with the MCP sibling by default (per
     # ARCHITECTURE.md §1.6 — revisit only if contamination is measured).
     learning=get_agent_learning(Namespace.HEALTH),

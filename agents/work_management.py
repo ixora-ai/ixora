@@ -18,7 +18,6 @@ Test: uv run python -m agents.work_management
 """
 
 from agno.agent import Agent
-from agno.db.postgres import PostgresDb
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
@@ -40,7 +39,7 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
-from db.session import db_url
+from db.session import get_postgres_db
 
 # =============================================================================
 # Agent Configuration
@@ -111,7 +110,7 @@ work_management_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=skills,
-    db=PostgresDb(id="agno-storage", db_url=db_url),
+    db=get_postgres_db(),
     learning=get_agent_learning(Namespace.JOBS),
     **_AGENT_DEFAULTS,
 )
