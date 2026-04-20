@@ -15,7 +15,6 @@ from collections.abc import Callable
 from typing import Any
 
 from agno.agent import Agent
-from agno.db.postgres import PostgresDb
 from agno.team import Team
 from agno.team.mode import TeamMode
 from agno.tools import Toolkit
@@ -34,7 +33,7 @@ from agents.system_config import system_config_agent
 from agents.text2sql import text2sql_agent
 from agents.system_health import system_health_agent
 from agents.work_management import work_management_agent
-from db.session import db_url
+from db.session import get_postgres_db
 
 # =============================================================================
 # Member Configuration — Sonnet 4.6 (no agent IDs in team context)
@@ -190,7 +189,7 @@ ibmi_team = Team(
         _team_member(text2sql_agent),
         _team_member(knowledge_agent),
     ],
-    db=PostgresDb(id="agno-storage", db_url=db_url),
+    db=get_postgres_db(),
     enable_agentic_memory=True,
     learning=get_team_learning(),
     show_members_responses=True,

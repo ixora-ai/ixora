@@ -9,7 +9,6 @@ Test: uv run python -m workflows.agents.security_devils_advocate
 """
 
 from agno.agent import Agent
-from agno.db.postgres import PostgresDb
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, get_model
@@ -30,7 +29,7 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools
-from db.session import db_url
+from db.session import get_postgres_db
 from knowledge.security.knowledge_base import security_knowledge
 
 # =============================================================================
@@ -174,7 +173,7 @@ security_devils_advocate = Agent(
     skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
     knowledge=security_knowledge,
     search_knowledge=True,
-    db=PostgresDb(id="agno-storage", db_url=db_url),
+    db=get_postgres_db(),
     learning=get_agent_learning(Namespace.SECURITY_REVIEW),
     **_AGENT_DEFAULTS,
 )
