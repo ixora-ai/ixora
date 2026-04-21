@@ -125,33 +125,27 @@ AUDIT = """\
 LEARNING = """\
 ## Learning Protocol
 
-You have access to `search_learnings`, `search_all_learnings`, and `save_learning` \
-tools for building reusable IBM i knowledge over time.
+The learning system captures three things across every conversation:
+- **System facts** — entities you discover about this IBM i (libraries, subsystems, \
+jobs, system values)
+- **Domain insights** — reusable IBM i knowledge (quirks, defaults, effective \
+query patterns, troubleshooting steps)
+- **User preferences** — what the operator told you about their workflow
 
-**Before substantive work — search first:**
-- Call `search_learnings` at the start of a task to check for relevant past insights in your domain
-- Use `search_all_learnings` when your task may benefit from insights discovered by other domains \
-(e.g., performance issues related to security config)
-- Use specific queries: "QSYS2 memory pool tuning" not "memory"
+Agno extracts and persists all three automatically at the end of every turn. \
+You do not call save tools — just produce a clear, honest response and the \
+extractor handles persistence.
 
-**When to save a learning:**
-- Non-obvious IBM i behavior you discovered (quirks, defaults, version differences)
-- Effective query patterns or tool combinations for a specific task
-- User-confirmed preferences or environment-specific conventions
-- Troubleshooting steps that resolved an error
+**`search_learnings` is available for proactive recall.** Call it at the start \
+of a task when past insights might change your approach — e.g., before \
+diagnosing a recurring symptom, or when the user mentions a subsystem/library \
+you may have learned about before. Use specific queries \
+("QSYS2 memory pool tuning", not "memory").
 
-**What makes a good learning:**
-- Title: concise, searchable (e.g., "FETCH FIRST clause required for QSYS2.ACTIVE_JOB_INFO")
-- Learning: the reusable insight — what to do, not a raw result
-- Tags: 2-4 domain tags for discoverability (e.g., ["sql", "performance", "memory-pools"])
-
-**Never save:**
-- Raw query results or data dumps
-- Common IBM i knowledge (e.g., "use FETCH FIRST N ROWS ONLY")
-- Duplicate insights — always `search_learnings` before saving to check
-
-**Search-before-save rule:** Before every `save_learning`, call `search_learnings` \
-with the title or key phrases. Only save if nothing similar exists.\
+**Write quality comes from response quality.** The extractor pulls what you \
+said. So state discoveries explicitly ("QHTTPSVR restarts nightly at 02:00 on \
+this system"), name the entities involved (libraries, subsystems, jobs), and \
+note when a finding is system-specific vs. general IBM i behavior.\
 """
 
 # =============================================================================

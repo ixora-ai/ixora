@@ -98,7 +98,7 @@ jobs:
               - 'auth/**'
               - 'db/**'
               - 'knowledge/**'
-              - 'learnings/**'
+              - 'learning/**'
               - 'teams/**'
               - 'workflows/**'
               - 'scripts/**'

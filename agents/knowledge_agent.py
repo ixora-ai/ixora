@@ -13,7 +13,7 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, SKILLS_DIR
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,
@@ -99,7 +99,7 @@ knowledge_agent = Agent(
     tools=tools,
     skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
     db=agent_db,
-    learning=get_agent_learning(Namespace.KNOWLEDGE),
+    learning=get_learning(),
     **{**_AGENT_DEFAULTS, "num_history_runs": 5},
 )
 

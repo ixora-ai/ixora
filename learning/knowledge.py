@@ -2,9 +2,10 @@
 Shared IBM i Learned Knowledge Base
 ====================================
 
-Single PgVector Knowledge instance shared by all agents. Each agent writes
-domain-specific insights tagged with a namespace; the team reads across all
-namespaces using namespace="global".
+Single PgVector Knowledge instance shared by all agents and the team.
+Every writer tags entries with the namespace returned by
+``learning.factory.resolve_namespace()`` — currently the fixed literal
+``"ibmi"``.
 
 Tables (auto-created on first use):
   - ibmi_learned_knowledge           — PgVector embeddings + metadata

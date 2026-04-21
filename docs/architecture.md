@@ -202,7 +202,7 @@ ixora/
 │       ├── instances.yaml              # Multi-instance mount config
 │       └── deployments/
 │           └── full.yaml               # Deployed component selection
-├── learnings/                          # Learning infrastructure (namespaces, knowledge, stores)
+├── learning/                           # Learning infrastructure (factory, knowledge, schemas)
 ├── auth/                               # API key + multi-user IBM i auth
 ├── db/                                 # PostgreSQL connection management
 ├── _archive/                           # Experimental agents, teams, workflows

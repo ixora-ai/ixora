@@ -111,7 +111,7 @@ The `_archive/` directory contains experimental agents not in the main inventory
 The `docker-images.yml` workflow uses selective builds — only rebuilds images for services whose source files changed since the previous tag. Unchanged images are re-tagged (zero rebuild).
 
 **Change detection filters** (dorny/paths-filter, SHA-pinned):
-- `api`: `app/`, `agents/`, `auth/`, `db/`, `knowledge/`, `learnings/`, `teams/`, `workflows/`, `scripts/`, `tools/`, `Dockerfile`, `pyproject.toml` — **when adding new API-related modules, update this filter in `docker-images.yml`**
+- `api`: `app/`, `agents/`, `auth/`, `db/`, `knowledge/`, `learning/`, `teams/`, `workflows/`, `scripts/`, `tools/`, `Dockerfile`, `pyproject.toml` — **when adding new API-related modules, update this filter in `docker-images.yml`**
 - `ui`: `carbon-ui/`
 - `mcp`: `tools/*.yaml`, `tools/toolsets.json`, `Dockerfile.mcp-tools`
 - `db`: `Dockerfile.pgvector`

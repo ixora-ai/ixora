@@ -24,7 +24,7 @@ from agents.config import (
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
 )
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,
@@ -102,7 +102,7 @@ db_performance_agent = Agent(
     tools=tools,
     skills=skills,
     db=agent_db,
-    learning=get_agent_learning(Namespace.DB_PERF),
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
 

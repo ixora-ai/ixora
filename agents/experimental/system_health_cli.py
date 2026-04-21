@@ -37,7 +37,7 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools
-from learnings import Namespace, get_agent_learning
+from learning import get_learning
 
 # =============================================================================
 # Agent Configuration
@@ -108,7 +108,7 @@ system_health_cli_agent = Agent(
     db=agent_db,
     # Shared learning namespace with the MCP sibling by default (per
     # ARCHITECTURE.md §1.6 — revisit only if contamination is measured).
-    learning=get_agent_learning(Namespace.HEALTH),
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
 
