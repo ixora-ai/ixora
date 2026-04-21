@@ -94,21 +94,28 @@ skills = Skills(
 )
 
 # =============================================================================
+# Module References
+# =============================================================================
+
+# Shared learning namespace with the MCP sibling by default (per
+# ARCHITECTURE.md §1.6 — revisit only if contamination is measured).
+learning = get_learning()
+agent_model = get_model(model_id=DEFAULT_MODEL_ID)
+
+# =============================================================================
 # Agent Instance — fresh Agent(...), NOT cloned from the MCP variant
 # =============================================================================
 
 system_health_cli_agent = Agent(
     id=system_agent_id(AGENT_ID),
     name=NAME,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=agent_model,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=skills,
     db=agent_db,
-    # Shared learning namespace with the MCP sibling by default (per
-    # ARCHITECTURE.md §1.6 — revisit only if contamination is measured).
-    learning=get_learning(),
+    learning=learning,
     **_AGENT_DEFAULTS,
 )
 

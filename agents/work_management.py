@@ -98,19 +98,27 @@ skills = Skills(
 )
 
 # =============================================================================
+# Module References
+# =============================================================================
+
+learning = get_learning()
+agent_model = get_model(model_id=DEFAULT_MODEL_ID)
+team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
+
+# =============================================================================
 # Agent Instance
 # =============================================================================
 
 work_management_agent = Agent(
     id=system_agent_id(AGENT_ID),
     name=NAME,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=agent_model,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=skills,
     db=agent_db,
-    learning=get_learning(),
+    learning=learning,
     **_AGENT_DEFAULTS,
 )
 
@@ -120,7 +128,7 @@ work_management_agent = Agent(
 
 work_management_team_member = work_management_agent.deep_copy(
     update={
-        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "model": team_model,
         "role": DESCRIPTION,
         "id": None,
     }

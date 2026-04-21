@@ -118,13 +118,21 @@ skills = Skills(
 )
 
 # =============================================================================
+# Module References
+# =============================================================================
+
+learning = get_learning()
+agent_model = get_model(model_id=DEFAULT_MODEL_ID)
+team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
+
+# =============================================================================
 # Agent Instance
 # =============================================================================
 
 security_assistant = Agent(
     id=system_agent_id(AGENT_ID),
     name=NAME,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=agent_model,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
@@ -132,7 +140,7 @@ security_assistant = Agent(
     knowledge=security_knowledge,
     search_knowledge=True,
     db=agent_db,
-    learning=get_learning(),
+    learning=learning,
     **_AGENT_DEFAULTS,
 )
 
@@ -142,7 +150,7 @@ security_assistant = Agent(
 
 security_assistant_team_member = security_assistant.deep_copy(
     update={
-        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "model": team_model,
         "role": DESCRIPTION,
         "id": None,
     }

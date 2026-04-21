@@ -47,18 +47,25 @@ tools = collect_tools(
 )
 
 # =============================================================================
+# Module References
+# =============================================================================
+
+learning = get_learning()
+agent_model = get_model(model_id=DEFAULT_MODEL_ID)
+
+# =============================================================================
 # Agent Instance
 # =============================================================================
 
 agent_builder_agent = Agent(
     id=system_agent_id(AGENT_ID),
     name=NAME,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=agent_model,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
     db=agent_db,
-    learning=get_learning(),
+    learning=learning,
     **_AGENT_DEFAULTS,
 )
 

@@ -87,19 +87,27 @@ tools = collect_tools(
 )
 
 # =============================================================================
+# Module References
+# =============================================================================
+
+learning = get_learning()
+agent_model = get_model(model_id=DEFAULT_MODEL_ID)
+team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
+
+# =============================================================================
 # Agent Instance
 # =============================================================================
 
 knowledge_agent = Agent(
     id=system_agent_id(AGENT_ID),
     name=NAME,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=agent_model,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
     db=agent_db,
-    learning=get_learning(),
+    learning=learning,
     **{**_AGENT_DEFAULTS, "num_history_runs": 5},
 )
 
@@ -109,7 +117,7 @@ knowledge_agent = Agent(
 
 knowledge_agent_team_member = knowledge_agent.deep_copy(
     update={
-        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "model": team_model,
         "role": DESCRIPTION,
         "id": None,
     }
