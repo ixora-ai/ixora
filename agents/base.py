@@ -20,7 +20,7 @@ from db.session import get_postgres_db
 __all__ = [
     "_AGENT_DEFAULTS",
     "_TEAM_DEFAULTS",
-    "default_storage",
+    "agent_db",
     "get_embedder",
     "get_model",
 ]
@@ -80,9 +80,10 @@ def get_embedder(model_id: str | None = None, provider: str | None = None) -> An
     raise ValueError(f"Unsupported embedding provider: {prov}")
 
 
-def default_storage():  # type: ignore[no-untyped-def]
-    """Shared PostgresDb for standard agents."""
-    return get_postgres_db()
+# Module-level PostgresDb wrapper shared by every agent, team, and workflow.
+# One wrapper, one engine, one pool — pass this as `db=agent_db` rather than
+# constructing a fresh PostgresDb per component.
+agent_db = get_postgres_db()
 
 
 _AGENT_DEFAULTS: dict[str, Any] = dict(

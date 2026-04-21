@@ -17,10 +17,9 @@ Test: uv run python -m agents.system_health
 """
 
 from agno.agent import Agent
-from agno.db.postgres import PostgresDb
 from agno.skills import LocalSkills, Skills
 
-from agents.base import _AGENT_DEFAULTS, get_model
+from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
     CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
@@ -38,7 +37,6 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
-from db.session import db_url
 
 # =============================================================================
 # Agent Configuration
@@ -108,7 +106,7 @@ system_health_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=skills,
-    db=PostgresDb(id="agno-storage", db_url=db_url),
+    db=agent_db,
     learning=get_learning(),
     **_AGENT_DEFAULTS,
 )

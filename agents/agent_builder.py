@@ -10,7 +10,7 @@ Test: uv run python -m agents.agent_builder
 
 from agno.agent import Agent
 
-from agents.base import _AGENT_DEFAULTS, default_storage, get_model
+from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import DEFAULT_MODEL_ID, system_agent_id, system_agent_name
 from agents.tools.builder import AgentBuilderTools
 from agents.tools.ibmi_cli import IBMiCLITools
@@ -57,7 +57,7 @@ agent_builder_agent = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
-    db=default_storage(),
+    db=agent_db,
     learning=get_learning(),
     **_AGENT_DEFAULTS,
 )
