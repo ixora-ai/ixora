@@ -33,6 +33,12 @@ DEFAULT_MODEL_ID = getenv(
 DEFAULT_TEAM_MODEL_ID = getenv(
     "IXORA_TEAM_MODEL", _DEFAULTS.get("team_model", "anthropic:claude-haiku-4-5")
 )
+# Optional extraction-model override. When unset, learning stores fall
+# through to the agent's own primary model via agno's default injection
+# (agno/learn/machine.py::_create_*_store + agno/agent/_init.py).
+DEFAULT_LEARNING_MODEL_ID: str | None = (
+    getenv("IXORA_LEARNING_MODEL") or _DEFAULTS.get("learning_model") or None
+)
 EMBEDDING_MODEL = getenv(
     "IXORA_EMBEDDING_MODEL", _DEFAULTS.get("embedding_model", "text-embedding-3-small")
 )

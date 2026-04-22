@@ -23,8 +23,9 @@ from agents.config import (
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
+    system_agent_id,
+    system_agent_name,
 )
-from learning import get_learning
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,
@@ -34,12 +35,11 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from learning import get_learning
 
 # =============================================================================
 # Agent Configuration
 # =============================================================================
-
-from agents.config import system_agent_id, system_agent_name
 
 AGENT_ID = "ibmi-db-performance"
 NAME = system_agent_name("IBM i DB Performance Agent")

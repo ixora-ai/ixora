@@ -19,7 +19,6 @@ from agents.config import (
     system_agent_id,
     system_agent_name,
 )
-from learning import get_learning
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,
@@ -30,6 +29,7 @@ from agents.utils.common import (
 )
 from agents.utils.toolsets import collect_tools, exa_tools
 from knowledge.security.knowledge_base import security_knowledge
+from learning import get_learning
 
 # =============================================================================
 # Agent Configuration

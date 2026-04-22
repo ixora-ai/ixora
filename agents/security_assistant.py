@@ -26,8 +26,9 @@ from agents.config import (
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
+    system_agent_id,
+    system_agent_name,
 )
-from learning import get_learning
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,
@@ -42,12 +43,11 @@ from knowledge.security.tools import (
     create_introspect_security_tool,
     create_save_finding_tool,
 )
+from learning import get_learning
 
 # =============================================================================
 # Agent Configuration
 # =============================================================================
-
-from agents.config import system_agent_id, system_agent_name
 
 AGENT_ID = "ibmi-security-assistant"
 NAME = system_agent_name("IBM i Security Agent")

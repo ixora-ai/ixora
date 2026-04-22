@@ -87,7 +87,7 @@ Detailed docs in [`docs/`](docs/):
 | Document | Focus |
 |----------|-------|
 | [`docs/architecture.md`](docs/architecture.md) | Services, model config, tool pipeline, storage |
-| [`docs/config.md`](docs/config.md) | Env var reference — local Docker, Railway, ixora-cli |
+| [`docs/config.md`](docs/config.md) | Env var reference — local Docker, Railway, ixora-cli - make sure to update when adding new env vars! | 
 | [`docs/agents.md`](docs/agents.md) | Agent pattern, shared blocks, inventory |
 | [`docs/teams.md`](docs/teams.md) | Team coordination, routing rules |
 | [`docs/registry.md`](docs/registry.md) | Agno Registry, MCP rehydration |
