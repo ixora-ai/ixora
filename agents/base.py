@@ -46,6 +46,7 @@ def get_model(
     does not read this variable and continues to hit api.openai.com.
     """
     from os import getenv
+
     from agno.models.utils import get_model as _agno_get_model
 
     mid = model_id

@@ -54,7 +54,7 @@ include = ["app*", "agents*", "auth*", "db*", "knowledge*", "learning*", "script
 
 [tool.ruff]
 line-length = 88
-exclude = [".venv*"]
+exclude = [".venv*", "_archive/"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "F403"]

@@ -4,10 +4,14 @@
 #
 # Format:
 #   defaults:
-#     model: "provider:model-id"        # Default for all main agents
-#     team_model: "provider:model-id"   # Default for all team members
-#     embedding_model: "model-id"       # Default embedder
-#     embedding_provider: "provider"    # Embedder provider
+#     model: "provider:model-id"          # Default for all main agents
+#     team_model: "provider:model-id"     # Default for all team members
+#     learning_model: "provider:model-id" # Optional extraction-model override
+#                                         # (entity_memory, session_context, etc.)
+#                                         # When unset, stores extract with the
+#                                         # agent's own primary model.
+#     embedding_model: "model-id"         # Default embedder
+#     embedding_provider: "provider"      # Embedder provider
 #
 #   agents:
 #     <agent-id>:                       # Override model for a specific agent
@@ -20,6 +24,9 @@
 defaults:
   model: "anthropic:claude-sonnet-4-6"
   team_model: "anthropic:claude-haiku-4-5"
+  # learning_model: "anthropic:claude-haiku-4-5"  # uncomment to force a
+  # cheaper global extraction model; otherwise stores extract with the
+  # agent's own model.
   embedding_model: "text-embedding-3-small"
   embedding_provider: "openai"
 

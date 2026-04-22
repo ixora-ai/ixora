@@ -12,8 +12,13 @@ from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
-from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID, SKILLS_DIR
-from learning import get_learning
+from agents.config import (
+    DEFAULT_MODEL_ID,
+    DEFAULT_TEAM_MODEL_ID,
+    SKILLS_DIR,
+    system_agent_id,
+    system_agent_name,
+)
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,
@@ -23,6 +28,7 @@ from agents.utils.common import (
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools
+from learning import get_learning
 from tools.rag import (
     RAGAPIClient,
     advanced_search,
@@ -41,8 +47,6 @@ from tools.rag import (
 # =============================================================================
 # Agent Configuration
 # =============================================================================
-
-from agents.config import system_agent_id, system_agent_name
 
 AGENT_ID = "ibmi-knowledge-agent"
 NAME = system_agent_name("IBM i Knowledge Agent")

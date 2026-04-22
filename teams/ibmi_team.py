@@ -26,13 +26,13 @@ from agents.config import system_agent_id, system_agent_name
 from agents.db_explorer import db_explorer_agent
 from agents.db_performance import db_performance_agent
 from agents.knowledge_agent import knowledge_agent
-from learning import get_learning
 from agents.security_assistant import security_assistant
 from agents.sql_service_guide import sql_service_guide_agent
 from agents.system_config import system_config_agent
-from agents.text2sql import text2sql_agent
 from agents.system_health import system_health_agent
+from agents.text2sql import text2sql_agent
 from agents.work_management import work_management_agent
+from learning import get_learning
 
 # =============================================================================
 # Member Configuration — Sonnet 4.6 (no agent IDs in team context)
