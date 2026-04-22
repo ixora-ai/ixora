@@ -36,7 +36,7 @@ def exa_tools() -> MCPTools:
         logger.warning(
             "EXA_API_KEY is not set — Exa search tools will not be available."
         )
-    return MCPTools(url=EXA_MCP_URL)
+    return MCPTools(url=EXA_MCP_URL, refresh_connection=True)
 
 
 def slack_tools() -> Toolkit | None:
