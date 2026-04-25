@@ -25,7 +25,7 @@ if _CONFIG_PATH.is_file():
     _MODEL_CONFIG = yaml.safe_load(_CONFIG_PATH.read_text()) or {}
 
 _DEFAULTS = _MODEL_CONFIG.get("defaults", {})
-_AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
+AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
 
 DEFAULT_MODEL_ID = getenv(
     "IXORA_AGENT_MODEL", _DEFAULTS.get("model", "anthropic:claude-sonnet-4-6")

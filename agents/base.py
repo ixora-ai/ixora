@@ -12,7 +12,7 @@ from typing import Any
 from agno.models.utils import get_model as _agno_get_model
 
 from agents.config import (
-    _AGENT_OVERRIDES,
+    AGENT_OVERRIDES,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     EMBEDDING_MODEL,
@@ -49,9 +49,9 @@ def get_model(
     does not read this variable and continues to hit api.openai.com.
     """
     mid = model_id
-    if mid is None and agent_id and agent_id in _AGENT_OVERRIDES:
+    if mid is None and agent_id and agent_id in AGENT_OVERRIDES:
         key = "team_model" if team else "model"
-        mid = _AGENT_OVERRIDES[agent_id].get(key)
+        mid = AGENT_OVERRIDES[agent_id].get(key)
     if mid is None:
         mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
 
