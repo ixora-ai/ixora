@@ -17,7 +17,7 @@ Usage:
 
 import json
 from pathlib import Path
-from typing import List, TypedDict
+from typing import TypedDict
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _TOOLSETS_FILE = _PROJECT_ROOT / "tools" / "toolsets.json"
@@ -31,12 +31,12 @@ class ToolInventoryEntry(TypedDict):
     description: str
 
 
-def get_toolset(name: str) -> List[str]:
+def get_toolset(name: str) -> list[str]:
     """Get tool names for a toolset. Raises KeyError if not found."""
     return list(_TOOLSETS[name]["tools"])
 
 
-def get_toolset_inventory(name: str) -> List[ToolInventoryEntry]:
+def get_toolset_inventory(name: str) -> list[ToolInventoryEntry]:
     """Get tool entries (name + description) for a toolset.
 
     Reads descriptions from ``tool_metadata`` in ``toolsets.json``. Falls
@@ -54,7 +54,7 @@ def get_toolset_inventory(name: str) -> List[ToolInventoryEntry]:
     ]
 
 
-def get_toolsets(*names: str) -> List[str]:
+def get_toolsets(*names: str) -> list[str]:
     """Combine multiple toolsets into a single deduplicated tool list."""
     seen = set()
     result = []
@@ -66,14 +66,14 @@ def get_toolsets(*names: str) -> List[str]:
     return result
 
 
-def get_toolsets_inventory(*names: str) -> List[ToolInventoryEntry]:
+def get_toolsets_inventory(*names: str) -> list[ToolInventoryEntry]:
     """Combine multiple toolsets into a single deduplicated inventory.
 
     Deduplication is by tool name (first occurrence wins), preserving
     input order across toolsets. Mirrors ``get_toolsets`` semantics.
     """
     seen: set[str] = set()
-    result: List[ToolInventoryEntry] = []
+    result: list[ToolInventoryEntry] = []
     for name in names:
         for entry in get_toolset_inventory(name):
             if entry["name"] not in seen:
@@ -82,6 +82,6 @@ def get_toolsets_inventory(*names: str) -> List[ToolInventoryEntry]:
     return result
 
 
-def list_toolsets() -> List[str]:
+def list_toolsets() -> list[str]:
     """Return all available toolset names."""
     return list(_TOOLSETS.keys())
