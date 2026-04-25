@@ -29,7 +29,7 @@ class TestGoldenFile:
         assert toolsets == expected, (
             "Output diverged from golden file. "
             "If intentional, regenerate via:\n  uv run python -c "
-            "\"import json; from pathlib import Path; "
+            '"import json; from pathlib import Path; '
             "from parse_mcp_tools import parse_yaml_tools; "
             "p = Path('tests/fixtures/yaml_inputs'); "
             "ts, _ = parse_yaml_tools(p); "
@@ -130,24 +130,14 @@ class TestEdgeCases:
     def test_yml_extension_supported(self, tmp_path: Path) -> None:
         f = tmp_path / "x.yml"
         f.write_text(
-            "tools:\n"
-            "  t:\n"
-            "    statement: SELECT 1\n"
-            "toolsets:\n"
-            "  s:\n"
-            "    tools: [t]\n"
+            "tools:\n  t:\n    statement: SELECT 1\ntoolsets:\n  s:\n    tools: [t]\n"
         )
         toolsets, _ = parse_yaml_tools(tmp_path)
         assert "s" in toolsets
 
     def test_non_dict_toolset_skipped(self, tmp_path: Path) -> None:
         f = tmp_path / "x.yaml"
-        f.write_text(
-            "toolsets:\n"
-            "  good:\n"
-            "    tools: []\n"
-            "  bad: not-a-dict\n"
-        )
+        f.write_text("toolsets:\n  good:\n    tools: []\n  bad: not-a-dict\n")
         toolsets, _ = parse_yaml_tools(tmp_path)
         assert "good" in toolsets
         assert "bad" not in toolsets
@@ -169,12 +159,7 @@ class TestSchemaValidation:
     def test_schema_none_skips_validation(self, tmp_path: Path) -> None:
         f = tmp_path / "x.yaml"
         f.write_text(
-            "tools:\n"
-            "  t:\n"
-            "    statement: SELECT 1\n"
-            "toolsets:\n"
-            "  s:\n"
-            "    tools: [t]\n"
+            "tools:\n  t:\n    statement: SELECT 1\ntoolsets:\n  s:\n    tools: [t]\n"
         )
         _, errors = parse_yaml_tools(tmp_path, schema=None)
         assert errors == []
@@ -183,9 +168,7 @@ class TestSchemaValidation:
 class TestMain:
     """Exercise the CLI entry point — covers argparse, file IO, exit codes."""
 
-    def _run(
-        self, argv: list[str], monkeypatch: pytest.MonkeyPatch
-    ) -> int | None:
+    def _run(self, argv: list[str], monkeypatch: pytest.MonkeyPatch) -> int | None:
         monkeypatch.setattr(sys, "argv", ["parse_mcp_tools.py", *argv])
         try:
             main()
@@ -198,12 +181,17 @@ class TestMain:
     ) -> None:
         # Set up a small valid YAML fixture
         (tmp_path / "good.yaml").write_text(
-            "tools:\n  t:\n    statement: SELECT 1\n"
-            "toolsets:\n  s:\n    tools: [t]\n"
+            "tools:\n  t:\n    statement: SELECT 1\ntoolsets:\n  s:\n    tools: [t]\n"
         )
         output = tmp_path / "out.json"
         rc = self._run(
-            ["--tools-dir", str(tmp_path), "--output", str(output), "--skip-validation"],
+            [
+                "--tools-dir",
+                str(tmp_path),
+                "--output",
+                str(output),
+                "--skip-validation",
+            ],
             monkeypatch,
         )
         assert rc == 0
@@ -216,12 +204,17 @@ class TestMain:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (tmp_path / "x.yaml").write_text(
-            "tools:\n  t:\n    statement: SELECT 1\n"
-            "toolsets:\n  s:\n    tools: [t]\n"
+            "tools:\n  t:\n    statement: SELECT 1\ntoolsets:\n  s:\n    tools: [t]\n"
         )
         output = tmp_path / "out.json"
         rc = self._run(
-            ["--tools-dir", str(tmp_path), "--output", str(output), "--skip-validation"],
+            [
+                "--tools-dir",
+                str(tmp_path),
+                "--output",
+                str(output),
+                "--skip-validation",
+            ],
             monkeypatch,
         )
         assert rc == 0
@@ -247,7 +240,13 @@ class TestMain:
         (tmp_path / "bad.yaml").write_text("- not-a-mapping\n")
         output = tmp_path / "out.json"
         rc = self._run(
-            ["--tools-dir", str(tmp_path), "--output", str(output), "--skip-validation"],
+            [
+                "--tools-dir",
+                str(tmp_path),
+                "--output",
+                str(output),
+                "--skip-validation",
+            ],
             monkeypatch,
         )
         # Validation skipped, but the YAML is still invalid (non-dict root)
@@ -258,8 +257,7 @@ class TestMain:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (tmp_path / "x.yaml").write_text(
-            "tools:\n  t:\n    statement: SELECT 1\n"
-            "toolsets:\n  s:\n    tools: [t]\n"
+            "tools:\n  t:\n    statement: SELECT 1\ntoolsets:\n  s:\n    tools: [t]\n"
         )
         rc = self._run(
             [

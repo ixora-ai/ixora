@@ -66,9 +66,7 @@ class _FakeMCPServer:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/v1/auth/public-key":
-            return httpx.Response(
-                200, json={"publicKey": self.public_pem.decode()}
-            )
+            return httpx.Response(200, json={"publicKey": self.public_pem.decode()})
         if request.url.path == "/api/v1/auth":
             payload = json.loads(request.content)
             self.received_payloads.append(payload)
@@ -120,9 +118,7 @@ class TestRSAExchange:
         assert decrypted["request"]["host"] == "ibm.example.com"
         assert decrypted["request"]["port"] == 8076
 
-    async def test_caches_token_per_connection(
-        self, fake_mcp: _FakeMCPServer
-    ) -> None:
+    async def test_caches_token_per_connection(self, fake_mcp: _FakeMCPServer) -> None:
         mgr = MCPTokenManager(mcp_base_url="http://fake-mcp")
         cid = uuid4()
         await mgr.get_token(cid, "h", "8076", "u", "p")
@@ -138,9 +134,7 @@ class TestRSAExchange:
         await mgr.get_token(uuid4(), "h", "8076", "u", "p")
         assert len(fake_mcp.received_payloads) == 2
 
-    async def test_invalidate_forces_refresh(
-        self, fake_mcp: _FakeMCPServer
-    ) -> None:
+    async def test_invalidate_forces_refresh(self, fake_mcp: _FakeMCPServer) -> None:
         mgr = MCPTokenManager(mcp_base_url="http://fake-mcp")
         cid = uuid4()
         await mgr.get_token(cid, "h", "8076", "u", "p")
@@ -159,9 +153,7 @@ class TestRSAExchange:
 
 
 class TestErrorHandling:
-    async def test_auth_failure_raises(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_auth_failure_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/api/v1/auth/public-key":
                 public, _ = _gen_rsa_keypair()
@@ -191,7 +183,11 @@ class TestErrorHandling:
         real = httpx.AsyncClient
         monkeypatch.setattr(
             "auth.mcp_tokens.httpx.AsyncClient",
-            lambda *a, **k: real(*a, transport=transport, **{kk: vv for kk, vv in k.items() if kk != "transport"}),
+            lambda *a, **k: real(
+                *a,
+                transport=transport,
+                **{kk: vv for kk, vv in k.items() if kk != "transport"},
+            ),
         )
         mgr = MCPTokenManager(mcp_base_url="http://fake-mcp")
         with pytest.raises(MCPAuthError, match="public key"):

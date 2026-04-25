@@ -49,9 +49,7 @@ def _patch_middleware(
     return (
         patch.dict(os.environ, env or {}, clear=False),
         patch("auth.middleware.AuthService", return_value=auth_service or MagicMock()),
-        patch(
-            "auth.middleware.RateLimiter", return_value=rate_limiter or MagicMock()
-        ),
+        patch("auth.middleware.RateLimiter", return_value=rate_limiter or MagicMock()),
     )
 
 
@@ -94,9 +92,7 @@ class TestExemptPaths:
             resp = client.get("/health")
         assert resp.status_code == 200
 
-    def test_docs_exempt(
-        self, build_app, mock_auth_service, mock_rate_limiter
-    ) -> None:
+    def test_docs_exempt(self, build_app, mock_auth_service, mock_rate_limiter) -> None:
         env, svc, rl = _patch_middleware(
             mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
         )
@@ -146,9 +142,7 @@ class TestAuthFailures:
         )
         with env, svc, rl:
             client = TestClient(build_app())
-            resp = client.get(
-                "/protected", headers={"Authorization": "Bearer bad-key"}
-            )
+            resp = client.get("/protected", headers={"Authorization": "Bearer bad-key"})
         assert resp.status_code == 401
         assert resp.headers.get("WWW-Authenticate") == "Bearer"
 
@@ -160,9 +154,7 @@ class TestAuthFailures:
         )
         with env, svc, rl:
             client = TestClient(build_app())
-            resp = client.get(
-                "/protected", headers={"Authorization": "Bearer "}
-            )
+            resp = client.get("/protected", headers={"Authorization": "Bearer "})
         assert resp.status_code == 401
 
     def test_non_bearer_scheme_returns_401(
@@ -173,9 +165,7 @@ class TestAuthFailures:
         )
         with env, svc, rl:
             client = TestClient(build_app())
-            resp = client.get(
-                "/protected", headers={"Authorization": "Basic abc"}
-            )
+            resp = client.get("/protected", headers={"Authorization": "Basic abc"})
         assert resp.status_code == 401
 
 
@@ -347,12 +337,8 @@ class TestMcpMode:
         stack = ExitStack()
         stack.enter_context(patch.dict(os.environ, env, clear=False))
         stack.enter_context(patch("auth.middleware.MCP_AUTH_MODE", "ibmi"))
-        stack.enter_context(
-            patch("auth.middleware.AuthService", return_value=auth_svc)
-        )
-        stack.enter_context(
-            patch("auth.middleware.RateLimiter", return_value=rl)
-        )
+        stack.enter_context(patch("auth.middleware.AuthService", return_value=auth_svc))
+        stack.enter_context(patch("auth.middleware.RateLimiter", return_value=rl))
         stack.enter_context(
             patch("auth.connections.ConnectionsService", return_value=conn_svc)
         )
@@ -366,9 +352,7 @@ class TestMcpMode:
         connection = {"id": str(uuid4()), "name": "ibm-prod"}
         with self._patch_for_mcp(connection=connection):
             client = TestClient(build_app())
-            resp = client.get(
-                "/protected", headers={"Authorization": "Bearer good"}
-            )
+            resp = client.get("/protected", headers={"Authorization": "Bearer good"})
         assert resp.status_code == 200
         assert resp.headers.get("X-MCP-Auth-Status") == "ok"
         _ = meta
@@ -392,9 +376,7 @@ class TestMcpMode:
         # No header, no default connection → "no-connection"
         with self._patch_for_mcp(connection=None):
             client = TestClient(build_app())
-            resp = client.get(
-                "/protected", headers={"Authorization": "Bearer good"}
-            )
+            resp = client.get("/protected", headers={"Authorization": "Bearer good"})
         assert resp.status_code == 200
         assert resp.headers.get("X-MCP-Auth-Status") == "no-connection"
 
@@ -424,9 +406,7 @@ class TestInitializationFailure:
             client = TestClient(build_app())
             client.get("/protected", headers={"Authorization": "Bearer x"})
         # The middleware logged the encryption key requirement
-        assert any(
-            "AUTH_ENCRYPTION_KEY" in r.message for r in caplog.records
-        )
+        assert any("AUTH_ENCRYPTION_KEY" in r.message for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------

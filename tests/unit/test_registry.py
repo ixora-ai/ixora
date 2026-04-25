@@ -220,7 +220,9 @@ class TestRegistryConsistency:
     def test_kind_order_has_no_phantoms(self) -> None:
         for kind, ordered in KIND_ORDER.items():
             for key in ordered:
-                assert key in REGISTRY[kind], f"{kind}:{key} in KIND_ORDER but not REGISTRY"
+                assert key in REGISTRY[kind], (
+                    f"{kind}:{key} in KIND_ORDER but not REGISTRY"
+                )
 
     def test_legacy_defaults_subset_of_registry(self) -> None:
         for kind, defaults in LEGACY_DEFAULT_SELECTION.items():

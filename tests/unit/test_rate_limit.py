@@ -169,9 +169,7 @@ class TestRateLimiter:
         assert rl.max_requests == 7
         assert rl.window_seconds == 42
 
-    def test_explicit_args_override_env(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_explicit_args_override_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("AUTH_RATE_LIMIT", "7/42")
         rl = RateLimiter(max_requests=3, window_seconds=10)
         assert rl.max_requests == 3

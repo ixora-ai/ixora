@@ -217,7 +217,9 @@ class TestUpdateDelete:
             ibmi_password="old-pass",
         )
         cid = UUID(str(record["id"]))
-        svc.update_connection(cid, api_key_id, ibmi_user="new-user", ibmi_password="new-pass")
+        svc.update_connection(
+            cid, api_key_id, ibmi_user="new-user", ibmi_password="new-pass"
+        )
         creds = svc.get_connection_credentials(cid, api_key_id)
         assert creds is not None
         assert creds["user"] == "new-user"

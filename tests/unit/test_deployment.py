@@ -288,9 +288,7 @@ knowledge: []
         from app.registry import REGISTRY
 
         candidates = [
-            k
-            for k in KIND_ORDER["agents"]
-            if not REGISTRY["agents"][k].dependencies
+            k for k in KIND_ORDER["agents"] if not REGISTRY["agents"][k].dependencies
         ]
         if len(candidates) < 2:
             pytest.skip("Need at least 2 dependency-free agents")
