@@ -95,21 +95,24 @@ def mcp_tools(
     if include_tools is not None:
         tool_names.extend(include_tools)
 
+    auth_is_ibmi = MCP_AUTH_MODE == "ibmi"
+
     mcp_kwargs: dict[str, Any] = {
         "url": url or MCP_URL,
         "transport": transport,
         "timeout_seconds": timeout_seconds,
-        "refresh_connection": MCP_AUTH_MODE == "ibmi",
+        "refresh_connection": auth_is_ibmi,
     }
     if tool_names:
         mcp_kwargs["include_tools"] = tool_names
 
     # Inject per-user auth headers when multi-user MCP auth is enabled
-    if MCP_AUTH_MODE == "ibmi" and "header_provider" not in kwargs:
+    if auth_is_ibmi and "header_provider" not in kwargs:
         from auth.mcp_tokens import mcp_header_provider
 
         mcp_kwargs["header_provider"] = mcp_header_provider
 
-    if MCP_AUTH_MODE == "ibmi":
-        return LazyMCPTools(**{**mcp_kwargs, **kwargs})
-    return MCPTools(**{**mcp_kwargs, **kwargs})
+    mcp_kwargs |= kwargs
+    if auth_is_ibmi:
+        return LazyMCPTools(**mcp_kwargs)
+    return MCPTools(**mcp_kwargs)
