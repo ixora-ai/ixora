@@ -210,7 +210,7 @@ class MCPTokenManager:
         port: str,
         user: str,
         password: str,
-    ) -> dict:
+    ) -> dict[str, str]:
         """Encrypt credentials using RSA + AES-256-GCM (hybrid encryption).
 
         Matches the encryption scheme expected by the IBM i MCP server:

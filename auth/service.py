@@ -181,7 +181,7 @@ class AuthService:
         return record
 
     def _touch_last_used(self, key_hash: str) -> None:
-        """Update last_used_at timestamp."""
+        """Update last_used_at timestamp. Non-critical — silent on failure."""
         try:
             with self.engine.begin() as conn:
                 conn.execute(
@@ -191,7 +191,8 @@ class AuthService:
                     {"key_hash": key_hash},
                 )
         except Exception:
-            pass  # Non-critical — don't break auth if this fails
+            # Don't break auth if this fails; log at debug for diagnostics.
+            logger.debug("Failed to update last_used_at", exc_info=True)
 
     def list_keys(self) -> list[dict[str, Any]]:
         """List all API keys (metadata only — never returns hashes or plaintext).
