@@ -115,8 +115,10 @@ tools:
       SELECT :name_value AS ORIGINAL_NAME,
              QSYS2.DELIMIT_NAME(:name_value) AS DELIMITED_NAME
         FROM SYSIBM.SYSDUMMY1
+       ORDER BY 1
+       FETCH FIRST 1 ROW ONLY
     security:
-      readOnly: false
+      readOnly: true
     annotations:
       readOnlyHint: true
       idempotentHint: true
