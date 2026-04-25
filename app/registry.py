@@ -103,15 +103,9 @@ def _workflow_key(module: str, *, fallback: str | None = None) -> str:
 # Agent registry
 # ===========================================================================
 
-_AGENT_WITH_EXPLICIT_KEY: tuple[
-    tuple[str, str, str, tuple[ComponentRef, ...]], ...
-] = ()
-
 _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.security_assistant", "security_assistant"),
 )
-
-_RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = ()
 
 _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.knowledge_agent", "knowledge_agent"),
@@ -145,16 +139,6 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
     registry: dict[str, ComponentSpec] = {}
     keys_by_module: dict[str, str] = {}
 
-    for explicit_key, module, attr, deps in _AGENT_WITH_EXPLICIT_KEY:
-        if explicit_key in registry:
-            raise DeploymentConfigError(
-                f"Duplicate agent key in registry: {explicit_key}"
-            )
-        registry[explicit_key] = ComponentSpec(
-            explicit_key, module, attr, dependencies=deps
-        )
-        keys_by_module[module] = explicit_key
-
     for module, attr in _IBMI_AGENT_MODULES:
         key = _agent_key(module)
         if key in registry:
@@ -167,18 +151,6 @@ def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
                 ref("knowledge", "ibmi-knowledge"),
                 ref("knowledge", "security-knowledge"),
             ),
-        )
-        keys_by_module[module] = key
-
-    for module, attr in _RAG_AGENT_MODULES:
-        key = _agent_key(module)
-        if key in registry:
-            raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        registry[key] = ComponentSpec(
-            key,
-            module,
-            attr,
-            dependencies=(ref("knowledge", "ibmi-knowledge"),),
         )
         keys_by_module[module] = key
 
