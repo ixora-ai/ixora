@@ -17,7 +17,7 @@ Usage:
 
 import json
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 class ToolInventoryEntry(TypedDict):
@@ -27,20 +27,18 @@ class ToolInventoryEntry(TypedDict):
     description: str
 
 
-class _ToolsetEntry(TypedDict, total=False):
+class _ToolsetEntry(TypedDict):
     """Shape of a single toolset entry in ``tools/toolsets.json``.
 
-    Mirrors the structure produced by ``parse_mcp_tools.py``. All fields
-    are optional at the type level since legacy entries may omit
-    ``title``/``description``/``tool_metadata``; ``tools`` and ``source``
-    are always written by the parser in practice.
+    Mirrors the structure produced by ``parse_mcp_tools.py``: every entry
+    has ``tools`` and ``source``; metadata fields are optional.
     """
 
     tools: list[str]
     source: str
-    title: str
-    description: str
-    tool_metadata: dict[str, dict[str, Any]]
+    title: NotRequired[str]
+    description: NotRequired[str]
+    tool_metadata: NotRequired[dict[str, dict[str, Any]]]
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
