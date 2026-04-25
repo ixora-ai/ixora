@@ -14,6 +14,7 @@ variable so the MCPTools header_provider can inject per-user Bearer tokens.
 
 from __future__ import annotations
 
+import heapq
 import logging
 import time
 from os import getenv
@@ -219,8 +220,10 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 self._last_touch[connection_id] = now
                 # Prune oldest entries if dict grows too large
                 if len(self._last_touch) > _MAX_TOUCH_ENTRIES:
-                    oldest = sorted(self._last_touch, key=self._last_touch.get)[:100]  # type: ignore[arg-type]
-                    for k in oldest:
+                    oldest = heapq.nsmallest(
+                        100, self._last_touch.items(), key=lambda kv: kv[1]
+                    )
+                    for k, _ in oldest:
                         del self._last_touch[k]
 
         except Exception:
