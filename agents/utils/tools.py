@@ -17,11 +17,7 @@ Usage:
 
 import json
 from pathlib import Path
-from typing import TypedDict
-
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_TOOLSETS_FILE = _PROJECT_ROOT / "tools" / "toolsets.json"
-_TOOLSETS: dict = json.loads(_TOOLSETS_FILE.read_text())
+from typing import Any, TypedDict
 
 
 class ToolInventoryEntry(TypedDict):
@@ -29,6 +25,35 @@ class ToolInventoryEntry(TypedDict):
 
     name: str
     description: str
+
+
+class _ToolsetEntry(TypedDict, total=False):
+    """Shape of a single toolset entry in ``tools/toolsets.json``.
+
+    Mirrors the structure produced by ``parse_mcp_tools.py``. All fields
+    are optional at the type level since legacy entries may omit
+    ``title``/``description``/``tool_metadata``; ``tools`` and ``source``
+    are always written by the parser in practice.
+    """
+
+    tools: list[str]
+    source: str
+    title: str
+    description: str
+    tool_metadata: dict[str, dict[str, Any]]
+
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_TOOLSETS_FILE = _PROJECT_ROOT / "tools" / "toolsets.json"
+
+try:
+    _TOOLSETS: dict[str, _ToolsetEntry] = json.loads(_TOOLSETS_FILE.read_text())
+except FileNotFoundError as exc:
+    raise RuntimeError(
+        f"Toolsets manifest not found at {_TOOLSETS_FILE}. "
+        "Run `uv run python parse_mcp_tools.py` to generate it from the "
+        "YAML files in tools/."
+    ) from exc
 
 
 def get_toolset(name: str) -> list[str]:
