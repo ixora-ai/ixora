@@ -190,15 +190,6 @@ for _module, _attr, _fallback_key in _WORKFLOW_DEFS:
     _WORKFLOW_KEYS_BY_MODULE[_module] = _key
 
 
-def _workflow_ref(module: str) -> ComponentRef:
-    try:
-        return ref("workflows", _WORKFLOW_KEYS_BY_MODULE[module])
-    except KeyError as exc:
-        raise DeploymentConfigError(
-            f"Unknown workflow module in dependency map: {module}"
-        ) from exc
-
-
 # ===========================================================================
 # Team registry
 # ===========================================================================
@@ -269,9 +260,9 @@ _DEFAULT_AGENT_MODULE_ORDER: list[str] = [
     "agents.knowledge_agent",
 ]
 
-for _env_var, (_module, _attr, _deps) in _ENV_GATED_AGENTS:
+for _env_var, _entry in _ENV_GATED_AGENTS:
     if _getenv(_env_var):
-        _DEFAULT_AGENT_MODULE_ORDER.append(_module)
+        _DEFAULT_AGENT_MODULE_ORDER.append(_entry[0])
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
