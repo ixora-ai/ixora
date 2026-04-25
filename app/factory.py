@@ -30,6 +30,15 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+_AGNO_LEVEL_SETTERS = {
+    "DEBUG": set_log_level_to_debug,
+    "INFO": set_log_level_to_info,
+    "WARNING": set_log_level_to_warning,
+    "WARN": set_log_level_to_warning,
+    "ERROR": set_log_level_to_error,
+}
+
+
 def configure_logging(level: str | None = None) -> None:
     """Set Agno and third-party log levels.
 
@@ -38,16 +47,10 @@ def configure_logging(level: str | None = None) -> None:
                Defaults to the LOG_LEVEL env var, then INFO.
     """
     lvl = (level if level is not None else getenv("LOG_LEVEL", "INFO")).upper()
+    set_agno_level = _AGNO_LEVEL_SETTERS.get(lvl, set_log_level_to_info)
 
     for source in (None, "team", "workflow"):
-        if lvl == "DEBUG":
-            set_log_level_to_debug(source_type=source)
-        elif lvl in ("WARNING", "WARN"):
-            set_log_level_to_warning(source_type=source)
-        elif lvl == "ERROR":
-            set_log_level_to_error(source_type=source)
-        else:
-            set_log_level_to_info(source_type=source)
+        set_agno_level(source_type=source)
 
     py_level = getattr(logging, lvl if lvl != "WARN" else "WARNING", logging.INFO)
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
