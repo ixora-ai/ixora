@@ -104,66 +104,61 @@ def _workflow_key(module: str, *, fallback: str | None = None) -> str:
 # Agent registry
 # ===========================================================================
 
-_IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
-    ("agents.security_assistant", "security_assistant"),
+# Knowledge dependencies shared by IBM i-aware agents that consume both the
+# product knowledge base and the security knowledge base.
+_IBMI_KNOWLEDGE_DEPS: tuple[ComponentRef, ...] = (
+    ref("knowledge", "ibmi-knowledge"),
+    ref("knowledge", "security-knowledge"),
 )
 
-_STANDALONE_AGENT_MODULES: list[tuple[str, str]] = [
-    ("agents.knowledge_agent", "knowledge_agent"),
-    ("agents.system_health", "system_health_agent"),
-    ("agents.db_explorer", "db_explorer_agent"),
-    ("agents.db_performance", "db_performance_agent"),
-    ("agents.work_management", "work_management_agent"),
-    ("agents.system_config", "system_config_agent"),
-    ("agents.sql_service_guide", "sql_service_guide_agent"),
-    ("agents.text2sql", "text2sql_agent"),
+# Single declarative agent table: (module, attr, dependencies).
+# Module order here defines the canonical order used by
+# _DEFAULT_AGENT_MODULE_ORDER below.
+_AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
+    ("agents.security_assistant", "security_assistant", _IBMI_KNOWLEDGE_DEPS),
+    ("agents.knowledge_agent", "knowledge_agent", ()),
+    ("agents.system_health", "system_health_agent", ()),
+    ("agents.db_explorer", "db_explorer_agent", ()),
+    ("agents.db_performance", "db_performance_agent", ()),
+    ("agents.work_management", "work_management_agent", ()),
+    ("agents.system_config", "system_config_agent", ()),
+    ("agents.sql_service_guide", "sql_service_guide_agent", ()),
+    ("agents.text2sql", "text2sql_agent", ()),
 ]
 
-# Env-gated optional agents — single source of truth consumed by both the
-# standalone module table and the default selection ordering below.
+# Env-gated optional agents — appended to _AGENT_MODULES when their flag is
+# set, then naturally flow into _DEFAULT_AGENT_MODULE_ORDER below.
 #   IXORA_ENABLE_BUILDER:      agent builder (local Docker only)
 #   IXORA_ENABLE_EXPERIMENTAL: experimental CLI/Skills R&D variants;
 #       coexist with production agents for A/B experimentation. Not wired
 #       into team routing (teams/ibmi_team.py remains unchanged).
-_ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str]], ...] = (
-    ("IXORA_ENABLE_BUILDER", ("agents.agent_builder", "agent_builder_agent")),
+_ENV_GATED_AGENTS: tuple[
+    tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], ...
+] = (
+    (
+        "IXORA_ENABLE_BUILDER",
+        ("agents.agent_builder", "agent_builder_agent", ()),
+    ),
     (
         "IXORA_ENABLE_EXPERIMENTAL",
-        ("agents.experimental.system_health_cli", "system_health_cli_agent"),
+        ("agents.experimental.system_health_cli", "system_health_cli_agent", ()),
     ),
 )
 
 for _env_var, _entry in _ENV_GATED_AGENTS:
     if _getenv(_env_var):
-        _STANDALONE_AGENT_MODULES.append(_entry)
+        _AGENT_MODULES.append(_entry)
 
 
 def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
     registry: dict[str, ComponentSpec] = {}
     keys_by_module: dict[str, str] = {}
-
-    for module, attr in _IBMI_AGENT_MODULES:
+    for module, attr, deps in _AGENT_MODULES:
         key = _agent_key(module)
         if key in registry:
             raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        registry[key] = ComponentSpec(
-            key,
-            module,
-            attr,
-            dependencies=(
-                ref("knowledge", "ibmi-knowledge"),
-                ref("knowledge", "security-knowledge"),
-            ),
-        )
+        registry[key] = ComponentSpec(key, module, attr, dependencies=deps)
         keys_by_module[module] = key
-
-    for module, attr in _STANDALONE_AGENT_MODULES:
-        key = _agent_key(module)
-        if key in registry:
-            raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        registry[key] = ComponentSpec(key, module, attr)
-        keys_by_module[module] = key
-
     return registry, keys_by_module
 
 
@@ -274,7 +269,7 @@ _DEFAULT_AGENT_MODULE_ORDER: list[str] = [
     "agents.knowledge_agent",
 ]
 
-for _env_var, (_module, _attr) in _ENV_GATED_AGENTS:
+for _env_var, (_module, _attr, _deps) in _ENV_GATED_AGENTS:
     if _getenv(_env_var):
         _DEFAULT_AGENT_MODULE_ORDER.append(_module)
 
