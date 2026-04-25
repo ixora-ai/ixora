@@ -13,6 +13,9 @@ from typing import Any
 from dotenv import load_dotenv
 
 load_dotenv()
+# This CLI runs outside Docker, so override MCP_URL to point at the
+# host-exposed port (Docker default is http://ibmi-mcp-server:3010/mcp).
+# Must happen after load_dotenv() and before any agents.* imports.
 os.environ["MCP_URL"] = "http://localhost:3010/mcp"
 
 
@@ -150,7 +153,6 @@ async def run_repl(start_agent_key: str) -> None:
 
 
 def main() -> None:
-    load_dotenv()
     args = parse_args()
 
     if args.list:
