@@ -6,6 +6,8 @@ use this factory to ensure consistent PgVector + contents_db configuration.
 
 from __future__ import annotations
 
+from typing import Any
+
 from agno.knowledge import Knowledge
 from agno.vectordb.pgvector import PgVector, SearchType
 
@@ -29,16 +31,16 @@ def create_knowledge(
     Returns:
         Configured Knowledge instance.
     """
-    kwargs: dict = dict(
-        name=name,
-        vector_db=PgVector(
+    kwargs: dict[str, Any] = {
+        "name": name,
+        "vector_db": PgVector(
             db_url=db_url,
             table_name=table_name,
             search_type=SearchType.hybrid,
             embedder=get_embedder(),
         ),
-        contents_db=get_postgres_db(contents_table=f"{table_name}_contents"),
-    )
+        "contents_db": get_postgres_db(contents_table=f"{table_name}_contents"),
+    }
     if max_results is not None:
         kwargs["max_results"] = max_results
     return Knowledge(**kwargs)
