@@ -232,9 +232,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             )
             request.state.mcp_auth_status = "auth-failed"
 
-    def _check_rate_limit(
-        self, bucket: str, log_fields: str
-    ) -> JSONResponse | None:
+    def _check_rate_limit(self, bucket: str, log_fields: str) -> JSONResponse | None:
         """Return a 429 JSONResponse if *bucket* is rate-limited, else None.
 
         ``log_fields`` is appended to the warning log to identify the caller
@@ -289,9 +287,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             return self._unauthorized("Empty bearer token")
 
         client_ip = request.client.host if request.client else "unknown"
-        ip_limited = self._check_rate_limit(
-            client_ip, f"ip={client_ip} path={path}"
-        )
+        ip_limited = self._check_rate_limit(client_ip, f"ip={client_ip} path={path}")
         if ip_limited is not None:
             return ip_limited
 
