@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from dotenv import load_dotenv
@@ -170,7 +171,6 @@ def cmd_delete(args: argparse.Namespace) -> None:
     else:
         err.print("[red]Specify a delete target. See: learning delete --help[/red]")
         sys.exit(1)
-        return  # unreachable, keeps mypy happy
 
     if ok:
         console.print("[green]Deleted.[/green]")
@@ -315,7 +315,7 @@ def main() -> None:
         parser.print_help()
         return
 
-    dispatch: dict[str, Any] = {
+    dispatch: dict[str, Callable[[argparse.Namespace], None]] = {
         "knowledge": cmd_knowledge,
         "k": cmd_knowledge,
         "structured": cmd_structured,
