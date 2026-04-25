@@ -232,6 +232,35 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             )
             request.state.mcp_auth_status = "auth-failed"
 
+    def _check_rate_limit(
+        self, bucket: str, log_fields: str
+    ) -> JSONResponse | None:
+        """Return a 429 JSONResponse if *bucket* is rate-limited, else None.
+
+        ``log_fields`` is appended to the warning log to identify the caller
+        (e.g., ``"ip=1.2.3.4 path=/foo"`` or ``"key_prefix=ixr_abc path=/foo"``).
+        """
+        if not self._rate_limiter:
+            return None
+        allowed, headers = self._rate_limiter.check(bucket)
+        if allowed:
+            return None
+        logger.warning("Rate limit exceeded: %s", log_fields)
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Rate limit exceeded"},
+            headers=headers,
+        )
+
+    def _authenticate(self, token: str) -> dict | None:
+        """Verify *token* against the API keys table.
+
+        Returns the matched key metadata, or None if no match.
+        """
+        if self._auth_service is None:
+            return None
+        return self._auth_service.verify_key(token)
+
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
         if not self._enabled:
             return await call_next(request)
@@ -260,69 +289,55 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             return self._unauthorized("Empty bearer token")
 
         client_ip = request.client.host if request.client else "unknown"
-        if self._rate_limiter:
-            allowed, headers = self._rate_limiter.check(client_ip)
-            if not allowed:
-                logger.warning("Rate limit exceeded: ip=%s path=%s", client_ip, path)
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "Rate limit exceeded"},
-                    headers=headers,
-                )
+        ip_limited = self._check_rate_limit(
+            client_ip, f"ip={client_ip} path={path}"
+        )
+        if ip_limited is not None:
+            return ip_limited
 
         # 1. Try API keys table
-        if self._auth_service:
-            key_meta = self._auth_service.verify_key(token)
-            if key_meta:
-                if self._rate_limiter:
-                    key_allowed, key_headers = self._rate_limiter.check(
-                        f"key:{key_meta['id']}"
+        key_meta = self._authenticate(token)
+        if key_meta:
+            key_prefix = key_meta.get("key_prefix", "?")
+            key_limited = self._check_rate_limit(
+                f"key:{key_meta['id']}", f"key_prefix={key_prefix} path={path}"
+            )
+            if key_limited is not None:
+                return key_limited
+
+            request.state.authenticated = True
+            request.state.auth_key = key_meta
+            request.state.user_id = str(key_meta["id"])
+            request.state.scopes = key_meta.get("scopes", [])
+            current_api_key_id.set(UUID(str(key_meta["id"])))
+
+            if MCP_AUTH_MODE == "ibmi":
+                await self._resolve_mcp_connection(request)
+                if (
+                    getattr(request.state, "mcp_auth_status", None)
+                    == "invalid-connection"
+                ):
+                    conn_val = request.headers.get("x-system-connection", "")
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "detail": f"Connection not found: {conn_val}",
+                            "x_mcp_auth_status": "invalid-connection",
+                        },
                     )
-                    if not key_allowed:
-                        logger.warning(
-                            "Rate limit exceeded: key_prefix=%s path=%s",
-                            key_meta.get("key_prefix", "?"),
-                            path,
-                        )
-                        return JSONResponse(
-                            status_code=429,
-                            content={"detail": "Rate limit exceeded"},
-                            headers=key_headers,
-                        )
 
-                request.state.authenticated = True
-                request.state.auth_key = key_meta
-                request.state.user_id = str(key_meta["id"])
-                request.state.scopes = key_meta.get("scopes", [])
-                current_api_key_id.set(UUID(str(key_meta["id"])))
-
-                if MCP_AUTH_MODE == "ibmi":
-                    await self._resolve_mcp_connection(request)
-                    if (
-                        getattr(request.state, "mcp_auth_status", None)
-                        == "invalid-connection"
-                    ):
-                        conn_val = request.headers.get("x-system-connection", "")
-                        return JSONResponse(
-                            status_code=400,
-                            content={
-                                "detail": f"Connection not found: {conn_val}",
-                                "x_mcp_auth_status": "invalid-connection",
-                            },
-                        )
-
-                logger.info(
-                    "auth_success key_prefix=%s key_name=%s method=%s path=%s",
-                    key_meta.get("key_prefix", "?"),
-                    key_meta.get("name", "?"),
-                    request.method,
-                    path,
-                )
-                response = await call_next(request)
-                mcp_status = getattr(request.state, "mcp_auth_status", None)
-                if mcp_status:
-                    response.headers["X-MCP-Auth-Status"] = mcp_status
-                return response
+            logger.info(
+                "auth_success key_prefix=%s key_name=%s method=%s path=%s",
+                key_prefix,
+                key_meta.get("name", "?"),
+                request.method,
+                path,
+            )
+            response = await call_next(request)
+            mcp_status = getattr(request.state, "mcp_auth_status", None)
+            if mcp_status:
+                response.headers["X-MCP-Auth-Status"] = mcp_status
+            return response
 
         # 2. Fall back to OS_SECURITY_KEY
         if self._os_security_key and AuthService.verify_legacy_key(
