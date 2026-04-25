@@ -116,7 +116,7 @@ async def run_repl(start_agent_key: str) -> None:
     print(f"Interactive Agent CLI (active: {active_key})")
     print("Type /help for commands.")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
 
     while True:
         try:
