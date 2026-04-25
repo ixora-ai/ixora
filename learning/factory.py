@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any
 
 from agno.learn import (
@@ -32,24 +33,17 @@ from agno.learn import (
 from db.session import get_postgres_db
 from learning.knowledge import ibmi_knowledge
 
-_DEFAULT_LEARNING_MODEL_RESOLVED: bool = False
-_DEFAULT_LEARNING_MODEL: Any = None
 
-
+@cache
 def _default_learning_model() -> Any:
     """Resolve ``IXORA_LEARNING_MODEL`` once, or None when unset."""
-
-    global _DEFAULT_LEARNING_MODEL_RESOLVED, _DEFAULT_LEARNING_MODEL
-    if _DEFAULT_LEARNING_MODEL_RESOLVED:
-        return _DEFAULT_LEARNING_MODEL
     from agents.config import DEFAULT_LEARNING_MODEL_ID
 
     if DEFAULT_LEARNING_MODEL_ID:
         from agents.base import get_model
 
-        _DEFAULT_LEARNING_MODEL = get_model(DEFAULT_LEARNING_MODEL_ID)
-    _DEFAULT_LEARNING_MODEL_RESOLVED = True
-    return _DEFAULT_LEARNING_MODEL
+        return get_model(DEFAULT_LEARNING_MODEL_ID)
+    return None
 
 
 @dataclass(frozen=True)
