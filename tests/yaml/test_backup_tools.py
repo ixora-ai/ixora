@@ -8,7 +8,7 @@ Run with: uv run pytest tests/test_backup_tools.py -v
 
 from __future__ import annotations
 
-from tests.conftest import (
+from tests.yaml.conftest import (
     TOOLS_DIR,
     get_all_tools_from_yaml,
     get_all_toolsets_from_yaml,

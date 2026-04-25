@@ -13,7 +13,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from jsonschema import Draft7Validator  # type: ignore[import-untyped]
 
-from tests.conftest import (
+from tests.yaml.conftest import (
     SCHEMA_PATH,
     TOOLS_DIR,
     get_all_tools_from_yaml,

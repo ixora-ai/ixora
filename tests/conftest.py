@@ -1,50 +1,39 @@
-"""Shared test fixtures for MCP tool YAML validation."""
+"""Root pytest configuration shared across all tiers.
+
+Tier-specific fixtures live in `tests/{unit,integration,http,yaml}/conftest.py`.
+This file holds only repo-wide concerns: env scrubbing and the project root
+path.
+"""
 
 from __future__ import annotations
 
-import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
-import yaml  # type: ignore[import-untyped]
 
-TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
-SCHEMA_PATH = TOOLS_DIR / "sql-tools-config.schema.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def tools_dir() -> Path:
-    return TOOLS_DIR
+def repo_root() -> Path:
+    """Absolute path to the repository root."""
+    return REPO_ROOT
 
 
-@pytest.fixture
-def json_schema() -> dict[str, Any]:
-    return json.loads(SCHEMA_PATH.read_text())
+@pytest.fixture(autouse=True)
+def _scrub_test_env() -> Iterator[None]:
+    """Snapshot ``os.environ`` and restore it after every test.
 
-
-@pytest.fixture
-def all_yaml_files() -> list[Path]:
-    return sorted(TOOLS_DIR.glob("*.yaml"))
-
-
-# ---------------------------------------------------------------------------
-# Helpers (importable by test modules)
-# ---------------------------------------------------------------------------
-
-
-def load_yaml(path: Path) -> dict[str, Any]:
-    """Parse a YAML file and return the root dict."""
-    data = yaml.safe_load(path.read_text())
-    assert isinstance(data, dict), f"{path.name}: root must be a mapping"
-    return data
-
-
-def get_all_tools_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
-    """Extract the 'tools' section from parsed YAML."""
-    return data.get("tools", {})
-
-
-def get_all_toolsets_from_yaml(data: dict[str, Any]) -> dict[str, Any]:
-    """Extract the 'toolsets' section from parsed YAML."""
-    return data.get("toolsets", {})
+    Tests that mutate auth-related env vars (AUTH_ENABLED, AUTH_RATE_LIMIT,
+    OS_SECURITY_KEY, MCP_AUTH_MODE, ...) leak across tests otherwise. This
+    autouse fixture guarantees a clean slate without requiring every test
+    to remember ``patch.dict(os.environ, ..., clear=False)``.
+    """
+    snapshot = dict(os.environ)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(snapshot)
