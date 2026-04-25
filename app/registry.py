@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 from dataclasses import dataclass
+from os import getenv as _getenv
 from pathlib import Path
 from typing import Literal
 
@@ -107,7 +108,7 @@ _IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.security_assistant", "security_assistant"),
 )
 
-_STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
+_STANDALONE_AGENT_MODULES: list[tuple[str, str]] = [
     ("agents.knowledge_agent", "knowledge_agent"),
     ("agents.system_health", "system_health_agent"),
     ("agents.db_explorer", "db_explorer_agent"),
@@ -116,23 +117,25 @@ _STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
     ("agents.system_config", "system_config_agent"),
     ("agents.sql_service_guide", "sql_service_guide_agent"),
     ("agents.text2sql", "text2sql_agent"),
+]
+
+# Env-gated optional agents — single source of truth consumed by both the
+# standalone module table and the default selection ordering below.
+#   IXORA_ENABLE_BUILDER:      agent builder (local Docker only)
+#   IXORA_ENABLE_EXPERIMENTAL: experimental CLI/Skills R&D variants;
+#       coexist with production agents for A/B experimentation. Not wired
+#       into team routing (teams/ibmi_team.py remains unchanged).
+_ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str]], ...] = (
+    ("IXORA_ENABLE_BUILDER", ("agents.agent_builder", "agent_builder_agent")),
+    (
+        "IXORA_ENABLE_EXPERIMENTAL",
+        ("agents.experimental.system_health_cli", "system_health_cli_agent"),
+    ),
 )
 
-# Conditionally add the agent builder (local Docker only).
-from os import getenv as _getenv  # noqa: E402
-
-if _getenv("IXORA_ENABLE_BUILDER"):
-    _STANDALONE_AGENT_MODULES += (  # type: ignore[assignment]
-        ("agents.agent_builder", "agent_builder_agent"),
-    )
-
-# Conditionally add experimental agent variants (v1.1 Phase 4 — CLI/Skills R&D).
-# Coexists with production agents for A/B experimentation. Not wired into
-# team routing (teams/ibmi_team.py remains unchanged).
-if _getenv("IXORA_ENABLE_EXPERIMENTAL"):
-    _STANDALONE_AGENT_MODULES += (  # type: ignore[assignment]
-        ("agents.experimental.system_health_cli", "system_health_cli_agent"),
-    )
+for _env_var, _entry in _ENV_GATED_AGENTS:
+    if _getenv(_env_var):
+        _STANDALONE_AGENT_MODULES.append(_entry)
 
 
 def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
@@ -258,7 +261,8 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 }
 
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
-_DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
+# Env-gated agents from _ENV_GATED_AGENTS are appended in declaration order.
+_DEFAULT_AGENT_MODULE_ORDER: list[str] = [
     "agents.security_assistant",
     "agents.system_health",
     "agents.db_explorer",
@@ -268,13 +272,11 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.sql_service_guide",
     "agents.text2sql",
     "agents.knowledge_agent",
-)
+]
 
-if _getenv("IXORA_ENABLE_BUILDER"):
-    _DEFAULT_AGENT_MODULE_ORDER += ("agents.agent_builder",)  # type: ignore[assignment]
-
-if _getenv("IXORA_ENABLE_EXPERIMENTAL"):
-    _DEFAULT_AGENT_MODULE_ORDER += ("agents.experimental.system_health_cli",)  # type: ignore[assignment]
+for _env_var, (_module, _attr) in _ENV_GATED_AGENTS:
+    if _getenv(_env_var):
+        _DEFAULT_AGENT_MODULE_ORDER.append(_module)
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],
