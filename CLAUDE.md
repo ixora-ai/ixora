@@ -8,11 +8,20 @@ Stack: Python 3.12+ (FastAPI/AgentOS) · Next.js 16 frontend (IBM Carbon) · Pos
 
 ## Workflow Rules
 
-1. **Validate before done** — after any Python change, run `uv run ruff check .` and `uv run mypy . --config-file pyproject.toml`
+1. **Validate before done** — after any Python change:
+   1. `uv run ruff check .`
+   2. `uv run mypy . --config-file pyproject.toml`
+   3. `make test-cov` — runs tier 1 + 3 (no infra), enforces 85% coverage gate on the 6 tier-1 source files
+   4. If you touched anything in `auth/`, `learning/_storage.py`, or `app/factory.py`: also run `make test-integration` (needs `docker compose up -d agentos-db`)
 2. **Restart Docker after code changes** — `docker compose restart agentos-api` (uvicorn reload is unreliable for new files, import changes, or startup modules)
 3. **Always use `uv run`** for Python commands — never bare `python`, `ruff`, `mypy`
 4. **Use `gh` CLI** for all GitHub operations — never MCP GitHub tools or raw API
 5. **After editing `tools/*.yaml`** — run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`
+6. **Tests are non-negotiable proof of done** — a green `ruff` + `mypy` is necessary but not sufficient. A change isn't complete until the relevant tier passes:
+   - Pure functions / refactors of existing covered code → `make test-unit` must stay green
+   - New auth / DB / MCP code → add a tier 2 test in `tests/integration/`
+   - New FastAPI route or middleware change → add a tier 3 test in `tests/http/`
+   - New module under `app/`, `auth/`, `learning/`, `parse_mcp_tools.py` → add to the coverage gate's `--include` list in the `Makefile` and `.github/workflows/tests.yml`
 
 ## Commands
 
@@ -26,6 +35,14 @@ docker compose down                   # Stop all
 uv run ruff check .                          # Lint
 uv run mypy . --config-file pyproject.toml   # Type check
 ./scripts/format.sh                          # Auto-format
+
+# Tests (see Testing section for tier breakdown)
+make test-unit                               # Tier 1 — pure unit tests (no infra, ~2s)
+make test-http                               # Tier 3 — FastAPI TestClient (no infra)
+make test-integration                        # Tier 2 — real Postgres + real MCP
+make test-cov                                # Tier 1 + 3 with 85% coverage gate
+make test-cov-html                           # HTML coverage report → htmlcov/
+make reset-test-db                           # Drop & recreate agentos_test (escape hatch)
 
 # Tool pipeline
 uv run python parse_mcp_tools.py             # Regenerate toolsets.json
@@ -80,6 +97,30 @@ When adding an agent to `app/registry.py`:
 - `_IBMI_AGENT_MODULES` — auto-injects `ibmi-knowledge` + `security-knowledge`
 - `_RAG_AGENT_MODULES` — auto-injects `ibmi-knowledge`
 
+## Testing
+
+Three-tier suite under `tests/` — runs as the verification gate (Workflow Rule 1).
+
+| Tier | Path | Infra | Speed | Purpose |
+|------|------|-------|-------|---------|
+| 1 — Unit | `tests/unit/` | none | ~2s | Pure functions: registry, deployment, encryption, rate limit, parse_mcp_tools, learning/_format. **Coverage-gated at 85%.** |
+| 2 — Integration | `tests/integration/` | real Postgres (+ optional MCP) | ~2s | Auth services, MCP token RSA exchange, learning storage, factory smoke. Auto-creates `agentos_test` DB; **session-scoped probe `pytest.skip()`s the tier when Postgres is unreachable** — your unit/HTTP runs aren't blocked by a missing container. |
+| 3 — HTTP | `tests/http/` | none | <1s | All 14 `auth/middleware.py` dispatch branches via FastAPI TestClient. |
+| YAML | `tests/yaml/` | none | ~1s | `tools/*.yaml` schema validation (existing). |
+
+**Real DB, no mocks** — see the `MEMORY.md` rule on mock/prod divergence. Tier 2 hits `agentos-db:5432`; never substitute SQLite. Per-test isolation is via `TRUNCATE … RESTART IDENTITY CASCADE` on `system_connections, api_keys` (savepoint-rollback was tried first; SQLAlchemy's StaticPool + `engine.begin()` silently committed past the outer transaction).
+
+**`@pytest.mark.requires_mcp`** — opt-in marker for tests that need the live `ibmi-mcp-server`. The collection hook in `tests/integration/conftest.py` probes `/healthz` and skips marked tests when MCP is unreachable; CI never runs them.
+
+**CI** — `.github/workflows/tests.yml` runs two jobs on every PR: `unit-and-http` (with the 85% gate on the 6 tier-1 files via `coverage report --include=...,--fail-under=85`) and `integration` (with an `agnohq/pgvector:18` service container, `requires_mcp` skipped). Both must be green to merge.
+
+**Adding new tests** — match the tier:
+- Pure function / data transform → `tests/unit/`
+- Code that hits Postgres, the file system, or external services → `tests/integration/` (use the `bound_engine` and `make_api_key` fixtures in `tests/integration/conftest.py`)
+- Code that runs as part of FastAPI request handling → `tests/http/` (use `build_app` from `tests/http/conftest.py`)
+
+When extracting a new pure helper from a service module, prefer to test it in tier 1 before relying on the integration tier — tier 1 runs without Docker and gates on coverage.
+
 ## Documentation
 
 Detailed docs in [`docs/`](docs/):
@@ -107,6 +148,11 @@ Detailed docs in [`docs/`](docs/):
 The `_archive/` directory contains experimental agents not in the main inventory.
 
 ## CI Pipeline
+
+Two workflows gate every PR:
+
+- **`tests.yml`** — `unit-and-http` job (with 85% coverage gate on tier-1 files) + `integration` job (Postgres service container, `requires_mcp` skipped). Both must pass to merge.
+- **`docker-images.yml`** — selective image builds, described below.
 
 The `docker-images.yml` workflow uses selective builds — only rebuilds images for services whose source files changed since the previous tag. Unchanged images are re-tagged (zero rebuild).
 
