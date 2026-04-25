@@ -29,8 +29,15 @@ ToolType: TypeAlias = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 def exa_tools() -> MCPTools:
     """Exa search MCP tools for web research.
 
-    Logs a warning if EXA_API_KEY is not set (the MCP connection will fail at
-    runtime, but agents can still be constructed).
+    Always returns an ``MCPTools`` instance so call sites can wire it into an
+    agent unconditionally; the connection itself is lazy. When ``EXA_API_KEY``
+    is missing this logs a warning and the failure surfaces later at MCP
+    runtime rather than during agent construction.
+
+    Contrast with :func:`slack_tools`, which returns ``None`` on missing
+    credentials. The asymmetry is intentional: Slack is a local library import
+    (no remote handshake), so we can cleanly skip wiring it. Exa is a remote
+    MCP service and we defer its credential check to first use.
     """
     if not EXA_API_KEY:
         logger.warning(
@@ -42,8 +49,13 @@ def exa_tools() -> MCPTools:
 def slack_tools() -> Toolkit | None:
     """Agno SlackTools for Slack workspace integration.
 
-    Returns ``None`` when *SLACK_TOKEN* is not set so the service can start
-    without Slack credentials.
+    Returns ``None`` when ``SLACK_TOKEN`` is not set so the service can start
+    without Slack credentials. Pair with :func:`collect_tools` to drop the
+    ``None`` from an agent's tool list in one step.
+
+    Contrast with :func:`exa_tools`, which always returns an instance: Slack
+    is a library-only integration with no remote handshake to defer, so the
+    cleanest "missing credential" outcome is to omit it entirely.
     """
     token = getenv("SLACK_TOKEN", "")
     if not token:
