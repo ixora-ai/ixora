@@ -1,0 +1,299 @@
+{
+  "application_services": {
+    "description": "Read-only tools for querying IBM i application objects: commands, data areas, data queues, environment variables, programs, exit programs, and watches.",
+    "source": "application.yaml",
+    "title": "Application Services",
+    "tool_metadata": {
+      "get_data_area_value": {
+        "description": "Get the value of a specific data area by name using the library list or a specific library. Use this for targeted data area lookups when you know the name.",
+        "parameters": [
+          {
+            "description": "Name of the data area to retrieve.",
+            "name": "data_area_name",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "default": "*LIBL",
+            "description": "Library containing the data area. Use '*LIBL' to search the library list.",
+            "name": "data_area_library",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of rows to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "list_commands": {
+        "description": "List CL commands on the IBM i system with library, type, and proxy information. Use this to discover available commands and their attributes in a specific library.",
+        "parameters": [
+          {
+            "default": "*ALL",
+            "description": "Library name to filter commands (e.g., 'QSYS', 'QGPL'). Use '*ALL' for all libraries.",
+            "name": "library_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of commands to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "list_data_areas": {
+        "description": "List data areas on the IBM i system showing their library, name, type, length, and current value. Use this for a broad search across libraries.",
+        "parameters": [
+          {
+            "default": "*ALL",
+            "description": "Library name to filter data areas. Use '*ALL' for all libraries.",
+            "name": "library_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of data areas to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "list_data_queues": {
+        "description": "List data queues on the IBM i system showing their library, name, type, current message count, and maximum message length. Use this to find data queues and their status.",
+        "parameters": [
+          {
+            "default": "*ALL",
+            "description": "Library name to filter data queues. Use '*ALL' for all libraries.",
+            "name": "library_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of data queues to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "list_environment_variables": {
+        "description": "List environment variables on the IBM i system. Can filter by type (SYSTEM or JOB) to show system-level or job-level environment variables.",
+        "parameters": [
+          {
+            "default": "",
+            "description": "Filter by environment variable type: 'SYSTEM' for system-level, 'JOB' for job-level. Leave empty for all types.",
+            "name": "env_type_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of environment variables to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "list_exit_programs": {
+        "description": "List registered exit programs on the IBM i system. Shows exit point names and their associated exit programs. Useful for auditing what custom exit programs are registered on the system.",
+        "parameters": [
+          {
+            "default": "",
+            "description": "Filter by exit point name pattern (e.g., 'QIBM_QSY%' for security exit points). Leave empty for all exit points.",
+            "name": "exit_point_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of exit programs to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "list_programs": {
+        "description": "List ILE and OPM programs on the IBM i system showing type, creation date, activation group, and attributes. Use this to inventory programs in a library.",
+        "parameters": [
+          {
+            "default": "*ALL",
+            "description": "Library name to filter programs (e.g., 'APPLIB', 'QGPL'). Use '*ALL' for all libraries.",
+            "name": "library_filter",
+            "type": "string"
+          },
+          {
+            "default": "",
+            "description": "Filter by program type: 'ILE' or 'OPM'. Leave empty for all types.",
+            "name": "program_type_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of programs to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "list_watches": {
+        "description": "List watch sessions on the IBM i system showing their status, type, user, and configuration. Use this to monitor active watches and service monitors.",
+        "parameters": [
+          {
+            "default": "",
+            "description": "Filter by watch status (e.g., 'ACTIVE', 'ENDED'). Leave empty for all statuses.",
+            "name": "status_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of watch sessions to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      }
+    },
+    "tools": [
+      "list_commands",
+      "list_data_areas",
+      "get_data_area_value",
+      "list_data_queues",
+      "list_environment_variables",
+      "list_programs",
+      "list_exit_programs",
+      "list_watches"
+    ]
+  },
+  "daily_health": {
+    "description": "Job log and system value tools for daily IBM i health monitoring. Use with 'performance' toolset for complete coverage.",
+    "source": "daily-health.yaml",
+    "title": "Daily Health Check Tools",
+    "tool_metadata": {
+      "joblog_info": {
+        "description": "Troubleshoot job errors by retrieving job log messages. Returns\nmessage ID, type, severity, text, second-level text, and the\noriginating program/module/procedure. Use job_name '*' for the\ncurrent job; otherwise pass a qualified name (number/user/name).\nFilter by message_type_filter: 'ESCAPE' for errors, 'DIAGNOSTIC'\nfor warnings, 'COMPLETION' for success confirmations. Use after\njob_info to investigate why a specific job failed or is stuck.\n",
+        "parameters": [
+          {
+            "description": "Qualified job name (e.g., '123456/MYUSER/MYJOB') or '*' for the current job",
+            "name": "job_name",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "default": "*ALL",
+            "description": "Filter by message type: 'DIAGNOSTIC', 'ESCAPE', 'INFORMATIONAL', 'COMPLETION', 'NOTIFY', 'REQUEST', 'SENDER', or '*ALL'",
+            "name": "message_type_filter",
+            "type": "string"
+          },
+          {
+            "default": 50,
+            "description": "Maximum number of messages to return (1-200)",
+            "name": "row_limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "system_value_lookup": {
+        "description": "Find system configuration values by name pattern using LIKE\nsyntax (use % as wildcard). Returns both numeric and character\nvalues \u2014 unlike system_values in the performance toolset which\nreturns only numeric values for all settings, this tool searches\nby pattern for targeted lookup. Useful patterns: '%SEC%' for\nsecurity, '%LOG%' for logging, '%LMT%' for limits, '%AUD%'\nfor auditing. Use when investigating a specific config area\nrather than reviewing all settings.\n",
+        "parameters": [
+          {
+            "description": "Pattern to match system value names (e.g., '%LMT%', '%SEC%', 'QCCSID', '%AUD%')",
+            "name": "name_pattern",
+            "required": true,
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "tools": [
+      "joblog_info",
+      "system_value_lookup"
+    ]
+  },
+  "db_performance": {
+    "description": "Read-only tools for monitoring database performance, query supervisors, active queries, and maintained temporary indexes.",
+    "source": "db-performance.yaml",
+    "title": "Database Performance",
+    "tool_metadata": {
+      "get_active_query_info": {
+        "description": "Real-time view of currently executing SQL statements via\nQSYS2.ACTIVE_QUERY_INFO(). Returns qualified job name,\nuser, current runtime, current row count, current database\nreads, current temporary storage, current page faults, and\nMTI count/size. Filter by job name or use '*ALL' for\nsystem-wide visibility. Use to find queries that are\ncreating many temporary indexes or consuming significant\nresources right now. For historical query analysis, use a\ndatabase monitor instead. For MTI details on a specific\ntable, follow up with get_mti_info.\n",
+        "parameters": [
+          {
+            "default": "*ALL",
+            "description": "Job name to filter (e.g., 'QZDASOINIT'). Use '*ALL' for all jobs.",
+            "name": "job_name_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of active query entries to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "get_database_monitor_info": {
+        "description": "Inventory of database monitors and plan cache event monitors\nfrom QSYS2.DATABASE_MONITOR_INFO. Returns monitor ID,\nlibrary/file/member, status (ACTIVE/INACTIVE/CLOSING), type\n(PUBLIC/PRIVATE/EVENT), record type, row count, and data\nsize. Public monitors are started via STRDBMON; event monitors\nvia QSYS2.START_PLAN_CACHE_EVENT_MONITOR. Use to verify a\nmonitor is running before analyzing its output, or to\nfind monitors with large outfiles consuming disk space.\nNo special authority required.\n",
+        "parameters": [
+          {
+            "default": "*ALL",
+            "description": "Filter by monitor status (e.g., 'ACTIVE', 'INACTIVE'). Use '*ALL' for all statuses.",
+            "name": "status_filter",
+            "type": "string"
+          },
+          {
+            "default": "*ALL",
+            "description": "Filter by monitor type (e.g., 'PUBLIC', 'PRIVATE'). Use '*ALL' for all types.",
+            "name": "type_filter",
+            "type": "string"
+          },
+          {
+            "default": 100,
+            "description": "Maximum number of monitors to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "get_mti_info": {
+        "description": "Maintained Temporary Index (MTI) analysis for a specific\ntable via QSYS2.MTI_INFO(). Returns MTI state, key count,\nkey definition, size, creation and build timestamps, and\nreference count. MTIs are indexes the SQE engine builds\nand maintains automatically; high-reference-count MTIs are\nstrong candidates for permanent index creation. Requires\nboth schema_name and table_name. Use after\nget_active_query_info reveals high MTI counts on a job,\nor proactively to find index optimization opportunities.\n",
+        "parameters": [
+          {
+            "description": "Schema (library) containing the table (e.g., 'TOYSTORE', 'QIWS').",
+            "name": "schema_name",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Table name to inspect for MTIs.",
+            "name": "table_name",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "default": 50,
+            "description": "Maximum number of MTI entries to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      },
+      "get_query_supervisor_thresholds": {
+        "description": "Lists Query Supervisor threshold rules from\nQSYS2.QUERY_SUPERVISOR. Returns threshold name, type\n(CPU TIME, ELAPSED TIME, TEMPORARY STORAGE, or TOTAL IO\nCOUNT), value, included/excluded users, subsystems,\ndetection frequency, and description. When a running query\nexceeds a threshold, the SQE engine interrupts execution\nand calls a user exit program. Use to audit what guardrails\nexist before running expensive queries, or to verify\nthresholds were applied after configuration. Requires\n*JOBCTL or QIBM_DB_SQLADM authorization.\n",
+        "parameters": [
+          {
+            "default": 100,
+            "description": "Maximum number of threshold rules to return.",
+            "name": "limit",
+            "type": "integer"
+          }
+        ]
+      }
+    },
+    "tools": [
+      "get_database_monitor_info",
+      "get_query_supervisor_thresholds",
+      "get_active_query_info",
+      "get_mti_info"
+    ]
+  }
+}
