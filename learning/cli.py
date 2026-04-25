@@ -13,6 +13,17 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from learning._storage import (
+    delete_all_knowledge,
+    delete_knowledge_by_id,
+    delete_structured_by_id,
+    knowledge_stats,
+    list_knowledge,
+    list_structured,
+    search_knowledge,
+    structured_stats,
+)
+
 load_dotenv()
 
 console = Console()
@@ -29,128 +40,6 @@ LEARNING_TYPES = [
     "entity_memory",
     "decision_log",
 ]
-
-
-# ---------------------------------------------------------------------------
-# Data access — fresh objects per call so --db-url override works.
-# We intentionally avoid the module-level ibmi_knowledge singleton
-# because its PgVector bakes in db_url at construction time.
-# ---------------------------------------------------------------------------
-
-
-def _db():  # type: ignore[no-untyped-def]
-    from agno.db.postgres import PostgresDb
-
-    from db.url import db_url
-
-    return PostgresDb(id="agentos-db", db_url=db_url)
-
-
-def _vector_db():  # type: ignore[no-untyped-def]
-    from agno.vectordb.pgvector import PgVector, SearchType
-
-    from agents.base import get_embedder
-    from db.url import db_url
-
-    return PgVector(
-        db_url=db_url,
-        table_name="ibmi_learned_knowledge",
-        search_type=SearchType.hybrid,
-        embedder=get_embedder(),
-    )
-
-
-def _knowledge():  # type: ignore[no-untyped-def]
-    from agno.knowledge import Knowledge
-
-    return Knowledge(
-        name="IBM i Learned Knowledge",
-        vector_db=_vector_db(),
-        max_results=10,
-        contents_db=_db(),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Queries
-# ---------------------------------------------------------------------------
-
-
-def list_knowledge(limit: int = 20) -> list[dict[str, Any]]:
-    """List knowledge entries via raw SQL (no embedding needed)."""
-    from sqlalchemy import select
-
-    vdb = _vector_db()
-    with vdb.Session() as sess:
-        stmt = (
-            select(
-                vdb.table.c.id,
-                vdb.table.c.name,
-                vdb.table.c.meta_data,
-                vdb.table.c.content,
-                vdb.table.c.created_at,
-                vdb.table.c.updated_at,
-            )
-            .order_by(vdb.table.c.created_at.desc())
-            .limit(limit)
-        )
-        return [dict(r._mapping) for r in sess.execute(stmt).fetchall()]
-
-
-def search_knowledge(query: str, limit: int = 10):  # type: ignore[no-untyped-def]
-    """Semantic/hybrid search via Knowledge.search()."""
-    return _knowledge().search(query=query, max_results=limit)
-
-
-def list_structured(
-    learning_type: str | None = None,
-    limit: int = 20,
-) -> list[dict[str, Any]]:
-    """List structured learnings via PostgresDb."""
-    return _db().get_learnings(learning_type=learning_type, limit=limit)
-
-
-def knowledge_stats() -> dict[str, int]:
-    """Count knowledge rows per namespace (surfaces stale pre-rebuild rows)."""
-    from sqlalchemy import func as F
-    from sqlalchemy import select
-
-    vdb = _vector_db()
-    with vdb.Session() as sess:
-        ns_col = vdb.table.c.meta_data["namespace"].astext.label("ns")
-        stmt = (
-            select(ns_col, F.count().label("n"))
-            .group_by(ns_col)
-            .order_by(F.count().desc())
-        )
-        return {r.ns or "(none)": r.n for r in sess.execute(stmt).fetchall()}
-
-
-def structured_stats() -> dict[str, int]:
-    """Count structured learnings per type."""
-    rows = _db().get_learnings()
-    counts: dict[str, int] = {}
-    for r in rows:
-        t = r.get("learning_type", "(unknown)")
-        counts[t] = counts.get(t, 0) + 1
-    return counts
-
-
-# ---------------------------------------------------------------------------
-# Delete operations
-# ---------------------------------------------------------------------------
-
-
-def delete_knowledge_by_id(row_id: str) -> bool:
-    return _vector_db().delete_by_id(row_id)
-
-
-def delete_all_knowledge() -> bool:
-    return _vector_db().delete()
-
-
-def delete_structured_by_id(learning_id: str) -> bool:
-    return _db().delete_learning(learning_id)
 
 
 # ---------------------------------------------------------------------------
