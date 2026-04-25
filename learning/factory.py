@@ -31,7 +31,6 @@ from agno.learn import (
 )
 
 from db.session import get_postgres_db
-from learning.knowledge import ibmi_knowledge
 
 
 @cache
@@ -172,7 +171,14 @@ def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> LearningMachine:
         )
 
     learned_knowledge: Any = False
+    knowledge_obj: Any = None
     if config.enable_learned_knowledge:
+        # Deferred import: ``learning.knowledge`` constructs a PgVector on
+        # first access (PEP 562 ``__getattr__``), which touches Postgres.
+        # Importing inside the function keeps tier-1 unit tests infra-free.
+        from learning.knowledge import ibmi_knowledge
+
+        knowledge_obj = ibmi_knowledge
         learned_knowledge = LearnedKnowledgeConfig(
             mode=config.learned_knowledge_mode or config.mode,
             namespace=ns,
@@ -190,7 +196,7 @@ def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> LearningMachine:
 
     return LearningMachine(
         db=get_postgres_db(),
-        knowledge=ibmi_knowledge if config.enable_learned_knowledge else None,
+        knowledge=knowledge_obj,
         namespace=ns,
         user_profile=user_profile,
         user_memory=user_memory,
