@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from os import getenv
 from pathlib import Path
+from typing import Any
 
 from agno.os import AgentOS
 from agno.utils.log import (
@@ -30,7 +32,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-_AGNO_LEVEL_SETTERS = {
+_AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
     "DEBUG": set_log_level_to_debug,
     "INFO": set_log_level_to_info,
     "WARNING": set_log_level_to_warning,
