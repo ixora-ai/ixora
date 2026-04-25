@@ -203,7 +203,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             request.state.mcp_token = token
             request.state.mcp_connection_id = str(connection_id)
             request.state.mcp_auth_status = "ok"
-            logger.warning(
+            logger.debug(
                 "MCP connection resolved: connection=%s host=%s user=%s token=%s...",
                 connection_id,
                 creds["host"],
