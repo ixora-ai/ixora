@@ -130,5 +130,15 @@ PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
 IBMI_CLI = getenv("IBMI_CLI", "ibmi")
 IBMI_CLI_TIMEOUT = int(getenv("IBMI_CLI_TIMEOUT", "120"))
 
-if ENABLE_BUILDER:
-    USER_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+
+def _ensure_user_tools_dir() -> None:
+    """Create USER_TOOLS_DIR when the agent builder is enabled.
+
+    Called at import time so agent_builder can rely on the directory
+    existing before any tool is written to it.
+    """
+    if ENABLE_BUILDER:
+        USER_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+_ensure_user_tools_dir()
