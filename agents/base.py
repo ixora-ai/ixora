@@ -6,7 +6,10 @@ Tool constructors live in ``agents.utils.toolsets``.
 
 from __future__ import annotations
 
+from os import getenv
 from typing import Any
+
+from agno.models.utils import get_model as _agno_get_model
 
 from agents.config import (
     _AGENT_OVERRIDES,
@@ -45,10 +48,6 @@ def get_model(
     the endpoint is scoped to chat only — OpenAIEmbedder (used by get_embedder)
     does not read this variable and continues to hit api.openai.com.
     """
-    from os import getenv
-
-    from agno.models.utils import get_model as _agno_get_model
-
     mid = model_id
     if mid is None and agent_id and agent_id in _AGENT_OVERRIDES:
         key = "team_model" if team else "model"
