@@ -48,7 +48,7 @@ _DEFAULT_EXPIRY_SECONDS = 3600
 _MAX_CACHE_SIZE = 500
 
 
-def mcp_header_provider(**kwargs: Any) -> dict[str, Any]:
+def mcp_header_provider(**kwargs: Any) -> dict[str, Any]:  # noqa: ARG001
     """Agno MCPTools header_provider callback.
 
     Reads the per-request MCP Bearer token from the context variable
@@ -199,9 +199,10 @@ class MCPTokenManager:
                 f"MCP public key response missing key field: {list(data.keys())}"
             )
 
-        self._public_key_pem = pem.encode() if isinstance(pem, str) else pem
+        key_pem: bytes = pem.encode() if isinstance(pem, str) else pem
+        self._public_key_pem = key_pem
         self._public_key_fetched_at = time.time()
-        return self._public_key_pem
+        return key_pem
 
     @staticmethod
     def _encrypt_credentials(
