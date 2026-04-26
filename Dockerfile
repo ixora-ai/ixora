@@ -32,7 +32,11 @@ RUN if [ -n "$PPC64LE_WHEELS" ]; then \
 
 # Node stage — install ibmi CLI in a slim Node image
 FROM node:20-slim AS node-builder
-RUN npm install -g @ibm/ibmi-mcp-server @ibm/ibmi-cli
+# Install in separate steps — combined install hoists shared deps (e.g. zod)
+# only under @ibm/ibmi-mcp-server's tree, leaving @ibm/ibmi-cli unable to
+# resolve its imports at runtime.
+RUN npm install -g @ibm/ibmi-mcp-server
+RUN npm install -g @ibm/ibmi-cli
 
 # Runtime stage — slim image with only what's needed to run
 FROM python:3.12-slim-bookworm
@@ -40,11 +44,12 @@ FROM python:3.12-slim-bookworm
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-# Copy Node.js runtime + ibmi CLI from node stage (symlinks resolved by COPY)
+# Copy Node.js runtime + ibmi CLIs from node stage. COPY dereferences npm's
+# bin symlinks, so recreate them by hand against the copied node_modules tree.
 COPY --from=node-builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-builder /usr/local/lib/node_modules /usr/local/lib/node_modules
-COPY --from=node-builder /usr/local/bin/ibmi /usr/local/bin/ibmi
-RUN ln -s ../lib/node_modules/@ibm/ibmi-mcp-server/dist/index.js /usr/local/bin/ibmi-mcp-server
+RUN ln -s ../lib/node_modules/@ibm/ibmi-cli/dist/index.js /usr/local/bin/ibmi \
+    && ln -s ../lib/node_modules/@ibm/ibmi-mcp-server/dist/index.js /usr/local/bin/ibmi-mcp-server
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
