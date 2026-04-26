@@ -42,7 +42,7 @@ services:
       - agentos
 
   ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.4.5}
+    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.5.1}
     container_name: ibmi-mcp-server
     restart: unless-stopped
     ports:
@@ -92,6 +92,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-v0.5.1}
     image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     restart: unless-stopped
