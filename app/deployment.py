@@ -7,7 +7,7 @@ dynamic loading of components defined in ``app.registry``.
 from __future__ import annotations
 
 import importlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -62,20 +62,18 @@ class DeploymentSelection:
 CONFIG_KINDS: tuple[ComponentKind, ...] = ("agents", "teams", "workflows", "knowledge")
 
 
-@dataclass
-class _MutableSelection:
-    values: dict[ComponentKind, set[str]] = field(
-        default_factory=lambda: {kind: set() for kind in CONFIG_KINDS}
-    )
+def _empty_selection() -> dict[ComponentKind, set[str]]:
+    return {kind: set() for kind in CONFIG_KINDS}
 
-    def add(self, kind: ComponentKind, key: str) -> bool:
-        if key in self.values[kind]:
-            return False
-        self.values[kind].add(key)
-        return True
 
-    def contains(self, kind: ComponentKind, key: str) -> bool:
-        return key in self.values[kind]
+def _add_new(
+    selected: dict[ComponentKind, set[str]], kind: ComponentKind, key: str
+) -> bool:
+    """Insert key into selected[kind]; return True if it was newly added."""
+    if key in selected[kind]:
+        return False
+    selected[kind].add(key)
+    return True
 
 
 def _ordered_keys(kind: ComponentKind, selected: set[str]) -> list[str]:
@@ -135,17 +133,20 @@ def _read_config(config_path: Path) -> dict[str, Any]:
 
 def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
     """Resolve deployable component keys from config + dependency graph."""
-    if config_path is None:
-        source_path = None
-        config: dict[str, Any] = {}
-    else:
-        source_path = Path(config_path)
-        config = _read_config(source_path) if source_path.exists() else {}
+    # source_path is set only when the file exists and is read; otherwise the
+    # plan reports None to signal "no config was loaded."
+    source_path: Path | None = None
+    config: dict[str, Any] = {}
+    if config_path is not None:
+        candidate = Path(config_path)
+        if candidate.exists():
+            source_path = candidate
+            config = _read_config(candidate)
 
     using_legacy_defaults = not config
     include_dependencies = bool(config.get("include_dependencies", True))
 
-    mutable = _MutableSelection()
+    selected = _empty_selection()
     queue: list[ComponentRef] = []
 
     for kind in CONFIG_KINDS:
@@ -157,7 +158,7 @@ def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
         )
         _validate_known_kind_keys(kind, keys)
         for key in keys:
-            if mutable.add(kind, key):
+            if _add_new(selected, kind, key):
                 queue.append(ref(kind, key))
 
     if include_dependencies:
@@ -171,16 +172,16 @@ def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
                         f"Invalid registry dependency {dependency.kind}:{dependency.key} "
                         f"(required by {current.kind}:{current.key})."
                     )
-                if mutable.add(dependency.kind, dependency.key):
+                if _add_new(selected, dependency.kind, dependency.key):
                     queue.append(dependency)
     else:
         for kind in CONFIG_KINDS:
-            for key in list(mutable.values[kind]):
+            for key in list(selected[kind]):
                 spec = REGISTRY[kind][key]
                 missing = [
                     dependency
                     for dependency in spec.dependencies
-                    if not mutable.contains(dependency.kind, dependency.key)
+                    if dependency.key not in selected[dependency.kind]
                 ]
                 if missing:
                     missing_str = ", ".join(
@@ -192,14 +193,12 @@ def resolve_deployment_plan(config_path: str | Path | None) -> DeploymentPlan:
                     )
 
     selected_keys: dict[ComponentKind, list[str]] = {
-        kind: _ordered_keys(kind, mutable.values[kind]) for kind in CONFIG_KINDS
+        kind: _ordered_keys(kind, selected[kind]) for kind in CONFIG_KINDS
     }
     return DeploymentPlan(
         selected_keys=selected_keys,
         include_dependencies=include_dependencies,
-        source_path=source_path
-        if (config_path is not None and Path(config_path).exists())
-        else None,
+        source_path=source_path,
     )
 
 

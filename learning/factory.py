@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any
 
 from agno.learn import (
@@ -30,26 +31,18 @@ from agno.learn import (
 )
 
 from db.session import get_postgres_db
-from learning.knowledge import ibmi_knowledge
-
-_DEFAULT_LEARNING_MODEL_RESOLVED: bool = False
-_DEFAULT_LEARNING_MODEL: Any = None
 
 
+@cache
 def _default_learning_model() -> Any:
     """Resolve ``IXORA_LEARNING_MODEL`` once, or None when unset."""
-
-    global _DEFAULT_LEARNING_MODEL_RESOLVED, _DEFAULT_LEARNING_MODEL
-    if _DEFAULT_LEARNING_MODEL_RESOLVED:
-        return _DEFAULT_LEARNING_MODEL
     from agents.config import DEFAULT_LEARNING_MODEL_ID
 
     if DEFAULT_LEARNING_MODEL_ID:
         from agents.base import get_model
 
-        _DEFAULT_LEARNING_MODEL = get_model(DEFAULT_LEARNING_MODEL_ID)
-    _DEFAULT_LEARNING_MODEL_RESOLVED = True
-    return _DEFAULT_LEARNING_MODEL
+        return get_model(DEFAULT_LEARNING_MODEL_ID)
+    return None
 
 
 @dataclass(frozen=True)
@@ -178,7 +171,14 @@ def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> LearningMachine:
         )
 
     learned_knowledge: Any = False
+    knowledge_obj: Any = None
     if config.enable_learned_knowledge:
+        # Deferred import: ``learning.knowledge`` constructs a PgVector on
+        # first access (PEP 562 ``__getattr__``), which touches Postgres.
+        # Importing inside the function keeps tier-1 unit tests infra-free.
+        from learning.knowledge import ibmi_knowledge
+
+        knowledge_obj = ibmi_knowledge
         learned_knowledge = LearnedKnowledgeConfig(
             mode=config.learned_knowledge_mode or config.mode,
             namespace=ns,
@@ -196,7 +196,7 @@ def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> LearningMachine:
 
     return LearningMachine(
         db=get_postgres_db(),
-        knowledge=ibmi_knowledge if config.enable_learned_knowledge else None,
+        knowledge=knowledge_obj,
         namespace=ns,
         user_profile=user_profile,
         user_memory=user_memory,

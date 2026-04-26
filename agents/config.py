@@ -25,7 +25,7 @@ if _CONFIG_PATH.is_file():
     _MODEL_CONFIG = yaml.safe_load(_CONFIG_PATH.read_text()) or {}
 
 _DEFAULTS = _MODEL_CONFIG.get("defaults", {})
-_AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
+AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
 
 DEFAULT_MODEL_ID = getenv(
     "IXORA_AGENT_MODEL", _DEFAULTS.get("model", "anthropic:claude-sonnet-4-6")
@@ -130,5 +130,15 @@ PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
 IBMI_CLI = getenv("IBMI_CLI", "ibmi")
 IBMI_CLI_TIMEOUT = int(getenv("IBMI_CLI_TIMEOUT", "120"))
 
-if ENABLE_BUILDER:
-    USER_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+
+def _ensure_user_tools_dir() -> None:
+    """Create USER_TOOLS_DIR when the agent builder is enabled.
+
+    Called at import time so agent_builder can rely on the directory
+    existing before any tool is written to it.
+    """
+    if ENABLE_BUILDER:
+        USER_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+_ensure_user_tools_dir()

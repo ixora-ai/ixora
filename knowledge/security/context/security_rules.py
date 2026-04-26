@@ -9,16 +9,17 @@ Pattern adapted from Dash's business_rules.py (JSON -> prompt injection).
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from knowledge.security.paths import RULES_DIR
 
 
-def load_security_rules() -> dict[str, dict]:
+def load_security_rules() -> dict[str, dict[str, Any]]:
     """Load all rule files keyed by filename stem."""
-    rules: dict[str, dict] = {}
-    for path in sorted(RULES_DIR.glob("*.json")):
-        rules[path.stem] = json.loads(path.read_text(encoding="utf-8"))
-    return rules
+    return {
+        path.stem: json.loads(path.read_text(encoding="utf-8"))
+        for path in sorted(RULES_DIR.glob("*.json"))
+    }
 
 
 def build_security_context() -> str:

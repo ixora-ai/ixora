@@ -5,13 +5,25 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from collections.abc import Callable
 from typing import Any
 
 from dotenv import load_dotenv
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+
+from learning._format import _content_preview, _trunc, _ts
+from learning._storage import (
+    delete_all_knowledge,
+    delete_knowledge_by_id,
+    delete_structured_by_id,
+    knowledge_stats,
+    list_knowledge,
+    list_structured,
+    search_knowledge,
+    structured_stats,
+)
 
 load_dotenv()
 
@@ -32,167 +44,8 @@ LEARNING_TYPES = [
 
 
 # ---------------------------------------------------------------------------
-# Data access — fresh objects per call so --db-url override works.
-# We intentionally avoid the module-level ibmi_knowledge singleton
-# because its PgVector bakes in db_url at construction time.
+# Confirmation prompt \u2014 uses module console + sys.exit, so kept in cli.
 # ---------------------------------------------------------------------------
-
-
-def _db():  # type: ignore[no-untyped-def]
-    from agno.db.postgres import PostgresDb
-
-    from db.url import db_url
-
-    return PostgresDb(id="agentos-db", db_url=db_url)
-
-
-def _vector_db():  # type: ignore[no-untyped-def]
-    from agno.vectordb.pgvector import PgVector, SearchType
-
-    from agents.base import get_embedder
-    from db.url import db_url
-
-    return PgVector(
-        db_url=db_url,
-        table_name="ibmi_learned_knowledge",
-        search_type=SearchType.hybrid,
-        embedder=get_embedder(),
-    )
-
-
-def _knowledge():  # type: ignore[no-untyped-def]
-    from agno.knowledge import Knowledge
-
-    return Knowledge(
-        name="IBM i Learned Knowledge",
-        vector_db=_vector_db(),
-        max_results=10,
-        contents_db=_db(),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Queries
-# ---------------------------------------------------------------------------
-
-
-def list_knowledge(limit: int = 20) -> list[dict[str, Any]]:
-    """List knowledge entries via raw SQL (no embedding needed)."""
-    from sqlalchemy import select
-
-    vdb = _vector_db()
-    with vdb.Session() as sess:
-        stmt = (
-            select(
-                vdb.table.c.id,
-                vdb.table.c.name,
-                vdb.table.c.meta_data,
-                vdb.table.c.content,
-                vdb.table.c.created_at,
-                vdb.table.c.updated_at,
-            )
-            .order_by(vdb.table.c.created_at.desc())
-            .limit(limit)
-        )
-        return [dict(r._mapping) for r in sess.execute(stmt).fetchall()]
-
-
-def search_knowledge(query: str, limit: int = 10):  # type: ignore[no-untyped-def]
-    """Semantic/hybrid search via Knowledge.search()."""
-    return _knowledge().search(query=query, max_results=limit)
-
-
-def list_structured(
-    learning_type: str | None = None,
-    limit: int = 20,
-) -> list[dict[str, Any]]:
-    """List structured learnings via PostgresDb."""
-    return _db().get_learnings(learning_type=learning_type, limit=limit)
-
-
-def knowledge_stats() -> dict[str, int]:
-    """Count knowledge rows per namespace (surfaces stale pre-rebuild rows)."""
-    from sqlalchemy import func as F
-    from sqlalchemy import select
-
-    vdb = _vector_db()
-    with vdb.Session() as sess:
-        ns_col = vdb.table.c.meta_data["namespace"].astext.label("ns")
-        stmt = (
-            select(ns_col, F.count().label("n"))
-            .group_by(ns_col)
-            .order_by(F.count().desc())
-        )
-        return {r.ns or "(none)": r.n for r in sess.execute(stmt).fetchall()}
-
-
-def structured_stats() -> dict[str, int]:
-    """Count structured learnings per type."""
-    rows = _db().get_learnings()
-    counts: dict[str, int] = {}
-    for r in rows:
-        t = r.get("learning_type", "(unknown)")
-        counts[t] = counts.get(t, 0) + 1
-    return counts
-
-
-# ---------------------------------------------------------------------------
-# Delete operations
-# ---------------------------------------------------------------------------
-
-
-def delete_knowledge_by_id(row_id: str) -> bool:
-    return _vector_db().delete_by_id(row_id)
-
-
-def delete_all_knowledge() -> bool:
-    return _vector_db().delete()
-
-
-def delete_structured_by_id(learning_id: str) -> bool:
-    return _db().delete_learning(learning_id)
-
-
-# ---------------------------------------------------------------------------
-# Formatters
-# ---------------------------------------------------------------------------
-
-
-def _trunc(s: str, n: int = 80) -> str:
-    return s[:n] + "\u2026" if len(s) > n else s
-
-
-def _ts(val: Any) -> str:
-    """Format a timestamp (epoch seconds, epoch millis, or datetime)."""
-    if val is None:
-        return "-"
-    if isinstance(val, datetime):
-        return val.strftime("%Y-%m-%d %H:%M")
-    if isinstance(val, (int, float)):
-        epoch = val / 1000 if val > 1e12 else val
-        return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
-    return str(val)
-
-
-def _content_preview(content: Any) -> str:
-    """Extract a readable preview from JSONB content."""
-    if isinstance(content, str):
-        try:
-            data = json.loads(content)
-        except (json.JSONDecodeError, TypeError):
-            return _trunc(content)
-    elif isinstance(content, dict):
-        data = content
-    else:
-        return _trunc(str(content))
-
-    for key in ("title", "learning", "summary", "content", "description"):
-        if key in data and isinstance(data[key], str):
-            return _trunc(data[key])
-    for v in data.values():
-        if isinstance(v, str) and len(v) > 10:
-            return _trunc(v)
-    return _trunc(json.dumps(data, default=str))
 
 
 def _confirm(description: str, skip: bool) -> None:
@@ -318,7 +171,6 @@ def cmd_delete(args: argparse.Namespace) -> None:
     else:
         err.print("[red]Specify a delete target. See: learning delete --help[/red]")
         sys.exit(1)
-        return  # unreachable, keeps mypy happy
 
     if ok:
         console.print("[green]Deleted.[/green]")
@@ -463,7 +315,7 @@ def main() -> None:
         parser.print_help()
         return
 
-    dispatch: dict[str, Any] = {
+    dispatch: dict[str, Callable[[argparse.Namespace], None]] = {
         "knowledge": cmd_knowledge,
         "k": cmd_knowledge,
         "structured": cmd_structured,

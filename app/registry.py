@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 from dataclasses import dataclass
+from os import getenv as _getenv
 from pathlib import Path
 from typing import Literal
 
@@ -103,92 +104,59 @@ def _workflow_key(module: str, *, fallback: str | None = None) -> str:
 # Agent registry
 # ===========================================================================
 
-_AGENT_WITH_EXPLICIT_KEY: tuple[
-    tuple[str, str, str, tuple[ComponentRef, ...]], ...
-] = ()
-
-_IBMI_AGENT_MODULES: tuple[tuple[str, str], ...] = (
-    ("agents.security_assistant", "security_assistant"),
+# Knowledge dependencies shared by IBM i-aware agents that consume both the
+# product knowledge base and the security knowledge base.
+_IBMI_KNOWLEDGE_DEPS: tuple[ComponentRef, ...] = (
+    ref("knowledge", "ibmi-knowledge"),
+    ref("knowledge", "security-knowledge"),
 )
 
-_RAG_AGENT_MODULES: tuple[tuple[str, str], ...] = ()
+# Single declarative agent table: (module, attr, dependencies).
+# Module order here defines the canonical order used by
+# _DEFAULT_AGENT_MODULE_ORDER below.
+_AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
+    ("agents.security_assistant", "security_assistant", _IBMI_KNOWLEDGE_DEPS),
+    ("agents.knowledge_agent", "knowledge_agent", ()),
+    ("agents.system_health", "system_health_agent", ()),
+    ("agents.db_explorer", "db_explorer_agent", ()),
+    ("agents.db_performance", "db_performance_agent", ()),
+    ("agents.work_management", "work_management_agent", ()),
+    ("agents.system_config", "system_config_agent", ()),
+    ("agents.sql_service_guide", "sql_service_guide_agent", ()),
+    ("agents.text2sql", "text2sql_agent", ()),
+]
 
-_STANDALONE_AGENT_MODULES: tuple[tuple[str, str], ...] = (
-    ("agents.knowledge_agent", "knowledge_agent"),
-    ("agents.system_health", "system_health_agent"),
-    ("agents.db_explorer", "db_explorer_agent"),
-    ("agents.db_performance", "db_performance_agent"),
-    ("agents.work_management", "work_management_agent"),
-    ("agents.system_config", "system_config_agent"),
-    ("agents.sql_service_guide", "sql_service_guide_agent"),
-    ("agents.text2sql", "text2sql_agent"),
+# Env-gated optional agents — appended to _AGENT_MODULES when their flag is
+# set, then naturally flow into _DEFAULT_AGENT_MODULE_ORDER below.
+#   IXORA_ENABLE_BUILDER:      agent builder (local Docker only)
+#   IXORA_ENABLE_EXPERIMENTAL: experimental CLI/Skills R&D variants;
+#       coexist with production agents for A/B experimentation. Not wired
+#       into team routing (teams/ibmi_team.py remains unchanged).
+_ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], ...] = (
+    (
+        "IXORA_ENABLE_BUILDER",
+        ("agents.agent_builder", "agent_builder_agent", ()),
+    ),
+    (
+        "IXORA_ENABLE_EXPERIMENTAL",
+        ("agents.experimental.system_health_cli", "system_health_cli_agent", ()),
+    ),
 )
 
-# Conditionally add the agent builder (local Docker only).
-from os import getenv as _getenv  # noqa: E402
-
-if _getenv("IXORA_ENABLE_BUILDER"):
-    _STANDALONE_AGENT_MODULES += (  # type: ignore[assignment]
-        ("agents.agent_builder", "agent_builder_agent"),
-    )
-
-# Conditionally add experimental agent variants (v1.1 Phase 4 — CLI/Skills R&D).
-# Coexists with production agents for A/B experimentation. Not wired into
-# team routing (teams/ibmi_team.py remains unchanged).
-if _getenv("IXORA_ENABLE_EXPERIMENTAL"):
-    _STANDALONE_AGENT_MODULES += (  # type: ignore[assignment]
-        ("agents.experimental.system_health_cli", "system_health_cli_agent"),
-    )
+for _env_var, _entry in _ENV_GATED_AGENTS:
+    if _getenv(_env_var):
+        _AGENT_MODULES.append(_entry)
 
 
 def _build_agent_registry() -> tuple[dict[str, ComponentSpec], dict[str, str]]:
     registry: dict[str, ComponentSpec] = {}
     keys_by_module: dict[str, str] = {}
-
-    for explicit_key, module, attr, deps in _AGENT_WITH_EXPLICIT_KEY:
-        if explicit_key in registry:
-            raise DeploymentConfigError(
-                f"Duplicate agent key in registry: {explicit_key}"
-            )
-        registry[explicit_key] = ComponentSpec(
-            explicit_key, module, attr, dependencies=deps
-        )
-        keys_by_module[module] = explicit_key
-
-    for module, attr in _IBMI_AGENT_MODULES:
+    for module, attr, deps in _AGENT_MODULES:
         key = _agent_key(module)
         if key in registry:
             raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        registry[key] = ComponentSpec(
-            key,
-            module,
-            attr,
-            dependencies=(
-                ref("knowledge", "ibmi-knowledge"),
-                ref("knowledge", "security-knowledge"),
-            ),
-        )
+        registry[key] = ComponentSpec(key, module, attr, dependencies=deps)
         keys_by_module[module] = key
-
-    for module, attr in _RAG_AGENT_MODULES:
-        key = _agent_key(module)
-        if key in registry:
-            raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        registry[key] = ComponentSpec(
-            key,
-            module,
-            attr,
-            dependencies=(ref("knowledge", "ibmi-knowledge"),),
-        )
-        keys_by_module[module] = key
-
-    for module, attr in _STANDALONE_AGENT_MODULES:
-        key = _agent_key(module)
-        if key in registry:
-            raise DeploymentConfigError(f"Duplicate agent key in registry: {key}")
-        registry[key] = ComponentSpec(key, module, attr)
-        keys_by_module[module] = key
-
     return registry, keys_by_module
 
 
@@ -218,15 +186,6 @@ for _module, _attr, _fallback_key in _WORKFLOW_DEFS:
     _key = _workflow_key(_module, fallback=_fallback_key)
     WORKFLOWS[_key] = ComponentSpec(_key, _module, _attr)
     _WORKFLOW_KEYS_BY_MODULE[_module] = _key
-
-
-def _workflow_ref(module: str) -> ComponentRef:
-    try:
-        return ref("workflows", _WORKFLOW_KEYS_BY_MODULE[module])
-    except KeyError as exc:
-        raise DeploymentConfigError(
-            f"Unknown workflow module in dependency map: {module}"
-        ) from exc
 
 
 # ===========================================================================
@@ -286,7 +245,8 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 }
 
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
-_DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
+# Env-gated agents from _ENV_GATED_AGENTS are appended in declaration order.
+_DEFAULT_AGENT_MODULE_ORDER: list[str] = [
     "agents.security_assistant",
     "agents.system_health",
     "agents.db_explorer",
@@ -296,13 +256,11 @@ _DEFAULT_AGENT_MODULE_ORDER: tuple[str, ...] = (
     "agents.sql_service_guide",
     "agents.text2sql",
     "agents.knowledge_agent",
-)
+]
 
-if _getenv("IXORA_ENABLE_BUILDER"):
-    _DEFAULT_AGENT_MODULE_ORDER += ("agents.agent_builder",)  # type: ignore[assignment]
-
-if _getenv("IXORA_ENABLE_EXPERIMENTAL"):
-    _DEFAULT_AGENT_MODULE_ORDER += ("agents.experimental.system_health_cli",)  # type: ignore[assignment]
+for _env_var, _entry in _ENV_GATED_AGENTS:
+    if _getenv(_env_var):
+        _DEFAULT_AGENT_MODULE_ORDER.append(_entry[0])
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
     "agents": [_AGENT_KEYS_BY_MODULE[module] for module in _DEFAULT_AGENT_MODULE_ORDER],

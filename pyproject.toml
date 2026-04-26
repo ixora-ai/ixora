@@ -8,7 +8,7 @@ authors = [{ name = "Agno", email = "hello@agno.com" }]
 
 dependencies = [
   # Agno
-  "agno>=2.5.17",
+  "agno>=2.6.1",
   "agno-infra",
   # API
   "fastapi[standard]",
@@ -37,7 +37,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["mypy", "ruff", "pytest", "jsonschema"]
+dev = [
+  "mypy",
+  "ruff",
+  "pytest",
+  "pytest-asyncio",
+  "pytest-cov",
+  "coverage[toml]",
+  "jsonschema",
+]
 
 [project.scripts]
 learning = "learning.cli:main"
@@ -76,3 +84,30 @@ ignore_errors = true
 
 [tool.uv.pip]
 no-annotate = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+  "slow: tests that intentionally sleep or run real-clock waits",
+  "requires_mcp: integration tests that require a reachable ibmi-mcp-server",
+]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["app", "auth", "db", "learning", "parse_mcp_tools"]
+omit = [
+  "*/__init__.py",
+  "*/_archive/*",
+  "tests/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_lines = [
+  "pragma: no cover",
+  "raise NotImplementedError",
+  "if TYPE_CHECKING:",
+  "if __name__ == .__main__.:",
+]

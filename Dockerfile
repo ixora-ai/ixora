@@ -30,9 +30,17 @@ RUN if [ -n "$PPC64LE_WHEELS" ]; then \
       uv pip sync requirements.txt --system; \
     fi
 
-# Node stage — install ibmi CLI in a slim Node image
+# Node stage — install standalone @ibm/ibmi-cli in a slim Node image. The
+# CLI ships its own client; it no longer needs @ibm/ibmi-mcp-server installed
+# alongside (the CLI used to ship as a binary inside that package; in 0.5.x
+# it became a standalone npm package).
+#
+# The CLI and the @ibm/ibmi-mcp-server release in lockstep at the same
+# version, so reuse MCP_SERVER_VERSION (also used by compose.yaml to pin the
+# ibmi-mcp-server Docker image tag) and strip its `v` prefix for npm.
 FROM node:20-slim AS node-builder
-RUN npm install -g @ibm/ibmi-mcp-server
+ARG MCP_SERVER_VERSION=v0.5.1
+RUN npm install -g "@ibm/ibmi-cli@${MCP_SERVER_VERSION#v}"
 
 # Runtime stage — slim image with only what's needed to run
 FROM python:3.12-slim-bookworm
@@ -40,11 +48,11 @@ FROM python:3.12-slim-bookworm
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-# Copy Node.js runtime + ibmi CLI from node stage (symlinks resolved by COPY)
+# Copy Node.js runtime + ibmi CLI from node stage. COPY dereferences npm's
+# bin symlink, so recreate it by hand against the copied node_modules tree.
 COPY --from=node-builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-builder /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s ../lib/node_modules/@ibm/ibmi-mcp-server/dist/cli/index.js /usr/local/bin/ibmi \
-    && ln -s ../lib/node_modules/@ibm/ibmi-mcp-server/dist/index.js /usr/local/bin/ibmi-mcp-server
+RUN ln -s ../lib/node_modules/@ibm/ibmi-cli/dist/index.js /usr/local/bin/ibmi
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

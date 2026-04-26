@@ -29,8 +29,15 @@ ToolType: TypeAlias = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 def exa_tools() -> MCPTools:
     """Exa search MCP tools for web research.
 
-    Logs a warning if EXA_API_KEY is not set (the MCP connection will fail at
-    runtime, but agents can still be constructed).
+    Always returns an ``MCPTools`` instance so call sites can wire it into an
+    agent unconditionally; the connection itself is lazy. When ``EXA_API_KEY``
+    is missing this logs a warning and the failure surfaces later at MCP
+    runtime rather than during agent construction.
+
+    Contrast with :func:`slack_tools`, which returns ``None`` on missing
+    credentials. The asymmetry is intentional: Slack is a local library import
+    (no remote handshake), so we can cleanly skip wiring it. Exa is a remote
+    MCP service and we defer its credential check to first use.
     """
     if not EXA_API_KEY:
         logger.warning(
@@ -42,8 +49,13 @@ def exa_tools() -> MCPTools:
 def slack_tools() -> Toolkit | None:
     """Agno SlackTools for Slack workspace integration.
 
-    Returns ``None`` when *SLACK_TOKEN* is not set so the service can start
-    without Slack credentials.
+    Returns ``None`` when ``SLACK_TOKEN`` is not set so the service can start
+    without Slack credentials. Pair with :func:`collect_tools` to drop the
+    ``None`` from an agent's tool list in one step.
+
+    Contrast with :func:`exa_tools`, which always returns an instance: Slack
+    is a library-only integration with no remote handshake to defer, so the
+    cleanest "missing credential" outcome is to omit it entirely.
     """
     token = getenv("SLACK_TOKEN", "")
     if not token:
@@ -95,21 +107,24 @@ def mcp_tools(
     if include_tools is not None:
         tool_names.extend(include_tools)
 
+    auth_is_ibmi = MCP_AUTH_MODE == "ibmi"
+
     mcp_kwargs: dict[str, Any] = {
         "url": url or MCP_URL,
         "transport": transport,
         "timeout_seconds": timeout_seconds,
-        "refresh_connection": MCP_AUTH_MODE == "ibmi",
+        "refresh_connection": auth_is_ibmi,
     }
     if tool_names:
         mcp_kwargs["include_tools"] = tool_names
 
     # Inject per-user auth headers when multi-user MCP auth is enabled
-    if MCP_AUTH_MODE == "ibmi" and "header_provider" not in kwargs:
+    if auth_is_ibmi and "header_provider" not in kwargs:
         from auth.mcp_tokens import mcp_header_provider
 
         mcp_kwargs["header_provider"] = mcp_header_provider
 
-    if MCP_AUTH_MODE == "ibmi":
-        return LazyMCPTools(**{**mcp_kwargs, **kwargs})
-    return MCPTools(**{**mcp_kwargs, **kwargs})
+    mcp_kwargs |= kwargs
+    if auth_is_ibmi:
+        return LazyMCPTools(**mcp_kwargs)
+    return MCPTools(**mcp_kwargs)

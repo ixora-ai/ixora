@@ -1,0 +1,175 @@
+sources:
+  ibmi-system:
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    port: 8076
+    ignore-unauthorized: true
+
+tools:
+  get_database_monitor_info:
+    source: ibmi-system
+    description: |
+      Inventory of database monitors and plan cache event monitors
+      from QSYS2.DATABASE_MONITOR_INFO. Returns monitor ID,
+      library/file/member, status (ACTIVE/INACTIVE/CLOSING), type
+      (PUBLIC/PRIVATE/EVENT), record type, row count, and data
+      size. Public monitors are started via STRDBMON; event monitors
+      via QSYS2.START_PLAN_CACHE_EVENT_MONITOR. Use to verify a
+      monitor is running before analyzing its output, or to
+      find monitors with large outfiles consuming disk space.
+      No special authority required.
+    parameters:
+      - name: status_filter
+        type: string
+        description: "Filter by monitor status (e.g., 'ACTIVE', 'INACTIVE'). Use '*ALL' for all statuses."
+        default: "*ALL"
+      - name: type_filter
+        type: string
+        description: "Filter by monitor type (e.g., 'PUBLIC', 'PRIVATE'). Use '*ALL' for all types."
+        default: "*ALL"
+      - name: limit
+        type: integer
+        description: "Maximum number of monitors to return."
+        default: 100
+    statement: |
+      SELECT MONITOR_ID, MONITOR_LIBRARY, MONITOR_FILE, MONITOR_MEMBER,
+             MONITOR_STATUS, MONITOR_TYPE, MONITOR_RECORD_TYPE,
+             NUMBER_ROWS, DATA_SIZE
+        FROM QSYS2.DATABASE_MONITOR_INFO
+        WHERE (:status_filter = '*ALL' OR MONITOR_STATUS = UPPER(:status_filter))
+          AND (:type_filter = '*ALL' OR MONITOR_TYPE = UPPER(:type_filter))
+        ORDER BY MONITOR_STATUS, MONITOR_ID
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "database-monitors"
+
+  get_query_supervisor_thresholds:
+    source: ibmi-system
+    description: |
+      Lists Query Supervisor threshold rules from
+      QSYS2.QUERY_SUPERVISOR. Returns threshold name, type
+      (CPU TIME, ELAPSED TIME, TEMPORARY STORAGE, or TOTAL IO
+      COUNT), value, included/excluded users, subsystems,
+      detection frequency, and description. When a running query
+      exceeds a threshold, the SQE engine interrupts execution
+      and calls a user exit program. Use to audit what guardrails
+      exist before running expensive queries, or to verify
+      thresholds were applied after configuration. Requires
+      *JOBCTL or QIBM_DB_SQLADM authorization.
+    parameters:
+      - name: limit
+        type: integer
+        description: "Maximum number of threshold rules to return."
+        default: 100
+    statement: |
+      SELECT THRESHOLD_NAME, THRESHOLD_TYPE, THRESHOLD_VALUE,
+             INCLUDE_USERS, EXCLUDE_USERS, SUBSYSTEMS,
+             DETECTION_FREQUENCY, LONG_COMMENT
+        FROM QSYS2.QUERY_SUPERVISOR
+        ORDER BY THRESHOLD_TYPE, THRESHOLD_VALUE DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "query-supervisor"
+
+  get_active_query_info:
+    source: ibmi-system
+    description: |
+      Real-time view of currently executing SQL statements via
+      QSYS2.ACTIVE_QUERY_INFO(). Returns qualified job name,
+      user, current runtime, current row count, current database
+      reads, current temporary storage, current page faults, and
+      MTI count/size. Filter by job name or use '*ALL' for
+      system-wide visibility. Use to find queries that are
+      creating many temporary indexes or consuming significant
+      resources right now. For historical query analysis, use a
+      database monitor instead. For MTI details on a specific
+      table, follow up with get_mti_info.
+    parameters:
+      - name: job_name_filter
+        type: string
+        description: "Job name to filter (e.g., 'QZDASOINIT'). Use '*ALL' for all jobs."
+        default: "*ALL"
+      - name: limit
+        type: integer
+        description: "Maximum number of active query entries to return."
+        default: 100
+    statement: |
+      SELECT QUALIFIED_JOB_NAME, USER_NAME,
+             CURRENT_RUNTIME, CURRENT_ROW_COUNT,
+             CURRENT_DATABASE_READS, CURRENT_TEMPORARY_STORAGE,
+             CURRENT_PAGE_FAULTS, MTI_COUNT, MTI_SIZE
+        FROM TABLE(QSYS2.ACTIVE_QUERY_INFO(
+          JOB_NAME => CASE WHEN :job_name_filter = '*ALL' THEN '*' ELSE :job_name_filter END))
+        ORDER BY MTI_COUNT DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "active-queries"
+
+  get_mti_info:
+    source: ibmi-system
+    description: |
+      Maintained Temporary Index (MTI) analysis for a specific
+      table via QSYS2.MTI_INFO(). Returns MTI state, key count,
+      key definition, size, creation and build timestamps, and
+      reference count. MTIs are indexes the SQE engine builds
+      and maintains automatically; high-reference-count MTIs are
+      strong candidates for permanent index creation. Requires
+      both schema_name and table_name. Use after
+      get_active_query_info reveals high MTI counts on a job,
+      or proactively to find index optimization opportunities.
+    parameters:
+      - name: schema_name
+        type: string
+        description: "Schema (library) containing the table (e.g., 'TOYSTORE', 'QIWS')."
+        required: true
+      - name: table_name
+        type: string
+        description: "Table name to inspect for MTIs."
+        required: true
+      - name: limit
+        type: integer
+        description: "Maximum number of MTI entries to return."
+        default: 50
+    statement: |
+      SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_PARTITION,
+             STATE, KEYS, KEY_DEFINITION,
+             REFERENCE_COUNT, MTI_SIZE,
+             CREATE_TIME, LAST_BUILD_START_TIME, LAST_BUILD_END_TIME,
+             REUSABLE, SPARSE
+        FROM TABLE(QSYS2.MTI_INFO(
+          UPPER(:schema_name), UPPER(:table_name)))
+        ORDER BY REFERENCE_COUNT DESC
+        FETCH FIRST :limit ROWS ONLY
+    security:
+      readOnly: true
+    annotations:
+      readOnlyHint: true
+      idempotentHint: true
+      domain: "db-performance"
+      category: "mti-analysis"
+
+toolsets:
+  db_performance:
+    title: "Database Performance"
+    description: "Read-only tools for monitoring database performance, query supervisors, active queries, and maintained temporary indexes."
+    tools:
+      - get_database_monitor_info
+      - get_query_supervisor_thresholds
+      - get_active_query_info
+      - get_mti_info

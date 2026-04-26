@@ -1,0 +1,475 @@
+"""Tier 3 HTTP tests: ``auth.middleware.APIKeyAuthMiddleware`` dispatch.
+
+Each test below maps to one branch of ``dispatch()`` (see
+``auth/middleware.py:262-365``). We use FastAPI's TestClient against a
+minimal app with the real middleware installed.
+
+The 14 branches covered:
+
+| Branch                                            | Status | Test                                            |
+|---------------------------------------------------|--------|-------------------------------------------------|
+| AUTH_ENABLED!=true                                | 200    | TestDisabled.test_no_auth_required              |
+| Exempt path (/health)                             | 200    | TestExemptPaths.test_health_exempt              |
+| Exempt path (/docs)                               | 307/200| TestExemptPaths.test_docs_exempt                |
+| OPTIONS request                                   | 200    | TestExemptPaths.test_options_exempt             |
+| Missing Authorization header                      | 401    | TestAuthFailures.test_no_header_returns_401     |
+| Empty bearer token                                | 401    | TestAuthFailures.test_empty_bearer_returns_401  |
+| Invalid token                                     | 401    | TestAuthFailures.test_invalid_token_returns_401 |
+| IP rate-limited                                   | 429    | TestRateLimit.test_ip_rate_limit_returns_429    |
+| Per-key rate-limited                              | 429    | TestRateLimit.test_per_key_rate_limit_returns_429|
+| OS_SECURITY_KEY legacy match                      | 200    | TestLegacy.test_os_security_key_works           |
+| Valid API key                                     | 200    | TestSuccess.test_valid_key_returns_200          |
+| MCP_AUTH_MODE=ibmi + connection ok                | 200+H  | TestMcpMode.test_status_header_ok               |
+| MCP_AUTH_MODE=ibmi + invalid x-system-connection  | 400    | TestMcpMode.test_invalid_connection_returns_400 |
+| MCP_AUTH_MODE=ibmi + no default connection        | 200+H  | TestMcpMode.test_no_connection_status           |
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+# ---------------------------------------------------------------------------
+# Helpers — keep test setup thin and readable
+# ---------------------------------------------------------------------------
+
+
+def _patch_middleware(
+    auth_service: MagicMock | None = None,
+    rate_limiter: MagicMock | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[Any, Any, Any]:
+    """Return a (env_patch, svc_patch, rl_patch) tuple of context managers."""
+    return (
+        patch.dict(os.environ, env or {}, clear=False),
+        patch("auth.middleware.AuthService", return_value=auth_service or MagicMock()),
+        patch("auth.middleware.RateLimiter", return_value=rate_limiter or MagicMock()),
+    )
+
+
+def _valid_key_meta() -> dict[str, Any]:
+    return {
+        "id": uuid4(),
+        "name": "test",
+        "key_prefix": "ixr_test1234",
+        "scopes": ["agents:run"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# AUTH_ENABLED=false → passthrough
+# ---------------------------------------------------------------------------
+
+
+class TestDisabled:
+    def test_no_auth_required(self, build_app) -> None:
+        with patch.dict(os.environ, {"AUTH_ENABLED": "false"}, clear=False):
+            client = TestClient(build_app())
+            resp = client.get("/protected")
+        assert resp.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Exempt paths
+# ---------------------------------------------------------------------------
+
+
+class TestExemptPaths:
+    def test_health_exempt(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get("/health")
+        assert resp.status_code == 200
+
+    def test_docs_exempt(self, build_app, mock_auth_service, mock_rate_limiter) -> None:
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get("/docs")
+        # FastAPI returns the Swagger HTML at /docs (200) or might redirect
+        assert resp.status_code in (200, 307)
+
+    def test_options_exempt(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.options("/protected")
+        # OPTIONS is exempt regardless of auth
+        assert resp.status_code in (200, 405)
+
+
+# ---------------------------------------------------------------------------
+# Auth failures
+# ---------------------------------------------------------------------------
+
+
+class TestAuthFailures:
+    def test_no_header_returns_401(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get("/protected")
+        assert resp.status_code == 401
+        assert resp.headers.get("WWW-Authenticate") == "Bearer"
+
+    def test_invalid_token_returns_401(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        mock_auth_service.verify_key.return_value = None
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get("/protected", headers={"Authorization": "Bearer bad-key"})
+        assert resp.status_code == 401
+        assert resp.headers.get("WWW-Authenticate") == "Bearer"
+
+    def test_empty_bearer_returns_401(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get("/protected", headers={"Authorization": "Bearer "})
+        assert resp.status_code == 401
+
+    def test_non_bearer_scheme_returns_401(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get("/protected", headers={"Authorization": "Basic abc"})
+        assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Rate limiting
+# ---------------------------------------------------------------------------
+
+
+class TestRateLimit:
+    def test_ip_rate_limit_returns_429(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        # IP bucket blocks immediately
+        mock_rate_limiter.check.return_value = (False, {"Retry-After": "60"})
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get(
+                "/protected", headers={"Authorization": "Bearer some-key"}
+            )
+        assert resp.status_code == 429
+        assert resp.headers.get("Retry-After") == "60"
+
+    def test_per_key_rate_limit_returns_429(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        """IP bucket allows; per-key bucket blocks after authentication."""
+        # First call (IP bucket) allows, second call (per-key) blocks
+        mock_rate_limiter.check.side_effect = [
+            (True, {}),
+            (False, {"Retry-After": "30"}),
+        ]
+        mock_auth_service.verify_key.return_value = _valid_key_meta()
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get(
+                "/protected", headers={"Authorization": "Bearer good-key"}
+            )
+        assert resp.status_code == 429
+        # Per-key rate-limit is checked AFTER auth, so verify_key was called
+        mock_auth_service.verify_key.assert_called_once_with("good-key")
+
+
+# ---------------------------------------------------------------------------
+# OS_SECURITY_KEY legacy fallback
+# ---------------------------------------------------------------------------
+
+
+class TestLegacy:
+    def test_os_security_key_works(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        # API key lookup fails; legacy key matches
+        mock_auth_service.verify_key.return_value = None
+        env, svc, rl = _patch_middleware(
+            mock_auth_service,
+            mock_rate_limiter,
+            {"AUTH_ENABLED": "true", "OS_SECURITY_KEY": "my-legacy-secret"},
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get(
+                "/protected", headers={"Authorization": "Bearer my-legacy-secret"}
+            )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["user_id"] == "__legacy__"
+        assert "admin" in body["scopes"]
+
+
+# ---------------------------------------------------------------------------
+# Success path
+# ---------------------------------------------------------------------------
+
+
+class TestSuccess:
+    def test_valid_key_returns_200(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        meta = _valid_key_meta()
+        mock_auth_service.verify_key.return_value = meta
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            resp = client.get(
+                "/protected", headers={"Authorization": "Bearer valid-key"}
+            )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["authenticated"] is True
+        assert body["user_id"] == str(meta["id"])
+        assert body["scopes"] == meta["scopes"]
+
+
+# ---------------------------------------------------------------------------
+# MCP_AUTH_MODE=ibmi — multi-user mode
+# ---------------------------------------------------------------------------
+
+
+class TestMcpMode:
+    """Multi-user mode adds connection resolution + X-MCP-Auth-Status header."""
+
+    def _patch_for_mcp(
+        self,
+        env_extra: dict[str, str] | None = None,
+        connection: dict[str, Any] | None = None,
+        connection_by_name: dict[str, Any] | None = None,
+        token_value: str | None = "fake-token",
+    ) -> Any:
+        """Return a single context manager that sets env + patches services."""
+        from contextlib import ExitStack
+        from cryptography.fernet import Fernet
+
+        env = {
+            "AUTH_ENABLED": "true",
+            "MCP_AUTH_MODE": "ibmi",
+            "AUTH_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+        }
+        env.update(env_extra or {})
+
+        # AuthService mock — verify_key returns valid meta
+        auth_svc = MagicMock()
+        auth_svc.verify_key.return_value = _valid_key_meta()
+
+        # RateLimiter mock — always allow
+        rl = MagicMock()
+        rl.check.return_value = (True, {})
+
+        # ConnectionsService mock
+        conn_svc = MagicMock()
+        if connection_by_name is not None:
+            conn_svc.get_connection_by_name.return_value = connection_by_name
+            conn_svc.get_connection.return_value = None
+        elif connection is not None:
+            conn_svc.get_connection.return_value = connection
+            conn_svc.get_connection_by_name.return_value = None
+        else:
+            conn_svc.get_connection.return_value = None
+            conn_svc.get_connection_by_name.return_value = None
+        conn_svc.get_default_connection.return_value = (
+            connection if connection is not None else None
+        )
+        conn_svc.get_connection_credentials.return_value = (
+            {"host": "h", "port": "8076", "user": "u", "password": "p"}
+            if connection is not None
+            else None
+        )
+
+        # Token manager mock — async get_token
+        token_mgr = MagicMock()
+
+        async def _get_token(**kwargs):  # type: ignore[no-untyped-def]
+            if token_value is None:
+                raise RuntimeError("simulated token failure")
+            return token_value
+
+        token_mgr.get_token = _get_token
+
+        # MCP_AUTH_MODE is read at import time of auth.context — re-import
+        # via patch.dict + a reload-equivalent stub: patch the module-level
+        # constant directly.
+        stack = ExitStack()
+        stack.enter_context(patch.dict(os.environ, env, clear=False))
+        stack.enter_context(patch("auth.middleware.MCP_AUTH_MODE", "ibmi"))
+        stack.enter_context(patch("auth.middleware.AuthService", return_value=auth_svc))
+        stack.enter_context(patch("auth.middleware.RateLimiter", return_value=rl))
+        stack.enter_context(
+            patch("auth.connections.ConnectionsService", return_value=conn_svc)
+        )
+        stack.enter_context(
+            patch("auth.mcp_tokens.get_token_manager", return_value=token_mgr)
+        )
+        return stack
+
+    def test_status_header_ok(self, build_app) -> None:
+        meta = _valid_key_meta()
+        connection = {"id": str(uuid4()), "name": "ibm-prod"}
+        with self._patch_for_mcp(connection=connection):
+            client = TestClient(build_app())
+            resp = client.get("/protected", headers={"Authorization": "Bearer good"})
+        assert resp.status_code == 200
+        assert resp.headers.get("X-MCP-Auth-Status") == "ok"
+        _ = meta
+
+    def test_invalid_connection_returns_400(self, build_app) -> None:
+        # Pass a connection header that doesn't resolve
+        with self._patch_for_mcp(connection=None):
+            client = TestClient(build_app())
+            resp = client.get(
+                "/protected",
+                headers={
+                    "Authorization": "Bearer good",
+                    "x-system-connection": "unknown-name",
+                },
+            )
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["x_mcp_auth_status"] == "invalid-connection"
+
+    def test_no_connection_status(self, build_app) -> None:
+        # No header, no default connection → "no-connection"
+        with self._patch_for_mcp(connection=None):
+            client = TestClient(build_app())
+            resp = client.get("/protected", headers={"Authorization": "Bearer good"})
+        assert resp.status_code == 200
+        assert resp.headers.get("X-MCP-Auth-Status") == "no-connection"
+
+
+# ---------------------------------------------------------------------------
+# MCP_AUTH_MODE=ibmi initialization failure (missing AUTH_ENCRYPTION_KEY)
+# ---------------------------------------------------------------------------
+
+
+class TestInitializationFailure:
+    def test_missing_encryption_key_logs_error(
+        self, build_app, mock_auth_service, mock_rate_limiter, monkeypatch, caplog
+    ) -> None:
+        """When MCP_AUTH_MODE=ibmi but AUTH_ENCRYPTION_KEY is missing,
+        ``_lazy_init`` logs the diagnostic and the request still proceeds
+        through the standard auth path (no MCP token resolution)."""
+        import logging
+
+        monkeypatch.delenv("AUTH_ENCRYPTION_KEY", raising=False)
+        with (
+            patch.dict(os.environ, {"AUTH_ENABLED": "true"}, clear=False),
+            patch("auth.middleware.MCP_AUTH_MODE", "ibmi"),
+            patch("auth.middleware.AuthService", return_value=mock_auth_service),
+            patch("auth.middleware.RateLimiter", return_value=mock_rate_limiter),
+            caplog.at_level(logging.ERROR),
+        ):
+            client = TestClient(build_app())
+            client.get("/protected", headers={"Authorization": "Bearer x"})
+        # The middleware logged the encryption key requirement
+        assert any("AUTH_ENCRYPTION_KEY" in r.message for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# Path stripping (/health/ → /health)
+# ---------------------------------------------------------------------------
+
+
+class TestPathHandling:
+    def test_trailing_slash_treated_as_exempt(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app())
+            # /health/ should still hit the exemption (rstrip"/")
+            resp = client.get("/health/")
+        # FastAPI may 307 redirect /health/ to /health, but the middleware
+        # exempts both before any redirect handling.
+        assert resp.status_code in (200, 307, 404)
+
+
+# ---------------------------------------------------------------------------
+# Helper-method extractions are covered indirectly above. Sanity: verify
+# that _check_rate_limit and _authenticate are still importable.
+# ---------------------------------------------------------------------------
+
+
+class TestHelperExtractions:
+    def test_check_rate_limit_attribute_present(self) -> None:
+        from auth.middleware import APIKeyAuthMiddleware
+
+        assert hasattr(APIKeyAuthMiddleware, "_check_rate_limit")
+        assert hasattr(APIKeyAuthMiddleware, "_authenticate")
+
+    def test_authenticate_returns_none_when_service_missing(self) -> None:
+        """Direct unit invocation of _authenticate against a stubbed instance."""
+        from auth.middleware import APIKeyAuthMiddleware
+
+        instance = APIKeyAuthMiddleware.__new__(APIKeyAuthMiddleware)
+        instance._auth_service = None
+        assert instance._authenticate("anything") is None
+
+
+@pytest.mark.parametrize(
+    "method,path,expected_one_of",
+    [
+        ("GET", "/health", (200,)),
+        ("GET", "/healthz", (200, 404)),  # /healthz isn't routed in our app
+        ("GET", "/openapi.json", (200,)),
+        ("GET", "/favicon.ico", (404,)),  # exempt but not routed
+        ("OPTIONS", "/protected", (200, 405)),
+    ],
+)
+def test_exempt_combinations(
+    build_app, mock_auth_service, mock_rate_limiter, method, path, expected_one_of
+) -> None:
+    """All exempt paths/methods bypass auth (no 401, regardless of routing)."""
+    env, svc, rl = _patch_middleware(
+        mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+    )
+    with env, svc, rl:
+        client = TestClient(build_app())
+        resp = client.request(method, path)
+    assert resp.status_code in expected_one_of

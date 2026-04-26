@@ -9,21 +9,22 @@ Pattern adapted from Dash's semantic_model.py (JSON -> prompt injection).
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from knowledge.security.paths import ATTACK_VECTORS_DIR, SERVICES_DIR
 
 
-def load_attack_vectors() -> list[dict]:
+def load_attack_vectors() -> list[dict[str, Any]]:
     """Load all attack vector definitions from JSON files."""
-    vectors = []
-    for path in sorted(ATTACK_VECTORS_DIR.glob("*.json")):
-        vectors.append(json.loads(path.read_text(encoding="utf-8")))
-    return vectors
+    return [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in sorted(ATTACK_VECTORS_DIR.glob("*.json"))
+    ]
 
 
-def load_services() -> dict[str, list[dict]]:
+def load_services() -> dict[str, list[dict[str, Any]]]:
     """Load all SQL service metadata grouped by category."""
-    services: dict[str, list[dict]] = {}
+    services: dict[str, list[dict[str, Any]]] = {}
     for path in sorted(SERVICES_DIR.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         services[data["category"]] = data["services"]
