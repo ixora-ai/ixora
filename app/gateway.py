@@ -113,7 +113,7 @@ base_app.include_router(auth_router)
 agent_os = AgentOS(
     name="Ixora Gateway",
     db=get_postgres_db(),
-    agents=remote_agents,
+    agents=remote_agents,  # type: ignore[arg-type]
     base_app=base_app,
     tracing=getenv("AGNO_TRACING", "true").lower() in ("true", "1", "yes"),
 )
