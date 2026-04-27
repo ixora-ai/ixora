@@ -103,7 +103,9 @@ LEARNING_SKILLS = [
 ]
 
 skills = Skills(
-    loaders=[LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in LEARNING_SKILLS]
+    loaders=[
+        LocalSkills(str(SKILLS_DIR / skill_name)) for skill_name in LEARNING_SKILLS
+    ]
 )
 
 # =============================================================================
