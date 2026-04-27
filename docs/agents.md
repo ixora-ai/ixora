@@ -108,6 +108,7 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 | `ibmi-sql-service-guide` | SQL Service Guide | Operations | `agents/sql_service_guide.py` | `sysadmin` |
 | `ibmi-text2sql` | IBM i Text-to-SQL Agent | Database | `agents/text2sql.py` | `sql` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | Documentation (RAG) | `agents/knowledge_agent.py` | `knowledge` |
+| `ibmi-learning` (experimental) | IBM i Learning Agent | Education / expo demo | `agents/experimental/ibmi_learning.py` | `ibmi` (shared) |
 
 ### IBM i Security Agent
 
@@ -150,6 +151,16 @@ Translates natural language questions into Db2 for i SQL queries — schema expl
 Answers IBM i questions by retrieving documentation via 10 RAG tools backed by an OpenSearch API. Follows a phased search strategy (locate → orient → read → synthesize) adapted to question complexity.
 
 **Tools:** `semantic_search`, `keyword_search`, `hybrid_search`, `search_headings`, `get_chunk`, `get_neighbors`, `get_section`, `get_outline`, `search_in_document`, `advanced_search`
+
+### IBM i Learning Agent (experimental)
+
+Expo-floor agent that teaches IBM i concepts in plain language, runs SQL on demand, and *learns from visitors* by capturing the hidden gems, gotchas, and fun facts they share. Visitor-contributed entries are persisted via explicit `save_learning` calls tagged `[expo-gem]` so future visitors can be cited the wisdom of the previous booth conversation. Gated by `IXORA_ENABLE_LEARNING_DEMO=true` and not wired into team routing — invoke it directly by agent ID.
+
+**Toolsets:** `sysadmin_discovery`, `sysadmin_browse`, `sysadmin_search`, `db_application`, full SQL suite (`SQL_TOOLS`), Exa web search
+
+**Skills:** `schema-exploration`, `ibmi-concepts-learning`
+
+**Notable config:** All learning stores set to `LearningMode.AGENTIC` with Haiku as the extraction model (kept inline in the agent file). Agno followups enabled (`followups=True`, `num_followups=2`, Haiku `followup_model`) so the agent can suggest one clarifying question per visitor-shared gem before persisting it.
 
 ## Workflow Agents
 
