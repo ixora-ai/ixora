@@ -783,3 +783,316 @@ def test_list_tools_scope_via_dependencies_toolsets(
     assert env["ok"] is True
     assert env["data"]["source"] == "scope"
     assert env["data"]["toolsets"] == ["performance"]
+
+
+# ---------------------------------------------------------------------
+# §K  validate_and_run_sql — validate-then-execute composition
+# ---------------------------------------------------------------------
+
+
+def _record_runs(
+    monkeypatch: pytest.MonkeyPatch,
+    responses: list[_CompletedProcess],
+) -> list[list[str]]:
+    """Install a subprocess.run stub that returns ``responses`` in order
+    and records each invocation's argv. Raises if called more times than
+    responses provided — that indicates an unexpected extra dispatch.
+    """
+    captured: list[list[str]] = []
+    iterator = iter(responses)
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> _CompletedProcess:
+        captured.append(list(cmd))
+        try:
+            return next(iterator)
+        except StopIteration as exc:
+            raise AssertionError(
+                f"subprocess.run called {len(captured)} times; "
+                f"only {len(responses)} responses queued"
+            ) from exc
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    return captured
+
+
+def test_validate_and_run_sql_happy_path_runs_both_steps(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validation OK → execute runs; two subprocess calls in order."""
+    validate_envelope = {
+        "ok": True,
+        "command": "validate_sql",
+        "data": {"valid": True},
+    }
+    execute_envelope = {
+        "ok": True,
+        "command": "execute_sql",
+        "data": [{"COL": 1}],
+        "meta": {"rows": 1},
+    }
+    captured = _record_runs(
+        monkeypatch,
+        [
+            _CompletedProcess(stdout=json.dumps(validate_envelope), returncode=0),
+            _CompletedProcess(stdout=json.dumps(execute_envelope), returncode=0),
+        ],
+    )
+
+    env = toolkit.validate_and_run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+
+    assert len(captured) == 2
+
+    # Step 1: ``ibmi validate <statement> --format json``
+    validate_cmd = captured[0]
+    assert "validate" in validate_cmd
+    assert "SELECT 1 FROM SYSIBM.SYSDUMMY1" in validate_cmd
+
+    # Step 2: ``ibmi sql <statement> --read-only --format json``
+    execute_cmd = captured[1]
+    assert "sql" in execute_cmd
+    assert "SELECT 1 FROM SYSIBM.SYSDUMMY1" in execute_cmd
+    assert "--read-only" in execute_cmd
+
+    # Returned envelope is the EXECUTE result, tagged as run_sql (not
+    # validate_and_run_sql) because dispatch uses the underlying CommandSpec.
+    assert env["ok"] is True
+    assert env["data"] == [{"COL": 1}]
+    assert env["ixora"]["tool"] == "run_sql"
+
+
+def test_validate_and_run_sql_validation_failure_skips_execute(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validation NOT OK → execute is skipped; envelope returned verbatim."""
+    validation_failure = {
+        "ok": False,
+        "command": "validate_sql",
+        "error": {"code": "SQL_PARSE_ERROR", "message": "syntax error near WHRE"},
+        "ixora": {"tool": "validate_sql", "source": "cli"},
+    }
+    captured = _record_runs(
+        monkeypatch,
+        [_CompletedProcess(stdout=json.dumps(validation_failure), returncode=3)],
+    )
+
+    env = toolkit.validate_and_run_sql("SELCT 1 WHRE 1=1")
+
+    # Exactly ONE subprocess call — execute path was short-circuited.
+    assert len(captured) == 1
+    assert "validate" in captured[0]
+
+    # Validation envelope is returned UNCHANGED — no rewrap, no command swap.
+    # The agent surface intentionally surfaces validate's error as-is so the
+    # LLM can see which step failed.
+    assert env["ok"] is False
+    assert env["error"]["code"] == "SQL_PARSE_ERROR"
+    assert env["command"] == "validate_sql"
+    assert env["ixora"]["tool"] == "validate_sql"
+
+
+def test_validate_and_run_sql_runtime_error_in_validate_skips_execute(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate-step timeout/CLI-not-found also short-circuits the execute."""
+    call_count = {"n": 0}
+
+    def _fake_run(*_a: Any, **_kw: Any) -> _CompletedProcess:
+        call_count["n"] += 1
+        raise subprocess.TimeoutExpired(cmd="ibmi", timeout=1)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    env = toolkit.validate_and_run_sql("SELECT 1")
+
+    # Only validate was attempted; the synthesized timeout envelope's
+    # ``ok: False`` triggers early-return before any execute dispatch.
+    assert call_count["n"] == 1
+    assert env["ok"] is False
+    assert env["error"]["code"] == RUNTIME_CLI_TIMEOUT
+    # Tagged as validate_sql — execute never ran, so the run_sql tag
+    # never gets applied.
+    assert env["ixora"]["tool"] == "validate_sql"
+
+
+def test_validate_and_run_sql_treats_missing_ok_field_as_failure(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Defensive: if validate returns an envelope without ``ok``, do NOT execute.
+
+    The implementation uses ``validation_env.get("ok", False)``; this test
+    locks in the fail-closed default so a future refactor that loses the
+    default can't accidentally bypass validation.
+    """
+    # Parsable JSON envelope but missing the ``ok`` key entirely.
+    weird_envelope = {"command": "validate_sql", "data": {}}
+    captured = _record_runs(
+        monkeypatch,
+        [_CompletedProcess(stdout=json.dumps(weird_envelope), returncode=0)],
+    )
+
+    env = toolkit.validate_and_run_sql("SELECT 1")
+
+    # Execute was NOT called.
+    assert len(captured) == 1
+    # The malformed envelope is returned to the caller unchanged.
+    assert env.get("ok") in (False, None)
+
+
+def test_validate_and_run_sql_envelope_parse_failure_in_validate_skips_execute(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the CLI emits garbage during validate, execute must NOT run.
+
+    Parse failure synthesizes ``ok: False`` with code ENVELOPE_PARSE_FAILURE;
+    validate_and_run_sql treats that as a validation failure.
+    """
+    captured = _record_runs(
+        monkeypatch,
+        [_CompletedProcess(stdout="not json", returncode=0)],
+    )
+
+    env = toolkit.validate_and_run_sql("SELECT 1")
+
+    assert len(captured) == 1
+    assert env["ok"] is False
+    assert env["error"]["code"] == ENVELOPE_PARSE_FAILURE
+
+
+def test_validate_and_run_sql_execute_failure_propagates(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate OK, execute fails → execute envelope is returned as-is."""
+    validate_envelope = {
+        "ok": True,
+        "command": "validate_sql",
+        "data": {"valid": True},
+    }
+    execute_failure = {
+        "ok": False,
+        "command": "execute_sql",
+        "error": {"code": "SQL_RUNTIME", "message": "table locked"},
+    }
+    captured = _record_runs(
+        monkeypatch,
+        [
+            _CompletedProcess(stdout=json.dumps(validate_envelope), returncode=0),
+            _CompletedProcess(stdout=json.dumps(execute_failure), returncode=3),
+        ],
+    )
+
+    env = toolkit.validate_and_run_sql("SELECT * FROM LOCKED_TBL")
+
+    assert len(captured) == 2
+    assert env["ok"] is False
+    assert env["error"]["code"] == "SQL_RUNTIME"
+    # Execute step's tag — confirms second dispatch ran.
+    assert env["ixora"]["tool"] == "run_sql"
+
+
+def test_validate_and_run_sql_preserves_statement_with_quotes(
+    toolkit: IBMiCLITools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Statement is forwarded verbatim to BOTH steps — no escaping happens here.
+
+    SQL escaping is the CLI's responsibility (and the validate/sql
+    subcommands handle parameterization). The Python wrapper just
+    passes argv through.
+    """
+    statement = "SELECT * FROM T WHERE NAME = 'O''Brien'"
+    captured = _record_runs(
+        monkeypatch,
+        [
+            _CompletedProcess(
+                stdout=json.dumps({"ok": True, "command": "validate_sql"}),
+                returncode=0,
+            ),
+            _CompletedProcess(
+                stdout=json.dumps({"ok": True, "command": "execute_sql", "data": []}),
+                returncode=0,
+            ),
+        ],
+    )
+
+    toolkit.validate_and_run_sql(statement)
+
+    # Both subprocess invocations carry the unmodified statement.
+    assert statement in captured[0]
+    assert statement in captured[1]
+
+
+# ---------------------------------------------------------------------
+# §L  Toolkit registration: run_sql unregistered, surface contract
+# ---------------------------------------------------------------------
+
+
+def test_run_sql_is_not_registered_as_agent_tool(toolkit: IBMiCLITools) -> None:
+    """run_sql exists on the class but is NOT in the LLM-facing function set."""
+    # Method is still callable in Python (internal/test surface).
+    assert callable(toolkit.run_sql)
+    # But the Agno Function registry does not expose it.
+    assert "run_sql" not in toolkit.functions
+
+
+def test_validate_and_run_sql_is_registered_with_confirmation(
+    toolkit: IBMiCLITools,
+) -> None:
+    """validate_and_run_sql is the LLM-facing SQL entrypoint and gated."""
+    fn = toolkit.functions.get("validate_and_run_sql")
+    assert fn is not None
+    # Agno marks confirmation-gated tools via the function attribute the
+    # base Toolkit sets when ``requires_confirmation_tools`` includes it.
+    assert getattr(fn, "requires_confirmation", False) is True
+
+
+def test_run_cl_remains_confirmation_gated(toolkit: IBMiCLITools) -> None:
+    """Regression guard: refactor preserved run_cl in the confirmation list."""
+    fn = toolkit.functions.get("run_cl")
+    assert fn is not None
+    assert getattr(fn, "requires_confirmation", False) is True
+
+
+# ---------------------------------------------------------------------
+# §M  enable_yaml_tools flag — opt-out of describe_tool/run_tool/list_tools
+# ---------------------------------------------------------------------
+
+
+def test_enable_yaml_tools_default_exposes_yaml_surface() -> None:
+    """Default kwargs keep the YAML-tool surface exposed."""
+    tk = IBMiCLITools()
+
+    for name in ("describe_tool", "run_tool", "list_tools"):
+        assert name in tk.functions, f"{name} should be registered by default"
+
+
+def test_enable_yaml_tools_false_hides_yaml_surface() -> None:
+    """enable_yaml_tools=False removes the discovery/dispatch trio."""
+    tk = IBMiCLITools(enable_yaml_tools=False)
+
+    for name in ("describe_tool", "run_tool", "list_tools"):
+        assert name not in tk.functions, (
+            f"{name} should be hidden when enable_yaml_tools=False"
+        )
+
+    # Core SQL/CL surface is unaffected.
+    assert "validate_and_run_sql" in tk.functions
+    assert "run_cl" in tk.functions
+
+
+def test_enable_yaml_tools_false_skips_pre_hook_wiring_safely() -> None:
+    """When run_tool isn't registered, the pre_hook wiring is a no-op.
+
+    Regression: the constructor guards ``self.functions.get('run_tool')``
+    against None; this asserts the guard holds (no AttributeError on init).
+    """
+    # The constructor itself must not raise.
+    tk = IBMiCLITools(enable_yaml_tools=False)
+
+    # And no orphaned hook attribute is left dangling.
+    assert tk.functions.get("run_tool") is None

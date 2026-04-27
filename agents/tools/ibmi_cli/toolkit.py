@@ -118,6 +118,7 @@ class IBMiCLITools(Toolkit):
         tools_dir: str | None = None,
         system: str | None = None,
         toolsets: list[str] | None = None,
+        enable_yaml_tools: bool = True,
         enable_pase: bool = False,
         **kwargs: Any,
     ) -> None:
@@ -147,10 +148,14 @@ class IBMiCLITools(Toolkit):
         # allowlist that cleanly separates reads from writes for PASE.
         self.enable_pase = enable_pase
 
-        exposed_tools: list[Any] = [
-            self.run_sql,
-            self.run_tool,
-            self.describe_tool,
+        # NOTE: ``self.run_sql`` is intentionally NOT registered with the
+        # toolkit. It remains defined on the class so internal callers and
+        # tests can invoke it directly, but the LLM-facing surface uses
+        # ``validate_and_run_sql`` exclusively — that path runs ``validate_sql``
+        # first and is gated by ``requires_confirmation_tools``. Exposing
+        # both would let the model bypass validation + confirmation by
+        # picking the simpler entrypoint.
+        tools: list[Any] = [
             self.run_cl,
             self.list_schemas,
             self.list_tables,
@@ -158,16 +163,25 @@ class IBMiCLITools(Toolkit):
             self.describe,
             self.validate_sql,
             self.discover_services,
-            self.list_tools,
+            self.validate_and_run_sql,
         ]
-        confirmation_tools: list[str] = ["run_sql", "run_cl"]
+        if enable_yaml_tools:
+            tools.extend(
+                [
+                    self.describe_tool,
+                    self.run_tool,
+                    self.list_tools,
+                ]
+            )
+
+        confirmation_tools: list[str] = ["validate_and_run_sql", "run_cl"]
         if self.enable_pase:
-            exposed_tools.insert(4, self.run_pase)  # after run_cl
+            tools.append(self.run_pase)
             confirmation_tools.append("run_pase")
 
         super().__init__(
             name="ibmi_cli",
-            tools=exposed_tools,
+            tools=tools,
             requires_confirmation_tools=confirmation_tools,
             **kwargs,
         )
@@ -371,9 +385,12 @@ class IBMiCLITools(Toolkit):
     # ------------------------------------------------------------------
 
     def run_sql(self, statement: str) -> Envelope:
-        """Execute a SQL statement against the IBM i system.
+        """Execute a SQL statement against the IBM i system (read-only).
 
-        Runs in read-only mode. Requires user confirmation.
+        NOT registered with the toolkit — see the ``__init__`` note.
+        The LLM-facing surface is :meth:`validate_and_run_sql`, which
+        runs ``validate_sql`` first and is gated by confirmation.
+        Kept for internal callers and tests that need direct dispatch.
 
         Args:
             statement: The SQL statement to execute.
@@ -382,6 +399,33 @@ class IBMiCLITools(Toolkit):
             Envelope with rows on success or a canonical error on
             failure.
         """
+        return self._dispatch(
+            CommandSpec(
+                tool_name="run_sql",
+                argv=("sql", statement, "--read-only"),
+            )
+        )
+
+    def validate_and_run_sql(self, statement: str) -> Envelope:
+        """Validate a SQL statement and execute it if valid (read-only).
+
+        Runs :meth:`validate_sql` first. If validation fails, returns
+        the validation envelope unchanged and skips execution. If it
+        succeeds, dispatches the statement in read-only mode. Requires
+        user confirmation. Two subprocess calls per invocation on the
+        happy path; one on the failure path.
+
+        Args:
+            statement: The SQL statement to validate and execute.
+
+        Returns:
+            Envelope with rows on success, the validation error envelope
+            if validation fails, or a canonical error on dispatch failure.
+        """
+        validation_env = self.validate_sql(statement)
+        if not validation_env.get("ok", False):
+            return validation_env
+
         return self._dispatch(
             CommandSpec(
                 tool_name="run_sql",
