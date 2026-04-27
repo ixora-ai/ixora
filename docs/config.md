@@ -60,6 +60,7 @@ Read by `app/registry.py` at startup. Flipping either requires `docker compose r
 |---|---|---|---|---|---|
 | `IXORA_ENABLE_BUILDER` | `true` (local Docker & ixora-cli) · unset on Railway | local · cli | Enables the Agent Builder meta-agent that can draft new agents at runtime. Hardcoded `true` in `compose.yaml:145`; defaults to `true` in the ixora-cli compose template. Not wired on Railway — see [`agent-builder.md`](agent-builder.md). | `true` | `app/registry.py` |
 | `IXORA_ENABLE_EXPERIMENTAL` | `true` (local Docker) · `false` (ixora-cli) | local · cli | Registers `agents/experimental/*` modules alongside production siblings. Used by CLI/Skills R&D (phase 04). **Default differs by context**: `compose.yaml` uses `${IXORA_ENABLE_EXPERIMENTAL:-true}`; the ixora-cli template uses `${IXORA_ENABLE_EXPERIMENTAL:-false}`. | `true` | `app/registry.py` |
+| `IXORA_ENABLE_LEARNING_DEMO` | unset | local · cli | Loads the experimental `ibmi-learning` agent (`agents/experimental/ibmi_learning.py`) — the expo-floor agent that teaches IBM i basics and captures visitor-contributed "gems / gotchas / fun facts" via explicit `save_learning` calls. Not wired into team routing. | `true` | `app/registry.py` |
 
 ### Database
 

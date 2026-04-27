@@ -132,6 +132,9 @@ _AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
 #   IXORA_ENABLE_EXPERIMENTAL: experimental CLI/Skills R&D variants;
 #       coexist with production agents for A/B experimentation. Not wired
 #       into team routing (teams/ibmi_team.py remains unchanged).
+#   IXORA_ENABLE_LEARNING_DEMO: experimental expo-floor IBM i Learning
+#       agent that captures user-contributed gems via save_learning. Not
+#       wired into team routing.
 _ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], ...] = (
     (
         "IXORA_ENABLE_BUILDER",
@@ -140,6 +143,10 @@ _ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], 
     (
         "IXORA_ENABLE_EXPERIMENTAL",
         ("agents.experimental.system_health_cli", "system_health_cli_agent", ()),
+    ),
+    (
+        "IXORA_ENABLE_LEARNING_DEMO",
+        ("agents.experimental.ibmi_learning", "ibmi_learning_agent", ()),
     ),
 )
 
