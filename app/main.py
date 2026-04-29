@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
+from app.mcp_async import register_async_tools
 from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
@@ -69,6 +70,16 @@ agent_os, _deployment = create_agent_os(
 )
 
 app = agent_os.get_app()
+
+# Extend Agno's MCP server with async kickoff + poll + cancel tools so MCP
+# clients with short per-call timeouts (e.g. Langflow, 30s) can still drive
+# long-running IBM i agents to completion. `_mcp_app` is populated inside
+# get_app(); registering after get_app() but before uvicorn starts serving
+# guarantees the new tools are visible to the first tools/list request.
+assert agent_os._mcp_app is not None, (
+    "MCP app must be initialised before registering async tools"
+)
+register_async_tools(agent_os._mcp_app.state.fastmcp_server, agent_os)
 
 if __name__ == "__main__":
     agent_os.serve(
