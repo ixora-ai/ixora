@@ -26,23 +26,19 @@ logger = logging.getLogger(__name__)
 ToolType: TypeAlias = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 
 
-def exa_tools() -> MCPTools:
+def exa_tools() -> MCPTools | None:
     """Exa search MCP tools for web research.
 
-    Always returns an ``MCPTools`` instance so call sites can wire it into an
-    agent unconditionally; the connection itself is lazy. When ``EXA_API_KEY``
-    is missing this logs a warning and the failure surfaces later at MCP
-    runtime rather than during agent construction.
-
-    Contrast with :func:`slack_tools`, which returns ``None`` on missing
-    credentials. The asymmetry is intentional: Slack is a local library import
-    (no remote handshake), so we can cleanly skip wiring it. Exa is a remote
-    MCP service and we defer its credential check to first use.
+    Returns ``None`` when ``EXA_API_KEY`` is unset so we don't try to connect to
+    ``mcp.exa.ai`` during AgentOS lifespan startup with credentials that will
+    fail. Pair with :func:`collect_tools` to drop the ``None`` from an agent's
+    tool list in one step — same pattern as :func:`slack_tools`.
     """
     if not EXA_API_KEY:
         logger.warning(
             "EXA_API_KEY is not set — Exa search tools will not be available."
         )
+        return None
     return MCPTools(url=EXA_MCP_URL, refresh_connection=True)
 
 
