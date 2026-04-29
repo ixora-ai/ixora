@@ -21,7 +21,6 @@ EXPECTED_TOOLS = [
     "list_sql_error_log",
     "parse_sql_statement",
     "get_sqlcode_info",
-    "delimit_name",
 ]
 
 
@@ -31,7 +30,7 @@ class TestDbApplicationToolInventory:
     def test_expected_tool_count(self) -> None:
         data = load_yaml(DB_APPLICATION_YAML)
         tools = get_all_tools_from_yaml(data)
-        assert len(tools) == 4, f"Expected 4 tools, got {len(tools)}"
+        assert len(tools) == 3, f"Expected 3 tools, got {len(tools)}"
 
     def test_expected_tool_names(self) -> None:
         data = load_yaml(DB_APPLICATION_YAML)

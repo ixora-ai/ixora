@@ -103,34 +103,11 @@ tools:
       domain: "db-application"
       category: "sqlcode-reference"
 
-  delimit_name:
-    source: ibmi-system
-    description: "Properly delimit a SQL identifier using QSYS2.DELIMIT_NAME. Takes a name and returns it quoted/delimited only if necessary (e.g., when it contains special characters or is a reserved word). Useful for generating safe dynamic SQL."
-    parameters:
-      - name: name_value
-        type: string
-        description: "The SQL name/identifier to delimit."
-        required: true
-    statement: |
-      SELECT :name_value AS ORIGINAL_NAME,
-             QSYS2.DELIMIT_NAME(:name_value) AS DELIMITED_NAME
-        FROM SYSIBM.SYSDUMMY1
-       ORDER BY 1
-       FETCH FIRST 1 ROW ONLY
-    security:
-      readOnly: true
-    annotations:
-      readOnlyHint: true
-      idempotentHint: true
-      domain: "db-application"
-      category: "sql-utilities"
-
 toolsets:
   db_application:
     title: "Database Application"
-    description: "Read-only tools for SQL error log analysis, statement parsing, SQLCODE lookup, and SQL name delimiting."
+    description: "Read-only tools for SQL error log analysis, statement parsing, and SQLCODE lookup."
     tools:
       - list_sql_error_log
       - parse_sql_statement
       - get_sqlcode_info
-      - delimit_name

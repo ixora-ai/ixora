@@ -510,12 +510,11 @@
     "tools": [
       "list_sql_error_log",
       "parse_sql_statement",
-      "get_sqlcode_info",
-      "delimit_name"
+      "get_sqlcode_info"
     ],
     "source": "db-application.yaml",
     "title": "Database Application",
-    "description": "Read-only tools for SQL error log analysis, statement parsing, SQLCODE lookup, and SQL name delimiting.",
+    "description": "Read-only tools for SQL error log analysis, statement parsing, and SQLCODE lookup.",
     "tool_metadata": {
       "list_sql_error_log": {
         "description": "Query the SQL error log from QSYS2.SQL_ERROR_LOG. Shows SQL errors recorded by the system including SQLCODE, SQLSTATE, program name, statement text, and timestamp. Use this to investigate application SQL failures and recurring error patterns.",
@@ -589,17 +588,6 @@
             "type": "integer",
             "description": "Maximum number of rows to return.",
             "default": 10
-          }
-        ]
-      },
-      "delimit_name": {
-        "description": "Properly delimit a SQL identifier using QSYS2.DELIMIT_NAME. Takes a name and returns it quoted/delimited only if necessary (e.g., when it contains special characters or is a reserved word). Useful for generating safe dynamic SQL.",
-        "parameters": [
-          {
-            "name": "name_value",
-            "type": "string",
-            "description": "The SQL name/identifier to delimit.",
-            "required": true
           }
         ]
       }
