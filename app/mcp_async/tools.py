@@ -215,7 +215,7 @@ async def _load_run(
         team = get_team_by_id(component_id, os.teams)
         if team is None or not isinstance(team, Team):
             raise ValueError(f"Team {component_id!r} not found")
-        run = await team.aget_run_output(run_id=run_id, session_id=session_id)
+        run = await team.aget_run_output(run_id=run_id, session_id=session_id)  # type: ignore[assignment]
     else:
         raise ValueError(
             f"component_type must be 'agent' or 'team', got {component_type!r}"
