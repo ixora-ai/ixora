@@ -72,7 +72,9 @@ app = agent_os.get_app()
 # long-running IBM i agents to completion. `_mcp_app` is populated inside
 # get_app(); registering after get_app() but before uvicorn starts serving
 # guarantees the new tools are visible to the first tools/list request.
-assert agent_os._mcp_app is not None, "MCP app must be initialised before registering async tools"
+assert agent_os._mcp_app is not None, (
+    "MCP app must be initialised before registering async tools"
+)
 register_async_tools(agent_os._mcp_app.state.fastmcp_server, agent_os)
 
 if __name__ == "__main__":
