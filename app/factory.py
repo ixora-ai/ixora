@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from os import getenv
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,44 @@ from db import get_postgres_db
 from registry import create_registry
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Context-provider lifespan — owns asetup/aclose for IxoraToolsetProviders
+# ---------------------------------------------------------------------------
+#
+# Built per agents.utils.context_provider's process-global registry. Loading
+# any agent module that calls `as_context_provider(...)` appends to that
+# registry; this lifespan iterates it once at startup and once at shutdown.
+# Keeping the calls on the lifespan task is required for MCP cancel-scope
+# safety — the anyio scopes that MCPTools/_connect creates must exit on the
+# same task that entered them.
+
+
+@asynccontextmanager
+async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Bring up and tear down every IxoraToolsetProvider in the registry.
+
+    Runs ``asetup`` for each provider concurrently with
+    ``return_exceptions=True`` so a single stuck toolkit never blocks
+    the others. Failures are already logged inside the provider; this
+    layer only enforces the gather semantics.
+    """
+    from agents.utils.context_provider import active_providers
+
+    providers = active_providers()
+    if providers:
+        await asyncio.gather(
+            *(p.asetup() for p in providers), return_exceptions=True
+        )
+    logger.info("MCP context providers ready: %d", len(providers))
+    try:
+        yield
+    finally:
+        if providers:
+            await asyncio.gather(
+                *(p.aclose() for p in providers), return_exceptions=True
+            )
 
 # ---------------------------------------------------------------------------
 # Log-level configuration (from LOG_LEVEL env var, default INFO)
@@ -117,6 +157,11 @@ def create_agent_os(
         "config": config_path,
         "enable_mcp_server": enable_mcp_server,
         "a2a_interface": a2a_interface,
+        # Owns asetup/aclose for every IxoraToolsetProvider that any
+        # loaded agent module registered via as_context_provider().
+        # Combined with AgentOS's other lifespans by agno's
+        # _combine_app_lifespans helper.
+        "lifespan": _context_provider_lifespan,
     }
     if base_app is not None:
         kwargs["base_app"] = base_app
