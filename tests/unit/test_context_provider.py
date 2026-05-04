@@ -329,9 +329,7 @@ async def test_lifecycle_swallows_toolkit_errors() -> None:
 
 def test_active_providers_returns_snapshot() -> None:
     assert cp.active_providers() == []
-    p = cp.as_context_provider(
-        _StubToolkit(), id="one", instructions="stub"
-    )
+    p = cp.as_context_provider(_StubToolkit(), id="one", instructions="stub")
     snap = cp.active_providers()
     assert snap == [p]
     # Snapshot — mutating it must not affect the registry.

@@ -55,9 +55,7 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     providers = active_providers()
     if providers:
-        await asyncio.gather(
-            *(p.asetup() for p in providers), return_exceptions=True
-        )
+        await asyncio.gather(*(p.asetup() for p in providers), return_exceptions=True)
     logger.info("MCP context providers ready: %d", len(providers))
     try:
         yield
@@ -66,6 +64,7 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await asyncio.gather(
                 *(p.aclose() for p in providers), return_exceptions=True
             )
+
 
 # ---------------------------------------------------------------------------
 # Log-level configuration (from LOG_LEVEL env var, default INFO)

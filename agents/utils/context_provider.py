@@ -83,9 +83,7 @@ class IBMiToolsetProvider(ContextProvider):
     # ContextProvider abstract methods
     # ------------------------------------------------------------------
 
-    def query(
-        self, question: str, *, run_context: RunContext | None = None
-    ) -> Answer:
+    def query(self, question: str, *, run_context: RunContext | None = None) -> Answer:
         raise NotImplementedError(
             f"{type(self).__name__} does not support sync query(); use aquery() "
             "(sub-agent runs and MCP sessions are async-only)."
@@ -105,9 +103,7 @@ class IBMiToolsetProvider(ContextProvider):
         return Answer(text=text or None)
 
     def status(self) -> Status:
-        return Status(
-            ok=True, detail=f"{len(self.toolkits)} toolkit(s) wrapped"
-        )
+        return Status(ok=True, detail=f"{len(self.toolkits)} toolkit(s) wrapped")
 
     async def astatus(self) -> Status:
         return self.status()
@@ -153,8 +149,7 @@ class IBMiToolsetProvider(ContextProvider):
                 await close()
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
-                    "IxoraToolsetProvider[%s]: toolkit %s close() raised "
-                    "%s: %s",
+                    "IxoraToolsetProvider[%s]: toolkit %s close() raised %s: %s",
                     self.id,
                     type(tk).__name__,
                     type(exc).__name__,
