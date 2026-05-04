@@ -146,20 +146,6 @@ system_health_agent = Agent(
 # =============================================================================
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
-#
-# Q3 (research/questions.md): how does deep_copy interact with the wrapped
-# tool? agno's _utils.deep_copy_field copies the tools list element-wise:
-# MCPTools instances are shared by reference; everything else gets
-# `copy.deepcopy`. The wrapped query_ibmi_health is a `Function` (returned
-# by ContextProvider._query_tool() via the @tool decorator) — it is NOT an
-# MCPTools subclass, so it falls into the deepcopy branch. The sub-agent
-# instance referenced by the @tool's closure is held on the provider, so
-# whether the deep-copied caller's tool talks to the same sub-agent or a
-# clone depends on whether `Function.__deepcopy__` follows that closure.
-# In practice the test in tests/unit/test_context_provider.py asserts the
-# observed behaviour; SUMMARY.md documents what we found. For local mode
-# this is safe either way (single MCP connection). For Railway mode we
-# rely on the contextvar spike (Q1) holding regardless.
 
 system_health_team_member = system_health_agent.deep_copy(
     update={

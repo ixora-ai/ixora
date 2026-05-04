@@ -50,10 +50,10 @@ ToolType = Any
 # The FastAPI lifespan walks this list at startup/shutdown to call
 # ``asetup``/``aclose`` on each one. Process-global is fine for the
 # pilot — a single AgentOS process owns all agents.
-_ACTIVE_PROVIDERS: list[IxoraToolsetProvider] = []
+_ACTIVE_PROVIDERS: list[IBMiToolsetProvider] = []
 
 
-class IxoraToolsetProvider(ContextProvider):
+class IBMiToolsetProvider(ContextProvider):
     """Wrap a list of already-built toolkits behind a sub-agent.
 
     The sub-agent owns the toolkits and the domain workflow prompt;
@@ -194,7 +194,7 @@ def as_context_provider(
     instructions: str,
     model: Model | None = None,
     name: str | None = None,
-) -> IxoraToolsetProvider:
+) -> IBMiToolsetProvider:
     """Wrap one or more toolkits behind a single ``query_<id>(question)`` tool.
 
     Args:
@@ -218,7 +218,7 @@ def as_context_provider(
     ``asetup``/``aclose`` into the FastAPI lifespan.
     """
     toolkits = list(tools) if isinstance(tools, list) else [tools]
-    provider = IxoraToolsetProvider(
+    provider = IBMiToolsetProvider(
         id=id,
         instructions=instructions,
         tools=toolkits,
@@ -229,6 +229,6 @@ def as_context_provider(
     return provider
 
 
-def active_providers() -> list[IxoraToolsetProvider]:
+def active_providers() -> list[IBMiToolsetProvider]:
     """Snapshot of providers that should be brought up by the lifespan."""
     return list(_ACTIVE_PROVIDERS)
