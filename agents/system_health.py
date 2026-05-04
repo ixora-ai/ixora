@@ -89,10 +89,6 @@ team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
 # =============================================================================
 # Tools — wrap the IBM i MCP bundle behind one query_ibmi_health(question)
 # =============================================================================
-#
-# The provider owns the sub-agent and exposes a single tool to the caller.
-# Exa stays flat to demonstrate mix-and-match (see seeds/context-providers-
-# scale-to-all-agents.md).
 
 ibmi_health_provider = as_context_provider(
     mcp_tools(
