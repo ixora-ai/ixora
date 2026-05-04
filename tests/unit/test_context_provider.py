@@ -244,3 +244,96 @@ async def test_asetup_aclose_proxy_to_toolkits() -> None:
     await provider.aclose()
     assert stub.connect_calls == 1
     assert stub.close_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Bonus — status / astatus report the wrapped toolkit count
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_status_and_astatus_report_toolkit_count() -> None:
+    provider = cp.as_context_provider(
+        [_StubToolkit(), _StubToolkit()],
+        id="multi",
+        instructions="stub",
+    )
+    sync = provider.status()
+    assert sync.ok is True
+    assert "2" in sync.detail
+
+    asyncs = await provider.astatus()
+    assert asyncs.ok is True
+    assert "2" in asyncs.detail
+
+
+# ---------------------------------------------------------------------------
+# Bonus — toolkits without connect/close are skipped silently
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_skips_toolkits_without_connect_or_close() -> None:
+    """Plain callables / Function-style tools have no connect/close.
+    The provider must skip them quietly (no ``getattr`` AttributeError).
+    """
+
+    def _plain_callable() -> None:  # pragma: no cover - never invoked
+        return None
+
+    provider = cp.as_context_provider(
+        _plain_callable,
+        id="plain",
+        instructions="stub",
+    )
+    await provider.asetup()
+    await provider.aclose()
+
+
+# ---------------------------------------------------------------------------
+# Bonus — toolkit connect/close errors are swallowed and logged
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_swallows_toolkit_errors() -> None:
+    """One bad toolkit must not block the rest. Provider logs and
+    moves on — verified by ``asetup``/``aclose`` returning normally.
+    """
+
+    class _BoomToolkit:
+        async def connect(self) -> None:
+            raise RuntimeError("boom-connect")
+
+        async def close(self) -> None:
+            raise RuntimeError("boom-close")
+
+    boom = _BoomToolkit()
+    good = _StubToolkit()
+    provider = cp.as_context_provider(
+        [boom, good],
+        id="boom",
+        instructions="stub",
+    )
+    await provider.asetup()
+    await provider.aclose()
+    # The good toolkit was still touched even though the boom one raised.
+    assert good.connect_calls == 1
+    assert good.close_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Bonus — active_providers() returns a snapshot of the registry
+# ---------------------------------------------------------------------------
+
+
+def test_active_providers_returns_snapshot() -> None:
+    assert cp.active_providers() == []
+    p = cp.as_context_provider(
+        _StubToolkit(), id="one", instructions="stub"
+    )
+    snap = cp.active_providers()
+    assert snap == [p]
+    # Snapshot — mutating it must not affect the registry.
+    snap.clear()
+    assert cp.active_providers() == [p]
