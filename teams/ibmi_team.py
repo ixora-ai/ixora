@@ -23,55 +23,16 @@ from agno.tools.mcp import MCPTools
 
 from agents.base import _TEAM_DEFAULTS, agent_db, get_model
 from agents.config import system_agent_id, system_agent_name
-from agents.db_explorer import db_explorer_agent
-from agents.db_performance import db_performance_agent
-from agents.knowledge_agent import knowledge_agent
-from agents.security_assistant import security_assistant
-from agents.sql_service_guide import sql_service_guide_agent
-from agents.system_config import system_config_agent
-from agents.system_health import system_health_agent
-from agents.text2sql import text2sql_agent
-from agents.work_management import work_management_agent
+from agents.db_explorer import db_explorer_team_member
+from agents.db_performance import db_performance_team_member
+from agents.knowledge_agent import knowledge_agent_team_member
+from agents.security_assistant import security_assistant_team_member
+from agents.sql_service_guide import sql_service_guide_team_member
+from agents.system_config import system_config_team_member
+from agents.system_health import system_health_team_member
+from agents.text2sql import text2sql_team_member
+from agents.work_management import work_management_team_member
 from learning import get_learning
-
-# =============================================================================
-# Member Configuration — Sonnet 4.6 (no agent IDs in team context)
-# =============================================================================
-
-MEMBER_MODEL = get_model(model_id="anthropic:claude-sonnet-4-6")
-
-
-def _team_member(agent: Agent) -> Agent:
-    """Create a team-variant: Sonnet 4.6, no ID conflicts, no tool confirmations.
-
-    Disables requires_confirmation_tools as workaround for os.agno.com routing
-    team continuations to /agents/ (404). See #4.
-    Members already validate SQL via validate_query before execute_sql.
-
-    NOTE: deep_copy shares MCPTools objects with the original agent. We must
-    replace the tools list with new MCPTools instances to avoid mutating the
-    original agent's confirmation config.
-    """
-    copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
-    if copy.tools and isinstance(copy.tools, list):
-        new_tools: list[Toolkit | Callable[..., Any] | Function | dict[str, Any]] = []
-        for tool in copy.tools:
-            if isinstance(tool, MCPTools):
-                new_mcp = MCPTools(
-                    url=tool.url,
-                    transport=tool.transport,
-                    timeout_seconds=tool.timeout_seconds,
-                    include_tools=list(tool.include_tools)
-                    if tool.include_tools
-                    else None,
-                    requires_confirmation_tools=[],
-                )
-                new_tools.append(new_mcp)
-            else:
-                new_tools.append(tool)
-        copy.tools = new_tools
-    return copy
-
 
 # =============================================================================
 # Team Configuration
@@ -178,15 +139,15 @@ ibmi_team = Team(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     members=[
-        _team_member(security_assistant),
-        _team_member(system_health_agent),
-        _team_member(db_explorer_agent),
-        _team_member(db_performance_agent),
-        _team_member(work_management_agent),
-        _team_member(system_config_agent),
-        _team_member(sql_service_guide_agent),
-        _team_member(text2sql_agent),
-        _team_member(knowledge_agent),
+        security_assistant_team_member,
+        system_health_team_member,
+        db_explorer_team_member,
+        db_performance_team_member,
+        work_management_team_member,
+        system_config_team_member,
+        sql_service_guide_team_member,
+        text2sql_team_member,
+        knowledge_agent_team_member,
     ],
     db=agent_db,
     enable_agentic_memory=True,
