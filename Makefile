@@ -4,9 +4,14 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db
+.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db
 
 help:
+	@echo "Quality targets:"
+	@echo "  make ruff               - lint with ruff"
+	@echo "  make mypy               - type-check with mypy"
+	@echo "  make lint               - ruff + mypy (CI validate gate)"
+	@echo ""
 	@echo "Test targets:"
 	@echo "  make test               - all tiers (requires Postgres for tier 2)"
 	@echo "  make test-unit          - tier 1 only (pure unit tests, no infra)"
@@ -16,6 +21,14 @@ help:
 	@echo "  make test-cov           - tier-1 coverage gate (fail-under 85%)"
 	@echo "  make test-cov-html      - HTML coverage report (open htmlcov/index.html)"
 	@echo "  make reset-test-db      - drop and re-create agentos_test"
+
+ruff:
+	uv run ruff check .
+
+mypy:
+	uv run mypy . --config-file pyproject.toml
+
+lint: ruff mypy
 
 test:
 	uv run pytest

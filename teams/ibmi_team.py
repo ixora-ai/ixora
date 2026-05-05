@@ -11,15 +11,8 @@ Usage:
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
-
-from agno.agent import Agent
 from agno.team import Team
 from agno.team.mode import TeamMode
-from agno.tools import Toolkit
-from agno.tools.function import Function
-from agno.tools.mcp import MCPTools
 
 from agents.base import _TEAM_DEFAULTS, agent_db, get_model
 from agents.config import system_agent_id, system_agent_name

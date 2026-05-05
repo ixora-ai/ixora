@@ -8,16 +8,16 @@ Stack: Python 3.12+ (FastAPI/AgentOS) · Next.js 16 frontend (IBM Carbon) · Pos
 
 ## Workflow Rules
 
-1. **Validate before done** — after any Python change:
-   1. `uv run ruff check .`
-   2. `uv run mypy . --config-file pyproject.toml`
-   3. `make test-cov` — runs tier 1 + 3 (no infra), enforces 85% coverage gate on the 6 tier-1 source files
-   4. If you touched anything in `auth/`, `learning/_storage.py`, or `app/factory.py`: also run `make test-integration` (needs `docker compose up -d agentos-db`)
+1. **Validate before done** — after any Python change, and **always before committing**:
+   1. `make lint` — runs `ruff` + `mypy` (or `make ruff` / `make mypy` individually)
+   2. `make test-cov` — runs tier 1 + 3 (no infra), enforces 85% coverage gate on the 6 tier-1 source files
+   3. `make test-integration` — runs tier 2 (real Postgres + real MCP). **Run after every code change** that could touch DB, auth, MCP, or factory wiring. Needs `docker compose up -d agentos-db`; tier auto-skips if Postgres is unreachable, so a clean run is required, not just a non-failure.
+   4. Do not commit if any of the three are red. CI runs the same gates and will block the merge.
 2. **Restart Docker after code changes** — `docker compose restart agentos-api` (uvicorn reload is unreliable for new files, import changes, or startup modules)
 3. **Always use `uv run`** for Python commands — never bare `python`, `ruff`, `mypy`
 4. **Use `gh` CLI** for all GitHub operations — never MCP GitHub tools or raw API
 5. **After editing `tools/*.yaml`** — run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`
-6. **Tests are non-negotiable proof of done** — a green `ruff` + `mypy` is necessary but not sufficient. A change isn't complete until the relevant tier passes:
+6. **Tests are non-negotiable proof of done** — a green `make lint` is necessary but not sufficient. A change isn't complete until the relevant tier passes:
    - Pure functions / refactors of existing covered code → `make test-unit` must stay green
    - New auth / DB / MCP code → add a tier 2 test in `tests/integration/`
    - New FastAPI route or middleware change → add a tier 3 test in `tests/http/`
@@ -31,9 +31,10 @@ docker compose up -d                  # Start core stack
 docker compose restart agentos-api    # Pick up code changes
 docker compose down                   # Stop all
 
-# Code quality
-uv run ruff check .                          # Lint
-uv run mypy . --config-file pyproject.toml   # Type check
+# Code quality (run after every code change & before committing)
+make lint                                    # ruff + mypy (CI validate gate)
+make ruff                                    # ruff only
+make mypy                                    # mypy only
 ./scripts/format.sh                          # Auto-format
 
 # Tests (see Testing section for tier breakdown)
