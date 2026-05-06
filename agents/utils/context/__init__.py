@@ -12,11 +12,13 @@ the old single-module design along Agno's published seam:
 from __future__ import annotations
 
 from agents.utils.context.backend import IBMiMCPBackend, IBMiMCPLazyBackend
+from agents.utils.context.provider import ToolsetSubAgentProvider
 from agents.utils.context.registry import ContextRegistry, context_registry
 
 __all__ = [
     "ContextRegistry",
     "IBMiMCPBackend",
     "IBMiMCPLazyBackend",
+    "ToolsetSubAgentProvider",
     "context_registry",
 ]
