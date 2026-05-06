@@ -1,14 +1,4 @@
-"""Explicit lifespan registry for ``ContextBackend`` instances.
-
-Replaces the module-global ``_ACTIVE_PROVIDERS`` list in
-``agents.utils.context_provider``. Backends register themselves through
-the factory; ``app/factory.py`` iterates the default ``context_registry``
-in its FastAPI lifespan to bring everything up at boot and tear it down
-at shutdown.
-
-Tests can construct a fresh ``ContextRegistry`` instance to avoid
-process-wide state leaking between cases.
-"""
+"""Explicit lifespan registry for ``ContextBackend`` instances."""
 
 from __future__ import annotations
 
