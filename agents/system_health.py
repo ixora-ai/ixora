@@ -39,7 +39,7 @@ from agents.utils.common import (
     build_instructions,
     load_instructions,
 )
-from agents.utils.context_provider import as_context_provider
+from agents.utils.context import as_context_provider
 from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
 from learning import get_learning
 from learning.schemas.health import HEALTH_LEARNING_CONFIG

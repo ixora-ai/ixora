@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -31,39 +30,34 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Context-provider lifespan — owns asetup/aclose for IxoraToolsetProviders
+# Context-provider lifespan — owns asetup/aclose for ContextBackend instances
 # ---------------------------------------------------------------------------
 #
-# Built per agents.utils.context_provider's process-global registry. Loading
-# any agent module that calls `as_context_provider(...)` appends to that
-# registry; this lifespan iterates it once at startup and once at shutdown.
-# Keeping the calls on the lifespan task is required for MCP cancel-scope
-# safety — the anyio scopes that MCPTools/_connect creates must exit on the
-# same task that entered them.
+# Driven by agents.utils.context.context_registry. Loading any agent module
+# that calls `as_context_provider(...)` registers the underlying backend on
+# that registry; this lifespan iterates it once at startup and once at
+# shutdown. Keeping the calls on the lifespan task is required for MCP
+# cancel-scope safety — the anyio scopes that MCPTools/_connect creates must
+# exit on the same task that entered them.
 
 
 @asynccontextmanager
 async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Bring up and tear down every IxoraToolsetProvider in the registry.
+    """Bring up and tear down every backend in the context registry.
 
-    Runs ``asetup`` for each provider concurrently with
-    ``return_exceptions=True`` so a single stuck toolkit never blocks
-    the others. Failures are already logged inside the provider; this
-    layer only enforces the gather semantics.
+    Concurrent ``asetup``/``aclose`` with ``return_exceptions=True`` so a
+    single stuck backend never blocks the others. Backends own their own
+    error logging; this layer only enforces the gather semantics.
     """
-    from agents.utils.context_provider import active_providers
+    from agents.utils.context import context_registry
 
-    providers = active_providers()
-    if providers:
-        await asyncio.gather(*(p.asetup() for p in providers), return_exceptions=True)
-    logger.info("MCP context providers ready: %d", len(providers))
+    backends = context_registry.backends()
+    await context_registry.asetup_all()
+    logger.info("MCP context providers ready: %d", len(backends))
     try:
         yield
     finally:
-        if providers:
-            await asyncio.gather(
-                *(p.aclose() for p in providers), return_exceptions=True
-            )
+        await context_registry.aclose_all()
 
 
 # ---------------------------------------------------------------------------
