@@ -28,7 +28,9 @@ from agents.utils.context import registry as registry_mod
 
 
 class _StubBackend(ContextBackend):
-    def __init__(self, *, raise_on_setup: bool = False, raise_on_close: bool = False) -> None:
+    def __init__(
+        self, *, raise_on_setup: bool = False, raise_on_close: bool = False
+    ) -> None:
         self.setup_calls = 0
         self.close_calls = 0
         self._raise_on_setup = raise_on_setup

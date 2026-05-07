@@ -225,9 +225,7 @@ async def test_mcp_auth_token_contextvar_propagates_into_subagent(
 @pytest.mark.asyncio
 async def test_asetup_aclose_delegate_to_backend() -> None:
     backend = _StubBackend()
-    provider = ToolsetSubAgentProvider(
-        id="x", backend=backend, instructions="stub"
-    )
+    provider = ToolsetSubAgentProvider(id="x", backend=backend, instructions="stub")
     await provider.asetup()
     await provider.aclose()
     assert backend.asetup_calls == 1
@@ -240,9 +238,7 @@ async def test_asetup_aclose_delegate_to_backend() -> None:
 def test_status_delegates_to_backend() -> None:
     backend = _StubBackend()
     backend.status_detail = "custom-status-string"
-    provider = ToolsetSubAgentProvider(
-        id="x", backend=backend, instructions="stub"
-    )
+    provider = ToolsetSubAgentProvider(id="x", backend=backend, instructions="stub")
     s = provider.status()
     assert s.ok is True
     assert s.detail == "custom-status-string"
@@ -252,9 +248,7 @@ def test_status_delegates_to_backend() -> None:
 async def test_astatus_delegates_to_backend() -> None:
     backend = _StubBackend()
     backend.status_detail = "async-status-string"
-    provider = ToolsetSubAgentProvider(
-        id="x", backend=backend, instructions="stub"
-    )
+    provider = ToolsetSubAgentProvider(id="x", backend=backend, instructions="stub")
     s = await provider.astatus()
     assert s.ok is True
     assert s.detail == "async-status-string"

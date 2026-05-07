@@ -125,9 +125,7 @@ def test_as_context_provider_rejects_foreign_first_positional() -> None:
 
 def test_as_context_provider_registers_on_default_registry() -> None:
     assert context_registry.backends() == []
-    provider = as_context_provider(
-        _eager_toolkit(), id="x", instructions="stub"
-    )
+    provider = as_context_provider(_eager_toolkit(), id="x", instructions="stub")
     assert context_registry.backends() == [provider.backend]
 
 
