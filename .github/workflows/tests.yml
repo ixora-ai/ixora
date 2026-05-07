@@ -53,7 +53,7 @@ jobs:
       - name: Enforce coverage gate on tier-1 source files
         run: |
           uv run coverage report \
-            --include='app/registry.py,app/deployment.py,auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py' \
+            --include='app/registry.py,app/deployment.py,auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/backend.py,agents/utils/context/registry.py,agents/utils/context/provider.py,agents/utils/context/factory.py' \
             --fail-under=85 \
             --show-missing
 
