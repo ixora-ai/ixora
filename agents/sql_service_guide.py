@@ -2,16 +2,22 @@
 IBM i SQL Service Guide
 
 Helps users discover and learn IBM i SQL Services — browse by category, search
-by name, view examples, explore by schema or type, and analyze SQL errors.
-Core SQL tools available as backup for ad-hoc queries.
+by name, view examples, and explore by schema or type. Core SQL tools
+available as backup for ad-hoc queries.
 
 Combines tools from multiple toolsets:
   - sysadmin_discovery  (service categories, schema counts)
   - sysadmin_browse     (browse by category, schema, SQL object type)
   - sysadmin_search     (search by name, get examples, locate services)
-  - db_application      (SQL error log, statement parsing, SQLCODE lookup)
   - CORE_SQL_TOOLS      (execute_sql, validate_query, describe_sql_object)
   - Web research        (query_web — Parallel.ai via WebContextProvider)
+
+The ``db_application`` toolset (SQL error log / statement parsing / SQLCODE
+lookup / name delimiting) is intentionally NOT included: ibmi-mcp-server
+v0.5.1 rejects the whole ``tools/db-application.yaml`` at load time
+(``QSYS2.DELIMIT_NAME(...)`` trips the read-only validator), so requesting
+those tool names made the entire MCP toolkit fail to initialize for this
+agent. Tracking restoring the toolset once the validator is fixed upstream.
 
 Test: uv run python -m agents.sql_service_guide
 """
@@ -51,8 +57,8 @@ NAME = system_agent_name("IBM i SQL Service Guide")
 
 DESCRIPTION = """\
 Helps users discover and learn IBM i SQL Services — browse by category, \
-search by name, view examples, explore by schema or type, and analyze SQL \
-errors. Does NOT execute SQL Services; it teaches users about them.\
+search by name, view examples, and explore by schema or type. Does NOT \
+execute SQL Services; it teaches users about them.\
 """
 
 # =============================================================================
@@ -79,7 +85,6 @@ tools = collect_tools(
             "sysadmin_discovery",
             "sysadmin_browse",
             "sysadmin_search",
-            "db_application",
         ],
         include_tools=CORE_SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
