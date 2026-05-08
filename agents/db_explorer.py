@@ -9,6 +9,7 @@ Combines tools from multiple toolsets:
   - db_utility               (list_tables_in_schema, describe_sql_object, etc.)
   - database_investigation   (object_statistics, compare_file, validate_data)
   - SQL_TOOLS                (built-in: execute_sql, validate_query, etc.)
+  - Web research             (query_web — Parallel.ai via WebContextProvider)
 
 Test: uv run python -m agents.db_explorer
 """
@@ -32,9 +33,11 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    WEB,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -60,11 +63,12 @@ INSTRUCTIONS = build_instructions(
     SQL_POLICY,
     LEARNING,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — IBM i MCP tools (2 toolsets + built-in SQL)
+# Tools — IBM i MCP tools (2 toolsets + built-in SQL) + Parallel.ai web research
 # =============================================================================
 
 tools = collect_tools(
@@ -76,6 +80,7 @@ tools = collect_tools(
         include_tools=SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
+    *web_tools(),
 )
 
 # =============================================================================

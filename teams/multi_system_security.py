@@ -30,7 +30,8 @@ from agents.utils.multi_system import (
     create_system_mcp_tools,
     get_active_connections,
 )
-from agents.utils.toolsets import collect_tools, exa_tools
+from agents.utils.toolsets import collect_tools
+from agents.utils.web_context import web_tools
 from auth.context import current_api_key_id
 from knowledge.security.knowledge_base import security_knowledge
 from knowledge.security.tools import (
@@ -79,7 +80,7 @@ async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
                 include_tools=SQL_TOOLS,
                 # requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
             ),
-            exa_tools(),
+            *web_tools(),
             create_save_finding_tool(security_knowledge),
             create_introspect_security_tool(),
         )

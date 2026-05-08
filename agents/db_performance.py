@@ -8,7 +8,7 @@ indexes (MTIs), and advises on index strategy using SQL Services.
 Combines tools from multiple sources:
   - db_performance    (get_database_monitor_info, get_query_supervisor_thresholds, etc.)
   - CORE_SQL_TOOLS    (built-in: execute_sql, validate_query, describe_sql_object)
-  - Exa MCP           (web search for Db2 optimization techniques)
+  - Web research      (query_web — Parallel.ai via WebContextProvider)
 
 Test: uv run python -m agents.db_performance
 """
@@ -32,9 +32,11 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    WEB,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -61,11 +63,12 @@ INSTRUCTIONS = build_instructions(
     SQL_POLICY,
     LEARNING,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — DB performance MCP tools + built-in SQL + Exa web search
+# Tools — DB performance MCP tools + built-in SQL + Parallel.ai web research
 # =============================================================================
 
 tools = collect_tools(
@@ -74,7 +77,7 @@ tools = collect_tools(
         include_tools=CORE_SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
-    exa_tools(),
+    *web_tools(),
 )
 
 # =============================================================================

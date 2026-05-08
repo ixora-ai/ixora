@@ -15,7 +15,7 @@ from agno.tools import Toolkit
 from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
-from agents.config import EXA_API_KEY, EXA_MCP_URL, MCP_URL
+from agents.config import MCP_URL
 from agents.utils.lazy_mcp import LazyMCPTools
 from agents.utils.tools import get_toolset, get_toolsets
 from auth.context import MCP_AUTH_MODE
@@ -26,26 +26,6 @@ logger = logging.getLogger(__name__)
 ToolType: TypeAlias = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 
 
-def exa_tools() -> MCPTools:
-    """Exa search MCP tools for web research.
-
-    Always returns an ``MCPTools`` instance so call sites can wire it into an
-    agent unconditionally; the connection itself is lazy. When ``EXA_API_KEY``
-    is missing this logs a warning and the failure surfaces later at MCP
-    runtime rather than during agent construction.
-
-    Contrast with :func:`slack_tools`, which returns ``None`` on missing
-    credentials. The asymmetry is intentional: Slack is a local library import
-    (no remote handshake), so we can cleanly skip wiring it. Exa is a remote
-    MCP service and we defer its credential check to first use.
-    """
-    if not EXA_API_KEY:
-        logger.warning(
-            "EXA_API_KEY is not set — Exa search tools will not be available."
-        )
-    return MCPTools(url=EXA_MCP_URL, refresh_connection=True)
-
-
 def slack_tools() -> Toolkit | None:
     """Agno SlackTools for Slack workspace integration.
 
@@ -53,9 +33,9 @@ def slack_tools() -> Toolkit | None:
     without Slack credentials. Pair with :func:`collect_tools` to drop the
     ``None`` from an agent's tool list in one step.
 
-    Contrast with :func:`exa_tools`, which always returns an instance: Slack
-    is a library-only integration with no remote handshake to defer, so the
-    cleanest "missing credential" outcome is to omit it entirely.
+    Slack is a library-only integration with no remote handshake to defer,
+    so the cleanest "missing credential" outcome is to omit it entirely
+    rather than surface a runtime error later.
     """
     token = getenv("SLACK_TOKEN", "")
     if not token:
