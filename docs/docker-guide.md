@@ -112,7 +112,7 @@ cp example.env .env
 | `DB_USER` | `ai` | PostgreSQL user |
 | `DB_PASS` | `ai` | PostgreSQL password |
 | `DB_DATABASE` | `ai` | PostgreSQL database name |
-| `EXA_API_KEY` | — | Exa API key (enables web search tool) |
+| `PARALLEL_API_KEY` | — | Parallel.ai API key (raises rate limit for the `query_web` sub-agent; keyless fallback when unset) |
 | `OPENAI_API_KEY` | — | OpenAI key (used for embeddings, and for agent chat if `IXORA_AGENT_MODEL` is `openai:*`) |
 | `IXORA_AGENT_MODEL` | `anthropic:claude-sonnet-4-6` | Default model for all agents (format: `provider:model-name`) |
 | `IXORA_TEAM_MODEL` | `anthropic:claude-haiku-4-5` | Default model for team members |

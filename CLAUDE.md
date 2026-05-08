@@ -80,7 +80,8 @@ Key building blocks:
 - `AGENT_ID` — deployment key, simple string at module level
 - `build_instructions(GUARDRAILS, FORMATTING, ..., agent_id=AGENT_ID)` — composes shared blocks with mission from `agents/instructions/{AGENT_ID}.md`
 - `mcp_tools(["performance", "daily_health"])` — resolves toolset names into MCP connections
-- `collect_tools(mcp_tools(...), exa_tools())` — aggregates tools, filters `None`
+- `web_tools()` — Parallel.ai `query_web` sub-agent (default model = team model)
+- `collect_tools(mcp_tools(...), *web_tools())` — aggregates tools, filters `None`
 - `get_agent_learning(Namespace.HEALTH)` — domain-namespaced learning
 
 ### Tool Pipeline

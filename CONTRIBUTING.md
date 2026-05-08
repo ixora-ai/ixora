@@ -129,7 +129,7 @@ Your machine must be reachable from the browser (use your LAN IP, not `localhost
 | `DB_USER` | No | `ai` | PostgreSQL user |
 | `DB_PASS` | No | `ai` | PostgreSQL password |
 | `DB_DATABASE` | No | `ai` | PostgreSQL database name |
-| `EXA_API_KEY` | No | — | Exa API key (enables web search tool) |
+| `PARALLEL_API_KEY` | No | — | Parallel.ai API key — Bearer auth for the `query_web` sub-agent. Optional; keyless fallback when unset. |
 | `CORS_ORIGINS` | No | `*` | Comma-separated allowed origins |
 | `RAG_API_URL` | No | `http://localhost:8003` | RAG API endpoint |
 | `RAG_API_TIMEOUT` | No | `120` | RAG API request timeout (seconds) |
@@ -318,15 +318,16 @@ The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L
 
 ### Key Patterns
 
-**`collect_tools()` + `mcp_tools()`:**
+**`collect_tools()` + `mcp_tools()` + `web_tools()`:**
 
 ```python
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.web_context import web_tools
 
 tools = collect_tools(
     mcp_tools(["performance", "daily_health"]),           # By toolset name
     mcp_tools(include_tools=["execute_sql"]),              # By individual tool name
-    exa_tools(),                                           # Optional — returns None if no EXA_API_KEY
+    *web_tools(),                                          # query_web sub-agent (Parallel.ai)
 )
 ```
 
@@ -398,8 +399,9 @@ from agno.db.postgres import PostgresDb
 from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
 from learning import get_learning
-from agents.utils.common import FORMATTING, GUARDRAILS, build_instructions
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
+from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.web_context import web_tools
 from db.session import db_url
 
 # =============================================================================
@@ -420,6 +422,7 @@ One-paragraph description of what this agent does and what it does NOT handle.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
@@ -429,7 +432,7 @@ INSTRUCTIONS = build_instructions(
 
 tools = collect_tools(
     mcp_tools(["your_toolset"]),
-    exa_tools(),  # Optional — safely returns None if EXA_API_KEY not set
+    *web_tools(),  # query_web sub-agent — keyless fallback when PARALLEL_API_KEY unset
 )
 
 # =============================================================================
@@ -589,7 +592,7 @@ The frontend is a Next.js 16 app (IBM Carbon Design System) in the `carbon-ui/` 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `EXA_API_KEY` | — | Exa API key for web search |
+| `PARALLEL_API_KEY` | — | Parallel.ai API key for the `query_web` sub-agent (keyless fallback) |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
 | `RAG_API_URL` | `http://localhost:8003` | RAG API endpoint (Docker uses `http://rag-api:8000` internally) |
 | `RAG_API_TIMEOUT` | `120` | RAG API request timeout (seconds) |
