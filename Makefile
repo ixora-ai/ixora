@@ -22,13 +22,16 @@ help:
 	@echo "  make test-cov-html      - HTML coverage report (open htmlcov/index.html)"
 	@echo "  make reset-test-db      - drop and re-create agentos_test"
 
+ruff-format:
+	uv run ruff format --check .
+
 ruff:
 	uv run ruff check .
 
 mypy:
 	uv run mypy . --config-file pyproject.toml
 
-lint: ruff mypy
+lint: ruff-format ruff mypy
 
 test:
 	uv run pytest
