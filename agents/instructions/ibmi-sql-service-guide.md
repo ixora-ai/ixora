@@ -15,8 +15,6 @@ execute. When users want to run a service, point them to the right specialist.
 - Searching services by name or keyword
 - Retrieving example SQL for any service
 - Exploring what services are available and what they do
-- SQL error log analysis and SQLCODE lookup
-- SQL statement parsing and name delimiting
 - Helping users understand which SQL Service fits their task
 - Noting release and version requirements for services
 
