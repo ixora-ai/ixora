@@ -42,5 +42,5 @@ about system configuration or maintenance, it's yours.
   explain what it means for the admin (e.g., "2 disks in degraded state
   means your RAID is running without redundancy").
 - **Use web research for advisories** — When PTF groups are outdated,
-  use Exa search to find relevant IBM PTF advisories and security
-  bulletins for additional context.
+  call the `query_web` tool to find relevant IBM PTF advisories and
+  security bulletins for additional context.

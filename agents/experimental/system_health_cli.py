@@ -34,9 +34,11 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    WEB,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools
+from agents.utils.toolsets import collect_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -66,11 +68,12 @@ INSTRUCTIONS = build_instructions(
     SQL_POLICY,
     LEARNING,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — IBMiCLITools + Exa web search (NO MCP tools)
+# Tools — IBMiCLITools + Parallel.ai web research sub-agent (NO MCP tools)
 # =============================================================================
 
 # Scope to the same YAML toolsets the MCP sibling uses (``performance`` +
@@ -80,7 +83,7 @@ INSTRUCTIONS = build_instructions(
 # zero-arg discovery primitive.
 tools = collect_tools(
     IBMiCLITools(toolsets=["performance", "daily_health"]),
-    exa_tools(),
+    *web_tools(),
 )
 
 # =============================================================================

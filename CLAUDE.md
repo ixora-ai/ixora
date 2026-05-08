@@ -9,7 +9,7 @@ Stack: Python 3.12+ (FastAPI/AgentOS) · Next.js 16 frontend (IBM Carbon) · Pos
 ## Workflow Rules
 
 1. **Validate before done** — after any Python change, and **always before committing**:
-   1. `make lint` — runs `ruff` + `mypy` (or `make ruff` / `make mypy` individually)
+   1. `make lint` — runs `ruff format --check` + `ruff check` + `mypy` (or `make ruff-format` / `make ruff` / `make mypy` individually). **All three matter — CI's `validate` job runs each as a separate step, so a missed format pass is a red CI even when `ruff check` is clean.**
    2. `make test-cov` — runs tier 1 + 3 (no infra), enforces 85% coverage gate on the 6 tier-1 source files
    3. `make test-integration` — runs tier 2 (real Postgres + real MCP). **Run after every code change** that could touch DB, auth, MCP, or factory wiring. Needs `docker compose up -d agentos-db`; tier auto-skips if Postgres is unreachable, so a clean run is required, not just a non-failure.
    4. Do not commit if any of the three are red. CI runs the same gates and will block the merge.
@@ -80,7 +80,8 @@ Key building blocks:
 - `AGENT_ID` — deployment key, simple string at module level
 - `build_instructions(GUARDRAILS, FORMATTING, ..., agent_id=AGENT_ID)` — composes shared blocks with mission from `agents/instructions/{AGENT_ID}.md`
 - `mcp_tools(["performance", "daily_health"])` — resolves toolset names into MCP connections
-- `collect_tools(mcp_tools(...), exa_tools())` — aggregates tools, filters `None`
+- `web_tools()` — Parallel.ai `query_web` sub-agent (default model = team model)
+- `collect_tools(mcp_tools(...), *web_tools())` — aggregates tools, filters `None`
 - `get_agent_learning(Namespace.HEALTH)` — domain-namespaced learning
 
 ### Tool Pipeline

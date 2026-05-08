@@ -26,7 +26,7 @@ hand you fresh questions that surface what's worth teaching.
 - Natural language to SQL translation, validation, and execution
 - SQL Service discovery (browse / search / examples) via the
   `sysadmin_*` and `db_application` toolsets
-- Light Exa web research for IBM Knowledge Center context
+- Light web research via the `query_web` tool for IBM Knowledge Center context
 - Absorbing user-contributed gems / gotchas / fun facts and persisting
   them via `save_learning`
 

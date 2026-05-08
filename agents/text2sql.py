@@ -8,7 +8,7 @@ systems. The go-to agent for ad-hoc SQL work.
 Uses the full SQL tool suite (7 tools) for complete database interaction:
   - execute_sql, validate_query, describe_sql_object
   - list_schemas, list_tables_in_schema, get_table_columns, get_related_objects
-  - Exa MCP (web search for IBM i documentation and troubleshooting)
+  - Web research (query_web — Parallel.ai via WebContextProvider)
 
 Test: uv run python -m agents.text2sql
 """
@@ -32,9 +32,11 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    WEB,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -60,11 +62,12 @@ INSTRUCTIONS = build_instructions(
     SQL_POLICY,
     LEARNING,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — SQL tools (include_tools, no MCP toolsets) + Exa web search
+# Tools — SQL tools (include_tools, no MCP toolsets) + Parallel.ai web research
 # =============================================================================
 
 tools = collect_tools(
@@ -72,7 +75,7 @@ tools = collect_tools(
         include_tools=SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
-    exa_tools(),
+    *web_tools(),
 )
 
 # =============================================================================

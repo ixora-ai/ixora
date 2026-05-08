@@ -419,7 +419,7 @@ railway domain --service ixora
 | `AUTH_ENCRYPTION_KEY` | `.env` (optional) | Fernet key for credential encryption |
 | `MCP_AUTH_MODE` | `.env` (optional) | `ibmi` for per-user credential exchange |
 | `CORS_ORIGINS` | `.env` (optional) | Comma-separated allowed origins (include `https://os.agno.com` for Agno UI) |
-| `EXA_API_KEY` | `.env` (optional) | Exa web research |
+| `PARALLEL_API_KEY` | `.env` (optional) | Parallel.ai web research (keyless fallback if unset) |
 | `SLACK_TOKEN` | `.env` (optional) | Slack integration |
 | `RAG_API_URL` | Railway reference (optional) | `http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000` |
 | `LOG_LEVEL` | Static (`ERROR`) | Agno + uvicorn log level |

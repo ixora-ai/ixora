@@ -7,6 +7,8 @@ by ALL agents. Import and compose them in each agent's instructions.
 
 from pathlib import Path
 
+from agents.utils.web_context import web_instructions
+
 INSTRUCTIONS_DIR = Path(__file__).resolve().parent.parent / "instructions"
 
 
@@ -236,6 +238,16 @@ Additional Information:
 - The user's name might be different from the user_id, you may ask for it \
 if needed and add it to your memory if they share it with you.\
 """
+
+# =============================================================================
+# Web Research (Parallel.ai via WebContextProvider)
+# =============================================================================
+# Provider-supplied snippet describing the `query_web(question)` tool.
+# Built lazily — the singleton WebContextProvider is registered on the
+# process-wide context_registry the first time this attribute is read,
+# so the FastAPI lifespan picks it up automatically.
+
+WEB = web_instructions()
 
 
 def build_instructions(

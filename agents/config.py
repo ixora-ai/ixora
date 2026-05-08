@@ -81,18 +81,14 @@ MCP_URL = getenv("MCP_URL", "http://ibmi-mcp-server:3010/mcp")
 MCP_UPSTREAM_URL = getenv("MCP_UPSTREAM_URL", "http://ibmi-mcp-server:3010")
 
 # ---------------------------------------------------------------------------
-# Exa search MCP (research capabilities)
+# Parallel.ai web search MCP (research capabilities)
 # ---------------------------------------------------------------------------
+# ParallelMCPBackend reads PARALLEL_API_KEY itself; surfacing it here keeps
+# credential handling discoverable next to the other API-key envs and lets
+# startup logging warn when it is unset (the backend falls back to the
+# rate-limited keyless endpoint in that case).
 
-EXA_API_KEY = getenv("EXA_API_KEY", "")
-EXA_MCP_URL = (
-    f"https://mcp.exa.ai/mcp?exaApiKey={EXA_API_KEY}&tools="
-    "web_search_exa,"
-    "get_code_context_exa,"
-    "company_research_exa,"
-    "crawling_exa,"
-    "people_search_exa"
-)
+PARALLEL_API_KEY = getenv("PARALLEL_API_KEY", "")
 
 # ---------------------------------------------------------------------------
 # SQL tool lists (built-in to ibmi-mcp-server v0.4.1+)

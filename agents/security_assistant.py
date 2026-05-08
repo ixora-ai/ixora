@@ -11,7 +11,7 @@ Combines tools from multiple sources:
   - CORE_SQL_TOOLS     (built-in: execute_sql, validate_query, describe_sql_object)
   - introspect_security (pre-built SQL recipes for system value + attack surface inspection)
   - save_finding        (persist findings to security knowledge base)
-  - Exa MCP             (web search for IBM i security documentation)
+  - Web research        (query_web — Parallel.ai via WebContextProvider)
 
 Test: uv run python -m agents.security_assistant
 """
@@ -35,9 +35,11 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    WEB,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.web_context import web_tools
 from knowledge.security.knowledge_base import security_knowledge
 from knowledge.security.tools import (
     create_introspect_security_tool,
@@ -81,11 +83,12 @@ INSTRUCTIONS = build_instructions(
     SQL_POLICY,
     LEARNING,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — Library list + security_all + SQL + Exa + knowledge tools
+# Tools — Library list + security_all + SQL + Parallel.ai web + knowledge tools
 # =============================================================================
 
 tools = collect_tools(
@@ -95,7 +98,7 @@ tools = collect_tools(
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS
         + SECURITY_CONFIRMATION_TOOLS,
     ),
-    exa_tools(),
+    *web_tools(),
     create_save_finding_tool(security_knowledge),
     create_introspect_security_tool(),
 )
