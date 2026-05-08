@@ -25,9 +25,11 @@ from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
     LEARNING,
+    WEB,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 from tools.rag import (
     RAGAPIClient,
@@ -63,6 +65,7 @@ INSTRUCTIONS = build_instructions(
     AUDIT,
     LEARNING,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
@@ -88,6 +91,7 @@ tools = collect_tools(
     get_outline,
     search_in_document,
     advanced_search,
+    *web_tools(),
 )
 
 # =============================================================================

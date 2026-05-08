@@ -11,7 +11,7 @@ Combines tools from multiple toolsets:
   - ptf_management        (PTF currency, outdated groups, critical updates)
   - system_actions         (execute_cl_command, execute_pase_command)
   - CORE_SQL_TOOLS        (execute_sql, validate_query, describe_sql_object)
-  - Exa MCP               (web search for PTF advisories and IBM documentation)
+  - Web research          (query_web — Parallel.ai via WebContextProvider)
 
 Test: uv run python -m agents.system_config
 """
@@ -36,9 +36,11 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    WEB,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -65,11 +67,12 @@ INSTRUCTIONS = build_instructions(
     SQL_POLICY,
     LEARNING,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — IBM i MCP tools (3 toolsets) + core SQL + Exa web search
+# Tools — IBM i MCP tools (3 toolsets) + core SQL + Parallel.ai web research
 # =============================================================================
 
 tools = collect_tools(
@@ -82,7 +85,7 @@ tools = collect_tools(
         include_tools=CORE_SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + SYSTEM_ACTION_TOOLS,
     ),
-    exa_tools(),
+    *web_tools(),
 )
 
 # =============================================================================

@@ -169,7 +169,8 @@ ixora/
 │   │   └── ibmi-knowledge-agent.md
 │   ├── utils/
 │   │   ├── common.py                   # Shared instruction blocks, build_instructions()
-│   │   └── toolsets.py                 # mcp_tools(), exa_tools(), collect_tools()
+│   │   ├── toolsets.py                 # mcp_tools(), collect_tools()
+│   │   └── web_context.py              # web_tools(), web_instructions() — Parallel.ai sub-agent
 │   ├── security_assistant.py           # IBM i Security Agent
 │   ├── system_health.py                # System Health Agent
 │   ├── db_explorer.py                  # Database Explorer

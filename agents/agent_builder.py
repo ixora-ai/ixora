@@ -14,8 +14,9 @@ from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import DEFAULT_MODEL_ID, system_agent_id, system_agent_name
 from agents.tools.builder import AgentBuilderTools
 from agents.tools.ibmi_cli import IBMiCLITools
-from agents.utils.common import FORMATTING, GUARDRAILS, build_instructions
+from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
 from agents.utils.toolsets import collect_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -34,16 +35,18 @@ configurations via the components API.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     FORMATTING,
+    WEB,
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools
+# Tools — IBM i CLI + agent builder + Parallel.ai web research sub-agent
 # =============================================================================
 
 tools = collect_tools(
     IBMiCLITools(),
     AgentBuilderTools(),
+    *web_tools(),
 )
 
 # =============================================================================

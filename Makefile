@@ -22,13 +22,16 @@ help:
 	@echo "  make test-cov-html      - HTML coverage report (open htmlcov/index.html)"
 	@echo "  make reset-test-db      - drop and re-create agentos_test"
 
+ruff-format:
+	uv run ruff format --check .
+
 ruff:
 	uv run ruff check .
 
 mypy:
 	uv run mypy . --config-file pyproject.toml
 
-lint: ruff mypy
+lint: ruff-format ruff mypy
 
 test:
 	uv run pytest
@@ -48,7 +51,7 @@ test-integration:
 test-cov:
 	uv run pytest tests/unit tests/http --cov --cov-report=
 	uv run coverage report \
-		--include='app/registry.py,app/deployment.py,auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/backend.py,agents/utils/context/registry.py,agents/utils/context/provider.py,agents/utils/context/factory.py' \
+		--include='app/registry.py,app/deployment.py,auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/backend.py,agents/utils/context/registry.py,agents/utils/context/provider.py,agents/utils/context/factory.py,agents/utils/web_context.py' \
 		--fail-under=85 \
 		--show-missing
 

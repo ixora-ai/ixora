@@ -25,9 +25,11 @@ from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
     LEARNING,
+    WEB,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, exa_tools
+from agents.utils.toolsets import collect_tools
+from agents.utils.web_context import web_tools
 from knowledge.security.knowledge_base import security_knowledge
 from learning import get_learning
 
@@ -147,15 +149,16 @@ INSTRUCTIONS = build_instructions(
     AUDIT,
     LEARNING,
     FORMATTING,
+    WEB,
     custom_sections=MISSION,
 )
 
 # =============================================================================
-# Tools
+# Tools — Parallel.ai web research sub-agent (no MCP data tools)
 # =============================================================================
 
 tools = collect_tools(
-    exa_tools(),
+    *web_tools(),
 )
 
 # =============================================================================

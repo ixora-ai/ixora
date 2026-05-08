@@ -1,0 +1,84 @@
+"""Web context provider — Parallel.ai MCP wrapped in a sub-agent.
+
+Replaces the old ``exa_tools()`` helper. Where Exa exposed flat
+``web_search_exa`` / ``crawling_exa`` tools that the calling agent had
+to orchestrate itself (and whose verbose responses landed in the main
+agent's context window), this module wraps Agno's
+``ParallelMCPBackend`` in a ``WebContextProvider`` whose sub-agent
+synthesizes a cited answer.
+
+The provider is built once per process (singleton) and the underlying
+backend is registered on ``agents.utils.context.context_registry`` —
+the existing FastAPI lifespan in ``app/factory.py`` drives ``asetup``
+and ``aclose`` for us.
+
+Sub-agent uses the team model (Haiku by default) so the cheap
+synthesis stays cheap.
+
+Public surface:
+
+* ``web_context_provider()`` — the lazy singleton ``WebContextProvider``
+* ``web_tools()`` — drop-in for the old ``exa_tools()`` call site shape;
+  returns the provider's agent-facing tool list (one ``query_web`` tool
+  in default mode)
+* ``web_instructions()`` — provider-supplied instruction snippet for
+  composition into ``build_instructions(...)``
+
+Auth: keyless by default; ``PARALLEL_API_KEY`` (if set) is picked up by
+``ParallelMCPBackend`` itself and used for Bearer auth at the
+``search.parallel.ai/mcp`` endpoint.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agno.context.web import ParallelMCPBackend, WebContextProvider
+
+from agents.base import get_model
+from agents.config import DEFAULT_TEAM_MODEL_ID
+from agents.utils.context import context_registry
+
+_PROVIDER: WebContextProvider | None = None
+
+
+def web_context_provider() -> WebContextProvider:
+    """Return the process-wide ``WebContextProvider``.
+
+    Lazy-built on first call. The backend is registered on the default
+    ``context_registry`` so the FastAPI lifespan picks it up — no
+    per-call wiring required.
+    """
+    global _PROVIDER
+    if _PROVIDER is None:
+        backend = ParallelMCPBackend()
+        context_registry.register(backend)
+        _PROVIDER = WebContextProvider(
+            backend=backend,
+            id="web",
+            name="Web",
+            model=get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        )
+    return _PROVIDER
+
+
+def web_tools() -> list[Any]:
+    """Return the provider's agent-facing tool list.
+
+    Drop-in shape for the old ``exa_tools()`` helper: callers pass
+    ``*web_tools()`` into ``collect_tools(...)``. In default mode this
+    is a single ``query_web(question)`` tool routed through a
+    synthesizing sub-agent.
+    """
+    return web_context_provider().get_tools()
+
+
+def web_instructions() -> str:
+    """Return the provider's instruction snippet for ``build_instructions``."""
+    return web_context_provider().instructions()
+
+
+def _reset_for_tests() -> None:
+    """Test-only helper — drop the singleton so each test starts clean."""
+    global _PROVIDER
+    _PROVIDER = None
