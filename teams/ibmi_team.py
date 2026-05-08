@@ -15,7 +15,12 @@ from agno.team import Team
 from agno.team.mode import TeamMode
 
 from agents.base import _TEAM_DEFAULTS, agent_db, get_model
-from agents.config import SQL_CONFIRMATION_TOOLS, SQL_TOOLS, system_agent_id, system_agent_name
+from agents.config import (
+    SQL_CONFIRMATION_TOOLS,
+    SQL_TOOLS,
+    system_agent_id,
+    system_agent_name,
+)
 from agents.db_explorer import db_explorer_team_member
 from agents.db_performance import db_performance_team_member
 from agents.knowledge_agent import knowledge_agent_team_member
