@@ -125,6 +125,13 @@ def create_registry() -> IxoraRegistry:
 
         toolkits.append(IBMiCLITools())
 
+    if getenv("SLACK_TOKEN"):
+        from agents.utils.toolsets import slack_tools
+
+        slack = slack_tools()
+        if slack is not None:
+            toolkits.append(slack)
+
     models = create_model_entries()
     dbs = create_db_entries()
     vector_dbs = create_vector_db_entries()

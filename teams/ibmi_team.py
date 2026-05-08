@@ -15,7 +15,7 @@ from agno.team import Team
 from agno.team.mode import TeamMode
 
 from agents.base import _TEAM_DEFAULTS, agent_db, get_model
-from agents.config import system_agent_id, system_agent_name
+from agents.config import SQL_CONFIRMATION_TOOLS, SQL_TOOLS, system_agent_id, system_agent_name
 from agents.db_explorer import db_explorer_team_member
 from agents.db_performance import db_performance_team_member
 from agents.knowledge_agent import knowledge_agent_team_member
@@ -24,6 +24,7 @@ from agents.sql_service_guide import sql_service_guide_team_member
 from agents.system_config import system_config_team_member
 from agents.system_health import system_health_team_member
 from agents.text2sql import text2sql_team_member
+from agents.utils.toolsets import collect_tools, mcp_tools, slack_tools
 from agents.work_management import work_management_team_member
 from learning import get_learning
 
@@ -121,6 +122,18 @@ INSTRUCTIONS = [
 ]
 
 # =============================================================================
+# Team tools
+# =============================================================================
+
+team_tools = collect_tools(
+    slack_tools(),
+    mcp_tools(
+        include_tools=SQL_TOOLS,
+        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
+    ),
+)
+
+# =============================================================================
 # Team Instance
 # =============================================================================
 
@@ -129,6 +142,7 @@ ibmi_team = Team(
     name=NAME,
     mode=TeamMode.coordinate,
     model=get_model(model_id="anthropic:claude-opus-4-6"),
+    tools=team_tools,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     members=[
