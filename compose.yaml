@@ -151,6 +151,10 @@ services:
       DB2_PORT: ${DB2_PORT:-8076}
       # ---- v1.1 Phase 4 — Experimental CLI System Health agent ----
       IXORA_ENABLE_EXPERIMENTAL: "${IXORA_ENABLE_EXPERIMENTAL:-true}"
+      # CLI mode — when true, agents talk to the local `ibmi` binary via
+      # IBMiCLITools instead of ibmi-mcp-server. Read at import time, so a
+      # container restart is required after flipping it.
+      IXORA_CLI_MODE: "${IXORA_CLI_MODE:-false}"
       # IBM i CLI credentials (env var fallback for IBMiCLITools when
       # ~/.ibmi/config.yaml is unavailable). IBMI_SYSTEM selects a named
       # system from the mounted config; if unset, the CLI uses its default.
