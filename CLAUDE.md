@@ -79,7 +79,7 @@ Components are **agents, teams, workflows, knowledge** — all declared in `app/
 
 The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/system_health.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
 
-`tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `mcp_tools()` → MCP server. Regenerate the JSON after editing any YAML.
+`tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `ixora_tools()` → MCP server. Regenerate the JSON after editing any YAML.
 
 Model config priority: `agent_models.yaml` per-agent overrides → env vars (`IXORA_AGENT_MODEL`, `IXORA_TEAM_MODEL`) → defaults (`claude-sonnet-4-6`, `claude-haiku-4-5`).
 
@@ -114,7 +114,7 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 ## Working in This Repo
 
 **Ground new code in an existing analogous pattern before drafting.** Canonical examples:
-- Agent module → `agents/system_health.py` (two-variant + `mcp_tools()` + `web_tools()` + namespaced learning)
+- Agent module → `agents/system_health.py` (two-variant + `ixora_tools()` + `web_tools()` + namespaced learning)
 - Knowledge insertion → `knowledge/security/knowledge_base.py` (correct metadata wiring; path-based inserts that leave metadata NULL are a recurring trap)
 - Auth / MCP wiring → `auth/middleware.py` + `auth/mcp_tokens.py` (RSA + AES-256-GCM credential exchange, 14-branch dispatch)
 

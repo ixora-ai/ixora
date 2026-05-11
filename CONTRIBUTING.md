@@ -58,7 +58,7 @@ Tools flow through a compile-and-serve pipeline:
 
 1. **YAML definitions** in `tools/*.yaml` — human-readable tool specifications organized by domain
 2. **`parse_mcp_tools.py`** compiles all YAML files into `tools/toolsets.json` — the machine-readable tool registry
-3. **`mcp_tools()` factory** in `agents/utils/toolsets.py` — agents reference toolsets by name or individual tools by name; the factory reads `toolsets.json` and creates MCP tool connections
+3. **`ixora_tools()` factory** in `agents/utils/toolsets.py` — agents reference toolsets by name or individual tools by name; the factory reads `toolsets.json` and creates MCP tool connections
 4. **`collect_tools()`** — aggregates multiple tool sources and filters out `None` entries (so optional tools like Exa are safe to include unconditionally)
 
 After editing any `tools/*.yaml` file, always run: `uv run python parse_mcp_tools.py`
@@ -318,7 +318,7 @@ The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L
 
 ### Key Patterns
 
-**`collect_tools()` + `mcp_tools()` + `web_tools()`:**
+**`collect_tools()` + `ixora_tools()` + `web_tools()`:**
 
 ```python
 from agents.utils.toolsets import collect_tools, mcp_tools

@@ -126,6 +126,11 @@ PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
 IBMI_CLI = getenv("IBMI_CLI", "ibmi")
 IBMI_CLI_TIMEOUT = int(getenv("IBMI_CLI_TIMEOUT", "120"))
 
+# When true, agents talk to the local ``ibmi`` binary via IBMiCLITools
+# instead of connecting to ibmi-mcp-server. Read at import time — flipping
+# it requires a container restart (same as IXORA_ENABLE_BUILDER).
+CLI_MODE = getenv("IXORA_CLI_MODE", "false").lower() in ("true", "1", "yes")
+
 
 def _ensure_user_tools_dir() -> None:
     """Create USER_TOOLS_DIR when the agent builder is enabled.

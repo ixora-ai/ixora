@@ -48,7 +48,7 @@ GUARDRAILS = """\
 DOMAIN_RULES = """\
 ## IBM i Domain Rules
 
-Rules of the road for interacting with IBM i systems via SQL and MCP tools:
+Rules of the road for interacting with IBM i systems via SQL and your tools:
 
 - Use `FETCH FIRST N ROWS ONLY` (not `LIMIT`) — Db2 for i syntax
 - Use `UPPER()` for case-insensitive comparisons on EBCDIC data
@@ -155,17 +155,17 @@ note when a finding is system-specific vs. general IBM i behavior.\
 # =============================================================================
 
 SQL_POLICY = """\
-## SQL Execution Tools
+## SQL Execution
 
-You have access to `describe_sql_object`, `validate_query`, and `execute_sql` \
-for running ad-hoc SQL against the IBM i system.
+You have tools for running ad-hoc SQL against the IBM i system — schema \
+inspection, syntax validation, and execution.
 
-**Policy — use your domain-specific MCP tools first:**
-1. Always prefer your specialized MCP tools for the task at hand. They are \
+**Policy — use your domain-specific tools first:**
+1. Always prefer your specialized tools for the task at hand. They are \
 purpose-built, safer, and return structured results.
 2. Only use ad-hoc SQL when:
    - The user explicitly asks you to run a SQL statement
-   - Your specialized MCP tools cannot fulfill the request
+   - Your specialized tools cannot fulfill the request
 3. If you determine SQL is needed but the user hasn't asked for it, suggest it: \
 *"I can't do that with my built-in tools. Would you like me to write and run \
 a SQL query instead?"*
@@ -176,11 +176,11 @@ data WILL reference columns that do not exist on the target system. Never \
 assume column names from memory.
 
 Before writing any SQL:
-1. Call `describe_sql_object` on EVERY table or view you intend to query
-2. Use ONLY the column names returned by `describe_sql_object`
-3. Call `validate_query` to check syntax
+1. Inspect the schema of EVERY table or view you intend to query
+2. Use ONLY the column names returned by that inspection
+3. Validate the statement's syntax
 4. Present the SQL to the user
-5. Call `execute_sql` (requires confirmation)
+5. Execute it — execution requires user confirmation
 
 **SQL rules:**
 - Use fully qualified names (SCHEMA.TABLE)
