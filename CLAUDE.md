@@ -98,6 +98,18 @@ For agent-only loops without the API server: `uv run python cli.py --agent text2
 
 MCP auth modes — `static` shares one credential set across requests; `ibmi` hands each request its own creds via `LazyMCPTools` (see `agents/utils/lazy_mcp.py`, `auth/mcp_tokens.py`). The two modes are not interchangeable; check which one the deployment is using before debugging auth.
 
+## ixora-cli (deployment client)
+
+[`../ixora-cli/`](../ixora-cli) is the standalone npm package (`@ibm/ixora`) that end users run to deploy this stack — a TypeScript/Commander CLI that wraps Docker Compose. It is **not** part of this repo; it's a sibling working directory with its own git remote (`ibmi-agi/ixora-cli`).
+
+It owns the *operator* surface — `ixora install | start | stop | restart | status | upgrade | uninstall | logs | config | system` — and persists user config to `~/.ixora/.env`. Two independent axes:
+- `--profile` (stack shape): `full` (DB + API + MCP + Carbon UI), `mcp` (DB + API + MCP, no UI; old alias `api`), `cli` (DB + API only — sets `IXORA_CLI_MODE=true` so agents reach IBM i via the bundled `ibmi` CLI, no MCP container).
+- `--agent-profile` (which agents the API loads): `full | sql-services | security | knowledge` — maps to this repo's `app/config/deployments/*.yaml`.
+
+Per-system DB isolation: each configured IBM i system gets its own `ai_<id>` Postgres database inside the shared `agentos-db` container (override with `IXORA_DB_ISOLATION=shared`).
+
+When changing things this CLI depends on — deployment YAML names, env var names (`IXORA_CLI_MODE`, `IXORA_DB_ISOLATION`, `SYSTEM_<ID>_*`), compose service names, image tags, healthcheck endpoints — keep them in sync with `ixora-cli/src/`. Detailed user docs: `ixora-cli/IXORA_QUICKSTART.md`.
+
 ## Testing
 
 | Tier | Path | Infra | Speed | Purpose |
