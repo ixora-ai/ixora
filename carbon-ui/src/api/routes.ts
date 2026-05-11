@@ -5,6 +5,8 @@ export const APIRoutes = {
   GetSessions: (agentOSUrl: string) => `${agentOSUrl}/sessions`,
   GetSession: (agentOSUrl: string, sessionId: string) =>
     `${agentOSUrl}/sessions/${sessionId}/runs`,
+  GetSessionDetail: (agentOSUrl: string, sessionId: string) =>
+    `${agentOSUrl}/sessions/${sessionId}`,
 
   DeleteSession: (agentOSUrl: string, sessionId: string) =>
     `${agentOSUrl}/sessions/${sessionId}`,
@@ -55,5 +57,8 @@ export const APIRoutes = {
   DeleteKnowledgeContent: (agentOSUrl: string, contentId: string) =>
     `${agentOSUrl}/knowledge/content/${contentId}`,
   GetContentStatus: (agentOSUrl: string, contentId: string) =>
-    `${agentOSUrl}/knowledge/content/${contentId}/status`
+    `${agentOSUrl}/knowledge/content/${contentId}/status`,
+
+  // Dashboard
+  DashboardQuery: (agentOSUrl: string) => `${agentOSUrl}/dashboard/query`
 }

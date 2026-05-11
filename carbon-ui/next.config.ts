@@ -5,7 +5,13 @@ const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:800
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  transpilePackages: ['@carbon/react', '@carbon/ibm-products', '@carbon/icons-react'],
+  transpilePackages: [
+    '@carbon/react',
+    '@carbon/ibm-products',
+    '@carbon/icons-react',
+    '@carbon/charts',
+    '@carbon/charts-react',
+  ],
   sassOptions: {
     // Allow Carbon SCSS to resolve ~@ibm/plex font paths via loadPaths
     loadPaths: [path.resolve('./node_modules')],

@@ -227,6 +227,15 @@ TEAMS: dict[str, ComponentSpec] = {
             ref("knowledge", "security-knowledge"),
         ),
     ),
+    "ibmi-dashboard": ComponentSpec(
+        "ibmi-dashboard",
+        "teams.ibmi_dashboard",
+        "ibmi_dashboard_team",
+        dependencies=(
+            _agent_ref("agents.text2sql"),
+            ref("knowledge", "ibmi-knowledge"),
+        ),
+    ),
 }
 
 # ===========================================================================
