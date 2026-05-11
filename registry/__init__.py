@@ -47,7 +47,7 @@ class IxoraRegistry(Registry):
 
     For tools whose names match known MCP toolset entries, rehydration
     returns an :class:`~agno.tools.mcp.MCPTools` instance (via
-    :func:`~agents.utils.toolsets.mcp_tools`) instead of a bare
+    :func:`~agents.utils.toolsets.ixora_tools`) instead of a bare
     :class:`~agno.tools.function.Function` with no entrypoint.
     """
 
@@ -96,9 +96,9 @@ class IxoraRegistry(Registry):
         name = func_dict.get("name", "")
 
         if name in self._mcp_tool_names:
-            from agents.utils.toolsets import mcp_tools
+            from agents.utils.toolsets import ixora_tools
 
-            return mcp_tools(include_tools=[name])
+            return ixora_tools(include_tools=[name])
 
         live_fn = self._function_lookup.get(name)
         if live_fn is not None:

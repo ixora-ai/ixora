@@ -44,7 +44,7 @@ from agents.utils.common import (
     WEB,
     build_instructions,
 )
-from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
 from learning import get_learning
 
@@ -80,7 +80,7 @@ INSTRUCTIONS = build_instructions(
 # =============================================================================
 
 tools = collect_tools(
-    mcp_tools(
+    ixora_tools(
         [
             "sysadmin_discovery",
             "sysadmin_browse",

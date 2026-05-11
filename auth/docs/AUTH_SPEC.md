@@ -211,7 +211,7 @@ There are two mechanisms for injecting MCP tokens into agent tool calls, used in
 
 **Standard agents (single-system, per-request):**
 
-The `mcp_tools()` factory returns a `LazyMCPTools` instance when `MCP_AUTH_MODE=ibmi`. At agent registration time (startup), no auth token exists, so `LazyMCPTools` registers tool name stubs. When the agent runs (inside a request with an active auth token), `connect()` reads the `mcp_auth_token` contextvar via `header_provider`, establishes the real MCP connection, and replaces stubs with fully-typed tool implementations.
+The `ixora_tools()` factory returns a `LazyMCPTools` instance when `MCP_AUTH_MODE=ibmi`. At agent registration time (startup), no auth token exists, so `LazyMCPTools` registers tool name stubs. When the agent runs (inside a request with an active auth token), `connect()` reads the `mcp_auth_token` contextvar via `header_provider`, establishes the real MCP connection, and replaces stubs with fully-typed tool implementations.
 
 ```
 Startup:   LazyMCPTools.connect() → no token → register stubs
@@ -573,4 +573,4 @@ The `ON DELETE CASCADE` on `api_key_id` ensures that revoking/deleting an API ke
 | `auth/rate_limit.py` | In-memory sliding-window rate limiter |
 | `agents/utils/lazy_mcp.py` | `LazyMCPTools` — deferred MCP connection for contextvar-based auth |
 | `agents/utils/multi_system.py` | Multi-system utilities — connection listing, token acquisition, `MCPTools` factory |
-| `agents/utils/toolsets.py` | `mcp_tools()` factory — selects `LazyMCPTools` or `MCPTools` based on auth mode |
+| `agents/utils/toolsets.py` | `ixora_tools()` factory — selects `LazyMCPTools` or `MCPTools` based on auth mode |

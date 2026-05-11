@@ -29,7 +29,7 @@ from agents.sql_service_guide import sql_service_guide_team_member
 from agents.system_config import system_config_team_member
 from agents.system_health import system_health_team_member
 from agents.text2sql import text2sql_team_member
-from agents.utils.toolsets import collect_tools, mcp_tools, slack_tools
+from agents.utils.toolsets import collect_tools, ixora_tools, slack_tools
 from agents.work_management import work_management_team_member
 from learning import get_learning
 
@@ -132,7 +132,7 @@ INSTRUCTIONS = [
 
 team_tools = collect_tools(
     slack_tools(),
-    mcp_tools(
+    ixora_tools(
         include_tools=SQL_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),

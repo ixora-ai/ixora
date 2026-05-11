@@ -10,7 +10,7 @@ and wraps everything in a ``ToolsetSubAgentProvider``.
 ``ibmi_mcp_backend`` picks the eager or lazy backend based on the
 toolkit's runtime type — ``LazyMCPTools`` → ``IBMiMCPLazyBackend``,
 plain ``MCPTools`` → ``IBMiMCPBackend``. This mirrors the
-``MCP_AUTH_MODE`` decision made in ``mcp_tools()``.
+``MCP_AUTH_MODE`` decision made in ``ixora_tools()``.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def ibmi_mcp_backend(toolkit: MCPTools) -> ContextBackend:
     """Wrap an already-built MCP toolkit in the right backend variant.
 
     The variant is chosen from the toolkit's runtime type so callers
-    don't repeat the env-var logic that ``mcp_tools()`` already
+    don't repeat the env-var logic that ``ixora_tools()`` already
     encapsulates.
     """
     if isinstance(toolkit, LazyMCPTools):
@@ -58,7 +58,7 @@ def as_context_provider(
 
     Args:
         toolkit_or_backend: Either an ``MCPTools``/``LazyMCPTools``
-            instance (as returned by ``mcp_tools()``) or an
+            instance (as returned by ``ixora_tools()``) or an
             already-built ``ContextBackend``. The toolkit form is the
             one the v1 API exposed and is what ``system_health.py``
             uses; the backend form is for tests and future callers

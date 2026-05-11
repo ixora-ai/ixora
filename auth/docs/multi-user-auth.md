@@ -168,7 +168,7 @@ Request --> API Key Auth --> Resolve Connection --> Decrypt Credentials
 | `auth/connections_router.py` | REST API for connection management |
 | `auth/mcp_tokens.py` | RSA+AES-256-GCM credential exchange and token caching |
 | `auth/middleware.py` | Per-request connection resolution and token injection |
-| `agents/utils/toolsets.py` | `mcp_tools()` helper that injects `header_provider` |
+| `agents/utils/toolsets.py` | `ixora_tools()` helper that injects `header_provider` |
 | `agents/utils/lazy_mcp.py` | `LazyMCPTools` — defers MCP connection until auth token is available |
 
 ### Credential exchange detail

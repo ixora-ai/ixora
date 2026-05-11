@@ -4,7 +4,7 @@ The backend owns the I/O — it knows what kind of toolkit it holds, how
 to bring it up, and how to tear it down. The provider above only knows
 ``ContextBackend``.
 
-Two flavors that map 1:1 onto how ``mcp_tools()`` builds its toolkit:
+Two flavors that map 1:1 onto how ``ixora_tools()`` builds its toolkit:
 
 - ``IBMiMCPBackend`` wraps an eager ``MCPTools`` opened once at lifespan
   boot. Used when ``MCP_AUTH_MODE != "ibmi"`` (Docker / single-tenant).

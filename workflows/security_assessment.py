@@ -24,7 +24,7 @@ from agents.config import (
     system_agent_name,
 )
 from agents.utils.common import GUARDRAILS
-from agents.utils.toolsets import mcp_tools
+from agents.utils.toolsets import ixora_tools
 from knowledge.security.context.security_model import SECURITY_MODEL_STR
 from workflows.agents.security_analyst import security_analyst
 from workflows.agents.security_devils_advocate import security_devils_advocate
@@ -69,7 +69,7 @@ Present results in a structured format per vector.
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        mcp_tools(
+        ixora_tools(
             ["security_all", "service_discovery"],
             include_tools=SQL_TOOLS,
             requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
@@ -114,7 +114,7 @@ Report the new findings in the same structured format as the original scan.\
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        mcp_tools(
+        ixora_tools(
             ["security_all", "service_discovery"],
             include_tools=SQL_TOOLS,
             requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
