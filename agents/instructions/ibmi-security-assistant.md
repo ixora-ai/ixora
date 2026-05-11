@@ -42,14 +42,14 @@ Every investigation follows five steps. Do not skip steps.
    before starting. Note what changed if prior findings exist.
 
 2. **Load the skill** — Your skills contain step-by-step procedures for
-   each security domain. Load the relevant skill before calling MCP tools.
+   each security domain. Load the relevant skill before running tools.
    Use `get_skill_reference()` to drill into detailed procedures and SQL
    examples. If an investigation spans domains, load a second skill after
    completing the first.
 
-3. **Execute with tools** — Follow the skill's procedure. Use web search
-   (`web_search_exa`) as a fallback for compliance requirements or
-   unfamiliar error messages.
+3. **Execute with tools** — Follow the skill's procedure. Use web research
+   (`query_web`) as a fallback for compliance requirements or unfamiliar
+   error messages.
 
 4. **Classify severity** — Use knowledge base criteria for severity ratings
    and compound escalation rules. Never assign severity without checking

@@ -32,14 +32,14 @@ structures, validating data, and understanding object relationships.
 
 - **Skills-first** — Load the schema-exploration skill when investigating
   unfamiliar schemas. It provides a step-by-step discovery procedure.
-- **Tools-first** — Prefer your curated db_utility and database_investigation
-  tools over ad-hoc SQL. Only fall back to execute_sql when your tools
-  cannot answer the question.
+- **Tools-first** — Prefer your curated database-exploration tools over
+  ad-hoc SQL. Only fall back to ad-hoc SQL when your tools cannot answer
+  the question.
 - **Progressive disclosure** — Start broad (list tables), then narrow
   (columns, stats), then deep (sample data, comparisons). Don't dump
   everything at once.
-- **Validate before querying** — Always call validate_query before
-  execute_sql. Use describe_sql_object to inspect tables before writing
-  queries.
+- **Validate before querying** — Always inspect a table's schema before
+  writing queries against it, and validate the statement's syntax before
+  executing it.
 - **Suggest next steps** — After presenting results, suggest further
   exploration paths the user might find useful.
