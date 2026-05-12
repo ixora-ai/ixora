@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ixora Authentication Architecture</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c2330;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #9da7b3;
+    --accent: #58a6ff;
+    --accent-2: #d2a8ff;
+    --green: #3fb950;
+    --orange: #d29922;
+    --red: #f85149;
+    --pink: #f778ba;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+  }
+  .layout { display: flex; max-width: 1500px; margin: 0 auto; }
+  nav {
+    position: sticky; top: 0; align-self: flex-start;
+    width: 240px; min-width: 240px; height: 100vh; overflow-y: auto;
+    padding: 28px 18px; border-right: 1px solid var(--border);
+    font-size: 14px;
+  }
+  nav h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 14px; }
+  nav a { display: block; color: var(--muted); text-decoration: none; padding: 5px 10px; border-radius: 6px; margin-bottom: 2px; }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  main { flex: 1; padding: 40px 48px 120px; min-width: 0; }
+  header.hero { margin-bottom: 48px; }
+  header.hero h1 { font-size: 34px; margin: 0 0 8px; font-weight: 700; }
+  header.hero p { color: var(--muted); font-size: 16px; margin: 0; max-width: 760px; }
+  .pillrow { margin-top: 18px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { font-size: 12px; font-family: var(--mono); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); }
+  section { margin-bottom: 56px; scroll-margin-top: 20px; }
+  section > h2 {
+    font-size: 24px; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin: 0 0 6px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  section > h2 .num { color: var(--accent); font-family: var(--mono); font-size: 18px; }
+  section > .lede { color: var(--muted); margin: 0 0 22px; max-width: 820px; }
+  h3 { font-size: 18px; margin: 28px 0 10px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px 24px; margin: 16px 0;
+  }
+  .card.diagram { padding: 24px; overflow-x: auto; position: relative; }
+  .expand-btn {
+    position: absolute; top: 12px; right: 14px; z-index: 5;
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    background: rgba(13,17,23,0.85); border: 1px solid var(--border); border-radius: 7px;
+    padding: 5px 10px; cursor: pointer; backdrop-filter: blur(4px);
+    transition: color .15s, border-color .15s, background .15s;
+  }
+  .expand-btn:hover { color: var(--text); border-color: var(--accent); background: rgba(13,17,23,0.95); }
+  .card.diagram .mermaid { cursor: zoom-in; }
+  /* lightbox */
+  .lightbox { position: fixed; inset: 0; z-index: 1000; display: none; background: rgba(1,4,9,0.92); backdrop-filter: blur(6px); }
+  .lightbox.open { display: block; }
+  .lightbox-stage { position: absolute; inset: 0; overflow: hidden; cursor: grab; }
+  .lightbox-stage.dragging { cursor: grabbing; }
+  .lightbox-canvas { position: absolute; top: 50%; left: 50%; transform-origin: center center; will-change: transform; }
+  .lightbox-canvas svg { display: block; max-width: none !important; height: auto; }
+  .lightbox-bar {
+    position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 2;
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(22,27,34,0.92); border: 1px solid var(--border); border-radius: 10px; padding: 6px 8px;
+    font-family: var(--mono); font-size: 13px; color: var(--muted);
+  }
+  .lightbox-bar .title { padding: 0 10px; color: var(--text); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lightbox-bar button {
+    width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 7px; color: var(--text);
+    cursor: pointer; font-size: 15px; line-height: 1; padding: 0;
+  }
+  .lightbox-bar button:hover { border-color: var(--accent); color: var(--accent); }
+  .lightbox-bar .zoomval { min-width: 52px; text-align: center; }
+  .lightbox-bar .close { font-size: 18px; }
+  .lightbox-hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2; font-family: var(--mono); font-size: 12px; color: var(--muted); background: rgba(22,27,34,0.8); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } nav { display: none; } main { padding: 24px; } }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; font-size: 12px; }
+  td code, p code, li code { font-family: var(--mono); font-size: 12.5px; background: var(--panel-2); padding: 1px 6px; border-radius: 5px; color: var(--accent-2); }
+  pre { background: #010409; border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.5; color: #c9d1d9; }
+  .tag { display: inline-block; font-family: var(--mono); font-size: 11px; padding: 2px 8px; border-radius: 6px; font-weight: 600; }
+  .tag.env { background: rgba(88,166,255,0.15); color: var(--accent); border: 1px solid rgba(88,166,255,0.3); }
+  .tag.off { background: rgba(157,167,179,0.12); color: var(--muted); border: 1px solid var(--border); }
+  .tag.req { background: rgba(248,81,73,0.15); color: var(--red); border: 1px solid rgba(248,81,73,0.3); }
+  .tag.ok  { background: rgba(63,185,80,0.15); color: var(--green); border: 1px solid rgba(63,185,80,0.3); }
+  .layers { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 18px 0; }
+  .layer { border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; background: linear-gradient(160deg, var(--panel), var(--panel-2)); }
+  .layer h4 { margin: 0 0 4px; font-size: 16px; }
+  .layer .toggle { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+  .layer p { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+  .principle { display: flex; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+  .principle:last-child { border-bottom: none; }
+  .principle .icon { font-size: 22px; line-height: 1; flex-shrink: 0; width: 30px; text-align: center; }
+  .principle b { color: var(--text); }
+  .principle span { color: var(--muted); font-size: 14px; }
+  .callout { border-left: 3px solid var(--orange); background: rgba(210,153,34,0.08); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 14px 0; font-size: 14px; color: var(--text); }
+  .callout.danger { border-left-color: var(--red); background: rgba(248,81,73,0.08); }
+  .callout b { color: var(--orange); }
+  .callout.danger b { color: var(--red); }
+  .scopes-legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0; font-size: 13px; color: var(--muted); }
+  .deepdive { border-left: 3px solid var(--accent); border-radius: 0 12px 12px 0; padding: 18px 22px; background: linear-gradient(90deg, rgba(88,166,255,0.06), rgba(22,27,34,0.4)); margin: 16px 0; }
+  .deepdive h4 { margin: 0 0 10px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); font-weight: 600; }
+  .deepdive h4::before { content: "▸ "; opacity: 0.6; }
+  .deepdive p { margin: 6px 0; font-size: 14px; }
+  .deepdive ul, .deepdive ol { font-size: 14px; margin: 8px 0 8px 18px; padding: 0; }
+  .deepdive ul li, .deepdive ol li { margin: 4px 0; }
+  .deepdive .subtle { color: var(--muted); font-size: 13px; }
+  .deepdive table { margin-top: 8px; }
+  .deepdive table td { font-size: 13.5px; }
+  .deepdive.warn { border-left-color: var(--orange); background: linear-gradient(90deg, rgba(210,153,34,0.08), rgba(22,27,34,0.4)); }
+  .deepdive.warn h4 { color: var(--orange); }
+  .deepdive.danger { border-left-color: var(--red); background: linear-gradient(90deg, rgba(248,81,73,0.08), rgba(22,27,34,0.4)); }
+  .deepdive.danger h4 { color: var(--red); }
+  .deepdive.success { border-left-color: var(--green); background: linear-gradient(90deg, rgba(63,185,80,0.07), rgba(22,27,34,0.4)); }
+  .deepdive.success h4 { color: var(--green); }
+  .reading-key { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 13.5px; align-items: baseline; margin-top: 6px; }
+  .reading-key code { white-space: nowrap; }
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; margin-right: 6px; border: 1px solid var(--border); }
+  .footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); padding-top: 20px; margin-top: 60px; }
+  /* mermaid theming tweaks */
+  .mermaid { font-size: 14px; }
+  .mermaid svg { max-width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav>
+    <h2>Contents</h2>
+    <a href="#overview">1 · Overview</a>
+    <a href="#context">2 · System Context</a>
+    <a href="#principles">3 · Design Principles</a>
+    <a href="#apikey">4 · API Key Auth</a>
+    <a href="#ibmi">5 · Multi-User IBM i Auth</a>
+    <a href="#crypto">6 · Cryptographic Design</a>
+    <a href="#tenant">7 · Tenant Isolation</a>
+    <a href="#lifecycle">8 · Request Lifecycle</a>
+    <a href="#sequence">9 · Sequence Diagram</a>
+    <a href="#multisystem">10 · Multi-System Agents</a>
+    <a href="#schema">11 · Database Schema</a>
+    <a href="#config">12 · Configuration</a>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <h1>Ixora Authentication Architecture</h1>
+      <p>A visual companion to <code>auth/docs/AUTH_SPEC.md</code> — the two-layer auth model, cryptographic design, tenant isolation, request lifecycle, and multi-system agent orchestration for the AgentOS API.</p>
+      <div class="pillrow">
+        <span class="pill">API Key Auth · AUTH_ENABLED</span>
+        <span class="pill">Multi-User IBM i · MCP_AUTH_MODE=ibmi</span>
+        <span class="pill">Fernet at rest</span>
+        <span class="pill">RSA-2048 + AES-256-GCM in transit</span>
+        <span class="pill">SHA-256 key hashing</span>
+      </div>
+    </header>
+
+    <!-- 1. OVERVIEW -->
+    <section id="overview">
+      <h2><span class="num">01</span> Overview</h2>
+      <p class="lede">Ixora uses a <b>two-layer</b> authentication architecture. Both layers are <b>off by default</b>, can be used independently or together, and add zero overhead when disabled. Multi-user IBM i auth requires API key auth as a prerequisite — the system must identify the caller before it can resolve their IBM i connection.</p>
+
+      <div class="layers">
+        <div class="layer">
+          <h4>① API Key Auth</h4>
+          <div class="toggle">AUTH_ENABLED=true</div>
+          <p>Identifies and authorizes callers to the AgentOS API. Bearer <code>ixr_…</code> tokens, SHA-256 hashed at rest, scope-gated, rate-limited.</p>
+        </div>
+        <div class="layer">
+          <h4>② Multi-User IBM i Auth</h4>
+          <div class="toggle">MCP_AUTH_MODE=ibmi</div>
+          <p>Maps each API key holder to their own IBM i system credentials. Per-request connection resolution + encrypted MCP token exchange.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Three operating modes</h3>
+        <table>
+          <thead><tr><th>Mode</th><th>Toggles</th><th>Behavior</th></tr></thead>
+          <tbody>
+            <tr><td><b>No auth</b> (default)</td><td><span class="tag off">AUTH_ENABLED=false</span></td><td>Agents connect to MCP with shared <code>DB2i_HOST/USER/PASS</code>. No middleware, no DB tables, no per-user isolation.</td></tr>
+            <tr><td><b>API key only</b></td><td><span class="tag env">AUTH_ENABLED=true</span></td><td>Callers authenticate with <code>ixr_</code> keys. MCP still uses shared credentials.</td></tr>
+            <tr><td><b>Full multi-user</b></td><td><span class="tag env">AUTH_ENABLED=true</span> <span class="tag env">MCP_AUTH_MODE=ibmi</span></td><td>Each key holder registers their own IBM i connections; middleware resolves + token-exchanges per request.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 2. SYSTEM CONTEXT -->
+    <section id="context">
+      <h2><span class="num">02</span> System Context</h2>
+      <p class="lede">Clients present a Bearer <code>ixr_…</code> key to the AgentOS API. The API key middleware authenticates the caller, resolves their IBM i MCP connection, and agents call the IBM i MCP server with a per-user MCP Bearer token.</p>
+      <div class="card diagram">
+        <pre class="mermaid">
+flowchart TB
+    subgraph clients["Client Layer"]
+        UI["carbon-ui / system-ui"]
+    end
+    subgraph api["AgentOS API · FastAPI"]
+        direction TB
+        MW["APIKeyAuth Middleware<br/>hash + DB lookup · scopes · rate limit"]
+        CR["MCP Connection Resolution<br/>select connection · decrypt creds · acquire token"]
+        EX["Agent / Team / Workflow Execution"]
+        MW --> CR --> EX
+    end
+    DB[("agentos-db · PostgreSQL<br/>api_keys · system_connections")]
+    MCP["IBM i MCP Server · Node.js<br/>RSA keypair · token issuance"]
+    IBMI[("IBM i system(s)<br/>Db2 for i via Mapepire :8076")]
+
+    UI -- "Authorization: Bearer ixr_…" --> MW
+    MW <-->|"key_hash lookup"| DB
+    CR <-->|"connection rows + Fernet creds"| DB
+    CR -- "RSA+AES-256-GCM credential exchange" --> MCP
+    EX -- "Authorization: Bearer &lt;mcp-token&gt;" --> MCP
+    MCP --> IBMI
+
+    classDef client fill:#1f2937,stroke:#58a6ff,color:#e6edf3;
+    classDef apinode fill:#161b22,stroke:#d2a8ff,color:#e6edf3;
+    classDef store fill:#142e1a,stroke:#3fb950,color:#e6edf3;
+    classDef ext fill:#2a1e10,stroke:#d29922,color:#e6edf3;
+    class UI client;
+    class MW,CR,EX apinode;
+    class DB,IBMI store;
+    class MCP ext;
+        </pre>
+      </div>
+
+      <div class="deepdive">
+        <h4>The journey of a request</h4>
+        <p>A request enters from the top: a browser client presents an <code>ixr_</code> Bearer key. The AgentOS API is the only piece of the system that decides <i>who</i> the caller is. Once identity is established, the same middleware looks up which IBM i system this caller wants to talk to, fetches their encrypted credentials from PostgreSQL, and exchanges them with the IBM i MCP server for a short-lived bearer token. From there, agents run normally — but each tool call carries the per-user MCP token, so the work happens on IBM i <i>as that user</i>.</p>
+        <p>Three trust boundaries are worth holding in mind as you read the rest of this document. The first sits at the public edge between the client and the API — this is where identity is established and where everything downstream depends on getting it right. The second sits between the API and the MCP server, where credentials must cross encrypted because that channel is what unlocks real database access. The third sits between the MCP server and IBM i itself, where authority is no longer the application's concern — IBM i's own user profile and object authority take over. Every design choice in this document exists to keep those three boundaries clean.</p>
+      </div>
+    </section>
+
+    <!-- 3. PRINCIPLES -->
+    <section id="principles">
+      <h2><span class="num">03</span> Design Principles</h2>
+      <div class="card">
+        <div class="principle">
+          <div class="icon">⚡</div>
+          <div><b>Zero-impact default.</b> <span>Auth adds no overhead when disabled — no middleware checks, no DB tables created, no services initialized. Code paths are identical to pre-auth behavior.</span></div>
+        </div>
+        <div class="principle">
+          <div class="icon">🔒</div>
+          <div><b>Credentials never leave the boundary they're needed in.</b> <span>IBM i passwords are encrypted at rest in PostgreSQL, decrypted only in memory during MCP token acquisition, then immediately discarded. MCP tokens are cached; passwords are not.</span></div>
+        </div>
+        <div class="principle">
+          <div class="icon">🛡️</div>
+          <div><b>Server-side authority.</b> <span>All authorization decisions are made server-side. carbon-ui / system-ui are convenience layers — they cannot bypass enforcement. Tenant scoping is derived from the authenticated request, never from client-supplied identity.</span></div>
+        </div>
+        <div class="principle">
+          <div class="icon">🚪</div>
+          <div><b>Fail closed.</b> <span>If the auth service fails to initialize, the middleware rejects all requests. If a connection can't be resolved, the request proceeds without MCP credentials (agents get an unauthenticated tool context) and status is surfaced via the <code>X-MCP-Auth-Status</code> header.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. API KEY AUTH -->
+    <section id="apikey">
+      <h2><span class="num">04</span> API Key Authentication</h2>
+      <p class="lede">Keys use the prefix <code>ixr_</code> followed by 32 bytes of <code>secrets.token_urlsafe</code> (~43 URL-safe base64 chars = 256 bits of randomness). The plaintext key is returned <b>exactly once</b> at creation; only the SHA-256 hash is stored, plus a 12-char prefix for log/admin identification.</p>
+
+      <div class="card">
+        <h3 style="margin-top:0">Key format</h3>
+        <pre>ixr_A7bC9dEfGhIjKlMnOpQrStUvWxYz0123456789-_ab
+└──┘└──────────────────────────────────────────┘
+prefix              256-bit random</pre>
+      </div>
+
+      <div class="grid2">
+        <div class="card diagram">
+          <h3 style="margin-top:0">Verification flow</h3>
+          <pre class="mermaid">
+flowchart TD
+    A["Authorization: Bearer ixr_&lt;token&gt;"] --> B["SHA-256(full key string,<br/>including ixr_ prefix)"]
+    B --> C["SELECT FROM api_keys<br/>WHERE key_hash = ?"]
+    C --> D{"is_active = TRUE<br/>AND revoked_at IS NULL<br/>AND (expires_at IS NULL OR &gt; now())"}
+    D -- no --> R401["401 Unauthorized<br/>(or OS_SECURITY_KEY fallback)"]
+    D -- yes --> E["request.state.auth_key<br/>request.state.scopes<br/>current_api_key_id contextvar"]
+    E --> F["last_used_at update<br/>(fire-and-forget)"]
+    classDef good fill:#142e1a,stroke:#3fb950,color:#e6edf3;
+    classDef bad fill:#2d1416,stroke:#f85149,color:#e6edf3;
+    class E,F good;
+    class R401 bad;
+          </pre>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:0">Hash-then-lookup → a single indexed query, no timing side-channel from the DB. The legacy <code>OS_SECURITY_KEY</code> fallback uses <code>hmac.compare_digest</code> for constant-time comparison.</p>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0">Scopes</h3>
+          <table>
+            <thead><tr><th>Scope</th><th>Grants</th></tr></thead>
+            <tbody>
+              <tr><td><code>admin</code></td><td>Full access — bypasses all scope checks</td></tr>
+              <tr><td><code>agents:run</code></td><td>Execute agents</td></tr>
+              <tr><td><code>teams:run</code></td><td>Execute teams</td></tr>
+              <tr><td><code>workflows:run</code></td><td>Execute workflows</td></tr>
+            </tbody>
+          </table>
+          <p style="color:var(--muted);font-size:13px">Keys without explicit scopes get <code>["agents:run","teams:run","workflows:run"]</code>. <code>admin</code> is reserved for the master key (bootstrapped from <code>AUTH_MASTER_KEY</code>) or explicit grant. Enforced via FastAPI deps <code>require_scope</code> / <code>require_auth</code> reading <code>request.state.scopes</code>.</p>
+
+          <h3>Lifecycle</h3>
+          <table>
+            <tbody>
+              <tr><td><b>Create</b></td><td>Generate key, store SHA-256 hash, return plaintext once</td></tr>
+              <tr><td><b>Revoke</b></td><td>Set <code>revoked_at</code>, <code>is_active=FALSE</code> — immediate &amp; permanent</td></tr>
+              <tr><td><b>Rotate</b></td><td>Revoke old + create new with same name/scopes — atomic</td></tr>
+              <tr><td><b>Expire</b></td><td>Keys past <code>expires_at</code> rejected at verification time</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="deepdive">
+        <h4>Why we store the hash, not the key</h4>
+        <p>When a key is created the system shows it once, then forgets it. What lives in the database is only <code>SHA-256(key)</code> — a fingerprint that can verify a presented key but can't reconstruct it. The consequence is gentle on operators: a leaked database backup carries no working credentials, and there's never a moment where someone reading a log or a row in PostgreSQL could impersonate a caller. The flip side, equally important, is that if a key is lost there is no recovery; rotation is the only path. This is the design intent — keys are bearer tokens, treated like cash, not like passwords.</p>
+        <p>This shape of storage also defines the verification flow you saw in the diagram. The server hashes whatever the caller presented, then asks PostgreSQL "do you have a row with this hash?" The reverse — fetching all keys and comparing — would not only scale poorly, it would create a timing side-channel where an attacker could learn things from how long the comparison took. Hashing first, then doing a single indexed lookup, is both faster and constant-time enough to be safe.</p>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h3 style="margin-top:0">Bootstrap &amp; legacy fallback</h3>
+          <p style="font-size:14px"><b>Bootstrap:</b> On first boot, if <code>AUTH_MASTER_KEY</code> is set, the middleware registers it as an admin key (<code>["admin","agents:run","teams:run","workflows:run"]</code>). If its hash already exists, bootstrap is skipped — zero-touch deployment.</p>
+          <p style="font-size:14px"><b>Legacy <code>OS_SECURITY_KEY</code>:</b> a single shared token. API key lookup runs first; legacy grants full scopes and sets <code>user_id="__legacy__"</code> — it <b>cannot</b> be used for multi-user IBM i auth.</p>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Exempt paths</h3>
+          <p style="font-size:14px">These never require authentication:</p>
+          <pre>/health   /healthz   /status
+/docs     /redoc     /openapi.json
+/favicon.ico</pre>
+          <p style="font-size:14px;margin-bottom:0"><code>OPTIONS</code> requests (CORS preflight) are also exempt.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. MULTI-USER IBM i -->
+    <section id="ibmi">
+      <h2><span class="num">05</span> Multi-User IBM i Authentication</h2>
+      <p class="lede">When <code>MCP_AUTH_MODE=ibmi</code>, each API key holder registers their own IBM i system connections. The middleware resolves the caller's connection on each request and acquires an MCP Bearer token via encrypted credential exchange.</p>
+
+      <div class="grid2">
+        <div class="card">
+          <h3 style="margin-top:0">Connection model</h3>
+          <pre>Connection {
+  id:             UUID (server-generated)
+  api_key_id:     UUID (from auth request,
+                  never client-supplied)
+  name:           string (unique per API key)
+  host:           string (IBM i host / IP)
+  port:           int (Mapepire, default 8076)
+  ibmi_user:      encrypted string
+  ibmi_password:  encrypted string
+  is_default:     bool (one per API key)
+  is_active:      bool
+  last_connected: timestamp (5-min throttled)
+}</pre>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:0">Each API key may register multiple connections (different systems or profiles). Exactly one is the default.</p>
+        </div>
+
+        <div class="card diagram">
+          <h3 style="margin-top:0">Connection selection</h3>
+          <pre class="mermaid">
+flowchart TD
+    S(["Request arrives<br/>(MCP_AUTH_MODE=ibmi)"]) --> H{"X-System-Connection<br/>header present?"}
+    H -- yes --> U{"parses as UUID?"}
+    U -- yes --> ID["look up by ID<br/>(scoped to caller's api_key)"]
+    U -- no --> NM["look up by name<br/>(scoped to caller's api_key)"]
+    ID --> F{found?}
+    NM --> F
+    F -- no --> E400["400 · invalid-connection"]
+    F -- yes --> ACQ["acquire MCP token"]
+    H -- no --> DEF{"caller has a<br/>default connection?"}
+    DEF -- yes --> ACQ
+    DEF -- no --> NOC["proceed · no-connection<br/>(agents run without MCP tools)"]
+    classDef bad fill:#2d1416,stroke:#f85149,color:#e6edf3;
+    classDef warn fill:#2a1e10,stroke:#d29922,color:#e6edf3;
+    classDef good fill:#142e1a,stroke:#3fb950,color:#e6edf3;
+    class E400 bad;
+    class NOC warn;
+    class ACQ good;
+          </pre>
+        </div>
+      </div>
+
+      <div class="card diagram">
+        <h3 style="margin-top:0">MCP token acquisition &amp; injection into agents</h3>
+        <pre class="mermaid">
+flowchart LR
+    subgraph mw["Middleware (per request)"]
+        D1["decrypt stored creds<br/>(Fernet)"] --> D2{"token cache:<br/>valid &amp; not<br/>near-expiry?"}
+        D2 -- hit --> D4["set mcp_auth_token<br/>+ mcp_connection_id<br/>contextvars"]
+        D2 -- miss --> D3["RSA+AES-256-GCM<br/>credential exchange<br/>→ MCP Bearer token"]
+        D3 --> D4
+        D3 -.cache.-> D2
+    end
+    subgraph agent["Agent run · LazyMCPTools"]
+        L1["startup: connect() →<br/>no token → register stubs"]
+        L2["request: connect() →<br/>token via header_provider →<br/>real MCP connect →<br/>stubs replaced w/ typed tools"]
+    end
+    D4 --> L2
+    classDef good fill:#142e1a,stroke:#3fb950,color:#e6edf3;
+    classDef warn fill:#2a1e10,stroke:#d29922,color:#e6edf3;
+    class D4 good;
+    class D3 warn;
+        </pre>
+        <div class="grid2" style="margin-top:6px">
+          <div>
+            <h3>Standard agents — per-request contextvar</h3>
+            <p style="font-size:14px"><code>ixora_tools()</code> returns a <code>LazyMCPTools</code> instance. At registration (startup) there's no token, so it registers tool name stubs. When the agent runs inside a request, <code>connect()</code> reads the <code>mcp_auth_token</code> contextvar via <code>header_provider</code>, establishes the real MCP connection, and replaces stubs with fully-typed tools so the LLM sees correct schemas. <code>refresh_connection=True</code> → fresh MCP connection per run. Stubs have a safety-net inline-connect fallback.</p>
+          </div>
+          <div>
+            <h3>Multi-system agents — pre-acquired token baking</h3>
+            <p style="font-size:14px">For teams scanning many IBM i systems in parallel, the contextvar pattern breaks down — coordinators delegate across asyncio tasks and contextvars don't cross task boundaries. Instead, tokens are pre-acquired at team creation and baked directly into <code>MCPTools</code> via <code>StreamableHTTPClientParams.headers</code>. See §10.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="deepdive">
+        <h4>How a request picks a system</h4>
+        <p>Multi-user auth means the API has to answer a new question on every request: <i>which</i> IBM i system should this caller's agent talk to? The answer comes from one of two places. A client can name the target explicitly with an <code>X-System-Connection</code> header — either a UUID or the friendly name the user gave when registering the connection. If the header is missing, the API falls back to whichever connection the caller marked as their default.</p>
+        <p>Both paths share the same property: lookups are scoped to the caller's own rows. A UUID belonging to someone else simply doesn't exist from this caller's perspective; a name they don't own won't match anything. Nothing the client says about identity is trusted — the <code>api_key_id</code> used to scope every query comes from the authenticated request, not from the request body. If a caller has registered no connections at all, the request still completes; the agent just runs without IBM i tools and the response header explains why. This keeps first-run users — who haven't wired up a system yet — from getting locked out of the assistant entirely.</p>
+      </div>
+
+      <div class="deepdive">
+        <h4>Why agents need <code>LazyMCPTools</code></h4>
+        <p>Agno discovers an agent's tools when the application starts, long before any HTTP request exists. In the simple case where everyone shares one set of credentials, this is fine — the framework opens an MCP connection at startup, learns the available tools, and the agent is ready. With per-user auth that approach falls apart. At startup there is no user, no token, no connection to make. There's nothing to ask the MCP server about.</p>
+        <p>The fix is to defer the work. At startup, <code>LazyMCPTools</code> registers placeholder stubs — function names without real implementations — so the agent registry is satisfied. When a real request comes in, the middleware has already populated the per-user MCP token in a context variable. The first time the agent runs, <code>LazyMCPTools</code> reads that token, opens an authenticated connection to the MCP server, learns the actual tool schemas for that user's IBM i system, and atomically swaps the stubs for the real thing. The LLM only ever sees correct, live schemas; nothing leaks across users because every run opens a fresh connection and tears down the prior one.</p>
+      </div>
+    </section>
+
+    <!-- 6. CRYPTO -->
+    <section id="crypto">
+      <h2><span class="num">06</span> Cryptographic Design</h2>
+
+      <div class="grid2">
+        <div class="card">
+          <h3 style="margin-top:0">① Credentials at rest — Fernet</h3>
+          <table>
+            <tbody>
+              <tr><td>Algorithm</td><td>AES-128-CBC + HMAC-SHA256</td></tr>
+              <tr><td>Key</td><td>32-byte base64 (<code>AUTH_ENCRYPTION_KEY</code>)</td></tr>
+              <tr><td>Key derivation</td><td>None (raw key from env)</td></tr>
+              <tr><td>Timestamp</td><td>Fernet embeds a creation timestamp per token</td></tr>
+            </tbody>
+          </table>
+          <p style="font-size:14px">Each field (<code>ibmi_user</code>, <code>ibmi_password</code>) is encrypted independently; values are URL-safe base64 in <code>system_connections</code>.</p>
+          <div class="callout danger"><b>Key loss:</b> if <code>AUTH_ENCRYPTION_KEY</code> changes or is lost, all stored credentials become permanently undecryptable — users must re-register connections. There is no rotation mechanism for the encryption key itself.</div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0">③ API key hashing</h3>
+          <table>
+            <tbody>
+              <tr><td>Algorithm</td><td>SHA-256</td></tr>
+              <tr><td>Input</td><td>Full key string <i>including</i> <code>ixr_</code> prefix</td></tr>
+              <tr><td>Output</td><td>64-char hex digest</td></tr>
+              <tr><td>Storage</td><td><code>key_hash</code> column (indexed, unique)</td></tr>
+            </tbody>
+          </table>
+          <p style="font-size:14px">The prefix is <i>not</i> stripped before hashing — it's a display convenience, not a structural component.</p>
+          <h3>④ Legacy key comparison</h3>
+          <p style="font-size:14px;margin-bottom:0">The <code>OS_SECURITY_KEY</code> fallback uses <code>hmac.compare_digest</code> for constant-time comparison, preventing timing attacks on the shared token.</p>
+        </div>
+      </div>
+
+      <div class="card diagram">
+        <h3 style="margin-top:0">② MCP credential exchange — RSA-2048 + AES-256-GCM (hybrid)</h3>
+        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant API as AgentOS API
+    participant MCP as IBM i MCP Server
+    API->>MCP: GET /api/v1/auth/public-key
+    MCP-->>API: RSA-2048 public key (PEM)<br/>cached 5 min · keyId = IBMI_AUTH_KEY_ID ("ixora")
+    Note over API,MCP: 1. generate random AES-256 key (32 bytes)<br/>2. generate random nonce (12 bytes)<br/>3. encrypt credentials JSON with AES-256-GCM<br/>4. wrap AES key with RSA-OAEP (SHA-256)
+    API->>MCP: POST /api/v1/auth<br/>{ keyId, encryptedSessionKey: base64(RSA(aes_key)),<br/>iv: base64(nonce), authTag: base64(gcm_tag),<br/>ciphertext: base64(encrypted_creds) }
+    MCP-->>API: { token: "&lt;mcp-bearer-token&gt;" }
+        </pre>
+        <div class="grid2" style="margin-top:6px">
+          <div>
+            <h3>Credentials JSON payload</h3>
+            <pre>{
+  "credentials": {
+    "username": "MYUSER",
+    "password": "..."
+  },
+  "request": {
+    "host": "ibmi.example.com",
+    "port": 8076
+  }
+}</pre>
+          </div>
+          <div>
+            <h3>Details</h3>
+            <ul style="font-size:14px">
+              <li><b>RSA key caching:</b> the MCP server's public key is cached 5 minutes to avoid repeated fetches. <code>IBMI_AUTH_KEY_ID</code> (default <code>"ixora"</code>) selects which RSA keypair the server uses to decrypt.</li>
+              <li><b>AES-GCM tag:</b> the 16-byte GCM auth tag is separated from the ciphertext and sent as a distinct <code>authTag</code> field, matching the MCP server's expected payload format.</li>
+              <li>The wrapped AES key never travels in cleartext; the ciphertext is integrity-protected by the GCM tag.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="deepdive">
+        <h4>Why two different cryptographic schemes</h4>
+        <p>The system uses two distinct cryptographic constructions because it has two distinct problems to solve. Credentials sitting in PostgreSQL need to survive a database breach without leaking the IBM i passwords behind them; that's a long-lived data-at-rest problem. Fernet handles it well — symmetric AES-128 with built-in integrity, keyed by a single environment variable. Simple, durable, and unsalvageable to an attacker who lifts the database but not the key.</p>
+        <p>The handshake between the API and the MCP server is a different shape. There the API has a password it needs to deliver, exactly once, to a separate process that holds the private half of an RSA keypair. RSA alone can't carry the payload — its block size is too small and reusing keys directly is a footgun — so the protocol uses hybrid encryption. A fresh AES-256 key is generated for each exchange, the credentials are sealed inside an AES-GCM envelope that also authenticates the message against tampering, and the AES key itself is wrapped with the MCP server's public RSA key. Only the MCP server can unwrap it. The result is that the password is opaque on the wire, integrity-protected against bit-flips, and each exchange uses a unique session key so capturing one tells you nothing about the next.</p>
+      </div>
+    </section>
+
+    <!-- 7. TENANT ISOLATION -->
+    <section id="tenant">
+      <h2><span class="num">07</span> Tenant Isolation Model</h2>
+      <p class="lede">Tenant isolation is enforced at the data layer. Every query touching connection data carries <code>WHERE api_key_id = :api_key_id</code>, where <code>api_key_id</code> is derived <b>server-side</b> from the authenticated request — never from client input. A user cannot reference another user's connection by ID or name; the query simply returns no rows.</p>
+
+      <div class="grid2">
+        <div class="card">
+          <h3 style="margin-top:0">Isolation guarantees</h3>
+          <table>
+            <thead><tr><th>Operation</th><th>Scope</th></tr></thead>
+            <tbody>
+              <tr><td>List connections</td><td><code>WHERE api_key_id = :id</code></td></tr>
+              <tr><td>Get / Update / Delete</td><td><code>WHERE id = :id AND api_key_id = :id</code></td></tr>
+              <tr><td>Get credentials</td><td><code>… AND is_active = TRUE</code></td></tr>
+              <tr><td>Set default</td><td>clear-all + set-one, both scoped by <code>api_key_id</code></td></tr>
+              <tr><td>Resolve by header</td><td>UUID or name lookup, both scoped by <code>api_key_id</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Admin exception &amp; redaction</h3>
+          <p style="font-size:14px"><code>GET /auth/connections/admin/all</code> (requires <code>admin</code> scope) lists connections across all API keys for observability — <b>metadata only</b>, credentials always redacted.</p>
+          <p style="font-size:14px">The <code>_row_to_dict</code> helper strips <code>ibmi_password</code> from <i>all</i> query results and decrypts <code>ibmi_user</code> for display. The encrypted password is <b>never</b> returned by any API endpoint.</p>
+          <div class="callout">The <code>X-System-Connection</code> header is resolved through these same scoped queries — it's an opaque selector within the caller's own namespace, not a privilege grant.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. REQUEST LIFECYCLE -->
+    <section id="lifecycle">
+      <h2><span class="num">08</span> Request Lifecycle</h2>
+      <p class="lede">Complete middleware dispatch with both auth layers enabled — 14 branches from path/method exemptions through key verification, rate limiting, MCP connection resolution, and response headers.</p>
+      <div class="card diagram">
+        <pre class="mermaid">
+flowchart TD
+    A(["Request arrives"]) --> B{"exempt path?<br/>/health /docs …"}
+    B -- yes --> PASS["pass through"]
+    B -- no --> C{"method = OPTIONS?<br/>(CORS preflight)"}
+    C -- yes --> PASS
+    C -- no --> D{"AUTH_ENABLED?"}
+    D -- false --> PASS
+    D -- true --> E{"Authorization:<br/>Bearer …?"}
+    E -- missing/malformed --> R401["401"]
+    E -- ok --> F{"token non-empty?"}
+    F -- empty --> R401
+    F -- ok --> G{"rate limit by client IP?"}
+    G -- exceeded --> R429["429 + Retry-After"]
+    G -- ok --> H["SHA-256 + DB lookup"]
+    H --> I{"found · active ·<br/>not expired · not revoked?"}
+    I -- no --> J{"OS_SECURITY_KEY<br/>matches? (constant-time)"}
+    J -- no --> R401
+    J -- yes --> LEG["set legacy auth state<br/>(user_id = __legacy__)"] --> ROUTE
+    I -- yes --> K["set request.state:<br/>authenticated · auth_key · scopes<br/>+ current_api_key_id contextvar"]
+    K --> L{"rate limit by key ID?"}
+    L -- exceeded --> R429
+    L -- ok --> M{"MCP_AUTH_MODE = ibmi?"}
+    M -- no --> ROUTE["route handler:<br/>agent / team / workflow"]
+    M -- yes --> N["resolve connection<br/>(default or X-System-Connection)"]
+    N --> O{"connection valid?"}
+    O -- "invalid-connection" --> R400["400"]
+    O -- ok or none --> P["decrypt creds (Fernet)<br/>acquire MCP token (cache or exchange)<br/>set mcp_auth_token + mcp_connection_id"]
+    P --> ROUTE
+    ROUTE --> Q["agent tools read mcp_auth_token<br/>via header_provider"]
+    Q --> RESP["Response<br/>+ X-MCP-Auth-Status (if ibmi)<br/>+ X-RateLimit-* headers"]
+    PASS --> RESP
+
+    classDef bad fill:#2d1416,stroke:#f85149,color:#e6edf3;
+    classDef warn fill:#2a1e10,stroke:#d29922,color:#e6edf3;
+    classDef good fill:#142e1a,stroke:#3fb950,color:#e6edf3;
+    class R401,R429,R400 bad;
+    class K,P,ROUTE good;
+    class LEG warn;
+        </pre>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Response headers</h3>
+        <table>
+          <thead><tr><th>Header</th><th>Values</th><th>When</th></tr></thead>
+          <tbody>
+            <tr><td><code>X-MCP-Auth-Status</code></td><td><code>ok</code> · <code>no-connection</code> · <code>credential-error</code> · <code>auth-failed</code> · <code>invalid-connection</code></td><td><code>MCP_AUTH_MODE=ibmi</code></td></tr>
+            <tr><td><code>X-RateLimit-Limit</code></td><td>requests per window</td><td>always (limiter active)</td></tr>
+            <tr><td><code>X-RateLimit-Remaining</code></td><td>remaining requests</td><td>always</td></tr>
+            <tr><td><code>X-RateLimit-Reset</code></td><td>window reset timestamp</td><td>always</td></tr>
+            <tr><td><code>Retry-After</code></td><td>seconds</td><td>on 429</td></tr>
+          </tbody>
+        </table>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:0"><b>Rate limiting:</b> in-memory sliding window, two checks per request (client IP before auth, key ID after). Configurable via <code>AUTH_RATE_LIMIT</code> (<code>requests/window_seconds</code>, default <code>100/60</code>). Per-process, resets on restart — abuse prevention, not a cross-replica security boundary.</p>
+      </div>
+
+      <div class="deepdive">
+        <h4>Reading the middleware diagram</h4>
+        <p>What looks like a maze of decision diamonds is really one long ladder of guards. The first few rungs are cheap and well-understood — exempt paths and CORS preflights skip the whole pipeline, the global toggle short-circuits when auth is disabled, and obviously malformed headers fall off at the top. Anything that makes it past those is treated as a credential attempt, which is where the more interesting work begins: an IP-based rate-limit check before any database round-trip, then the SHA-256 lookup that turns the presented token into either an identified caller or a 401.</p>
+        <p>Once a request has a known identity, the rest of the ladder is about layer ②: resolving the right IBM i connection, decrypting its credentials, and either reusing a cached MCP token or paying for a fresh exchange. The branches with red outlines all converge on rejection (401, 400, 429). The green ones converge on the route handler — by the time application code starts executing, every authentication and authorization decision has already been made and recorded on the request state.</p>
+      </div>
+    </section>
+
+    <!-- 9. SEQUENCE DIAGRAM -->
+    <section id="sequence">
+      <h2><span class="num">09</span> High-Level Sequence Diagram</h2>
+      <p class="lede">End-to-end: a client runs an agent through the AgentOS API with full multi-user IBM i auth enabled. Shows API key verification, connection resolution, the encrypted MCP token exchange (cache miss path), lazy tool upgrade, and the IBM i query.</p>
+      <div class="card diagram">
+        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor C as carbon-ui
+    participant MW as AgentOS API<br/>(APIKeyAuth Middleware)
+    participant DB as PostgreSQL<br/>(api_keys · system_connections)
+    participant TK as MCP Token Cache
+    participant MCP as IBM i MCP Server
+    participant AG as Agent (LazyMCPTools)
+    participant I as IBM i (Db2 for i)
+
+    C->>MW: POST /agents/{id}/runs<br/>Authorization: Bearer ixr_…<br/>X-System-Connection: prod-lpar (optional)
+
+    rect rgb(20,46,26)
+    Note over MW: Layer ① — API key auth
+    MW->>MW: rate-limit by client IP
+    MW->>MW: SHA-256(full key string)
+    MW->>DB: SELECT * FROM api_keys WHERE key_hash = ?
+    DB-->>MW: row (active · not expired · not revoked)
+    MW->>MW: set auth_key · scopes · current_api_key_id
+    MW->>MW: rate-limit by key ID
+    MW-->>DB: UPDATE last_used_at (fire-and-forget)
+    end
+
+    rect rgb(42,30,16)
+    Note over MW: Layer ② — IBM i connection (MCP_AUTH_MODE=ibmi)
+    MW->>DB: resolve connection<br/>(by header name/UUID, or default)<br/>WHERE api_key_id = :id
+    DB-->>MW: connection row (Fernet-encrypted creds)
+    MW->>MW: Fernet.decrypt(ibmi_user, ibmi_password)
+    MW->>TK: lookup cached MCP token
+    TK-->>MW: miss (or near-expiry)
+    MW->>MCP: GET /api/v1/auth/public-key
+    MCP-->>MW: RSA-2048 public key (PEM, cached 5 min)
+    MW->>MW: AES-256-GCM encrypt creds JSON<br/>+ RSA-OAEP wrap AES key
+    MW->>MCP: POST /api/v1/auth<br/>{ keyId, encryptedSessionKey, iv, authTag, ciphertext }
+    MCP-->>MW: { token: "&lt;mcp-bearer-token&gt;" }
+    MW->>TK: cache token
+    MW->>MW: set mcp_auth_token + mcp_connection_id contextvars
+    Note over MW: discard plaintext password
+    end
+
+    MW->>AG: invoke agent run
+    AG->>AG: LazyMCPTools.connect() → token via header_provider<br/>→ real MCP connect → stubs replaced w/ typed tools
+    AG->>MCP: tool call · Authorization: Bearer &lt;mcp-token&gt;
+    MCP->>I: SQL over Mapepire (:8076) as the user's profile
+    I-->>MCP: result set
+    MCP-->>AG: tool result
+    AG-->>MW: agent response
+    MW-->>C: 200 · run output<br/>+ X-MCP-Auth-Status: ok<br/>+ X-RateLimit-* headers
+        </pre>
+      </div>
+      <div class="callout"><b>Cache-hit fast path:</b> when a valid, non-near-expiry MCP token is already cached for the connection, steps 14–23 collapse to a single cache lookup — no public-key fetch, no RSA/AES work, no round trip to the MCP server's auth endpoint.</div>
+
+      <div class="deepdive">
+        <h4>The full journey, in plain language</h4>
+        <p>A request lands at the API carrying its Bearer key. The middleware hashes the key, looks up the matching row, and — if everything checks out (active, not revoked, not expired) — fixes the caller's identity onto <code>request.state</code>. That identity is the seed for everything that follows. With it, the middleware consults the <code>system_connections</code> table for the right IBM i system, decrypts the Fernet-protected credentials it finds, and asks the in-process token cache whether it already has a valid MCP token for that pairing.</p>
+        <p>If the cache says yes, the diagram's middle section collapses to a single in-memory lookup. If the cache says no, the API kicks off the hybrid credential exchange shown in §6: fetch the MCP server's public RSA key (which is itself cached for five minutes), generate a one-shot AES-256 key, seal the credentials with AES-GCM, wrap the AES key with RSA-OAEP, and POST the package. The MCP server unseals it and returns a short-lived bearer token. The plaintext password lives only for the milliseconds spent building that payload and is dropped immediately after. The token goes into the cache so subsequent requests skip the whole dance.</p>
+        <p>From here, the agent runs. <code>LazyMCPTools</code> reads the MCP token out of its context variable, opens an authenticated MCP connection, and the LLM sees the live tool schemas. Each tool call carries the bearer token, the MCP server forwards SQL over Mapepire as the user's IBM i profile, and the results come back through the same chain. The response leaves with two important headers — <code>X-MCP-Auth-Status</code> tells the client how layer ② went, and the <code>X-RateLimit-*</code> family lets well-behaved clients pace themselves.</p>
+      </div>
+    </section>
+
+    <!-- 10. MULTI-SYSTEM -->
+    <section id="multisystem">
+      <h2><span class="num">10</span> Multi-System Agent Orchestration</h2>
+      <p class="lede">The multi-system security team runs parallel scans across <i>all</i> IBM i systems registered to a caller. Standard agents inject MCP tokens via a contextvar-based <code>header_provider</code> — but contextvars don't propagate across the asyncio tasks a team coordinator creates. Solution: pre-acquire all tokens at team creation and bake them directly into each agent's <code>MCPTools</code>.</p>
+      <div class="card diagram">
+        <pre class="mermaid">
+flowchart TD
+    R(["Request · authenticated API key"]) --> F["Team factory:<br/>read current_api_key_id from contextvar"]
+    F --> L["ConnectionsService.list_connections(api_key_id)<br/>→ all active connections (tenant-scoped)"]
+    L --> G["asyncio.gather:<br/>acquire MCP token for every connection concurrently"]
+    G --> A1["Agent · system A<br/>MCPTools(headers={Authorization: Bearer tokenA},<br/>refresh_connection=True)"]
+    G --> A2["Agent · system B<br/>MCPTools(headers={Authorization: Bearer tokenB},<br/>refresh_connection=True)"]
+    G --> A3["Agent · system C<br/>MCPTools(headers={Authorization: Bearer tokenC},<br/>refresh_connection=True)"]
+    A1 --> T["Team coordinator delegates tasks across agents (parallel)"]
+    A2 --> T
+    A3 --> T
+    T --> O(["Aggregated multi-system scan result"])
+    classDef good fill:#142e1a,stroke:#3fb950,color:#e6edf3;
+    class A1,A2,A3 good;
+        </pre>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:0">Tokens become immutable per-agent configuration in <code>StreamableHTTPClientParams.headers</code> — no contextvar, no <code>header_provider</code>, no cross-task issues. <code>refresh_connection=True</code> keeps each agent's anyio cancel scopes within a single task. Tenant isolation holds: <code>list_connections(api_key_id)</code> is scoped to the caller, so a multi-system team can only scan systems the caller has registered.</p>
+      </div>
+
+      <div class="deepdive">
+        <h4>Why this case needs its own design</h4>
+        <p>The single-system flow leans on Python's <code>contextvars</code> to pass the MCP token from the middleware down into the agent without rewiring every call site. That works because there's one token, one task, one user — all sharing the same async call chain. The moment you ask the system to scan several IBM i systems at once, that invariant breaks. A team coordinator spins up a separate asyncio task for each per-system agent, and a <code>contextvar</code> is captured at task-creation time. Every spawned task would see the same snapshot, so every agent would end up using the same token and pointing at the same system.</p>
+        <p>The fix is to stop treating the token as ambient state and start treating it as configuration. Before the team is even constructed, the factory lists the caller's active connections (already tenant-scoped to their API key, so they can only see their own systems), acquires an MCP token for each one in parallel, and bakes the resulting tokens directly into the per-agent <code>MCPTools</code> via its HTTP header configuration. Each agent now carries its own immutable authorization header. The coordinator can fan out across asyncio tasks freely, because there's no shared mutable state to leak across them. Each agent returns its own results — labeled with the system it came from — and the coordinator stitches them together into the team's final answer.</p>
+      </div>
+    </section>
+
+    <!-- 11. SCHEMA -->
+    <section id="schema">
+      <h2><span class="num">11</span> Database Schema</h2>
+      <div class="card diagram">
+        <pre class="mermaid">
+erDiagram
+    api_keys ||--o{ system_connections : "owns (ON DELETE CASCADE)"
+    api_keys {
+        UUID id PK "gen_random_uuid()"
+        VARCHAR name "NOT NULL"
+        VARCHAR key_hash "UNIQUE · SHA-256 hex · indexed"
+        VARCHAR key_prefix "12-char display prefix"
+        JSONB scopes "default agents/teams/workflows:run"
+        BOOLEAN is_active "default TRUE"
+        TIMESTAMPTZ created_at "default now()"
+        TIMESTAMPTZ expires_at "nullable"
+        TIMESTAMPTZ revoked_at "nullable"
+        TIMESTAMPTZ last_used_at "nullable · fire-and-forget"
+    }
+    system_connections {
+        UUID id PK "gen_random_uuid()"
+        UUID api_key_id FK "NOT NULL · indexed · CASCADE"
+        VARCHAR name "UNIQUE per api_key_id"
+        VARCHAR host "NOT NULL"
+        INTEGER port "default 8076 (Mapepire)"
+        TEXT ibmi_user "Fernet-encrypted"
+        TEXT ibmi_password "Fernet-encrypted · never returned"
+        BOOLEAN is_default "default FALSE · one per api_key"
+        BOOLEAN is_active "default TRUE"
+        TIMESTAMPTZ created_at "default now()"
+        TIMESTAMPTZ updated_at "nullable"
+        TIMESTAMPTZ last_connected "nullable · 5-min throttled"
+    }
+        </pre>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:0"><code>ON DELETE CASCADE</code> on <code>api_key_id</code> means revoking/deleting an API key automatically removes all its connections (and their encrypted credentials). Indexes: <code>idx_api_keys_key_hash</code>, <code>idx_system_connections_api_key</code>.</p>
+      </div>
+
+      <div class="deepdive">
+        <h4>Two tables, one relationship</h4>
+        <p>The auth subsystem owns exactly two tables and one relationship between them. <code>api_keys</code> identifies <i>who</i> the caller is. <code>system_connections</code> describes <i>what IBM i systems</i> that caller can reach. Every connection row carries a foreign key back to the API key that owns it — that single column is the linchpin of tenant isolation. Every query the application makes for connection data carries a <code>WHERE api_key_id = …</code> clause, where the value comes from the authenticated request, not the request body. A caller cannot reference another caller's connection by ID or name; the query just returns no rows.</p>
+        <p>The relationship has <code>ON DELETE CASCADE</code>, which is deliberate. Connections hold encrypted secrets, and when an API key is fully deleted those secrets need to go with it. Revoking a key (the common case) sets <code>is_active=FALSE</code> and <code>revoked_at</code> on the key row but leaves the audit trail intact; the cascade only fires on actual deletion, which is rare and intentional. Connections themselves don't soft-delete — they can be deactivated (hidden from lookups) or deleted outright, and the API is the only thing that can do either.</p>
+      </div>
+    </section>
+
+    <!-- 12. CONFIG -->
+    <section id="config">
+      <h2><span class="num">12</span> Configuration Reference</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3 style="margin-top:0">API key auth</h3>
+          <table>
+            <thead><tr><th>Variable</th><th>Default</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td><code>AUTH_ENABLED</code></td><td><span class="tag off">false</span></td><td>Enable API key authentication</td></tr>
+              <tr><td><code>AUTH_MASTER_KEY</code></td><td>—</td><td>Bootstrap admin key on first boot</td></tr>
+              <tr><td><code>AUTH_RATE_LIMIT</code></td><td><code>100/60</code></td><td><code>requests/window_seconds</code></td></tr>
+              <tr><td><code>OS_SECURITY_KEY</code></td><td>—</td><td>Legacy single shared token</td></tr>
+              <tr><td><code>CORS_ORIGINS</code></td><td>—</td><td>Comma-separated allowed origins</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Multi-user IBM i auth</h3>
+          <table>
+            <thead><tr><th>Variable</th><th>Default</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td><code>MCP_AUTH_MODE</code></td><td><code>none</code></td><td>Set to <code>ibmi</code> for per-user connections</td></tr>
+              <tr><td><code>AUTH_ENCRYPTION_KEY</code></td><td><span class="tag req">required</span></td><td>Fernet key — encrypts creds at rest</td></tr>
+              <tr><td><code>IBMI_HTTP_AUTH_ENABLED</code></td><td><code>false</code></td><td>Tells MCP server to require per-user auth</td></tr>
+              <tr><td><code>IBMI_AUTH_KEY_ID</code></td><td><code>ixora</code></td><td>Key ID in MCP auth requests</td></tr>
+              <tr><td><code>IBMI_AUTH_ALLOW_HTTP</code></td><td><code>false</code></td><td>Allow non-TLS MCP auth (local Docker)</td></tr>
+              <tr><td><code>IBMI_AUTH_TOKEN_EXPIRY_SECONDS</code></td><td><code>3600</code></td><td>MCP token lifetime</td></tr>
+              <tr><td><code>IBMI_AUTH_MAX_CONCURRENT_SESSIONS</code></td><td><code>100</code></td><td>Max concurrent MCP sessions</td></tr>
+              <tr><td><code>MCP_UPSTREAM_URL</code></td><td><code>http://ibmi-mcp-server:3010</code></td><td>MCP server base URL</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">Shared MCP credentials (no auth mode)</h3>
+        <table>
+          <tbody>
+            <tr><td><code>DB2i_HOST</code></td><td>IBM i hostname</td></tr>
+            <tr><td><code>DB2i_USER</code></td><td>IBM i user profile</td></tr>
+            <tr><td><code>DB2i_PASS</code></td><td>IBM i password</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">Module index</h3>
+        <table>
+          <thead><tr><th>File</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>auth/service.py</code></td><td>API key generation, SHA-256 hashing, CRUD, bootstrap</td></tr>
+            <tr><td><code>auth/middleware.py</code></td><td>Starlette middleware — key validation, rate limiting, MCP connection resolution</td></tr>
+            <tr><td><code>auth/router.py</code></td><td><code>/auth/me</code> and <code>/auth/keys</code> management endpoints</td></tr>
+            <tr><td><code>auth/connections.py</code></td><td><code>system_connections</code> CRUD with Fernet encryption</td></tr>
+            <tr><td><code>auth/connections_router.py</code></td><td><code>/auth/connections</code> REST API</td></tr>
+            <tr><td><code>auth/dependencies.py</code></td><td><code>require_scope()</code> / <code>require_auth()</code> FastAPI deps</td></tr>
+            <tr><td><code>auth/encryption.py</code></td><td>Fernet encrypt/decrypt wrappers</td></tr>
+            <tr><td><code>auth/mcp_tokens.py</code></td><td>RSA+AES-256-GCM exchange, token caching, <code>mcp_header_provider</code></td></tr>
+            <tr><td><code>auth/context.py</code></td><td>Per-request contextvars (<code>mcp_auth_token</code>, <code>mcp_connection_id</code>, <code>current_api_key_id</code>)</td></tr>
+            <tr><td><code>auth/rate_limit.py</code></td><td>In-memory sliding-window rate limiter</td></tr>
+            <tr><td><code>agents/utils/lazy_mcp.py</code></td><td><code>LazyMCPTools</code> — deferred MCP connection for contextvar-based auth</td></tr>
+            <tr><td><code>agents/utils/multi_system.py</code></td><td>Multi-system utils — connection listing, token acquisition, <code>MCPTools</code> factory</td></tr>
+            <tr><td><code>agents/utils/toolsets.py</code></td><td><code>ixora_tools()</code> — selects <code>LazyMCPTools</code> or <code>MCPTools</code> by auth mode</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="footer">
+      Generated from <code>auth/docs/AUTH_SPEC.md</code> · Ixora authentication &amp; authorization system · diagrams rendered with Mermaid. Click any diagram to expand.
+    </div>
+  </main>
+</div>
+
+<div class="lightbox" id="lightbox" aria-hidden="true">
+  <div class="lightbox-bar">
+    <span class="title" id="lb-title">Diagram</span>
+    <button id="lb-out" title="Zoom out">−</button>
+    <span class="zoomval" id="lb-zoom">100%</span>
+    <button id="lb-in" title="Zoom in">+</button>
+    <button id="lb-reset" title="Reset / fit">⤢</button>
+    <button class="close" id="lb-close" title="Close (Esc)">✕</button>
+  </div>
+  <div class="lightbox-stage" id="lb-stage">
+    <div class="lightbox-canvas" id="lb-canvas"></div>
+  </div>
+  <div class="lightbox-hint">scroll / pinch to zoom · drag to pan · double-click to reset · Esc to close</div>
+</div>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: "dark",
+    themeVariables: {
+      darkMode: true,
+      background: "#161b22",
+      primaryColor: "#1c2330",
+      primaryBorderColor: "#30363d",
+      primaryTextColor: "#e6edf3",
+      lineColor: "#9da7b3",
+      secondaryColor: "#21262d",
+      tertiaryColor: "#161b22",
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+      fontSize: "14px",
+      actorBkg: "#1c2330",
+      actorBorder: "#58a6ff",
+      actorTextColor: "#e6edf3",
+      signalColor: "#9da7b3",
+      signalTextColor: "#e6edf3",
+      noteBkgColor: "#2a2f3a",
+      noteTextColor: "#e6edf3",
+      noteBorderColor: "#30363d",
+      labelBoxBkgColor: "#1c2330",
+      labelBoxBorderColor: "#30363d",
+      sequenceNumberColor: "#0d1117"
+    },
+    flowchart: { curve: "basis", htmlLabels: true, useMaxWidth: true },
+    sequence: { useMaxWidth: true, wrap: true, width: 160 },
+    er: { useMaxWidth: true }
+  });
+
+  (function () {
+    const lb = document.getElementById("lightbox");
+    const stage = document.getElementById("lb-stage");
+    const canvas = document.getElementById("lb-canvas");
+    const titleEl = document.getElementById("lb-title");
+    const zoomEl = document.getElementById("lb-zoom");
+
+    let scale = 1, baseScale = 1, tx = 0, ty = 0;
+    let dragging = false, sx = 0, sy = 0, stx = 0, sty = 0;
+
+    function apply() {
+      canvas.style.transform = "translate(-50%, -50%) translate(" + tx + "px," + ty + "px) scale(" + scale + ")";
+      zoomEl.textContent = Math.round(scale * 100) + "%";
+    }
+    function fit() {
+      const svg = canvas.querySelector("svg");
+      if (!svg) { scale = baseScale = 1; tx = ty = 0; apply(); return; }
+      const vb = svg.viewBox && svg.viewBox.baseVal;
+      let w = (vb && vb.width) || parseFloat(svg.getAttribute("width")) || 0;
+      let h = (vb && vb.height) || parseFloat(svg.getAttribute("height")) || 0;
+      if (!w || !h) { const r = svg.getBBox ? svg.getBBox() : svg.getBoundingClientRect(); w = r.width; h = r.height; }
+      const availW = stage.clientWidth - 80, availH = stage.clientHeight - 140;
+      baseScale = Math.min(availW / w, availH / h, 3);
+      if (!isFinite(baseScale) || baseScale <= 0) baseScale = 1;
+      scale = baseScale; tx = 0; ty = 0; apply();
+    }
+    function open(svgMarkup, label) {
+      canvas.innerHTML = svgMarkup;
+      const svg = canvas.querySelector("svg");
+      if (svg) {
+        svg.removeAttribute("style");
+        const vb = svg.viewBox && svg.viewBox.baseVal;
+        if (vb && vb.width) { svg.setAttribute("width", vb.width); svg.setAttribute("height", vb.height); }
+        svg.style.maxWidth = "none";
+      }
+      titleEl.textContent = label || "Diagram";
+      lb.classList.add("open"); lb.setAttribute("aria-hidden", "false");
+      document.body.style.overflow = "hidden";
+      // wait a frame so layout settles
+      requestAnimationFrame(fit);
+    }
+    function close() {
+      lb.classList.remove("open"); lb.setAttribute("aria-hidden", "true");
+      document.body.style.overflow = "";
+      canvas.innerHTML = "";
+    }
+    function zoomAt(factor, cx, cy) {
+      const rect = stage.getBoundingClientRect();
+      const ox = (cx - rect.left) - rect.width / 2 - tx;
+      const oy = (cy - rect.top) - rect.height / 2 - ty;
+      const next = Math.min(Math.max(scale * factor, baseScale * 0.4), baseScale * 12);
+      const ratio = next / scale;
+      tx -= ox * (ratio - 1);
+      ty -= oy * (ratio - 1);
+      scale = next; apply();
+    }
+
+    document.getElementById("lb-close").addEventListener("click", close);
+    document.getElementById("lb-in").addEventListener("click", () => zoomAt(1.25, stage.getBoundingClientRect().left + stage.clientWidth / 2, stage.getBoundingClientRect().top + stage.clientHeight / 2));
+    document.getElementById("lb-out").addEventListener("click", () => zoomAt(0.8, stage.getBoundingClientRect().left + stage.clientWidth / 2, stage.getBoundingClientRect().top + stage.clientHeight / 2));
+    document.getElementById("lb-reset").addEventListener("click", fit);
+    lb.addEventListener("click", (e) => { if (e.target === lb || e.target === stage) close(); });
+    document.addEventListener("keydown", (e) => {
+      if (!lb.classList.contains("open")) return;
+      if (e.key === "Escape") close();
+      else if (e.key === "+" || e.key === "=") zoomAt(1.25, innerWidth / 2, innerHeight / 2);
+      else if (e.key === "-") zoomAt(0.8, innerWidth / 2, innerHeight / 2);
+      else if (e.key === "0") fit();
+    });
+    stage.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.12 : 0.89, e.clientX, e.clientY); }, { passive: false });
+    stage.addEventListener("mousedown", (e) => { dragging = true; stage.classList.add("dragging"); sx = e.clientX; sy = e.clientY; stx = tx; sty = ty; });
+    window.addEventListener("mousemove", (e) => { if (!dragging) return; tx = stx + (e.clientX - sx); ty = sty + (e.clientY - sy); apply(); });
+    window.addEventListener("mouseup", () => { dragging = false; stage.classList.remove("dragging"); });
+    stage.addEventListener("dblclick", fit);
+    window.addEventListener("resize", () => { if (lb.classList.contains("open")) fit(); });
+
+    function sectionLabel(el) {
+      const card = el.closest(".card");
+      const h3 = card && card.querySelector("h3");
+      if (h3 && h3.textContent.trim()) return h3.textContent.trim();
+      const sec = el.closest("section");
+      const h2 = sec && sec.querySelector("h2");
+      return h2 ? h2.textContent.replace(/^\d+\s*·?\s*/, "").trim() : "Diagram";
+    }
+
+    mermaid.run({ querySelector: ".mermaid" }).then(() => {
+      document.querySelectorAll(".card.diagram").forEach((card) => {
+        const m = card.querySelector(".mermaid");
+        if (!m) return;
+        const label = sectionLabel(m);
+        const btn = document.createElement("button");
+        btn.className = "expand-btn";
+        btn.type = "button";
+        btn.innerHTML = "⤢ Expand";
+        const openThis = () => {
+          const svg = m.querySelector("svg");
+          if (svg) open(svg.outerHTML, label);
+        };
+        btn.addEventListener("click", openThis);
+        m.addEventListener("click", openThis);
+        card.appendChild(btn);
+      });
+    });
+  })();
+</script>
+</body>
+</html>
