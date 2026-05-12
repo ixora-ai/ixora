@@ -145,11 +145,11 @@ def test_register_agent_includes_write_tools_in_tool_list(
     builder: AgentBuilderTools,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Generated agents must include ``run_sql`` and ``run_cl`` in
-    their tool list so the registry's ``_function_lookup`` resolves
-    them to the shared ``IBMiCLITools()`` singleton's live Function
-    objects — which already carry ``requires_confirmation=True``
-    for both (wired at Toolkit construction time)."""
+    """Generated agents must include ``validate_and_run_sql`` and ``run_cl``
+    in their tool list so the registry's ``_function_lookup`` resolves them
+    to the shared ``IBMiCLITools()`` singleton's live Function objects —
+    which already carry ``requires_confirmation=True`` for both (wired at
+    Toolkit construction time)."""
     captured = _capture_post(monkeypatch)
 
     builder.register_agent(
@@ -163,7 +163,8 @@ def test_register_agent_includes_write_tools_in_tool_list(
 
     config = captured["json"]["config"]
     tool_names = {t["name"] for t in config["tools"]}
-    assert "run_sql" in tool_names
+    assert "validate_and_run_sql" in tool_names
+    assert "run_sql" not in tool_names
     assert "run_cl" in tool_names
     # Plain tool dicts — no dead-code ``requires_confirmation_tools``
     # field at the config root (Agent.__init__ doesn't read it).
@@ -420,3 +421,578 @@ def test_update_agent_scope_rejects_unknown_toolset(
     payload = json.loads(result)
     assert payload["ok"] is False
     assert "Unknown toolsets" in payload["error"]
+
+
+# ===========================================================================
+# register_agent — the 5-section Agno-Studio config surface
+# ===========================================================================
+
+
+def _stub_get_post(
+    monkeypatch: pytest.MonkeyPatch,
+    current_config: dict[str, Any],
+) -> dict[str, Any]:
+    """Stub ``httpx.get`` → ``{"config": current_config}`` and ``httpx.post`` →
+    capture the new-version payload. Returns the capture dict."""
+    captured: dict[str, Any] = {}
+
+    def _fake_get(url: str, *, timeout: int) -> _FakeResponse:
+        captured["get_url"] = url
+        return _FakeResponse(200, body={"config": current_config})
+
+    def _fake_post(url: str, *, json: Any, timeout: int) -> _FakeResponse:
+        captured["post_url"] = url
+        captured["json"] = json
+        return _FakeResponse(201, body={"version": 3})
+
+    monkeypatch.setattr(httpx, "get", _fake_get)
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    return captured
+
+
+def _never_called(*args: Any, **kwargs: Any) -> _FakeResponse:
+    raise AssertionError("httpx call should not happen on validation failure")
+
+
+def test_register_agent_default_model_id(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No ``model_id`` → config.model derived from DEFAULT_MODEL_ID."""
+    from agents.config import DEFAULT_MODEL_ID
+
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+    )
+    model = captured["json"]["config"]["model"]
+    assert model["id"] == DEFAULT_MODEL_ID.split(":", 1)[1]
+    assert model["provider"] == "Anthropic"
+
+
+def test_register_agent_custom_model_id(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit provider:model-id is resolved and serialized into config."""
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        model_id="anthropic:claude-haiku-4-5",
+    )
+    model = captured["json"]["config"]["model"]
+    assert model["id"] == "claude-haiku-4-5"
+    assert model["provider"] == "Anthropic"
+
+
+def test_register_agent_bad_model_id_short_circuits(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unresolvable model id errors before the POST."""
+    monkeypatch.setattr(httpx, "post", _never_called)
+    result = builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        model_id="bogus-provider:nothing",
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    assert "could not be resolved" in payload["error"]
+
+
+def test_register_agent_context_management_knobs(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§Context Management knobs land in config when set, absent when not."""
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        num_history_runs=10,
+        add_history_to_context=True,
+    )
+    config = captured["json"]["config"]
+    assert config["num_history_runs"] == 10
+    assert config["add_history_to_context"] is True
+
+    captured2 = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="d",
+        name="D",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+    )
+    config2 = captured2["json"]["config"]
+    assert "num_history_runs" not in config2
+    assert "add_history_to_context" not in config2
+
+
+def test_register_agent_session_state_knobs(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§Session State knobs land in config; session_state stays a dict."""
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        session_state={"counter": 0},
+        add_session_state_to_context=True,
+        enable_agentic_state=True,
+    )
+    config = captured["json"]["config"]
+    assert config["session_state"] == {"counter": 0}
+    assert config["add_session_state_to_context"] is True
+    assert config["enable_agentic_state"] is True
+
+
+def test_register_agent_session_state_string_parsed_or_rejected(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A JSON-string session_state is parsed; invalid JSON errors before POST."""
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        session_state='{"x": 1}',  # type: ignore[arg-type]
+    )
+    assert captured["json"]["config"]["session_state"] == {"x": 1}
+
+    monkeypatch.setattr(httpx, "post", _never_called)
+    result = builder.register_agent(
+        agent_id="d",
+        name="D",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        session_state="not json",  # type: ignore[arg-type]
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    assert "session_state" in payload["error"]
+
+
+def test_register_agent_memory_toggles_mutually_exclusive(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both memory toggles → error before POST; each alone lands in config."""
+    monkeypatch.setattr(httpx, "post", _never_called)
+    result = builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        enable_agentic_memory=True,
+        update_memory_on_run=True,
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    assert "mutually exclusive" in payload["error"]
+
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="d",
+        name="D",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        enable_agentic_memory=True,
+    )
+    assert captured["json"]["config"]["enable_agentic_memory"] is True
+    assert "update_memory_on_run" not in captured["json"]["config"]
+
+
+def test_register_agent_advanced_metadata_and_overrides(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """metadata is set; config_overrides keys merge at the config root."""
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        metadata={"team": "db"},
+        config_overrides={"cache_session": True, "markdown": False},
+    )
+    config = captured["json"]["config"]
+    assert config["metadata"] == {"team": "db"}
+    assert config["cache_session"] is True
+    assert config["markdown"] is False
+
+
+def test_register_agent_overrides_cannot_clobber_tools_deps_db(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """config_overrides may not override tools / dependencies / db."""
+    captured = _capture_post(monkeypatch)
+    result = builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        config_overrides={
+            "tools": [],
+            "dependencies": {},
+            "db": {"id": "evil"},
+            "markdown": True,
+        },
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is True
+    assert sorted(payload["stripped_overrides"]) == ["db", "dependencies", "tools"]
+
+    config = captured["json"]["config"]
+    assert config["tools"] == builder_mod._IBMI_CLI_TOOLS
+    assert config["dependencies"]["ibmi_toolsets"] == ["daily_health"]
+    assert config["db"] == {"id": "agentos-db"}
+    assert config["markdown"] is True  # the harmless override still applied
+
+
+def test_register_agent_explicit_component_id(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit component_id is used verbatim — no uuid suffix."""
+    captured = _capture_post(monkeypatch)
+    result = builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        component_id="my-special-agent",
+    )
+    payload = json.loads(result)
+    assert payload["component_id"] == "my-special-agent"
+    assert captured["json"]["component_id"] == "my-special-agent"
+
+
+def test_register_agent_stage_draft(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """stage='draft' is forwarded; an unknown stage errors before POST."""
+    captured = _capture_post(monkeypatch)
+    result = builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+        stage="draft",
+    )
+    payload = json.loads(result)
+    assert payload["stage"] == "draft"
+    assert captured["json"]["stage"] == "draft"
+
+    monkeypatch.setattr(httpx, "post", _never_called)
+    bad = json.loads(
+        builder.register_agent(
+            agent_id="d",
+            name="D",
+            description="demo",
+            instructions="x",
+            toolsets=["daily_health"],
+            db_id="agentos-db",
+            stage="bogus",
+        )
+    )
+    assert bad["ok"] is False
+    assert "stage must be" in bad["error"]
+
+
+def test_register_agent_preserves_hardcoded_tool_list(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The IBM i CLI tool list in the config is exactly the known 10 names."""
+    captured = _capture_post(monkeypatch)
+    builder.register_agent(
+        agent_id="charlie",
+        name="Charlie",
+        description="demo",
+        instructions="x",
+        toolsets=["daily_health"],
+        db_id="agentos-db",
+    )
+    names = [t["name"] for t in captured["json"]["config"]["tools"]]
+    assert names == [
+        "validate_and_run_sql",
+        "run_cl",
+        "run_tool",
+        "describe_tool",
+        "list_tools",
+        "list_schemas",
+        "list_tables",
+        "list_columns",
+        "describe",
+        "validate_sql",
+    ]
+    assert "run_sql" not in names
+
+
+# ===========================================================================
+# update_agent — full-field editing
+# ===========================================================================
+
+
+def _editable_config() -> dict[str, Any]:
+    return {
+        "name": "Charlie",
+        "description": "old desc",
+        "instructions": "old ins",
+        "model": {"id": "claude-haiku-4-5", "name": "Claude", "provider": "Anthropic"},
+        "db": {"id": "agentos-db"},
+        "dependencies": {
+            "ibmi_toolsets": ["daily_health"],
+            "ibmi_extra_tools": [],
+            "ibmi_extra_inventory": [],
+        },
+        "tools": [{"name": "run_sql"}, {"name": "run_tool"}],
+    }
+
+
+def test_update_agent_changes_model_and_instructions(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """update_agent merges only the passed fields; tools/deps preserved."""
+    current = _editable_config()
+    captured = _stub_get_post(monkeypatch, current)
+    result = builder.update_agent(
+        component_id="charlie-abc123",
+        agent_id="charlie",
+        model_id="anthropic:claude-sonnet-4-6",
+        instructions="new ins",
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is True
+    assert payload["version"] == 3
+    assert set(payload["changed_keys"]) == {"model", "instructions"}
+
+    new_config = captured["json"]["config"]
+    assert new_config["instructions"] == "new ins"
+    assert new_config["model"]["id"] == "claude-sonnet-4-6"
+    assert new_config["tools"] == current["tools"]
+    assert new_config["dependencies"] == current["dependencies"]
+    assert captured["json"]["stage"] == "published"
+    assert "charlie-abc123/configs" in captured["post_url"]
+
+
+def test_update_agent_toolsets_refreshes_dependencies_only(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """update_agent(toolsets=...) refreshes scope and re-reads tools.yaml."""
+    agent_dir = tmp_path / "charlie"
+    agent_dir.mkdir()
+    (agent_dir / "tools.yaml").write_text(
+        """
+tools:
+  fresh_tool:
+    source: default
+    description: "fresh"
+    statement: "SELECT 1 FROM SYSIBM.SYSDUMMY1"
+"""
+    )
+    current = _editable_config()
+    captured = _stub_get_post(monkeypatch, current)
+    result = builder.update_agent(
+        component_id="charlie-abc123",
+        agent_id="charlie",
+        toolsets=["performance"],
+    )
+    payload = json.loads(result)
+    assert payload["changed_keys"] == ["dependencies"]
+
+    new_config = captured["json"]["config"]
+    assert new_config["dependencies"]["ibmi_toolsets"] == ["performance"]
+    assert new_config["dependencies"]["ibmi_extra_tools"] == ["fresh_tool"]
+    # Everything else preserved.
+    assert new_config["instructions"] == "old ins"
+    assert new_config["model"] == current["model"]
+    assert new_config["tools"] == current["tools"]
+
+
+def test_update_agent_rejects_bad_inputs(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Arg-level validation short-circuits before any HTTP call."""
+    monkeypatch.setattr(httpx, "get", _never_called)
+    monkeypatch.setattr(httpx, "post", _never_called)
+
+    bad_model = json.loads(
+        builder.update_agent(
+            component_id="c-1", agent_id="c", model_id="bogus-provider:x"
+        )
+    )
+    assert bad_model["ok"] is False and "could not be resolved" in bad_model["error"]
+
+    bad_stage = json.loads(
+        builder.update_agent(component_id="c-1", agent_id="c", stage="nope")
+    )
+    assert bad_stage["ok"] is False and "stage must be" in bad_stage["error"]
+
+    both_memory = json.loads(
+        builder.update_agent(
+            component_id="c-1",
+            agent_id="c",
+            enable_agentic_memory=True,
+            update_memory_on_run=True,
+        )
+    )
+    assert both_memory["ok"] is False and "mutually exclusive" in both_memory["error"]
+
+    bad_toolset = json.loads(
+        builder.update_agent(
+            component_id="c-1", agent_id="c", toolsets=["not_a_real_toolset"]
+        )
+    )
+    assert bad_toolset["ok"] is False and "Unknown toolsets" in bad_toolset["error"]
+
+    bad_db = json.loads(
+        builder.update_agent(component_id="c-1", agent_id="c", db_id="not-a-real-db")
+    )
+    assert bad_db["ok"] is False and "Unknown db_id" in bad_db["error"]
+
+
+def test_update_agent_detects_merged_memory_conflict(
+    builder: AgentBuilderTools,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A merged config with both memory toggles set is rejected after fetch."""
+    current = _editable_config()
+    current["update_memory_on_run"] = True
+
+    def _fake_get(url: str, *, timeout: int) -> _FakeResponse:
+        return _FakeResponse(200, body={"config": current})
+
+    monkeypatch.setattr(httpx, "get", _fake_get)
+    monkeypatch.setattr(httpx, "post", _never_called)
+
+    result = builder.update_agent(
+        component_id="c-1",
+        agent_id="c",
+        enable_agentic_memory=True,
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    assert "mutually exclusive" in payload["error"]
+
+
+# ===========================================================================
+# get_agent_config_schema / list_available_models
+# ===========================================================================
+
+
+def test_get_agent_config_schema_lists_five_sections(
+    builder: AgentBuilderTools,
+) -> None:
+    """The config-form reference covers all five sections + the passthrough."""
+    payload = json.loads(builder.get_agent_config_schema())
+    assert payload["ok"] is True
+    assert set(payload["sections"]) == {
+        "1_basics",
+        "2_context_management",
+        "3_session_state",
+        "4_agent_memory",
+        "5_advanced",
+    }
+    assert "stage" in payload
+    assert payload["passthrough_note"]
+    assert isinstance(payload["extra_agent_kwargs_sample"], list)
+    assert payload["extra_agent_kwargs_sample"]  # non-empty
+
+    # The sample is filtered against the real Agent signature.
+    from agno.agent import Agent
+    import inspect as _inspect
+
+    real_params = set(_inspect.signature(Agent.__init__).parameters)
+    assert set(payload["extra_agent_kwargs_sample"]) <= real_params
+
+    joined = " ".join(payload["common_mistakes"]).lower()
+    assert "mutually exclusive" in joined
+    assert "json object" in joined
+
+
+def test_list_available_models_includes_defaults(
+    builder: AgentBuilderTools,
+) -> None:
+    """list_available_models surfaces the project default + an availability flag."""
+    from agents.config import DEFAULT_MODEL_ID
+
+    payload = json.loads(builder.list_available_models())
+    assert payload["ok"] is True
+    assert payload["default"] == DEFAULT_MODEL_ID
+    ids = [m["id"] for m in payload["models"]]
+    assert DEFAULT_MODEL_ID in ids
+    for entry in payload["models"]:
+        assert isinstance(entry["available"], bool)
+        assert entry["source"] in {"registry", "default", "team_default", "curated"}
+    # The known-good Anthropic models resolve without an API key.
+    by_id = {m["id"]: m for m in payload["models"]}
+    assert by_id["anthropic:claude-haiku-4-5"]["available"] is True
+
+
+def test_register_agent_tool_schema_smoke() -> None:
+    """The expanded register_agent / update_agent signatures build a clean
+    tool schema (guards the long-signature concern — no `*`-keyword-only)."""
+    t = AgentBuilderTools()
+    for tool_name, expected in (
+        (
+            "register_agent",
+            {"model_id", "stage", "num_history_runs", "config_overrides"},
+        ),
+        ("update_agent", {"component_id", "model_id", "stage", "metadata"}),
+    ):
+        fn = t.functions[tool_name]
+        fn.process_entrypoint()
+        props = set((fn.parameters or {}).get("properties", {}))
+        assert expected <= props, (tool_name, sorted(props))
