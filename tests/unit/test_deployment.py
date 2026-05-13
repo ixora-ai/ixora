@@ -308,3 +308,120 @@ knowledge: []
         plan = resolve_deployment_plan(config)
         agents = plan.selected_keys["agents"]
         assert agents.index(first) < agents.index(second)
+
+
+# ===========================================================================
+# CLI-style user profile YAMLs (replaces the deleted named-profile YAMLs)
+# ===========================================================================
+#
+# These tests exercise the same subset-deployment paths that
+# `security.yaml` / `sql-services.yaml` / `knowledge.yaml` previously
+# documented in-tree. They prove the schema written by ixora-cli into
+# `~/.ixora/profiles/<id>.yaml` flows through `resolve_deployment_plan`
+# unchanged — no loader changes were needed.
+
+
+class TestCustomUserProfileYaml:
+    def test_security_subset_resolves(self, tmp_path: Path) -> None:
+        """A custom 'security only' profile pulls in the agent + team + workflow
+        and auto-adds both knowledge bases via dependency resolution."""
+        config = _write(
+            tmp_path / "security-custom.yaml",
+            """
+include_dependencies: true
+agents:
+  - ibmi-security-assistant
+teams:
+  - multi-system-security
+workflows:
+  - security-assessment-v2
+knowledge: []
+""".strip(),
+        )
+        plan = resolve_deployment_plan(config)
+
+        assert plan.selected_keys["agents"] == ["ibmi-security-assistant"]
+        assert plan.selected_keys["teams"] == ["multi-system-security"]
+        assert plan.selected_keys["workflows"] == ["security-assessment-v2"]
+        # Dependencies auto-pulled in:
+        assert set(plan.selected_keys["knowledge"]) == {
+            "ibmi-knowledge",
+            "security-knowledge",
+        }
+        assert plan.include_dependencies is True
+
+    def test_sql_services_subset_resolves(self, tmp_path: Path) -> None:
+        """The old sql-services.yaml shape: six focused agents, no teams,
+        no workflows, no knowledge dependencies."""
+        config = _write(
+            tmp_path / "sql-custom.yaml",
+            """
+include_dependencies: true
+agents:
+  - ibmi-system-health
+  - ibmi-db-explorer
+  - ibmi-db-performance
+  - ibmi-work-management
+  - ibmi-system-config
+  - ibmi-sql-service-guide
+teams: []
+workflows: []
+knowledge: []
+""".strip(),
+        )
+        plan = resolve_deployment_plan(config)
+
+        assert set(plan.selected_keys["agents"]) == {
+            "ibmi-system-health",
+            "ibmi-db-explorer",
+            "ibmi-db-performance",
+            "ibmi-work-management",
+            "ibmi-system-config",
+            "ibmi-sql-service-guide",
+        }
+        assert plan.selected_keys["teams"] == []
+        assert plan.selected_keys["workflows"] == []
+        # None of these agents declare knowledge dependencies, so it stays empty.
+        assert plan.selected_keys["knowledge"] == []
+
+    def test_knowledge_only_subset_resolves(self, tmp_path: Path) -> None:
+        """The old knowledge.yaml shape: a single knowledge agent and nothing else."""
+        config = _write(
+            tmp_path / "knowledge-custom.yaml",
+            """
+include_dependencies: true
+agents:
+  - ibmi-knowledge-agent
+teams: []
+workflows: []
+knowledge: []
+""".strip(),
+        )
+        plan = resolve_deployment_plan(config)
+
+        assert plan.selected_keys["agents"] == ["ibmi-knowledge-agent"]
+        assert plan.selected_keys["teams"] == []
+        assert plan.selected_keys["workflows"] == []
+        assert plan.selected_keys["knowledge"] == []
+
+    def test_unknown_component_id_raises_with_available_listing(
+        self, tmp_path: Path
+    ) -> None:
+        """Server-side validation still loud — CLI mirrors it client-side
+        against the manifest, but the API must still reject bad YAMLs."""
+        config = _write(
+            tmp_path / "bad.yaml",
+            """
+include_dependencies: true
+agents:
+  - this-agent-does-not-exist
+teams: []
+workflows: []
+knowledge: []
+""".strip(),
+        )
+        with pytest.raises(DeploymentConfigError) as exc_info:
+            resolve_deployment_plan(config)
+        msg = str(exc_info.value)
+        assert "this-agent-does-not-exist" in msg
+        assert "Available agents" in msg

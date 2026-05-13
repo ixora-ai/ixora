@@ -516,24 +516,24 @@ instances:
   - id: security
     name: Ixora Security
     mount_path: /security
-    deployment_config: app/config/deployments/security.yaml
+    deployment_config: app/config/deployments/security-custom.yaml
 ```
 
-Each deployment config lists specific component keys:
+Each deployment config lists specific component keys (same schema as `full.yaml`, but with explicit lists instead of `all`):
 
 ```yaml
-# security.yaml
+# security-custom.yaml
 include_dependencies: true
 agents:
-  - ibmi-security-researcher
-  - ibmi-security-analyst
+  - ibmi-security-assistant
 teams:
-  - security-team-v2
+  - multi-system-security
 workflows:
   - security-assessment-v2
-knowledge:
-  - ibmi-knowledge
+knowledge: []
 ```
+
+Available component IDs are listed in `app/config/deployments/manifest.json`, regenerated from `app/registry.py` at image build time.
 
 Override the instances config on Railway:
 
