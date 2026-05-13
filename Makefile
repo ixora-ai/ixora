@@ -4,13 +4,15 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db
+.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db manifest manifest-check
 
 help:
 	@echo "Quality targets:"
 	@echo "  make ruff               - lint with ruff"
 	@echo "  make mypy               - type-check with mypy"
 	@echo "  make lint               - ruff + mypy (CI validate gate)"
+	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
+	@echo "  make manifest-check     - regen + fail if manifest.json is stale (CI gate)"
 	@echo ""
 	@echo "Test targets:"
 	@echo "  make test               - all tiers (requires Postgres for tier 2)"
@@ -61,3 +63,14 @@ test-cov-html:
 
 reset-test-db:
 	./scripts/reset_test_db.sh
+
+# Regenerate the CLI-facing component manifest. The output (committed at
+# app/config/deployments/manifest.json) is what ixora-cli reads to populate
+# its Full/Custom picker without duplicating the agent list.
+manifest:
+	uv run python -m app.registry
+
+# CI gate: regenerate the manifest then fail if it doesn't match what's in
+# git. Catches stale manifests before they end up baked into an image.
+manifest-check: manifest
+	git diff --exit-code app/config/deployments/manifest.json

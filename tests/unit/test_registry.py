@@ -26,7 +26,9 @@ from app.registry import (
     DeploymentConfigError,
     _agent_key,
     _agent_ref,
+    _ENV_GATED_AGENTS,
     _extract_string_constant,
+    emit_manifest,
     ref,
 )
 
@@ -239,3 +241,124 @@ class TestRegistryConsistency:
                     assert dep.key in REGISTRY[dep.kind], (
                         f"{kind}:{key} depends on missing {dep.kind}:{dep.key}"
                     )
+
+
+# ===========================================================================
+# Decorated string constants (NAME = system_agent_name("X") form)
+# ===========================================================================
+
+
+class TestExtractDecoratedConstant:
+    """The Call branch was added so emit_manifest() can read agent NAMEs
+    without importing the module. Bare strings and annotated strings still
+    behave as before."""
+
+    def test_decorated_call_with_string_arg(self, syn_module) -> None:
+        syn_module("syn_dec", "NAME = wrapper('decorated-value')\n")
+        assert _extract_string_constant("syn_dec", "NAME") == "decorated-value"
+
+    def test_decorated_call_with_non_string_arg_returns_none(self, syn_module) -> None:
+        # `str(42)` is a Call but its first arg is not a string Constant.
+        syn_module("syn_dec_int", "NAME = wrapper(42)\n")
+        assert _extract_string_constant("syn_dec_int", "NAME") is None
+
+    def test_decorated_call_with_no_args_returns_none(self, syn_module) -> None:
+        syn_module("syn_dec_empty", "NAME = wrapper()\n")
+        assert _extract_string_constant("syn_dec_empty", "NAME") is None
+
+    def test_annotated_decorated_call(self, syn_module) -> None:
+        syn_module("syn_dec_ann", "NAME: str = wrapper('annotated-decorated')\n")
+        assert _extract_string_constant("syn_dec_ann", "NAME") == "annotated-decorated"
+
+    def test_real_agent_name_extracted_from_decorated_form(self) -> None:
+        # agents/system_health.py uses NAME = system_agent_name("...") — the
+        # exact pattern emit_manifest() relies on.
+        label = _extract_string_constant("agents.system_health", "NAME")
+        assert label is not None
+        assert "System Health" in label
+
+
+# ===========================================================================
+# emit_manifest()
+# ===========================================================================
+
+
+class TestEmitManifest:
+    def test_top_level_shape(self) -> None:
+        manifest = emit_manifest()
+        assert manifest["version"] == 1
+        assert set(manifest["components"].keys()) == {
+            "agents",
+            "teams",
+            "workflows",
+            "knowledge",
+        }
+
+    def test_every_agent_in_registry_appears(self) -> None:
+        manifest = emit_manifest()
+        ids = {entry["id"] for entry in manifest["components"]["agents"]}
+        for key in AGENTS:
+            assert key in ids, f"agent {key} missing from manifest"
+
+    def test_env_gated_agents_appear_even_when_disabled(self) -> None:
+        """The manifest must be deterministic regardless of build-time env
+        state — gated agents that aren't currently loaded into AGENTS still
+        appear, with gated_by populated."""
+        manifest = emit_manifest()
+        manifest_agents = {a["id"]: a for a in manifest["components"]["agents"]}
+
+        for _env_var, (module, _attr, _deps) in _ENV_GATED_AGENTS:
+            key = _agent_key(module)
+            assert key in manifest_agents, (
+                f"env-gated agent {key} missing from manifest"
+            )
+            assert manifest_agents[key]["gated_by"] == _env_var
+
+    def test_ungated_agents_have_null_gated_by(self) -> None:
+        manifest = emit_manifest()
+        gated_modules = {entry[0] for _env_var, entry in _ENV_GATED_AGENTS}
+        for agent in manifest["components"]["agents"]:
+            spec = AGENTS.get(agent["id"])
+            # Skip synthesised entries — gated agents have non-null gated_by.
+            if spec is None or spec.module in gated_modules:
+                continue
+            assert agent["gated_by"] is None, (
+                f"{agent['id']} unexpectedly carries gated_by={agent['gated_by']}"
+            )
+
+    def test_dependencies_serialised_as_kind_key_dicts(self) -> None:
+        manifest = emit_manifest()
+        agent = next(
+            a
+            for a in manifest["components"]["agents"]
+            if a["id"] == "ibmi-security-assistant"
+        )
+        assert {"kind": "knowledge", "key": "ibmi-knowledge"} in agent["dependencies"]
+        assert {"kind": "knowledge", "key": "security-knowledge"} in agent[
+            "dependencies"
+        ]
+
+    def test_labels_falls_back_to_id_when_no_NAME(self, monkeypatch) -> None:
+        """If a module has no NAME constant the label should fall back to id."""
+        # Patch _extract_string_constant to simulate a module without NAME.
+        from app import registry as registry_mod
+
+        original = registry_mod._extract_string_constant
+
+        def fake_extract(module: str, name: str) -> str | None:
+            if name == "NAME":
+                return None
+            return original(module, name)
+
+        monkeypatch.setattr(registry_mod, "_extract_string_constant", fake_extract)
+        manifest = registry_mod.emit_manifest()
+        for kind in ("agents", "teams", "workflows", "knowledge"):
+            for entry in manifest["components"][kind]:
+                assert entry["label"] == entry["id"]
+
+    def test_manifest_is_json_serialisable(self) -> None:
+        import json
+
+        # Just round-trip through json — catches any non-serialisable values.
+        round_tripped = json.loads(json.dumps(emit_manifest()))
+        assert round_tripped["version"] == 1
