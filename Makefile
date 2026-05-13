@@ -4,13 +4,15 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db
+.PHONY: help ruff mypy lint manifest manifest-check test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db
 
 help:
 	@echo "Quality targets:"
 	@echo "  make ruff               - lint with ruff"
 	@echo "  make mypy               - type-check with mypy"
 	@echo "  make lint               - ruff + mypy (CI validate gate)"
+	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
+	@echo "  make manifest-check     - regenerate + fail if committed copy is stale (CI)"
 	@echo ""
 	@echo "Test targets:"
 	@echo "  make test               - all tiers (requires Postgres for tier 2)"
@@ -32,6 +34,13 @@ mypy:
 	uv run mypy . --config-file pyproject.toml
 
 lint: ruff-format ruff mypy
+
+manifest:
+	uv run python -m app.registry
+
+manifest-check:
+	uv run python -m app.registry
+	git diff --exit-code app/config/deployments/manifest.json
 
 test:
 	uv run pytest

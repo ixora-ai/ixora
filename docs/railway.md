@@ -504,7 +504,7 @@ The deployment uses `app/config/deployments/full.yaml` which loads all registere
 
 ### Future: Multiple Deployment Profiles
 
-As the agent roster grows, create focused deployment configs and mount them as separate instances by adding entries to `app/config/instances.yaml`:
+As the agent roster grows, author focused deployment configs and mount them as separate instances by adding entries to `app/config/instances.yaml`:
 
 ```yaml
 instances:
@@ -516,24 +516,24 @@ instances:
   - id: security
     name: Ixora Security
     mount_path: /security
-    deployment_config: app/config/deployments/security.yaml
+    deployment_config: app/config/deployments/custom-security.yaml
 ```
 
-Each deployment config lists specific component keys:
+Each custom deployment config lists specific component keys (same schema as `full.yaml`):
 
 ```yaml
-# security.yaml
+# custom-security.yaml — example focused profile
 include_dependencies: true
 agents:
-  - ibmi-security-researcher
-  - ibmi-security-analyst
+  - ibmi-security-assistant
 teams:
-  - security-team-v2
+  - multi-system-security
 workflows:
   - security-assessment-v2
-knowledge:
-  - ibmi-knowledge
+knowledge: []
 ```
+
+Component IDs available are listed in `app/config/deployments/manifest.json`, regenerated from `app/registry.py` at every image build. Run `make manifest` to refresh locally.
 
 Override the instances config on Railway:
 

@@ -4,6 +4,12 @@ from typing import TYPE_CHECKING, Any
 
 from learning.factory import DEFAULT_CONFIG, LearningConfig, get_learning
 
+NAME = "IBM i Learning Store"
+DESCRIPTION = (
+    "Agent-curated learnings — gems, gotchas, and verified findings — "
+    "captured during sessions and reused as RAG context on future runs."
+)
+
 if TYPE_CHECKING:
     # Static-analysis-only re-export. At runtime, ``ibmi_knowledge`` is
     # resolved by the module ``__getattr__`` below so importing the

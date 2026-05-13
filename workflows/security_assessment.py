@@ -30,6 +30,11 @@ from workflows.agents.security_analyst import security_analyst
 from workflows.agents.security_devils_advocate import security_devils_advocate
 
 WORKFLOW_ID = "security-assessment-v2"
+NAME = system_agent_name("Security Assessment Workflow")
+DESCRIPTION = (
+    "Comprehensive security assessment workflow with researcher → analyst → "
+    "devil's advocate pipeline, optional re-scan, and final report synthesis."
+)
 
 # =============================================================================
 # Step 1: Researcher scans all 10 vectors (inline — workflow-specific)
@@ -153,11 +158,8 @@ Include:
 
 security_assessment = Workflow(
     id=system_agent_id(WORKFLOW_ID),
-    name=system_agent_name("Security Assessment Workflow"),
-    description=(
-        "Comprehensive security assessment workflow with researcher → analyst → "
-        "devil's advocate pipeline, optional re-scan, and final report synthesis."
-    ),
+    name=NAME,
+    description=DESCRIPTION,
     steps=[
         Step(name="Scan All Attack Vectors", agent=researcher_agent),
         Step(name="Analyze Findings", agent=security_analyst),

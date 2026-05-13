@@ -41,6 +41,13 @@ from knowledge.security.tools import (
 
 logger = logging.getLogger(__name__)
 
+NAME = "Multi-System Security Team"
+DESCRIPTION = (
+    "Coordinated security team that fans out security scans across ALL "
+    "connected IBM i systems in parallel, then synthesizes a cross-system "
+    "comparison report."
+)
+
 
 async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
     """Callable member factory: creates one security assistant per connected system.
@@ -106,14 +113,10 @@ async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
 
 
 multi_system_security_team = Team(
-    name="Multi-System Security Team",
+    name=NAME,
     mode=TeamMode.coordinate,
     model=get_model(model_id=DEFAULT_MODEL_ID),
-    description=(
-        "Coordinated security team that fans out security scans across ALL "
-        "connected IBM i systems in parallel, then synthesizes a cross-system "
-        "comparison report."
-    ),
+    description=DESCRIPTION,
     instructions=[
         "You coordinate security investigations across multiple IBM i systems simultaneously.",
         "",

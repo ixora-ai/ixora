@@ -10,7 +10,13 @@ Tables (auto-created on first use):
 
 from knowledge.factory import create_knowledge
 
+NAME = "IBM i Security Knowledge"
+DESCRIPTION = (
+    "Curated security knowledge base — attack vectors, security rules, and "
+    "verified findings. Auto-searched by security agents before each response."
+)
+
 security_knowledge = create_knowledge(
-    name="IBM i Security Knowledge",
+    name=NAME,
     table_name="security_knowledge",
 )

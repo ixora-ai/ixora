@@ -72,6 +72,11 @@ WORKDIR ${APP_DIR}
 
 COPY --chown=${USER}:${USER} . .
 
+# Regenerate the deployment manifest from app/registry.py so the image never
+# carries a stale copy relative to the source it ships. The CLI reads this
+# file via `docker run --rm --entrypoint cat ...` to discover components.
+RUN python -m app.registry
+
 USER ${USER}
 
 EXPOSE 8000

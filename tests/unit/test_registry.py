@@ -27,6 +27,7 @@ from app.registry import (
     _agent_key,
     _agent_ref,
     _extract_string_constant,
+    emit_manifest,
     ref,
 )
 
@@ -117,6 +118,38 @@ class TestExtractStringConstant:
             """,
         )
         assert _extract_string_constant("syn_nested", "AGENT_ID") is None
+
+    def test_decorated_call_form(self, syn_module) -> None:
+        """NAME = wrapper("X") returns "X" — the form used by agents'
+        ``NAME = system_agent_name("...")`` declarations."""
+        syn_module(
+            "syn_decorated",
+            "NAME = system_agent_name('IBM i System Health Agent')\n",
+        )
+        assert (
+            _extract_string_constant("syn_decorated", "NAME")
+            == "IBM i System Health Agent"
+        )
+
+    def test_decorated_call_with_non_string_first_arg(self, syn_module) -> None:
+        """str(42) — Call form whose first arg isn't a string — still returns None."""
+        syn_module("syn_call_int", "AGENT_ID = str(42)\n")
+        assert _extract_string_constant("syn_call_int", "AGENT_ID") is None
+
+    def test_decorated_annotated_form(self, syn_module) -> None:
+        """NAME: str = wrapper("X") also resolves."""
+        syn_module(
+            "syn_decorated_ann",
+            "NAME: str = system_agent_name('Annotated Name')\n",
+        )
+        assert _extract_string_constant("syn_decorated_ann", "NAME") == "Annotated Name"
+
+    def test_real_agent_name_decorated(self) -> None:
+        """Verify against a real agent module that uses the decorated form."""
+        assert (
+            _extract_string_constant("agents.system_health", "NAME")
+            == "IBM i System Health Agent"
+        )
 
 
 # ===========================================================================
@@ -239,3 +272,96 @@ class TestRegistryConsistency:
                     assert dep.key in REGISTRY[dep.kind], (
                         f"{kind}:{key} depends on missing {dep.kind}:{dep.key}"
                     )
+
+
+# ===========================================================================
+# emit_manifest
+# ===========================================================================
+
+
+class TestEmitManifest:
+    def test_shape(self) -> None:
+        manifest = emit_manifest()
+        assert manifest["version"] == 1
+        assert set(manifest["components"].keys()) == {
+            "agents",
+            "teams",
+            "workflows",
+            "knowledge",
+        }
+
+    def test_every_component_has_required_fields(self) -> None:
+        manifest = emit_manifest()
+        for kind, entries in manifest["components"].items():
+            assert isinstance(entries, list), kind
+            for entry in entries:
+                assert set(entry.keys()) == {
+                    "id",
+                    "label",
+                    "description",
+                    "dependencies",
+                    "gated_by",
+                }, f"{kind}:{entry.get('id')}"
+                assert isinstance(entry["id"], str) and entry["id"]
+                assert isinstance(entry["label"], str) and entry["label"]
+                assert isinstance(entry["description"], str)
+                assert isinstance(entry["dependencies"], list)
+
+    def test_dependency_shape(self) -> None:
+        manifest = emit_manifest()
+        for entries in manifest["components"].values():
+            for entry in entries:
+                for dep in entry["dependencies"]:
+                    assert set(dep.keys()) == {"kind", "key"}
+                    assert dep["kind"] in {"agents", "teams", "workflows", "knowledge"}
+
+    def test_gated_agents_present_with_env_var(self) -> None:
+        """Gated agents appear in the manifest regardless of whether their env
+        var is set at manifest-emission time; ``gated_by`` records the gate."""
+        manifest = emit_manifest()
+        agents_by_id = {
+            entry["id"]: entry for entry in manifest["components"]["agents"]
+        }
+        assert "ibmi-agent-builder" in agents_by_id
+        assert agents_by_id["ibmi-agent-builder"]["gated_by"] == "IXORA_ENABLE_BUILDER"
+        assert "ibmi-system-health-cli" in agents_by_id
+        assert (
+            agents_by_id["ibmi-system-health-cli"]["gated_by"]
+            == "IXORA_ENABLE_EXPERIMENTAL"
+        )
+        assert "ibmi-learning" in agents_by_id
+        assert agents_by_id["ibmi-learning"]["gated_by"] == "IXORA_ENABLE_LEARNING_DEMO"
+
+    def test_ungated_agents_have_null_gated_by(self) -> None:
+        manifest = emit_manifest()
+        agents_by_id = {
+            entry["id"]: entry for entry in manifest["components"]["agents"]
+        }
+        assert agents_by_id["ibmi-security-assistant"]["gated_by"] is None
+
+    def test_agent_labels_match_module_names(self) -> None:
+        """Labels come from each module's ``NAME`` constant (decorated form)."""
+        manifest = emit_manifest()
+        agents_by_id = {
+            entry["id"]: entry for entry in manifest["components"]["agents"]
+        }
+        assert (
+            agents_by_id["ibmi-system-health"]["label"] == "IBM i System Health Agent"
+        )
+        assert (
+            agents_by_id["ibmi-security-assistant"]["label"] == "IBM i Security Agent"
+        )
+
+    def test_team_dependencies_serialized(self) -> None:
+        manifest = emit_manifest()
+        teams_by_id = {entry["id"]: entry for entry in manifest["components"]["teams"]}
+        ibmi_team = teams_by_id["ibmi-team"]
+        dep_keys = {(d["kind"], d["key"]) for d in ibmi_team["dependencies"]}
+        assert ("agents", "ibmi-security-assistant") in dep_keys
+        assert ("knowledge", "ibmi-knowledge") in dep_keys
+
+    def test_json_serializable(self) -> None:
+        import json
+
+        # Round-trip through JSON to catch any non-serialisable values.
+        json.dumps(emit_manifest())
