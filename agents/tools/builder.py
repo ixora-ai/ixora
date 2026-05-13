@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import uuid
@@ -14,11 +15,161 @@ import jsonschema  # type: ignore[import-untyped]
 import yaml
 from agno.tools import Toolkit
 
-from agents.config import USER_TOOLS_DIR
+from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
 
 logger = logging.getLogger(__name__)
 
 _AGENTOS_URL = getenv("IXORA_URL", "http://localhost:8000")
+
+# Keys in `config` that register_agent / update_agent own outright — they wire
+# the IBM i CLI toolkit, the per-component tool scope, and the registry db, and
+# IxoraRegistry.rehydrate_function depends on them being byte-for-byte. Never let
+# config_overrides clobber these.
+_PROTECTED_CONFIG_KEYS: tuple[str, ...] = ("tools", "dependencies", "db")
+
+# The IBM i CLI toolkit every builder-created (database) agent gets. Plain
+# {name, description} dicts: confirmation flags (validate_and_run_sql, run_cl)
+# and the list→describe→run pre_hook on run_tool live on the shared IBMiCLITools()
+# singleton's Function objects, and IxoraRegistry.rehydrate_function returns those
+# live Functions verbatim for any name present here, so the behavior survives the
+# DB round-trip without a config-level mirror. ORDER AND CONTENTS ARE PART OF THE
+# REHYDRATION CONTRACT.
+_IBMI_CLI_TOOLS: list[dict[str, str]] = [
+    {
+        "name": "validate_and_run_sql",
+        "description": "Validate then execute SQL against IBM i",
+    },
+    {"name": "run_cl", "description": "Execute an IBM i CL command via QCMDEXC"},
+    {"name": "run_tool", "description": "Execute a named YAML tool"},
+    {"name": "describe_tool", "description": "Show a YAML tool's parameter schema"},
+    {"name": "list_tools", "description": "List available YAML-defined IBM i tools"},
+    {"name": "list_schemas", "description": "List database schemas"},
+    {"name": "list_tables", "description": "List tables in a schema"},
+    {"name": "list_columns", "description": "List columns for a table"},
+    {"name": "describe", "description": "Generate DDL for an object"},
+    {"name": "validate_sql", "description": "Validate SQL syntax"},
+]
+
+# Known-good model ids the builder offers in addition to the registry-registered
+# defaults. Any other "provider:model-id" string is also accepted — it's validated
+# via the Agno model factory when register_agent / update_agent runs.
+_CURATED_MODELS: tuple[str, ...] = (
+    "anthropic:claude-sonnet-4-6",
+    "anthropic:claude-haiku-4-5",
+    "anthropic:claude-opus-4-1",
+    "openai:gpt-4o",
+    "openai:gpt-4o-mini",
+)
+
+# Allowlist of safe, declarative Agent(**kwargs) the builder may surface via
+# config_overrides (filtered against the live Agent signature so the names stay
+# current). Excludes anything wired by the registry (model, db, tools, ...) or
+# anything that needs a callable/object (memory_manager, pre_hooks, ...).
+_SAFE_EXTRA_AGENT_KWARGS: tuple[str, ...] = (
+    "cache_session",
+    "enable_user_memories",
+    "add_memories_to_context",
+    "enable_session_summaries",
+    "add_session_summary_to_context",
+    "compress_tool_results",
+    "read_chat_history",
+    "read_tool_call_history",
+    "add_datetime_to_context",
+    "add_location_to_context",
+    "add_name_to_context",
+    "markdown",
+    "tool_call_limit",
+    "reasoning",
+    "retries",
+    "exponential_backoff",
+)
+
+# Agent config sections, mirroring the Agno Studio "Create Agent" form. Surfaced
+# by get_agent_config_schema so the LLM authors against a stable reference rather
+# than guessing field names.
+_AGENT_CONFIG_SECTIONS: dict[str, dict[str, str]] = {
+    "1_basics": {
+        "agent_id": (
+            "string (required) — lowercase-hyphen id; also the YAML directory "
+            "name under user_tools/"
+        ),
+        "name": "string (required) — display name",
+        "model_id": (
+            "string (required) — 'provider:model-id', e.g. "
+            "'anthropic:claude-sonnet-4-6'. Call list_available_models."
+        ),
+        "instructions": "string (optional) — system prompt for the new agent",
+        "toolsets": (
+            "list[string] (optional) — curated IBM i toolsets the agent may "
+            "invoke; call list_available_toolsets"
+        ),
+        "db_id": (
+            "string (required) — registry database id; call list_available_databases"
+        ),
+    },
+    "2_context_management": {
+        "num_history_runs": (
+            "integer (optional) — how many prior runs to include in context"
+        ),
+        "add_history_to_context": (
+            "boolean (optional) — include prior-run history in context at all"
+        ),
+    },
+    "3_session_state": {
+        "session_state": (
+            "object (optional) — initial session-state dict (a JSON object)"
+        ),
+        "add_session_state_to_context": "boolean (optional)",
+        "enable_agentic_state": (
+            "boolean (optional) — let the agent mutate its own session state"
+        ),
+    },
+    "4_agent_memory": {
+        "enable_agentic_memory": (
+            "boolean (optional) — agent decides when to write user memories. "
+            "MUTUALLY EXCLUSIVE with update_memory_on_run."
+        ),
+        "update_memory_on_run": (
+            "boolean (optional) — update user memories after every run. "
+            "MUTUALLY EXCLUSIVE with enable_agentic_memory."
+        ),
+    },
+    "5_advanced": {
+        "component_id": (
+            "string (optional) — explicit component id; default is "
+            "agent_id + a 6-char uuid suffix"
+        ),
+        "metadata": "object (optional) — arbitrary metadata dict",
+        "config_overrides": (
+            "object (optional) — any other Agent constructor kwarg "
+            "(see extra_agent_kwargs_sample). 'tools', 'dependencies', and 'db' "
+            "are managed by the builder and ignored if passed here."
+        ),
+    },
+}
+
+_AGENT_CONFIG_COMMON_MISTAKES: list[str] = [
+    (
+        "enable_agentic_memory and update_memory_on_run are mutually exclusive "
+        "— set at most one."
+    ),
+    (
+        "session_state / metadata / config_overrides must be JSON objects "
+        "(dicts) — not strings or arrays."
+    ),
+    (
+        "model_id must be 'provider:model-id' (e.g. anthropic:claude-sonnet-4-6) "
+        "— a bare 'claude-sonnet-4-6' will not resolve."
+    ),
+    (
+        "Don't put 'tools', 'dependencies', or 'db' in config_overrides — they're "
+        "managed by register_agent to preserve the IBM i CLI toolkit wiring."
+    ),
+    (
+        "stage='draft' agents are saved but NOT served by AgentOS — the user "
+        "won't see them in the agent picker until you re-publish."
+    ),
+]
 
 
 # Load the official SQL tools config schema once at import time.
@@ -206,6 +357,130 @@ def _validate_tools_yaml(data: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _resolve_model_dict(model_id: str) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate a ``provider:model-id`` string and serialize it for the config.
+
+    Resolves the string via Agno's model factory (instantiation is lazy — no API
+    key required) and returns the ``{"id", "name", "provider"}`` dict that
+    ``Agent.from_dict`` expects (it does ``get_model(f"{provider}:{id}")`` on
+    rehydration). Returns ``(None, error_message)`` if the string doesn't
+    resolve.
+    """
+    try:
+        from agno.models.utils import get_model
+
+        model = get_model(model=model_id)
+        if model is None:
+            return None, f"Model {model_id!r} could not be resolved (unknown id)."
+        data = model.to_dict()
+        return {k: data[k] for k in ("id", "name", "provider") if k in data}, None
+    except Exception as exc:  # noqa: BLE001 — surface any factory failure to the LLM
+        # Fall back to a best-effort split so a typo'd model name still produces
+        # a usable config shape; the error is returned so the caller short-circuits.
+        provider, _, ident = model_id.partition(":")
+        logger.warning("Model %r failed to resolve: %s", model_id, exc)
+        if provider and ident:
+            return None, f"Model {model_id!r} could not be resolved: {exc}"
+        return None, (
+            f"Model {model_id!r} is not a valid 'provider:model-id' string: {exc}"
+        )
+
+
+def _coerce_json_object(
+    value: Any, field: str
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Accept a dict, or a JSON string that parses to a dict; reject anything else.
+
+    The LLM frequently passes JSON-as-a-string for object-typed args, so we parse
+    those rather than rejecting them. Returns ``(dict, None)`` on success (an
+    empty dict for ``None``), or ``({}-placeholder ignored}, error_message)`` —
+    i.e. ``(None, error_message)`` — on failure.
+    """
+    if value is None:
+        return {}, None
+    if isinstance(value, dict):
+        return value, None
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as exc:
+            return None, f"{field} is not valid JSON: {exc}"
+        if isinstance(parsed, dict):
+            return parsed, None
+        return None, f"{field} must be a JSON object, got {type(parsed).__name__}."
+    return None, f"{field} must be a JSON object, got {type(value).__name__}."
+
+
+def _build_agent_config(
+    *,
+    name: str,
+    description: str,
+    instructions: str,
+    model_dict: dict[str, Any],
+    db_id: str,
+    dependencies: dict[str, Any],
+    num_history_runs: int | None,
+    add_history_to_context: bool | None,
+    session_state: dict[str, Any] | None,
+    add_session_state_to_context: bool | None,
+    enable_agentic_state: bool | None,
+    enable_agentic_memory: bool | None,
+    update_memory_on_run: bool | None,
+    metadata: dict[str, Any] | None,
+    config_overrides: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Assemble the ``/components`` ``config`` dict for a new agent.
+
+    Starts from the base config (name/description/instructions/model/db/
+    dependencies + the fixed ``_IBMI_CLI_TOOLS`` list), layers in each optional
+    Studio-form knob only when it was provided, then merges ``config_overrides``
+    last — after stripping ``_PROTECTED_CONFIG_KEYS`` so an override can't break
+    the IBM i CLI wiring. Returns ``(config, stripped_keys)``.
+    """
+    config: dict[str, Any] = {
+        "name": name,
+        "description": description,
+        "instructions": instructions,
+        "model": model_dict,
+        # Wire the agent to the Ixora-registry database so paused runs
+        # (human-in-the-loop confirmation flows) persist session state and the
+        # /continue route can find the run by ID on resume.
+        "db": {"id": db_id},
+        "dependencies": dependencies,
+        # See _IBMI_CLI_TOOLS — plain {name, description} dicts; live Functions
+        # (with confirmation flags / pre_hook) are restored by the registry.
+        "tools": [dict(t) for t in _IBMI_CLI_TOOLS],
+    }
+
+    optional = {
+        "num_history_runs": num_history_runs,
+        "add_history_to_context": add_history_to_context,
+        "session_state": session_state or None,
+        "add_session_state_to_context": add_session_state_to_context,
+        "enable_agentic_state": enable_agentic_state,
+        "enable_agentic_memory": enable_agentic_memory,
+        "update_memory_on_run": update_memory_on_run,
+        "metadata": metadata or None,
+    }
+    for key, val in optional.items():
+        if val is not None:
+            config[key] = val
+
+    stripped: list[str] = []
+    if config_overrides:
+        for key in _PROTECTED_CONFIG_KEYS:
+            if key in config_overrides:
+                stripped.append(key)
+        config.update(
+            {
+                k: v
+                for k, v in config_overrides.items()
+                if k not in _PROTECTED_CONFIG_KEYS
+            }
+        )
+    return config, stripped
+
+
 class AgentBuilderTools(Toolkit):
     """Tools for creating and registering new IBM i agents."""
 
@@ -214,12 +489,15 @@ class AgentBuilderTools(Toolkit):
             name="agent_builder",
             tools=[
                 self.get_tool_yaml_schema,
+                self.get_agent_config_schema,
                 self.create_tool_yaml,
                 self.register_agent,
+                self.update_agent,
                 self.update_agent_scope,
                 self.list_user_agents,
                 self.list_available_toolsets,
                 self.list_available_databases,
+                self.list_available_models,
             ],
             **kwargs,
         )
@@ -424,34 +702,106 @@ class AgentBuilderTools(Toolkit):
         instructions: str,
         toolsets: list[str],
         db_id: str,
+        model_id: str = DEFAULT_MODEL_ID,
+        num_history_runs: int | None = None,
+        add_history_to_context: bool | None = None,
+        session_state: dict[str, Any] | None = None,
+        add_session_state_to_context: bool | None = None,
+        enable_agentic_state: bool | None = None,
+        enable_agentic_memory: bool | None = None,
+        update_memory_on_run: bool | None = None,
+        component_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        config_overrides: dict[str, Any] | None = None,
+        stage: str = "published",
     ) -> str:
         """Register a new agent via the AgentOS components API.
 
-        Creates a component and publishes a config version with the
-        IBM i CLI toolkit attached. ``toolsets`` is the curated set
-        of named toolsets the new agent is allowed to invoke via
-        ``run_tool``/``describe_tool``. ``db_id`` is the id of the
-        Ixora-registry database the agent should persist session
-        state to (call ``list_available_databases`` to pick one) —
-        required so paused runs survive the confirmation
-        round-trip.
+        Creates a component and publishes (or drafts) a config version with the
+        IBM i CLI toolkit attached, mirroring the Agno Studio "Create Agent"
+        form. Call ``get_agent_config_schema`` first for the field reference.
 
         Args:
-            agent_id: Unique agent identifier (lowercase, hyphens).
+            agent_id: Unique agent identifier (lowercase, hyphens). Also the
+                YAML directory name under ``~/.ixora/user_tools/``.
             name: Human-readable agent name.
             description: What the agent does.
-            instructions: System instructions for the agent.
-            toolsets: Named toolsets the agent may use via
-                ``run_tool`` — validated against
-                :func:`agents.utils.tools.list_toolsets`.
-            db_id: Ixora-registry database id. Call
-                ``list_available_databases`` first to enumerate
-                valid values.
+            instructions: System instructions for the new agent.
+            toolsets: Curated toolsets the agent may invoke via ``run_tool`` —
+                validated against :func:`agents.utils.tools.list_toolsets`.
+            db_id: Ixora-registry database id (call
+                ``list_available_databases``) — required so paused runs survive
+                the confirmation round-trip.
+            model_id: ``provider:model-id`` string (call
+                ``list_available_models``). Defaults to the project default.
+            num_history_runs: §Context Management — prior runs to include in
+                context.
+            add_history_to_context: §Context Management — include prior-run
+                history at all.
+            session_state: §Session State — initial session-state dict.
+            add_session_state_to_context: §Session State.
+            enable_agentic_state: §Session State — let the agent mutate its own
+                session state.
+            enable_agentic_memory: §Agent Memory — agent decides when to write
+                user memories. Mutually exclusive with ``update_memory_on_run``.
+            update_memory_on_run: §Agent Memory — update user memories after
+                every run. Mutually exclusive with ``enable_agentic_memory``.
+            component_id: §Advanced — explicit component id; defaults to
+                ``agent_id`` plus a 6-char uuid suffix.
+            metadata: §Advanced — arbitrary metadata dict.
+            config_overrides: §Advanced — any other Agent constructor kwarg
+                (see ``get_agent_config_schema``'s ``extra_agent_kwargs_sample``).
+                ``tools``/``dependencies``/``db`` are managed here and ignored
+                if passed.
+            stage: ``"published"`` (served immediately) or ``"draft"`` (saved,
+                not served until re-published).
 
         Returns:
-            JSON with component_id on success or error details.
+            JSON with ``component_id``/``stage``/``config_keys`` on success or
+            error details.
         """
-        # Validate requested toolsets against the canonical registry.
+        # --- Validate the model id up front so we never POST a bad config. ---
+        model_dict, model_err = _resolve_model_dict(model_id)
+        if model_dict is None:
+            return json.dumps(
+                {"ok": False, "error": model_err or f"Bad model_id {model_id!r}."}
+            )
+
+        # --- Validate stage. ---
+        if stage not in ("published", "draft"):
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": f"stage must be 'published' or 'draft', got {stage!r}.",
+                }
+            )
+
+        # --- Memory toggles are mutually exclusive. ---
+        if enable_agentic_memory and update_memory_on_run:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "enable_agentic_memory and update_memory_on_run are "
+                        "mutually exclusive — pick one."
+                    ),
+                }
+            )
+
+        # --- Coerce/validate the JSON-object args (LLMs often pass strings). ---
+        session_state, err = _coerce_json_object(session_state, "session_state")
+        if err is not None:
+            return json.dumps({"ok": False, "error": err})
+        metadata, err = _coerce_json_object(metadata, "metadata")
+        if err is not None:
+            return json.dumps({"ok": False, "error": err})
+        config_overrides, err = _coerce_json_object(
+            config_overrides, "config_overrides"
+        )
+        if err is not None:
+            return json.dumps({"ok": False, "error": err})
+
+        # --- Validate requested toolsets against the canonical registry. ---
         from agents.utils.tools import list_toolsets
 
         available = list_toolsets()
@@ -466,8 +816,7 @@ class AgentBuilderTools(Toolkit):
                 }
             )
 
-        # Validate db_id against the live registry entries — no
-        # hard-coded strings, no drift from registry/databases.py.
+        # --- Validate db_id against the live registry entries. ---
         from registry.databases import create_db_entries
 
         available_db_ids = [getattr(db, "id", None) for db in create_db_entries()]
@@ -483,83 +832,52 @@ class AgentBuilderTools(Toolkit):
                 }
             )
 
-        # Extract the custom YAML tool names + metadata the builder
-        # just authored. These extend the per-component allowlist
-        # beyond the curated toolsets. Missing file is fine — means
-        # the agent is toolset-only.
+        # --- Custom YAML tool names + metadata the builder just authored.
+        # These extend the per-component allowlist beyond the curated toolsets.
+        # Missing file is fine — the agent is toolset-only.
         extra_tools, extra_inventory, yaml_err = _read_agent_yaml_scope(agent_id)
         if yaml_err is not None:
             return yaml_err
 
-        # Per-component scope. Lives in ``config.dependencies`` — Agno
-        # deep-copies this fresh into ``run_context.dependencies`` on
-        # every run (see resolve_run_options), so LLM mutations can't
-        # leak across runs. IBMiCLITools._resolve_scope reads these
-        # keys at call time.
+        # Per-component scope. Lives in ``config.dependencies`` — Agno deep-copies
+        # this fresh into ``run_context.dependencies`` on every run, so LLM
+        # mutations can't leak across runs. IBMiCLITools._resolve_scope reads
+        # these keys at call time.
         dependencies = {
             "ibmi_toolsets": list(toolsets),
             "ibmi_extra_tools": extra_tools,
             "ibmi_extra_inventory": extra_inventory,
         }
 
-        # Append a short unique suffix to avoid ID collisions.
-        suffix = uuid.uuid4().hex[:6]
-        component_id = f"{agent_id}-{suffix}"
+        config, stripped = _build_agent_config(
+            name=name,
+            description=description,
+            instructions=instructions,
+            model_dict=model_dict,
+            db_id=db_id,
+            dependencies=dependencies,
+            num_history_runs=num_history_runs,
+            add_history_to_context=add_history_to_context,
+            session_state=session_state,
+            add_session_state_to_context=add_session_state_to_context,
+            enable_agentic_state=enable_agentic_state,
+            enable_agentic_memory=enable_agentic_memory,
+            update_memory_on_run=update_memory_on_run,
+            metadata=metadata,
+            config_overrides=config_overrides,
+        )
 
-        # Create the component with config in a single call so only
-        # one version is created (avoids empty version 1).
+        resolved_component_id = component_id or f"{agent_id}-{uuid.uuid4().hex[:6]}"
+
+        # Create the component with config in a single call so only one version
+        # is created (avoids an empty version 1).
         component_data = {
             "name": name,
-            "component_id": component_id,
+            "component_id": resolved_component_id,
             "component_type": "agent",
             "description": description,
-            "stage": "published",
-            "config": {
-                "name": name,
-                "description": description,
-                "instructions": instructions,
-                "model": {
-                    "id": "claude-haiku-4-5",
-                    "name": "Claude",
-                    "provider": "Anthropic",
-                },
-                # Wire the agent to the Ixora-registry database so
-                # paused runs (human-in-the-loop confirmation flows)
-                # persist session state and the /continue route can
-                # find the run by ID on resume.
-                "db": {"id": db_id},
-                "dependencies": dependencies,
-                # Tool dicts are plain {name, description}. Confirmation
-                # flags (run_sql, run_cl) and the list→describe→run
-                # pre_hook on run_tool are wired on the live Function
-                # objects held by the shared ``IBMiCLITools()`` singleton
-                # at Toolkit construction time. ``IxoraRegistry.rehydrate_function``
-                # returns those live Functions verbatim for any tool
-                # name present in ``_function_lookup``, so the flags
-                # survive the DB round-trip without needing a config-
-                # level mirror.
-                "tools": [
-                    {"name": "run_sql", "description": "Execute SQL against IBM i"},
-                    {
-                        "name": "run_cl",
-                        "description": "Execute an IBM i CL command via QCMDEXC",
-                    },
-                    {"name": "run_tool", "description": "Execute a named YAML tool"},
-                    {
-                        "name": "describe_tool",
-                        "description": "Show a YAML tool's parameter schema",
-                    },
-                    {
-                        "name": "list_tools",
-                        "description": "List available YAML-defined IBM i tools",
-                    },
-                    {"name": "list_schemas", "description": "List database schemas"},
-                    {"name": "list_tables", "description": "List tables in a schema"},
-                    {"name": "list_columns", "description": "List columns for a table"},
-                    {"name": "describe", "description": "Generate DDL for an object"},
-                    {"name": "validate_sql", "description": "Validate SQL syntax"},
-                ],
-            },
+            "stage": stage,
+            "config": config,
         }
         try:
             resp = httpx.post(
@@ -569,15 +887,28 @@ class AgentBuilderTools(Toolkit):
         except Exception as exc:
             logger.error(
                 "Component creation failed for '%s': %s",
-                component_id,
+                resolved_component_id,
                 exc,
             )
             return json.dumps(
                 {"ok": False, "error": f"Component creation failed: {exc}"}
             )
 
-        logger.info("Registered agent '%s' (%s)", component_id, name)
-        return json.dumps({"ok": True, "component_id": component_id})
+        logger.info(
+            "Registered agent '%s' (%s) stage=%s",
+            resolved_component_id,
+            name,
+            stage,
+        )
+        return json.dumps(
+            {
+                "ok": True,
+                "component_id": resolved_component_id,
+                "stage": stage,
+                "config_keys": sorted(config.keys()),
+                "stripped_overrides": stripped,
+            }
+        )
 
     def update_agent_scope(
         self,
@@ -734,3 +1065,361 @@ class AgentBuilderTools(Toolkit):
                 )
 
         return json.dumps({"ok": True, "agents": agents})
+
+    def list_available_models(self) -> str:
+        """List model ids a new agent can use — the Studio MODEL-dropdown analogue.
+
+        Returns the registry-registered models plus the project default and
+        team default plus a curated known-good set, each annotated with whether
+        it actually resolves given the current API keys. Pass one as
+        ``model_id="provider:model-id"`` to ``register_agent``/``update_agent``;
+        any other ``provider:model-id`` string is also accepted and validated
+        on use.
+
+        Returns:
+            JSON ``{"ok": true, "default": str, "team_default": str,
+            "models": [{"id": str, "available": bool, "source": str}, ...]}``.
+        """
+        from agents.config import DEFAULT_TEAM_MODEL_ID
+
+        candidates: dict[str, str] = {}
+
+        def _add(model_id: str | None, source: str) -> None:
+            if model_id and model_id not in candidates:
+                candidates[model_id] = source
+
+        try:
+            from registry.models import create_model_entries
+
+            for m in create_model_entries():
+                provider = (getattr(m, "provider", "") or "").lower()
+                ident = getattr(m, "id", "") or ""
+                if provider and ident:
+                    _add(f"{provider}:{ident}", "registry")
+        except Exception as exc:  # pragma: no cover - best-effort registry read
+            logger.warning("Could not enumerate registry models: %s", exc)
+        _add(DEFAULT_MODEL_ID, "default")
+        _add(DEFAULT_TEAM_MODEL_ID, "team_default")
+        for mid in _CURATED_MODELS:
+            _add(mid, "curated")
+
+        models: list[dict[str, Any]] = []
+        for mid, source in candidates.items():
+            _, err = _resolve_model_dict(mid)
+            models.append({"id": mid, "available": err is None, "source": source})
+        return json.dumps(
+            {
+                "ok": True,
+                "default": DEFAULT_MODEL_ID,
+                "team_default": DEFAULT_TEAM_MODEL_ID,
+                "models": models,
+                "note": (
+                    "Other 'provider:model-id' strings are also accepted — "
+                    "they're validated when you call register_agent/update_agent."
+                ),
+            }
+        )
+
+    def get_agent_config_schema(self) -> str:
+        """Return a readable reference for the new-agent config form.
+
+        Mirrors the Agno Studio "Create Agent" form's five sections (Basics,
+        Context Management, Session State, Agent Memory, Advanced). Call this
+        BEFORE ``register_agent``/``update_agent`` so you author the config
+        against a stable reference instead of guessing field names. Anything
+        not listed that is a valid ``Agent`` constructor kwarg can still be set
+        via ``config_overrides`` — the component config is splatted into
+        ``Agent(**config)``; unknown keys are silently dropped.
+
+        Returns:
+            JSON with ``sections``, ``stage``, ``passthrough_note``,
+            ``extra_agent_kwargs_sample`` (real ``Agent`` kwargs from the live
+            signature, filtered to safe declarative ones), and
+            ``common_mistakes``.
+        """
+        try:
+            from agno.agent import Agent
+
+            sig_params = set(inspect.signature(Agent.__init__).parameters)
+        except Exception:  # pragma: no cover - defensive
+            sig_params = set()
+        sample = [
+            k for k in _SAFE_EXTRA_AGENT_KWARGS if not sig_params or k in sig_params
+        ]
+        return json.dumps(
+            {
+                "ok": True,
+                "sections": _AGENT_CONFIG_SECTIONS,
+                "stage": (
+                    "'published' — served by AgentOS immediately; or 'draft' — "
+                    "saved but NOT served until re-published."
+                ),
+                "passthrough_note": (
+                    "The config is splatted into Agent(**config); any other "
+                    "valid Agent constructor kwarg can be set via "
+                    "config_overrides. Unknown keys are silently dropped."
+                ),
+                "extra_agent_kwargs_sample": sample,
+                "common_mistakes": _AGENT_CONFIG_COMMON_MISTAKES,
+            },
+            indent=2,
+        )
+
+    def update_agent(
+        self,
+        component_id: str,
+        agent_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        instructions: str | None = None,
+        toolsets: list[str] | None = None,
+        db_id: str | None = None,
+        model_id: str | None = None,
+        num_history_runs: int | None = None,
+        add_history_to_context: bool | None = None,
+        session_state: dict[str, Any] | None = None,
+        add_session_state_to_context: bool | None = None,
+        enable_agentic_state: bool | None = None,
+        enable_agentic_memory: bool | None = None,
+        update_memory_on_run: bool | None = None,
+        metadata: dict[str, Any] | None = None,
+        config_overrides: dict[str, Any] | None = None,
+        stage: str = "published",
+        notes: str = "full-field update via builder",
+    ) -> str:
+        """Publish a new config version of a builder-made agent with edited fields.
+
+        Fetches the agent's current config, applies only the fields you pass
+        (everything else is preserved), and POSTs a new published/draft config
+        version — mirroring the Agno Studio edit form. For a scope-only change
+        use ``update_agent_scope`` instead. Only builder-created (DB-backed)
+        components have editable configs; the built-in registry agents will
+        fail the fetch — use ``list_user_agents`` to find editable ones.
+
+        Args:
+            component_id: Existing component identifier (find via
+                ``list_user_agents`` or the id returned by ``register_agent``).
+            agent_id: The agent's YAML directory name under
+                ``~/.ixora/user_tools/`` — used to re-read custom tool metadata
+                when ``toolsets`` changes. Usually the unsuffixed prefix of
+                ``component_id``.
+            name: New display name.
+            description: New description.
+            instructions: New system instructions.
+            toolsets: New curated-toolset selection — triggers a dependencies
+                refresh (re-reads ``tools.yaml``); validated against
+                :func:`agents.utils.tools.list_toolsets`.
+            db_id: New Ixora-registry database id.
+            model_id: New ``provider:model-id`` string.
+            num_history_runs: §Context Management.
+            add_history_to_context: §Context Management.
+            session_state: §Session State — replacement session-state dict.
+            add_session_state_to_context: §Session State.
+            enable_agentic_state: §Session State.
+            enable_agentic_memory: §Agent Memory (mutually exclusive with
+                ``update_memory_on_run``, checked against the merged config).
+            update_memory_on_run: §Agent Memory (mutually exclusive with
+                ``enable_agentic_memory``).
+            metadata: §Advanced — replacement metadata dict.
+            config_overrides: §Advanced — any other Agent kwarg;
+                ``tools``/``dependencies``/``db`` are ignored if passed.
+            stage: ``"published"`` or ``"draft"``.
+            notes: Free-text note stored on the new config version.
+
+        Returns:
+            JSON with the new ``version`` and ``changed_keys`` on success, or
+            an error envelope.
+        """
+        # --- Validations that don't need the current config. ---
+        if stage not in ("published", "draft"):
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": f"stage must be 'published' or 'draft', got {stage!r}.",
+                }
+            )
+
+        if enable_agentic_memory and update_memory_on_run:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "enable_agentic_memory and update_memory_on_run are "
+                        "mutually exclusive — pass one (or False for the other)."
+                    ),
+                }
+            )
+
+        model_dict: dict[str, Any] | None = None
+        if model_id is not None:
+            model_dict, model_err = _resolve_model_dict(model_id)
+            if model_dict is None:
+                return json.dumps(
+                    {"ok": False, "error": model_err or f"Bad model_id {model_id!r}."}
+                )
+
+        session_state, err = _coerce_json_object(session_state, "session_state")
+        if err is not None:
+            return json.dumps({"ok": False, "error": err})
+        metadata, err = _coerce_json_object(metadata, "metadata")
+        if err is not None:
+            return json.dumps({"ok": False, "error": err})
+        config_overrides, err = _coerce_json_object(
+            config_overrides, "config_overrides"
+        )
+        if err is not None:
+            return json.dumps({"ok": False, "error": err})
+
+        if toolsets is not None:
+            from agents.utils.tools import list_toolsets
+
+            available = list_toolsets()
+            unknown = [ts for ts in toolsets if ts not in available]
+            if unknown:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": (
+                            f"Unknown toolsets: {unknown}. "
+                            f"Available: {sorted(available)}"
+                        ),
+                    }
+                )
+
+        if db_id is not None:
+            from registry.databases import create_db_entries
+
+            available_db_ids = [getattr(db, "id", None) for db in create_db_entries()]
+            if db_id not in available_db_ids:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": (
+                            f"Unknown db_id: {db_id!r}. Available: {available_db_ids}."
+                        ),
+                    }
+                )
+
+        # --- Fetch the current config. ---
+        try:
+            resp = httpx.get(
+                f"{_AGENTOS_URL}/components/{component_id}/configs/current",
+                timeout=30,
+            )
+            resp.raise_for_status()
+        except Exception as exc:
+            logger.error(
+                "Failed to fetch current config for '%s': %s", component_id, exc
+            )
+            return json.dumps({"ok": False, "error": f"Fetch failed: {exc}"})
+        try:
+            current_config = resp.json().get("config") or {}
+        except Exception as exc:
+            return json.dumps({"ok": False, "error": f"Config parse failed: {exc}"})
+
+        new_config: dict[str, Any] = dict(current_config)
+        changed: list[str] = []
+
+        def _set(key: str, value: Any) -> None:
+            new_config[key] = value
+            changed.append(key)
+
+        if name is not None:
+            _set("name", name)
+        if description is not None:
+            _set("description", description)
+        if instructions is not None:
+            _set("instructions", instructions)
+        if model_dict is not None:
+            _set("model", model_dict)
+        if db_id is not None:
+            _set("db", {"id": db_id})
+        if num_history_runs is not None:
+            _set("num_history_runs", num_history_runs)
+        if add_history_to_context is not None:
+            _set("add_history_to_context", add_history_to_context)
+        if session_state:
+            _set("session_state", session_state)
+        if add_session_state_to_context is not None:
+            _set("add_session_state_to_context", add_session_state_to_context)
+        if enable_agentic_state is not None:
+            _set("enable_agentic_state", enable_agentic_state)
+        if enable_agentic_memory is not None:
+            _set("enable_agentic_memory", enable_agentic_memory)
+        if update_memory_on_run is not None:
+            _set("update_memory_on_run", update_memory_on_run)
+        if metadata:
+            _set("metadata", metadata)
+
+        if toolsets is not None:
+            extra_tools, extra_inventory, yaml_err = _read_agent_yaml_scope(agent_id)
+            if yaml_err is not None:
+                return yaml_err
+            _set(
+                "dependencies",
+                {
+                    "ibmi_toolsets": list(toolsets),
+                    "ibmi_extra_tools": extra_tools,
+                    "ibmi_extra_inventory": extra_inventory,
+                },
+            )
+
+        stripped: list[str] = []
+        if config_overrides:
+            for key in _PROTECTED_CONFIG_KEYS:
+                if key in config_overrides:
+                    stripped.append(key)
+            for k, v in config_overrides.items():
+                if k not in _PROTECTED_CONFIG_KEYS:
+                    _set(k, v)
+
+        # --- Re-check memory exclusivity on the *merged* config. ---
+        if new_config.get("enable_agentic_memory") and new_config.get(
+            "update_memory_on_run"
+        ):
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": (
+                        "Resulting config has both enable_agentic_memory and "
+                        "update_memory_on_run set — they are mutually exclusive. "
+                        "Pass False for one before re-applying."
+                    ),
+                }
+            )
+
+        # Never let the tool list change here — only dependencies (above).
+        new_config["tools"] = current_config.get(
+            "tools", [dict(t) for t in _IBMI_CLI_TOOLS]
+        )
+
+        try:
+            post_resp = httpx.post(
+                f"{_AGENTOS_URL}/components/{component_id}/configs",
+                json={"config": new_config, "stage": stage, "notes": notes},
+                timeout=30,
+            )
+            post_resp.raise_for_status()
+        except Exception as exc:
+            logger.error(
+                "Config version creation failed for '%s': %s", component_id, exc
+            )
+            return json.dumps({"ok": False, "error": f"New version POST failed: {exc}"})
+
+        new_version = post_resp.json().get("version")
+        logger.info(
+            "Updated agent '%s' → v%s (changed=%s)",
+            component_id,
+            new_version,
+            changed,
+        )
+        return json.dumps(
+            {
+                "ok": True,
+                "component_id": component_id,
+                "version": new_version,
+                "stage": stage,
+                "changed_keys": changed,
+                "stripped_overrides": stripped,
+            }
+        )
