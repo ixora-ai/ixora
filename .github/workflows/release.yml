@@ -7,7 +7,7 @@
 #
 # Steps:
 #   1. Determine next version from latest git tag
-#   2. Bump version strings in carbon-ui/package.json and deploy/ixora.sh
+#   2. Bump version string in carbon-ui/package.json
 #   3. Commit the version bump to main
 #   4. Create and push a version tag (vX.Y.Z)
 #   5. Create a GitHub Release with auto-generated changelog
@@ -84,13 +84,10 @@ jobs:
           # carbon-ui/package.json -- jq for JSON safety
           jq --arg v "$VERSION" '.version = $v' carbon-ui/package.json > carbon-ui/package.json.tmp
           mv carbon-ui/package.json.tmp carbon-ui/package.json
-          # deploy/ixora.sh -- sed for shell variable
-          sed -i "s/^SCRIPT_VERSION=.*/SCRIPT_VERSION=\"${VERSION}\"/" deploy/ixora.sh
-          # Verify both files were updated correctly
+          # Verify
           PKG_VER=$(jq -r '.version' carbon-ui/package.json)
-          SCRIPT_VER=$(grep '^SCRIPT_VERSION=' deploy/ixora.sh | sed 's/SCRIPT_VERSION="//' | sed 's/"//')
-          if [ "$PKG_VER" != "$VERSION" ] || [ "$SCRIPT_VER" != "$VERSION" ]; then
-            echo "::error::Version mismatch after bump. package.json=${PKG_VER}, ixora.sh=${SCRIPT_VER}, expected=${VERSION}"
+          if [ "$PKG_VER" != "$VERSION" ]; then
+            echo "::error::Version mismatch after bump. package.json=${PKG_VER}, expected=${VERSION}"
             exit 1
           fi
           echo "Version strings updated to ${VERSION}"
@@ -99,7 +96,7 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           TAG="${{ steps.version.outputs.tag }}"
-          git add carbon-ui/package.json deploy/ixora.sh
+          git add carbon-ui/package.json
           if git diff --cached --quiet; then
             echo "Version files already at ${VERSION} — skipping commit"
           else
