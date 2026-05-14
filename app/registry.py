@@ -295,8 +295,19 @@ def emit_manifest() -> dict[str, Any]:
     Captures every component that *could* load — including env-gated agents
     that aren't currently in AGENTS — so the manifest is deterministic
     regardless of which env vars happened to be set at build time.
+
+    ``gated_by`` resolves to the actual env var name (e.g.
+    ``IXORA_ENABLE_BUILDER``) via the FeatureFlags Pydantic alias, not the
+    internal attribute name — the value is shown to users by ixora-cli as
+    "(requires <name>)" and must be settable from the shell.
     """
-    gates_by_module = {entry[0]: env_var for env_var, entry in _ENV_GATED_AGENTS}
+    feature_aliases = {
+        name: field.alias or name
+        for name, field in type(settings.features).model_fields.items()
+    }
+    gates_by_module = {
+        entry[0]: feature_aliases.get(flag, flag) for flag, entry in _ENV_GATED_AGENTS
+    }
 
     def serialize(spec: ComponentSpec) -> dict[str, Any]:
         return {
