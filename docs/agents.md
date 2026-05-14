@@ -47,15 +47,12 @@ Core mission instructions live in markdown files under `agents/instructions/`:
 
 | File | Agent |
 |------|-------|
+| `agents/instructions/ibmi-assistant.md` | IBM i Assistant |
 | `agents/instructions/ibmi-security-assistant.md` | Security Agent |
-| `agents/instructions/ibmi-system-health.md` | System Health Agent |
-| `agents/instructions/ibmi-db-explorer.md` | Database Explorer |
-| `agents/instructions/ibmi-db-performance.md` | DB Performance Agent |
-| `agents/instructions/ibmi-work-management.md` | Work Management Agent |
-| `agents/instructions/ibmi-system-config.md` | System Configuration Agent |
-| `agents/instructions/ibmi-sql-service-guide.md` | SQL Service Guide |
-| `agents/instructions/ibmi-text2sql.md` | Text-to-SQL Agent |
 | `agents/instructions/ibmi-knowledge-agent.md` | Knowledge Agent |
+| `agents/instructions/ibmi-agent-builder.md` | Agent Builder |
+
+Cookbook agents (under `agents/cookbook/`) keep their own instruction files (`ibmi-system-health.md`, `ibmi-db-explorer.md`, `ibmi-db-performance.md`, `ibmi-work-management.md`, `ibmi-system-config.md`, `ibmi-sql-service-guide.md`, `ibmi-text2sql.md`) — they're still loaded by the cookbook modules if rehydrated into the active registry.
 
 `build_instructions()` in `agents/utils/common.py` loads the mission from file via `agent_id=` and composes it with shared blocks (GUARDRAILS, LEARNING, SQL_POLICY, etc.). Agent-specific instruction blocks (e.g., SECURITY_LEARNING) remain inline in the agent file.
 
@@ -97,59 +94,50 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 
 <!-- When adding a new agent, add a row here and a detail section below. -->
 
-| Agent ID | Name | Domain | File | Learning Namespace |
-|----------|------|--------|------|-------------------|
-| `ibmi-security-assistant` | IBM i Security Agent | Security | `agents/security_assistant.py` | `security_research` |
-| `ibmi-system-health` | System Health Agent | Operations | `agents/system_health.py` | `health` |
-| `ibmi-db-explorer` | Database Explorer | Database | `agents/db_explorer.py` | `db_util` |
-| `ibmi-db-performance` | DB Performance Agent | Database | `agents/db_performance.py` | `db_perf` |
-| `ibmi-work-management` | Work Management Agent | Operations | `agents/work_management.py` | `jobs` |
-| `ibmi-system-config` | System Configuration Agent | Operations | `agents/system_config.py` | `sys_config` |
-| `ibmi-sql-service-guide` | SQL Service Guide | Operations | `agents/sql_service_guide.py` | `sysadmin` |
-| `ibmi-text2sql` | IBM i Text-to-SQL Agent | Database | `agents/text2sql.py` | `sql` |
-| `ibmi-knowledge-agent` | IBM i Knowledge Agent | Documentation (RAG) | `agents/knowledge_agent.py` | `knowledge` |
+Ixora ships **4 reference agents**, each demonstrating a distinct architectural pattern on Agno AgentOS. The previous narrow sub-domain specialists (`db_explorer`, `db_performance`, `system_health`, `work_management`, `system_config`, `sql_service_guide`, `text2sql`) moved to `agents/cookbook/` — they remain importable as Agent-Builder examples but are no longer registered defaults.
+
+| Agent ID | Name | Pattern demonstrated | File |
+|----------|------|----------------------|------|
+| `ibmi-assistant` | IBM i Assistant | Tool composition — SQL + PASE/CL + context providers (web + docs) | `agents/ibmi_assistant.py` |
+| `ibmi-security-assistant` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/security_assistant.py` |
+| `ibmi-knowledge-agent` | IBM i Knowledge Agent | RAG retrieval agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/knowledge_agent.py` |
+| `ibmi-agent-builder` | IBM i Agent Builder | Meta-agent — introspects schemas, generates SQL YAML tools, registers new agents | `agents/agent_builder.py` |
+
+### IBM i Assistant
+
+Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
+
+**Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`, `execute_pase_command`), `query_web` (WebContextProvider sub-agent), `query_ibmi_docs` (IBMiKnowledgeContextProvider sub-agent over `knowledge_agent_team_member`).
+
+**Skill:** [`ibmi`](.agents/skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
+
+| Reference | When it loads |
+|---|---|
+| `ibmi-conventions` | Confusion about naming, library lists, qualified names, `*PUBLIC` |
+| `schema-exploration` | "What's in X?" / unfamiliar library |
+| `sql-discipline` | Non-trivial SQL, bulk operations, commit modes, plan output |
+| `sql-error-diagnosis` | SQL0XXX codes, SQLSTATE classes |
+| `job-investigation` | Find / inspect / unblock a job; joblogs; locks |
+| `cl-and-pase-etiquette` | Running CL/PASE safely; library qualification; persistence |
+| `system-triage` | Quick "is the system OK?" 5-check |
 
 ### IBM i Security Agent
 
 Investigates IBM i security posture across 12 attack domains: library list vulnerabilities, trigger attacks, rename attacks, impersonation, adopted authority, *PUBLIC authority on files and commands, limited capabilities bypass, SQL injection, and SQL PL obfuscation. Includes a curated security knowledge base and finding persistence.
 
-**Toolsets:** `library_list_all` (8 tools), `security_all` (17 tools), SQL tools, Exa web search, `introspect_security`, `save_finding`
-
-### System Health Agent
-
-Monitors IBM i system health — CPU, memory, ASP, temp storage, and job counts. First responder for "how is the system doing?" questions.
-
-### Database Explorer
-
-Investigates Db2 for i schemas, tables, views, indexes, and object definitions. Handles database navigation and structure discovery.
-
-### DB Performance Agent
-
-Analyzes Db2 for i query performance — plan cache, index advisors, long-running SQL, and wait statistics.
-
-### Work Management Agent
-
-Manages IBM i jobs, subsystems, job queues, and output queues. Investigates job locks, job logs, and active job performance.
-
-### System Configuration Agent
-
-Inspects and documents IBM i system values, network attributes, PTFs, and system configuration.
-
-### SQL Service Guide
-
-Discovers and explains IBM i SQL Services (QSYS2/SYSTOOLS views and procedures). Helps users find the right SQL Service for their task.
-
-### Text-to-SQL Agent
-
-Translates natural language questions into Db2 for i SQL queries — schema exploration, query generation, validation, and execution against IBM i systems. The go-to agent for ad-hoc SQL work. Includes skills for schema exploration and SQL error diagnosis.
-
-**Tools:** SQL tools (`execute_sql`, `validate_query`, `describe_sql_object`, etc.), Exa web search
+**Toolsets:** `library_list_all` (8 tools), `security_all` (17 tools), SQL tools, web research, `introspect_security`, `save_finding`
 
 ### IBM i Knowledge Agent
 
-Answers IBM i questions by retrieving documentation via 10 RAG tools backed by an OpenSearch API. Follows a phased search strategy (locate → orient → read → synthesize) adapted to question complexity.
+Answers IBM i questions by retrieving documentation via 10 RAG tools backed by an OpenSearch API. Follows a phased search strategy (locate → orient → read → synthesize) adapted to question complexity. Also runs as the sub-agent behind the IBM i Assistant's `query_ibmi_docs` tool via `IBMiKnowledgeContextProvider`.
 
 **Tools:** `semantic_search`, `keyword_search`, `hybrid_search`, `search_headings`, `get_chunk`, `get_neighbors`, `get_section`, `get_outline`, `search_in_document`, `advanced_search`
+
+### IBM i Agent Builder
+
+Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the AgentOS components API. Local-only — requires the `ibmi` CLI. Gated by `IXORA_ENABLE_BUILDER`.
+
+**Tools:** `IBMiCLITools`, `AgentBuilderTools` (schema introspection, YAML generation, agent registration), web research.
 
 ## Workflow Agents
 

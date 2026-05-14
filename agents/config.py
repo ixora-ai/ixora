@@ -43,11 +43,29 @@ DEFAULT_TEAM_MODEL_ID = (
     or _DEFAULTS.get("team_model")
     or "anthropic:claude-haiku-4-5"
 )
+# Model used by ContextProvider sub-agents. When None (the default), each
+# provider inherits the calling agent's model. Set IXORA_CONTEXT_PROVIDER_MODEL
+# to pin every provider's sub-agent to a single model (e.g. Haiku for cost).
+CONTEXT_PROVIDER_MODEL_ID: str | None = (
+    settings.models.context_provider_model
+    or _DEFAULTS.get("context_provider_model")
+    or None
+)
 # Optional extraction-model override. When unset, learning stores fall
 # through to the agent's own primary model via agno's default injection.
 DEFAULT_LEARNING_MODEL_ID: str | None = (
     settings.models.learning_model or _DEFAULTS.get("learning_model") or None
 )
+
+
+def resolve_context_provider_model_id(agent_model_id: str) -> str:
+    """Model ID for a ContextProvider's internal sub-agent.
+
+    Precedence: IXORA_CONTEXT_PROVIDER_MODEL > caller-supplied (inherit).
+    """
+    return CONTEXT_PROVIDER_MODEL_ID or agent_model_id
+
+
 EMBEDDING_MODEL = (
     settings.models.embedding_model
     or _DEFAULTS.get("embedding_model")

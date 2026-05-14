@@ -5,7 +5,8 @@ Covers:
 - The underlying backend is registered on ``context_registry`` exactly once
 - ``web_tools`` returns a non-empty tool list (default ``query_web`` mode)
 - ``web_instructions`` returns a non-empty string
-- The sub-agent model is the team model (``DEFAULT_TEAM_MODEL_ID``)
+- The sub-agent model inherits the caller's model by default (``DEFAULT_MODEL_ID``)
+- An explicit ``agent_model_id`` is honored when no env override is set
 - ``_reset_for_tests`` clears the singleton so the next call rebuilds
 """
 
@@ -14,7 +15,7 @@ from __future__ import annotations
 import pytest
 from agno.context.web import ParallelMCPBackend, WebContextProvider
 
-from agents.config import DEFAULT_TEAM_MODEL_ID
+from agents.config import DEFAULT_MODEL_ID
 from agents.utils import web_context
 from agents.utils.context import context_registry
 
@@ -80,17 +81,27 @@ def test_web_instructions_returns_non_empty_string() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Model wiring — sub-agent uses the team model
+# Model wiring — sub-agent inherits the caller's model
 # ---------------------------------------------------------------------------
 
 
-def test_sub_agent_model_is_team_model() -> None:
+def test_sub_agent_model_inherits_caller_default() -> None:
+    """With no env override and no caller-supplied model_id, the sub-agent
+    inherits ``DEFAULT_MODEL_ID`` (the calling agent's model)."""
     provider = web_context.web_context_provider()
     assert provider.model is not None
-    # DEFAULT_TEAM_MODEL_ID is "provider:model-name" (e.g.
-    # "anthropic:claude-haiku-4-5") — the model object exposes the bare id.
-    expected_id = DEFAULT_TEAM_MODEL_ID.split(":", 1)[-1]
+    expected_id = DEFAULT_MODEL_ID.split(":", 1)[-1]
     assert getattr(provider.model, "id", None) == expected_id
+
+
+def test_sub_agent_model_honors_explicit_agent_model_id() -> None:
+    """When the caller passes ``agent_model_id``, the sub-agent uses it
+    (assuming ``IXORA_CONTEXT_PROVIDER_MODEL`` isn't set)."""
+    provider = web_context.web_context_provider(
+        agent_model_id="anthropic:claude-haiku-4-5"
+    )
+    assert provider.model is not None
+    assert getattr(provider.model, "id", None) == "claude-haiku-4-5"
 
 
 # ---------------------------------------------------------------------------

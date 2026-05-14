@@ -214,6 +214,77 @@ def test_list_tools_from_scope_unified_shape(scoped_toolkit: IBMiCLITools) -> No
 
 
 # ---------------------------------------------------------------------
+# §E.1  list_toolsets — toolset-level metadata enumeration
+# ---------------------------------------------------------------------
+
+
+def test_list_toolsets_returns_metadata_for_constructor_scope() -> None:
+    tk = IBMiCLITools(toolsets=["performance"])
+
+    env = tk.list_toolsets()
+
+    assert env["ok"] is True
+    assert env["command"] == "list_toolsets"
+    assert env["data"]["source"] == "scope"
+    assert env["ixora"]["source"] == "python"
+    metadata = env["data"]["toolsets"]
+    assert len(metadata) == 1
+    entry = metadata[0]
+    assert entry["name"] == "performance"
+    assert isinstance(entry["title"], str)
+    assert isinstance(entry["description"], str)
+    assert isinstance(entry["tool_count"], int) and entry["tool_count"] >= 1
+    assert env["meta"]["rows"] == 1
+
+
+def test_list_toolsets_returns_metadata_for_every_known_toolset() -> None:
+    """Passing the full list_toolsets() result yields one entry per toolset."""
+    from agents.utils.tools import list_toolsets as all_names
+
+    names = all_names()
+    tk = IBMiCLITools(toolsets=names)
+
+    env = tk.list_toolsets()
+    assert env["ok"] is True
+    returned = [entry["name"] for entry in env["data"]["toolsets"]]
+    assert returned == list(names)
+
+
+def test_list_toolsets_not_registered_when_no_toolsets() -> None:
+    tk = IBMiCLITools()  # yaml tools enabled, but no toolsets
+
+    assert "list_toolsets" not in tk.functions
+
+
+def test_list_toolsets_not_registered_when_yaml_tools_disabled() -> None:
+    tk = IBMiCLITools(toolsets=["performance"], enable_yaml_tools=False)
+
+    assert "list_toolsets" not in tk.functions
+
+
+def test_list_toolsets_registered_when_both_conditions_hold() -> None:
+    tk = IBMiCLITools(toolsets=["performance"])
+
+    assert "list_toolsets" in tk.functions
+
+
+def test_list_toolsets_honors_run_context_dependencies() -> None:
+    tk = IBMiCLITools(toolsets=["performance"])
+    ctx = _ctx({"ibmi_toolsets": ["daily_health"]})
+
+    env = tk.list_toolsets(run_context=ctx)
+
+    assert env["ok"] is True
+    names = [entry["name"] for entry in env["data"]["toolsets"]]
+    assert names == ["daily_health"]
+
+
+def test_list_toolsets_constructor_rejects_unknown_toolset() -> None:
+    with pytest.raises(ValueError, match="Unknown toolset"):
+        IBMiCLITools(toolsets=["does_not_exist"])
+
+
+# ---------------------------------------------------------------------
 # §F  Dispatch — CLI envelope passthrough + runtime synthesis
 # ---------------------------------------------------------------------
 
