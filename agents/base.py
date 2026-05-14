@@ -17,8 +17,7 @@ from agents.config import (
     EMBEDDING_MODEL,
     EMBEDDING_PROVIDER,
 )
-from config.api_keys import ApiKeys
-from config.models import ModelSettings
+from config import settings
 from db.session import get_postgres_db
 
 __all__ = [
@@ -56,11 +55,11 @@ def get_model(
     if mid is None:
         mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
 
-    openai_base_url = (ModelSettings().openai_base_url or "").strip()
+    openai_base_url = (settings.models.openai_base_url or "").strip()
     if openai_base_url and mid.startswith("openai:"):
         from agno.models.openai import OpenAIChat
 
-        openai_secret = ApiKeys().openai
+        openai_secret = settings.api_keys.openai
         api_key = (
             openai_secret.get_secret_value().strip() if openai_secret else ""
         ) or "sk-not-required"

@@ -76,10 +76,14 @@ class TestRejection:
     def test_decrypt_with_wrong_key_raises(
         self, fernet_key: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        from config import reload as _reload_config
+
         ciphertext = encrypt_credential("secret")
-        # Rotate to a different key
+        # Rotate to a different key — must invalidate both the Fernet cache
+        # AND the settings singleton so the next _get_fernet() re-reads env.
         _get_fernet.cache_clear()
         monkeypatch.setenv("AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode())
+        _reload_config()
         with pytest.raises(EncryptionError, match="invalid token or wrong"):
             decrypt_credential(ciphertext)
 
@@ -98,11 +102,14 @@ class TestCacheBehavior:
         self, fernet_key: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Once cached, subsequent env var changes are ignored until cache clear."""
+        from config import reload as _reload_config
+
         first = _get_fernet()
         monkeypatch.setenv("AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode())
         second = _get_fernet()  # Still the cached instance from first call
         assert first is second
-        # After clearing, the new key is picked up
+        # After clearing both caches, the new key is picked up.
         encryption._get_fernet.cache_clear()
+        _reload_config()
         third = _get_fernet()
         assert third is not first

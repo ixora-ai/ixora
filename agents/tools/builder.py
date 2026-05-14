@@ -15,11 +15,11 @@ import yaml
 from agno.tools import Toolkit
 
 from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
-from config.auth import AuthSettings
+from config import settings
 
 logger = logging.getLogger(__name__)
 
-_AGENTOS_URL = AuthSettings().ixora_url
+_AGENTOS_URL = settings.auth.ixora_url
 
 # Keys in `config` that register_agent / update_agent own outright — they wire
 # the IBM i CLI toolkit, the per-component tool scope, and the registry db, and

@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-from config.tools import ToolSettings
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +27,8 @@ class RAGAPIClient:
             base_url: RAG API base URL (default: from RAG_API_URL or http://rag-api:8000)
             timeout: Request timeout in seconds (default: 30)
         """
-        tools = ToolSettings()
-        self.base_url = (base_url or tools.rag_url).rstrip("/")
-        self.timeout = timeout or tools.rag_timeout
+        self.base_url = (base_url or settings.tools.rag_url).rstrip("/")
+        self.timeout = timeout or settings.tools.rag_timeout
 
         logger.info(f"RAG API Client initialized: {self.base_url}")
 

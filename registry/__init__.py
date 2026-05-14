@@ -23,14 +23,14 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from config.features import FeatureFlags
-from config.tools import ToolSettings
 from pathlib import Path
 from typing import Any
 
 from agno.registry import Registry
 from agno.tools.function import Function
 from agno.tools.toolkit import Toolkit
+
+from config import settings
 
 from registry.databases import create_db_entries, create_vector_db_entries
 from registry.models import create_model_entries
@@ -121,12 +121,12 @@ def create_registry() -> IxoraRegistry:
     # Register CLI toolkit when the agent builder is enabled (local only).
     # The shared instance carries no scope — per-component scope is
     # applied at runtime via :meth:`IxoraRegistry.rehydrate_function`.
-    if FeatureFlags().enable_builder:
+    if settings.features.enable_builder:
         from agents.tools.ibmi_cli import IBMiCLITools
 
         toolkits.append(IBMiCLITools())
 
-    if ToolSettings().slack_token:
+    if settings.tools.slack_token:
         from agents.utils.toolsets import slack_tools
 
         slack = slack_tools()

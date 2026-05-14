@@ -14,17 +14,13 @@ import time
 from collections import defaultdict
 from threading import Lock
 
-from config.auth import AuthSettings
+from config import settings
 
 
 def _parse_limit() -> tuple[int, int]:
-    """Parse AUTH_RATE_LIMIT (format: ``requests/seconds``, default ``100/60``).
-
-    Re-reads AuthSettings on each call so tests that monkeypatch the env see
-    fresh values. Production callers hit this at RateLimiter construction.
-    """
+    """Parse AUTH_RATE_LIMIT (format: ``requests/seconds``, default ``100/60``)."""
     try:
-        return AuthSettings().rate_limit_parsed
+        return settings.auth.rate_limit_parsed
     except (ValueError, AttributeError):
         return 100, 60
 

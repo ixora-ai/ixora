@@ -17,7 +17,7 @@ from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from config.auth import AuthSettings
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +28,13 @@ class EncryptionError(Exception):
 
 @lru_cache(maxsize=1)
 def _get_fernet() -> Fernet:
-    """Return a cached Fernet instance from ``AUTH_ENCRYPTION_KEY``.
+    """Return a cached Fernet from ``AUTH_ENCRYPTION_KEY``.
 
-    Re-reads AuthSettings on each fresh call so tests that monkeypatch the
-    env can use ``_get_fernet.cache_clear()`` to pick up new values.
-    Production callers hit the cache after the first call.
+    Reads through the singleton ``settings`` proxy — tests that need a
+    fresh read after monkeypatching env should call both
+    ``config.reload()`` and ``_get_fernet.cache_clear()``.
     """
-    secret = AuthSettings().encryption_key
+    secret = settings.auth.encryption_key
     if not secret:
         raise EncryptionError(
             "AUTH_ENCRYPTION_KEY is not set. Generate one with: "

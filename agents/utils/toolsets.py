@@ -18,7 +18,7 @@ from agents.config import CLI_MODE, MCP_URL
 from agents.utils.lazy_mcp import LazyMCPTools
 from agents.utils.tools import get_toolset, get_toolsets
 from auth.context import MCP_AUTH_MODE
-from config.tools import ToolSettings
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ def slack_tools() -> Toolkit | None:
     so the cleanest "missing credential" outcome is to omit it entirely
     rather than surface a runtime error later.
     """
-    secret = ToolSettings().slack_token
+    secret = settings.tools.slack_token
     if not secret:
         logger.warning("SLACK_TOKEN is not set — Slack tools will not be available.")
         return None

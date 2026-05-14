@@ -29,7 +29,7 @@ from agents.config import (
     USER_TOOLS_DIR,
 )
 from agents.utils.tools import get_toolsets, get_toolsets_inventory, list_toolsets
-from config.system import SystemSettings
+from config import settings
 
 from ._env import _scrub_child_env
 from .dispatch import CommandSpec, _parse_cli_envelope
@@ -124,7 +124,7 @@ class IBMiCLITools(Toolkit):
     ) -> None:
         self.tools_dir = tools_dir
         # --system: explicit param > IBMI_SYSTEM env > None (CLI default).
-        self.system = system or SystemSettings().ibmi_system or None
+        self.system = system or settings.system.ibmi_system or None
         # Construction-time scope is the **static-agent** path —
         # agents like ``system_health_cli`` pass a curated ``toolsets``
         # list at __init__ and share a single instance. Per-call

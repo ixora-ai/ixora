@@ -8,17 +8,12 @@ schema and precedence rules apply: ``DATABASE_URL`` overrides individual
 normalized to ``postgresql+psycopg://`` for SQLAlchemy.
 """
 
-from config.database import DatabaseSettings
+from config import settings
 
 
 def build_db_url() -> str:
-    """Build database URL from environment variables.
-
-    Re-reads :class:`DatabaseSettings` on each call so tests that monkeypatch
-    the env after import see fresh values. Production hits it once at startup
-    via the module-level ``db_url`` below.
-    """
-    return DatabaseSettings().url
+    """Return the database URL from the centralized config."""
+    return settings.database.url
 
 
 db_url = build_db_url()

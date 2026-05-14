@@ -20,8 +20,6 @@ import time
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from config.auth import AuthSettings
-
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -40,6 +38,7 @@ from auth.context import (
 )
 from auth.rate_limit import RateLimiter
 from auth.service import AuthService
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -85,14 +84,13 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
 
     def __init__(self, app: ASGIApp) -> None:
         super().__init__(app)
-        # Re-read AuthSettings here (not the singleton) so tests that
-        # monkeypatch env before constructing the middleware see fresh values.
-        auth = AuthSettings()
-        self._enabled = auth.enabled
+        self._enabled = settings.auth.enabled
         self._auth_service: AuthService | None = None
         self._rate_limiter: RateLimiter | None = None
         self._os_security_key = (
-            auth.os_security_key.get_secret_value() if auth.os_security_key else ""
+            settings.auth.os_security_key.get_secret_value()
+            if settings.auth.os_security_key
+            else ""
         )
         self._initialized = False
         # Lazy-loaded connection services (only when MCP_AUTH_MODE=ibmi)
@@ -108,16 +106,19 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         try:
             self._auth_service = AuthService()
             self._rate_limiter = RateLimiter()
-            auth = AuthSettings()
-            master_key = auth.master_key.get_secret_value() if auth.master_key else ""
+            master_key = (
+                settings.auth.master_key.get_secret_value()
+                if settings.auth.master_key
+                else ""
+            )
             if master_key and self._auth_service:
                 self._auth_service.bootstrap_from_env(master_key)
 
             if MCP_AUTH_MODE == "ibmi":
-                # AuthSettings' model_validator already rejects this case at
+                # Settings' model_validator already rejects this case at
                 # startup, but keep the defensive check for direct middleware
                 # construction in tests.
-                if not auth.encryption_key:
+                if not settings.auth.encryption_key:
                     logger.error("MCP_AUTH_MODE=ibmi requires AUTH_ENCRYPTION_KEY.")
                     raise RuntimeError(
                         "AUTH_ENCRYPTION_KEY is required when MCP_AUTH_MODE=ibmi"
