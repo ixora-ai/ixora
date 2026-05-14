@@ -126,9 +126,9 @@ class IBMiCLITools(Toolkit):
         # --system: explicit param > IBMI_SYSTEM env > None (CLI default).
         self.system = system or settings.system.ibmi_system or None
         # Construction-time scope is the **static-agent** path —
-        # agents like ``system_health_cli`` pass a curated ``toolsets``
-        # list at __init__ and share a single instance. Per-call
-        # dynamic scope (builder-registered agents) comes from
+        # an agent passes a curated ``toolsets`` list at __init__ and
+        # shares a single instance. Per-call dynamic scope
+        # (builder-registered agents) comes from
         # ``run_context.dependencies`` via :meth:`_resolve_scope` and
         # overrides these instance defaults when present.
         self.toolsets: tuple[str, ...] = tuple(toolsets) if toolsets else ()

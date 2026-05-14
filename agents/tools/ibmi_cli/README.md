@@ -99,10 +99,9 @@ Scope comes from one of two places, in this precedence order:
    dynamic scope and **overrides** the instance defaults whenever
    any of the three keys is present.
 
-2. **`toolsets=[...]` at `__init__`** (static agents like
-   `system_health_cli`): a curated list resolved at construction
-   time. Used when the shared singleton is built with a scope
-   (static agents) or when `run_context.dependencies` doesn't
+2. **`toolsets=[...]` at `__init__`** (static agents): a curated list
+   resolved at construction time. Used when the shared singleton is
+   built with a scope or when `run_context.dependencies` doesn't
    include ibmi keys.
 
 `run_tool`, `describe_tool`, and the scope path of `list_tools()`
