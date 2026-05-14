@@ -78,32 +78,14 @@ jobs:
           echo "### Release Version" >> $GITHUB_STEP_SUMMARY
           echo "Bumping from v${CURRENT} to v${NEW_VERSION} (${{ inputs.bump }})" >> $GITHUB_STEP_SUMMARY
 
-      - name: Bump version strings
+      - name: Tag release
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          # carbon-ui/package.json -- jq for JSON safety
-          jq --arg v "$VERSION" '.version = $v' carbon-ui/package.json > carbon-ui/package.json.tmp
-          mv carbon-ui/package.json.tmp carbon-ui/package.json
-          # Verify
-          PKG_VER=$(jq -r '.version' carbon-ui/package.json)
-          if [ "$PKG_VER" != "$VERSION" ]; then
-            echo "::error::Version mismatch after bump. package.json=${PKG_VER}, expected=${VERSION}"
-            exit 1
-          fi
-          echo "Version strings updated to ${VERSION}"
-
-      - name: Commit and tag
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          # Version source of truth is the git tag — no file bump needed.
+          # carbon-ui/package.json's version field is not read anywhere; bumping it
+          # only polluted the carbon-ui/** path diff and caused spurious UI rebuilds.
           TAG="${{ steps.version.outputs.tag }}"
-          git add carbon-ui/package.json
-          if git diff --cached --quiet; then
-            echo "Version files already at ${VERSION} — skipping commit"
-          else
-            git commit -m "chore: bump version to ${VERSION}"
-          fi
           git tag "$TAG"
-          git push origin main "$TAG"
+          git push origin "$TAG"
 
       - name: Create GitHub release
         run: |
