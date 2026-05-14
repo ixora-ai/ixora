@@ -136,15 +136,9 @@ _IBMI_KNOWLEDGE_DEPS: tuple[ComponentRef, ...] = (
 # Module order here defines the canonical order used by
 # _DEFAULT_AGENT_MODULE_ORDER below.
 _AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
+    ("agents.ibmi_assistant", "ibmi_assistant", _IBMI_KNOWLEDGE_DEPS),
     ("agents.security_assistant", "security_assistant", _IBMI_KNOWLEDGE_DEPS),
     ("agents.knowledge_agent", "knowledge_agent", ()),
-    ("agents.system_health", "system_health_agent", ()),
-    ("agents.db_explorer", "db_explorer_agent", ()),
-    ("agents.db_performance", "db_performance_agent", ()),
-    ("agents.work_management", "work_management_agent", ()),
-    ("agents.system_config", "system_config_agent", ()),
-    ("agents.sql_service_guide", "sql_service_guide_agent", ()),
-    ("agents.text2sql", "text2sql_agent", ()),
 ]
 
 # Env-gated optional agents — appended to _AGENT_MODULES when their flag is
@@ -212,14 +206,8 @@ TEAMS: dict[str, ComponentSpec] = {
         "teams.ibmi_team",
         "ibmi_team",
         dependencies=(
+            _agent_ref("agents.ibmi_assistant"),
             _agent_ref("agents.security_assistant"),
-            _agent_ref("agents.system_health"),
-            _agent_ref("agents.db_explorer"),
-            _agent_ref("agents.db_performance"),
-            _agent_ref("agents.work_management"),
-            _agent_ref("agents.system_config"),
-            _agent_ref("agents.sql_service_guide"),
-            _agent_ref("agents.text2sql"),
             _agent_ref("agents.knowledge_agent"),
             ref("knowledge", "ibmi-knowledge"),
             ref("knowledge", "security-knowledge"),
@@ -261,14 +249,8 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
 # Env-gated agents from _ENV_GATED_AGENTS are appended in declaration order.
 _DEFAULT_AGENT_MODULE_ORDER: list[str] = [
+    "agents.ibmi_assistant",
     "agents.security_assistant",
-    "agents.system_health",
-    "agents.db_explorer",
-    "agents.db_performance",
-    "agents.work_management",
-    "agents.system_config",
-    "agents.sql_service_guide",
-    "agents.text2sql",
     "agents.knowledge_agent",
 ]
 

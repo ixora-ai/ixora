@@ -271,11 +271,11 @@ class TestExtractDecoratedConstant:
         assert _extract_string_constant("syn_dec_ann", "NAME") == "annotated-decorated"
 
     def test_real_agent_name_extracted_from_decorated_form(self) -> None:
-        # agents/system_health.py uses NAME = system_agent_name("...") — the
+        # agents/ibmi_assistant.py uses NAME = system_agent_name("...") — the
         # exact pattern emit_manifest() relies on.
-        label = _extract_string_constant("agents.system_health", "NAME")
+        label = _extract_string_constant("agents.ibmi_assistant", "NAME")
         assert label is not None
-        assert "System Health" in label
+        assert "IBM i Assistant" in label
 
 
 # ===========================================================================

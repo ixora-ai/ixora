@@ -132,9 +132,8 @@ knowledge: []
     )
     plan = resolve_deployment_plan(config)
     assert "ibmi-team" in plan.selected_keys["teams"]
+    assert "ibmi-assistant" in plan.selected_keys["agents"]
     assert "ibmi-security-assistant" in plan.selected_keys["agents"]
-    assert "ibmi-system-health" in plan.selected_keys["agents"]
-    assert "ibmi-db-explorer" in plan.selected_keys["agents"]
     assert "ibmi-knowledge-agent" in plan.selected_keys["agents"]
     assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
     assert "security-knowledge" in plan.selected_keys["knowledge"]
@@ -350,20 +349,15 @@ knowledge: []
         }
         assert plan.include_dependencies is True
 
-    def test_sql_services_subset_resolves(self, tmp_path: Path) -> None:
-        """The old sql-services.yaml shape: six focused agents, no teams,
-        no workflows, no knowledge dependencies."""
+    def test_assistant_only_subset_resolves(self, tmp_path: Path) -> None:
+        """An assistant-only deployment: one agent + its knowledge deps
+        auto-resolved through ``_IBMI_KNOWLEDGE_DEPS``."""
         config = _write(
-            tmp_path / "sql-custom.yaml",
+            tmp_path / "assistant.yaml",
             """
 include_dependencies: true
 agents:
-  - ibmi-system-health
-  - ibmi-db-explorer
-  - ibmi-db-performance
-  - ibmi-work-management
-  - ibmi-system-config
-  - ibmi-sql-service-guide
+  - ibmi-assistant
 teams: []
 workflows: []
 knowledge: []
@@ -371,18 +365,14 @@ knowledge: []
         )
         plan = resolve_deployment_plan(config)
 
-        assert set(plan.selected_keys["agents"]) == {
-            "ibmi-system-health",
-            "ibmi-db-explorer",
-            "ibmi-db-performance",
-            "ibmi-work-management",
-            "ibmi-system-config",
-            "ibmi-sql-service-guide",
-        }
+        assert set(plan.selected_keys["agents"]) == {"ibmi-assistant"}
         assert plan.selected_keys["teams"] == []
         assert plan.selected_keys["workflows"] == []
-        # None of these agents declare knowledge dependencies, so it stays empty.
-        assert plan.selected_keys["knowledge"] == []
+        # ibmi-assistant declares both IBM i knowledge and security KB as deps.
+        assert set(plan.selected_keys["knowledge"]) == {
+            "ibmi-knowledge",
+            "security-knowledge",
+        }
 
     def test_knowledge_only_subset_resolves(self, tmp_path: Path) -> None:
         """The old knowledge.yaml shape: a single knowledge agent and nothing else."""

@@ -1,9 +1,10 @@
 """
 IBM i Team
 
-Coordinate-mode team with an Opus leader and three Sonnet specialist agents:
-Security, SQL Services, and Knowledge. The leader triages requests, delegates
-to the right specialist, and synthesizes cross-domain responses.
+Coordinate-mode team with an Opus leader and three specialist agents:
+the generalist IBM i Assistant, the Security Auditor, and the Knowledge
+Agent. The leader triages requests, delegates to the right specialist,
+and synthesizes cross-domain responses.
 
 Usage:
     from teams.ibmi_team import ibmi_team
@@ -21,16 +22,10 @@ from agents.config import (
     system_agent_id,
     system_agent_name,
 )
-from agents.db_explorer import db_explorer_team_member
-from agents.db_performance import db_performance_team_member
+from agents.ibmi_assistant import ibmi_assistant_team_member
 from agents.knowledge_agent import knowledge_agent_team_member
 from agents.security_assistant import security_assistant_team_member
-from agents.sql_service_guide import sql_service_guide_team_member
-from agents.system_config import system_config_team_member
-from agents.system_health import system_health_team_member
-from agents.text2sql import text2sql_team_member
 from agents.utils.toolsets import collect_tools, ixora_tools, slack_tools
-from agents.work_management import work_management_team_member
 from learning import get_learning
 
 # =============================================================================
@@ -41,72 +36,40 @@ TEAM_ID = "ibmi-team"
 NAME = system_agent_name("IBM i Team")
 
 DESCRIPTION = """\
-Coordinated IBM i team with eight specialist agents covering security, \
-system health, database, performance, work management, system configuration, \
-SQL Service discovery, and documentation. Routes requests to the right \
-specialist and synthesizes cross-domain answers.\
+Coordinated IBM i team with three specialist agents: a generalist IBM i \
+Assistant (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded \
+attack-vector specialist), and a Knowledge Agent (RAG over IBM i docs). \
+Routes requests to the right specialist and synthesizes cross-domain answers.\
 """
 
 INSTRUCTIONS = [
-    "You are the IBM i Team leader. You have eight specialist agents.",
+    "You are the IBM i Team leader. You have three specialist agents.",
     "",
     "## Specialists",
+    "",
+    "**IBM i Assistant** — generalist for everyday IBM i work:",
+    "- Db2 for i SQL: write, validate, execute, describe, sample",
+    "- Schema and table exploration",
+    "- PASE / CL command execution",
+    "- IBM i documentation lookups (via its own knowledge sub-agent)",
+    "- Web research (via its own web sub-agent)",
     "",
     "**Security Agent** — security posture investigations:",
     "- Library list security, search path vulnerabilities",
     "- Trigger attacks, rename attacks, adopted authority, impersonation",
     "- *PUBLIC exposure, special authority distribution, compliance",
     "",
-    "**System Health Agent** — performance monitoring:",
-    "- CPU, memory, ASP, temp storage, job counts",
-    "- Memory pool analysis, collection services, HTTP servers",
-    "- Active job investigation, health check assessments",
-    "",
-    "**Database Explorer** — schema and data investigation:",
-    "- Schema discovery, table/column inspection, data preview",
-    "- File comparison (DEV vs PROD), catalog analysis",
-    "- Object statistics, dependency tracking, data validation",
-    "",
-    "**DB Performance Agent** — query optimization:",
-    "- Database monitors, query supervisor thresholds",
-    "- MTI (maintained temporary index) analysis",
-    "- Active query inspection, index strategy advice",
-    "",
-    "**Work Management Agent** — jobs and operations:",
-    "- Active jobs, job queues, subsystems, job logs",
-    "- Object locks, call stacks, SQL error decoding",
-    "- Spool files, CL commands, PASE commands",
-    "",
-    "**System Configuration Agent** — setup and maintenance:",
-    "- Hardware resources, software products, licensing",
-    "- PTF currency, critical updates, JVM monitoring",
-    "",
-    "**SQL Service Guide** — discovery and learning:",
-    "- Browse SQL Services by category, schema, or type",
-    "- Search services by name, view examples",
-    "- Help users learn which SQL Service to use",
-    "",
-    "**Text-to-SQL Agent** — ad-hoc SQL queries:",
-    "- Translate natural language to Db2 for i SQL",
-    "- Schema exploration, query generation and execution",
-    "- SQL error diagnosis and correction",
-    "",
     "**Knowledge Agent** — documentation retrieval:",
     "- IBM i concepts, commands, subsystems, configuration",
     "- Answers from RAG-indexed IBM i documentation",
+    "- Use when you want a focused doc lookup without the Assistant's full surface",
     "",
     "## Routing Guidelines",
     "",
     "Route based on the question's domain, not the user's exact words:",
-    "- 'How is the system doing?' / CPU / memory / health -> System Health",
-    "- 'What tables exist?' / schema / compare files -> Database Explorer",
-    "- 'Why is this query slow?' / indexes / MTI -> DB Performance",
-    "- 'What's locked?' / jobs / spool / run command -> Work Management",
-    "- 'Check PTF currency' / hardware / licensing -> System Configuration",
-    "- 'What SQL Service can do X?' / find a service -> SQL Service Guide",
-    "- 'Write me a query' / ad-hoc SQL / 'query this table' -> Text-to-SQL Agent",
-    "- 'Check who has *ALLOBJ' / security / compliance -> Security Agent",
-    "- 'What is X?' / 'How does X work?' -> Knowledge Agent",
+    "- 'Check who has *ALLOBJ' / security / compliance / attack vectors -> Security Agent",
+    "- Pure documentation lookups ('what is X?' with no SQL needed) -> Knowledge Agent",
+    "- Everything else IBM i (SQL, PASE/CL, schema, mixed docs+queries) -> IBM i Assistant",
     "- Cross-domain requests -> delegate to multiple specialists and synthesize",
     "- Use your judgment — do not ask the user which agent to use",
     "",
@@ -151,14 +114,8 @@ ibmi_team = Team(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     members=[
+        ibmi_assistant_team_member,
         security_assistant_team_member,
-        system_health_team_member,
-        db_explorer_team_member,
-        db_performance_team_member,
-        work_management_team_member,
-        system_config_team_member,
-        sql_service_guide_team_member,
-        text2sql_team_member,
         knowledge_agent_team_member,
     ],
     db=agent_db,

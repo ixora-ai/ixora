@@ -3,6 +3,22 @@
   "components": {
     "agents": [
       {
+        "id": "ibmi-assistant",
+        "label": "IBM i Assistant",
+        "description": "Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed.",
+        "dependencies": [
+          {
+            "kind": "knowledge",
+            "key": "ibmi-knowledge"
+          },
+          {
+            "kind": "knowledge",
+            "key": "security-knowledge"
+          }
+        ],
+        "gated_by": null
+      },
+      {
         "id": "ibmi-security-assistant",
         "label": "IBM i Security Agent",
         "description": "Investigates IBM i security posture across all attack domains: library list vulnerabilities, trigger attacks, rename attacks, user profile impersonation, adopted authority and privilege escalation, *PUBLIC authority exposure on database files and commands, limited capabilities bypass, SQL injection detection, and system security baselines (QSECURITY, QAUDCTL, QCRTAUT). Does NOT handle performance, database development, job management, or general system administration.",
@@ -26,55 +42,6 @@
         "gated_by": null
       },
       {
-        "id": "ibmi-system-health",
-        "label": "IBM i System Health Agent",
-        "description": "Monitors IBM i system performance and diagnoses resource issues \u2014 CPU, memory, disk/ASP, temp storage, job counts, and collection services. Does NOT handle security, database exploration, or PTF management.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-db-explorer",
-        "label": "IBM i Database Explorer",
-        "description": "Investigates IBM i database schemas, objects, and data \u2014 schema discovery, table inspection, file comparison, catalog analysis, dependency tracking, and data validation. Does NOT handle query performance or security.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-db-performance",
-        "label": "IBM i DB Performance Agent",
-        "description": "Optimizes IBM i query performance and index strategy \u2014 database monitors, query supervisor thresholds, active query analysis, and maintained temporary index (MTI) inspection. Does NOT handle schema exploration or system health monitoring.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-work-management",
-        "label": "IBM i Work Management Agent",
-        "description": "Manages IBM i jobs, subsystems, locks, spool files, and system operations \u2014 active job monitoring, troubleshooting hung/locked jobs, spool file management, and CL/PASE command execution. Does NOT handle performance monitoring or security.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-system-config",
-        "label": "IBM i System Configuration Agent",
-        "description": "Helps understand and manage IBM i system setup and maintenance \u2014 hardware resources, software products, licensing, JVM monitoring, PTF currency, and critical update identification. Does NOT handle performance monitoring or security assessments.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-sql-service-guide",
-        "label": "IBM i SQL Service Guide",
-        "description": "Helps users discover and learn IBM i SQL Services \u2014 browse by category, search by name, view examples, and explore by schema or type. Does NOT execute SQL Services; it teaches users about them.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-text2sql",
-        "label": "IBM i Text-to-SQL Agent",
-        "description": "Translates natural language questions into Db2 for i SQL queries \u2014 schema exploration, query generation, validation, and execution against IBM i systems. The go-to agent for ad-hoc SQL work.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
         "id": "ibmi-agent-builder",
         "label": "IBM i Database Agent Builder",
         "description": "Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the components API.",
@@ -86,39 +53,15 @@
       {
         "id": "ibmi-team",
         "label": "IBM i Team",
-        "description": "Coordinated IBM i team with eight specialist agents covering security, system health, database, performance, work management, system configuration, SQL Service discovery, and documentation. Routes requests to the right specialist and synthesizes cross-domain answers.",
+        "description": "Coordinated IBM i team with three specialist agents: a generalist IBM i Assistant (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded attack-vector specialist), and a Knowledge Agent (RAG over IBM i docs). Routes requests to the right specialist and synthesizes cross-domain answers.",
         "dependencies": [
           {
             "kind": "agents",
+            "key": "ibmi-assistant"
+          },
+          {
+            "kind": "agents",
             "key": "ibmi-security-assistant"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-system-health"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-db-explorer"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-db-performance"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-work-management"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-system-config"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-sql-service-guide"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-text2sql"
           },
           {
             "kind": "agents",

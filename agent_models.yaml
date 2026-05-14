@@ -24,6 +24,9 @@
 defaults:
   model: "anthropic:claude-sonnet-4-6"
   team_model: "anthropic:claude-haiku-4-5"
+  # context_provider_model: "anthropic:claude-haiku-4-5"  # uncomment to pin
+  # every ContextProvider sub-agent to one model (e.g. Haiku for cost). When
+  # unset, providers inherit the calling agent's model.
   # learning_model: "anthropic:claude-haiku-4-5"  # uncomment to force a
   # cheaper global extraction model; otherwise stores extract with the
   # agent's own model.

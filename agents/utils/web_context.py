@@ -12,8 +12,9 @@ backend is registered on ``agents.utils.context.context_registry`` —
 the existing FastAPI lifespan in ``app/factory.py`` drives ``asetup``
 and ``aclose`` for us.
 
-Sub-agent uses the team model (Haiku by default) so the cheap
-synthesis stays cheap.
+Sub-agent model resolution: ``IXORA_CONTEXT_PROVIDER_MODEL`` if set,
+otherwise the calling agent's model (passed via ``agent_model_id``).
+Falls back to ``DEFAULT_MODEL_ID`` when no caller-supplied id is given.
 
 Public surface:
 
@@ -36,33 +37,44 @@ from typing import Any
 from agno.context.web import ParallelMCPBackend, WebContextProvider
 
 from agents.base import get_model
-from agents.config import DEFAULT_TEAM_MODEL_ID
+from agents.config import DEFAULT_MODEL_ID, resolve_context_provider_model_id
 from agents.utils.context import context_registry
 
 _PROVIDER: WebContextProvider | None = None
 
 
-def web_context_provider() -> WebContextProvider:
+def web_context_provider(
+    *, agent_model_id: str = DEFAULT_MODEL_ID
+) -> WebContextProvider:
     """Return the process-wide ``WebContextProvider``.
 
     Lazy-built on first call. The backend is registered on the default
     ``context_registry`` so the FastAPI lifespan picks it up — no
     per-call wiring required.
+
+    The sub-agent's model is resolved via
+    ``resolve_context_provider_model_id`` — env var if set, otherwise
+    ``agent_model_id`` (the calling agent's model).
+
+    Note: this is a process-wide singleton — the first caller's
+    ``agent_model_id`` pins the sub-agent's model for the whole process.
+    Set ``IXORA_CONTEXT_PROVIDER_MODEL`` to make the choice deterministic.
     """
     global _PROVIDER
     if _PROVIDER is None:
         backend = ParallelMCPBackend()
         context_registry.register(backend)
+        model_id = resolve_context_provider_model_id(agent_model_id)
         _PROVIDER = WebContextProvider(
             backend=backend,
             id="web",
             name="Web",
-            model=get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+            model=get_model(model_id=model_id),
         )
     return _PROVIDER
 
 
-def web_tools() -> list[Any]:
+def web_tools(*, agent_model_id: str = DEFAULT_MODEL_ID) -> list[Any]:
     """Return the provider's agent-facing tool list.
 
     Drop-in shape for the old ``exa_tools()`` helper: callers pass
@@ -70,7 +82,7 @@ def web_tools() -> list[Any]:
     is a single ``query_web(question)`` tool routed through a
     synthesizing sub-agent.
     """
-    return web_context_provider().get_tools()
+    return web_context_provider(agent_model_id=agent_model_id).get_tools()
 
 
 def web_instructions() -> str:
