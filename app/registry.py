@@ -300,13 +300,22 @@ def emit_manifest() -> dict[str, Any]:
     ``IXORA_ENABLE_BUILDER``) via the FeatureFlags Pydantic alias, not the
     internal attribute name — the value is shown to users by ixora-cli as
     "(requires <name>)" and must be settable from the shell.
+
+    Default-true flags (opt-out, not hard gate) emit ``gated_by: null`` —
+    the agent loads by default and the CLI must not render it as
+    "(requires X)" / disabled. The env-var opt-out still works at
+    registration time via the ``_ENV_GATED_AGENTS`` loop above.
     """
-    feature_aliases = {
-        name: field.alias or name
-        for name, field in type(settings.features).model_fields.items()
-    }
+    feature_fields = type(settings.features).model_fields
+
+    def _gate_for_flag(flag: str) -> str | None:
+        field = feature_fields.get(flag)
+        if field is None or field.default is True:
+            return None
+        return field.alias or flag
+
     gates_by_module = {
-        entry[0]: feature_aliases.get(flag, flag) for flag, entry in _ENV_GATED_AGENTS
+        entry[0]: _gate_for_flag(flag) for flag, entry in _ENV_GATED_AGENTS
     }
 
     def serialize(spec: ComponentSpec) -> dict[str, Any]:
