@@ -149,25 +149,11 @@ _AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
 
 # Env-gated optional agents — appended to _AGENT_MODULES when their flag is
 # set, then naturally flow into _DEFAULT_AGENT_MODULE_ORDER below.
-#   IXORA_ENABLE_BUILDER:      agent builder (local Docker only)
-#   IXORA_ENABLE_EXPERIMENTAL: experimental CLI/Skills R&D variants;
-#       coexist with production agents for A/B experimentation. Not wired
-#       into team routing (teams/ibmi_team.py remains unchanged).
-#   IXORA_ENABLE_LEARNING_DEMO: experimental expo-floor IBM i Learning
-#       agent that captures user-contributed gems via save_learning. Not
-#       wired into team routing.
+#   IXORA_ENABLE_BUILDER: agent builder (local Docker only)
 _ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], ...] = (
     (
         "enable_builder",
         ("agents.agent_builder", "agent_builder_agent", ()),
-    ),
-    (
-        "enable_experimental",
-        ("agents.experimental.system_health_cli", "system_health_cli_agent", ()),
-    ),
-    (
-        "enable_learning_demo",
-        ("agents.experimental.ibmi_learning", "ibmi_learning_agent", ()),
     ),
 )
 

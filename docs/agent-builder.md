@@ -2,7 +2,7 @@
 
 The database agent builder is a conversational agent that helps users create custom IBM i **database** agents without writing code — every agent it builds is SQL-driven. It introspects the target system, generates validated YAML tool definitions, and registers agent components via the AgentOS API.
 
-**Local-only** — gated behind the `IXORA_ENABLE_BUILDER` env var, set in `compose.yaml` for local Docker deployments. Not available on Railway.
+**Enabled by default** — `IXORA_ENABLE_BUILDER` defaults to `true` in `config/features.py`. Set to `false` to opt out.
 
 ## Architecture
 
@@ -95,7 +95,7 @@ fresh on every run via `resolve_run_options`. The shared
 `list_tools` methods read their scope from `run_context.dependencies`
 at call time via `_resolve_scope`, falling back to construction-time
 instance state only when the dependencies are absent (the static-agent
-path, e.g. `system_health_cli`).
+path).
 
 **Editing an agent**: `update_agent_scope(component_id, agent_id, toolsets=[...])`
 fetches the current config via `GET /components/{id}/configs/current`,
@@ -164,23 +164,23 @@ IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/agent_builder.yaml \
   docker compose up -d
 ```
 
-`compose.yaml` already sets `IXORA_ENABLE_BUILDER: "true"`, which is what
-registers the `ibmi-agent-builder` module (`app/registry.py`) and creates
-`USER_TOOLS_DIR` (`agents/config.py`). For a bare (non-compose) run, set both:
+`IXORA_ENABLE_BUILDER` defaults to `true`, so the `ibmi-agent-builder` module
+is registered (`app/registry.py`) and `USER_TOOLS_DIR` is created
+(`agents/config.py`) without extra config. For a bare (non-compose) run:
 
 ```bash
 IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/agent_builder.yaml \
-  IXORA_ENABLE_BUILDER=true uvicorn app.main:app
+  uvicorn app.main:app
 ```
 
-(The `full.yaml` profile also picks up the builder when `IXORA_ENABLE_BUILDER`
-is set, since it lists `agents: all`.)
+(The `full.yaml` profile also includes the builder by default, since it lists
+`agents: all` and the flag is on by default.)
 
 ## Configuration
 
 | Env Var | Default | Purpose |
 |---------|---------|---------|
-| `IXORA_ENABLE_BUILDER` | (unset) | Feature flag — must be set to enable |
+| `IXORA_ENABLE_BUILDER` | `true` | Feature flag — set to `false` to disable |
 | `IXORA_USER_TOOLS_DIR` | `/data/user_tools` | Where YAML tool files are stored |
 | `IXORA_URL` | `http://localhost:8000` | AgentOS API URL for component registration |
 | `IBMI_CLI` | `ibmi` | Path to the CLI binary |

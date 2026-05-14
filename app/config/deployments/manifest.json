@@ -79,21 +79,7 @@
         "label": "IBM i Database Agent Builder",
         "description": "Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the components API.",
         "dependencies": [],
-        "gated_by": "IXORA_ENABLE_BUILDER"
-      },
-      {
-        "id": "ibmi-system-health-cli",
-        "label": "IBM i System Health Agent (CLI)",
-        "description": "Experimental System Health variant that uses ibmi CLI primitives + SQL-pattern skills instead of curated MCP tools. Targets the same questions (CPU load, top consumers, system values) but via raw SQL against QSYS2 views. R&D only \u2014 not wired into team routing.",
-        "dependencies": [],
-        "gated_by": "IXORA_ENABLE_EXPERIMENTAL"
-      },
-      {
-        "id": "ibmi-learning",
-        "label": "IBM i Learning Agent",
-        "description": "Experimental expo-floor agent that teaches IBM i concepts, runs SQL, and captures user-contributed \"hidden gems / gotchas / fun facts\" via explicit save_learning calls so the knowledge persists for future visitors. R&D only \u2014 not wired into team routing.",
-        "dependencies": [],
-        "gated_by": "IXORA_ENABLE_LEARNING_DEMO"
+        "gated_by": "enable_builder"
       }
     ],
     "teams": [

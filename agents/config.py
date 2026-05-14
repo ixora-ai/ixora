@@ -138,9 +138,18 @@ CLI_MODE = settings.features.cli_mode
 
 
 def _ensure_user_tools_dir() -> None:
-    """Create USER_TOOLS_DIR when the agent builder is enabled."""
-    if ENABLE_BUILDER:
+    """Create USER_TOOLS_DIR when the agent builder is enabled.
+
+    Best-effort: the default path (``/data/user_tools``) is writable
+    inside Docker but not on host machines, so a read-only-filesystem
+    error here must not break ``import agents.config``.
+    """
+    if not ENABLE_BUILDER:
+        return
+    try:
         USER_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
 
 
 _ensure_user_tools_dir()
