@@ -14,11 +14,13 @@ Test: uv run python -m agents.ibmi_assistant
 """
 
 from agno.agent import Agent
+from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
+    SKILLS_DIR,
     SQL_CONFIRMATION_TOOLS,
     SQL_TOOLS,
     SYSTEM_ACTION_TOOLS,
@@ -79,6 +81,12 @@ tools = collect_tools(
 )
 
 # =============================================================================
+# Skills — procedural knowledge for IBM i work (progressive disclosure)
+# =============================================================================
+
+skills = Skills(loaders=[LocalSkills(str(SKILLS_DIR / "ibmi"))])
+
+# =============================================================================
 # Module References
 # =============================================================================
 
@@ -97,6 +105,7 @@ ibmi_assistant = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
+    skills=skills,
     db=agent_db,
     learning=learning,
     **_AGENT_DEFAULTS,

@@ -109,6 +109,18 @@ Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE 
 
 **Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`, `execute_pase_command`), `query_web` (WebContextProvider sub-agent), `query_ibmi_docs` (IBMiKnowledgeContextProvider sub-agent over `knowledge_agent_team_member`).
 
+**Skill:** [`ibmi`](.agents/skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
+
+| Reference | When it loads |
+|---|---|
+| `ibmi-conventions` | Confusion about naming, library lists, qualified names, `*PUBLIC` |
+| `schema-exploration` | "What's in X?" / unfamiliar library |
+| `sql-discipline` | Non-trivial SQL, bulk operations, commit modes, plan output |
+| `sql-error-diagnosis` | SQL0XXX codes, SQLSTATE classes |
+| `job-investigation` | Find / inspect / unblock a job; joblogs; locks |
+| `cl-and-pase-etiquette` | Running CL/PASE safely; library qualification; persistence |
+| `system-triage` | Quick "is the system OK?" 5-check |
+
 ### IBM i Security Agent
 
 Investigates IBM i security posture across 12 attack domains: library list vulnerabilities, trigger attacks, rename attacks, impersonation, adopted authority, *PUBLIC authority on files and commands, limited capabilities bypass, SQL injection, and SQL PL obfuscation. Includes a curated security knowledge base and finding persistence.
