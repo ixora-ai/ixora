@@ -13,7 +13,6 @@ Tool composition:
 Test: uv run python -m agents.ibmi_assistant
 """
 
-from agents.utils.tools import list_toolsets
 from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
@@ -33,13 +32,12 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
-    TOOL_CATALOG,
     WEB,
     build_instructions,
 )
 from agents.utils.knowledge_context import ibmi_docs_instructions, ibmi_docs_tools
 from agents.utils.toolsets import collect_tools, ixora_tools
-from agents.utils.web_context import web_tools
+from agents.utils.web_context import web_instructions, web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -62,11 +60,11 @@ and pulls web context when needed.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     SQL_POLICY,
-    TOOL_CATALOG,
     LEARNING,
     FORMATTING,
     WEB,
     ibmi_docs_instructions(),
+    web_instructions(),
     agent_id=AGENT_ID,
 )
 
