@@ -24,16 +24,23 @@ def repo_root() -> Path:
 
 @pytest.fixture(autouse=True)
 def _scrub_test_env() -> Iterator[None]:
-    """Snapshot ``os.environ`` and restore it after every test.
+    """Snapshot ``os.environ`` and restore it after every test, and drop the
+    cached :mod:`config` singleton so the next test rebuilds from current env.
 
     Tests that mutate auth-related env vars (AUTH_ENABLED, AUTH_RATE_LIMIT,
-    OS_SECURITY_KEY, MCP_AUTH_MODE, ...) leak across tests otherwise. This
-    autouse fixture guarantees a clean slate without requiring every test
-    to remember ``patch.dict(os.environ, ..., clear=False)``.
+    OS_SECURITY_KEY, MCP_AUTH_MODE, ...) leak across tests otherwise. The
+    snapshot/restore keeps env clean. The ``config.reload()`` call drops the
+    Pydantic Settings cache so the next test's first ``settings.X`` access
+    re-reads the (restored) env — without this, tests would see whichever
+    cached values the first test to access ``settings`` happened to capture.
     """
+    from config import reload as _reload_config
+
     snapshot = dict(os.environ)
+    _reload_config()  # start the test with a fresh singleton
     try:
         yield
     finally:
         os.environ.clear()
         os.environ.update(snapshot)
+        _reload_config()

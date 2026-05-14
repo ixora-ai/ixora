@@ -17,7 +17,6 @@ from __future__ import annotations
 import heapq
 import logging
 import time
-from os import getenv
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -39,6 +38,7 @@ from auth.context import (
 )
 from auth.rate_limit import RateLimiter
 from auth.service import AuthService
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +84,14 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
 
     def __init__(self, app: ASGIApp) -> None:
         super().__init__(app)
-        self._enabled = getenv("AUTH_ENABLED", "").lower() == "true"
+        self._enabled = settings.auth.enabled
         self._auth_service: AuthService | None = None
         self._rate_limiter: RateLimiter | None = None
-        self._os_security_key = getenv("OS_SECURITY_KEY", "")
+        self._os_security_key = (
+            settings.auth.os_security_key.get_secret_value()
+            if settings.auth.os_security_key
+            else ""
+        )
         self._initialized = False
         # Lazy-loaded connection services (only when MCP_AUTH_MODE=ibmi)
         self._conn_service: ConnectionsService | None = None
@@ -102,19 +106,20 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         try:
             self._auth_service = AuthService()
             self._rate_limiter = RateLimiter()
-            master_key = getenv("AUTH_MASTER_KEY", "")
+            master_key = (
+                settings.auth.master_key.get_secret_value()
+                if settings.auth.master_key
+                else ""
+            )
             if master_key and self._auth_service:
                 self._auth_service.bootstrap_from_env(master_key)
 
             if MCP_AUTH_MODE == "ibmi":
-                # Validate required config before initializing
-                if not getenv("AUTH_ENCRYPTION_KEY", ""):
-                    logger.error(
-                        "MCP_AUTH_MODE=ibmi requires AUTH_ENCRYPTION_KEY. "
-                        "Generate one with: python -c "
-                        '"from cryptography.fernet import Fernet; '
-                        'print(Fernet.generate_key().decode())"'
-                    )
+                # Settings' model_validator already rejects this case at
+                # startup, but keep the defensive check for direct middleware
+                # construction in tests.
+                if not settings.auth.encryption_key:
+                    logger.error("MCP_AUTH_MODE=ibmi requires AUTH_ENCRYPTION_KEY.")
                     raise RuntimeError(
                         "AUTH_ENCRYPTION_KEY is required when MCP_AUTH_MODE=ibmi"
                     )

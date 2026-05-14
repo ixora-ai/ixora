@@ -28,6 +28,9 @@ dependencies = [
   "openinference-instrumentation-agno",
   "anthropic>=0.77.1",
   "fastmcp>=2.14.5",
+  # Config (typed env-var loading)
+  "pydantic-settings",
+  "python-dotenv",
   # Multi-user auth
   "cryptography",
   "httpx",
@@ -58,7 +61,7 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["app*", "agents*", "auth*", "db*", "knowledge*", "learning*", "scripts*", "teams*", "tools*", "workflows*"]
+include = ["app*", "agents*", "auth*", "config*", "db*", "knowledge*", "learning*", "scripts*", "teams*", "tools*", "workflows*"]
 
 [tool.ruff]
 line-length = 88
@@ -95,7 +98,7 @@ markers = [
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
-source = ["app", "auth", "db", "learning", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context"]
+source = ["app", "auth", "config", "db", "learning", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context"]
 omit = [
   "*/__init__.py",
   "*/_archive/*",

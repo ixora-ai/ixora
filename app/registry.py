@@ -10,9 +10,10 @@ from __future__ import annotations
 import ast
 import importlib.util
 from dataclasses import dataclass
-from os import getenv as _getenv
 from pathlib import Path
 from typing import Any, Literal
+
+from config import settings
 
 ComponentKind = Literal["agents", "teams", "workflows", "knowledge"]
 
@@ -157,21 +158,21 @@ _AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
 #       wired into team routing.
 _ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], ...] = (
     (
-        "IXORA_ENABLE_BUILDER",
+        "enable_builder",
         ("agents.agent_builder", "agent_builder_agent", ()),
     ),
     (
-        "IXORA_ENABLE_EXPERIMENTAL",
+        "enable_experimental",
         ("agents.experimental.system_health_cli", "system_health_cli_agent", ()),
     ),
     (
-        "IXORA_ENABLE_LEARNING_DEMO",
+        "enable_learning_demo",
         ("agents.experimental.ibmi_learning", "ibmi_learning_agent", ()),
     ),
 )
 
-for _env_var, _entry in _ENV_GATED_AGENTS:
-    if _getenv(_env_var):
+for _flag, _entry in _ENV_GATED_AGENTS:
+    if getattr(settings.features, _flag):
         _AGENT_MODULES.append(_entry)
 
 
@@ -285,8 +286,8 @@ _DEFAULT_AGENT_MODULE_ORDER: list[str] = [
     "agents.knowledge_agent",
 ]
 
-for _env_var, _entry in _ENV_GATED_AGENTS:
-    if _getenv(_env_var):
+for _flag, _entry in _ENV_GATED_AGENTS:
+    if getattr(settings.features, _flag):
         _DEFAULT_AGENT_MODULE_ORDER.append(_entry[0])
 
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {

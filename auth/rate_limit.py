@@ -12,17 +12,17 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
-from os import getenv
 from threading import Lock
+
+from config import settings
 
 
 def _parse_limit() -> tuple[int, int]:
-    """Parse AUTH_RATE_LIMIT env var (format: ``requests/seconds``, default ``100/60``)."""
-    raw = getenv("AUTH_RATE_LIMIT", "100/60")
-    parts = raw.split("/")
-    if len(parts) == 2:
-        return int(parts[0]), int(parts[1])
-    return 100, 60
+    """Parse AUTH_RATE_LIMIT (format: ``requests/seconds``, default ``100/60``)."""
+    try:
+        return settings.auth.rate_limit_parsed
+    except (ValueError, AttributeError):
+        return 100, 60
 
 
 class RateLimiter:
