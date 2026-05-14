@@ -78,7 +78,6 @@ tools = collect_tools(
     *web_tools(agent_model_id=DEFAULT_MODEL_ID),
     *ibmi_docs_tools(agent_model_id=DEFAULT_MODEL_ID),
     ixora_tools(
-        toolset=list_toolsets(),
         include_tools=SQL_TOOLS + SYSTEM_ACTION_TOOLS,
         requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
