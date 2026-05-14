@@ -108,3 +108,33 @@ def get_toolsets_inventory(*names: str) -> list[ToolInventoryEntry]:
 def list_toolsets() -> list[str]:
     """Return all available toolset names."""
     return list(_TOOLSETS.keys())
+
+
+def get_toolset_metadata(name: str) -> dict[str, Any]:
+    """Return ``{name, title, description, tool_count}`` for a toolset.
+
+    Raises ``KeyError`` if the toolset is not found.
+    """
+    entry = _TOOLSETS[name]
+    return {
+        "name": name,
+        "title": entry.get("title", ""),
+        "description": entry.get("description", ""),
+        "tool_count": len(entry.get("tools", [])),
+    }
+
+
+def get_toolsets_metadata(*names: str) -> list[dict[str, Any]]:
+    """Combine multiple toolsets into a deduplicated metadata list.
+
+    First-occurrence wins; input order preserved. Mirrors
+    ``get_toolsets`` semantics.
+    """
+    seen: set[str] = set()
+    result: list[dict[str, Any]] = []
+    for name in names:
+        if name in seen:
+            continue
+        seen.add(name)
+        result.append(get_toolset_metadata(name))
+    return result

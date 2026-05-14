@@ -28,7 +28,12 @@ from agents.config import (
     PROJECT_TOOLS_DIR,
     USER_TOOLS_DIR,
 )
-from agents.utils.tools import get_toolsets, get_toolsets_inventory, list_toolsets
+from agents.utils.tools import (
+    get_toolsets,
+    get_toolsets_inventory,
+    get_toolsets_metadata,
+    list_toolsets,
+)
 from config import settings
 
 from ._env import _scrub_child_env
@@ -173,6 +178,8 @@ class IBMiCLITools(Toolkit):
                     self.list_tools,
                 ]
             )
+            if self.toolsets:
+                tools.append(self.list_toolsets)
 
         confirmation_tools: list[str] = ["validate_and_run_sql", "run_cl"]
         if self.enable_pase:
@@ -939,5 +946,53 @@ class IBMiCLITools(Toolkit):
                 "tools": inventory,
             },
             rows=len(inventory),
+            elapsed_ms=(time.monotonic() - start) * 1000,
+        )
+
+    def list_toolsets(self, run_context: Any = None) -> Envelope:
+        """List curated toolset names currently in scope, with metadata.
+
+        Resolution mirrors :meth:`list_tools`:
+
+        - If ``run_context.dependencies`` carries ``ibmi_toolsets``,
+          that overrides the constructor scope (builder-registered
+          agents).
+        - Otherwise the constructor scope (``self.toolsets``) is used.
+
+        Returns:
+            Envelope with ``data`` = ``{source: "scope", toolsets:
+            [{name, title, description, tool_count}, ...]}``.
+        """
+        start = time.monotonic()
+        resolved_toolsets, _allowed, _extra = self._resolve_scope(run_context)
+        if not resolved_toolsets:
+            return PreflightError(
+                code=PREFLIGHT_NO_DISCOVERY_SOURCE,
+                message="No toolsets in scope.",
+            ).to_envelope(
+                "list_toolsets",
+                elapsed_ms=(time.monotonic() - start) * 1000,
+            )
+
+        try:
+            metadata = get_toolsets_metadata(*resolved_toolsets)
+        except KeyError as exc:
+            bad = exc.args[0] if exc.args else "?"
+            return PreflightError(
+                code=PREFLIGHT_UNKNOWN_TOOLSET,
+                message=f"Unknown toolset: {bad!r}",
+                details={
+                    "requested": list(resolved_toolsets),
+                    "available": sorted(list_toolsets()),
+                },
+            ).to_envelope(
+                "list_toolsets",
+                elapsed_ms=(time.monotonic() - start) * 1000,
+            )
+
+        return _python_success_envelope(
+            "list_toolsets",
+            data={"source": "scope", "toolsets": metadata},
+            rows=len(metadata),
             elapsed_ms=(time.monotonic() - start) * 1000,
         )
