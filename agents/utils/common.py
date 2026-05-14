@@ -188,6 +188,22 @@ Before writing any SQL:
 - Use `UPPER()` for case-insensitive comparisons on EBCDIC data\
 """
 
+TOOL_CATALOG = """\
+## Tool Catalog
+
+You also have access to a curated catalog of pre-built IBM i tools, \
+grouped into toolsets (security, performance, work management, \
+application services, etc.). Discover them with:
+
+- `list_toolsets()` — see the available toolset categories with descriptions
+- `list_tools(toolsets=[...])` — list the concrete tools inside a category
+- `describe_tool(name)` — get the parameter schema for a specific tool
+- `run_tool(name, parameters)` — execute it
+
+Prefer a catalog tool over ad-hoc SQL when one fits — they are \
+purpose-built, parameterized, and validated against the target system.\
+"""
+
 SLACK_POLICY = """\
 ## Slack Integration
 

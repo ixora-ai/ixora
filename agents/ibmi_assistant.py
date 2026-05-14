@@ -33,6 +33,7 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    TOOL_CATALOG,
     WEB,
     build_instructions,
 )
@@ -61,6 +62,7 @@ and pulls web context when needed.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     SQL_POLICY,
+    TOOL_CATALOG,
     LEARNING,
     FORMATTING,
     WEB,
