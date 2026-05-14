@@ -40,13 +40,13 @@ class TestDeploymentResolution:
         config = tmp_path / "minimal.yaml"
         config.write_text(
             "include_dependencies: false\n"
-            "agents: [ibmi-system-health]\n"
+            "agents: [ibmi-knowledge-agent]\n"
             "teams: []\n"
             "workflows: []\n"
             "knowledge: []\n"
         )
         plan = resolve_deployment_plan(config)
-        assert plan.selected_keys["agents"] == ["ibmi-system-health"]
+        assert plan.selected_keys["agents"] == ["ibmi-knowledge-agent"]
         assert plan.source_path == config
 
 
@@ -59,7 +59,7 @@ class TestComponentLoading:
         config = tmp_path / "deploy.yaml"
         config.write_text(
             "include_dependencies: false\n"
-            "agents: [ibmi-system-health]\n"
+            "agents: [ibmi-knowledge-agent]\n"
             "teams: []\n"
             "workflows: []\n"
             "knowledge: []\n"
