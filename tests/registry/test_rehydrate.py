@@ -88,13 +88,17 @@ def test_rehydrate_list_tools_binds_shared_singleton(registry: Any) -> None:
 
 
 def test_rehydrate_preserves_requires_confirmation(registry: Any) -> None:
-    """run_sql and run_cl Functions must carry requires_confirmation=True
-    after rehydration — the Toolkit sets this at construction, and the
-    live-Function lookup in rehydrate_function must not drop it."""
-    run_sql_fn = registry.rehydrate_function({"name": "run_sql"})
+    """validate_and_run_sql and run_cl Functions must carry
+    requires_confirmation=True after rehydration — the Toolkit sets this at
+    construction, and the live-Function lookup in rehydrate_function must
+    not drop it. (``run_sql`` is intentionally not registered on the
+    toolkit; ``validate_and_run_sql`` is the LLM-facing write surface.)"""
+    validate_and_run_sql_fn = registry.rehydrate_function(
+        {"name": "validate_and_run_sql"}
+    )
     run_cl_fn = registry.rehydrate_function({"name": "run_cl"})
 
-    assert run_sql_fn.requires_confirmation is True
+    assert validate_and_run_sql_fn.requires_confirmation is True
     assert run_cl_fn.requires_confirmation is True
 
 
