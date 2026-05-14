@@ -303,8 +303,11 @@ class TestEmitManifest:
     def test_env_gated_agents_appear_even_when_disabled(self) -> None:
         """The manifest must be deterministic regardless of build-time env
         state — gated agents that aren't currently loaded into AGENTS still
-        appear, with gated_by populated with the user-facing env var name
-        (the Pydantic alias, e.g. ``IXORA_ENABLE_BUILDER``)."""
+        appear in the manifest.
+
+        Default-false flags emit ``gated_by: <env var>`` (hard gate, CLI
+        shows "(requires X)"). Default-true flags emit ``gated_by: null``
+        (opt-out, not a hard gate)."""
         from config import settings
 
         manifest = emit_manifest()
@@ -316,16 +319,24 @@ class TestEmitManifest:
             assert key in manifest_agents, (
                 f"env-gated agent {key} missing from manifest"
             )
-            expected = feature_fields[flag].alias or flag
+            field = feature_fields[flag]
+            expected = None if field.default is True else (field.alias or flag)
             assert manifest_agents[key]["gated_by"] == expected
 
     def test_ungated_agents_have_null_gated_by(self) -> None:
+        from config import settings
+
         manifest = emit_manifest()
-        gated_modules = {entry[0] for _flag, entry in _ENV_GATED_AGENTS}
+        feature_fields = type(settings.features).model_fields
+        hard_gated_modules = {
+            entry[0]
+            for flag, entry in _ENV_GATED_AGENTS
+            if feature_fields[flag].default is not True
+        }
         for agent in manifest["components"]["agents"]:
             spec = AGENTS.get(agent["id"])
-            # Skip synthesised entries — gated agents have non-null gated_by.
-            if spec is None or spec.module in gated_modules:
+            # Skip hard-gated synthesised entries (non-null gated_by).
+            if spec is None or spec.module in hard_gated_modules:
                 continue
             assert agent["gated_by"] is None, (
                 f"{agent['id']} unexpectedly carries gated_by={agent['gated_by']}"
