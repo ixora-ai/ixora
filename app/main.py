@@ -8,7 +8,6 @@ Run:
     python -m app.main
 """
 
-from os import getenv
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -20,15 +19,14 @@ from app.mcp_async import register_async_tools
 from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
+from config import settings
 
 
 def _cors_settings() -> tuple[list[str], bool]:
-    """Parse CORS_ORIGINS env var into (origins, allow_credentials)."""
-    raw = getenv("CORS_ORIGINS", "*")
-    if raw == "*":
-        return ["*"], False
-    origins = [o.strip() for o in raw.split(",") if o.strip()]
-    return origins, True
+    """Parse CORS_ORIGINS into (origins, allow_credentials)."""
+    origins = settings.runtime.cors_origins
+    allow_credentials = origins != ["*"]
+    return origins, allow_credentials
 
 
 # ============================================================================
@@ -54,11 +52,8 @@ base_app.include_router(connections_router)
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)
 # ============================================================================
-deployment_config_path = getenv(
-    "IAASSIST_DEPLOYMENT_CONFIG",
-    str(Path(__file__).parent / "config/deployments/full.yaml"),
-)
-a2a_interface = getenv("A2A_INTERFACE", "false").lower() in ("true", "1", "yes")
+deployment_config_path = settings.runtime.deployment_config
+a2a_interface = settings.features.a2a_interface
 agent_os, _deployment = create_agent_os(
     name="AgentOS",
     deployment_config_path=deployment_config_path,
@@ -84,5 +79,5 @@ register_async_tools(agent_os._mcp_app.state.fastmcp_server, agent_os)
 if __name__ == "__main__":
     agent_os.serve(
         app="main:app",
-        reload=getenv("RUNTIME_ENV", "prd") == "dev",
+        reload=settings.runtime.reload,
     )

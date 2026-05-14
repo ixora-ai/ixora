@@ -33,6 +33,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from config.auth import AuthSettings
+
 from agents.config import MCP_UPSTREAM_URL
 from auth.context import mcp_auth_token
 
@@ -254,7 +256,7 @@ class MCPTokenManager:
             ),
         )
 
-        key_id = os.getenv("IBMI_AUTH_KEY_ID", "ixora")
+        key_id = AuthSettings().ibmi_key_id
 
         return {
             "keyId": key_id,

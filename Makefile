@@ -4,7 +4,7 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db manifest manifest-check
+.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db manifest manifest-check sync-env sync-env-check
 
 help:
 	@echo "Quality targets:"
@@ -13,6 +13,8 @@ help:
 	@echo "  make lint               - ruff + mypy (CI validate gate)"
 	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
 	@echo "  make manifest-check     - regen + fail if manifest.json is stale (CI gate)"
+	@echo "  make sync-env           - regenerate example.env from config/ schema"
+	@echo "  make sync-env-check     - regen + fail if example.env is stale (CI gate)"
 	@echo ""
 	@echo "Test targets:"
 	@echo "  make test               - all tiers (requires Postgres for tier 2)"
@@ -74,3 +76,13 @@ manifest:
 # git. Catches stale manifests before they end up baked into an image.
 manifest-check: manifest
 	git diff --exit-code app/config/deployments/manifest.json
+
+# Regenerate example.env from the typed config/ schema. Edit fields in
+# config/*.py, then run this to refresh the committed template.
+sync-env:
+	uv run python scripts/sync_env_example.py
+
+# CI gate: regenerate example.env and fail if it differs from the committed
+# version. Keeps the template aligned with config/settings.py.
+sync-env-check: sync-env
+	git diff --exit-code example.env

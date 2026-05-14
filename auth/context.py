@@ -12,11 +12,14 @@ threading it through function arguments.
 from __future__ import annotations
 
 import contextvars
-from os import getenv
 from uuid import UUID
 
-# MCP auth mode — "ibmi" enables per-user IBM i authentication
-MCP_AUTH_MODE = getenv("MCP_AUTH_MODE", "none").lower()
+from config import settings
+
+# MCP auth mode — "ibmi" enables per-user IBM i authentication.
+# Re-exported from settings.auth for backward compat with imports like
+# ``from auth.context import MCP_AUTH_MODE``.
+MCP_AUTH_MODE = settings.auth.mcp_auth_mode
 
 # Per-request context: the resolved MCP Bearer token
 mcp_auth_token: contextvars.ContextVar[str | None] = contextvars.ContextVar(

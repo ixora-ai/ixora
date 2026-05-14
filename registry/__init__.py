@@ -23,7 +23,8 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from os import getenv
+from config.features import FeatureFlags
+from config.tools import ToolSettings
 from pathlib import Path
 from typing import Any
 
@@ -120,12 +121,12 @@ def create_registry() -> IxoraRegistry:
     # Register CLI toolkit when the agent builder is enabled (local only).
     # The shared instance carries no scope — per-component scope is
     # applied at runtime via :meth:`IxoraRegistry.rehydrate_function`.
-    if getenv("IXORA_ENABLE_BUILDER"):
+    if FeatureFlags().enable_builder:
         from agents.tools.ibmi_cli import IBMiCLITools
 
         toolkits.append(IBMiCLITools())
 
-    if getenv("SLACK_TOKEN"):
+    if ToolSettings().slack_token:
         from agents.utils.toolsets import slack_tools
 
         slack = slack_tools()

@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from os import getenv
 from pathlib import Path
 from typing import Any
+
+from config import settings
 
 from agno.os import AgentOS
 from agno.utils.log import (
@@ -81,7 +82,7 @@ def configure_logging(level: str | None = None) -> None:
         level: Log level name (DEBUG/INFO/WARNING/ERROR).
                Defaults to the LOG_LEVEL env var, then INFO.
     """
-    lvl = (level if level is not None else getenv("LOG_LEVEL", "INFO")).upper()
+    lvl = (level if level is not None else settings.runtime.log_level).upper()
     set_agno_level = _AGNO_LEVEL_SETTERS.get(lvl, set_log_level_to_info)
 
     for source in (None, "team", "workflow"):

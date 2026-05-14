@@ -11,8 +11,6 @@ Run:
 from __future__ import annotations
 
 import logging
-from os import getenv
-from pathlib import Path
 
 from agno.agent import Agent
 from agno.agent.remote import RemoteAgent
@@ -28,6 +26,7 @@ from app.gateway_config import (
 )
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
+from config import settings
 from db import get_postgres_db
 
 logger = logging.getLogger(__name__)
@@ -36,10 +35,7 @@ logger = logging.getLogger(__name__)
 # Load gateway configuration
 # ---------------------------------------------------------------------------
 
-gateway_config_path = getenv(
-    "IXORA_GATEWAY_CONFIG",
-    str(Path(__file__).parent / "config/gateway.yaml"),
-)
+gateway_config_path = settings.runtime.gateway_config
 try:
     gateway_config = load_gateway_config(gateway_config_path)
 except GatewayConfigError as exc:
@@ -91,15 +87,9 @@ base_app = FastAPI(
 # Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 base_app.add_middleware(APIKeyAuthMiddleware)
 
-_cors_env = getenv("CORS_ORIGINS", "*")
-_cors_origins = (
-    [o.strip() for o in _cors_env.split(",") if o.strip()]
-    if _cors_env != "*"
-    else ["*"]
-)
 base_app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins,
+    allow_origins=settings.runtime.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -115,7 +105,7 @@ agent_os = AgentOS(
     db=get_postgres_db(),
     agents=remote_agents,  # type: ignore[arg-type]
     base_app=base_app,
-    tracing=getenv("AGNO_TRACING", "true").lower() in ("true", "1", "yes"),
+    tracing=settings.features.agno_tracing,
 )
 
 app = agent_os.get_app()
@@ -152,6 +142,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "app.gateway:app",
         host="0.0.0.0",
-        port=int(getenv("PORT", "8200")),
-        reload=getenv("RUNTIME_ENV", "prd") == "dev",
+        port=settings.runtime.port,
+        reload=settings.runtime.reload,
     )

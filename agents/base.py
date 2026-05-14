@@ -6,7 +6,6 @@ Tool constructors live in ``agents.utils.toolsets``.
 
 from __future__ import annotations
 
-from os import getenv
 from typing import Any
 
 from agno.models.utils import get_model as _agno_get_model
@@ -18,6 +17,8 @@ from agents.config import (
     EMBEDDING_MODEL,
     EMBEDDING_PROVIDER,
 )
+from config.api_keys import ApiKeys
+from config.models import ModelSettings
 from db.session import get_postgres_db
 
 __all__ = [
@@ -55,11 +56,14 @@ def get_model(
     if mid is None:
         mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
 
-    openai_base_url = getenv("IXORA_OPENAI_BASE_URL", "").strip()
+    openai_base_url = (ModelSettings().openai_base_url or "").strip()
     if openai_base_url and mid.startswith("openai:"):
         from agno.models.openai import OpenAIChat
 
-        api_key = getenv("OPENAI_API_KEY", "").strip() or "sk-not-required"
+        openai_secret = ApiKeys().openai
+        api_key = (
+            openai_secret.get_secret_value().strip() if openai_secret else ""
+        ) or "sk-not-required"
         return OpenAIChat(
             id=mid.split(":", 1)[1],
             base_url=openai_base_url,

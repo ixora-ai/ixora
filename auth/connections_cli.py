@@ -24,14 +24,12 @@ import argparse
 import getpass
 import json
 import sys
-from os import getenv
 
-from dotenv import load_dotenv
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-load_dotenv()
+from config import settings
 
 console = Console()
 err = Console(stderr=True)
@@ -45,8 +43,10 @@ err = Console(stderr=True)
 def _client():  # type: ignore[no-untyped-def]
     import httpx
 
-    base_url = getenv("IXORA_URL", "http://localhost:8000")
-    api_key = getenv("AUTH_MASTER_KEY", "")
+    base_url = settings.auth.ixora_url
+    api_key = (
+        settings.auth.master_key.get_secret_value() if settings.auth.master_key else ""
+    )
     if not api_key:
         err.print("[red]AUTH_MASTER_KEY not set. Export it or add to .env[/red]")
         sys.exit(1)

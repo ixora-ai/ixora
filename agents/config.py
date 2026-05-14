@@ -1,22 +1,28 @@
-"""Centralized environment variable parsing and project-wide constants.
+"""Agent-facing configuration: YAML model overlay, tool lists, identity helpers.
 
-All model configuration, MCP URLs, API keys, and tool lists live here.
-Agent modules should import from here (or via re-exports in agents.base).
+Environment-variable parsing lives in the top-level ``config/`` package
+(see :mod:`config.settings`). This module layers ``agent_models.yaml`` on
+top of those env-derived defaults to preserve the existing precedence:
+
+    env var  >  agent_models.yaml  >  hardcoded fallback
+
+Tool name lists, multi-system identity helpers, and well-known paths stay
+here because they're not env-driven — they're project constants consumed
+by agent modules.
 """
 
 from __future__ import annotations
 
-from os import getenv
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
-from dotenv import load_dotenv
 
-load_dotenv()
+from config import settings
 
 # ---------------------------------------------------------------------------
-# Model config: agent_models.yaml -> env-var overrides -> hardcoded fallbacks
+# Model config: agent_models.yaml overlay
+# Precedence: env (via config.settings) > YAML defaults > hardcoded fallback
 # ---------------------------------------------------------------------------
 
 _CONFIG_PATH = Path(__file__).resolve().parents[1] / "agent_models.yaml"
@@ -27,34 +33,38 @@ if _CONFIG_PATH.is_file():
 _DEFAULTS = _MODEL_CONFIG.get("defaults", {})
 AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
 
-DEFAULT_MODEL_ID = getenv(
-    "IXORA_AGENT_MODEL", _DEFAULTS.get("model", "anthropic:claude-sonnet-4-6")
+DEFAULT_MODEL_ID = (
+    settings.models.agent_model
+    or _DEFAULTS.get("model")
+    or "anthropic:claude-sonnet-4-6"
 )
-DEFAULT_TEAM_MODEL_ID = getenv(
-    "IXORA_TEAM_MODEL", _DEFAULTS.get("team_model", "anthropic:claude-haiku-4-5")
+DEFAULT_TEAM_MODEL_ID = (
+    settings.models.team_model
+    or _DEFAULTS.get("team_model")
+    or "anthropic:claude-haiku-4-5"
 )
 # Optional extraction-model override. When unset, learning stores fall
-# through to the agent's own primary model via agno's default injection
-# (agno/learn/machine.py::_create_*_store + agno/agent/_init.py).
+# through to the agent's own primary model via agno's default injection.
 DEFAULT_LEARNING_MODEL_ID: str | None = (
-    getenv("IXORA_LEARNING_MODEL") or _DEFAULTS.get("learning_model") or None
+    settings.models.learning_model or _DEFAULTS.get("learning_model") or None
 )
-EMBEDDING_MODEL = getenv(
-    "IXORA_EMBEDDING_MODEL", _DEFAULTS.get("embedding_model", "text-embedding-3-small")
+EMBEDDING_MODEL = (
+    settings.models.embedding_model
+    or _DEFAULTS.get("embedding_model")
+    or "text-embedding-3-small"
 )
-EMBEDDING_PROVIDER = getenv(
-    "IXORA_EMBEDDING_PROVIDER", _DEFAULTS.get("embedding_provider", "openai")
+EMBEDDING_PROVIDER = (
+    settings.models.embedding_provider
+    or _DEFAULTS.get("embedding_provider")
+    or "openai"
 )
 
 # ---------------------------------------------------------------------------
 # System identity (multi-system deployments)
 # ---------------------------------------------------------------------------
-# When set, agents tag their names and IDs with the system name so users
-# can distinguish which IBM i system they're working with.
-# Set by ixora.sh in multi-system mode.
 
-SYSTEM_ID = getenv("IXORA_SYSTEM_ID", "")
-SYSTEM_NAME = getenv("IXORA_SYSTEM_NAME", "")
+SYSTEM_ID = settings.system.system_id
+SYSTEM_NAME = settings.system.system_name
 
 
 def system_agent_name(base_name: str) -> str:
@@ -72,23 +82,19 @@ def system_agent_id(base_id: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Service URLs
+# Service URLs (re-exported for backward compatibility)
 # ---------------------------------------------------------------------------
 
-MCP_URL = getenv("MCP_URL", "http://ibmi-mcp-server:3010/mcp")
+MCP_URL = settings.mcp.url
+MCP_UPSTREAM_URL = settings.mcp.upstream_url
 
-# Upstream MCP server URL (used by the auth proxy when MCP_AUTH_MODE=ibmi)
-MCP_UPSTREAM_URL = getenv("MCP_UPSTREAM_URL", "http://ibmi-mcp-server:3010")
-
-# ---------------------------------------------------------------------------
-# Parallel.ai web search MCP (research capabilities)
-# ---------------------------------------------------------------------------
-# ParallelMCPBackend reads PARALLEL_API_KEY itself; surfacing it here keeps
-# credential handling discoverable next to the other API-key envs and lets
-# startup logging warn when it is unset (the backend falls back to the
-# rate-limited keyless endpoint in that case).
-
-PARALLEL_API_KEY = getenv("PARALLEL_API_KEY", "")
+# Surface the Parallel.ai key here so startup logging can warn when unset.
+# The actual consumer (ParallelMCPBackend) reads the env var directly.
+PARALLEL_API_KEY = (
+    settings.tools.parallel_api_key.get_secret_value()
+    if settings.tools.parallel_api_key
+    else ""
+)
 
 # ---------------------------------------------------------------------------
 # SQL tool lists (built-in to ibmi-mcp-server v0.4.1+)
@@ -120,24 +126,19 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 # IBM i CLI (local agent builder)
 # ---------------------------------------------------------------------------
 
-ENABLE_BUILDER = bool(getenv("IXORA_ENABLE_BUILDER", ""))
-USER_TOOLS_DIR = Path(getenv("IXORA_USER_TOOLS_DIR", "/data/user_tools"))
+ENABLE_BUILDER = settings.features.enable_builder
+USER_TOOLS_DIR = settings.tools.user_tools_dir
 PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
-IBMI_CLI = getenv("IBMI_CLI", "ibmi")
-IBMI_CLI_TIMEOUT = int(getenv("IBMI_CLI_TIMEOUT", "120"))
+IBMI_CLI = settings.tools.ibmi_cli
+IBMI_CLI_TIMEOUT = settings.tools.ibmi_cli_timeout
 
 # When true, agents talk to the local ``ibmi`` binary via IBMiCLITools
-# instead of connecting to ibmi-mcp-server. Read at import time — flipping
-# it requires a container restart (same as IXORA_ENABLE_BUILDER).
-CLI_MODE = getenv("IXORA_CLI_MODE", "false").lower() in ("true", "1", "yes")
+# instead of connecting to ibmi-mcp-server.
+CLI_MODE = settings.features.cli_mode
 
 
 def _ensure_user_tools_dir() -> None:
-    """Create USER_TOOLS_DIR when the agent builder is enabled.
-
-    Called at import time so agent_builder can rely on the directory
-    existing before any tool is written to it.
-    """
+    """Create USER_TOOLS_DIR when the agent builder is enabled."""
     if ENABLE_BUILDER:
         USER_TOOLS_DIR.mkdir(parents=True, exist_ok=True)
 

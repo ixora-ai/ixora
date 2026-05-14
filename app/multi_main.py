@@ -6,9 +6,6 @@ Each instance can have its own deployment selection while sharing storage.
 
 from __future__ import annotations
 
-from os import getenv
-from pathlib import Path
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
@@ -19,10 +16,9 @@ from app.instances import InstancesConfigError, load_multi_instance_config
 from auth.context import MCP_AUTH_MODE
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
+from config import settings
 
-multi_config_path = getenv(
-    "IAASSIST_INSTANCES_CONFIG", str(Path(__file__).parent / "config/instances.yaml")
-)
+multi_config_path = settings.runtime.instances_config
 try:
     multi_config = load_multi_instance_config(multi_config_path)
 except InstancesConfigError as exc:
@@ -39,15 +35,9 @@ app = FastAPI(
 # Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 app.add_middleware(APIKeyAuthMiddleware)
 
-_cors_env = getenv("CORS_ORIGINS", "*")
-_cors_origins = (
-    [o.strip() for o in _cors_env.split(",") if o.strip()]
-    if _cors_env != "*"
-    else ["*"]
-)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins,
+    allow_origins=settings.runtime.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -128,6 +118,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "app.multi_main:app",
         host="0.0.0.0",
-        port=int(getenv("PORT", "8000")),
-        reload=getenv("RUNTIME_ENV", "prd") == "dev",
+        port=settings.runtime.port,
+        reload=settings.runtime.reload,
     )

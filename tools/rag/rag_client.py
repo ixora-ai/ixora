@@ -4,10 +4,11 @@ Wraps all RAG API endpoints for the Knowledge Assistant
 """
 
 import logging
-import os
 from typing import Any, Dict, List, Optional
 
 import httpx
+
+from config.tools import ToolSettings
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +24,12 @@ class RAGAPIClient:
         Initialize RAG API client
 
         Args:
-            base_url: RAG API base URL (default: from environment RAG_API_URL or http://rag-api:8000)
+            base_url: RAG API base URL (default: from RAG_API_URL or http://rag-api:8000)
             timeout: Request timeout in seconds (default: 30)
         """
-        self.base_url = (
-            base_url or os.getenv("RAG_API_URL", "http://rag-api:8000")
-        ).rstrip("/")
-        self.timeout = timeout or int(os.getenv("RAG_API_TIMEOUT", "30"))
+        tools = ToolSettings()
+        self.base_url = (base_url or tools.rag_url).rstrip("/")
+        self.timeout = timeout or tools.rag_timeout
 
         logger.info(f"RAG API Client initialized: {self.base_url}")
 
