@@ -303,20 +303,25 @@ class TestEmitManifest:
     def test_env_gated_agents_appear_even_when_disabled(self) -> None:
         """The manifest must be deterministic regardless of build-time env
         state — gated agents that aren't currently loaded into AGENTS still
-        appear, with gated_by populated."""
+        appear, with gated_by populated with the user-facing env var name
+        (the Pydantic alias, e.g. ``IXORA_ENABLE_BUILDER``)."""
+        from config import settings
+
         manifest = emit_manifest()
         manifest_agents = {a["id"]: a for a in manifest["components"]["agents"]}
+        feature_fields = type(settings.features).model_fields
 
-        for _env_var, (module, _attr, _deps) in _ENV_GATED_AGENTS:
+        for flag, (module, _attr, _deps) in _ENV_GATED_AGENTS:
             key = _agent_key(module)
             assert key in manifest_agents, (
                 f"env-gated agent {key} missing from manifest"
             )
-            assert manifest_agents[key]["gated_by"] == _env_var
+            expected = feature_fields[flag].alias or flag
+            assert manifest_agents[key]["gated_by"] == expected
 
     def test_ungated_agents_have_null_gated_by(self) -> None:
         manifest = emit_manifest()
-        gated_modules = {entry[0] for _env_var, entry in _ENV_GATED_AGENTS}
+        gated_modules = {entry[0] for _flag, entry in _ENV_GATED_AGENTS}
         for agent in manifest["components"]["agents"]:
             spec = AGENTS.get(agent["id"])
             # Skip synthesised entries — gated agents have non-null gated_by.
