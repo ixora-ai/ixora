@@ -28,7 +28,7 @@ chat:
       - "What is a job queue in IBM i?"
       - "How does QSECURITY work?"
       - "Explain the differences between *PUBLIC authority types"
-    ibmi-security-assistant:
+    ibmi-security-agent:
       - "What user profiles have *ALLOBJ authority?"
       - "Check the security configuration for PRODLIB"
       - "Show me profiles that haven't signed on in 90 days"

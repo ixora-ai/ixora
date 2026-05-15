@@ -32,7 +32,7 @@ class TestDeploymentResolution:
     def test_legacy_defaults_resolve(self) -> None:
         plan = resolve_deployment_plan(None)
         assert "ibmi-team" in plan.selected_keys["teams"]
-        assert "ibmi-security-assistant" in plan.selected_keys["agents"]
+        assert "ibmi-security-agent" in plan.selected_keys["agents"]
         assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
         assert plan.source_path is None
 

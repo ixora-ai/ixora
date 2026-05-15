@@ -17,7 +17,7 @@ Each IBM i system gets its own stack:
 - **Per-system MCP server** — dedicated Node.js process with that system's IBM i credentials
 - **Per-system AgentOS** — standard Ixora API with agents, teams, and workflows
 - **Shared database** — all instances share one PostgreSQL for sessions, memory, and knowledge
-- **Agent tagging** — each agent's ID and name include the system identifier (e.g., `ibmi-security-assistant--default`, "IBM i Security Agent (common1.iinthecloud.com)")
+- **Agent tagging** — each agent's ID and name include the system identifier (e.g., `ibmi-security-agent--default`, "IBM i Security Agent (common1.iinthecloud.com)")
 
 ### Managing Systems
 
@@ -53,7 +53,7 @@ All registered components (agents, teams, and workflows) are tagged with their s
 | `IXORA_SYSTEM_NAME` | Appended to component display names | `common1.iinthecloud.com` |
 
 With `IXORA_SYSTEM_ID=oss` and `IXORA_SYSTEM_NAME=OSSBUILD.rzkh.de`:
-- Agent ID: `ibmi-security-assistant--oss`
+- Agent ID: `ibmi-security-agent--oss`
 - Agent name: `IBM i Security Agent (OSSBUILD.rzkh.de)`
 - Team ID: `ibmi-team--oss`
 - Workflow ID: `security-assessment-v2--oss`
@@ -64,7 +64,7 @@ When these variables are unset (single-system mode), components use their canoni
 
 | Component | Base ID | Type |
 |-----------|---------|------|
-| Security Assistant | `ibmi-security-assistant` | Agent |
+| Security Assistant | `ibmi-security-agent` | Agent |
 | System Health | `ibmi-system-health` | Agent |
 | Database Explorer | `ibmi-db-explorer` | Agent |
 | DB Performance | `ibmi-db-performance` | Agent |

@@ -19,14 +19,14 @@ Every agent follows a single-definition pattern:
 ```python
 # agents/security_assistant.py — representative structure
 
-AGENT_ID = "ibmi-security-assistant"
+AGENT_ID = "ibmi-security-agent"
 NAME = "IBM i Security Agent"
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     SECURITY_LEARNING,
     SQL_POLICY,
-    agent_id=AGENT_ID,  # loads from agents/instructions/ibmi-security-assistant.md
+    agent_id=AGENT_ID,  # loads from agents/instructions/ibmi-security-agent.md
 )
 
 security_assistant = Agent(
@@ -47,8 +47,9 @@ Core mission instructions live in markdown files under `agents/instructions/`:
 
 | File | Agent |
 |------|-------|
-| `agents/instructions/ibmi-assistant.md` | IBM i Assistant |
-| `agents/instructions/ibmi-security-assistant.md` | Security Agent |
+| `agents/instructions/ibmi-agent.md` | IBM i Agent |
+| `agents/instructions/ibmi-security-agent.md` | Security Agent |
+| `agents/instructions/ibmi-sysadmin-agent.md` | Sys Admin Agent |
 | `agents/instructions/ibmi-knowledge-agent.md` | Knowledge Agent |
 | `agents/instructions/ibmi-agent-builder.md` | Agent Builder |
 
@@ -94,16 +95,17 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 
 <!-- When adding a new agent, add a row here and a detail section below. -->
 
-Ixora ships **4 reference agents**, each demonstrating a distinct architectural pattern on Agno AgentOS. The previous narrow sub-domain specialists (`db_explorer`, `db_performance`, `system_health`, `work_management`, `system_config`, `sql_service_guide`, `text2sql`) moved to `agents/cookbook/` — they remain importable as Agent-Builder examples but are no longer registered defaults.
+Ixora ships **5 reference agents**, each demonstrating a distinct architectural pattern on Agno AgentOS. The previous narrow sub-domain specialists (`db_explorer`, `db_performance`, `system_health`, `work_management`, `system_config`, `sql_service_guide`, `text2sql`) moved to `agents/cookbook/` — they remain importable as Agent-Builder examples but are no longer registered defaults. The `sysadmin` agent is the reference implementation that consolidates the cookbook's `system_health`, `work_management`, and `system_config` examples into one operational agent.
 
 | Agent ID | Name | Pattern demonstrated | File |
 |----------|------|----------------------|------|
-| `ibmi-assistant` | IBM i Assistant | Tool composition — SQL + PASE/CL + context providers (web + docs) | `agents/ibmi_assistant.py` |
-| `ibmi-security-assistant` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/security_assistant.py` |
-| `ibmi-knowledge-agent` | IBM i Knowledge Agent | RAG retrieval agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/knowledge_agent.py` |
-| `ibmi-agent-builder` | IBM i Agent Builder | Meta-agent — introspects schemas, generates SQL YAML tools, registers new agents | `agents/agent_builder.py` |
+| `ibmi-agent` | IBM i Agent | Tool composition — SQL + PASE/CL + context providers (web + docs) | `agents/ibmi_agent.py` |
+| `ibmi-security-agent` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/ibmi_security_agent.py` |
+| `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates cookbook system_health + work_management + system_config) | `agents/ibmi_sysadmin_agent.py` |
+| `ibmi-knowledge-agent` | IBM i Knowledge Agent | RAG retrieval agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/ibmi_knowledge_agent.py` |
+| `ibmi-agent-builder` | IBM i Agent Builder | Meta-agent — introspects schemas, generates SQL YAML tools, registers new agents | `agents/ibmi_agent_builder.py` |
 
-### IBM i Assistant
+### IBM i Agent
 
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
 
@@ -127,9 +129,25 @@ Investigates IBM i security posture across 12 attack domains: library list vulne
 
 **Toolsets:** `library_list_all` (8 tools), `security_all` (17 tools), SQL tools, web research, `introspect_security`, `save_finding`
 
+### IBM i Sys Admin Agent
+
+Reference operations agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Consolidates the cookbook `system_health`, `work_management`, and `system_config` examples into a single agent with a curated ~19-tool MCP surface, IBM i docs + web context providers, and a tool-agnostic `sysadmin` skill. No schema exploration or text-to-SQL — those route to the IBM i Agent.
+
+**Toolsets:** `performance`, `job_management`, `troubleshooting`, `ptf_management`, `system_actions` + minimal SQL (`execute_sql`, `validate_query`) + `query_web` + `query_ibmi_docs`.
+
+**Skill:** [`sysadmin`](.agents/skills/sysadmin/) — single tool-agnostic skill with progressive-disclosure references for sys admin work:
+
+| Reference | When it loads |
+|---|---|
+| `job-investigation` | Find / inspect / unblock a job; joblogs; locks; hung jobs |
+| `performance-triage` | "Is the system OK?" — CPU, memory, top consumers, temp storage |
+| `ptf-and-cve-assessment` | PTF currency, outdated groups, HIPER/Security priorities, CVE cross-reference |
+| `error-diagnosis` | SQLSTATE / SQLCODE / IBM i message ID decoding |
+| `config-inspection` | CL / PASE etiquette, system action discipline |
+
 ### IBM i Knowledge Agent
 
-Answers IBM i questions by retrieving documentation via 10 RAG tools backed by an OpenSearch API. Follows a phased search strategy (locate → orient → read → synthesize) adapted to question complexity. Also runs as the sub-agent behind the IBM i Assistant's `query_ibmi_docs` tool via `IBMiKnowledgeContextProvider`.
+Answers IBM i questions by retrieving documentation via 10 RAG tools backed by an OpenSearch API. Follows a phased search strategy (locate → orient → read → synthesize) adapted to question complexity. Also runs as the sub-agent behind the IBM i Agent's `query_ibmi_docs` tool via `IBMiKnowledgeContextProvider`.
 
 **Tools:** `semantic_search`, `keyword_search`, `hybrid_search`, `search_headings`, `get_chunk`, `get_neighbors`, `get_section`, `get_outline`, `search_in_document`, `advanced_search`
 

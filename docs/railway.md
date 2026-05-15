@@ -525,7 +525,7 @@ Each deployment config lists specific component keys (same schema as `full.yaml`
 # security-custom.yaml
 include_dependencies: true
 agents:
-  - ibmi-security-assistant
+  - ibmi-security-agent
 teams:
   - multi-system-security
 workflows:

@@ -1,4 +1,4 @@
-# IBM i Database Agent Builder
+# IBM i Agent Builder
 
 The database agent builder is a conversational agent that helps users create custom IBM i **database** agents without writing code — every agent it builds is SQL-driven. It introspects the target system, generates validated YAML tool definitions, and registers agent components via the AgentOS API.
 

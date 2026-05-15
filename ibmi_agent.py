@@ -5,7 +5,7 @@ from agno.models.anthropic import Claude
 from agno.tools.mcp import MCPTools
 
 agent = Agent(
-    name="IBM i Assistant",
+    name="IBM i Agent",
     model=Claude(id="claude-sonnet-4-5"),
     description="You are an expert IBM i database and systems assistant.",
     instructions=[

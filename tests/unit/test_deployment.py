@@ -113,7 +113,7 @@ class TestValidateKnownKindKeys:
 def test_resolve_defaults_when_config_missing(tmp_path: Path) -> None:
     plan = resolve_deployment_plan(tmp_path / "missing.yaml")
     assert "ibmi-team" in plan.selected_keys["teams"]
-    assert "ibmi-security-assistant" in plan.selected_keys["agents"]
+    assert "ibmi-security-agent" in plan.selected_keys["agents"]
     assert "security-assessment-v2" in plan.selected_keys["workflows"]
     assert plan.source_path is None  # Missing file → no source_path
 
@@ -132,8 +132,8 @@ knowledge: []
     )
     plan = resolve_deployment_plan(config)
     assert "ibmi-team" in plan.selected_keys["teams"]
-    assert "ibmi-assistant" in plan.selected_keys["agents"]
-    assert "ibmi-security-assistant" in plan.selected_keys["agents"]
+    assert "ibmi-agent" in plan.selected_keys["agents"]
+    assert "ibmi-security-agent" in plan.selected_keys["agents"]
     assert "ibmi-knowledge-agent" in plan.selected_keys["agents"]
     assert "ibmi-knowledge" in plan.selected_keys["knowledge"]
     assert "security-knowledge" in plan.selected_keys["knowledge"]
@@ -173,10 +173,10 @@ knowledge: []
 
 
 def test_registry_keys_follow_agent_id_constant() -> None:
-    agent_id = _extract_string_constant("agents.security_assistant", "AGENT_ID")
+    agent_id = _extract_string_constant("agents.ibmi_security_agent", "AGENT_ID")
     assert agent_id is not None
     assert agent_id in AGENTS
-    assert AGENTS[agent_id].module == "agents.security_assistant"
+    assert AGENTS[agent_id].module == "agents.ibmi_security_agent"
 
 
 # ===========================================================================
@@ -246,7 +246,7 @@ knowledge: []
         plan = resolve_deployment_plan(config)
         assert plan.include_dependencies is True
         # Dependencies should be auto-added
-        assert "ibmi-security-assistant" in plan.selected_keys["agents"]
+        assert "ibmi-security-agent" in plan.selected_keys["agents"]
 
     def test_explicit_dependency_satisfaction_passes(self, tmp_path: Path) -> None:
         """include_dependencies=false works when all deps are explicitly listed."""
@@ -255,7 +255,7 @@ knowledge: []
             """
 include_dependencies: false
 agents:
-  - ibmi-security-assistant
+  - ibmi-security-agent
 teams: []
 workflows: []
 knowledge:
@@ -264,7 +264,7 @@ knowledge:
 """.strip(),
         )
         plan = resolve_deployment_plan(config)
-        assert "ibmi-security-assistant" in plan.selected_keys["agents"]
+        assert "ibmi-security-agent" in plan.selected_keys["agents"]
 
     def test_unknown_team_key(self, tmp_path: Path) -> None:
         config = _write(
@@ -329,7 +329,7 @@ class TestCustomUserProfileYaml:
             """
 include_dependencies: true
 agents:
-  - ibmi-security-assistant
+  - ibmi-security-agent
 teams:
   - multi-system-security
 workflows:
@@ -339,7 +339,7 @@ knowledge: []
         )
         plan = resolve_deployment_plan(config)
 
-        assert plan.selected_keys["agents"] == ["ibmi-security-assistant"]
+        assert plan.selected_keys["agents"] == ["ibmi-security-agent"]
         assert plan.selected_keys["teams"] == ["multi-system-security"]
         assert plan.selected_keys["workflows"] == ["security-assessment-v2"]
         # Dependencies auto-pulled in:
@@ -357,7 +357,7 @@ knowledge: []
             """
 include_dependencies: true
 agents:
-  - ibmi-assistant
+  - ibmi-agent
 teams: []
 workflows: []
 knowledge: []
@@ -365,10 +365,10 @@ knowledge: []
         )
         plan = resolve_deployment_plan(config)
 
-        assert set(plan.selected_keys["agents"]) == {"ibmi-assistant"}
+        assert set(plan.selected_keys["agents"]) == {"ibmi-agent"}
         assert plan.selected_keys["teams"] == []
         assert plan.selected_keys["workflows"] == []
-        # ibmi-assistant declares both IBM i knowledge and security KB as deps.
+        # ibmi-agent declares both IBM i knowledge and security KB as deps.
         assert set(plan.selected_keys["knowledge"]) == {
             "ibmi-knowledge",
             "security-knowledge",

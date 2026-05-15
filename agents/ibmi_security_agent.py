@@ -13,7 +13,7 @@ Combines tools from multiple sources:
   - save_finding        (persist findings to security knowledge base)
   - Web research        (query_web — Parallel.ai via WebContextProvider)
 
-Test: uv run python -m agents.security_assistant
+Test: uv run python -m agents.ibmi_security_agent
 """
 
 from agno.agent import Agent
@@ -51,7 +51,7 @@ from learning import get_learning
 # Agent Configuration
 # =============================================================================
 
-AGENT_ID = "ibmi-security-assistant"
+AGENT_ID = "ibmi-security-agent"
 NAME = system_agent_name("IBM i Security Agent")
 
 DESCRIPTION = """\

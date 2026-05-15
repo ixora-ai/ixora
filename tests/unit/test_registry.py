@@ -62,7 +62,7 @@ def syn_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 class TestExtractStringConstant:
     def test_real_module_with_agent_id(self) -> None:
         # security_assistant.py has AGENT_ID = "..." at module level
-        result = _extract_string_constant("agents.security_assistant", "AGENT_ID")
+        result = _extract_string_constant("agents.ibmi_security_agent", "AGENT_ID")
         assert result is not None
         assert isinstance(result, str)
 
@@ -128,7 +128,7 @@ class TestExtractStringConstant:
 
 class TestAgentKey:
     def test_returns_extracted_constant(self) -> None:
-        key = _agent_key("agents.security_assistant")
+        key = _agent_key("agents.ibmi_security_agent")
         assert isinstance(key, str)
         assert len(key) > 0
 
@@ -147,7 +147,7 @@ class TestAgentKey:
 
     def test_extracted_wins_over_fallback(self) -> None:
         """When AGENT_ID is present, fallback is ignored."""
-        real = _agent_key("agents.security_assistant", fallback="should-not-win")
+        real = _agent_key("agents.ibmi_security_agent", fallback="should-not-win")
         assert real != "should-not-win"
 
 
@@ -158,7 +158,7 @@ class TestAgentKey:
 
 class TestAgentRef:
     def test_known_module_returns_ref(self) -> None:
-        result = _agent_ref("agents.security_assistant")
+        result = _agent_ref("agents.ibmi_security_agent")
         assert isinstance(result, ComponentRef)
         assert result.kind == "agents"
         assert result.key in AGENTS
@@ -273,9 +273,9 @@ class TestExtractDecoratedConstant:
     def test_real_agent_name_extracted_from_decorated_form(self) -> None:
         # agents/ibmi_assistant.py uses NAME = system_agent_name("...") — the
         # exact pattern emit_manifest() relies on.
-        label = _extract_string_constant("agents.ibmi_assistant", "NAME")
+        label = _extract_string_constant("agents.ibmi_agent", "NAME")
         assert label is not None
-        assert "IBM i Assistant" in label
+        assert "IBM i Agent" in label
 
 
 # ===========================================================================
@@ -347,7 +347,7 @@ class TestEmitManifest:
         agent = next(
             a
             for a in manifest["components"]["agents"]
-            if a["id"] == "ibmi-security-assistant"
+            if a["id"] == "ibmi-security-agent"
         )
         assert {"kind": "knowledge", "key": "ibmi-knowledge"} in agent["dependencies"]
         assert {"kind": "knowledge", "key": "security-knowledge"} in agent[

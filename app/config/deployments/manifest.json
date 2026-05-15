@@ -3,8 +3,8 @@
   "components": {
     "agents": [
       {
-        "id": "ibmi-assistant",
-        "label": "IBM i Assistant",
+        "id": "ibmi-agent",
+        "label": "IBM i Agent",
         "description": "Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed.",
         "dependencies": [
           {
@@ -19,9 +19,25 @@
         "gated_by": null
       },
       {
-        "id": "ibmi-security-assistant",
+        "id": "ibmi-security-agent",
         "label": "IBM i Security Agent",
         "description": "Investigates IBM i security posture across all attack domains: library list vulnerabilities, trigger attacks, rename attacks, user profile impersonation, adopted authority and privilege escalation, *PUBLIC authority exposure on database files and commands, limited capabilities bypass, SQL injection detection, and system security baselines (QSECURITY, QAUDCTL, QCRTAUT). Does NOT handle performance, database development, job management, or general system administration.",
+        "dependencies": [
+          {
+            "kind": "knowledge",
+            "key": "ibmi-knowledge"
+          },
+          {
+            "kind": "knowledge",
+            "key": "security-knowledge"
+          }
+        ],
+        "gated_by": null
+      },
+      {
+        "id": "ibmi-sysadmin-agent",
+        "label": "IBM i Sys Admin Agent",
+        "description": "Reference sys admin agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Uses curated YAML-defined MCP toolsets plus IBM i docs and web research sub-agents. Does NOT do schema exploration or text-to-SQL \u2014 route those to the IBM i Agent.",
         "dependencies": [
           {
             "kind": "knowledge",
@@ -43,7 +59,7 @@
       },
       {
         "id": "ibmi-agent-builder",
-        "label": "IBM i Database Agent Builder",
+        "label": "IBM i Agent Builder",
         "description": "Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the components API.",
         "dependencies": [],
         "gated_by": null
@@ -53,15 +69,19 @@
       {
         "id": "ibmi-team",
         "label": "IBM i Team",
-        "description": "Coordinated IBM i team with three specialist agents: a generalist IBM i Assistant (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded attack-vector specialist), and a Knowledge Agent (RAG over IBM i docs). Routes requests to the right specialist and synthesizes cross-domain answers.",
+        "description": "Coordinated IBM i team with four specialist agents: a generalist IBM i Agent (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded attack-vector specialist), a Sys Admin Agent (jobs, performance, PTFs, CVEs), and a Knowledge Agent (RAG over IBM i docs). Routes requests to the right specialist and synthesizes cross-domain answers.",
         "dependencies": [
           {
             "kind": "agents",
-            "key": "ibmi-assistant"
+            "key": "ibmi-agent"
           },
           {
             "kind": "agents",
-            "key": "ibmi-security-assistant"
+            "key": "ibmi-security-agent"
+          },
+          {
+            "kind": "agents",
+            "key": "ibmi-sysadmin-agent"
           },
           {
             "kind": "agents",
@@ -85,7 +105,7 @@
         "dependencies": [
           {
             "kind": "agents",
-            "key": "ibmi-security-assistant"
+            "key": "ibmi-security-agent"
           },
           {
             "kind": "knowledge",

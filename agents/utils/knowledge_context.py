@@ -36,7 +36,7 @@ from agno.run import RunContext
 
 from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID, resolve_context_provider_model_id
-from agents.knowledge_agent import knowledge_agent_team_member, rag_client
+from agents.ibmi_knowledge_agent import knowledge_agent_team_member, rag_client
 
 _PROVIDER: "IBMiKnowledgeContextProvider | None" = None
 

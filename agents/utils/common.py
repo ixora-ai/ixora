@@ -283,7 +283,7 @@ def build_instructions(
     Example:
         instructions = build_instructions(
             GUARDRAILS, DATA_HANDLING, ERROR_HANDLING,
-            agent_id="ibmi-security-assistant",
+            agent_id="ibmi-security-agent",
         )
     """
     mission = load_instructions(agent_id) if agent_id else custom_sections

@@ -1,16 +1,11 @@
 """
-IBM i Assistant
+IBM i Knowledge Agent
 
-Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample),
-runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent,
-and pulls web context when needed.
+Answers IBM i questions using RAG documentation retrieval.
+Uses 10 specialized retrieval tools to search IBM i documentation
+via an OpenSearch-backed RAG API.
 
-Tool composition:
-  - SQL_TOOLS + SYSTEM_ACTION_TOOLS  (curated MCP toolset)
-  - query_web         (WebContextProvider sub-agent — Parallel.ai)
-  - query_ibmi_docs   (IBMiKnowledgeContextProvider — knowledge_agent_team_member)
-
-Test: uv run python -m agents.ibmi_assistant
+Test: uv run python -m agents.ibmi_knowledge_agent
 """
 
 from agno.agent import Agent
@@ -21,71 +16,83 @@ from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
-    SYSTEM_ACTION_TOOLS,
     system_agent_id,
     system_agent_name,
 )
 from agents.utils.common import (
+    AUDIT,
+    ERROR_HANDLING,
     FORMATTING,
     GUARDRAILS,
     LEARNING,
-    SQL_POLICY,
     WEB,
     build_instructions,
 )
-from agents.utils.knowledge_context import ibmi_docs_instructions, ibmi_docs_tools
-from agents.utils.toolsets import collect_tools, ixora_tools
-from agents.utils.web_context import web_instructions, web_tools
+from agents.utils.toolsets import collect_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
+from tools.rag import (
+    RAGAPIClient,
+    advanced_search,
+    get_chunk,
+    get_neighbors,
+    get_outline,
+    get_section,
+    hybrid_search,
+    keyword_search,
+    search_headings,
+    search_in_document,
+    semantic_search,
+    set_rag_client,
+)
 
 # =============================================================================
 # Agent Configuration
 # =============================================================================
 
-AGENT_ID = "ibmi-assistant"
-NAME = system_agent_name("IBM i Assistant")
+AGENT_ID = "ibmi-knowledge-agent"
+NAME = system_agent_name("IBM i Knowledge Agent")
 
 DESCRIPTION = """\
-Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), \
-runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, \
-and pulls web context when needed.\
+You are an IBM i Knowledge Assistant that answers questions about IBM i \
+(AS/400, iSeries) by retrieving documentation via RAG tools — purposefully, \
+incrementally, and without guessing.\
 """
-
-# =============================================================================
-# Instructions
-# =============================================================================
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
-    SQL_POLICY,
+    ERROR_HANDLING,
+    AUDIT,
     LEARNING,
     FORMATTING,
     WEB,
-    ibmi_docs_instructions(),
-    web_instructions(),
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — providers + curated SQL/system MCP toolset
+# Setup RAG Client
+# =============================================================================
+
+rag_client = RAGAPIClient()
+set_rag_client(rag_client)
+
+# =============================================================================
+# Tools
 # =============================================================================
 
 tools = collect_tools(
-    *web_tools(agent_model_id=DEFAULT_MODEL_ID),
-    *ibmi_docs_tools(agent_model_id=DEFAULT_MODEL_ID),
-    ixora_tools(
-        include_tools=SQL_TOOLS + SYSTEM_ACTION_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-    ),
+    semantic_search,
+    keyword_search,
+    hybrid_search,
+    search_headings,
+    get_chunk,
+    get_neighbors,
+    get_section,
+    get_outline,
+    search_in_document,
+    advanced_search,
+    *web_tools(),
 )
-
-# =============================================================================
-# Skills — procedural knowledge for IBM i work (progressive disclosure)
-# =============================================================================
-
-skills = Skills(loaders=[LocalSkills(str(SKILLS_DIR / "ibmi"))])
 
 # =============================================================================
 # Module References
@@ -99,24 +106,24 @@ team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
 # Agent Instance
 # =============================================================================
 
-ibmi_assistant = Agent(
+knowledge_agent = Agent(
     id=system_agent_id(AGENT_ID),
     name=NAME,
     model=agent_model,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
-    skills=skills,
+    skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
     db=agent_db,
     learning=learning,
-    **_AGENT_DEFAULTS,
+    **{**_AGENT_DEFAULTS, "num_history_runs": 5},
 )
 
 # =============================================================================
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-ibmi_assistant_team_member = ibmi_assistant.deep_copy(
+knowledge_agent_team_member = knowledge_agent.deep_copy(
     update={
         "model": team_model,
         "role": DESCRIPTION,
@@ -125,7 +132,7 @@ ibmi_assistant_team_member = ibmi_assistant.deep_copy(
 )
 
 if __name__ == "__main__":
-    ibmi_assistant.print_response(
-        "List the schemas on this system, then describe the first one.",
+    knowledge_agent.print_response(
+        "What is a job queue in IBM i?",
         stream=True,
     )
