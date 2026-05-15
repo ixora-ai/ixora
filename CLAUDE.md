@@ -94,6 +94,8 @@ Healthchecks: `agentos-api` → `http://localhost:8000/healthz`, `ibmi-mcp-serve
 
 To talk to the **running** AgentOS API — list agents/teams, run them, inspect traces, tail sessions — invoke the **`agno-cli` skill** (`.claude/skills/agno-cli/SKILL.md`). Prefer it over ad-hoc `curl`/`httpx` for status, agent/team runs, and trace inspection.
 
+The `ixora-cli` (the user-facing CLI in `../ixora-cli/`) bundles both surfaces in one binary as of v0.2.0: lifecycle commands moved under `ixora stack <cmd>` (e.g. `ixora stack install`, `ixora stack system add`), and the agno-cli command tree was ported in at the top level (`ixora agents list`, `ixora traces`, `ixora sessions`, etc.). The `ixora <runtime>` commands resolve their AgentOS target from Ixora's multi-system config in `~/.ixora/` — implicitly when only one system is running, otherwise via `-s, --system <name>`. Per-system optional `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (empty/absent → unauthenticated, the default for local).
+
 For agent-only loops without the API server: `uv run python cli.py --agent text2sql`. `cli.py` auto-overrides the MCP URL to `localhost:3010/mcp`.
 
 MCP auth modes — `static` shares one credential set across requests; `ibmi` hands each request its own creds via `LazyMCPTools` (see `agents/utils/lazy_mcp.py`, `auth/mcp_tokens.py`). The two modes are not interchangeable; check which one the deployment is using before debugging auth.

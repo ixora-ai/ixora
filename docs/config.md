@@ -10,7 +10,7 @@ Ixora runs in three deployment contexts, each with its own env file:
 | **Railway** | `.env.railway` (in repo root, gitignored) | `scripts/railway_env.sh` pushes it to Railway |
 | **ixora-cli** | `~/.ixora/.env` | `docker compose --env-file ~/.ixora/.env` via `ixora.sh` |
 
-`example.env` is the canonical template for local dev. Railway uses `example.env.railway`. The ixora-cli writes `~/.ixora/.env` programmatically during `ixora install`.
+`example.env` is the canonical template for local dev. Railway uses `example.env.railway`. The ixora-cli writes `~/.ixora/.env` programmatically during `ixora stack install`.
 
 Each table row declares **Contexts**: `local` (local Docker Compose), `railway` (Railway), `cli` (ixora-cli). A variable without a context tag is not read in that environment.
 
@@ -171,7 +171,7 @@ cp example.env.railway .env.railway
 
 ### ixora-cli
 
-**Env file**: `~/.ixora/.env` (written by `ixora install`, never edit by hand for credentials — use `ixora config`).
+**Env file**: `~/.ixora/.env` (written by `ixora stack install`, never edit by hand for credentials — use `ixora stack config`).
 
 **Also writes**:
 - `~/.ixora/ixora-systems.yaml` — per-system metadata for multi-system deployments
@@ -187,13 +187,14 @@ cp example.env.railway .env.railway
 
 ## ixora-cli-only Variables
 
-These are written to `~/.ixora/.env` by `ixora install` and are **not** used by the repo-based local Docker or Railway deployments.
+These are written to `~/.ixora/.env` by `ixora stack install` and are **not** used by the repo-based local Docker or Railway deployments.
 
 | Variable | Description | Example | Consumed by |
 |---|---|---|---|
-| `IXORA_PROFILE` | Deployment profile selected at install time (`single` or `multi`). | `multi` | `ixora.sh`, `ixora config` |
+| `IXORA_PROFILE` | Deployment profile selected at install time (`single` or `multi`). | `multi` | `ixora.sh`, `ixora stack config` |
 | `IXORA_VERSION` | Pinned image tag for `ghcr.io/ibmi-agi/ixora-*` images. | `v0.4.5` | generated `docker-compose.yml` |
-| `IXORA_PREVIOUS_VERSION` | Rollback target. Updated on every `ixora upgrade`. | `v0.4.4` | `ixora upgrade` |
+| `IXORA_PREVIOUS_VERSION` | Rollback target. Updated on every `ixora stack upgrade`. | `v0.4.4` | `ixora stack upgrade` |
+| `SYSTEM_<ID>_AGENTOS_KEY` | Optional AgentOS API key per system. Empty/absent → unauthenticated (local default). Read by `ixora <runtime>` commands when targeting that system. | `SYSTEM_DEFAULT_AGENTOS_KEY=...` | ported agno-cli runtime commands |
 | `SYSTEM_<ID>_HOST` | Per-system IBM i hostname. `<ID>` is the uppercased system id from `ixora-systems.yaml`. Injected into that system's MCP container as `DB2i_HOST` at runtime. | `SYSTEM_DEFAULT_HOST=pub400.com` | multi-compose template, MCP container |
 | `SYSTEM_<ID>_USER` | Per-system IBM i user profile. Injected as `DB2i_USER`. | `SYSTEM_DEFAULT_USER=MYUSER` | multi-compose template, MCP container |
 | `SYSTEM_<ID>_PASS` | Per-system IBM i password. Injected as `DB2i_PASS`. | `SYSTEM_DEFAULT_PASS=...` | multi-compose template, MCP container |
@@ -213,7 +214,7 @@ These are written to `~/.ixora/.env` by `ixora install` and are **not** used by 
 ### Where does ixora-cli write credentials?
 - Credentials: `~/.ixora/.env` as `SYSTEM_<ID>_*` keys.
 - System metadata (name, id, profile): `~/.ixora/ixora-systems.yaml`.
-- Never edit `~/.ixora/.env` for credentials by hand — use `ixora config` so the systems yaml stays in sync.
+- Never edit `~/.ixora/.env` for credentials by hand — use `ixora stack config` so the systems yaml stays in sync.
 
 ### How to add a new passthrough env var to compose
 1. Add the declaration to `ixora-cli/src/lib/templates/multi-compose.ts` under the `api` service environment block: `NEW_VAR: ${NEW_VAR:-default}`.

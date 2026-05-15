@@ -25,20 +25,20 @@ Systems are managed through the `ixora` CLI:
 
 ```bash
 # Initial setup creates the primary system
-ixora install
+ixora stack install
 
 # Add more systems
-ixora system add        # Interactive: hostname, credentials, agent profile
-ixora system add        # Add as many as needed
+ixora stack system add        # Interactive: hostname, credentials, agent profile
+ixora stack system add        # Add as many as needed
 
 # View configured systems
-ixora system list
+ixora stack system list
 
 # Remove a system
-ixora system remove <id>
+ixora stack system remove <id>
 
 # Restart to apply changes — compose auto-adapts to system count
-ixora restart
+ixora stack restart
 ```
 
 When only one system is configured, Ixora generates a standard single-service compose. When two or more systems are configured, it generates per-system MCP and API services, each on its own port.
