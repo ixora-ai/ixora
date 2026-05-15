@@ -59,7 +59,7 @@
       },
       {
         "id": "ibmi-agent-builder",
-        "label": "IBM i Database Agent Builder",
+        "label": "IBM i Agent Builder",
         "description": "Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the components API.",
         "dependencies": [],
         "gated_by": null

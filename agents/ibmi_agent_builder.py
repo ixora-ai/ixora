@@ -1,5 +1,5 @@
 """
-IBM i Database Agent Builder
+IBM i Agent Builder
 
 Helps users create custom IBM i database agents — introspects the target
 system, generates validated SQL-based YAML tool definitions, and registers
@@ -26,10 +26,9 @@ from learning import get_learning
 
 # Stable identifier — referenced by app/registry.py, the agent_builder.yaml
 # deployment profile, and agents/instructions/ibmi-agent-builder.md. The
-# user-facing brand is "IBM i Database Agent Builder" (see NAME); the id stays
-# put.
+# user-facing brand is "IBM i Agent Builder" (see NAME); the id stays put.
 AGENT_ID = "ibmi-agent-builder"
-NAME = system_agent_name("IBM i Database Agent Builder")
+NAME = system_agent_name("IBM i Agent Builder")
 
 DESCRIPTION = """\
 Helps users create new IBM i database agents by introspecting the target \
