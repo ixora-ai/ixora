@@ -136,9 +136,10 @@ _IBMI_KNOWLEDGE_DEPS: tuple[ComponentRef, ...] = (
 # Module order here defines the canonical order used by
 # _DEFAULT_AGENT_MODULE_ORDER below.
 _AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
-    ("agents.ibmi_assistant", "ibmi_assistant", _IBMI_KNOWLEDGE_DEPS),
-    ("agents.security_assistant", "security_assistant", _IBMI_KNOWLEDGE_DEPS),
-    ("agents.knowledge_agent", "knowledge_agent", ()),
+    ("agents.ibmi_agent", "ibmi_assistant", _IBMI_KNOWLEDGE_DEPS),
+    ("agents.ibmi_security_agent", "security_assistant", _IBMI_KNOWLEDGE_DEPS),
+    ("agents.ibmi_sysadmin_agent", "sysadmin_agent", _IBMI_KNOWLEDGE_DEPS),
+    ("agents.ibmi_knowledge_agent", "knowledge_agent", ()),
 ]
 
 # Env-gated optional agents — appended to _AGENT_MODULES when their flag is
@@ -147,7 +148,7 @@ _AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
 _ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], ...] = (
     (
         "enable_builder",
-        ("agents.agent_builder", "agent_builder_agent", ()),
+        ("agents.ibmi_agent_builder", "agent_builder_agent", ()),
     ),
 )
 
@@ -206,9 +207,10 @@ TEAMS: dict[str, ComponentSpec] = {
         "teams.ibmi_team",
         "ibmi_team",
         dependencies=(
-            _agent_ref("agents.ibmi_assistant"),
-            _agent_ref("agents.security_assistant"),
-            _agent_ref("agents.knowledge_agent"),
+            _agent_ref("agents.ibmi_agent"),
+            _agent_ref("agents.ibmi_security_agent"),
+            _agent_ref("agents.ibmi_sysadmin_agent"),
+            _agent_ref("agents.ibmi_knowledge_agent"),
             ref("knowledge", "ibmi-knowledge"),
             ref("knowledge", "security-knowledge"),
         ),
@@ -218,7 +220,7 @@ TEAMS: dict[str, ComponentSpec] = {
         "teams.multi_system_security",
         "multi_system_security_team",
         dependencies=(
-            _agent_ref("agents.security_assistant"),
+            _agent_ref("agents.ibmi_security_agent"),
             ref("knowledge", "security-knowledge"),
         ),
     ),
@@ -249,9 +251,10 @@ REGISTRY: dict[ComponentKind, dict[str, ComponentSpec]] = {
 # Keep stable ordering by module order, while keys come from AGENT_ID constants.
 # Env-gated agents from _ENV_GATED_AGENTS are appended in declaration order.
 _DEFAULT_AGENT_MODULE_ORDER: list[str] = [
-    "agents.ibmi_assistant",
-    "agents.security_assistant",
-    "agents.knowledge_agent",
+    "agents.ibmi_agent",
+    "agents.ibmi_security_agent",
+    "agents.ibmi_sysadmin_agent",
+    "agents.ibmi_knowledge_agent",
 ]
 
 for _flag, _entry in _ENV_GATED_AGENTS:

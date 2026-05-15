@@ -6,19 +6,20 @@ via the IBM i Agent Builder, or rehydrate them into the active registry.
 
 ## Why they aren't registered
 
-Ixora ships a small, opinionated set of 4 reference agents:
+Ixora ships a small, opinionated set of 5 reference agents:
 
 | Agent | Pattern |
 |---|---|
-| `ibmi-assistant` | Generalist: tool composition (SQL + PASE/CL + web + docs via providers) |
+| `ibmi-agent` | Generalist: tool composition (SQL + PASE/CL + web + docs via providers) |
+| `ibmi-security-agent` | Knowledge-grounded domain specialist |
+| `ibmi-sysadmin-agent` | Combined ops agent — jobs, performance, PTFs, CVEs (consolidates `system_health`, `work_management`, `system_config` cookbook examples) |
 | `ibmi-knowledge-agent` | RAG retrieval agent (also used as sub-agent behind a ContextProvider) |
-| `ibmi-security-assistant` | Knowledge-grounded domain specialist |
 | `ibmi-agent-builder` | Meta-agent for scaffolding new agents and SQL YAML tools |
 
 The cookbook agents previously shipped as defaults were narrow IBM i
 sub-domain specialists. Their surface area is now covered by the
-generalist **IBM i Assistant** + targeted YAML tools authored via the
-**Agent Builder**.
+generalist **IBM i Agent**, the consolidated **Sys Admin Agent**, and
+targeted YAML tools authored via the **Agent Builder**.
 
 ## Inventory
 

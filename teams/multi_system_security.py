@@ -24,7 +24,7 @@ from agents.config import (
     DEFAULT_TEAM_MODEL_ID,
     SQL_TOOLS,
 )
-from agents.security_assistant import security_assistant
+from agents.ibmi_security_agent import security_assistant
 from agents.utils.multi_system import (
     acquire_system_tokens,
     create_system_mcp_tools,

@@ -6,7 +6,7 @@ system, generates validated SQL-based YAML tool definitions, and registers
 agent configurations via the AgentOS components API. Local-only — requires
 the ``ibmi`` CLI.
 
-Test: uv run python -m agents.agent_builder
+Test: uv run python -m agents.ibmi_agent_builder
 """
 
 from agno.agent import Agent

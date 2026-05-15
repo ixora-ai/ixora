@@ -20,7 +20,7 @@ remotes:
     name: "Local"
     base_url: http://agentos-api:8000
     agent_ids:
-      - ibmi-security-assistant
+      - ibmi-security-agent
       - ibmi-system-health
       - ibmi-db-explorer
       - ibmi-db-performance

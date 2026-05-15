@@ -2,7 +2,7 @@
 
 ## Overview
 
-- **Agent ID:** `ibmi-sysadmin`
+- **Agent ID:** `ibmi-sysadmin-agent`
 - **Name:** IBM i SQL Services Explorer
 - **Domain:** System Administration / Service Discovery
 - **Learning Namespace:** `sysadmin`

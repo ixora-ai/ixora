@@ -31,7 +31,7 @@ defaults:
   embedding_provider: "openai"
 
 agents:                    # Per-agent overrides (optional)
-  ibmi-security-assistant:
+  ibmi-security-agent:
     model: "anthropic:claude-opus-4-6"
 ```
 
@@ -158,7 +158,7 @@ ixora/
 │   ├── base.py                         # Defaults, model config helpers
 │   ├── config.py                       # Agent constants (model IDs, tool lists)
 │   ├── instructions/                   # Markdown mission files per agent
-│   │   ├── ibmi-security-assistant.md
+│   │   ├── ibmi-security-agent.md
 │   │   ├── ibmi-system-health.md
 │   │   ├── ibmi-db-explorer.md
 │   │   ├── ibmi-db-performance.md
@@ -171,15 +171,12 @@ ixora/
 │   │   ├── common.py                   # Shared instruction blocks, build_instructions()
 │   │   ├── toolsets.py                 # ixora_tools(), collect_tools()
 │   │   └── web_context.py              # web_tools(), web_instructions() — Parallel.ai sub-agent
-│   ├── security_assistant.py           # IBM i Security Agent
-│   ├── system_health.py                # System Health Agent
-│   ├── db_explorer.py                  # Database Explorer
-│   ├── db_performance.py               # DB Performance Agent
-│   ├── work_management.py              # Work Management Agent
-│   ├── system_config.py                # System Configuration Agent
-│   ├── sql_service_guide.py            # SQL Service Guide
-│   ├── text2sql.py                     # Text-to-SQL Agent
-│   └── knowledge_agent.py             # IBM i Knowledge Agent
+│   ├── ibmi_agent.py                   # IBM i Agent (generalist)
+│   ├── ibmi_security_agent.py          # IBM i Security Agent
+│   ├── ibmi_sysadmin_agent.py          # IBM i Sys Admin Agent (jobs, perf, PTFs, CVEs)
+│   ├── ibmi_knowledge_agent.py         # IBM i Knowledge Agent (RAG)
+│   ├── ibmi_agent_builder.py           # IBM i Agent Builder (env-gated)
+│   └── cookbook/                       # Unregistered reference examples
 ├── teams/
 │   ├── ibmi_team.py                    # Coordinator team (9 specialists)
 │   └── multi_system_security.py        # Dynamic multi-system security team

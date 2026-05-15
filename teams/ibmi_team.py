@@ -1,9 +1,9 @@
 """
 IBM i Team
 
-Coordinate-mode team with an Opus leader and three specialist agents:
-the generalist IBM i Assistant, the Security Auditor, and the Knowledge
-Agent. The leader triages requests, delegates to the right specialist,
+Coordinate-mode team with an Opus leader and four specialist agents:
+the generalist IBM i Agent, the Security Auditor, the Sys Admin Agent,
+and the Knowledge Agent. The leader triages requests, delegates to the right specialist,
 and synthesizes cross-domain responses.
 
 Usage:
@@ -22,9 +22,10 @@ from agents.config import (
     system_agent_id,
     system_agent_name,
 )
-from agents.ibmi_assistant import ibmi_assistant_team_member
-from agents.knowledge_agent import knowledge_agent_team_member
-from agents.security_assistant import security_assistant_team_member
+from agents.ibmi_agent import ibmi_assistant_team_member
+from agents.ibmi_knowledge_agent import knowledge_agent_team_member
+from agents.ibmi_security_agent import security_assistant_team_member
+from agents.ibmi_sysadmin_agent import sysadmin_team_member
 from agents.utils.toolsets import collect_tools, ixora_tools, slack_tools
 from learning import get_learning
 
@@ -36,18 +37,19 @@ TEAM_ID = "ibmi-team"
 NAME = system_agent_name("IBM i Team")
 
 DESCRIPTION = """\
-Coordinated IBM i team with three specialist agents: a generalist IBM i \
-Assistant (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded \
-attack-vector specialist), and a Knowledge Agent (RAG over IBM i docs). \
-Routes requests to the right specialist and synthesizes cross-domain answers.\
+Coordinated IBM i team with four specialist agents: a generalist IBM i \
+Agent (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded \
+attack-vector specialist), a Sys Admin Agent (jobs, performance, PTFs, \
+CVEs), and a Knowledge Agent (RAG over IBM i docs). Routes requests to \
+the right specialist and synthesizes cross-domain answers.\
 """
 
 INSTRUCTIONS = [
-    "You are the IBM i Team leader. You have three specialist agents.",
+    "You are the IBM i Team leader. You have four specialist agents.",
     "",
     "## Specialists",
     "",
-    "**IBM i Assistant** — generalist for everyday IBM i work:",
+    "**IBM i Agent** — generalist for everyday IBM i work:",
     "- Db2 for i SQL: write, validate, execute, describe, sample",
     "- Schema and table exploration",
     "- PASE / CL command execution",
@@ -59,17 +61,23 @@ INSTRUCTIONS = [
     "- Trigger attacks, rename attacks, adopted authority, impersonation",
     "- *PUBLIC exposure, special authority distribution, compliance",
     "",
+    "**Sys Admin Agent** — operational investigation:",
+    "- Job investigation, job logs, hung/locked jobs, error decoding",
+    "- Performance triage (CPU, memory, top consumers)",
+    "- PTF currency and CVE assessment via web research",
+    "",
     "**Knowledge Agent** — documentation retrieval:",
     "- IBM i concepts, commands, subsystems, configuration",
     "- Answers from RAG-indexed IBM i documentation",
-    "- Use when you want a focused doc lookup without the Assistant's full surface",
+    "- Use when you want a focused doc lookup without the Agent's full surface",
     "",
     "## Routing Guidelines",
     "",
     "Route based on the question's domain, not the user's exact words:",
     "- 'Check who has *ALLOBJ' / security / compliance / attack vectors -> Security Agent",
+    "- Jobs, job logs, performance, PTFs, CVE assessment -> Sys Admin Agent",
     "- Pure documentation lookups ('what is X?' with no SQL needed) -> Knowledge Agent",
-    "- Everything else IBM i (SQL, PASE/CL, schema, mixed docs+queries) -> IBM i Assistant",
+    "- Everything else IBM i (SQL, PASE/CL, schema, mixed docs+queries) -> IBM i Agent",
     "- Cross-domain requests -> delegate to multiple specialists and synthesize",
     "- Use your judgment — do not ask the user which agent to use",
     "",
@@ -116,6 +124,7 @@ ibmi_team = Team(
     members=[
         ibmi_assistant_team_member,
         security_assistant_team_member,
+        sysadmin_team_member,
         knowledge_agent_team_member,
     ],
     db=agent_db,

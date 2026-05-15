@@ -435,7 +435,7 @@ reusable procedures. Fewer, deeper agents beat many shallow ones.
 | **Work Management** | `ibmi-work-management` | 15 + Exa | troubleshooting, sql-error-diagnosis | Manage jobs, locks, spool files, and operations |
 | **System Config** | `ibmi-system-config` | 15 + Exa | ptf-assessment | Understand system setup, PTFs, and maintenance |
 | **SQL Service Guide** | `ibmi-sql-service-guide` | 15 | sql-service-discovery | Help users discover and learn SQL Services |
-| **Security** | `ibmi-security-assistant` | 25 | authority-exposure, attack-vectors, system-audit, audit-journal-analysis | Investigate security posture across all domains |
+| **Security** | `ibmi-security-agent` | 25 | authority-exposure, attack-vectors, system-audit, audit-journal-analysis | Investigate security posture across all domains |
 | **Knowledge** | `ibmi-knowledge-agent` | ~10 | — | Search curated documentation and knowledge bases |
 
 ### Tool Allocation Rules
