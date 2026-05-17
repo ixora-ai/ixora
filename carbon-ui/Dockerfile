@@ -12,6 +12,7 @@ COPY package*.json ./
 COPY pnpm-lock.yaml* ./
 
 # Install dependencies
+RUN pnpm add --allow-build=esbuild esbuild
 RUN pnpm install --frozen-lockfile
 
 # Copy application files (node_modules excluded via .dockerignore)

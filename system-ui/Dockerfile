@@ -1,7 +1,8 @@
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
+RUN pnpm add --allow-build=esbuild esbuild
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
