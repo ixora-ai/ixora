@@ -28,6 +28,13 @@ Before implementing:
 
 Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
 
+**When the user says "just X", do only X and stop** — output the literal deliverable, not a generalization of it:
+- Asked to *print/show* a command → print it. Never wrap it in a script or helper.
+- Asked to edit a skill/config → change only the named lines. Don't add new config sections/options or expand a skill's tool surface beyond the ask.
+- Asked to make instructions less prescriptive → cut content; don't rewrite into something longer.
+
+If you think more is warranted, propose it in one sentence instead of building it.
+
 ## 3. Surgical Changes
 
 **Touch only what you must. Clean up only your own mess.**
@@ -83,6 +90,10 @@ The agent two-variant pattern (main + team-member deep-copy) is documented in [`
 
 Model config priority: `agent_models.yaml` per-agent overrides → env vars (`IXORA_AGENT_MODEL`, `IXORA_TEAM_MODEL`) → defaults (`claude-sonnet-4-6`, `claude-haiku-4-5`).
 
+## Ixora / MCP / CLI Topology
+
+The ixora CLI, the ibmi CLI, and the MCP endpoint are facets of **one configured instance** — not separate systems. The CLI talks to the same AgentOS instance ixora exposes via MCP; MCP only changes *where* a `run_tool` call is routed (to the MCP server vs. executed directly), not *whether* a separate backend exists — keep a single `run_tool`. Use the **ibmi CLI shipped with the container** for IBM i work (it targets the ixora-configured system) and the **ixora CLI** for ixora. Confirm topology via the `use-ixora` skill before hunting for a separate MCP server or container.
+
 ## Local Development
 
 ```bash
@@ -124,6 +135,10 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 
 **When multiple paths exist** — CLI vs MCP vs API; sandbox vs real install; static vs `ibmi` MCP mode — name the chosen path before tooling up, rather than picking silently. Mid-flight redirects are the most common interrupt mode in this repo.
 
+**Scope every search and read to the target the user named.** When the user points at a specific repo, directory, venv, skill, or subsystem, search only there — never fall back to a whole-filesystem scan. Use the local project venv, not global/miniforge installs, unless told otherwise. When the named target is ambiguous (which skill? which API?), echo back the exact path/component you're about to open before reading.
+
+**Act before investigating.** For "how do I" / "add a way to X" / "just do X" requests, take the simplest direct action first; open source or test files only if that fails — asked for a prompt, return the prompt rather than reading the code that consumes it. When a debugging hypothesis or probe stops being productive, stop and confirm direction instead of chasing it; if a run is a dead end, file an issue for the record. And **perform git/ops actions yourself** — when asked to pull, checkout, commit, push, push a tag, or restart a service, run the exact operation and complete the full sequence ("checkout, apply edits, commit" = all three) rather than printing a command for the user. Use the literal verb: `checkout` ≠ `reset` (the global git push-permission rules still apply).
+
 **Validation gate before commit** — `make lint` (ruff format check + ruff check + mypy), `make test-cov` (tier 1 + 3 with the 85% gate), `make test-integration` (tier 2 against `docker compose up -d agentos-db`). The same gates run in CI; a green local pass is the point of confidence.
 
 Other invariants: use `gh` for all GitHub operations, `uv run` for every Python command, regenerate `tools/toolsets.json` after editing any `tools/*.yaml`. `make help` lists every target.
@@ -142,6 +157,7 @@ Other invariants: use `gh` for all GitHub operations, `uv run` for every Python 
 - Line length 88 (ruff + mypy in `pyproject.toml`)
 - MCP URL: `http://ibmi-mcp-server:3010/mcp` in Docker; `cli.py` overrides to `localhost`
 - `.project/` is gitignored scratch; `_archive/` holds experimental agents not in the main inventory
+- Generated artifacts go in dedicated dirs, never the repo root: project docs/HTML → `.project/docs` and `.project/html`; ixora instruction `.md` files → `~/.ixora/`. If no destination is given, find an existing docs dir before defaulting to root.
 
 ## Detailed Docs
 
