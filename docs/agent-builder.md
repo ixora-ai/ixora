@@ -154,6 +154,88 @@ picker until re-published.
 
 Standard agent pattern combining both toolkits. `AGENT_ID = "ibmi-agent-builder"`, registered conditionally in `app/registry.py`.
 
+## First-class create surface — `POST /agents:apply`
+
+Besides the conversational builder, agents can be defined declaratively in a
+small, git-committable manifest and applied via a single HTTP endpoint —
+`POST /agents:apply` (mounted by `app/agents_builder_router.py`). This is the
+server side of the `ixora agents create|apply|update|delete` CLI. The endpoint
+expands the **friendly manifest** into the same agno component config the
+builder assembles (it reuses the helpers in `agents/tools/builder.py`), writes
+any IBM i SQL tools to `user_tools/<id>/tools.yaml`, and persists the component
+via the agno `db` layer directly — no self-HTTP round-trip, no restart
+(DB-backed agents rehydrate per run via `Agent.from_dict`).
+
+It inherits the app-wide `APIKeyAuthMiddleware` like agno's own `/components`
+route (no extra route-level scope — that would 403 the local unauthenticated
+stack, which is the primary path).
+
+### Manifest (`*.agent.yaml`)
+
+```yaml
+kind: Agent                       # optional; only Agent in v1
+id: active-jobs-monitor           # stable id = component_id = agent_id; defaults to slug(name)
+name: Active Jobs Monitor
+description: Monitors active jobs on IBM i
+model: anthropic:claude-sonnet-4-6   # "provider:id"
+db: agentos-db                    # optional; defaults to the registry primary db
+stage: published                  # published | draft (default published)
+instructions: |
+  You are an IBM i operations assistant. Prefer named SQL tools.
+toolsets: [daily_health, db_performance]   # curated toolset names (validated)
+ibmiTools:                        # each entry: a tools-file mapping OR an inline tool def
+  - long_running_sql:             # inline (sql-tools-config schema: statement/parameters/security)
+      source: default
+      description: SQL running longer than :seconds seconds
+      statement: |
+        SELECT JOB_NAME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) x
+        WHERE V_ELAPSED_TIME > :seconds FETCH FIRST :limit ROWS ONLY
+      parameters:
+        - { name: seconds, type: integer, default: 5,  min: 1 }
+        - { name: limit,   type: integer, default: 25, min: 1, max: 200 }
+      security: { readOnly: true }
+options:                          # optional agno knobs (the 5-section form)
+  num_history_runs: 3
+  enable_agentic_memory: true
+metadata: { owner: ops-team }
+```
+
+The CLI reads any `--ibmi-tools <file>` / `ibmiTools` file refs and ships their
+**contents** in the request body (never relies on a shared filesystem), so the
+same manifest works against the local stack and a remote `--url` target.
+
+### Modes & idempotency
+
+| `mode` | Behavior |
+|---|---|
+| `create` | 409 if `id` already exists; else create. |
+| `apply` | Upsert: absent → create; present → new config version **only on a real diff** (identical re-apply is a no-op, `action: "unchanged"`). Never duplicates a component. |
+| `update` | 404 if absent; else **sparse merge** — only the fields you send overwrite the current config (honors `ixora agents update <id> --stage draft`). The merge base is the component's **current (published) config**; a prior `--stage draft` edit creates a separate draft version that isn't promoted to current until re-published (agno's draft/current model). |
+
+`DELETE /agents/{id}` removes the component (204; 404 if absent).
+
+> **Tool consumption:** `user_tools/<id>/tools.yaml` is read by the bundled
+> `ibmi` CLI (`IBMiCLITools`) on the next run — only when `IXORA_CLI_MODE=true`.
+> With the default MCP path (`IXORA_CLI_MODE=false`), custom user tools are
+> written and wired into the config but invoked through the MCP server, not
+> the user-tools file.
+
+### CLI (`@ibm/ixora`)
+
+```bash
+ixora agents create -f active-jobs-monitor.agent.yaml      # imperative (409 if exists)
+ixora agents create < active-jobs-monitor.agent.yaml       # stdin
+ixora agents create --name "Monitor" --model anthropic:claude-sonnet-4-6 \
+  --instructions "..." --toolsets daily_health --ibmi-tools ./tools/active-jobs.yaml
+ixora agents apply  -f ./agents/                           # directory of *.agent.yaml
+ixora agents update active-jobs-monitor --stage draft      # sparse field edit
+ixora agents delete active-jobs-monitor
+```
+
+The system-prompt flag is `--instructions` (the global `-s, --system` already
+selects the target AgentOS system). Add `--dry-run` to any verb to print the
+resolved spec as JSON without calling the server.
+
 ## Deployment profile
 
 `app/config/deployments/agent_builder.yaml` ships **only** this agent — select
