@@ -16,7 +16,7 @@ import logging
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 from agno.exceptions import AgentRunException
@@ -29,6 +29,7 @@ from agents.config import (
     USER_TOOLS_DIR,
 )
 from agents.utils.tools import (
+    ToolInventoryEntry,
     get_toolsets,
     get_toolsets_inventory,
     get_toolsets_metadata,
@@ -805,7 +806,12 @@ class IBMiCLITools(Toolkit):
         resolved_toolsets, _allowed, extra_inventory = self._resolve_scope(run_context)
 
         if resolved_toolsets:
-            return self._list_tools_from_scope(list(resolved_toolsets), start=start)
+            # Mixed scope (curated toolsets + the agent's own YAML tools): list
+            # BOTH. Passing extra_inventory merges the per-component extras in
+            # so they aren't hidden behind the toolset branch.
+            return self._list_tools_from_scope(
+                list(resolved_toolsets), start=start, extra_inventory=extra_inventory
+            )
 
         if extra_inventory:
             inventory = sorted(
@@ -918,8 +924,15 @@ class IBMiCLITools(Toolkit):
         toolsets: list[str],
         *,
         start: float,
+        extra_inventory: tuple[dict[str, Any], ...] = (),
     ) -> Envelope:
-        """Enumerate tools from one or more named toolsets."""
+        """Enumerate tools from one or more named toolsets.
+
+        When ``extra_inventory`` is supplied (the per-component custom YAML
+        tools from :meth:`_resolve_scope`), its entries are merged in — by name,
+        toolset tools winning on a clash — so an agent scoped with *both*
+        curated toolsets and its own tools sees all of them.
+        """
         try:
             inventory = get_toolsets_inventory(*toolsets)
         except KeyError as exc:
@@ -936,12 +949,20 @@ class IBMiCLITools(Toolkit):
                 elapsed_ms=(time.monotonic() - start) * 1000,
             )
 
+        if extra_inventory:
+            seen = {t.get("name") for t in inventory}
+            for entry in extra_inventory:
+                name = entry.get("name")
+                if isinstance(name, str) and name not in seen:
+                    inventory.append(cast(ToolInventoryEntry, dict(entry)))
+                    seen.add(name)
+
         inventory.sort(key=lambda t: t["name"])
 
         return _python_success_envelope(
             "list_tools",
             data={
-                "source": "scope",
+                "source": "scope+extras" if extra_inventory else "scope",
                 "toolsets": list(toolsets),
                 "tools": inventory,
             },
