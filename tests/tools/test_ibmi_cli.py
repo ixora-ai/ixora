@@ -213,6 +213,59 @@ def test_list_tools_from_scope_unified_shape(scoped_toolkit: IBMiCLITools) -> No
     assert env["ixora"]["source"] == "python"
 
 
+def test_list_tools_merges_toolsets_and_extras(toolkit: IBMiCLITools) -> None:
+    """Mixed scope lists BOTH the curated toolset tools and the agent's own
+    YAML tools.
+
+    Regression: a builder-created agent scoped with both ``ibmi_toolsets`` and
+    ``ibmi_extra_tools`` used to see only the toolset's tools — ``list_tools``
+    returned early on the toolset branch and hid the per-component extras, so
+    the agent could never discover (and therefore never run) its custom tools.
+    """
+    ctx = _ctx(
+        {
+            "ibmi_toolsets": ["performance"],
+            "ibmi_extra_tools": ["my_custom_tool"],
+            "ibmi_extra_inventory": [
+                {
+                    "name": "my_custom_tool",
+                    "description": "A custom YAML tool",
+                    "parameters": ["limit"],
+                }
+            ],
+        }
+    )
+    env = toolkit.list_tools(run_context=ctx)
+
+    assert env["ok"] is True
+    assert env["data"]["source"] == "scope+extras"
+    names = [t["name"] for t in env["data"]["tools"]]
+    assert "my_custom_tool" in names  # the custom tool is surfaced...
+    assert len(names) > 1  # ...alongside the curated toolset's tools
+    assert env["meta"]["rows"] == len(names)
+
+
+def test_list_tools_explicit_toolset_does_not_merge_extras(
+    toolkit: IBMiCLITools,
+) -> None:
+    """An explicit ``toolsets=`` query stays pure — extras only merge on the
+    zero-arg scope fallback."""
+    ctx = _ctx(
+        {
+            "ibmi_toolsets": ["performance"],
+            "ibmi_extra_tools": ["my_custom_tool"],
+            "ibmi_extra_inventory": [
+                {"name": "my_custom_tool", "description": "x", "parameters": []}
+            ],
+        }
+    )
+    env = toolkit.list_tools(toolsets=["performance"], run_context=ctx)
+
+    assert env["ok"] is True
+    assert env["data"]["source"] == "scope"
+    assert "my_custom_tool" not in [t["name"] for t in env["data"]["tools"]]
+
+
 # ---------------------------------------------------------------------
 # §E.1  list_toolsets — toolset-level metadata enumeration
 # ---------------------------------------------------------------------
