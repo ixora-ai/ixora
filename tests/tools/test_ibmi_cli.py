@@ -266,6 +266,35 @@ def test_list_tools_explicit_toolset_does_not_merge_extras(
     assert "my_custom_tool" not in [t["name"] for t in env["data"]["tools"]]
 
 
+def test_list_tools_extra_name_collision_keeps_toolset_entry(
+    toolkit: IBMiCLITools,
+) -> None:
+    """When an extra shares a name with a curated toolset tool, the toolset
+    entry wins and the tool is not duplicated (dedupe on merge)."""
+    ctx = _ctx(
+        {
+            "ibmi_toolsets": ["performance"],
+            "ibmi_extra_tools": ["system_status"],  # collides with a real tool
+            "ibmi_extra_inventory": [
+                {
+                    "name": "system_status",
+                    "description": "SHOULD_NOT_WIN",
+                    "parameters": [],
+                }
+            ],
+        }
+    )
+    env = toolkit.list_tools(run_context=ctx)
+
+    assert env["ok"] is True
+    assert env["data"]["source"] == "scope+extras"
+    names = [t["name"] for t in env["data"]["tools"]]
+    assert names.count("system_status") == 1  # not duplicated
+    entry = next(t for t in env["data"]["tools"] if t["name"] == "system_status")
+    assert entry.get("description") != "SHOULD_NOT_WIN"  # toolset entry wins
+    assert env["meta"]["rows"] == len(set(names))  # no row inflation
+
+
 # ---------------------------------------------------------------------
 # §E.1  list_toolsets — toolset-level metadata enumeration
 # ---------------------------------------------------------------------
