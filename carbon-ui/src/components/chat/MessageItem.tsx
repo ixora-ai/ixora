@@ -81,13 +81,16 @@ const AgentMessage = ({ message }: MessageProps) => {
         </div>
       )
     }
-  } else {
+  } else if (!hasToolCalls) {
+    // No content, no audio, no tools — genuinely still thinking.
     messageContent = (
       <div className="ai-placeholder">
         <AgentThinkingLoader />
       </div>
     )
   }
+  // else: tool_calls are rendered below by <InlineToolCalls /> — they convey
+  // the assistant's activity, no separate "thinking" spinner needed.
 
   return (
     <div className="bot-msg-section">

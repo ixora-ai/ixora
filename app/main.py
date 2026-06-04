@@ -17,6 +17,7 @@ import app._startup as _startup  # noqa: F401  # Early-boot patches and log conf
 from app.factory import create_agent_os
 from app.mcp_async import register_async_tools
 from auth.connections_router import connections_router
+from auth.dashboard_router import dashboard_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 from config import settings
@@ -48,6 +49,8 @@ base_app.add_middleware(
 base_app.include_router(auth_router)
 
 base_app.include_router(connections_router)
+
+base_app.include_router(dashboard_router)
 
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)

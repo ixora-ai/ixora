@@ -5,6 +5,7 @@ import type { CarbonIconType } from '@carbon/icons-react'
 import {
   Home,
   Chat,
+  Dashboard,
   IbmWatsonStudio,
   DataBase,
   Cognitive,
@@ -47,6 +48,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { label: 'Home', href: '/', icon: Home },
   { label: 'Chat', href: '/chat', icon: Chat },
+  { label: 'Dashboard', href: '/dashboard', icon: Dashboard },
   { label: 'Studio', href: '/studio', icon: IbmWatsonStudio },
   { label: 'Knowledge', href: '/knowledge', icon: DataBase },
   { label: 'Memory', href: '/memory', icon: Cognitive },
