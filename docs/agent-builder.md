@@ -204,21 +204,54 @@ The CLI reads any `--ibmi-tools <file>` / `ibmiTools` file refs and ships their
 **contents** in the request body (never relies on a shared filesystem), so the
 same manifest works against the local stack and a remote `--url` target.
 
+The manifest schema is **strict** (`extra="forbid"` on `ApplyAgentRequest`): an
+unknown or typo'd top-level key (e.g. `instructionz`) is **rejected**, not
+silently dropped — the server returns 422 and the CLI catches it client-side
+first (`Unknown field(s) in manifest: …`). `model` must be `provider:id` with
+both halves non-empty (a bad value → 400). `toolsets` and each `ibmiTools` entry
+are validated too: an entry missing `source`/`description`, or carrying an
+unknown field, is rejected with a precise JSON path (`tools.<name>: 'source' is
+a required property`); a malformed/non-mapping entry is rejected client-side.
+
 ### Modes & idempotency
 
 | `mode` | Behavior |
 |---|---|
 | `create` | 409 if `id` already exists; else create. |
-| `apply` | Upsert: absent → create; present → new config version **only on a real diff** (identical re-apply is a no-op, `action: "unchanged"`). Never duplicates a component. |
-| `update` | 404 if absent; else **sparse merge** — only the fields you send overwrite the current config (honors `ixora agents update <id> --stage draft`). The merge base is the component's **current (published) config**; a prior `--stage draft` edit creates a separate draft version that isn't promoted to current until re-published (agno's draft/current model). |
+| `apply` | Upsert: absent → create; present → new config version **only on a real diff** — `action: "unchanged"` is returned only when the resolved config bytes **and** the requested `stage` both match the current version (re-applying the same config at a different stage writes a new version). Never duplicates a component. |
+| `update` | 404 if absent; else **sparse merge** — only the fields you send overwrite the current config (honors `ixora agents update <id> --stage draft`). Empty values for sent fields (e.g. `name: ""`) are rejected, and an invalid `stage` returns **400** (not 500). The merge base is the component's **current (published) config**; a prior `--stage draft` edit creates a separate draft version that isn't promoted to current until re-published (agno's draft/current model). |
 
-`DELETE /agents/{id}` removes the component (204; 404 if absent).
+`DELETE /agents/{id}` **hard-deletes** the component (204; 404 if absent) so the
+id is fully freed for reuse, and also removes the on-disk tool scope at
+`user_tools/<id>/` so a future agent reusing the id can't inherit stale tools.
 
-> **Tool consumption:** `user_tools/<id>/tools.yaml` is read by the bundled
-> `ibmi` CLI (`IBMiCLITools`) on the next run — only when `IXORA_CLI_MODE=true`.
-> With the default MCP path (`IXORA_CLI_MODE=false`), custom user tools are
-> written and wired into the config but invoked through the MCP server, not
-> the user-tools file.
+### Response
+
+`POST /agents:apply` returns:
+
+```json
+{
+  "component_id": "active-jobs-monitor",
+  "stage": "published",
+  "version": 1,
+  "action": "created",          // created | updated | unchanged
+  "config_keys": ["db", "dependencies", "instructions", "model", "name", "tools"],
+  "stripped_overrides": [],       // option keys rejected as protected (tools/dependencies/db)
+  "tools_written": 0              // IBM i SQL tools written to user_tools/<id>/tools.yaml
+}
+```
+
+The CLI surfaces `tools_written` and `stripped_overrides` in its human output
+and never prints `version=null`.
+
+> **Tool consumption:** an apply/builder-created agent is DB-backed and
+> rehydrated per run via `Agent.from_dict` onto the bundled `ibmi` CLI toolkit
+> (`IBMiCLITools`) by `IxoraRegistry` — so its custom `user_tools/<id>/tools.yaml`
+> tools are consumed **regardless of `IXORA_CLI_MODE`** (that flag only switches
+> registry-*defined* agents between MCP and the CLI). When an agent has both
+> curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**
+> (`source: "scope+extras"`); a custom tool whose name collides with a curated
+> toolset tool loses to the toolset entry.
 
 ### CLI (`@ibm/ixora`)
 
