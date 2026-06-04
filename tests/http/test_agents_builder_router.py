@@ -98,6 +98,28 @@ def test_create_new_builds_agno_config(client, monkeypatch):
     assert cfg["db"]["id"] == "agentos-db"
 
 
+def test_create_with_options_passthrough(client, monkeypatch):
+    """create-mode ``options`` splits into named builder kwargs + arbitrary
+    agno passthrough (config_overrides). Mirrors the update-path coverage in
+    ``test_update_options_and_db`` for the create path the CLI ``--options``
+    flag exercises.
+    """
+    db = mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "name": "Configured Agent",
+            "mode": "create",
+            "model": _MODEL,
+            "options": {"num_history_runs": 5, "markdown": True},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    cfg = db.create_component_with_config.call_args.kwargs["config"]
+    assert cfg["num_history_runs"] == 5  # known builder option → named kwarg
+    assert cfg["markdown"] is True  # unknown option → passthrough override
+
+
 def test_create_duplicate_returns_409(client, monkeypatch):
     mock_db(monkeypatch, existing={"component_id": "active-jobs-monitor"})
     resp = client.post(
