@@ -37,7 +37,7 @@ from agno.db.base import ComponentType as DbComponentType
 # the integration rehydration test fails loudly.
 from agno.os.routers.components.components import _resolve_db_in_config
 from fastapi import APIRouter, HTTPException, Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
 from agents.tools.builder import (
@@ -77,7 +77,14 @@ _VALID_STAGES: tuple[str, ...] = ("published", "draft")
 
 class ApplyAgentRequest(BaseModel):
     """Friendly agent manifest. All fields optional so a sparse ``update`` can
-    use ``model_fields_set`` to touch only what the caller provided."""
+    use ``model_fields_set`` to touch only what the caller provided.
+
+    ``extra="forbid"`` so an unknown/typo'd key (e.g. ``instructionz``) is
+    rejected with a 422 rather than silently dropped — the CLI catches this
+    client-side first, this guards every other caller.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     kind: str = "Agent"
     id: str | None = None

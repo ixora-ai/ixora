@@ -461,6 +461,17 @@ def test_invalid_mode_400(client, monkeypatch):
     assert "mode must be" in resp.json()["detail"]
 
 
+def test_unknown_manifest_key_422(client, monkeypatch):
+    # extra='forbid' → a typo'd/unknown top-level key is rejected, not silently
+    # dropped (which would yield a misconfigured agent).
+    mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={"name": "Foo", "mode": "create", "instructionz": "typo"},
+    )
+    assert resp.status_code == 422
+
+
 # --------------------------------------------------------------------------
 # edge cases (second-pass review)
 # --------------------------------------------------------------------------
