@@ -546,3 +546,34 @@ async def delete_agent(
 ) -> None:
     """Delete a DB-backed agent component."""
     await asyncio.to_thread(_delete_agent_sync, component_id)
+
+
+def _list_toolsets_sync() -> list[dict[str, Any]]:
+    from agents.utils.tools import get_toolsets_metadata, list_toolsets
+
+    return get_toolsets_metadata(*list_toolsets())
+
+
+def _get_toolset_sync(name: str) -> dict[str, Any]:
+    from agents.utils.tools import get_toolset_raw
+
+    try:
+        return get_toolset_raw(name)
+    except KeyError:
+        raise HTTPException(
+            status_code=404, detail=f"Toolset '{name}' not found"
+        ) from None
+
+
+@agents_builder_router.get("/toolsets")
+async def list_toolsets_route() -> list[dict[str, Any]]:
+    """List the curated IBM i toolset catalog (name, title, description, tool_count)."""
+    return await asyncio.to_thread(_list_toolsets_sync)
+
+
+@agents_builder_router.get("/toolsets/{name}")
+async def get_toolset_route(
+    name: str = Path(description="Toolset name"),
+) -> dict[str, Any]:
+    """Return one toolset's raw entry (tools, source, title, description, tool_metadata)."""
+    return await asyncio.to_thread(_get_toolset_sync, name)

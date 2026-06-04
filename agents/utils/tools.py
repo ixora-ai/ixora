@@ -124,6 +124,15 @@ def get_toolset_metadata(name: str) -> dict[str, Any]:
     }
 
 
+def get_toolset_raw(name: str) -> dict[str, Any]:
+    """Return the raw toolsets.json entry for a toolset.
+
+    Contains ``tools``, ``source``, ``title``, ``description`` and
+    ``tool_metadata`` exactly as stored. Raises ``KeyError`` if not found.
+    """
+    return {key: value for key, value in _TOOLSETS[name].items()}
+
+
 def get_toolsets_metadata(*names: str) -> list[dict[str, Any]]:
     """Combine multiple toolsets into a deduplicated metadata list.
 
