@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import shutil
 from typing import Any
 
 import yaml
@@ -127,7 +128,8 @@ def _validate_db_id(db_id: str) -> None:
 
     available = [getattr(d, "id", None) for d in create_db_entries()]
     if db_id not in available:
-        raise _bad_request(f"Unknown db {db_id!r}. Available: {available}.")
+        names = ", ".join(a for a in available if a)
+        raise _bad_request(f"Unknown db {db_id!r}. Available: {names}.")
 
 
 def _validate_toolsets(toolsets: list[str]) -> None:
@@ -137,7 +139,8 @@ def _validate_toolsets(toolsets: list[str]) -> None:
     unknown = [ts for ts in toolsets if ts not in available]
     if unknown:
         raise _bad_request(
-            f"Unknown toolsets: {unknown}. Available: {sorted(available)}."
+            f"Unknown toolsets: {', '.join(unknown)}. "
+            f"Available: {', '.join(sorted(available))}."
         )
 
 
@@ -249,10 +252,6 @@ def _build_full_config(
     if not name:
         raise _bad_request("'name' is required.")
 
-    stage = body.stage or "published"
-    if stage not in _VALID_STAGES:
-        raise _bad_request(f"stage must be one of {_VALID_STAGES}, got {stage!r}.")
-
     db_id = body.db if body.db and body.db != "default" else _primary_db_id()
     _validate_db_id(db_id)
 
@@ -351,17 +350,9 @@ def _merge_partial_config(
                 continue
             new_config[k] = v
 
-    # Re-read tool scope when tools or toolsets change.
-    if "ibmiTools" in provided:
-        tools_written = _write_tools_yaml(agent_id, body.ibmiTools or [])
-    if "toolsets" in provided or "ibmiTools" in provided:
-        toolsets = body.toolsets
-        if toolsets is None:
-            toolsets = (current.get("dependencies") or {}).get("ibmi_toolsets", [])
-        else:
-            _validate_toolsets(toolsets)
-        new_config["dependencies"] = _build_dependencies(agent_id, list(toolsets))
-
+    # Validate everything that can fail BEFORE writing tools.yaml to disk, so a
+    # rejected update never leaves an orphaned tool file out of sync with the
+    # (un-persisted) config.
     if new_config.get("enable_agentic_memory") and new_config.get(
         "update_memory_on_run"
     ):
@@ -369,6 +360,18 @@ def _merge_partial_config(
             "Resulting config has both enable_agentic_memory and "
             "update_memory_on_run set — they are mutually exclusive."
         )
+    if "toolsets" in provided and body.toolsets is not None:
+        _validate_toolsets(body.toolsets)
+
+    # Re-read tool scope when tools or toolsets change (write THEN derive deps,
+    # since dependencies are read back from the tools.yaml on disk).
+    if "ibmiTools" in provided:
+        tools_written = _write_tools_yaml(agent_id, body.ibmiTools or [])
+    if "toolsets" in provided or "ibmiTools" in provided:
+        toolsets = body.toolsets
+        if toolsets is None:
+            toolsets = (current.get("dependencies") or {}).get("ibmi_toolsets", [])
+        new_config["dependencies"] = _build_dependencies(agent_id, list(toolsets))
 
     # The fixed IBM i CLI toolkit never changes via update.
     new_config["tools"] = current.get("tools", [dict(t) for t in _IBMI_CLI_TOOLS])
@@ -399,6 +402,10 @@ def _apply_agent_sync(body: ApplyAgentRequest) -> dict[str, Any]:
     db = get_postgres_db()
     existing = db.get_component(component_id)
     stage = body.stage or "published"
+    if stage not in _VALID_STAGES:
+        raise _bad_request(
+            f"stage must be one of {', '.join(_VALID_STAGES)}, got {stage!r}."
+        )
 
     if body.mode == "create" and existing is not None:
         raise HTTPException(
@@ -467,9 +474,14 @@ def _apply_agent_sync(body: ApplyAgentRequest) -> dict[str, Any]:
             "tools_written": tools_written,
         }
 
-    # apply onto an existing component: new version only on a real diff.
+    # apply onto an existing component: new version only on a real diff
+    # (config bytes AND the requested stage both unchanged).
     current = db.get_config(component_id)
-    if current is not None and current.get("config") == config:
+    if (
+        current is not None
+        and current.get("config") == config
+        and current.get("stage") == stage
+    ):
         return {
             "component_id": component_id,
             "stage": current.get("stage", stage),
@@ -504,6 +516,9 @@ def _delete_agent_sync(component_id: str) -> None:
     # that blocks recreating an agent with the same id (create → duplicate 500).
     if not db.delete_component(component_id, hard_delete=True):
         raise HTTPException(status_code=404, detail=f"Agent '{component_id}' not found")
+    # Remove the on-disk tool scope too, so a future agent reusing this id does
+    # not inherit stale tools from user_tools/<id>/tools.yaml.
+    shutil.rmtree(USER_TOOLS_DIR / component_id, ignore_errors=True)
     logger.info("Deleted agent '%s'", component_id)
 
 

@@ -459,3 +459,105 @@ def test_invalid_mode_400(client, monkeypatch):
     resp = client.post("/agents:apply", json={"name": "Foo", "mode": "sync"})
     assert resp.status_code == 400
     assert "mode must be" in resp.json()["detail"]
+
+
+# --------------------------------------------------------------------------
+# edge cases (second-pass review)
+# --------------------------------------------------------------------------
+
+
+def test_update_invalid_stage_400(client, monkeypatch):
+    # Update path used to skip stage validation → a bad stage 500'd at
+    # upsert_config. Stage is now validated for all modes up front.
+    mock_db(
+        monkeypatch,
+        existing={"component_id": "foo"},
+        current_config=_existing_current(),
+    )
+    resp = client.post(
+        "/agents:apply", json={"id": "foo", "mode": "update", "stage": "garbage"}
+    )
+    assert resp.status_code == 400
+    assert "stage must be one of" in resp.json()["detail"]
+
+
+def test_apply_stage_change_creates_new_version(client, monkeypatch):
+    # Byte-identical config but a different requested stage must NOT short-circuit
+    # to "unchanged" — the stage change has to be persisted.
+    body = {"id": "foo", "name": "Foo", "mode": "apply", "model": _MODEL}
+    db1 = mock_db(monkeypatch, existing=None)
+    client.post("/agents:apply", json=body)
+    built = db1.create_component_with_config.call_args.kwargs["config"]
+
+    db2 = mock_db(
+        monkeypatch,
+        existing={"component_id": "foo"},
+        current_config={"config": built, "version": 1, "stage": "published"},
+    )
+    resp = client.post("/agents:apply", json={**body, "stage": "draft"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["action"] == "updated"
+    db2.upsert_config.assert_called_once()
+    assert db2.upsert_config.call_args.kwargs["stage"] == "draft"
+
+
+def test_unknown_toolset_error_has_no_python_list_repr(client, monkeypatch):
+    # The detail is surfaced verbatim by the CLI; it must not leak ['x'] reprs.
+    mock_db(monkeypatch, existing=None)
+    resp = client.post("/agents:apply", json={"name": "Foo", "toolsets": ["nope-zzz"]})
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "['" not in detail and "']" not in detail
+    assert "nope-zzz" in detail
+
+
+def test_update_empty_toolsets_wipes_scope(client, monkeypatch):
+    # Explicit empty list (sparse update) clears the toolset scope — intended.
+    db = mock_db(
+        monkeypatch,
+        existing={"component_id": "foo"},
+        current_config=_existing_current(),  # starts with ["daily_health"]
+    )
+    resp = client.post(
+        "/agents:apply", json={"id": "foo", "mode": "update", "toolsets": []}
+    )
+    assert resp.status_code == 200, resp.text
+    cfg = db.upsert_config.call_args.kwargs["config"]
+    assert cfg["dependencies"]["ibmi_toolsets"] == []
+
+
+def test_update_invalid_toolset_writes_no_orphan_tools_yaml(
+    client, monkeypatch, tools_dir
+):
+    # ibmiTools + a bad toolset: validation must run BEFORE the tools.yaml write
+    # so a rejected update leaves no orphan file out of sync with the config.
+    mock_db(
+        monkeypatch,
+        existing={"component_id": "foo"},
+        current_config=_existing_current(),
+    )
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "id": "foo",
+            "mode": "update",
+            "ibmiTools": [_INLINE_TOOL],
+            "toolsets": ["does-not-exist-zzz"],
+        },
+    )
+    assert resp.status_code == 400
+    assert "Unknown toolsets" in resp.json()["detail"]
+    assert not (tools_dir / "foo" / "tools.yaml").exists()
+
+
+def test_delete_removes_tool_scope_dir(client, monkeypatch, tools_dir):
+    # Delete frees the id AND its on-disk tool scope, so a recreated same-id
+    # agent never inherits stale tools.
+    mock_db(monkeypatch, existing={"component_id": "foo"}, deleted=True)
+    tool_dir = tools_dir / "foo"
+    tool_dir.mkdir()
+    (tool_dir / "tools.yaml").write_text("tools: {}\n")
+
+    resp = client.delete("/agents/foo")
+    assert resp.status_code == 204
+    assert not tool_dir.exists()
