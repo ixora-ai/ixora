@@ -154,6 +154,121 @@ picker until re-published.
 
 Standard agent pattern combining both toolkits. `AGENT_ID = "ibmi-agent-builder"`, registered conditionally in `app/registry.py`.
 
+## First-class create surface — `POST /agents:apply`
+
+Besides the conversational builder, agents can be defined declaratively in a
+small, git-committable manifest and applied via a single HTTP endpoint —
+`POST /agents:apply` (mounted by `app/agents_builder_router.py`). This is the
+server side of the `ixora agents create|apply|update|delete` CLI. The endpoint
+expands the **friendly manifest** into the same agno component config the
+builder assembles (it reuses the helpers in `agents/tools/builder.py`), writes
+any IBM i SQL tools to `user_tools/<id>/tools.yaml`, and persists the component
+via the agno `db` layer directly — no self-HTTP round-trip, no restart
+(DB-backed agents rehydrate per run via `Agent.from_dict`).
+
+It inherits the app-wide `APIKeyAuthMiddleware` like agno's own `/components`
+route (no extra route-level scope — that would 403 the local unauthenticated
+stack, which is the primary path).
+
+### Manifest (`*.agent.yaml`)
+
+```yaml
+kind: Agent                       # optional; only Agent in v1
+id: active-jobs-monitor           # stable id = component_id = agent_id; defaults to slug(name)
+name: Active Jobs Monitor
+description: Monitors active jobs on IBM i
+model: anthropic:claude-sonnet-4-6   # "provider:id"
+db: agentos-db                    # optional; defaults to the registry primary db
+stage: published                  # published | draft (default published)
+instructions: |
+  You are an IBM i operations assistant. Prefer named SQL tools.
+toolsets: [daily_health, db_performance]   # curated toolset names (validated)
+ibmiTools:                        # each entry: a tools-file mapping OR an inline tool def
+  - long_running_sql:             # inline (sql-tools-config schema: statement/parameters/security)
+      source: default
+      description: SQL running longer than :seconds seconds
+      statement: |
+        SELECT JOB_NAME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) x
+        WHERE V_ELAPSED_TIME > :seconds FETCH FIRST :limit ROWS ONLY
+      parameters:
+        - { name: seconds, type: integer, default: 5,  min: 1 }
+        - { name: limit,   type: integer, default: 25, min: 1, max: 200 }
+      security: { readOnly: true }
+options:                          # optional agno knobs (the 5-section form)
+  num_history_runs: 3
+  enable_agentic_memory: true
+metadata: { owner: ops-team }
+```
+
+The CLI reads any `--ibmi-tools <file>` / `ibmiTools` file refs and ships their
+**contents** in the request body (never relies on a shared filesystem), so the
+same manifest works against the local stack and a remote `--url` target.
+
+The manifest schema is **strict** (`extra="forbid"` on `ApplyAgentRequest`): an
+unknown or typo'd top-level key (e.g. `instructionz`) is **rejected**, not
+silently dropped — the server returns 422 and the CLI catches it client-side
+first (`Unknown field(s) in manifest: …`). `model` must be `provider:id` with
+both halves non-empty (a bad value → 400). `toolsets` and each `ibmiTools` entry
+are validated too: an entry missing `source`/`description`, or carrying an
+unknown field, is rejected with a precise JSON path (`tools.<name>: 'source' is
+a required property`); a malformed/non-mapping entry is rejected client-side.
+
+### Modes & idempotency
+
+| `mode` | Behavior |
+|---|---|
+| `create` | 409 if `id` already exists; else create. |
+| `apply` | Upsert: absent → create; present → new config version **only on a real diff** — `action: "unchanged"` is returned only when the resolved config bytes **and** the requested `stage` both match the current version (re-applying the same config at a different stage writes a new version). Never duplicates a component. |
+| `update` | 404 if absent; else **sparse merge** — only the fields you send overwrite the current config (honors `ixora agents update <id> --stage draft`). Empty values for sent fields (e.g. `name: ""`) are rejected, and an invalid `stage` returns **400** (not 500). The merge base is the component's **current (published) config**; a prior `--stage draft` edit creates a separate draft version that isn't promoted to current until re-published (agno's draft/current model). |
+
+`DELETE /agents/{id}` **hard-deletes** the component (204; 404 if absent) so the
+id is fully freed for reuse, and also removes the on-disk tool scope at
+`user_tools/<id>/` so a future agent reusing the id can't inherit stale tools.
+
+### Response
+
+`POST /agents:apply` returns:
+
+```json
+{
+  "component_id": "active-jobs-monitor",
+  "stage": "published",
+  "version": 1,
+  "action": "created",          // created | updated | unchanged
+  "config_keys": ["db", "dependencies", "instructions", "model", "name", "tools"],
+  "stripped_overrides": [],       // option keys rejected as protected (tools/dependencies/db)
+  "tools_written": 0              // IBM i SQL tools written to user_tools/<id>/tools.yaml
+}
+```
+
+The CLI surfaces `tools_written` and `stripped_overrides` in its human output
+and never prints `version=null`.
+
+> **Tool consumption:** an apply/builder-created agent is DB-backed and
+> rehydrated per run via `Agent.from_dict` onto the bundled `ibmi` CLI toolkit
+> (`IBMiCLITools`) by `IxoraRegistry` — so its custom `user_tools/<id>/tools.yaml`
+> tools are consumed **regardless of `IXORA_CLI_MODE`** (that flag only switches
+> registry-*defined* agents between MCP and the CLI). When an agent has both
+> curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**
+> (`source: "scope+extras"`); a custom tool whose name collides with a curated
+> toolset tool loses to the toolset entry.
+
+### CLI (`@ibm/ixora`)
+
+```bash
+ixora agents create -f active-jobs-monitor.agent.yaml      # imperative (409 if exists)
+ixora agents create < active-jobs-monitor.agent.yaml       # stdin
+ixora agents create --name "Monitor" --model anthropic:claude-sonnet-4-6 \
+  --instructions "..." --toolsets daily_health --ibmi-tools ./tools/active-jobs.yaml
+ixora agents apply  -f ./agents/                           # directory of *.agent.yaml
+ixora agents update active-jobs-monitor --stage draft      # sparse field edit
+ixora agents delete active-jobs-monitor
+```
+
+The system-prompt flag is `--instructions` (the global `-s, --system` already
+selects the target AgentOS system). Add `--dry-run` to any verb to print the
+resolved spec as JSON without calling the server.
+
 ## Deployment profile
 
 `app/config/deployments/agent_builder.yaml` ships **only** this agent — select

@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
+from app.agents_builder_router import agents_builder_router
 from app.factory import create_agent_os
 from app.mcp_async import register_async_tools
 from auth.connections_router import connections_router
@@ -48,6 +49,11 @@ base_app.add_middleware(
 base_app.include_router(auth_router)
 
 base_app.include_router(connections_router)
+
+# First-class agent create/apply/update/delete surface (ixora agents ...).
+# Mounted before AgentOS so its routes win on exact match; inherits the
+# app-wide APIKeyAuthMiddleware like every other route.
+base_app.include_router(agents_builder_router)
 
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)

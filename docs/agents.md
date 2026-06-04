@@ -157,6 +157,12 @@ Helps users create new IBM i database agents by introspecting the target system,
 
 **Tools:** `IBMiCLITools`, `AgentBuilderTools` (schema introspection, YAML generation, agent registration), web research.
 
+> **Declarative alternative:** agents can also be defined in a git-committable
+> `*.agent.yaml` manifest and applied via `POST /agents:apply`
+> (`app/agents_builder_router.py`) — the server side of `ixora agents
+> create|apply|update|delete`. Same agno config contract as the builder; see
+> [`agent-builder.md`](agent-builder.md#first-class-create-surface--post-agentsapply).
+
 ## Workflow Agents
 
 These agents are scoped to workflows and not registered in the main inventory:
