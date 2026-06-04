@@ -572,3 +572,41 @@ def test_delete_removes_tool_scope_dir(client, monkeypatch, tools_dir):
     resp = client.delete("/agents/foo")
     assert resp.status_code == 204
     assert not tool_dir.exists()
+
+
+# --------------------------------------------------------------------------
+# toolsets catalog (read-only; no db)
+# --------------------------------------------------------------------------
+
+
+def test_list_toolsets_returns_catalog(client):
+    from agents.utils.tools import list_toolsets
+
+    resp = client.get("/toolsets")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body) == len(list_toolsets())
+    # Curated metadata projection — no raw entry internals leak.
+    for item in body:
+        assert set(item) == {"name", "title", "description", "tool_count"}
+
+
+def test_get_toolset_returns_raw_entry(client):
+    resp = client.get("/toolsets/daily_health")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # Raw passthrough: the toolsets.json entry exactly as stored.
+    assert isinstance(body["tools"], list) and body["tools"]
+    assert "source" in body
+    assert "tool_metadata" in body
+    assert body["title"]
+    # Raw entry is NOT enriched with the metadata-only tool_count field.
+    assert "tool_count" not in body
+
+
+def test_get_toolset_unknown_404(client):
+    resp = client.get("/toolsets/__nope__")
+    assert resp.status_code == 404
+    detail = resp.json()["detail"]
+    assert detail == "Toolset '__nope__' not found"
+    assert "[" not in detail  # no Python list repr
