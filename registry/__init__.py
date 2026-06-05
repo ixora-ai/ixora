@@ -32,7 +32,11 @@ from agno.tools.toolkit import Toolkit
 
 from config import settings
 
-from registry.databases import create_db_entries, create_vector_db_entries
+from registry.databases import (
+    create_db_entries,
+    create_knowledge_entries,
+    create_vector_db_entries,
+)
 from registry.models import create_model_entries
 from registry.toolsets import create_toolset_toolkit
 
@@ -136,14 +140,17 @@ def create_registry() -> IxoraRegistry:
     models = create_model_entries()
     dbs = create_db_entries()
     vector_dbs = create_vector_db_entries()
+    knowledge = create_knowledge_entries()
 
     logger.info(
-        "Registry created: %d toolkits (%d tools), %d models, %d dbs, %d vector_dbs",
+        "Registry created: %d toolkits (%d tools), %d models, %d dbs, "
+        "%d vector_dbs, %d knowledge",
         len(toolkits),
         sum(len(tk.functions) for tk in toolkits),
         len(models),
         len(dbs),
         len(vector_dbs),
+        len(knowledge),
     )
     return IxoraRegistry(
         name="ixora",
@@ -152,4 +159,5 @@ def create_registry() -> IxoraRegistry:
         models=models,
         dbs=dbs,
         vector_dbs=vector_dbs,
+        knowledge=knowledge,
     )

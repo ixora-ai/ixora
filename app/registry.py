@@ -235,6 +235,9 @@ KNOWLEDGE: dict[str, ComponentSpec] = {
     "security-knowledge": ComponentSpec(
         "security-knowledge", "knowledge.security.knowledge_base", "security_knowledge"
     ),
+    "user-knowledge": ComponentSpec(
+        "user-knowledge", "knowledge.user.knowledge_base", "user_knowledge"
+    ),
 }
 
 # ===========================================================================
@@ -269,7 +272,7 @@ LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
             "workflows.security_assessment", "security-assessment-v2"
         )
     ],
-    "knowledge": ["ibmi-knowledge", "security-knowledge"],
+    "knowledge": ["ibmi-knowledge", "security-knowledge", "user-knowledge"],
 }
 
 KIND_ORDER: dict[ComponentKind, list[str]] = {
