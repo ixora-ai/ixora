@@ -92,6 +92,7 @@ class ApplyAgentRequest(BaseModel):
     description: str | None = None
     model: str | None = None
     db: str | None = None
+    knowledge: str | None = None
     stage: str | None = None
     instructions: str | None = None
     toolsets: list[str] | None = None
@@ -137,6 +138,15 @@ def _validate_db_id(db_id: str) -> None:
     if db_id not in available:
         names = ", ".join(a for a in available if a)
         raise _bad_request(f"Unknown db {db_id!r}. Available: {names}.")
+
+
+def _validate_knowledge_name(name: str) -> None:
+    from registry.databases import create_knowledge_entries
+
+    available = [k.name for k in create_knowledge_entries()]
+    if name not in available:
+        names = ", ".join(a for a in available if a)
+        raise _bad_request(f"Unknown knowledge base {name!r}. Available: {names}.")
 
 
 def _validate_toolsets(toolsets: list[str]) -> None:
@@ -305,6 +315,9 @@ def _build_full_config(
         config_overrides=overrides,
     )
     config = _resolve_db_in_config(config, get_postgres_db(), None)
+    if body.knowledge:
+        _validate_knowledge_name(body.knowledge)
+        config["knowledge"] = {"name": body.knowledge}
     return config, stripped, tools_written
 
 
@@ -334,6 +347,12 @@ def _merge_partial_config(
         db_id = body.db if body.db and body.db != "default" else _primary_db_id()
         _validate_db_id(db_id)
         new_config["db"] = {"id": db_id}
+    if "knowledge" in provided:
+        if body.knowledge:
+            _validate_knowledge_name(body.knowledge)
+            new_config["knowledge"] = {"name": body.knowledge}
+        else:
+            new_config.pop("knowledge", None)
     if "metadata" in provided:
         metadata, err = _coerce_json_object(body.metadata, "metadata")
         if err is not None:
