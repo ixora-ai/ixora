@@ -25,7 +25,7 @@ RUN groupadd -g 61000 ${USER} \
 WORKDIR ${APP_DIR}
 
 COPY requirements.txt ./
-RUN uv pip sync requirements.txt --system
+RUN uv pip sync requirements.txt --system --reinstall
 
 COPY --chown=${USER}:${USER} . .
 
