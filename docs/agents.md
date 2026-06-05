@@ -163,6 +163,16 @@ Helps users create new IBM i database agents by introspecting the target system,
 > create|apply|update|delete`. Same agno config contract as the builder; see
 > [`agent-builder.md`](agent-builder.md#first-class-create-surface--post-agentsapply).
 
+> **Attaching a knowledge base at create time:** an agent created or updated this
+> way can be given a knowledge base by its **display name** — CLI flag
+> `ixora agents create|apply|update --knowledge "<name>"` (quote names with spaces,
+> e.g. `--knowledge "User Documents"`), or the manifest key `knowledge: "<name>"`.
+> `POST /agents:apply` accepts a `knowledge` field, validates it against the
+> available bases (400 with the available list on an unknown name), and stores it
+> in the agent config; agno resolves it at run time via `registry.get_knowledge(name)`.
+> Resolution is **by display name**, not the registry slug. Discover names with
+> `ixora knowledge bases` (see [`docs/knowledge.md`](knowledge.md)).
+
 ## Workflow Agents
 
 These agents are scoped to workflows and not registered in the main inventory:

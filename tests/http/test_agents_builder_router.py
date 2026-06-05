@@ -10,6 +10,7 @@ is proven by the end-to-end workflow against the live stack.
 from __future__ import annotations
 
 from typing import Any
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 
 import agents.tools.builder as builder_mod
 import app.agents_builder_router as router_mod
+import registry.databases as databases_mod
 from agents.tools.builder import _IBMI_CLI_TOOLS
 
 _MODEL = "anthropic:claude-sonnet-4-6"
@@ -45,6 +47,16 @@ def client(tools_dir) -> TestClient:
     app = FastAPI()
     app.include_router(router_mod.agents_builder_router)
     return TestClient(app)
+
+
+@pytest.fixture
+def known_knowledge(monkeypatch):
+    """Stub the knowledge registry so name validation needs no Postgres."""
+    monkeypatch.setattr(
+        databases_mod,
+        "create_knowledge_entries",
+        lambda: [SimpleNamespace(name="User Documents")],
+    )
 
 
 def mock_db(
@@ -257,6 +269,39 @@ def test_missing_name_and_id_400(client, monkeypatch):
     mock_db(monkeypatch, existing=None)
     resp = client.post("/agents:apply", json={"mode": "create"})
     assert resp.status_code == 400
+
+
+# --------------------------------------------------------------------------
+# knowledge
+# --------------------------------------------------------------------------
+
+
+def test_create_with_knowledge_stores_name_dict(client, monkeypatch, known_knowledge):
+    db = mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "name": "KB Agent",
+            "mode": "create",
+            "model": _MODEL,
+            "knowledge": "User Documents",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    cfg = db.create_component_with_config.call_args.kwargs["config"]
+    assert cfg["knowledge"] == {"name": "User Documents"}
+
+
+def test_create_with_unknown_knowledge_400(client, monkeypatch, known_knowledge):
+    mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={"name": "Foo", "mode": "create", "knowledge": "Nope"},
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "Unknown knowledge base" in detail
+    assert "User Documents" in detail  # lists available names
 
 
 # --------------------------------------------------------------------------

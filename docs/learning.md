@@ -1,6 +1,6 @@
 # Learning System
 
-Ixora's learning system is a thin wrapper over Agno 2.5's `LearningMachine`. Every agent and team share the same configuration, run all stores in `ALWAYS` mode, and write into a single namespace (`"ibmi"`). Cross-domain recall — a security agent seeing a health agent's notes on `QHTTPSVR` — is automatic because there is nothing to isolate.
+Ixora's learning system is a thin wrapper over Agno 2.6's `LearningMachine`. Every agent and team share the same configuration, run all stores in `ALWAYS` mode, and write into a single namespace (`"ibmi"`). Cross-domain recall — a security agent seeing a health agent's notes on `QHTTPSVR` — is automatic because there is nothing to isolate.
 
 ## What the system captures
 

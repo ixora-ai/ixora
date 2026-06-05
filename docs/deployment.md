@@ -88,6 +88,7 @@ knowledge: all
 |---|---|---|
 | `ibmi-knowledge` | `learning` | `ibmi_knowledge` |
 | `security-knowledge` | `knowledge.security.knowledge_base` | `security_knowledge` |
+| `user-knowledge` | `knowledge.user.knowledge_base` | `user_knowledge` |
 
 ## Configuration Examples
 

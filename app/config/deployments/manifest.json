@@ -138,6 +138,13 @@
         "description": "Curated security attack vectors, severity rules, and assessment findings consumed by the security agent and security assessment workflow.",
         "dependencies": [],
         "gated_by": null
+      },
+      {
+        "id": "user-knowledge",
+        "label": "User Documents",
+        "description": "General-purpose knowledge base for user-uploaded documents. Not curated or seeded \u2014 populated entirely by uploads.",
+        "dependencies": [],
+        "gated_by": null
       }
     ]
   }

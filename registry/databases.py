@@ -8,6 +8,7 @@ metadata for discovery.
 from __future__ import annotations
 
 from agno.db.base import BaseDb
+from agno.knowledge import Knowledge
 from agno.vectordb.base import VectorDb
 from agno.vectordb.pgvector import PgVector, SearchType
 
@@ -36,4 +37,23 @@ def create_vector_db_entries() -> list[VectorDb]:
             search_type=SearchType.hybrid,
             embedder=embedder,
         ),
+        PgVector(
+            db_url=db_url,
+            table_name="user_knowledge",
+            search_type=SearchType.hybrid,
+            embedder=embedder,
+        ),
     ]
+
+
+def create_knowledge_entries() -> list[Knowledge]:
+    """Build knowledge instances for registry registration.
+
+    Returns the live ``Knowledge`` objects so agno's ``Agent.from_dict`` can
+    resolve a config's ``knowledge: {"name": ...}`` by display name.
+    """
+    from knowledge.security.knowledge_base import security_knowledge
+    from knowledge.user.knowledge_base import user_knowledge
+    from learning import ibmi_knowledge
+
+    return [ibmi_knowledge, security_knowledge, user_knowledge]
