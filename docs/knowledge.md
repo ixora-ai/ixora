@@ -1,6 +1,14 @@
 # Knowledge Bases
 
-Ixora has two distinct knowledge systems that serve different purposes. This document covers the **curated knowledge bases** — static, file-based domain knowledge that agents use for context. For the dynamic learning system where agents accumulate insights over time, see [`docs/learning.md`](learning.md).
+Ixora has two distinct knowledge systems that serve different purposes. This document covers the **curated knowledge bases** — static, file-based domain knowledge that agents use for context — plus the **User Documents** base, a general-purpose destination for user uploads. For the dynamic learning system where agents accumulate insights over time, see [`docs/learning.md`](learning.md).
+
+Ixora ships **three knowledge bases**:
+
+| Display name | Registry key | Vector table | Source |
+|---|---|---|---|
+| IBM i Learned Knowledge | `ibmi-knowledge` | `ibmi_learned_knowledge` | Agent self-learning store (see [`docs/learning.md`](learning.md)) |
+| IBM i Security Knowledge | `security-knowledge` | `security_knowledge` | Curated security RAG (this doc) |
+| User Documents | `user-knowledge` | `user_knowledge` | User-uploaded documents (ships empty) |
 
 ## Overview
 
@@ -10,6 +18,8 @@ Curated Knowledge (this doc)           Dynamic Learning (docs/learning.md)
 │   ├── attack_vectors/ (12 JSON)      │   └── Agent-written learnings
 │   ├── rules/ (3 JSON)                └── Agent Learning Machines
 │   └── services/ (3 JSON)                └── Domain-namespaced stores
+├── User Documents (ships empty)
+│   └── populated by uploads
 └── (extensible to other domains)
 ```
 
@@ -60,6 +70,25 @@ Configured in `app/deployment.py`:
 | `security_assistant` | `knowledge=security_knowledge, search_knowledge=True` |
 | `ibmi_team` (triage) | Receives via component registry |
 | `multi-system-security` | Security-focused team variant |
+
+## User Documents Base
+
+**Instance:** `knowledge/user/knowledge_base.py` → `user_knowledge`
+
+A general-purpose destination for arbitrary documents a user uploads to an agent. Unlike the security base (curated JSON) or the learned-knowledge base (agent-written), it **ships empty** — there is no seed script, and the `user_knowledge` + `user_knowledge_contents` tables are created on the first upload. It is backed by PgVector via the same `create_knowledge()` factory.
+
+It is **not wired into any agent by default** — it exists purely as an upload and attach target. To make an agent search it, attach it by display name when creating or updating the agent (see [`docs/agents.md`](agents.md)); the CLI flag is `--knowledge "User Documents"` and the manifest key is `knowledge: "User Documents"`.
+
+### Discovering and uploading
+
+```bash
+# List available knowledge bases (id, name, db, table) — reads the AgentOS /config endpoint
+ixora knowledge bases               # add -o json for machine output
+
+# Upload a file to a base by its knowledge_id (the UUID shown by `ixora knowledge bases`).
+# On a multi-KB system --knowledge-id (or --db-id) is REQUIRED.
+ixora knowledge upload --name "Onboarding Guide" --knowledge-id <id> ./onboarding.pdf
+```
 
 ## Loading Knowledge
 
