@@ -28,7 +28,7 @@ version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk" },
-    { name = "agno" },
+    { name = "agno", extra = ["scheduler"] },
     { name = "agno-infra" },
     { name = "anthropic" },
     { name = "cryptography" },
@@ -65,7 +65,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "a2a-sdk", specifier = ">=0.3.25" },
-    { name = "agno", specifier = ">=2.6.11" },
+    { name = "agno", extras = ["scheduler"], specifier = ">=2.6.11" },
     { name = "agno-infra" },
     { name = "anthropic", specifier = ">=0.77.1" },
     { name = "coverage", extras = ["toml"], marker = "extra == 'dev'" },
@@ -118,6 +118,12 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/9e/9b/ac745a4f619b660d450f87191a63bbfc073f1b0cdc75c5e516bd5acaf7a9/agno-2.6.11.tar.gz", hash = "sha256:6aad35edf8e9c368a916e7627989879058a3c861ab36580b914cdade0150495d", size = 2117541, upload-time = "2026-06-02T15:25:21.867Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e5/47/0e8bb7d5531d9e3089b653c7009f089085ae354a7701a24e24a4022a6ad8/agno-2.6.11-py3-none-any.whl", hash = "sha256:0c69798e1f446003b6f6fb77d3f2f1fcbeacd25ccb79927580f3490463dc7168", size = 2503894, upload-time = "2026-06-02T15:25:19.616Z" },
+]
+
+[package.optional-dependencies]
+scheduler = [
+    { name = "croniter" },
+    { name = "pytz" },
 ]
 
 [[package]]

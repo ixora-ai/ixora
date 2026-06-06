@@ -7,8 +7,8 @@ license-files = ["LICENSE"]
 authors = [{ name = "Agno", email = "hello@agno.com" }]
 
 dependencies = [
-  # Agno
-  "agno>=2.6.11",
+  # Agno (scheduler extra → croniter + pytz, required by the AgentOS schedules router)
+  "agno[scheduler]>=2.6.11",
   "agno-infra",
   # API
   "fastapi[standard]",
