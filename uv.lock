@@ -65,7 +65,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "a2a-sdk", specifier = ">=0.3.25" },
-    { name = "agno", extras = ["scheduler"], specifier = ">=2.6.11" },
+    { name = "agno", extras = ["scheduler"], specifier = ">=2.6.14" },
     { name = "agno-infra" },
     { name = "anthropic", specifier = ">=0.77.1" },
     { name = "coverage", extras = ["toml"], marker = "extra == 'dev'" },
@@ -98,7 +98,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "agno"
-version = "2.6.11"
+version = "2.6.14"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docstring-parser" },
@@ -115,9 +115,9 @@ dependencies = [
     { name = "typer" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9e/9b/ac745a4f619b660d450f87191a63bbfc073f1b0cdc75c5e516bd5acaf7a9/agno-2.6.11.tar.gz", hash = "sha256:6aad35edf8e9c368a916e7627989879058a3c861ab36580b914cdade0150495d", size = 2117541, upload-time = "2026-06-02T15:25:21.867Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/ac/4985966df13482a459104dcdb47b3be2b9cb49a756bf0f904eb44bc4b004/agno-2.6.14.tar.gz", hash = "sha256:d2a3568f70c1614bd9e813686b3b6faf202a0c229acfa35d853bcfc0f47a0bf6", size = 2141149, upload-time = "2026-06-12T16:39:08.828Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/47/0e8bb7d5531d9e3089b653c7009f089085ae354a7701a24e24a4022a6ad8/agno-2.6.11-py3-none-any.whl", hash = "sha256:0c69798e1f446003b6f6fb77d3f2f1fcbeacd25ccb79927580f3490463dc7168", size = 2503894, upload-time = "2026-06-02T15:25:19.616Z" },
+    { url = "https://files.pythonhosted.org/packages/97/eb/02d89f9ebf1ea51c2d744831f9f318512fe3e7a3ead2bb2c04bef684ed74/agno-2.6.14-py3-none-any.whl", hash = "sha256:0734408464bd7ec56c3ce4aeb57c5777e603658b6c12030b99beaabf5d47c7b8", size = 2529371, upload-time = "2026-06-12T16:39:06.117Z" },
 ]
 
 [package.optional-dependencies]
