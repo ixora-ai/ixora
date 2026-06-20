@@ -141,14 +141,12 @@ SYSTEM_ACTION_TOOLS = ["execute_cl_command", "execute_pase_command"]
 SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 
 # ---------------------------------------------------------------------------
-# IBM i CLI (local agent builder)
+# Agent builder + local tool discovery
 # ---------------------------------------------------------------------------
 
 ENABLE_BUILDER = settings.features.enable_builder
 USER_TOOLS_DIR = settings.tools.user_tools_dir
 PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
-IBMI_CLI = settings.tools.ibmi_cli
-IBMI_CLI_TIMEOUT = settings.tools.ibmi_cli_timeout
 
 
 def _ensure_user_tools_dir() -> None:

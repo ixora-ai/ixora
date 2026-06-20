@@ -25,7 +25,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_commands": {
         "description": "List CL commands on the IBM i system with library, type, and proxy information. Use this to discover available commands and their attributes in a specific library.",
@@ -42,7 +43,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_data_areas": {
         "description": "List data areas on the IBM i system showing their library, name, type, length, and current value. Use this for a broad search across libraries.",
@@ -59,7 +61,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_data_queues": {
         "description": "List data queues on the IBM i system showing their library, name, type, current message count, and maximum message length. Use this to find data queues and their status.",
@@ -76,7 +79,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_environment_variables": {
         "description": "List environment variables on the IBM i system. Can filter by type (SYSTEM or JOB) to show system-level or job-level environment variables.",
@@ -93,7 +97,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_exit_programs": {
         "description": "List registered exit programs on the IBM i system. Shows exit point names and their associated exit programs. Useful for auditing what custom exit programs are registered on the system.",
@@ -110,7 +115,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_programs": {
         "description": "List ILE and OPM programs on the IBM i system showing type, creation date, activation group, and attributes. Use this to inventory programs in a library.",
@@ -133,7 +139,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_watches": {
         "description": "List watch sessions on the IBM i system showing their status, type, user, and configuration. Use this to monitor active watches and service monitors.",
@@ -150,7 +157,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     },
     "tools": [
@@ -190,7 +198,8 @@
             "name": "row_limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "system_value_lookup": {
         "description": "Find system configuration values by name pattern using LIKE\nsyntax (use % as wildcard). Returns both numeric and character\nvalues \u2014 unlike system_values in the performance toolset which\nreturns only numeric values for all settings, this tool searches\nby pattern for targeted lookup. Useful patterns: '%SEC%' for\nsecurity, '%LOG%' for logging, '%LMT%' for limits, '%AUD%'\nfor auditing. Use when investigating a specific config area\nrather than reviewing all settings.\n",
@@ -201,7 +210,8 @@
             "required": true,
             "type": "string"
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     },
     "tools": [
@@ -229,7 +239,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_database_monitor_info": {
         "description": "Inventory of database monitors and plan cache event monitors\nfrom QSYS2.DATABASE_MONITOR_INFO. Returns monitor ID,\nlibrary/file/member, status (ACTIVE/INACTIVE/CLOSING), type\n(PUBLIC/PRIVATE/EVENT), record type, row count, and data\nsize. Public monitors are started via STRDBMON; event monitors\nvia QSYS2.START_PLAN_CACHE_EVENT_MONITOR. Use to verify a\nmonitor is running before analyzing its output, or to\nfind monitors with large outfiles consuming disk space.\nNo special authority required.\n",
@@ -252,7 +263,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_mti_info": {
         "description": "Maintained Temporary Index (MTI) analysis for a specific\ntable via QSYS2.MTI_INFO(). Returns MTI state, key count,\nkey definition, size, creation and build timestamps, and\nreference count. MTIs are indexes the SQE engine builds\nand maintains automatically; high-reference-count MTIs are\nstrong candidates for permanent index creation. Requires\nboth schema_name and table_name. Use after\nget_active_query_info reveals high MTI counts on a job,\nor proactively to find index optimization opportunities.\n",
@@ -275,7 +287,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_query_supervisor_thresholds": {
         "description": "Lists Query Supervisor threshold rules from\nQSYS2.QUERY_SUPERVISOR. Returns threshold name, type\n(CPU TIME, ELAPSED TIME, TEMPORARY STORAGE, or TOTAL IO\nCOUNT), value, included/excluded users, subsystems,\ndetection frequency, and description. When a running query\nexceeds a threshold, the SQE engine interrupts execution\nand calls a user exit program. Use to audit what guardrails\nexist before running expensive queries, or to verify\nthresholds were applied after configuration. Requires\n*JOBCTL or QIBM_DB_SQLADM authorization.\n",
@@ -286,7 +299,8 @@
             "name": "limit",
             "type": "integer"
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     },
     "tools": [

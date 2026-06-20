@@ -1,44 +1,45 @@
-"""IBMiCLITools — Agno Toolkit for the ``ibmi`` CLI.
+"""IBMiToolkit — Agno toolkit that runs IBM i tools through the MCP server.
 
-All methods return an :class:`Envelope` — a ``dict[str, Any]`` subclass
-whose ``__str__`` emits canonical JSON at the Agno wire boundary.
-Python callers access fields directly via ``env["ok"]``, ``env["data"]``,
-etc.
+A fixed, small surface of progressive-disclosure methods
+(``list_tools`` → ``describe_tool`` → ``run_tool``, plus SQL and
+introspection helpers). Discovery (``list_tools``/``describe_tool``/
+``list_toolsets``) reads the local ``toolsets.json`` + user YAML;
+execution dispatches to ``ibmi-mcp-server`` via ``tools/call``.
 
-SECURITY: SQL literals are escaped in :mod:`.sql`; subprocess calls
-are list-of-args with ``shell=False`` always; ``list_tools`` refuses
-paths outside the workspace.
+The class subclasses :class:`~agno.tools.mcp.MCPTools` so Agno drives
+its connection lifecycle, but it registers **only its own methods** as
+agent functions — never the server's tools. All methods return an
+:class:`Envelope` — a ``dict[str, Any]`` subclass whose ``__str__``
+emits canonical JSON at the Agno wire boundary.
+
+SECURITY: SQL literals are escaped in :mod:`.sql`; ``list_tools``
+refuses paths outside the workspace.
 """
 
 from __future__ import annotations
 
 import logging
-import subprocess
 import time
 from pathlib import Path
 from typing import Any, cast
 
 import yaml
 from agno.exceptions import AgentRunException
-from agno.tools import Toolkit
+from agno.tools.function import Function
+from agno.tools.mcp import MCPTools
 
-from agents.config import (
-    IBMI_CLI,
-    IBMI_CLI_TIMEOUT,
-    PROJECT_TOOLS_DIR,
-    USER_TOOLS_DIR,
-)
 from agents.utils.tools import (
     ToolInventoryEntry,
+    get_toolset_raw,
     get_toolsets,
     get_toolsets_inventory,
     get_toolsets_metadata,
     list_toolsets,
 )
+from auth.context import MCP_AUTH_MODE
 from config import settings
 
-from ._env import _scrub_child_env
-from .dispatch import CommandSpec, _parse_cli_envelope
+from .dispatch import _parse_mcp_result
 from .envelope import (
     PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_FILE_NOT_FOUND,
@@ -46,8 +47,9 @@ from .envelope import (
     PREFLIGHT_NO_DISCOVERY_SOURCE,
     PREFLIGHT_SCHEMA_NOT_DISCLOSED,
     PREFLIGHT_UNKNOWN_TOOLSET,
-    RUNTIME_CLI_NOT_FOUND,
-    RUNTIME_CLI_TIMEOUT,
+    RUNTIME_MCP_TIMEOUT,
+    RUNTIME_MCP_TOOL_NOT_FOUND,
+    RUNTIME_MCP_UNREACHABLE,
     Envelope,
     PreflightError,
     _error_envelope,
@@ -106,12 +108,15 @@ def _require_schema_disclosed(fc: Any, run_context: Any) -> None:
         )
 
 
-class IBMiCLITools(Toolkit):
-    """IBM i CLI toolkit for database introspection and SQL execution.
+class IBMiToolkit(MCPTools):
+    """IBM i toolkit — a fixed progressive-disclosure surface over MCP.
 
-    All methods return an :class:`Envelope` — a ``dict[str, Any]``
-    subclass whose ``__str__`` emits canonical JSON at the Agno wire
-    boundary. Python callers access fields directly.
+    Subclasses :class:`~agno.tools.mcp.MCPTools` so Agno drives the
+    connection lifecycle, but registers **only its own methods** as
+    agent functions (never the server's tools). All methods return an
+    :class:`Envelope` — a ``dict[str, Any]`` subclass whose ``__str__``
+    emits canonical JSON at the Agno wire boundary. Python callers
+    access fields directly.
     """
 
     def __init__(
@@ -121,10 +126,17 @@ class IBMiCLITools(Toolkit):
         system: str | None = None,
         toolsets: list[str] | None = None,
         enable_yaml_tools: bool = True,
+        url: str | None = None,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
-        # --system: explicit param > IBMI_SYSTEM env > None (CLI default).
+        self._enable_yaml_tools = enable_yaml_tools
+        # ``system`` is retained for logging/identity only. The MCP server
+        # binds its IBM i pool at the connection level (one pool per
+        # deployment), so per-call ``--system`` selection — which the
+        # ``ibmi`` binary supported — has no MCP equivalent (documented
+        # v1 regression). Static mode targets the single configured pool;
+        # ibmi mode targets the request's selected connection.
         self.system = system or settings.system.ibmi_system or None
         # Construction-time scope is the **static-agent** path —
         # an agent passes a curated ``toolsets`` list at __init__ and
@@ -143,48 +155,94 @@ class IBMiCLITools(Toolkit):
                     f"Unknown toolset: {bad!r}. Available: {sorted(list_toolsets())}"
                 ) from exc
         self.allowed_tools: frozenset[str] = frozenset(allowed)
+        # The confirmation set lives on the toolkit's own methods. Raw
+        # mutating server tools (e.g. ``execute_sql``) are never agent-
+        # visible — the model only ever calls these methods — so HITL is
+        # enforced at exactly the entrypoint it invokes.
+        self._confirmation_tools = ("validate_and_run_sql", "run_cl")
 
-        # NOTE: ``self.run_sql`` is intentionally NOT registered with the
-        # toolkit. It remains defined on the class so internal callers and
-        # tests can invoke it directly, but the LLM-facing surface uses
-        # ``validate_and_run_sql`` exclusively — that path runs ``validate_sql``
-        # first and is gated by ``requires_confirmation_tools``. Exposing
-        # both would let the model bypass validation + confirmation by
-        # picking the simpler entrypoint.
-        tools: list[Any] = [
-            self.run_cl,
-            self.list_schemas,
-            self.list_tables,
-            self.list_columns,
-            self.describe,
-            self.validate_sql,
-            self.discover_services,
-            self.validate_and_run_sql,
-        ]
-        if enable_yaml_tools:
-            tools.extend(
-                [
-                    self.describe_tool,
-                    self.run_tool,
-                    self.list_tools,
-                ]
-            )
-            if self.toolsets:
-                tools.append(self.list_toolsets)
+        # Per-request IBM i auth (ibmi mode) rides on a header_provider
+        # that reads the request's bearer token from a contextvar; static
+        # mode uses one shared anonymous session. Either way the methods
+        # call ``get_session_for_run`` so the correct session is used.
+        mcp_kwargs: dict[str, Any] = dict(kwargs)
+        if MCP_AUTH_MODE == "ibmi" and "header_provider" not in mcp_kwargs:
+            from auth.mcp_tokens import mcp_header_provider
 
-        confirmation_tools: list[str] = ["validate_and_run_sql", "run_cl"]
+            mcp_kwargs["header_provider"] = mcp_header_provider
+            mcp_kwargs.setdefault("refresh_connection", True)
 
         super().__init__(
-            name="ibmi_cli",
-            tools=tools,
-            requires_confirmation_tools=confirmation_tools,
-            **kwargs,
+            url=url or settings.mcp.url,
+            transport="streamable-http",
+            include_tools=None,  # never auto-register the server's tools
+            **mcp_kwargs,
         )
+        # MCPTools forces name="MCPTools"; the registered toolkit name must
+        # stay "ibmi" (asserted across the suite, used in log lines).
+        self.name = "ibmi"
 
-        # Hard gate: run_tool must be preceded by describe_tool in the
-        # same session. Agno fires pre_hook before the entrypoint;
-        # raising AgentRunException from the hook produces a recoverable
-        # tool failure the LLM can correct by calling describe_tool first.
+        # Register our own methods immediately so the surface is available
+        # for introspection without a live connection. ``build_tools``
+        # re-runs this when Agno connects — but never lists server tools.
+        self._register_own_methods()
+
+    # ------------------------------------------------------------------
+    # Registration — only our own methods, never the server's tools
+    # ------------------------------------------------------------------
+
+    async def build_tools(self) -> None:  # type: ignore[override]
+        """Agno calls this on connect — register OUR methods, not the server's."""
+        self._register_own_methods()
+
+    def _register_own_methods(self) -> None:
+        """Populate ``self.functions`` with the fixed toolkit surface.
+
+        ``run_sql`` is intentionally omitted — the LLM-facing SQL entry is
+        ``validate_and_run_sql`` (validates first, confirmation-gated).
+        Exposing both would let the model bypass validation + confirmation
+        by picking the simpler entrypoint. Schemas are derived from each
+        method's signature/docstring via ``Function.process_entrypoint``
+        exactly as a plain Toolkit would, so the agent-visible surface is
+        identical regardless of backend (sync vs async makes no difference
+        to the advertised schema).
+        """
+        method_map: dict[str, Any] = {
+            "run_cl": self.run_cl,
+            "list_schemas": self.list_schemas,
+            "list_tables": self.list_tables,
+            "list_columns": self.list_columns,
+            "describe": self.describe,
+            "validate_sql": self.validate_sql,
+            "discover_services": self.discover_services,
+            "validate_and_run_sql": self.validate_and_run_sql,
+        }
+        if self._enable_yaml_tools:
+            method_map["describe_tool"] = self.describe_tool
+            method_map["run_tool"] = self.run_tool
+            method_map["list_tools"] = self.list_tools
+            if self.toolsets:
+                method_map["list_toolsets"] = self.list_toolsets
+
+        self.functions.clear()
+        for name, fn in method_map.items():
+            f = Function(
+                name=name,
+                entrypoint=fn,
+                requires_confirmation=name in self._confirmation_tools,
+            )
+            # process_entrypoint derives the JSON schema from the signature
+            # but unbinds the method; re-attach the bound method so
+            # ``entrypoint.__self__`` is this toolkit (the registry's
+            # rehydrate path binds DB agents to the shared instance this way).
+            f.process_entrypoint()
+            f.entrypoint = fn
+            self.functions[name] = f
+
+        # Hard gate: run_tool must be preceded by describe_tool in the same
+        # session. Agno fires pre_hook before the entrypoint; raising
+        # AgentRunException from the hook produces a recoverable failure the
+        # LLM can correct by calling describe_tool first.
         run_tool_fn = self.functions.get("run_tool")
         if run_tool_fn is not None:
             run_tool_fn.pre_hook = _require_schema_disclosed
@@ -261,93 +319,97 @@ class IBMiCLITools(Toolkit):
         return toolsets, frozenset(allowed), tuple(inventory_entries)
 
     # ------------------------------------------------------------------
-    # Internal: tools path + dispatcher
+    # Internal: MCP dispatch
     # ------------------------------------------------------------------
 
-    def _resolve_tools_path(self) -> str | None:
-        """Resolve ``--tools <path>`` for CLI subcommands that need YAML lookup.
+    async def _invoke(
+        self, tool_name: str, params: dict[str, Any], run_context: Any
+    ) -> Any:
+        """Call one server tool, (re)connecting in this task if needed.
 
-        Precedence: explicit ``tools_dir`` wins. Otherwise return a
-        comma-separated path list that the CLI accepts natively —
-        project tools first (where repo YAML lives), then user tools
-        (where the agent builder writes new YAML at runtime). Both are
-        optional; whichever exists contributes to the list.
+        A single shared instance backs every DB-rehydrated agent (see
+        ``registry.create_registry``); because that instance is not in the
+        agent's ``tools`` list, Agno never ``connect()``s it, and a session
+        opened in one request's task is invalid in the next. So if the call
+        fails because the session is missing or stale, re-establish it in
+        **this** task (the correct anyio scope) and retry once.
         """
-        if self.tools_dir:
-            return self.tools_dir
-        candidates: list[str] = []
-        if PROJECT_TOOLS_DIR.is_dir():
-            candidates.append(str(PROJECT_TOOLS_DIR))
-        if USER_TOOLS_DIR.is_dir():
-            candidates.append(str(USER_TOOLS_DIR))
-        return ",".join(candidates) if candidates else None
+        try:
+            session = await self.get_session_for_run(run_context=run_context)
+            return await session.call_tool(tool_name, params)
+        except TimeoutError:
+            raise
+        except Exception:
+            await self.connect(force=True)
+            session = await self.get_session_for_run(run_context=run_context)
+            return await session.call_tool(tool_name, params)
 
-    def _dispatch(self, spec: CommandSpec) -> Envelope:
-        """Run the CLI subprocess for ``spec`` and normalize the response.
+    async def _dispatch(
+        self,
+        tool_name: str,
+        params: dict[str, Any],
+        *,
+        run_context: Any = None,
+        envelope_tool: str | None = None,
+    ) -> Envelope:
+        """Call one MCP tool and normalize the response into an Envelope.
 
-        Owns argv assembly, env scrubbing, elapsed-time tracking, one
-        structured log line, and CLI envelope parsing into an
-        :class:`Envelope`.
+        ``tool_name`` is the server tool to invoke; ``envelope_tool`` is
+        the toolkit method label recorded in ``ixora.tool`` (e.g. the
+        ``run_cl`` method dispatches the ``execute_sql`` server tool).
+        ``get_session_for_run`` returns the shared session in static mode
+        or the request's per-run session in ibmi mode.
         """
-        cmd: list[str] = [IBMI_CLI, *spec.argv, "--format", "json"]
-        if self.system:
-            cmd.extend(["--system", self.system])
-        if spec.use_tools_path:
-            tools_path = self._resolve_tools_path()
-            if tools_path:
-                cmd.extend(["--tools", tools_path])
-
+        label = envelope_tool or tool_name
         start = time.monotonic()
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=IBMI_CLI_TIMEOUT,
-                shell=False,  # explicit: never spawn a shell
-                env=_scrub_child_env(),
-            )
-        except FileNotFoundError:
+            result = await self._invoke(tool_name, params, run_context)
+        except TimeoutError:
             elapsed_ms = (time.monotonic() - start) * 1000
-            self._log(spec, None, elapsed_ms, False, RUNTIME_CLI_NOT_FOUND, "error")
+            self._log(
+                label, tool_name, len(params), elapsed_ms, RUNTIME_MCP_TIMEOUT, "error"
+            )
             return _error_envelope(
-                spec.tool_name,
-                RUNTIME_CLI_NOT_FOUND,
-                f"CLI binary not found: {IBMI_CLI}",
+                label,
+                RUNTIME_MCP_TIMEOUT,
+                f"MCP call to '{tool_name}' timed out",
                 source="runtime",
                 elapsed_ms=elapsed_ms,
             )
-        except subprocess.TimeoutExpired:
+        except Exception as exc:
             elapsed_ms = (time.monotonic() - start) * 1000
-            self._log(spec, None, elapsed_ms, False, RUNTIME_CLI_TIMEOUT, "error")
+            # A -32602 ("invalid params" / tool not registered) raised by
+            # the server is a distinct, actionable condition.
+            err_code = getattr(getattr(exc, "error", None), "code", None)
+            text = str(exc)
+            if err_code == -32602 or "-32602" in text:
+                code, msg = (
+                    RUNTIME_MCP_TOOL_NOT_FOUND,
+                    f"Tool '{tool_name}' is not registered on this MCP server",
+                )
+            else:
+                code, msg = (
+                    RUNTIME_MCP_UNREACHABLE,
+                    f"MCP call to '{tool_name}' failed: {exc}",
+                )
+            self._log(label, tool_name, len(params), elapsed_ms, code, "error")
             return _error_envelope(
-                spec.tool_name,
-                RUNTIME_CLI_TIMEOUT,
-                f"Command timed out after {IBMI_CLI_TIMEOUT}s",
-                source="runtime",
-                elapsed_ms=elapsed_ms,
+                label, code, msg, source="runtime", elapsed_ms=elapsed_ms
             )
 
         elapsed_ms = (time.monotonic() - start) * 1000
-        envelope, parse_err = _parse_cli_envelope(
-            result.stdout,
-            result.stderr,
-            result.returncode,
-            spec.tool_name,
-            elapsed_ms,
-        )
-
+        envelope, parse_err = _parse_mcp_result(result, label, elapsed_ms)
         ok = bool(envelope.get("ok", False))
         err_obj = envelope.get("error")
-        error_code: str | None = None
-        if isinstance(err_obj, dict):
+        error_code: str | None = parse_err
+        if error_code is None and isinstance(err_obj, dict):
             code_val = err_obj.get("code")
             error_code = str(code_val) if code_val is not None else None
         self._log(
-            spec,
-            result.returncode,
+            label,
+            tool_name,
+            len(params),
             elapsed_ms,
-            parse_err is None,
             error_code,
             "info" if ok else "warning",
         )
@@ -355,34 +417,32 @@ class IBMiCLITools(Toolkit):
 
     def _log(
         self,
-        spec: CommandSpec,
-        exit_code: int | None,
+        tool_label: str,
+        mcp_tool: str,
+        param_count: int,
         elapsed_ms: float,
-        envelope_parsed: bool,
         error_code: str | None,
         level: str,
     ) -> None:
         """Structured log line per dispatch. Never logs raw SQL or params."""
         extra = {
-            "ibmi_tool": spec.tool_name,
-            "ibmi_subcommand": spec.argv[0] if spec.argv else "",
-            "ibmi_argc": len(spec.argv),
+            "ibmi_tool": tool_label,
+            "ibmi_mcp_tool": mcp_tool,
+            "ibmi_param_count": param_count,
             "ibmi_system": self.system,
-            "ibmi_exit_code": exit_code,
             "ibmi_elapsed_ms": round(elapsed_ms, 2),
-            "ibmi_envelope_parsed": envelope_parsed,
             "ibmi_error_code": error_code,
         }
-        getattr(logger, level)("ibmi_cli.invoke", extra=extra)
+        getattr(logger, level)("ibmi.invoke", extra=extra)
 
     # ------------------------------------------------------------------
     # §G  Tool wrappers
     # ------------------------------------------------------------------
 
-    def run_sql(self, statement: str) -> Envelope:
+    async def run_sql(self, statement: str) -> Envelope:
         """Execute a SQL statement against the IBM i system (read-only).
 
-        NOT registered with the toolkit — see the ``__init__`` note.
+        NOT registered with the toolkit — see ``_register_own_methods``.
         The LLM-facing surface is :meth:`validate_and_run_sql`, which
         runs ``validate_sql`` first and is gated by confirmation.
         Kept for internal callers and tests that need direct dispatch.
@@ -394,21 +454,18 @@ class IBMiCLITools(Toolkit):
             Envelope with rows on success or a canonical error on
             failure.
         """
-        return self._dispatch(
-            CommandSpec(
-                tool_name="run_sql",
-                argv=("sql", statement, "--read-only"),
-            )
+        return await self._dispatch(
+            "execute_sql", {"sql": statement}, envelope_tool="run_sql"
         )
 
-    def validate_and_run_sql(self, statement: str) -> Envelope:
+    async def validate_and_run_sql(self, statement: str) -> Envelope:
         """Validate a SQL statement and execute it if valid (read-only).
 
         Runs :meth:`validate_sql` first. If validation fails, returns
         the validation envelope unchanged and skips execution. If it
-        succeeds, dispatches the statement in read-only mode. Requires
-        user confirmation. Two subprocess calls per invocation on the
-        happy path; one on the failure path.
+        succeeds, dispatches the statement via ``execute_sql``. Requires
+        user confirmation. Two MCP calls on the happy path; one on the
+        failure path.
 
         Args:
             statement: The SQL statement to validate and execute.
@@ -417,24 +474,21 @@ class IBMiCLITools(Toolkit):
             Envelope with rows on success, the validation error envelope
             if validation fails, or a canonical error on dispatch failure.
         """
-        validation_env = self.validate_sql(statement)
+        validation_env = await self.validate_sql(statement)
         if not validation_env.get("ok", False):
             return validation_env
 
-        return self._dispatch(
-            CommandSpec(
-                tool_name="run_sql",
-                argv=("sql", statement, "--read-only"),
-            )
+        return await self._dispatch(
+            "execute_sql", {"sql": statement}, envelope_tool="run_sql"
         )
 
-    def run_tool(
+    async def run_tool(
         self,
         tool_name: str,
         parameters: dict[str, Any] | str | None = None,
         run_context: Any = None,
     ) -> Envelope:
-        """Execute a named YAML-defined tool.
+        """Execute a named YAML-defined tool via the MCP server.
 
         **You MUST call describe_tool(tool_name) first in the same session.**
         Calling run_tool before describe_tool for a given tool_name raises
@@ -443,7 +497,9 @@ class IBMiCLITools(Toolkit):
 
         Per-call scope is resolved from ``run_context.dependencies``
         (for builder-registered agents) with fallback to the
-        construction-time ``toolsets`` scope (for static agents).
+        construction-time ``toolsets`` scope (for static agents). A tool
+        that is in scope per ``toolsets.json`` but not registered on this
+        MCP server fails with ``RUNTIME_MCP_TOOL_NOT_FOUND``.
 
         Args:
             tool_name: Name of the YAML tool to run.
@@ -461,9 +517,8 @@ class IBMiCLITools(Toolkit):
         if scope_err is not None:
             return scope_err.to_envelope("run_tool")
 
-        params: dict[str, Any] = {}
         if parameters is None or parameters == "":
-            params = {}
+            params: dict[str, Any] = {}
         elif isinstance(parameters, dict):
             params = parameters
         else:
@@ -473,16 +528,8 @@ class IBMiCLITools(Toolkit):
                 return parse_err.to_envelope("run_tool")
             params = parsed or {}
 
-        argv: list[str] = ["tool", tool_name]
-        for key, value in params.items():
-            argv.extend([f"--{key.replace('_', '-')}", str(value)])
-
-        return self._dispatch(
-            CommandSpec(
-                tool_name="run_tool",
-                argv=tuple(argv),
-                use_tools_path=True,
-            )
+        return await self._dispatch(
+            tool_name, params, run_context=run_context, envelope_tool="run_tool"
         )
 
     def describe_tool(
@@ -499,11 +546,14 @@ class IBMiCLITools(Toolkit):
             2. describe_tool(name)          # get parameter schema
             3. run_tool(name, parameters)   # execute with informed arguments
 
-        Internally wraps ``ibmi tools show <name>`` and returns the CLI
-        envelope unchanged. The response's ``data`` field contains:
-        ``{name, description, source, toolsets, readOnly, parameters, sql}``
-        where ``parameters`` is a list of ``{name, type, default, description}``
-        objects describing each argument run_tool expects.
+        Reads the tool's schema locally from ``toolsets.json`` (and the
+        agent's own ``ibmi_extra_inventory``) — discovery never needs the
+        MCP server. The returned ``data`` is
+        ``{name, description, parameters, toolsets, read_only}`` where
+        ``parameters`` is a list of ``{name, type, default, description}``
+        objects describing each argument run_tool expects. (The raw SQL
+        ``statement`` of a tool is no longer surfaced — the describe→run
+        gate keys off the tool name, not its SQL.)
 
         Args:
             tool_name: Name of the YAML tool to describe.
@@ -512,18 +562,50 @@ class IBMiCLITools(Toolkit):
             Envelope with the tool's schema on success or a canonical
             error on failure.
         """
-        toolsets, allowed, _ = self._resolve_scope(run_context)
+        start = time.monotonic()
+        toolsets, allowed, extra_inventory = self._resolve_scope(run_context)
         scope_err = require_toolset_scope(tool_name, toolsets, allowed)
         if scope_err is not None:
-            return scope_err.to_envelope("describe_tool")
-
-        envelope = self._dispatch(
-            CommandSpec(
-                tool_name="describe_tool",
-                argv=("tools", "show", tool_name),
-                use_tools_path=True,
+            return scope_err.to_envelope(
+                "describe_tool", elapsed_ms=(time.monotonic() - start) * 1000
             )
-        )
+
+        meta: dict[str, Any] | None = None
+        found_in: list[str] = []
+        for ts in toolsets:
+            try:
+                raw = get_toolset_raw(ts)
+            except KeyError:
+                continue
+            tool_meta = raw.get("tool_metadata", {})
+            if isinstance(tool_meta, dict) and tool_name in tool_meta:
+                meta = tool_meta[tool_name]
+                found_in.append(ts)
+        if meta is None:
+            for entry in extra_inventory:
+                if entry.get("name") == tool_name:
+                    meta = {
+                        "description": entry.get("description", ""),
+                        "parameters": entry.get("parameters", []),
+                    }
+                    break
+        if meta is None:
+            return PreflightError(
+                code=PREFLIGHT_FILE_NOT_FOUND,
+                message=(
+                    f"No schema found for tool {tool_name!r} in scope. "
+                    f"Call list_tools() to see available tools."
+                ),
+            ).to_envelope("describe_tool", elapsed_ms=(time.monotonic() - start) * 1000)
+
+        data: dict[str, Any] = {
+            "name": tool_name,
+            "description": meta.get("description", ""),
+            "parameters": meta.get("parameters", []),
+            "toolsets": found_in,
+        }
+        if "readOnlyHint" in meta:
+            data["read_only"] = meta["readOnlyHint"]
 
         # Side effect: record successful disclosure so the run_tool
         # pre_hook gate can verify the schema was seen this session.
@@ -531,7 +613,7 @@ class IBMiCLITools(Toolkit):
         # is JSON-serialized to the DB on pause/resume, and sets aren't
         # JSON. Guarded so a missing/None run_context or session_state
         # is a safe no-op (direct Python tests construct without one).
-        if envelope.get("ok") is True and run_context is not None:
+        if run_context is not None:
             session_state = getattr(run_context, "session_state", None)
             if isinstance(session_state, dict):
                 described = session_state.get("ibmi_described")
@@ -541,9 +623,14 @@ class IBMiCLITools(Toolkit):
                     described.append(tool_name)
                 session_state["ibmi_described"] = described
 
-        return envelope
+        return _python_success_envelope(
+            "describe_tool",
+            data=data,
+            rows=1,
+            elapsed_ms=(time.monotonic() - start) * 1000,
+        )
 
-    def list_schemas(self, filter_pattern: str = "") -> Envelope:
+    async def list_schemas(self, filter_pattern: str = "") -> Envelope:
         """List database schemas (optional SQL LIKE pattern).
 
         Args:
@@ -554,12 +641,14 @@ class IBMiCLITools(Toolkit):
             Envelope with the list of schemas on success or a canonical
             error on failure.
         """
-        argv: tuple[str, ...] = ("schemas",)
+        # include_system=True keeps Q*/SYS* schemas visible (the server
+        # default hides them; the prior `ibmi schemas` surface showed them).
+        params: dict[str, Any] = {"include_system": True}
         if filter_pattern:
-            argv = ("schemas", "--filter", filter_pattern)
-        return self._dispatch(CommandSpec(tool_name="list_schemas", argv=argv))
+            params["filter"] = filter_pattern
+        return await self._dispatch("list_schemas", params)
 
-    def list_tables(self, schema: str) -> Envelope:
+    async def list_tables(self, schema: str) -> Envelope:
         """List tables in a database schema.
 
         Args:
@@ -569,11 +658,13 @@ class IBMiCLITools(Toolkit):
             Envelope with the list of tables on success or a canonical
             error on failure.
         """
-        return self._dispatch(
-            CommandSpec(tool_name="list_tables", argv=("tables", schema))
+        return await self._dispatch(
+            "list_tables_in_schema",
+            {"schema_name": schema},
+            envelope_tool="list_tables",
         )
 
-    def list_columns(self, schema: str, table: str) -> Envelope:
+    async def list_columns(self, schema: str, table: str) -> Envelope:
         """List columns for a table.
 
         Args:
@@ -584,14 +675,13 @@ class IBMiCLITools(Toolkit):
             Envelope with the list of columns on success or a canonical
             error on failure.
         """
-        return self._dispatch(
-            CommandSpec(
-                tool_name="list_columns",
-                argv=("columns", schema, table),
-            )
+        return await self._dispatch(
+            "get_table_columns",
+            {"schema_name": schema, "table_name": table},
+            envelope_tool="list_columns",
         )
 
-    def describe(
+    async def describe(
         self,
         object_name: str,
         object_type: str = "TABLE",
@@ -599,7 +689,9 @@ class IBMiCLITools(Toolkit):
         """Generate DDL for a database object.
 
         Args:
-            object_name: Fully qualified name (SCHEMA.OBJECT).
+            object_name: Object name, optionally schema-qualified
+                (``SCHEMA.OBJECT``). Unqualified names default to the
+                ``QSYS2`` library on the server.
             object_type: TABLE, VIEW, INDEX, PROCEDURE, ...
                 Defaults to ``"TABLE"``.
 
@@ -607,14 +699,19 @@ class IBMiCLITools(Toolkit):
             Envelope with the object's DDL on success or a canonical
             error on failure.
         """
-        return self._dispatch(
-            CommandSpec(
-                tool_name="describe",
-                argv=("describe", object_name, "--type", object_type),
-            )
+        params: dict[str, Any] = {
+            "object_name": object_name,
+            "object_type": object_type,
+        }
+        if "." in object_name:
+            library, _, name = object_name.partition(".")
+            params["object_name"] = name
+            params["object_library"] = library
+        return await self._dispatch(
+            "describe_sql_object", params, envelope_tool="describe"
         )
 
-    def validate_sql(self, statement: str) -> Envelope:
+    async def validate_sql(self, statement: str) -> Envelope:
         """Validate a SQL statement without executing it.
 
         Args:
@@ -624,21 +721,22 @@ class IBMiCLITools(Toolkit):
             Envelope with validation results on success or a canonical
             error on failure.
         """
-        return self._dispatch(
-            CommandSpec(
-                tool_name="validate_sql",
-                argv=("validate", statement),
-            )
+        return await self._dispatch(
+            "validate_query",
+            {"sql_statement": statement},
+            envelope_tool="validate_sql",
         )
 
-    def run_cl(self, command: str, *, read_only: bool = True) -> Envelope:
+    async def run_cl(self, command: str, *, read_only: bool = True) -> Envelope:
         """Execute an IBM i CL command via ``QSYS2.QCMDEXC``.
 
         Read-only by default — rejects CL verbs outside the inquiry
         allowlist (DSP/RTV/PRT/CHK) at the Python boundary. Requires
-        user confirmation. QCMDEXC returns ``1`` on success; raw CL
-        output goes to the joblog — QCMDEXC limitation, acceptable
-        for R&D.
+        user confirmation. The wrapped ``SELECT QSYS2.QCMDEXC(...)`` runs
+        through the server's ``execute_sql`` and passes both of its
+        read-only layers (it parses as a QUERY). QCMDEXC returns ``1`` on
+        success; raw CL output goes to the joblog — a QCMDEXC limitation,
+        acceptable for R&D.
 
         Args:
             command: CL command text (e.g. ``"DSPSYSVAL SYSVAL(QMODEL)"``).
@@ -653,16 +751,11 @@ class IBMiCLITools(Toolkit):
             err = require_inquiry_verb(command)
             if err is not None:
                 return err.to_envelope("run_cl")
-        # QCMDEXC is write-classified by the CLI gate; --no-read-only
-        # is required. Python-side read-only is enforced above.
-        return self._dispatch(
-            CommandSpec(
-                tool_name="run_cl",
-                argv=("sql", qcmdexc_wrap(command), "--no-read-only"),
-            )
+        return await self._dispatch(
+            "execute_sql", {"sql": qcmdexc_wrap(command)}, envelope_tool="run_cl"
         )
 
-    def discover_services(self, service_name_filter: str = "") -> Envelope:
+    async def discover_services(self, service_name_filter: str = "") -> Envelope:
         """Enumerate IBM i SQL Services via ``QSYS2.SERVICES_INFO``.
 
         Progressive disclosure primitive — agent-facing "grep" for IBM i
@@ -677,11 +770,8 @@ class IBMiCLITools(Toolkit):
             canonical error on failure.
         """
         query = services_info_query(service_name_filter or None)
-        return self._dispatch(
-            CommandSpec(
-                tool_name="discover_services",
-                argv=("sql", query, "--read-only"),
-            )
+        return await self._dispatch(
+            "execute_sql", {"sql": query}, envelope_tool="discover_services"
         )
 
     def list_tools(

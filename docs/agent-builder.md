@@ -11,7 +11,7 @@ User ──► Database Agent Builder ──► creates:
   1. ~/.ixora/user_tools/<agent-id>/tools.yaml   (YAML tool definitions)
   2. POST /components                             (agent registration in DB)
 
-Created agents run with IBMiCLITools:
+Created agents run with IBMiToolkit:
   run_tool("active_jobs")                ← prefers named YAML tools
   validate_and_run_sql("SELECT ...")     ← guardrailed, requires confirmation
   list_schemas / list_tables             ← introspection
@@ -59,10 +59,11 @@ builder-created (DB-backed) agents have editable configs.
 
 ## Components
 
-### IBM i CLI Toolkit (`agents/tools/ibmi_cli/`)
+### IBM i Toolkit (`agents/tools/ibmi/`)
 
-`IBMiCLITools` — Agno `Toolkit` wrapping the `ibmi` CLI binary. See the
-package [`README`](../agents/tools/ibmi_cli/README.md) for the full tool
+`IBMiToolkit` — Agno toolkit that runs IBM i tools through the MCP server
+(progressive disclosure: `list_tools` → `describe_tool` → `run_tool`). See the
+package [`README`](../agents/tools/ibmi/README.md) for the full tool
 list and security invariants; the tools most relevant to the builder flow
 are:
 
@@ -78,7 +79,7 @@ are:
 
 Per-component scope lives in `config.dependencies` on the agent
 component — not on tool dicts and not on a per-component
-`IBMiCLITools` instance. When `register_agent(..., toolsets=[...])`
+`IBMiToolkit` instance. When `register_agent(..., toolsets=[...])`
 runs, the builder writes:
 
 ```json
@@ -91,7 +92,7 @@ runs, the builder writes:
 
 Agno deep-copies `config.dependencies` into `run_context.dependencies`
 fresh on every run via `resolve_run_options`. The shared
-`IBMiCLITools` singleton's `run_tool` / `describe_tool` /
+`IBMiToolkit` singleton's `run_tool` / `describe_tool` /
 `list_tools` methods read their scope from `run_context.dependencies`
 at call time via `_resolve_scope`, falling back to construction-time
 instance state only when the dependencies are absent (the static-agent
@@ -127,7 +128,7 @@ config version takes effect on the next run with no restart.
 | `list_available_models` | Model ids the new agent can use (registry models + project defaults + a curated set), each annotated with whether it resolves given the current API keys. Any other `provider:model-id` string is also accepted and validated on use |
 
 `register_agent` / `update_agent` protect `tools`, `dependencies`, and `db` —
-those are managed by the builder to preserve the IBM i CLI wiring, so anything
+those are managed by the builder to preserve the IBM i toolkit wiring, so anything
 passed for those keys via `config_overrides` is stripped (and reported back in
 `stripped_overrides`).
 
@@ -246,7 +247,7 @@ and never prints `version=null`.
 
 > **Tool consumption:** an apply/builder-created agent is DB-backed and
 > rehydrated per run via `Agent.from_dict` onto the bundled `ibmi` CLI toolkit
-> (`IBMiCLITools`) by `IxoraRegistry` — so its custom `user_tools/<id>/tools.yaml`
+> (`IBMiToolkit`) by `IxoraRegistry` — so its custom `user_tools/<id>/tools.yaml`
 > tools are consumed directly by that toolkit. When an agent has both
 > curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**
 > (`source: "scope+extras"`); a custom tool whose name collides with a curated

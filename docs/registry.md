@@ -46,7 +46,7 @@ The challenge: MCP tools have no Python entrypoint — they execute via HTTP to 
 2. If yes → return `mcp_tools(include_tools=[name])` (live MCPTools connection)
 3. If no → standard path: `Function.from_dict()` + entrypoint lookup
 
-This distinction relies on MCP toolkit functions being registered with `entrypoint=None` in `create_toolset_toolkit()`, while real toolkits (like `IBMiCLITools`) have callable entrypoints.
+This distinction relies on MCP toolkit functions being registered with `entrypoint=None` in `create_toolset_toolkit()`, while real toolkits (like `IBMiToolkit`) have callable entrypoints.
 
 ## Adding Tools to the Registry
 

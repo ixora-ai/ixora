@@ -4,7 +4,7 @@ Every tool returns an :class:`Envelope` — a ``dict[str, Any]`` subclass
 whose ``__str__`` emits canonical JSON at the Agno wire boundary.
 Every failure path produces the same nested shape:
 ``{ok: False, command, error: {code, message, details?}, ixora}``.
-``ixora.source`` is one of ``"preflight"``, ``"cli"``, ``"runtime"``, or ``"python"``.
+``ixora.source`` is one of ``"preflight"``, ``"mcp"``, ``"runtime"``, or ``"python"``.
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-# Python-synthesized error codes. CLI-origin codes (SQL_ERROR, AUTH_ERROR,
+# Python-synthesized error codes. Server-origin codes (SQL_ERROR, AUTH_ERROR,
 # etc.) pass through unchanged on the envelope. The LLM can branch on the
-# prefix: PREFLIGHT_* = Python-side mistake; RUNTIME_* = subprocess itself
-# failed; ENVELOPE_* = CLI spoke but in a malformed shape.
+# prefix: PREFLIGHT_* = Python-side mistake; RUNTIME_* = the MCP call itself
+# failed; ENVELOPE_* = the server replied in a malformed shape.
 
 PREFLIGHT_TOOL_NOT_IN_SCOPE = "PREFLIGHT_TOOL_NOT_IN_SCOPE"
 PREFLIGHT_INVALID_JSON = "PREFLIGHT_INVALID_JSON"
@@ -30,9 +30,9 @@ PREFLIGHT_FILE_NOT_FOUND = "PREFLIGHT_FILE_NOT_FOUND"
 PREFLIGHT_INVALID_YAML = "PREFLIGHT_INVALID_YAML"
 PREFLIGHT_SCHEMA_NOT_DISCLOSED = "PREFLIGHT_SCHEMA_NOT_DISCLOSED"
 
-RUNTIME_CLI_NOT_FOUND = "RUNTIME_CLI_NOT_FOUND"
-RUNTIME_CLI_TIMEOUT = "RUNTIME_CLI_TIMEOUT"
-RUNTIME_EXIT_CODE = "RUNTIME_EXIT_CODE"
+RUNTIME_MCP_UNREACHABLE = "RUNTIME_MCP_UNREACHABLE"
+RUNTIME_MCP_TIMEOUT = "RUNTIME_MCP_TIMEOUT"
+RUNTIME_MCP_TOOL_NOT_FOUND = "RUNTIME_MCP_TOOL_NOT_FOUND"
 
 ENVELOPE_PARSE_FAILURE = "ENVELOPE_PARSE_FAILURE"
 ENVELOPE_MISSING_OK = "ENVELOPE_MISSING_OK"

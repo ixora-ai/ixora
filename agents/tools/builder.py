@@ -29,7 +29,7 @@ _PROTECTED_CONFIG_KEYS: tuple[str, ...] = ("tools", "dependencies", "db")
 
 # The IBM i CLI toolkit every builder-created (database) agent gets. Plain
 # {name, description} dicts: confirmation flags (validate_and_run_sql, run_cl)
-# and the list→describe→run pre_hook on run_tool live on the shared IBMiCLITools()
+# and the list→describe→run pre_hook on run_tool live on the shared IBMiToolkit()
 # singleton's Function objects, and IxoraRegistry.rehydrate_function returns those
 # live Functions verbatim for any name present here, so the behavior survives the
 # DB round-trip without a config-level mirror. ORDER AND CONTENTS ARE PART OF THE
@@ -290,7 +290,7 @@ def _read_agent_yaml_scope(
     Returns ``(extra_tools, extra_inventory, error_json)``. The first
     two are the builder's per-agent tool-name allowlist and rich
     per-tool metadata (description + parameter names) consumed by
-    IBMiCLITools.list_tools's extras fallback. The third is a JSON
+    IBMiToolkit.list_tools's extras fallback. The third is a JSON
     error string suitable for returning from the caller's tool — or
     ``None`` on success.
 
@@ -841,7 +841,7 @@ class AgentBuilderTools(Toolkit):
 
         # Per-component scope. Lives in ``config.dependencies`` — Agno deep-copies
         # this fresh into ``run_context.dependencies`` on every run, so LLM
-        # mutations can't leak across runs. IBMiCLITools._resolve_scope reads
+        # mutations can't leak across runs. IBMiToolkit._resolve_scope reads
         # these keys at call time.
         dependencies = {
             "ibmi_toolsets": list(toolsets),

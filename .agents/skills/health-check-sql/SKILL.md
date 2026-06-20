@@ -227,7 +227,7 @@ look up related values if the user is investigating a broader setting.
 1. **Do not call curated tools.** This skill's whole point is to
    demonstrate raw SQL against QSYS2. Never write a curated tool name
    as if it were callable — only `run_sql`, `describe`,
-   `validate_sql`, and other IBMiCLITools primitives exist for this
+   `validate_sql`, and other IBMiToolkit primitives exist for this
    agent.
 2. **Do not f-string SQL.** All patterns above are static text. Dynamic
    values go through static variants (e.g., the temp-storage vs CPU

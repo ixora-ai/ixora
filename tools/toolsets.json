@@ -29,7 +29,8 @@
             "description": "Maximum number of commands to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_data_areas": {
         "description": "List data areas on the IBM i system showing their library, name, type, length, and current value. Use this for a broad search across libraries.",
@@ -46,7 +47,8 @@
             "description": "Maximum number of data areas to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_data_area_value": {
         "description": "Get the value of a specific data area by name using the library list or a specific library. Use this for targeted data area lookups when you know the name.",
@@ -69,7 +71,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_data_queues": {
         "description": "List data queues on the IBM i system showing their library, name, type, current message count, and maximum message length. Use this to find data queues and their status.",
@@ -86,7 +89,8 @@
             "description": "Maximum number of data queues to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_environment_variables": {
         "description": "List environment variables on the IBM i system. Can filter by type (SYSTEM or JOB) to show system-level or job-level environment variables.",
@@ -103,7 +107,8 @@
             "description": "Maximum number of environment variables to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_programs": {
         "description": "List ILE and OPM programs on the IBM i system showing type, creation date, activation group, and attributes. Use this to inventory programs in a library.",
@@ -126,7 +131,8 @@
             "description": "Maximum number of programs to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_exit_programs": {
         "description": "List registered exit programs on the IBM i system. Shows exit point names and their associated exit programs. Useful for auditing what custom exit programs are registered on the system.",
@@ -143,7 +149,8 @@
             "description": "Maximum number of exit programs to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_watches": {
         "description": "List watch sessions on the IBM i system showing their status, type, user, and configuration. Use this to monitor active watches and service monitors.",
@@ -160,7 +167,8 @@
             "description": "Maximum number of watch sessions to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -197,7 +205,8 @@
             "description": "Maximum number of save file records to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_save_file_objects_view": {
         "description": "List objects contained in save files across the system. This VIEW variant scans all save files \u2014 useful for broad searches like finding where a specific object was saved. Can be long-running on systems with many save files.",
@@ -220,7 +229,8 @@
             "description": "Maximum number of object records to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_save_file_objects_detail": {
         "description": "List objects in a specific save file using the TABLE FUNCTION variant. Faster and more targeted than the VIEW \u2014 requires specifying the save file name and library. Supports filtering by object type and includes detailed info.",
@@ -249,7 +259,8 @@
             "description": "Maximum number of object records to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_media_library_info": {
         "description": "Return media library (tape library) device information including device status, resource name, and configuration. Use this to check tape drive availability, find unavailable devices, or inventory media hardware.",
@@ -266,7 +277,8 @@
             "description": "Maximum number of media library entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_tape_cartridge_info": {
         "description": "Return information about tape cartridges including status, volume ID, location, and usage. Use this to check cartridge availability, find cartridges by status, or audit tape inventory.",
@@ -283,7 +295,8 @@
             "description": "Maximum number of tape cartridge entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -311,7 +324,8 @@
             "description": "Maximum number of connections to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_netstat_interface_info": {
         "description": "List TCP/IP network interfaces with IP addresses, subnet masks, line descriptions, and interface status. Use this to review how the system's network interfaces are configured.",
@@ -322,7 +336,8 @@
             "description": "Maximum number of interfaces to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_netstat_job_info": {
         "description": "List network jobs associated with TCP/IP connections, including job name, remote address, local port, and server type. Use this to identify which jobs are handling network traffic from specific IP addresses.",
@@ -333,7 +348,8 @@
             "description": "Maximum number of network job entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_netstat_route_info": {
         "description": "List TCP/IP routing table entries with route destination, subnet mask, next hop, route type, and route precedence. Use this to review network routing configuration.",
@@ -344,7 +360,8 @@
             "description": "Maximum number of routes to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_http_server_info": {
         "description": "List HTTP server instances with server name, status, listening port, document root, and server type. Use this to monitor web server configurations and their current state.",
@@ -355,7 +372,8 @@
             "description": "Maximum number of HTTP servers to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_tcpip_info": {
         "description": "Retrieve TCP/IP stack configuration including local hostname, domain name, IBM i OS version, client IP address, and DNS server settings. Use this for basic network identity and configuration checks.",
@@ -366,7 +384,8 @@
             "description": "Maximum number of rows to return.",
             "default": 10
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_network_attribute_info": {
         "description": "Retrieve system network attributes including system name, default local domain, DNS configuration, DDNS settings, and network authentication parameters. Use this for a comprehensive view of network-level system settings.",
@@ -377,7 +396,8 @@
             "description": "Maximum number of rows to return.",
             "default": 10
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_time_protocol_info": {
         "description": "List registered time protocol (NTP/SNTP) servers with server address, protocol type, polling interval, and synchronization status. Use this to verify time synchronization configuration.",
@@ -388,7 +408,8 @@
             "description": "Maximum number of time servers to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -422,7 +443,8 @@
             "description": "Maximum number of messages to return (1-200)",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "system_value_lookup": {
         "description": "Find system configuration values by name pattern using LIKE\nsyntax (use % as wildcard). Returns both numeric and character\nvalues \u2014 unlike system_values in the performance toolset which\nreturns only numeric values for all settings, this tool searches\nby pattern for targeted lookup. Useful patterns: '%SEC%' for\nsecurity, '%LOG%' for logging, '%LMT%' for limits, '%AUD%'\nfor auditing. Use when investigating a specific config area\nrather than reviewing all settings.\n",
@@ -433,7 +455,8 @@
             "description": "Pattern to match system value names (e.g., '%LMT%', '%SEC%', 'QCCSID', '%AUD%')",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -473,7 +496,8 @@
             "description": "Maximum number of objects to return (1-500)",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_unused_objects": {
         "description": "Identify cleanup candidates \u2014 objects not used within a\nspecified number of days. Objects with LAST_USED_TIMESTAMP\nNULL (never used) are included and sorted first. Returns name,\ntype, owner, creation date, last-used timestamp, and size.\nPair with object_statistics for full context before removing\nanything. Use to find dead code, obsolete files, or abandoned\nprograms in a library.\n",
@@ -502,7 +526,8 @@
             "description": "Maximum results to return",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -538,7 +563,8 @@
             "description": "Maximum number of error log entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "parse_sql_statement": {
         "description": "Parse a SQL statement to extract referenced tables, views, and other objects using QSYS2.PARSE_STATEMENT. Returns the schema, name, and type of each object referenced in the SQL text. Useful for static analysis of SQL embedded in programs.",
@@ -573,7 +599,8 @@
             "description": "Maximum number of parsed objects to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_sqlcode_info": {
         "description": "Look up the message information for a given SQLCODE using SYSTOOLS.SQLCODE_INFO. Returns the message ID, message text, severity, and help text for the SQL return code. Essential for diagnosing SQL errors.",
@@ -590,7 +617,8 @@
             "description": "Maximum number of rows to return.",
             "default": 10
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "delimit_name": {
         "description": "Properly delimit a SQL identifier using QSYS2.DELIMIT_NAME. Takes a name and returns it quoted/delimited only if necessary (e.g., when it contains special characters or is a reserved word). Useful for generating safe dynamic SQL.",
@@ -601,7 +629,8 @@
             "description": "The SQL name/identifier to delimit.",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -637,7 +666,8 @@
             "description": "Maximum number of monitors to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_query_supervisor_thresholds": {
         "description": "Lists Query Supervisor threshold rules from\nQSYS2.QUERY_SUPERVISOR. Returns threshold name, type\n(CPU TIME, ELAPSED TIME, TEMPORARY STORAGE, or TOTAL IO\nCOUNT), value, included/excluded users, subsystems,\ndetection frequency, and description. When a running query\nexceeds a threshold, the SQE engine interrupts execution\nand calls a user exit program. Use to audit what guardrails\nexist before running expensive queries, or to verify\nthresholds were applied after configuration. Requires\n*JOBCTL or QIBM_DB_SQLADM authorization.\n",
@@ -648,7 +678,8 @@
             "description": "Maximum number of threshold rules to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_active_query_info": {
         "description": "Real-time view of currently executing SQL statements via\nQSYS2.ACTIVE_QUERY_INFO(). Returns qualified job name,\nuser, current runtime, current row count, current database\nreads, current temporary storage, current page faults, and\nMTI count/size. Filter by job name or use '*ALL' for\nsystem-wide visibility. Use to find queries that are\ncreating many temporary indexes or consuming significant\nresources right now. For historical query analysis, use a\ndatabase monitor instead. For MTI details on a specific\ntable, follow up with get_mti_info.\n",
@@ -665,7 +696,8 @@
             "description": "Maximum number of active query entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_mti_info": {
         "description": "Maintained Temporary Index (MTI) analysis for a specific\ntable via QSYS2.MTI_INFO(). Returns MTI state, key count,\nkey definition, size, creation and build timestamps, and\nreference count. MTIs are indexes the SQE engine builds\nand maintains automatically; high-reference-count MTIs are\nstrong candidates for permanent index creation. Requires\nboth schema_name and table_name. Use after\nget_active_query_info reveals high MTI counts on a job,\nor proactively to find index optimization opportunities.\n",
@@ -688,7 +720,8 @@
             "description": "Maximum number of MTI entries to return.",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -720,7 +753,8 @@
             "description": "Maximum number of files to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_member_statistics": {
         "description": "Per-member storage and activity statistics. Returns row count,\ndeleted row count, data size in bytes, last-used timestamp,\nlast-change timestamp, and last-save timestamp from\nQSYS2.SYSMEMBERSTAT. Use to find unused members (stale\nLAST_USED_TIMESTAMP), bloated files (high NUMBER_DELETED_ROWS),\nor unsaved members. Unlike list_sysfiles which shows file-level\nattributes, this drills into individual member partitions.\n",
@@ -743,7 +777,8 @@
             "description": "Maximum number of member rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "analyze_catalog": {
         "description": "Check the SQL catalog for internal inconsistencies via\nQSYS2.ANALYZE_CATALOG. The DBXREF option verifies that\nconstraint definitions in *FILE objects match the database\ncross-reference tables -- catches orphaned constraints and\nmismatched catalog entries that RCLDBXREF *CHECK alone may\nmiss. Returns severity, category, and description for each\nissue found; no rows means the catalog is clean. Requires\n*ALLOBJ authority. May block briefly while DBXREF server\njobs finish in-progress work.\n",
@@ -766,7 +801,8 @@
             "description": "Maximum number of results to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "compare_file": {
         "description": "Diff two copies of a database file across libraries using\nQSYS2.COMPARE_FILE. Returns one row per attribute or data\ndifference, showing the attribute name and each file's value.\nCompares structure, triggers, constraints, and row-level data\nby default. Ideal for verifying test-vs-production parity or\nconfirming a save/restore was clean. No rows returned means\nthe files are identical. Both files must exist and cannot be\nthe same object; caller needs *OBJOPR and *READ on each.\n",
@@ -801,7 +837,8 @@
             "description": "Maximum number of attribute differences to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_related_objects": {
         "description": "Impact analysis for a database file via\nSYSTOOLS.RELATED_OBJECTS. Recursively walks the catalog to\nreturn every dependent object: views, logical files, indexes,\ntriggers, foreign keys, MQTs, masks, permissions, functions,\nprocedures, and global variables. Use before altering or\ndropping a file to understand the blast radius. Returns\nSQL_OBJECT_TYPE, schema, owner, and last-altered timestamp\nfor each dependent. No rows means no recorded dependencies.\n",
@@ -824,7 +861,8 @@
             "description": "Maximum number of related objects to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "validate_data": {
         "description": "Scan a file for invalid packed/zoned numeric data using\nSYSTOOLS.VALIDATE_DATA. Returns the relative record number,\ncolumn name, SQL warning code, reason code, and warning text\nfor each bad row found (typically SQL0802 reason 6 for invalid\nnumeric digits). Essential after data migrations, CPYF\noperations, or loading external data where packed fields may\ncontain non-numeric bytes. No rows returned means all data\nis valid. Can be slow on large files -- test on smaller\ntables first.\n",
@@ -847,7 +885,8 @@
             "description": "Maximum number of validation results to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -872,7 +911,8 @@
             "required": true,
             "pattern": "^[0-9]{6}$"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_employees_by_department": {
         "description": "List employees in a specific department",
@@ -890,7 +930,8 @@
               "E01"
             ]
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_employees_by_job": {
         "description": "Find employees with a specific job title",
@@ -909,7 +950,8 @@
               "PRES"
             ]
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "search_employees": {
         "description": "Search for employees by name with pagination",
@@ -936,7 +978,8 @@
             "default": 1,
             "min": 1
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -965,7 +1008,8 @@
             "description": "Include completed projects (true) or only active projects (false)",
             "default": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_project_team_members": {
         "description": "Find all employees working on specific projects. Accepts a JSON array of project IDs.",
@@ -979,7 +1023,8 @@
             "minLength": 1,
             "maxLength": 10
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -1017,7 +1062,8 @@
             "max": 100000,
             "default": 100000
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "calculate_employee_bonus": {
         "description": "Calculate potential bonus for an employee based on performance rating and salary",
@@ -1038,7 +1084,8 @@
             "max": 0.3,
             "default": 0.1
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -1067,7 +1114,8 @@
             "required": true,
             "pattern": "^[0-9]{6}$"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_employees_by_department": {
         "description": "List employees in a specific department",
@@ -1085,7 +1133,8 @@
               "E01"
             ]
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_employees_by_job": {
         "description": "Find employees with a specific job title",
@@ -1104,7 +1153,8 @@
               "PRES"
             ]
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_employee_projects": {
         "description": "List projects an employee is working on",
@@ -1122,7 +1172,8 @@
             "description": "Include completed projects (true) or only active projects (false)",
             "default": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_department_salary_stats": {
         "description": "Salary statistics by department with optional salary range filter",
@@ -1149,7 +1200,8 @@
             "max": 100000,
             "default": 100000
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "find_project_team_members": {
         "description": "Find all employees working on specific projects. Accepts a JSON array of project IDs.",
@@ -1163,7 +1215,8 @@
             "minLength": 1,
             "maxLength": 10
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "calculate_employee_bonus": {
         "description": "Calculate potential bonus for an employee based on performance rating and salary",
@@ -1184,7 +1237,8 @@
             "max": 0.3,
             "default": 0.1
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "search_employees": {
         "description": "Search for employees by name with pagination",
@@ -1211,7 +1265,8 @@
             "default": 1,
             "min": 1
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -1407,16 +1462,20 @@
     "description": "Tools for retrieving and analyzing library list configuration",
     "tool_metadata": {
       "get_system_library_list_config": {
-        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n"
+        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n",
+        "readOnlyHint": true
       },
       "get_user_library_list_config": {
-        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n"
+        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n",
+        "readOnlyHint": true
       },
       "get_system_library_list_details": {
-        "description": "Detailed metadata for each library in the system portion of the\nlibrary list, including schema name, type, and sequence. Use to\nsee the exact search order for system libraries. See also:\nget_system_library_list_config for the raw QSYSLIBL system value,\nand analyze_library_list_security for *PUBLIC authority on each\nlibrary.\n"
+        "description": "Detailed metadata for each library in the system portion of the\nlibrary list, including schema name, type, and sequence. Use to\nsee the exact search order for system libraries. See also:\nget_system_library_list_config for the raw QSYSLIBL system value,\nand analyze_library_list_security for *PUBLIC authority on each\nlibrary.\n",
+        "readOnlyHint": true
       },
       "get_complete_library_list": {
-        "description": "Full library list (system, product, current, and user portions)\nwith schema name, type, and ordering. Use for a complete view of\nthe program resolution search path. For security analysis of each\nlibrary's *PUBLIC authority, follow up with\nanalyze_library_list_security.\n"
+        "description": "Full library list (system, product, current, and user portions)\nwith schema name, type, and ordering. Use for a complete view of\nthe program resolution search path. For security analysis of each\nlibrary's *PUBLIC authority, follow up with\nanalyze_library_list_security.\n",
+        "readOnlyHint": true
       }
     }
   },
@@ -1432,13 +1491,16 @@
     "description": "Tools for analyzing and identifying security vulnerabilities in the library list",
     "tool_metadata": {
       "check_chgsyslibl_security": {
-        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n"
+        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n",
+        "readOnlyHint": true
       },
       "analyze_library_list_security": {
-        "description": "Join every library in the library list with its *PUBLIC object\nprivileges to show the authority granted to all users. Returns\nlibrary details alongside object_authority, data/object privilege\nflags for *PUBLIC. Libraries with *PUBLIC authority beyond *USE\nare potential search-path attack vectors. See also:\nfind_vulnerable_libraries for a filtered view of only the risky\nlibraries.\n"
+        "description": "Join every library in the library list with its *PUBLIC object\nprivileges to show the authority granted to all users. Returns\nlibrary details alongside object_authority, data/object privilege\nflags for *PUBLIC. Libraries with *PUBLIC authority beyond *USE\nare potential search-path attack vectors. See also:\nfind_vulnerable_libraries for a filtered view of only the risky\nlibraries.\n",
+        "readOnlyHint": true
       },
       "find_vulnerable_libraries": {
-        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n"
+        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n",
+        "readOnlyHint": true
       },
       "check_library_security": {
         "description": "Check *PUBLIC object privileges for a single named library.\nReturns the full privilege breakdown (object_authority, data_read,\ndata_add, data_execute, etc.) for *PUBLIC on the specified\nlibrary. Use to drill into a specific library flagged by\nfind_vulnerable_libraries or analyze_library_list_security.\n",
@@ -1449,7 +1511,8 @@
             "description": "Name of the library to check",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -1465,16 +1528,20 @@
     "description": "Comprehensive tools for assessing the security of the library list configuration",
     "tool_metadata": {
       "get_system_library_list_config": {
-        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n"
+        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n",
+        "readOnlyHint": true
       },
       "get_user_library_list_config": {
-        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n"
+        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n",
+        "readOnlyHint": true
       },
       "check_chgsyslibl_security": {
-        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n"
+        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n",
+        "readOnlyHint": true
       },
       "find_vulnerable_libraries": {
-        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n"
+        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n",
+        "readOnlyHint": true
       }
     }
   },
@@ -1494,25 +1561,32 @@
     "description": "Complete set of library list configuration and security analysis tools",
     "tool_metadata": {
       "get_system_library_list_config": {
-        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n"
+        "description": "Retrieve the QSYSLIBL system value, which defines the system\nportion of the library list. The system library list is searched\nfirst during program resolution, so unauthorized additions here\ncan intercept system commands (CWE-427: Uncontrolled Search Path\nElement). See also: get_system_library_list_details for\nper-library ordering and metadata.\n",
+        "readOnlyHint": true
       },
       "get_system_library_list_details": {
-        "description": "Detailed metadata for each library in the system portion of the\nlibrary list, including schema name, type, and sequence. Use to\nsee the exact search order for system libraries. See also:\nget_system_library_list_config for the raw QSYSLIBL system value,\nand analyze_library_list_security for *PUBLIC authority on each\nlibrary.\n"
+        "description": "Detailed metadata for each library in the system portion of the\nlibrary list, including schema name, type, and sequence. Use to\nsee the exact search order for system libraries. See also:\nget_system_library_list_config for the raw QSYSLIBL system value,\nand analyze_library_list_security for *PUBLIC authority on each\nlibrary.\n",
+        "readOnlyHint": true
       },
       "check_chgsyslibl_security": {
-        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n"
+        "description": "Check *PUBLIC authority on the CHGSYSLIBL command. If *PUBLIC is\nnot set to *EXCLUDE, any user can modify the system library list,\nenabling search-path hijacking attacks. Returns the\nobject_authority value for *PUBLIC. A secure system should show\n*EXCLUDE; anything else is a finding.\n",
+        "readOnlyHint": true
       },
       "get_user_library_list_config": {
-        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n"
+        "description": "Retrieve the QUSRLIBL system value, which defines the default\nuser portion of the library list. User libraries are searched\nafter system libraries during program resolution. Overly\npermissive libraries here expand the attack surface for\nsearch-path hijacking. See also: get_system_library_list_config\nfor the system portion.\n",
+        "readOnlyHint": true
       },
       "get_complete_library_list": {
-        "description": "Full library list (system, product, current, and user portions)\nwith schema name, type, and ordering. Use for a complete view of\nthe program resolution search path. For security analysis of each\nlibrary's *PUBLIC authority, follow up with\nanalyze_library_list_security.\n"
+        "description": "Full library list (system, product, current, and user portions)\nwith schema name, type, and ordering. Use for a complete view of\nthe program resolution search path. For security analysis of each\nlibrary's *PUBLIC authority, follow up with\nanalyze_library_list_security.\n",
+        "readOnlyHint": true
       },
       "analyze_library_list_security": {
-        "description": "Join every library in the library list with its *PUBLIC object\nprivileges to show the authority granted to all users. Returns\nlibrary details alongside object_authority, data/object privilege\nflags for *PUBLIC. Libraries with *PUBLIC authority beyond *USE\nare potential search-path attack vectors. See also:\nfind_vulnerable_libraries for a filtered view of only the risky\nlibraries.\n"
+        "description": "Join every library in the library list with its *PUBLIC object\nprivileges to show the authority granted to all users. Returns\nlibrary details alongside object_authority, data/object privilege\nflags for *PUBLIC. Libraries with *PUBLIC authority beyond *USE\nare potential search-path attack vectors. See also:\nfind_vulnerable_libraries for a filtered view of only the risky\nlibraries.\n",
+        "readOnlyHint": true
       },
       "find_vulnerable_libraries": {
-        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n"
+        "description": "Find libraries in the library list where *PUBLIC authority exceeds\n*USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries\nallow any user to add or modify objects, enabling an attacker to\nplant a trojan program that gets found before the legitimate one\nduring program resolution. Returns library name, *PUBLIC user,\nand granted authority.\n",
+        "readOnlyHint": true
       },
       "check_library_security": {
         "description": "Check *PUBLIC object privileges for a single named library.\nReturns the full privilege breakdown (object_authority, data_read,\ndata_add, data_execute, etc.) for *PUBLIC on the specified\nlibrary. Use to drill into a specific library flagged by\nfind_vulnerable_libraries or analyze_library_list_security.\n",
@@ -1523,7 +1597,8 @@
             "description": "Name of the library to check",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -1614,7 +1689,8 @@
             "description": "Maximum number of rows to return.",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_library_migration": {
         "description": "List library-based objects that are being tracked for migration to the copy node. Shows library name, object name, type, tracking state, size, and any failure information. Use this to monitor library migration progress.",
@@ -1637,7 +1713,8 @@
             "description": "Maximum number of objects to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_ifs_migration": {
         "description": "List IFS (Integrated File System) objects that are being tracked for migration to the copy node. Shows path, object type, tracking state, size, and any failure information.",
@@ -1654,7 +1731,8 @@
             "description": "Maximum number of objects to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_migrated_libraries": {
         "description": "List library-based objects that have successfully completed migration to the copy node. Shows migration start/end times, count of successful migrations, and object sizes. Useful for verifying migration completion.",
@@ -1677,7 +1755,8 @@
             "description": "Maximum number of objects to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_migrated_ifs": {
         "description": "List IFS objects that have successfully completed migration to the copy node. Shows migration timing, success count, and object sizes. Useful for verifying IFS migration completion.",
@@ -1694,7 +1773,8 @@
             "description": "Maximum number of objects to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_data_compression_factor": {
         "description": "List the compression factors used for different types of compression in IBM i Migrate While Active. Shows compression type and factors for IFS, OS, and overall compression.",
@@ -1705,7 +1785,8 @@
             "description": "Maximum number of rows to return.",
             "default": 20
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "estimate_final_sync_time": {
         "description": "Estimate the length of time required to complete final synchronization of objects to the copy node in a Migrate While Active environment. Critical for planning migration cutover windows.",
@@ -1716,7 +1797,8 @@
             "description": "Maximum number of rows to return.",
             "default": 10
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "check_migration_network_bandwidth": {
         "description": "Check the network bandwidth to the copy node in a Migrate While Active environment. Takes multiple measurements to calculate average, minimum, and maximum bandwidth values.",
@@ -1733,7 +1815,8 @@
             "description": "Maximum number of rows to return.",
             "default": 10
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -1769,7 +1852,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_mirror_cluster": {
         "description": "View cluster information about the Db2 Mirror nodes including node names, IP addresses, cluster name, device domain, and node status. Essential for understanding the mirror topology.",
@@ -1780,7 +1864,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_mirror_health_monitor": {
         "description": "Review the current Db2 Mirror Health Monitor configuration including storage thresholds, monitoring intervals, and alert settings. Use this to verify health monitoring is properly configured.",
@@ -1791,7 +1876,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_mirror_takeover": {
         "description": "List takeover IP address groups and their current state. Shows preferred node, current node, IP addresses, and auto-switchback settings. Useful for verifying IP takeover readiness and identifying groups not on their preferred node.",
@@ -1802,7 +1888,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_nrg_info": {
         "description": "Show network redundancy group (NRG) configuration including active link counts, load balance settings, and NRG status. Use this to verify network redundancy for mirror communication.",
@@ -1813,7 +1900,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_nrg_links": {
         "description": "Review all links defined for network redundancy groups including source/target addresses, link priority, status, and traffic statistics. Use this to check link health and identify connectivity issues.",
@@ -1830,7 +1918,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_rdma_links": {
         "description": "Examine RDMA link information including traffic statistics, link state, and connection details. Use this to monitor RDMA performance and identify links with heavy traffic or errors.",
@@ -1841,7 +1930,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_replication_criteria": {
         "description": "List all active replication criteria rules that determine which objects are included or excluded from Db2 Mirror replication. Shows IASP, library, object type, and inclusion state.",
@@ -1858,7 +1948,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_resync_status": {
         "description": "Show the current resynchronization tracking list (OTL) entries. Displays objects pending resync, their tracking time, resync type, and completion status. Use this to monitor resync progress after a mirror event.",
@@ -1875,7 +1966,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_mirror_flight_recorder": {
         "description": "Review the Db2 Mirror flight recorder configuration including retention settings, storage limits, and logging levels for each component. Use this to verify diagnostic data capture is properly configured.",
@@ -1886,7 +1978,8 @@
             "description": "Maximum number of rows to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -2074,7 +2167,8 @@
             "description": "Filter by currency status (e.g., 'UPDATE AVAILABLE', 'CURRENT', '*ALL')",
             "default": "*ALL"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_outdated_ptf_groups": {
         "description": "Filtered view of SYSTOOLS.GROUP_PTF_CURRENCY showing only\nPTF groups with UPDATE AVAILABLE status. Returns group ID,\ntitle, installed/available levels, levels-behind count, and\nlast IBM update date. Use the min_levels_behind parameter\nto focus on the most outdated groups. Unlike\ncheck_ptf_currency (which shows all groups including current\nones), this tool surfaces only actionable gaps. Follow up\nwith get_ptf_group_details for individual PTF-level status\nwithin a specific group.\n",
@@ -2085,7 +2179,8 @@
             "description": "Minimum number of levels behind to include in results (1-100)",
             "default": 1
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_ptf_group_details": {
         "description": "Drill-down into a single PTF group from\nQSYS2.GROUP_PTF_INFO. Returns group name, description,\nall installed levels, target release, and status (INSTALLED\nor NOT INSTALLED) for each level. Use after check_ptf_currency\nor list_outdated_ptf_groups identifies a group of interest.\nThe ptf_group_name parameter supports prefix matching\n(e.g., 'SF997' matches SF99730, SF99740). Does NOT compare\nagainst IBM PSP levels; use check_ptf_currency for that.\n",
@@ -2095,7 +2190,8 @@
             "type": "string",
             "description": "PTF group name or prefix (e.g., 'SF99730', 'SF997'), 2-10 characters"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_installed_ptf_groups": {
         "description": "Complete list of PTF groups on the system from\nQSYS2.GROUP_PTF_INFO. Returns group name, description,\nlevel, target release, and status. Filter by status\n(INSTALLED or APPLY AT NEXT IPL) and/or release (e.g.,\nR740, R750). Unlike check_ptf_currency, this does NOT\ncontact IBM PSP, so it works offline and runs faster. Use\nto audit which groups are loaded, or to find groups\npending IPL application.\n",
@@ -2112,10 +2208,12 @@
             "description": "Filter by release (e.g., 'R740', 'R750') or '*ALL'",
             "default": "*ALL"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "summarize_ptf_status": {
-        "description": "Aggregate PTF currency dashboard. Returns total group\ncount, number current, number with updates available,\nnumber where PSP info is unavailable, average levels\nbehind, and max levels behind. Queries\nSYSTOOLS.GROUP_PTF_CURRENCY (requires outbound HTTPS to\nIBM PSP). Use as the starting point for PTF assessments\nbefore drilling into check_ptf_currency or\nfind_critical_ptf_updates for specifics.\n"
+        "description": "Aggregate PTF currency dashboard. Returns total group\ncount, number current, number with updates available,\nnumber where PSP info is unavailable, average levels\nbehind, and max levels behind. Queries\nSYSTOOLS.GROUP_PTF_CURRENCY (requires outbound HTTPS to\nIBM PSP). Use as the starting point for PTF assessments\nbefore drilling into check_ptf_currency or\nfind_critical_ptf_updates for specifics.\n",
+        "readOnlyHint": true
       },
       "find_critical_ptf_updates": {
         "description": "Finds PTF groups that are critically outdated by filtering\nSYSTOOLS.GROUP_PTF_CURRENCY for groups at or above the\ncritical_threshold levels behind (default: 5). Returns\ngroup ID, title, installed/available levels, levels-behind,\ncurrency status, and last IBM update date, sorted by most\noutdated first. Use after summarize_ptf_status shows a\nconcerning max-levels-behind value. Requires outbound\nHTTPS to IBM PSP. For all outdated groups regardless of\nseverity, use list_outdated_ptf_groups instead.\n",
@@ -2126,7 +2224,8 @@
             "description": "Number of levels behind to consider critical (1-100, default: 5)",
             "default": 5
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -2151,44 +2250,57 @@
     "description": "Comprehensive tools for identifying security vulnerabilities, assessing user privileges, file permissions, and potential attack vectors",
     "tool_metadata": {
       "users_with_limited_capabilities": {
-        "description": "List all user profiles that have LMTCPB(*YES), which restricts\nthem to a limited command set and initial menu. Returns full\nuser_info_basic details for each limited user. Use to verify that\ninteractive users (especially vendor/contractor accounts) are\nproperly restricted. See also:\ncommands_allowed_for_users_with_limited_capabilities to see what\ncommands they can still run.\n"
+        "description": "List all user profiles that have LMTCPB(*YES), which restricts\nthem to a limited command set and initial menu. Returns full\nuser_info_basic details for each limited user. Use to verify that\ninteractive users (especially vendor/contractor accounts) are\nproperly restricted. See also:\ncommands_allowed_for_users_with_limited_capabilities to see what\ncommands they can still run.\n",
+        "readOnlyHint": true
       },
       "commands_allowed_for_users_with_limited_capabilities": {
         "description": "List the SYSTEM-WIDE set of commands with ALWLMTUSR(*YES) -- this\nis the global allowed list, not per-user. Any command appearing\nhere despite being security-sensitive (e.g., STRSQL, RUNQRY) is\na finding. Returns command details from QSYS2.COMMAND_INFO.\nWorkflow: call users_with_limited_capabilities first to find\nrestricted users, then this tool to see what commands they can\nrun, then correlate to identify over-permissive command exposure.\n",
-        "parameters": []
+        "parameters": [],
+        "readOnlyHint": true
       },
       "list_users_who_can_see_all_db2_data": {
-        "description": "List users with *ALLOBJ or *SAVSYS special authority, both of\nwhich grant unrestricted read access to all Db2 for i data.\n*ALLOBJ bypasses all object-level authority checks; *SAVSYS can\nread any data via save/restore operations. Returns user name and\nauthority type. Run repopulate_special_authority_detail first to\nensure the data mart is current.\n"
+        "description": "List users with *ALLOBJ or *SAVSYS special authority, both of\nwhich grant unrestricted read access to all Db2 for i data.\n*ALLOBJ bypasses all object-level authority checks; *SAVSYS can\nread any data via save/restore operations. Returns user name and\nauthority type. Run repopulate_special_authority_detail first to\nensure the data mart is current.\n",
+        "readOnlyHint": true
       },
       "list_db_files_readable_by_any_user": {
-        "description": "Find physical files (PF) in *PUBLIC-accessible libraries where\n*PUBLIC has DATA_READ and OBJECT_OPERATIONAL authority. These\nfiles are readable by every user on the system without explicit\ngrants. High-risk if the files contain sensitive data like\nemployee records, financials, or credentials. See also:\nlist_db_files_writable_by_any_user for write exposure.\n"
+        "description": "Find physical files (PF) in *PUBLIC-accessible libraries where\n*PUBLIC has DATA_READ and OBJECT_OPERATIONAL authority. These\nfiles are readable by every user on the system without explicit\ngrants. High-risk if the files contain sensitive data like\nemployee records, financials, or credentials. See also:\nlist_db_files_writable_by_any_user for write exposure.\n",
+        "readOnlyHint": true
       },
       "list_db_files_writable_by_any_user": {
-        "description": "Find physical files where *PUBLIC has DATA_ADD authority, allowing\nany user to insert rows. Data integrity risk: unauthorized inserts\ncan corrupt application data or inject malicious records. Returns\nfile and library details. See also:\nlist_db_files_updatable_by_any_user and\nlist_db_files_deletable_by_any_user for other write-path\nexposures.\n"
+        "description": "Find physical files where *PUBLIC has DATA_ADD authority, allowing\nany user to insert rows. Data integrity risk: unauthorized inserts\ncan corrupt application data or inject malicious records. Returns\nfile and library details. See also:\nlist_db_files_updatable_by_any_user and\nlist_db_files_deletable_by_any_user for other write-path\nexposures.\n",
+        "readOnlyHint": true
       },
       "list_db_files_deletable_by_any_user": {
-        "description": "Find physical files where *PUBLIC has DATA_DELETE authority,\nallowing any user to remove records. This is a high-severity data\nintegrity finding -- unauthorized deletion can cause application\nfailures or data loss. Returns file and library details with full\nprivilege breakdown.\n"
+        "description": "Find physical files where *PUBLIC has DATA_DELETE authority,\nallowing any user to remove records. This is a high-severity data\nintegrity finding -- unauthorized deletion can cause application\nfailures or data loss. Returns file and library details with full\nprivilege breakdown.\n",
+        "readOnlyHint": true
       },
       "list_db_files_updatable_by_any_user": {
-        "description": "Find physical files where *PUBLIC has DATA_UPDATE authority,\nallowing any user to modify existing records. Enables data\ntampering attacks -- an attacker could alter financial records,\nuser credentials, or application configuration. Returns file and\nlibrary details with full privilege breakdown.\n"
+        "description": "Find physical files where *PUBLIC has DATA_UPDATE authority,\nallowing any user to modify existing records. Enables data\ntampering attacks -- an attacker could alter financial records,\nuser credentials, or application configuration. Returns file and\nlibrary details with full privilege breakdown.\n",
+        "readOnlyHint": true
       },
       "list_db_files_exposed_to_trigger_attack": {
-        "description": "Find physical files where *PUBLIC has DATA_READ +\nOBJECT_OPERATIONAL combined with OBJECT_ALTER or\nOBJECT_MANAGEMENT. This combination lets any user attach a\ntrigger program to the file, which then executes under the file\nowner's authority on every insert/update/delete -- a privilege\nescalation attack vector. This is one of the most critical\nfindings.\n"
+        "description": "Find physical files where *PUBLIC has DATA_READ +\nOBJECT_OPERATIONAL combined with OBJECT_ALTER or\nOBJECT_MANAGEMENT. This combination lets any user attach a\ntrigger program to the file, which then executes under the file\nowner's authority on every insert/update/delete -- a privilege\nescalation attack vector. This is one of the most critical\nfindings.\n",
+        "readOnlyHint": true
       },
       "list_user_profiles_vulnerable_to_impersonation": {
-        "description": "Find user profiles where *PUBLIC authority is not *EXCLUDE. When\na profile is not excluded, any user may be able to swap to that\nidentity using adopted authority or profile handles. Returns\nprofile name, current *PUBLIC authority, and owner. Excludes\nsystem-required profiles (QDBSHR, QDBSHRDO, QDOC, QTMPLPD).\nSee also: generate_impersonation_lockdown_commands for\nremediation.\n"
+        "description": "Find user profiles where *PUBLIC authority is not *EXCLUDE. When\na profile is not excluded, any user may be able to swap to that\nidentity using adopted authority or profile handles. Returns\nprofile name, current *PUBLIC authority, and owner. Excludes\nsystem-required profiles (QDBSHR, QDBSHRDO, QDOC, QTMPLPD).\nSee also: generate_impersonation_lockdown_commands for\nremediation.\n",
+        "readOnlyHint": true
       },
       "list_public_authority_on_attack_vector_commands": {
-        "description": "Check *PUBLIC authority on high-risk commands: ADDPFTRG (trigger\nattacks), CRTPGM/CRTSRVPGM (code injection), SAVOBJ/SAVLIB\n(data exfiltration), CRTDUPOBJ/CPYF (unauthorized data copies).\nIf *PUBLIC has *USE or higher on these commands, any user can\nexecute them. Returns command name, type, and *PUBLIC authority\nlevel. See also: check_command_audit_settings to verify audit\nlogging on these commands.\n"
+        "description": "Check *PUBLIC authority on high-risk commands: ADDPFTRG (trigger\nattacks), CRTPGM/CRTSRVPGM (code injection), SAVOBJ/SAVLIB\n(data exfiltration), CRTDUPOBJ/CPYF (unauthorized data copies).\nIf *PUBLIC has *USE or higher on these commands, any user can\nexecute them. Returns command name, type, and *PUBLIC authority\nlevel. See also: check_command_audit_settings to verify audit\nlogging on these commands.\n",
+        "readOnlyHint": true
       },
       "list_files_exposed_to_rename_attack": {
-        "description": "Find physical files vulnerable to rename attacks. A rename attack\nrequires *PUBLIC to have DATA_EXECUTE + DATA_UPDATE on the library\nand OBJECT_MANAGEMENT + OBJECT_OPERATIONAL on the file. An\nattacker can rename a legitimate file and replace it with a\nmalicious one that captures or redirects data. Returns full\nprivilege details for each exposed file.\n"
+        "description": "Find physical files vulnerable to rename attacks. A rename attack\nrequires *PUBLIC to have DATA_EXECUTE + DATA_UPDATE on the library\nand OBJECT_MANAGEMENT + OBJECT_OPERATIONAL on the file. An\nattacker can rename a legitimate file and replace it with a\nmalicious one that captures or redirects data. Returns full\nprivilege details for each exposed file.\n",
+        "readOnlyHint": true
       },
       "list_system_libraries_allowing_table_creation": {
-        "description": "Find system/product libraries where *PUBLIC has enough authority\nto create tables (OBJECT_OPERATIONAL + DATA_READ + DATA_ADD +\nDATA_EXECUTE). An attacker can create a view or table in a system\nlibrary that shadows a legitimate object, intercepting queries\nsystem-wide. Only checks non-USER type libraries. See also:\nfind_vulnerable_libraries for a broader library list authority\ncheck.\n"
+        "description": "Find system/product libraries where *PUBLIC has enough authority\nto create tables (OBJECT_OPERATIONAL + DATA_READ + DATA_ADD +\nDATA_EXECUTE). An attacker can create a view or table in a system\nlibrary that shadows a legitimate object, intercepting queries\nsystem-wide. Only checks non-USER type libraries. See also:\nfind_vulnerable_libraries for a broader library list authority\ncheck.\n",
+        "readOnlyHint": true
       },
       "list_adopted_authority_programs_with_public_access": {
-        "description": "Find programs with USRPRF(*OWNER) adopted authority where *PUBLIC\nis not *EXCLUDE or *AUTL. These programs run with the owner's\nauthority, so any user who can call them gains the owner's\nprivileges -- a direct privilege escalation path. Excludes IBM\nsystem libraries (Q* and SYS*). Returns library, program name,\nobject type, and *PUBLIC authority.\n"
+        "description": "Find programs with USRPRF(*OWNER) adopted authority where *PUBLIC\nis not *EXCLUDE or *AUTL. These programs run with the owner's\nauthority, so any user who can call them gains the owner's\nprivileges -- a direct privilege escalation path. Excludes IBM\nsystem libraries (Q* and SYS*). Returns library, program name,\nobject type, and *PUBLIC authority.\n",
+        "readOnlyHint": true
       }
     }
   },
@@ -2202,7 +2314,8 @@
     "description": "Tools for auditing security configurations and maintaining security data",
     "tool_metadata": {
       "repopulate_special_authority_detail": {
-        "description": "WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART\nmaterialized query table with current special authority\nassignments. Run once during initial setup, then periodically\n(e.g., daily or before an audit) to keep the data mart current\n-- do NOT call before every query. Must complete before querying\nlist_users_who_can_see_all_db2_data to ensure results reflect\nthe latest authority grants.\n"
+        "description": "WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART\nmaterialized query table with current special authority\nassignments. Run once during initial setup, then periodically\n(e.g., daily or before an audit) to keep the data mart current\n-- do NOT call before every query. Must complete before querying\nlist_users_who_can_see_all_db2_data to ensure results reflect\nthe latest authority grants.\n",
+        "readOnlyHint": false
       },
       "check_command_audit_settings": {
         "description": "Verify whether object auditing is enabled for specified commands\nin QSYS. Returns the OBJECT_AUDIT value for each command (*NONE,\n*USRPRF, *CHANGE, *ALL). Commands with *NONE auditing leave no\ntrail when executed, which is a finding for security-sensitive\ncommands. Use after list_public_authority_on_attack_vector_commands\nto check if exposed commands are at least being logged.\n",
@@ -2213,7 +2326,8 @@
             "description": "Array of command names to check audit settings for (e.g., ['ADDPFTRG', 'CRTPGM', 'SAVOBJ']). Common attack vector commands include ADDPFTRG, CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -2227,10 +2341,12 @@
     "description": "Tools for generating and executing security remediation commands",
     "tool_metadata": {
       "generate_impersonation_lockdown_commands": {
-        "description": "Generate GRTOBJAUT CL commands to set *PUBLIC authority to\n*EXCLUDE on all user profiles currently vulnerable to\nimpersonation. Returns ready-to-execute CL command strings\nwithout running them. Use for review and approval before applying\nremediation. See also: execute_impersonation_lockdown to apply\nthese commands directly, or\nlist_user_profiles_vulnerable_to_impersonation to see the\nfindings first.\n"
+        "description": "Generate GRTOBJAUT CL commands to set *PUBLIC authority to\n*EXCLUDE on all user profiles currently vulnerable to\nimpersonation. Returns ready-to-execute CL command strings\nwithout running them. Use for review and approval before applying\nremediation. See also: execute_impersonation_lockdown to apply\nthese commands directly, or\nlist_user_profiles_vulnerable_to_impersonation to see the\nfindings first.\n",
+        "readOnlyHint": true
       },
       "execute_impersonation_lockdown": {
-        "description": "WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to\n*EXCLUDE on all vulnerable user profiles via QCMDEXC. Not\nidempotent -- re-running after profiles are already secured\nproduces SQL errors (no harm, but noisy). No automatic rollback;\nrestoring access requires manual GRTOBJAUT to re-grant authority.\nTiming risk: another admin may change authorities between your\nscan and execution. Required workflow sequence:\nlist_user_profiles_vulnerable_to_impersonation (assess) ->\ngenerate_impersonation_lockdown_commands (review CL) -> user\nconfirmation -> execute_impersonation_lockdown (apply).\n"
+        "description": "WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to\n*EXCLUDE on all vulnerable user profiles via QCMDEXC. Not\nidempotent -- re-running after profiles are already secured\nproduces SQL errors (no harm, but noisy). No automatic rollback;\nrestoring access requires manual GRTOBJAUT to re-grant authority.\nTiming risk: another admin may change authorities between your\nscan and execution. Required workflow sequence:\nlist_user_profiles_vulnerable_to_impersonation (assess) ->\ngenerate_impersonation_lockdown_commands (review CL) -> user\nconfirmation -> execute_impersonation_lockdown (apply).\n",
+        "readOnlyHint": false
       }
     }
   },
@@ -2259,38 +2375,49 @@
     "description": "Complete set of security vulnerability assessment, audit, and remediation tools",
     "tool_metadata": {
       "users_with_limited_capabilities": {
-        "description": "List all user profiles that have LMTCPB(*YES), which restricts\nthem to a limited command set and initial menu. Returns full\nuser_info_basic details for each limited user. Use to verify that\ninteractive users (especially vendor/contractor accounts) are\nproperly restricted. See also:\ncommands_allowed_for_users_with_limited_capabilities to see what\ncommands they can still run.\n"
+        "description": "List all user profiles that have LMTCPB(*YES), which restricts\nthem to a limited command set and initial menu. Returns full\nuser_info_basic details for each limited user. Use to verify that\ninteractive users (especially vendor/contractor accounts) are\nproperly restricted. See also:\ncommands_allowed_for_users_with_limited_capabilities to see what\ncommands they can still run.\n",
+        "readOnlyHint": true
       },
       "commands_allowed_for_users_with_limited_capabilities": {
         "description": "List the SYSTEM-WIDE set of commands with ALWLMTUSR(*YES) -- this\nis the global allowed list, not per-user. Any command appearing\nhere despite being security-sensitive (e.g., STRSQL, RUNQRY) is\na finding. Returns command details from QSYS2.COMMAND_INFO.\nWorkflow: call users_with_limited_capabilities first to find\nrestricted users, then this tool to see what commands they can\nrun, then correlate to identify over-permissive command exposure.\n",
-        "parameters": []
+        "parameters": [],
+        "readOnlyHint": true
       },
       "repopulate_special_authority_detail": {
-        "description": "WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART\nmaterialized query table with current special authority\nassignments. Run once during initial setup, then periodically\n(e.g., daily or before an audit) to keep the data mart current\n-- do NOT call before every query. Must complete before querying\nlist_users_who_can_see_all_db2_data to ensure results reflect\nthe latest authority grants.\n"
+        "description": "WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART\nmaterialized query table with current special authority\nassignments. Run once during initial setup, then periodically\n(e.g., daily or before an audit) to keep the data mart current\n-- do NOT call before every query. Must complete before querying\nlist_users_who_can_see_all_db2_data to ensure results reflect\nthe latest authority grants.\n",
+        "readOnlyHint": false
       },
       "list_users_who_can_see_all_db2_data": {
-        "description": "List users with *ALLOBJ or *SAVSYS special authority, both of\nwhich grant unrestricted read access to all Db2 for i data.\n*ALLOBJ bypasses all object-level authority checks; *SAVSYS can\nread any data via save/restore operations. Returns user name and\nauthority type. Run repopulate_special_authority_detail first to\nensure the data mart is current.\n"
+        "description": "List users with *ALLOBJ or *SAVSYS special authority, both of\nwhich grant unrestricted read access to all Db2 for i data.\n*ALLOBJ bypasses all object-level authority checks; *SAVSYS can\nread any data via save/restore operations. Returns user name and\nauthority type. Run repopulate_special_authority_detail first to\nensure the data mart is current.\n",
+        "readOnlyHint": true
       },
       "list_db_files_readable_by_any_user": {
-        "description": "Find physical files (PF) in *PUBLIC-accessible libraries where\n*PUBLIC has DATA_READ and OBJECT_OPERATIONAL authority. These\nfiles are readable by every user on the system without explicit\ngrants. High-risk if the files contain sensitive data like\nemployee records, financials, or credentials. See also:\nlist_db_files_writable_by_any_user for write exposure.\n"
+        "description": "Find physical files (PF) in *PUBLIC-accessible libraries where\n*PUBLIC has DATA_READ and OBJECT_OPERATIONAL authority. These\nfiles are readable by every user on the system without explicit\ngrants. High-risk if the files contain sensitive data like\nemployee records, financials, or credentials. See also:\nlist_db_files_writable_by_any_user for write exposure.\n",
+        "readOnlyHint": true
       },
       "list_db_files_writable_by_any_user": {
-        "description": "Find physical files where *PUBLIC has DATA_ADD authority, allowing\nany user to insert rows. Data integrity risk: unauthorized inserts\ncan corrupt application data or inject malicious records. Returns\nfile and library details. See also:\nlist_db_files_updatable_by_any_user and\nlist_db_files_deletable_by_any_user for other write-path\nexposures.\n"
+        "description": "Find physical files where *PUBLIC has DATA_ADD authority, allowing\nany user to insert rows. Data integrity risk: unauthorized inserts\ncan corrupt application data or inject malicious records. Returns\nfile and library details. See also:\nlist_db_files_updatable_by_any_user and\nlist_db_files_deletable_by_any_user for other write-path\nexposures.\n",
+        "readOnlyHint": true
       },
       "list_db_files_deletable_by_any_user": {
-        "description": "Find physical files where *PUBLIC has DATA_DELETE authority,\nallowing any user to remove records. This is a high-severity data\nintegrity finding -- unauthorized deletion can cause application\nfailures or data loss. Returns file and library details with full\nprivilege breakdown.\n"
+        "description": "Find physical files where *PUBLIC has DATA_DELETE authority,\nallowing any user to remove records. This is a high-severity data\nintegrity finding -- unauthorized deletion can cause application\nfailures or data loss. Returns file and library details with full\nprivilege breakdown.\n",
+        "readOnlyHint": true
       },
       "list_db_files_updatable_by_any_user": {
-        "description": "Find physical files where *PUBLIC has DATA_UPDATE authority,\nallowing any user to modify existing records. Enables data\ntampering attacks -- an attacker could alter financial records,\nuser credentials, or application configuration. Returns file and\nlibrary details with full privilege breakdown.\n"
+        "description": "Find physical files where *PUBLIC has DATA_UPDATE authority,\nallowing any user to modify existing records. Enables data\ntampering attacks -- an attacker could alter financial records,\nuser credentials, or application configuration. Returns file and\nlibrary details with full privilege breakdown.\n",
+        "readOnlyHint": true
       },
       "list_db_files_exposed_to_trigger_attack": {
-        "description": "Find physical files where *PUBLIC has DATA_READ +\nOBJECT_OPERATIONAL combined with OBJECT_ALTER or\nOBJECT_MANAGEMENT. This combination lets any user attach a\ntrigger program to the file, which then executes under the file\nowner's authority on every insert/update/delete -- a privilege\nescalation attack vector. This is one of the most critical\nfindings.\n"
+        "description": "Find physical files where *PUBLIC has DATA_READ +\nOBJECT_OPERATIONAL combined with OBJECT_ALTER or\nOBJECT_MANAGEMENT. This combination lets any user attach a\ntrigger program to the file, which then executes under the file\nowner's authority on every insert/update/delete -- a privilege\nescalation attack vector. This is one of the most critical\nfindings.\n",
+        "readOnlyHint": true
       },
       "list_user_profiles_vulnerable_to_impersonation": {
-        "description": "Find user profiles where *PUBLIC authority is not *EXCLUDE. When\na profile is not excluded, any user may be able to swap to that\nidentity using adopted authority or profile handles. Returns\nprofile name, current *PUBLIC authority, and owner. Excludes\nsystem-required profiles (QDBSHR, QDBSHRDO, QDOC, QTMPLPD).\nSee also: generate_impersonation_lockdown_commands for\nremediation.\n"
+        "description": "Find user profiles where *PUBLIC authority is not *EXCLUDE. When\na profile is not excluded, any user may be able to swap to that\nidentity using adopted authority or profile handles. Returns\nprofile name, current *PUBLIC authority, and owner. Excludes\nsystem-required profiles (QDBSHR, QDBSHRDO, QDOC, QTMPLPD).\nSee also: generate_impersonation_lockdown_commands for\nremediation.\n",
+        "readOnlyHint": true
       },
       "list_public_authority_on_attack_vector_commands": {
-        "description": "Check *PUBLIC authority on high-risk commands: ADDPFTRG (trigger\nattacks), CRTPGM/CRTSRVPGM (code injection), SAVOBJ/SAVLIB\n(data exfiltration), CRTDUPOBJ/CPYF (unauthorized data copies).\nIf *PUBLIC has *USE or higher on these commands, any user can\nexecute them. Returns command name, type, and *PUBLIC authority\nlevel. See also: check_command_audit_settings to verify audit\nlogging on these commands.\n"
+        "description": "Check *PUBLIC authority on high-risk commands: ADDPFTRG (trigger\nattacks), CRTPGM/CRTSRVPGM (code injection), SAVOBJ/SAVLIB\n(data exfiltration), CRTDUPOBJ/CPYF (unauthorized data copies).\nIf *PUBLIC has *USE or higher on these commands, any user can\nexecute them. Returns command name, type, and *PUBLIC authority\nlevel. See also: check_command_audit_settings to verify audit\nlogging on these commands.\n",
+        "readOnlyHint": true
       },
       "check_command_audit_settings": {
         "description": "Verify whether object auditing is enabled for specified commands\nin QSYS. Returns the OBJECT_AUDIT value for each command (*NONE,\n*USRPRF, *CHANGE, *ALL). Commands with *NONE auditing leave no\ntrail when executed, which is a finding for security-sensitive\ncommands. Use after list_public_authority_on_attack_vector_commands\nto check if exposed commands are at least being logged.\n",
@@ -2301,22 +2428,28 @@
             "description": "Array of command names to check audit settings for (e.g., ['ADDPFTRG', 'CRTPGM', 'SAVOBJ']). Common attack vector commands include ADDPFTRG, CRTPGM, CRTSRVPGM, SAVOBJ, SAVLIB, CRTDUPOBJ, CPYF",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "generate_impersonation_lockdown_commands": {
-        "description": "Generate GRTOBJAUT CL commands to set *PUBLIC authority to\n*EXCLUDE on all user profiles currently vulnerable to\nimpersonation. Returns ready-to-execute CL command strings\nwithout running them. Use for review and approval before applying\nremediation. See also: execute_impersonation_lockdown to apply\nthese commands directly, or\nlist_user_profiles_vulnerable_to_impersonation to see the\nfindings first.\n"
+        "description": "Generate GRTOBJAUT CL commands to set *PUBLIC authority to\n*EXCLUDE on all user profiles currently vulnerable to\nimpersonation. Returns ready-to-execute CL command strings\nwithout running them. Use for review and approval before applying\nremediation. See also: execute_impersonation_lockdown to apply\nthese commands directly, or\nlist_user_profiles_vulnerable_to_impersonation to see the\nfindings first.\n",
+        "readOnlyHint": true
       },
       "execute_impersonation_lockdown": {
-        "description": "WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to\n*EXCLUDE on all vulnerable user profiles via QCMDEXC. Not\nidempotent -- re-running after profiles are already secured\nproduces SQL errors (no harm, but noisy). No automatic rollback;\nrestoring access requires manual GRTOBJAUT to re-grant authority.\nTiming risk: another admin may change authorities between your\nscan and execution. Required workflow sequence:\nlist_user_profiles_vulnerable_to_impersonation (assess) ->\ngenerate_impersonation_lockdown_commands (review CL) -> user\nconfirmation -> execute_impersonation_lockdown (apply).\n"
+        "description": "WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to\n*EXCLUDE on all vulnerable user profiles via QCMDEXC. Not\nidempotent -- re-running after profiles are already secured\nproduces SQL errors (no harm, but noisy). No automatic rollback;\nrestoring access requires manual GRTOBJAUT to re-grant authority.\nTiming risk: another admin may change authorities between your\nscan and execution. Required workflow sequence:\nlist_user_profiles_vulnerable_to_impersonation (assess) ->\ngenerate_impersonation_lockdown_commands (review CL) -> user\nconfirmation -> execute_impersonation_lockdown (apply).\n",
+        "readOnlyHint": false
       },
       "list_files_exposed_to_rename_attack": {
-        "description": "Find physical files vulnerable to rename attacks. A rename attack\nrequires *PUBLIC to have DATA_EXECUTE + DATA_UPDATE on the library\nand OBJECT_MANAGEMENT + OBJECT_OPERATIONAL on the file. An\nattacker can rename a legitimate file and replace it with a\nmalicious one that captures or redirects data. Returns full\nprivilege details for each exposed file.\n"
+        "description": "Find physical files vulnerable to rename attacks. A rename attack\nrequires *PUBLIC to have DATA_EXECUTE + DATA_UPDATE on the library\nand OBJECT_MANAGEMENT + OBJECT_OPERATIONAL on the file. An\nattacker can rename a legitimate file and replace it with a\nmalicious one that captures or redirects data. Returns full\nprivilege details for each exposed file.\n",
+        "readOnlyHint": true
       },
       "list_system_libraries_allowing_table_creation": {
-        "description": "Find system/product libraries where *PUBLIC has enough authority\nto create tables (OBJECT_OPERATIONAL + DATA_READ + DATA_ADD +\nDATA_EXECUTE). An attacker can create a view or table in a system\nlibrary that shadows a legitimate object, intercepting queries\nsystem-wide. Only checks non-USER type libraries. See also:\nfind_vulnerable_libraries for a broader library list authority\ncheck.\n"
+        "description": "Find system/product libraries where *PUBLIC has enough authority\nto create tables (OBJECT_OPERATIONAL + DATA_READ + DATA_ADD +\nDATA_EXECUTE). An attacker can create a view or table in a system\nlibrary that shadows a legitimate object, intercepting queries\nsystem-wide. Only checks non-USER type libraries. See also:\nfind_vulnerable_libraries for a broader library list authority\ncheck.\n",
+        "readOnlyHint": true
       },
       "list_adopted_authority_programs_with_public_access": {
-        "description": "Find programs with USRPRF(*OWNER) adopted authority where *PUBLIC\nis not *EXCLUDE or *AUTL. These programs run with the owner's\nauthority, so any user who can call them gains the owner's\nprivileges -- a direct privilege escalation path. Excludes IBM\nsystem libraries (Q* and SYS*). Returns library, program name,\nobject type, and *PUBLIC authority.\n"
+        "description": "Find programs with USRPRF(*OWNER) adopted authority where *PUBLIC\nis not *EXCLUDE or *AUTL. These programs run with the owner's\nauthority, so any user who can call them gains the owner's\nprivileges -- a direct privilege escalation path. Excludes IBM\nsystem libraries (Q* and SYS*). Returns library, program name,\nobject type, and *PUBLIC authority.\n",
+        "readOnlyHint": true
       }
     }
   },
@@ -2344,7 +2477,8 @@
             "description": "Optional filter by SQL object type (e.g., 'VIEW', 'TABLE FUNCTION', 'PROCEDURE'). Leave empty for all types.",
             "default": ""
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -2378,7 +2512,8 @@
             "description": "Maximum number of spool files to return (1-500)",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "old_spool_files": {
         "description": "Find aged spool files for cleanup planning. Returns spool files\nolder than a specified number of days, ordered oldest first.\nAlways review results before deletion \u2014 this is a discovery\ntool, not a delete tool. The age threshold is relative to the\ncurrent timestamp. Use after output_queue_entries to narrow\nscope, or directly with a days_old threshold (e.g., 90) to\nfind cleanup candidates across all users.\n",
@@ -2401,7 +2536,8 @@
             "description": "Maximum number of results",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -2434,7 +2570,8 @@
             "description": "Maximum number of output queues to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_output_queue_entries": {
         "description": "List spooled file entries in a specific output queue with detailed information including job name, status, pages, and size. Requires the output queue library and name.",
@@ -2457,7 +2594,8 @@
             "description": "Maximum number of entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "list_output_queue_entries_basic": {
         "description": "List all spooled file entries system-wide from the basic output queue view. Lighter weight than the detailed TABLE FUNCTION variant \u2014 good for broad searches across all output queues.",
@@ -2480,7 +2618,8 @@
             "description": "Maximum number of entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_spooled_file_info": {
         "description": "Get detailed information about spooled files for a specific job, including file attributes, page count, copies, and output queue placement. Use this for deep inspection of individual job spool output.",
@@ -2497,7 +2636,8 @@
             "description": "Maximum number of spooled files to return.",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "read_spooled_file_data": {
         "description": "Read the actual content (data lines) of a spooled file. Returns the text data line by line. Useful for previewing report output or extracting data from spool files.",
@@ -2526,7 +2666,8 @@
             "description": "Maximum number of lines to return.",
             "default": 200
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "top_spool_consumers": {
         "description": "Identify the top spool storage consumers by user. Shows total files, total pages, and total size per user across all output queues \u2014 useful for storage analysis and cleanup planning.",
@@ -2537,7 +2678,8 @@
             "description": "Number of top consumers to return.",
             "default": 20
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_printer_file_info": {
         "description": "List printer file definitions on the system showing configuration like output queue, page size, and print attributes. Use this to understand how print output is configured.",
@@ -2554,7 +2696,8 @@
             "description": "Maximum number of printer files to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -2589,7 +2732,8 @@
             "description": "Maximum number of ASP entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_asp_job_info": {
         "description": "Show jobs currently active on an Independent ASP (IASP). Useful for determining what workload is running against a specific IASP before vary-off or maintenance.",
@@ -2606,7 +2750,8 @@
             "description": "Maximum number of job entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_asp_vary_info": {
         "description": "Analyze vary-on and vary-off history for Independent ASPs. Shows operation timing, duration, and results \u2014 useful for tracking IASP availability and diagnosing slow vary operations.",
@@ -2623,7 +2768,8 @@
             "description": "Maximum number of vary operation records to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_disk_status": {
         "description": "Query storage device status from the SYSDISKSTAT view. Shows percent used, storage type (SSD vs DISK), capacity, and disk unit details. Good for a quick overview without resetting statistics.",
@@ -2640,7 +2786,8 @@
             "description": "Maximum number of disk units to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_disk_status_detailed": {
         "description": "Return detailed disk statistics using the SYSDISKSTAT table function. Provides I/O counters and performance metrics. Uses RESET_STATISTICS=>'NO' to avoid clearing counters.",
@@ -2651,7 +2798,8 @@
             "description": "Maximum number of disk units to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_temp_storage": {
         "description": "Analyze temporary storage usage by active jobs. Shows current and peak bucket sizes per job \u2014 critical for diagnosing runaway temp storage consumption.",
@@ -2668,7 +2816,8 @@
             "description": "Maximum number of entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_user_storage": {
         "description": "Review storage consumption by user profile. Shows storage used per user and ASP \u2014 useful for identifying top consumers and enforcing storage limits.",
@@ -2685,7 +2834,8 @@
             "description": "Maximum number of user entries to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_nvme_info": {
         "description": "Return information about NVMe storage devices including firmware, capacity, temperature, and health status. Useful for hardware inventory and health monitoring.",
@@ -2696,7 +2846,8 @@
             "description": "Maximum number of NVMe devices to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_locking_policy_info": {
         "description": "List NVMe device locking policy status. Shows whether devices support locking, are eligible for a policy, and whether a policy is currently in effect.",
@@ -2707,7 +2858,8 @@
             "description": "Maximum number of devices to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -2882,7 +3034,8 @@
             "minLength": 3,
             "maxLength": 5000
           }
-        ]
+        ],
+        "readOnlyHint": false
       },
       "execute_pase_command": {
         "description": "Execute a shell command in IBM PASE for i (the AIX-compatible\nUNIX environment) via the sample.pase_call UDTF. Returns\nstdout output as result rows. WARNING: This is a WRITE\noperation \u2014 PASE commands can install/remove packages, modify\nIFS files, start/stop services, and run arbitrary scripts.\nAlways explain the command to the user and wait for explicit\nconfirmation. Common uses: yum/rpm package queries, checking\nNode.js/Python versions, listing IFS directories. Requires\nfull paths (e.g. /QOpenSys/pkgs/bin/yum) since PATH is not\nset. The sample.pase_call UDTF must be installed on the\ntarget system.\n",
@@ -2895,7 +3048,8 @@
             "minLength": 1,
             "maxLength": 5000
           }
-        ]
+        ],
+        "readOnlyHint": false
       }
     }
   },
@@ -2930,7 +3084,8 @@
             "description": "Maximum number of resources to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_hardware_resource_detail": {
         "description": "Deep-dive into a single hardware resource category (PROCESSOR,\nSTORAGE, TAPE, COMMUNICATION, CRYPTO, or OPTICAL). Returns\neverything from get_hardware_resources plus part numbers and\nphysical bus/board/card positions. Use after\nget_hardware_resources when you need to locate a specific\nadapter or verify serial/part numbers for a service call.\nRequires the resource_category parameter.\n",
@@ -2953,7 +3108,8 @@
             "description": "Maximum number of resources to return.",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_configuration_status": {
         "description": "Status of every configuration description on the system:\ncontrollers (*CTLD), devices (*DEVD), lines (*LIND), and\nnetwork interfaces (*NWID/*NWSD). Returns object name, type,\nattribute, numeric and descriptive status, and timestamps for\ncreation and last use. Use to find varied-off or failed\ndevices, or to audit stale descriptions that have not been\nused recently. Backed by SYSTOOLS.CONFIGURATION_STATUS, which\nwraps the RTVCFGSTS CL command.\n",
@@ -2970,7 +3126,8 @@
             "description": "Maximum number of objects to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_service_tools_server": {
         "description": "Service Tools Server (STS) network configuration for HMC\nand DST connectivity. Returns enabled/start-on-IPL flags,\nresource name, IP version, IPv4/IPv6 addresses, gateway,\nsubnet mask, VLAN ID, duplex, and network speed. Use to\nverify that service partition networking is reachable before\na scheduled IPL or when diagnosing HMC connectivity issues.\nRequires *IOSYSCFG authority and a service tools user ID\nwith Display/Alter/Dump privilege \u2014 will error without them.\n",
@@ -2981,7 +3138,8 @@
             "description": "Maximum number of rows to return.",
             "default": 20
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_license_info": {
         "description": "Software license compliance data from QSYS2.LICENSE_INFO.\nReturns product ID, usage type (concurrent/registered/\nprocessor), current usage count vs. limit, peak usage with\ntimestamp, compliance type, grace period, and expiration\ndate. Use for license audits, capacity planning, or finding\nproducts approaching their usage limit. Similar to the\nWRKLICINF CL command. For product install state, use\nget_software_products instead.\n",
@@ -2998,7 +3156,8 @@
             "description": "Maximum number of licenses to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_software_products": {
         "description": "Installed software product inventory from\nQSYS2.SOFTWARE_PRODUCT_INFO. Returns product ID, option,\nrelease level, symbolic load state (INSTALLED/DEFINED/\nDAMAGED), load error flag, supported flag, and OS\ncompatibility. Use to find products in error state, identify\nunsupported releases, or verify a specific product is\ninstalled. For deeper problem diagnosis, follow up with\ncheck_product_options. For license usage data, use\nget_license_info instead.\n",
@@ -3021,7 +3180,8 @@
             "description": "Maximum number of products to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "check_product_options": {
         "description": "Validates every installed product option by running\nCHKPRDOPT under the covers (SYSTOOLS.CHECK_PRODUCT_OPTIONS).\nReturns pass/fail per product option with failure message ID\nand text for any problems found (damaged objects, missing\nloads, invalid signatures). IMPORTANT: this can take several\nminutes on systems with many products. Use after\nget_software_products flags a LOAD_ERROR, or as part of a\npre-upgrade health check.\n",
@@ -3032,7 +3192,8 @@
             "description": "Maximum number of issues to return.",
             "default": 100
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_jvm_info": {
         "description": "Quick snapshot of all active JVMs from QSYS2.JVM_INFO view.\nReturns job name/user, thread count, cumulative GC time,\nheap sizes (initial/current/in-use/max), JAVA_HOME path,\nand 32/64-bit mode. Results are ordered by GC time to\nsurface JVMs under memory pressure. Use for a fast overview;\nfor deeper memory breakdown (malloc, JIT, shared class\nsizes), use get_jvm_detail instead. Requires *JOBCTL\nspecial authority for memory columns.\n",
@@ -3043,7 +3204,8 @@
             "description": "Maximum number of JVMs to return.",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "get_jvm_detail": {
         "description": "Extended JVM diagnostics via the QSYS2.JVM_INFO() table\nfunction with configurable wait time. Returns everything\nfrom get_jvm_info plus malloc, internal, JIT, and shared\nclass memory sizes and the GC policy name. The wait_time\nparameter (1-120 seconds, default 10) controls how long to\nwait for each JVM to respond; slow JVMs return only job\nname and PID. Use when get_jvm_info shows a JVM with high\nGC time and you need to identify which memory category is\nthe problem.\n",
@@ -3060,7 +3222,8 @@
             "description": "Maximum number of JVMs to return.",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   },
@@ -3125,7 +3288,8 @@
             "description": "Schema/library to filter by, or '*ALL' for all schemas",
             "default": "*ALL"
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "job_info": {
         "description": "Search for jobs by user profile and status using\nQSYS2.JOB_INFO. Returns job name, user, number, status,\ntype, enhanced type, subsystem, active time, logging config\n(level/severity/text), peak temp storage, multi-thread\nsetting, and default wait. Filters: status (*ACTIVE, *JOBQ,\n*OUTQ, *ALL) and user (*ALL or a specific profile). Use to\nfind all jobs for a user or locate jobs in MSGW status.\nFor a single known job, use get_job_info instead.\n",
@@ -3148,7 +3312,8 @@
             "description": "Maximum number of jobs to return (1-200)",
             "default": 50
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "stack_info": {
         "description": "Display the call stack for a job's initial thread via\nQSYS2.STACK_INFO. Returns ordinal position, program name\nand library, module, procedure, statement identifiers,\nactivation group, and request level \u2014 equivalent to DSPJOB\noption 11. Use to debug hung, looping, or MSGW jobs by\nseeing exactly where execution is stopped. Requires the\nqualified job name (number/user/name) \u2014 find it first with\njob_info or list_active_jobs. Authority: *JOBCTL or\nQIBM_SERVICE_THREAD needed for other users' jobs.\n",
@@ -3159,7 +3324,8 @@
             "description": "Qualified job name (e.g., '123456/MYUSER/MYJOB')",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "sqlstate_info": {
         "description": "Decode a 5-character SQLSTATE into its human-readable meaning\nand corresponding SQLCODE(s) from QSYS2.SQLSTATE_INFO. One\nSQLSTATE can map to multiple SQLCODEs. Use as the first step\nwhen a program or query returns an SQLSTATE error. For the\nfull message text of a specific SQLCODE, follow up with\nsqlcode_info. Example: SQLSTATE '42704' means \"object not\nfound\" and maps to SQLCODE -204.\nRequires IBM i 7.5 or later. On older systems this tool will\nreturn an error.\n",
@@ -3172,7 +3338,8 @@
             "minLength": 5,
             "maxLength": 5
           }
-        ]
+        ],
+        "readOnlyHint": true
       },
       "sqlcode_info": {
         "description": "Retrieve the full message text, cause, and recovery details\nfor a specific SQLCODE via SYSTOOLS.SQLCODE_INFO. Returns\nthe message from the QSQLMSG message file. Use after\nsqlstate_info to get the complete error explanation, or\ndirectly when a job log shows a numeric SQLCODE (e.g.,\n-204, -811). Negative SQLCODEs are errors; positive are\nwarnings; 0 means success.\n",
@@ -3183,7 +3350,8 @@
             "description": "SQLCODE value to look up (e.g., -104, -204, -811)",
             "required": true
           }
-        ]
+        ],
+        "readOnlyHint": true
       }
     }
   }

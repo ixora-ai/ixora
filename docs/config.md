@@ -60,8 +60,6 @@ Read by `app/registry.py` at startup. Flipping either requires `docker compose r
 | Variable | Default | Contexts | Description | Example | Consumed by |
 |---|---|---|---|---|---|
 | `IXORA_ENABLE_BUILDER` | `true` | local · cli · railway | Enables the Agent Builder meta-agent that can draft new agents at runtime. Defaults to `true` in `config/features.py`. Set to `false` to opt out. | `false` | `app/registry.py` |
-| `IBMI_CLI` | `ibmi` | local · cli | Path/name of the `ibmi` CLI binary used by `IBMiCLITools` (the agent builder). | `/usr/local/bin/ibmi` | `agents/tools/ibmi_cli` |
-| `IBMI_CLI_TIMEOUT` | `120` | local · cli | Per-invocation timeout (seconds) for `ibmi` CLI subprocesses. | `120` | `agents/tools/ibmi_cli` |
 
 ### Database
 

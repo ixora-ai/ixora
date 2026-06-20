@@ -1,4 +1,4 @@
-"""External tool settings — ibmi CLI binary, RAG API, web context, Slack."""
+"""External tool settings — user tool dir, RAG API, web context, Slack."""
 
 from __future__ import annotations
 
@@ -16,8 +16,6 @@ class ToolSettings(BaseSettings):
         case_sensitive=False,
     )
 
-    ibmi_cli: str = Field(default="ibmi", alias="IBMI_CLI")
-    ibmi_cli_timeout: int = Field(default=120, alias="IBMI_CLI_TIMEOUT")
     user_tools_dir: Path = Field(
         default=Path("/data/user_tools"), alias="IXORA_USER_TOOLS_DIR"
     )

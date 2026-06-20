@@ -14,7 +14,7 @@ from agno.agent import Agent
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import DEFAULT_MODEL_ID, system_agent_id, system_agent_name
 from agents.tools.builder import AgentBuilderTools
-from agents.tools.ibmi_cli import IBMiCLITools
+from agents.tools.ibmi import IBMiToolkit
 from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
 from agents.utils.toolsets import collect_tools
 from agents.utils.web_context import web_tools
@@ -48,7 +48,7 @@ INSTRUCTIONS = build_instructions(
 # =============================================================================
 
 tools = collect_tools(
-    IBMiCLITools(),
+    IBMiToolkit(),
     AgentBuilderTools(),
     *web_tools(),
 )

@@ -111,6 +111,9 @@ def parse_yaml_tools(
                     meta["description"] = tdef["description"]
                 if "parameters" in tdef and isinstance(tdef["parameters"], list):
                     meta["parameters"] = tdef["parameters"]
+                annotations = tdef.get("annotations")
+                if isinstance(annotations, dict) and "readOnlyHint" in annotations:
+                    meta["readOnlyHint"] = annotations["readOnlyHint"]
                 if meta:
                     tool_meta_lookup[tname] = meta
 

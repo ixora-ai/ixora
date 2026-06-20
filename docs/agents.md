@@ -155,7 +155,7 @@ Answers IBM i questions by retrieving documentation via 10 RAG tools backed by a
 
 Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the AgentOS components API. Local-only — requires the `ibmi` CLI. Gated by `IXORA_ENABLE_BUILDER`.
 
-**Tools:** `IBMiCLITools`, `AgentBuilderTools` (schema introspection, YAML generation, agent registration), web research.
+**Tools:** `IBMiToolkit`, `AgentBuilderTools` (schema introspection, YAML generation, agent registration), web research.
 
 > **Declarative alternative:** agents can also be defined in a git-committable
 > `*.agent.yaml` manifest and applied via `POST /agents:apply`
