@@ -14,7 +14,7 @@ from agno.tools import Toolkit
 from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 
-from agents.config import CLI_MODE, MCP_URL
+from agents.config import MCP_URL
 from agents.utils.lazy_mcp import LazyMCPTools
 from agents.utils.tools import get_toolset, get_toolsets
 from auth.context import MCP_AUTH_MODE
@@ -57,13 +57,6 @@ def collect_tools(*tools: ToolType | None) -> list[ToolType]:
     return [t for t in tools if t is not None]
 
 
-def ibmi_cli_tools(tools_dir: str | None = None, **kwargs: Any) -> Toolkit:
-    """IBM i CLI toolkit for direct system interaction via the ``ibmi`` binary."""
-    from agents.tools.ibmi_cli import IBMiCLITools
-
-    return IBMiCLITools(tools_dir=tools_dir, **kwargs)
-
-
 def ixora_tools(
     toolset: str | list[str] | None = None,
     *,
@@ -75,30 +68,13 @@ def ixora_tools(
 ) -> Toolkit | MCPTools:
     """Build an agent's IBM i toolset. Resolves toolset names automatically.
 
-    Default: returns an :class:`MCPTools` (or :class:`LazyMCPTools` when
+    Returns an :class:`MCPTools` (or :class:`LazyMCPTools` when
     ``MCP_AUTH_MODE=ibmi``) connection to ibmi-mcp-server.
 
         Simple:  ixora_tools("performance")
         Mixed:   ixora_tools(include_tools=["execute_sql"], requires_confirmation_tools=["execute_sql"])
         Custom:  ixora_tools("text2sql", url="http://other-mcp:3010/mcp")
-
-    When ``IXORA_CLI_MODE`` is enabled, returns an
-    :class:`~agents.tools.ibmi_cli.IBMiCLITools` instance instead — the
-    agent talks to the local ``ibmi`` binary with no MCP server in the
-    path. ``toolset`` names pass through as the toolkit's curated scope
-    (both paths resolve names via :mod:`agents.utils.tools`).
-    ``include_tools`` (flat MCP tool names), ``requires_confirmation_tools``,
-    and the MCP transport kwargs (``url``/``transport``/``timeout_seconds``/
-    ``header_provider``) are ignored in CLI mode — ``IBMiCLITools`` exposes
-    its own native tools and manages its own confirmation gating. PASE
-    (``execute_pase_command``) has no CLI-mode equivalent.
     """
-    if CLI_MODE:
-        names: list[str] = (
-            [toolset] if isinstance(toolset, str) else list(toolset) if toolset else []
-        )
-        return ibmi_cli_tools(toolsets=names or None)
-
     tool_names: list[str] = []
     if toolset is not None:
         tool_names.extend(

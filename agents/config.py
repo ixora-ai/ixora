@@ -150,10 +150,6 @@ PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
 IBMI_CLI = settings.tools.ibmi_cli
 IBMI_CLI_TIMEOUT = settings.tools.ibmi_cli_timeout
 
-# When true, agents talk to the local ``ibmi`` binary via IBMiCLITools
-# instead of connecting to ibmi-mcp-server.
-CLI_MODE = settings.features.cli_mode
-
 
 def _ensure_user_tools_dir() -> None:
     """Create USER_TOOLS_DIR when the agent builder is enabled.

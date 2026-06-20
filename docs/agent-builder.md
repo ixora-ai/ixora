@@ -247,8 +247,7 @@ and never prints `version=null`.
 > **Tool consumption:** an apply/builder-created agent is DB-backed and
 > rehydrated per run via `Agent.from_dict` onto the bundled `ibmi` CLI toolkit
 > (`IBMiCLITools`) by `IxoraRegistry` — so its custom `user_tools/<id>/tools.yaml`
-> tools are consumed **regardless of `IXORA_CLI_MODE`** (that flag only switches
-> registry-*defined* agents between MCP and the CLI). When an agent has both
+> tools are consumed directly by that toolkit. When an agent has both
 > curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**
 > (`source: "scope+extras"`); a custom tool whose name collides with a curated
 > toolset tool loses to the toolset entry.
