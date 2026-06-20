@@ -22,8 +22,6 @@ from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -77,8 +75,6 @@ tools = collect_tools(
             "db_utility",
             "database_investigation",
         ],
-        include_tools=SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
     ),
     *web_tools(),
 )

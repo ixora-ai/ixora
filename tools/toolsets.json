@@ -3016,12 +3016,11 @@
   },
   "system_actions": {
     "tools": [
-      "execute_cl_command",
-      "execute_pase_command"
+      "execute_cl_command"
     ],
     "source": "system-actions.yaml",
     "title": "System Action Tools",
-    "description": "Write-capable tools that execute CL commands (via QCMDEXC)\nand PASE shell commands on IBM i. These modify system state\nand ALWAYS require explicit human confirmation before use.\n",
+    "description": "Write-capable tools that execute CL commands (via QCMDEXC) on\nIBM i. These modify system state and ALWAYS require explicit\nhuman confirmation before use.\n",
     "tool_metadata": {
       "execute_cl_command": {
         "description": "Execute a CL command on IBM i via the QSYS2.QCMDEXC scalar\nfunction. Returns 1 on success, -1 on failure. WARNING:\nThis is a WRITE operation that can modify system state \u2014\ncreate/delete objects, change jobs, alter security settings,\nand more. Always explain the command's effect to the user\nand wait for explicit confirmation before executing. Common\nuses: CRTLIB, CHGJOB, SNDMSG, CLROUTQ, HLDJOB, RLSJOB.\nDo NOT use for read-only inquiries \u2014 use the dedicated\nquery tools instead.\n",
@@ -3032,20 +3031,6 @@
             "description": "CL command to execute (e.g., 'CRTLIB LIB(MYLIB)', 'SNDMSG MSG(''Test'') TOUSR(MYUSER)')",
             "required": true,
             "minLength": 3,
-            "maxLength": 5000
-          }
-        ],
-        "readOnlyHint": false
-      },
-      "execute_pase_command": {
-        "description": "Execute a shell command in IBM PASE for i (the AIX-compatible\nUNIX environment) via the sample.pase_call UDTF. Returns\nstdout output as result rows. WARNING: This is a WRITE\noperation \u2014 PASE commands can install/remove packages, modify\nIFS files, start/stop services, and run arbitrary scripts.\nAlways explain the command to the user and wait for explicit\nconfirmation. Common uses: yum/rpm package queries, checking\nNode.js/Python versions, listing IFS directories. Requires\nfull paths (e.g. /QOpenSys/pkgs/bin/yum) since PATH is not\nset. The sample.pase_call UDTF must be installed on the\ntarget system.\n",
-        "parameters": [
-          {
-            "name": "pase_command",
-            "type": "string",
-            "description": "Full path to the PASE command to execute (e.g., '/QOpenSys/pkgs/bin/yum list installed', '/QOpenSys/pkgs/bin/node --version', '/QOpenSys/usr/bin/ls /QOpenSys/pkgs/bin')",
-            "required": true,
-            "minLength": 1,
             "maxLength": 5000
           }
         ],

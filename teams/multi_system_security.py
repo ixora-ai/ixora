@@ -22,7 +22,6 @@ from agents.base import get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
-    SQL_TOOLS,
 )
 from agents.ibmi_security_agent import security_assistant
 from agents.utils.multi_system import (
@@ -84,8 +83,6 @@ async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
             create_system_mcp_tools(
                 token=token,
                 toolsets=["security_all", "service_discovery"],
-                include_tools=SQL_TOOLS,
-                # requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
             ),
             *web_tools(),
             create_save_finding_tool(security_knowledge),

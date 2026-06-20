@@ -17,8 +17,6 @@ from agno.team.mode import TeamMode
 
 from agents.base import _TEAM_DEFAULTS, agent_db, get_model
 from agents.config import (
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -103,10 +101,7 @@ INSTRUCTIONS = [
 
 team_tools = collect_tools(
     slack_tools(),
-    ixora_tools(
-        include_tools=SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-    ),
+    ixora_tools(),
 )
 
 # =============================================================================
