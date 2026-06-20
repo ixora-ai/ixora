@@ -18,6 +18,7 @@ refuses paths outside the workspace.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from pathlib import Path
@@ -39,14 +40,18 @@ from agents.utils.tools import (
 from auth.context import MCP_AUTH_MODE
 from config import settings
 
-from .dispatch import _parse_mcp_result
+from .dispatch import _TOOL_NOT_FOUND_HINTS, _parse_mcp_result
 from .envelope import (
     PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_FILE_NOT_FOUND,
+    PREFLIGHT_INVALID_INPUT,
     PREFLIGHT_INVALID_YAML,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
+    PREFLIGHT_READ_ONLY_VIOLATION,
     PREFLIGHT_SCHEMA_NOT_DISCLOSED,
     PREFLIGHT_UNKNOWN_TOOLSET,
+    RUNTIME_CL_COMMAND_FAILED,
+    RUNTIME_MCP_INVALID_PARAMS,
     RUNTIME_MCP_TIMEOUT,
     RUNTIME_MCP_TOOL_NOT_FOUND,
     RUNTIME_MCP_UNREACHABLE,
@@ -57,7 +62,9 @@ from .envelope import (
 )
 from .preflight import (
     parse_tool_parameters,
+    require_identifier,
     require_inquiry_verb,
+    require_nonempty,
     require_toolset_scope,
     require_workspace_path,
 )
@@ -254,8 +261,8 @@ class IBMiToolkit(MCPTools):
     def _resolve_scope(
         self,
         run_context: Any,
-    ) -> tuple[tuple[str, ...], frozenset[str], tuple[dict[str, Any], ...]]:
-        """Resolve per-call (toolsets, allowed_tools, extra_inventory).
+    ) -> tuple[tuple[str, ...], frozenset[str], tuple[dict[str, Any], ...], bool]:
+        """Resolve per-call (toolsets, allowed_tools, extra_inventory, scoped).
 
         Precedence:
 
@@ -276,6 +283,10 @@ class IBMiToolkit(MCPTools):
         - ``extra_inventory``: full per-tool metadata for extras
           (name, description, parameters) — used by ``list_tools``
           for the extras fallback
+        - ``scoped``: True when the agent declared an explicit scope
+          (curated static toolsets, or builder dependencies present).
+          When True an empty ``allowed`` means deny-all (fail closed);
+          when False the agent is unrestricted (search/allow every tool).
         """
         deps: dict[str, Any] = {}
         if run_context is not None:
@@ -288,7 +299,9 @@ class IBMiToolkit(MCPTools):
             for key in ("ibmi_toolsets", "ibmi_extra_tools", "ibmi_extra_inventory")
         )
         if not has_ibmi_dep:
-            return self.toolsets, self.allowed_tools, ()
+            # Static agent: scoped iff it declared curated toolsets at
+            # __init__. ``ixora_tools()`` (no toolsets) is unrestricted.
+            return self.toolsets, self.allowed_tools, (), bool(self.toolsets)
 
         raw_toolsets = deps.get("ibmi_toolsets") or []
         raw_extras = deps.get("ibmi_extra_tools") or []
@@ -316,7 +329,31 @@ class IBMiToolkit(MCPTools):
                 # Malformed scope — let require_toolset_scope surface
                 # it as PREFLIGHT_TOOL_NOT_IN_SCOPE at gate time.
                 pass
-        return toolsets, frozenset(allowed), tuple(inventory_entries)
+        # Builder dependencies are present: the agent IS scoped. An empty
+        # resolved scope therefore denies all (deny-all), never falls open.
+        return toolsets, frozenset(allowed), tuple(inventory_entries), True
+
+    def _tool_read_only_hint(
+        self, tool_name: str, toolsets: tuple[str, ...], scoped: bool
+    ) -> bool | None:
+        """Return the target tool's ``readOnlyHint`` from ``toolsets.json``.
+
+        ``None`` when the tool is unknown or carries no hint. Used by
+        :meth:`run_tool` to refuse write-capable tools (which have no
+        confirmation gate on the generic run_tool path).
+        """
+        search = toolsets if (toolsets or scoped) else tuple(list_toolsets())
+        for ts in search:
+            try:
+                raw = get_toolset_raw(ts)
+            except KeyError:
+                continue
+            tool_meta = raw.get("tool_metadata", {})
+            if isinstance(tool_meta, dict) and tool_name in tool_meta:
+                meta = tool_meta[tool_name]
+                if isinstance(meta, dict):
+                    return meta.get("readOnlyHint")
+        return None
 
     # ------------------------------------------------------------------
     # Internal: MCP dispatch
@@ -334,15 +371,21 @@ class IBMiToolkit(MCPTools):
         fails because the session is missing or stale, re-establish it in
         **this** task (the correct anyio scope) and retry once.
         """
+        timeout = getattr(self, "timeout_seconds", None) or 30
         try:
             session = await self.get_session_for_run(run_context=run_context)
-            return await session.call_tool(tool_name, params)
+            return await asyncio.wait_for(session.call_tool(tool_name, params), timeout)
         except TimeoutError:
+            # ``asyncio.wait_for`` (asyncio.TimeoutError is TimeoutError in
+            # 3.11+) cancels only the call_tool future, leaving the session's
+            # stream intact, and gives _dispatch a clean RUNTIME_MCP_TIMEOUT —
+            # instead of the transport's read-timeout escaping as a raw
+            # asyncio.CancelledError that bypasses both except clauses.
             raise
         except Exception:
             await self.connect(force=True)
             session = await self.get_session_for_run(run_context=run_context)
-            return await session.call_tool(tool_name, params)
+            return await asyncio.wait_for(session.call_tool(tool_name, params), timeout)
 
     async def _dispatch(
         self,
@@ -378,15 +421,23 @@ class IBMiToolkit(MCPTools):
             )
         except Exception as exc:
             elapsed_ms = (time.monotonic() - start) * 1000
-            # A -32602 ("invalid params" / tool not registered) raised by
-            # the server is a distinct, actionable condition.
+            # -32602 ("invalid params") is overloaded: tool-not-registered OR a
+            # bad argument to a registered tool. Disambiguate by the message so
+            # the LLM isn't told to check registration when the arg was wrong.
             err_code = getattr(getattr(exc, "error", None), "code", None)
             text = str(exc)
+            lower = text.lower()
             if err_code == -32602 or "-32602" in text:
-                code, msg = (
-                    RUNTIME_MCP_TOOL_NOT_FOUND,
-                    f"Tool '{tool_name}' is not registered on this MCP server",
-                )
+                if any(hint in lower for hint in _TOOL_NOT_FOUND_HINTS):
+                    code, msg = (
+                        RUNTIME_MCP_TOOL_NOT_FOUND,
+                        f"Tool '{tool_name}' is not registered on this MCP server",
+                    )
+                else:
+                    code, msg = (
+                        RUNTIME_MCP_INVALID_PARAMS,
+                        f"Invalid arguments for tool '{tool_name}': {exc}",
+                    )
             else:
                 code, msg = (
                     RUNTIME_MCP_UNREACHABLE,
@@ -454,6 +505,9 @@ class IBMiToolkit(MCPTools):
             Envelope with rows on success or a canonical error on
             failure.
         """
+        err = require_nonempty(statement, "statement")
+        if err is not None:
+            return err.to_envelope("run_sql")
         return await self._dispatch(
             "execute_sql", {"sql": statement}, envelope_tool="run_sql"
         )
@@ -512,15 +566,45 @@ class IBMiToolkit(MCPTools):
             Envelope with the tool execution result on success or a
             canonical error on failure.
         """
-        toolsets, allowed, _ = self._resolve_scope(run_context)
-        scope_err = require_toolset_scope(tool_name, toolsets, allowed)
+        name_err = require_nonempty(tool_name, "tool_name")
+        if name_err is not None:
+            return name_err.to_envelope("run_tool")
+        toolsets, allowed, _inv, scoped = self._resolve_scope(run_context)
+        scope_err = require_toolset_scope(tool_name, toolsets, allowed, scoped)
         if scope_err is not None:
             return scope_err.to_envelope("run_tool")
+
+        # run_tool is a read-only path: it has no confirmation gate, so a
+        # write-capable tool (readOnlyHint=false, e.g. execute_cl_command) must
+        # NOT be dispatchable here — that would bypass the HITL gate that run_cl
+        # and validate_and_run_sql enforce. Route writes through those instead.
+        if self._tool_read_only_hint(tool_name, toolsets, scoped) is False:
+            return PreflightError(
+                code=PREFLIGHT_READ_ONLY_VIOLATION,
+                message=(
+                    f"Tool '{tool_name}' is a write operation (readOnlyHint=false) "
+                    f"and cannot be run via run_tool, which has no confirmation gate. "
+                    f"Use run_cl for CL commands or validate_and_run_sql for SQL so "
+                    f"the runtime can require confirmation."
+                ),
+                details={"tool": tool_name},
+            ).to_envelope("run_tool")
 
         if parameters is None or parameters == "":
             params: dict[str, Any] = {}
         elif isinstance(parameters, dict):
             params = parameters
+        elif not isinstance(parameters, str):
+            # Reject any other type uniformly (a JSON number/array/bool would
+            # otherwise crash json.loads with a TypeError, and falsy values
+            # like 0/[]/False would be silently coerced to {}).
+            return PreflightError(
+                code=PREFLIGHT_INVALID_INPUT,
+                message=(
+                    "parameters must be a JSON object (dict) or a JSON-object "
+                    f"string; got {type(parameters).__name__}."
+                ),
+            ).to_envelope("run_tool")
         else:
             # Legacy JSON-string input: delegate to the existing parser.
             parsed, parse_err = parse_tool_parameters(parameters)
@@ -563,8 +647,13 @@ class IBMiToolkit(MCPTools):
             error on failure.
         """
         start = time.monotonic()
-        toolsets, allowed, extra_inventory = self._resolve_scope(run_context)
-        scope_err = require_toolset_scope(tool_name, toolsets, allowed)
+        name_err = require_nonempty(tool_name, "tool_name")
+        if name_err is not None:
+            return name_err.to_envelope(
+                "describe_tool", elapsed_ms=(time.monotonic() - start) * 1000
+            )
+        toolsets, allowed, extra_inventory, scoped = self._resolve_scope(run_context)
+        scope_err = require_toolset_scope(tool_name, toolsets, allowed, scoped)
         if scope_err is not None:
             return scope_err.to_envelope(
                 "describe_tool", elapsed_ms=(time.monotonic() - start) * 1000
@@ -572,7 +661,11 @@ class IBMiToolkit(MCPTools):
 
         meta: dict[str, Any] | None = None
         found_in: list[str] = []
-        for ts in toolsets:
+        # An unrestricted agent (no declared scope) can run any tool, so it
+        # must be able to describe any tool too: search every toolset rather
+        # than the empty scope tuple. A scoped agent searches only its own.
+        search_toolsets = toolsets if (toolsets or scoped) else tuple(list_toolsets())
+        for ts in search_toolsets:
             try:
                 raw = get_toolset_raw(ts)
             except KeyError:
@@ -658,6 +751,9 @@ class IBMiToolkit(MCPTools):
             Envelope with the list of tables on success or a canonical
             error on failure.
         """
+        err = require_identifier(schema, "schema")
+        if err is not None:
+            return err.to_envelope("list_tables")
         return await self._dispatch(
             "list_tables_in_schema",
             {"schema_name": schema},
@@ -675,6 +771,9 @@ class IBMiToolkit(MCPTools):
             Envelope with the list of columns on success or a canonical
             error on failure.
         """
+        err = require_identifier(schema, "schema") or require_identifier(table, "table")
+        if err is not None:
+            return err.to_envelope("list_columns")
         return await self._dispatch(
             "get_table_columns",
             {"schema_name": schema, "table_name": table},
@@ -699,12 +798,25 @@ class IBMiToolkit(MCPTools):
             Envelope with the object's DDL on success or a canonical
             error on failure.
         """
+        err = require_identifier(object_name, "object_name")
+        if err is not None:
+            return err.to_envelope("describe")
         params: dict[str, Any] = {
             "object_name": object_name,
             "object_type": object_type,
         }
         if "." in object_name:
+            if object_name.count(".") > 1:
+                return PreflightError(
+                    code=PREFLIGHT_INVALID_INPUT,
+                    message="object_name must be SCHEMA.OBJECT (at most one '.').",
+                ).to_envelope("describe")
             library, _, name = object_name.partition(".")
+            if not library.strip() or not name.strip():
+                return PreflightError(
+                    code=PREFLIGHT_INVALID_INPUT,
+                    message="object_name halves (SCHEMA.OBJECT) must be non-empty.",
+                ).to_envelope("describe")
             params["object_name"] = name
             params["object_library"] = library
         return await self._dispatch(
@@ -712,20 +824,52 @@ class IBMiToolkit(MCPTools):
         )
 
     async def validate_sql(self, statement: str) -> Envelope:
-        """Validate a SQL statement without executing it.
+        """Surface the objects a SQL statement references (syntactic parse).
+
+        Backed by the server's ``validate_query``, which parses the statement
+        and returns the tables/columns it references. Two limits the caller
+        must know (both server-side, not closable here):
+
+        - It is NOT a full validity check: a syntactically-invalid statement
+          and a valid statement that references no objects (e.g. ``VALUES 1``)
+          BOTH return an empty object list with ``ok:true`` — indistinguishable,
+          so an empty result does not imply "invalid".
+        - It does NOT verify that referenced columns/tables exist.
+
+        Real syntax/existence errors are caught at execution time by
+        :meth:`run_sql` / :meth:`validate_and_run_sql` (the server's SQL engine
+        and write-detection), which is the authoritative gate.
 
         Args:
-            statement: The SQL statement to validate.
+            statement: The SQL statement to inspect.
 
         Returns:
-            Envelope with validation results on success or a canonical
-            error on failure.
+            Envelope with the referenced-object list on success or a
+            canonical error on failure.
         """
-        return await self._dispatch(
+        err = require_nonempty(statement, "statement")
+        if err is not None:
+            return err.to_envelope("validate_sql")
+        env = await self._dispatch(
             "validate_query",
             {"sql_statement": statement},
             envelope_tool="validate_sql",
         )
+        # Reframe the success payload so ok:true is unambiguous — it means
+        # "parsed and inspected", NOT "valid". validate_query cannot tell an
+        # invalid statement from a valid object-less one (both return []).
+        if env.get("ok"):
+            env["data"] = {
+                "referenced_objects": env.get("data"),
+                "note": (
+                    "Syntactic parse only: lists the objects this statement "
+                    "references. An empty list does NOT mean invalid — a valid "
+                    "object-less statement (e.g. 'VALUES 1') also yields []. This "
+                    "does not verify validity or that objects exist; run_sql / "
+                    "validate_and_run_sql is the authoritative gate."
+                ),
+            }
+        return env
 
     async def run_cl(self, command: str, *, read_only: bool = True) -> Envelope:
         """Execute an IBM i CL command via ``QSYS2.QCMDEXC``.
@@ -747,13 +891,40 @@ class IBMiToolkit(MCPTools):
             Envelope with the command execution result on success or a
             canonical error on failure.
         """
+        err = require_nonempty(command, "command")
+        if err is not None:
+            return err.to_envelope("run_cl")
+        # A CL command is a single line — reject embedded control characters
+        # (they can only smuggle a second command past the inquiry-verb gate).
+        if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in command):
+            return PreflightError(
+                code=PREFLIGHT_INVALID_INPUT,
+                message="CL command must be a single line (no control characters).",
+            ).to_envelope("run_cl")
         if read_only:
-            err = require_inquiry_verb(command)
-            if err is not None:
-                return err.to_envelope("run_cl")
-        return await self._dispatch(
+            verb_err = require_inquiry_verb(command)
+            if verb_err is not None:
+                return verb_err.to_envelope("run_cl")
+        env = await self._dispatch(
             "execute_sql", {"sql": qcmdexc_wrap(command)}, envelope_tool="run_cl"
         )
+        # QCMDEXC returns 1 on success, -1 on failure. The wrapping SELECT
+        # succeeds either way, so a -1 must NOT be reported as success — map it
+        # to a failure envelope (raw CPF detail goes to the joblog).
+        if env.get("ok"):
+            data = env.get("data")
+            row = data[0] if isinstance(data, list) and data else None
+            if isinstance(row, dict) and -1 in row.values():
+                elapsed = (env.get("ixora") or {}).get("elapsed_ms", 0.0)
+                return _error_envelope(
+                    "run_cl",
+                    RUNTIME_CL_COMMAND_FAILED,
+                    f"CL command failed (QCMDEXC returned -1): {command}. "
+                    "Check the joblog for the CPF message.",
+                    source="runtime",
+                    elapsed_ms=elapsed,
+                )
+        return env
 
     async def discover_services(self, service_name_filter: str = "") -> Envelope:
         """Enumerate IBM i SQL Services via ``QSYS2.SERVICES_INFO``.
@@ -831,7 +1002,9 @@ class IBMiToolkit(MCPTools):
         if toolsets is not None:
             return self._list_tools_from_scope(list(toolsets), start=start)
 
-        resolved_toolsets, _allowed, extra_inventory = self._resolve_scope(run_context)
+        resolved_toolsets, _allowed, extra_inventory, scoped = self._resolve_scope(
+            run_context
+        )
 
         if resolved_toolsets:
             # Mixed scope (curated toolsets + the agent's own YAML tools): list
@@ -855,6 +1028,11 @@ class IBMiToolkit(MCPTools):
                 rows=len(inventory),
                 elapsed_ms=(time.monotonic() - start) * 1000,
             )
+
+        if not scoped:
+            # Unrestricted agent (no declared scope): enumerate every available
+            # toolset so discovery matches what run_tool will actually accept.
+            return self._list_tools_from_scope(list(list_toolsets()), start=start)
 
         return PreflightError(
             code=PREFLIGHT_NO_DISCOVERY_SOURCE,
@@ -1013,7 +1191,10 @@ class IBMiToolkit(MCPTools):
             [{name, title, description, tool_count}, ...]}``.
         """
         start = time.monotonic()
-        resolved_toolsets, _allowed, _extra = self._resolve_scope(run_context)
+        resolved_toolsets, _allowed, _extra, scoped = self._resolve_scope(run_context)
+        if not resolved_toolsets and not scoped:
+            # Unrestricted agent: surface every available toolset.
+            resolved_toolsets = tuple(list_toolsets())
         if not resolved_toolsets:
             return PreflightError(
                 code=PREFLIGHT_NO_DISCOVERY_SOURCE,

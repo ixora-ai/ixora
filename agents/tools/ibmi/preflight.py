@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .envelope import (
+    PREFLIGHT_INVALID_INPUT,
     PREFLIGHT_INVALID_JSON,
     PREFLIGHT_PATH_OUTSIDE_WORKSPACE,
     PREFLIGHT_READ_ONLY_VIOLATION,
@@ -20,6 +21,44 @@ from .envelope import (
 )
 
 _CL_INQUIRY_PREFIXES = ("DSP", "RTV", "PRT", "CHK")
+
+
+def require_nonempty(value: Any, field: str) -> PreflightError | None:
+    """Reject empty / whitespace-only string args.
+
+    For free-form text such as SQL statements: newlines and tabs are valid
+    whitespace *inside* a statement (multi-line/formatted SQL is the norm), so
+    only emptiness is rejected here. Use :func:`require_identifier` for
+    single-token names (schema / table / object) where control characters
+    should never appear.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message=f"{field} must be a non-empty, non-whitespace string.",
+            details={"field": field},
+        )
+    return None
+
+
+def require_identifier(value: Any, field: str) -> PreflightError | None:
+    """Reject empty/whitespace-only OR control-char-laden identifiers.
+
+    Stricter than :func:`require_nonempty`: a schema/table/object name is a
+    single token, so any control character — C0 (incl. tab/newline), DEL
+    (0x7F), or the C1 range (0x80-0x9F) — is rejected; they appear only by
+    mistake or injection. (Printable Unicode, e.g. CJK, is allowed.)
+    """
+    err = require_nonempty(value, field)
+    if err is not None:
+        return err
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value):
+        return PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message=f"{field} contains control characters.",
+            details={"field": field},
+        )
+    return None
 
 
 def _is_inquiry_cl(command: str) -> bool:
@@ -31,8 +70,25 @@ def require_toolset_scope(
     tool_name: str,
     toolsets: tuple[str, ...],
     allowed: frozenset[str],
+    scoped: bool = False,
 ) -> PreflightError | None:
-    # Unrestricted legacy default: no toolsets AND no flat allowlist.
+    # ``scoped=True`` means the agent declared an explicit scope (curated
+    # toolsets or builder dependencies). Then an EMPTY ``allowed`` denies
+    # every tool — the scope must fail closed, never silently fall open.
+    if scoped:
+        if tool_name in allowed:
+            return None
+        return PreflightError(
+            code=PREFLIGHT_TOOL_NOT_IN_SCOPE,
+            message=(
+                f"Tool '{tool_name}' is not in the configured scope "
+                f"(toolsets={list(toolsets)}). Call list_tools() to "
+                f"see the allowed set."
+            ),
+            details={"toolsets": list(toolsets), "allowed_tools": sorted(allowed)},
+        )
+    # Unrestricted legacy default: an agent with no declared scope
+    # (static ``ixora_tools()`` — no toolsets, no deps) allows every tool.
     if not toolsets and not allowed:
         return None
     if tool_name in allowed:
