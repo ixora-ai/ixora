@@ -52,16 +52,15 @@ Error-code prefixes let the LLM branch without string-matching:
 
 ## Exposed Tools
 
-Constructed via `IBMiCLITools(system=..., toolsets=[...], enable_pase=False)`.
-All tools are registered on the Agno `Toolkit`; `run_sql`, `run_cl`, and
-`run_pase` (when enabled) additionally require user confirmation.
+Constructed via `IBMiCLITools(system=..., toolsets=[...])`.
+All tools are registered on the Agno `Toolkit`; `run_sql` and `run_cl`
+additionally require user confirmation.
 
 | Tool | Purpose |
 |---|---|
 | `run_sql(statement)` | Execute SQL in read-only mode |
 | `validate_sql(statement)` | Parse/validate SQL without executing |
 | `run_cl(command, read_only=True)` | Execute a CL command via `QSYS2.QCMDEXC`; read-only mode enforces the inquiry-verb allowlist (`DSP`/`RTV`/`PRT`/`CHK`) |
-| `run_pase(pase_command)` | Execute a PASE shell command via `sample.pase_call` (opt-in, absolute paths only) |
 | `list_schemas(filter_pattern="")` | Enumerate database schemas, optional SQL `LIKE` filter |
 | `list_tables(schema)` | List tables in a schema |
 | `list_columns(schema, table)` | List columns for a table |
@@ -147,17 +146,10 @@ These rules are enforced structurally, not by convention:
    `run_tool` and `describe_tool` is locked at `__init__` by the
    `toolsets` and `extra_tools` kwargs. The LLM cannot widen its own
    scope at call time.
-5. **PASE is opt-in.** `run_pase` is only registered when
-   `enable_pase=True`, because `sample.pase_call` can install packages,
-   modify the IFS, and run arbitrary scripts — there's no clean
-   inquiry-verb allowlist for PASE the way there is for CL.
-6. **Absolute-path PASE.** PASE has no `PATH`; `run_pase` rejects
-   non-absolute commands at the Python boundary
-   (`PREFLIGHT_PASE_RELATIVE_PATH`).
-7. **Read-only CL by default.** `run_cl(..., read_only=True)` checks the
+5. **Read-only CL by default.** `run_cl(..., read_only=True)` checks the
    CL verb against `{DSP, RTV, PRT, CHK}` before dispatch
    (`PREFLIGHT_READ_ONLY_VIOLATION`).
-8. **Structured logs.** Every dispatch emits one `ibmi_cli.invoke` log
+6. **Structured logs.** Every dispatch emits one `ibmi_cli.invoke` log
    line with tool name, subcommand, exit code, elapsed time, and error
    code — **never** raw SQL or parameters.
 
@@ -186,7 +178,6 @@ from agents.tools.ibmi_cli import IBMiCLITools
 tools = IBMiCLITools(
     system="PROD",                      # --system override; falls back to $IBMI_SYSTEM
     toolsets=["performance"],           # scope via named toolsets (static agents)
-    enable_pase=False,                  # set True only for operator-tier agents
 )
 ```
 

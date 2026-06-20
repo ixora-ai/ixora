@@ -55,15 +55,11 @@ from .envelope import (
 )
 from .preflight import (
     parse_tool_parameters,
-    require_absolute_path,
     require_inquiry_verb,
-    require_length_bounds,
-    require_pase_enabled,
     require_toolset_scope,
     require_workspace_path,
 )
 from .sql import (
-    pase_call_wrap,
     qcmdexc_wrap,
     services_info_query,
 )
@@ -125,7 +121,6 @@ class IBMiCLITools(Toolkit):
         system: str | None = None,
         toolsets: list[str] | None = None,
         enable_yaml_tools: bool = True,
-        enable_pase: bool = False,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
@@ -148,11 +143,6 @@ class IBMiCLITools(Toolkit):
                     f"Unknown toolset: {bad!r}. Available: {sorted(list_toolsets())}"
                 ) from exc
         self.allowed_tools: frozenset[str] = frozenset(allowed)
-        # PASE shell execution — opt-in because ``sample.pase_call`` can
-        # install packages, modify IFS, start/stop services, and run
-        # arbitrary scripts. Unlike ``run_cl``, there is no verb
-        # allowlist that cleanly separates reads from writes for PASE.
-        self.enable_pase = enable_pase
 
         # NOTE: ``self.run_sql`` is intentionally NOT registered with the
         # toolkit. It remains defined on the class so internal callers and
@@ -183,9 +173,6 @@ class IBMiCLITools(Toolkit):
                 tools.append(self.list_toolsets)
 
         confirmation_tools: list[str] = ["validate_and_run_sql", "run_cl"]
-        if self.enable_pase:
-            tools.append(self.run_pase)
-            confirmation_tools.append("run_pase")
 
         super().__init__(
             name="ibmi_cli",
@@ -672,55 +659,6 @@ class IBMiCLITools(Toolkit):
             CommandSpec(
                 tool_name="run_cl",
                 argv=("sql", qcmdexc_wrap(command), "--no-read-only"),
-            )
-        )
-
-    def run_pase(self, pase_command: str) -> Envelope:
-        """Execute a shell command in IBM i PASE via ``sample.pase_call``.
-
-        WRITE operation — requires confirmation at the agent layer.
-        Only exposed when constructed with ``enable_pase=True``.
-
-        **Prerequisite:** the ``sample.pase_call`` UDTF must be
-        installed on the target system. If missing, the underlying SQL
-        call fails with a Db2 catalog error — surface that error to the
-        user so they know to install the UDTF.
-
-        **PASE has no PATH set**, so commands MUST use absolute paths
-        (e.g. ``/QOpenSys/pkgs/bin/yum list installed``). Relative
-        commands fail silently — rejected at the Python boundary.
-
-        Args:
-            pase_command: Full path to the PASE command. 1-5000 chars.
-                Must begin with ``/``.
-
-        Returns:
-            Envelope with the PASE command output on success or a
-            canonical error on failure.
-        """
-        pase_err = require_pase_enabled(self.enable_pase)
-        if pase_err is not None:
-            return pase_err.to_envelope("run_pase")
-
-        trimmed = pase_command.strip()
-        length_err = require_length_bounds(trimmed, min_len=1, max_len=5000)
-        if length_err is not None:
-            return length_err.to_envelope("run_pase")
-
-        path_err = require_absolute_path(trimmed)
-        if path_err is not None:
-            return path_err.to_envelope("run_pase")
-
-        # sample.pase_call is write-classified by the CLI gate because
-        # it can mutate system state; ``--no-read-only`` is required.
-        return self._dispatch(
-            CommandSpec(
-                tool_name="run_pase",
-                argv=(
-                    "sql",
-                    pase_call_wrap(trimmed),
-                    "--no-read-only",
-                ),
             )
         )
 

@@ -13,9 +13,6 @@ from typing import Any
 
 from .envelope import (
     PREFLIGHT_INVALID_JSON,
-    PREFLIGHT_PASE_DISABLED,
-    PREFLIGHT_PASE_LENGTH,
-    PREFLIGHT_PASE_RELATIVE_PATH,
     PREFLIGHT_PATH_OUTSIDE_WORKSPACE,
     PREFLIGHT_READ_ONLY_VIOLATION,
     PREFLIGHT_TOOL_NOT_IN_SCOPE,
@@ -64,51 +61,6 @@ def require_inquiry_verb(command: str) -> PreflightError | None:
             "allowlist. Set read_only=False to override."
         ),
         details={"command": command},
-    )
-
-
-def require_pase_enabled(enabled: bool) -> PreflightError | None:
-    if enabled:
-        return None
-    return PreflightError(
-        code=PREFLIGHT_PASE_DISABLED,
-        message=(
-            "run_pase is disabled on this IBMiCLITools instance. "
-            "Construct with enable_pase=True to allow PASE shell execution."
-        ),
-    )
-
-
-def require_length_bounds(
-    value: str,
-    *,
-    min_len: int,
-    max_len: int,
-) -> PreflightError | None:
-    if min_len <= len(value) <= max_len:
-        return None
-    return PreflightError(
-        code=PREFLIGHT_PASE_LENGTH,
-        message=f"pase_command must be {min_len}-{max_len} characters.",
-    )
-
-
-def require_absolute_path(value: str) -> PreflightError | None:
-    if value.startswith("/"):
-        return None
-    return PreflightError(
-        code=PREFLIGHT_PASE_RELATIVE_PATH,
-        message=(
-            "pase_command must be an absolute path — PASE has no "
-            "PATH set, so relative commands silently fail."
-        ),
-        details={
-            "hint": (
-                "Use full paths like '/QOpenSys/pkgs/bin/yum "
-                "list installed' or '/QOpenSys/usr/bin/ls "
-                "/QOpenSys/pkgs/bin'."
-            ),
-        },
     )
 
 

@@ -28,7 +28,6 @@ from agents.tools.ibmi_cli import (
     IBMiCLITools,
     _escape_sql_literal,
     _scrub_child_env,
-    pase_call_wrap,
     qcmdexc_wrap,
     services_info_query,
 )
@@ -49,7 +48,7 @@ class _CompletedProcess:
 
 @pytest.fixture
 def toolkit() -> IBMiCLITools:
-    """Unscoped toolkit — no toolsets, no PASE."""
+    """Unscoped toolkit — no toolsets."""
     return IBMiCLITools()
 
 
@@ -88,13 +87,6 @@ def test_qcmdexc_wrap_escapes_quotes() -> None:
     assert "'DSPJOB JOB(O''Brien)'" in wrapped
     assert wrapped.startswith("SELECT QSYS2.QCMDEXC(")
     assert wrapped.endswith(" FROM SYSIBM.SYSDUMMY1")
-
-
-def test_pase_call_wrap_escapes_quotes() -> None:
-    wrapped = pase_call_wrap("/bin/echo 'hi'")
-
-    assert "'/bin/echo ''hi'''" in wrapped
-    assert wrapped.startswith("SELECT * FROM TABLE(sample.pase_call(")
 
 
 def test_services_info_query_with_and_without_filter() -> None:

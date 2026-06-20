@@ -37,9 +37,6 @@ from .envelope import (
     PREFLIGHT_INVALID_JSON,
     PREFLIGHT_INVALID_YAML,
     PREFLIGHT_NO_DISCOVERY_SOURCE,
-    PREFLIGHT_PASE_DISABLED,
-    PREFLIGHT_PASE_LENGTH,
-    PREFLIGHT_PASE_RELATIVE_PATH,
     PREFLIGHT_PATH_OUTSIDE_WORKSPACE,
     PREFLIGHT_READ_ONLY_VIOLATION,
     PREFLIGHT_SCHEMA_NOT_DISCLOSED,
@@ -55,7 +52,6 @@ from .envelope import (
 # --- SQL builders (§C) ------------------------------------------------
 from .sql import (
     _escape_sql_literal,
-    pase_call_wrap,
     qcmdexc_wrap,
     services_info_query,
 )
@@ -75,7 +71,6 @@ __all__ = [
     # SQL builders — pure functions, imported by tests
     "_escape_sql_literal",
     "qcmdexc_wrap",
-    "pase_call_wrap",
     "services_info_query",
     # Error codes — imported by tests + referenced internally
     "ENVELOPE_MISSING_OK",
@@ -85,9 +80,6 @@ __all__ = [
     "PREFLIGHT_INVALID_JSON",
     "PREFLIGHT_INVALID_YAML",
     "PREFLIGHT_NO_DISCOVERY_SOURCE",
-    "PREFLIGHT_PASE_DISABLED",
-    "PREFLIGHT_PASE_LENGTH",
-    "PREFLIGHT_PASE_RELATIVE_PATH",
     "PREFLIGHT_PATH_OUTSIDE_WORKSPACE",
     "PREFLIGHT_READ_ONLY_VIOLATION",
     "PREFLIGHT_SCHEMA_NOT_DISCLOSED",
