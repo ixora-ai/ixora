@@ -525,6 +525,60 @@ async def test_dispatch_envelope_parse_failure(toolkit: IBMiToolkit) -> None:
     assert env["ixora"]["source"] == "runtime"
 
 
+async def test_dispatch_describe_full_body_preserved(toolkit: IBMiToolkit) -> None:
+    # describe_sql_object returns NO `data` array — a `sql` DDL string plus the
+    # echoed object_name/library/type. The whole body (minus success) must reach
+    # the LLM, not just the bare sql. Regression: the model `body` accessor.
+    toolkit.session = FakeMCPSession(
+        [
+            _FakeResult(
+                structured={
+                    "success": True,
+                    "sql": "CREATE VIEW QSYS2.ACTIVE_JOB_INFO ...",
+                    "object_name": "ACTIVE_JOB_INFO",
+                    "object_library": "QSYS2",
+                    "object_type": "VIEW",
+                    "executionTime": 4.0,
+                }
+            )
+        ]
+    )
+
+    env = await toolkit.describe("QSYS2.ACTIVE_JOB_INFO", "VIEW")
+
+    assert env["ok"] is True
+    assert env["data"] == {
+        "sql": "CREATE VIEW QSYS2.ACTIVE_JOB_INFO ...",
+        "object_name": "ACTIVE_JOB_INFO",
+        "object_library": "QSYS2",
+        "object_type": "VIEW",
+        "executionTime": 4.0,
+    }
+    assert env["ixora"]["source"] == "mcp"
+
+
+async def test_dispatch_iserror_top_level_code_preserved(
+    toolkit: IBMiToolkit,
+) -> None:
+    # isError body with {code, message} at the TOP level (no `error` key) — the
+    # factory-fallback shape. The code must NOT be lost. Regression.
+    toolkit.session = FakeMCPSession(
+        [
+            _FakeResult(
+                structured={"code": "-32010", "message": "internal boom"},
+                is_error=True,
+            )
+        ]
+    )
+
+    env = await toolkit.run_sql("SELECT 1")
+
+    assert env["ok"] is False
+    assert env["error"]["code"] == "-32010"
+    assert env["error"]["message"] == "internal boom"
+    assert env["ixora"]["source"] == "mcp"
+
+
 # ---------------------------------------------------------------------
 # §G  Per-method MCP tool mapping (server tool name + params)
 # ---------------------------------------------------------------------

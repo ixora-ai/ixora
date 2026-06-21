@@ -2,17 +2,22 @@
 
 :func:`_parse_mcp_result` turns an MCP ``CallToolResult`` (the object
 returned by ``ClientSession.call_tool``) into a canonical
-:class:`Envelope`. The ``ibmi-mcp-server`` reports failures three ways
-and the parser must handle all of them:
+:class:`Envelope`. The per-tool ``structuredContent`` payload is modeled
+once in :mod:`.responses` (:class:`MCPToolPayload`); this module is only
+the thin flow that maps a validated payload onto an Envelope.
+
+The ``ibmi-mcp-server`` reports failures three ways and the parser must
+handle all of them:
 
 1. JSON-RPC ``error`` — surfaces as an exception from ``call_tool`` and
    is handled by the caller (:meth:`IBMiToolkit._dispatch`), not here.
 2. ``result.isError is True`` — a tool-level/unhandled error; the body
-   carries ``{code, message}``.
-3. ``result.structuredContent.success is False`` — a domain failure on
-   an otherwise-OK call (e.g. ``describe_sql_object`` on a non-DDL
-   object). ``isError`` is *absent* in this case — never key off
-   ``isError is False`` to decide success.
+   carries an ``error`` object or a top-level ``{code, message}``, else
+   only a text block with the JSON-RPC code.
+3. ``structuredContent.success is False`` — a domain failure on an
+   otherwise-OK call (e.g. ``execute_sql`` on a missing table).
+   ``isError`` is *absent* in this case — never key off ``isError is
+   False`` to decide success.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from .envelope import (
     Envelope,
     _error_envelope,
 )
+from .responses import MCPToolPayload
 
 # JSON-RPC / server error codes embedded in an isError text body, e.g.
 # "MCP error -32602: Input validation error". The structuredContent is null
@@ -71,32 +77,23 @@ def _map_error_code(raw: Any, message: str = "") -> str:
     return s or ENVELOPE_MISSING_OK
 
 
-def _mcp_success_envelope(
-    tool_name: str, structured: Any, *, elapsed_ms: float
+def _success_envelope(
+    tool_name: str, payload: MCPToolPayload, *, elapsed_ms: float
 ) -> Envelope:
-    """Build a success Envelope from a tool's ``structuredContent`` payload."""
-    if isinstance(structured, dict):
-        raw_meta = structured.get("metadata") or {}
-        if "data" in structured:
-            data: Any = structured["data"]
-        else:
-            data = {
-                k: v for k, v in structured.items() if k not in ("success", "metadata")
-            }
-    else:
-        data, raw_meta = structured, {}
-    meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
-    if "rowCount" in meta and "rows" not in meta:
-        meta["rows"] = meta["rowCount"]
-    # execute_sql metadata carries 'columns' but no rowCount, so fall back to
-    # the length of a list payload — meta.rows should reflect rows returned.
-    if "rows" not in meta and isinstance(data, list):
-        meta["rows"] = len(data)
+    """Build a success Envelope from a validated payload.
+
+    ``meta`` is the server's ``metadata`` block verbatim, with ``rows``
+    layered on top (the count reconciled across its two placements).
+    """
+    meta = payload.meta
+    rows = payload.rows
+    if rows is not None:
+        meta["rows"] = rows
     return Envelope(
         {
             "ok": True,
             "command": tool_name,
-            "data": data,
+            "data": payload.body,
             "meta": meta,
             "ixora": {
                 "tool": tool_name,
@@ -107,32 +104,11 @@ def _mcp_success_envelope(
     )
 
 
-def _error_from_structured(
-    tool_name: str, sc: dict[str, Any], *, elapsed_ms: float
+def _failure_envelope(
+    tool_name: str, payload: MCPToolPayload, *, elapsed_ms: float
 ) -> Envelope:
-    """Build a failure Envelope from a structured failure body.
-
-    The server uses two shapes: ``error`` as a ``{code, message, details}``
-    object, OR ``error`` as a plain string with the code in a sibling
-    ``errorCode`` and detail in ``errorDetails``. Handle both so the real
-    diagnostic and code are never lost.
-    """
-    raw_err = sc.get("error")
-    if isinstance(raw_err, dict):
-        err: dict[str, Any] = raw_err
-    elif isinstance(raw_err, str):
-        err = {"message": raw_err}
-    else:
-        err = {}
-    code = err.get("code", sc.get("code", sc.get("errorCode")))
-    message = (
-        err.get("message")
-        or sc.get("message")
-        or (raw_err if isinstance(raw_err, str) else None)
-        or "MCP tool reported failure"
-    )
-    raw_details = err.get("details", sc.get("errorDetails"))
-    details = raw_details if isinstance(raw_details, dict) else None
+    """Build a failure Envelope from a validated payload's error fields."""
+    code, message, details = payload.error_fields()
     return _error_envelope(
         tool_name,
         _map_error_code(code, str(message)),
@@ -155,16 +131,18 @@ def _parse_mcp_result(
     False``. Missing ``isError`` means *not an error* (it defaults to
     ``False``).
     """
+    sc = getattr(result, "structuredContent", None)
+    payload = MCPToolPayload.model_validate(sc) if isinstance(sc, dict) else None
+
+    # Channel 1: protocol/tool-level error (isError). Use the structured error
+    # body if present, else recover the JSON-RPC code from the text block.
     if getattr(result, "isError", False):
-        sc = getattr(result, "structuredContent", None) or {}
-        if isinstance(sc, dict) and ("error" in sc or "code" in sc):
-            return _error_from_structured(tool_name, sc, elapsed_ms=elapsed_ms), None
+        if payload is not None and (
+            payload.error is not None or payload.code is not None
+        ):
+            return _failure_envelope(tool_name, payload, elapsed_ms=elapsed_ms), None
         message = _text_content(result) or "MCP tool returned an error"
-        raw_code = sc.get("code") if isinstance(sc, dict) else None
-        if raw_code is None:
-            # No structured code: recover it from the text body (e.g. -32602)
-            # so callers never see the internal ENVELOPE_MISSING_OK sentinel.
-            raw_code = _extract_jsonrpc_code(message)
+        raw_code = _extract_jsonrpc_code(message)
         code = (
             _map_error_code(raw_code, message)
             if raw_code is not None
@@ -172,29 +150,30 @@ def _parse_mcp_result(
         )
         return (
             _error_envelope(
-                tool_name,
-                code,
-                message,
-                source="mcp",
-                elapsed_ms=elapsed_ms,
+                tool_name, code, message, source="mcp", elapsed_ms=elapsed_ms
             ),
             None,
         )
 
-    sc = getattr(result, "structuredContent", None)
-    if isinstance(sc, dict):
-        if sc.get("success") is False:
-            return _error_from_structured(tool_name, sc, elapsed_ms=elapsed_ms), None
-        return _mcp_success_envelope(tool_name, sc, elapsed_ms=elapsed_ms), None
+    # Channel 2: domain failure on an otherwise-OK call (success:false, no isError).
+    if payload is not None and payload.is_failure:
+        return _failure_envelope(tool_name, payload, elapsed_ms=elapsed_ms), None
 
-    # No structuredContent — fall back to the text content block.
+    # Success — structured body.
+    if payload is not None:
+        return _success_envelope(tool_name, payload, elapsed_ms=elapsed_ms), None
+
+    # Channel 3: no structuredContent — fall back to the text content block.
     text = _text_content(result).strip()
     if not text:
-        return _mcp_success_envelope(
-            tool_name, {"data": None}, elapsed_ms=elapsed_ms
-        ), None
+        return (
+            _success_envelope(
+                tool_name, MCPToolPayload(data=None), elapsed_ms=elapsed_ms
+            ),
+            None,
+        )
     try:
-        payload = json.loads(text)
+        decoded = json.loads(text)
     except (ValueError, TypeError):
         return (
             _error_envelope(
@@ -207,7 +186,11 @@ def _parse_mcp_result(
             ),
             ENVELOPE_PARSE_FAILURE,
         )
-    if isinstance(payload, dict) and payload.get("success") is False:
-        return _error_from_structured(tool_name, payload, elapsed_ms=elapsed_ms), None
-    structured = payload if isinstance(payload, dict) else {"data": payload}
-    return _mcp_success_envelope(tool_name, structured, elapsed_ms=elapsed_ms), None
+    payload = (
+        MCPToolPayload.model_validate(decoded)
+        if isinstance(decoded, dict)
+        else MCPToolPayload(data=decoded)
+    )
+    if payload.is_failure:
+        return _failure_envelope(tool_name, payload, elapsed_ms=elapsed_ms), None
+    return _success_envelope(tool_name, payload, elapsed_ms=elapsed_ms), None
