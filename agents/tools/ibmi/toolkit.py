@@ -188,6 +188,10 @@ class IBMiToolkit(MCPTools):
 
             mcp_kwargs["header_provider"] = mcp_header_provider
             mcp_kwargs.setdefault("refresh_connection", True)
+        # Source the per-call timeout from config so every construction path —
+        # including the raw ``IBMiToolkit()`` builder path — honors
+        # ``MCP_TOOL_TIMEOUT_SECONDS`` instead of falling back to MCPTools' 10s.
+        mcp_kwargs.setdefault("timeout_seconds", settings.mcp.tool_timeout_seconds)
 
         super().__init__(
             url=url or settings.mcp.url,

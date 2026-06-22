@@ -11,6 +11,8 @@ from typing import Any, Callable, Dict, List, Literal, Optional, TypeAlias, Unio
 from agno.tools.mcp import MCPTools, SSEClientParams, StreamableHTTPClientParams
 from agno.utils.log import log_debug, log_warning, set_log_level_to_debug
 
+from config import settings
+
 try:
     from mcp import ClientSession, StdioServerParameters
 except (ImportError, ModuleNotFoundError):
@@ -53,7 +55,7 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             Union[StdioServerParameters, SSEClientParams, StreamableHTTPClientParams]
         ] = None,
         session: Optional[ClientSession] = None,
-        timeout_seconds: int = 30,  # Increased from 5 for slower MCP servers
+        timeout_seconds: Optional[int] = None,  # None → MCP_TOOL_TIMEOUT_SECONDS
         client=None,
         include_tools: Optional[List[str]] = None,
         exclude_tools: Optional[List[str]] = None,
@@ -109,6 +111,11 @@ class FilteredMCPTools(MCPTools, metaclass=FilteredMCPToolsMeta):
             set_log_level_to_debug()
         # Legacy properties for backward compatibility
         self.toolsets = self.annotation_filters.get("toolsets", [])
+
+        # Default the per-call timeout from config so this path tracks
+        # MCP_TOOL_TIMEOUT_SECONDS like the rest of the toolkit.
+        if timeout_seconds is None:
+            timeout_seconds = settings.mcp.tool_timeout_seconds
 
         # Initialize parent class
         super().__init__(
