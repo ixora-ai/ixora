@@ -14,22 +14,79 @@ progressive disclosure).
 
 Every tool returns an **`Envelope`** — a `dict[str, Any]` subclass that
 stringifies to canonical JSON at the Agno wire boundary, so the LLM sees a
-stable shape and Python callers can index fields directly (`env["ok"]`,
-`env["data"]`).
+stable shape and Python callers can either index fields (`env["ok"]`) or read
+typed accessors (`env.ok`, `env.error_code`).
 
-## Package Layout
+## Architecture at a glance
+
+```
+                      ┌────────────────────────────────────────────┐
+   agent method call  │ IBMiToolkit (toolkit.py)                    │
+   ─────────────────► │  validate → resolve scope → delegate/dispatch│
+                      └───┬───────────────┬──────────────┬──────────┘
+              preflight   │      scope     │   discovery  │   dispatch
+            (validators)  │  (Scope tuple) │ (toolsets.json)│ (MCP call)
+                          ▼               ▼              ▼          ▼
+                    PreflightError    resolve_scope   list/describe  parse_mcp_result
+                          │               │          (no network)   error_envelope_*
+                          └───────────────┴──────────────┴──────────┘
+                                          ▼
+                                  Envelope (canonical JSON)
+```
+
+Each method is thin: it **validates** its inputs (preflight), **resolves the
+per-call scope**, then either **delegates** to local discovery (no network) or
+**dispatches** one MCP call and normalizes the result. All four collaborators
+return — or are folded into — an `Envelope`.
+
+## Package layout
 
 One concern per submodule:
 
 | Module | Responsibility |
 |---|---|
-| [`envelope.py`](./envelope.py) | `Envelope` type, `PreflightError`, error codes, failure-envelope factories (§B) |
-| [`sql.py`](./sql.py) | Pure SQL builders — literal escaping, `QCMDEXC` wrapper, `SERVICES_INFO` query (§C) |
-| [`preflight.py`](./preflight.py) | Pure validators returning `PreflightError \| None` (§D) |
-| [`dispatch.py`](./dispatch.py) | MCP `CallToolResult` → `Envelope` parser (§E) |
-| [`toolkit.py`](./toolkit.py) | `IBMiToolkit` — the public Agno toolkit class (§F + §G) |
+| [`envelope.py`](./envelope.py) | `Envelope` (dict + typed accessors), `Source` enum, error codes, `PreflightError`, factories |
+| [`sql.py`](./sql.py) | Pure SQL builders — literal escaping, `QCMDEXC` wrapper, `SERVICES_INFO` query |
+| [`preflight.py`](./preflight.py) | Pure validators / coercers returning `PreflightError \| None` (or a value) |
+| [`responses.py`](./responses.py) | Pydantic models for the server's `structuredContent` payloads (the part that varies by server version) |
+| [`dispatch.py`](./dispatch.py) | `CallToolResult` / exception → `Envelope` mapping |
+| [`scope.py`](./scope.py) | Per-call tool-scope resolution (`Scope`) |
+| [`discovery.py`](./discovery.py) | Local list/describe from `toolsets.json` — **never touches MCP** |
+| [`toolkit.py`](./toolkit.py) | `IBMiToolkit` — Agno wiring, the describe→run gate, MCP dispatch chokepoint, thin methods |
 
-## Envelope Shape
+## Design principles (what was built, and why)
+
+The toolkit is **behavior-stable but type-first**. A few deliberate choices keep
+the source small and the wire contract fixed:
+
+1. **Typed reads, dict writes.** `Envelope` stays a `dict` subclass (the wire
+   format *is* a dict, serialized once in `__str__`), but exposes read-only
+   accessors (`.ok`, `.data`, `.error_code`, `.elapsed_ms`) so branching logic
+   reads attributes instead of poking string keys. The LLM-facing JSON is
+   byte-for-byte unchanged.
+2. **Closed vocabularies are enums.** `ixora.source` is a `Source` `StrEnum`
+   (`preflight` / `mcp` / `runtime` / `python`). A `StrEnum` member *is* its
+   string, so it serializes and compares exactly like the old bare strings while
+   the call sites stay typed.
+3. **The per-call scope is a value, not a 4-tuple.** `resolve_scope(...)` returns
+   a `Scope` `NamedTuple` — callers read `scope.toolsets` / `scope.allowed`, and
+   `Scope.search_space(...)` centralizes the "search my toolsets, or all of them
+   if unrestricted" rule that used to be copy-pasted at every discovery site.
+4. **One dispatch chokepoint, one parse seam.** Every server call flows through
+   `_dispatch` → `_invoke` → `parse_mcp_result`. The MCP payload shape lives in
+   one place (`responses.MCPToolPayload`); the overloaded `-32602` ("not
+   registered" vs. "bad argument") is disambiguated by one rule
+   (`dispatch._is_tool_not_found`).
+5. **Discovery is offline and separate.** `list_tools` / `describe_tool` /
+   `list_toolsets` read `toolsets.json` only — they never need the server — so
+   that logic lives in `discovery.py`, leaving `toolkit.py` focused on the Agno
+   contract and the MCP wire.
+6. **Validation returns values, not exceptions.** `preflight.py` functions
+   return `PreflightError | None` (or a parsed value); the call site converts a
+   non-`None` error into an `Envelope`. No control flow by exception inside the
+   toolkit.
+
+## Envelope shape
 
 Every tool — successful or failed — returns the same nested shape:
 
@@ -42,12 +99,12 @@ Every tool — successful or failed — returns the same nested shape:
 }
 ```
 
-`ixora.source` is one of:
+`ixora.source` (a `Source` member) is one of:
 
 - `preflight` — Python-side validation rejected the call before it left the toolkit
 - `mcp` — the MCP server executed the tool (success or a domain failure it reported)
 - `runtime` — the MCP call itself never produced a usable result (unreachable, timeout, unparseable)
-- `python` — synthetic success envelope built inside the toolkit (e.g. `list_tools`, `describe_tool`)
+- `python` — synthetic success built inside the toolkit (e.g. `list_tools`, `describe_tool`)
 
 Error-code prefixes let the LLM branch without string-matching:
 
@@ -56,12 +113,12 @@ Error-code prefixes let the LLM branch without string-matching:
 - `ENVELOPE_*` — the server replied in a malformed shape
 - *(unprefixed)* — server-origin codes (`SQL_ERROR`, `-32010`, ...) pass through unchanged
 
-## Exposed Tools
+## Exposed tools
 
-Constructed via `IBMiToolkit(toolsets=[...], url=...)`.
-All tools are registered as Agno functions; `validate_and_run_sql` and `run_cl`
-additionally require user confirmation (HITL). Each toolkit method maps to one
-server tool (or, for discovery, to a local read of `toolsets.json`):
+Constructed via `IBMiToolkit(toolsets=[...], url=...)`. All tools register as Agno
+functions; `validate_and_run_sql` and `run_cl` additionally require user
+confirmation (HITL). Each toolkit method maps to one server tool (or, for
+discovery, to a local read of `toolsets.json`):
 
 | Toolkit method | Backed by |
 |---|---|
@@ -82,15 +139,15 @@ registered — the LLM-facing SQL entry is `validate_and_run_sql`.
 
 ### The list → describe → run workflow
 
-`run_tool` is gated by a pre-hook: for any given `tool_name`, the agent MUST
-call `describe_tool(tool_name)` first in the same session. If it doesn't, Agno
-converts the `AgentRunException` into a recoverable tool failure
-(`PREFLIGHT_SCHEMA_NOT_DISCLOSED`) so the model self-corrects:
+`run_tool` is gated by a pre-hook (`_require_schema_disclosed`): for any given
+`tool_name`, the agent MUST call `describe_tool(tool_name)` first in the same
+session. If it doesn't, Agno converts the `AgentRunException` into a recoverable
+tool failure (`PREFLIGHT_SCHEMA_NOT_DISCLOSED`) so the model self-corrects:
 
 ```
 list_tools()
-  → describe_tool("system_status")
-  → run_tool("system_status", '{"limit": 10}')
+  → describe_tool("active_job_info")
+  → run_tool("active_job_info", {"limit": 10})
 ```
 
 Discovery (`list_tools` / `describe_tool`) is **local** — it reads
@@ -98,16 +155,15 @@ Discovery (`list_tools` / `describe_tool`) is **local** — it reads
 execution (`run_tool`) and the SQL/CL methods hit the server. Successful
 `describe_tool` calls record the tool name in
 `run_context.session_state["ibmi_described"]`, which the pre-hook inspects.
-(The raw SQL `statement` of a YAML tool is no longer surfaced by `describe_tool`
-— the gate keys off the tool *name*, not its SQL.)
 
 ## Curating the tool surface
 
-Scope comes from one of two places, in this precedence order:
+Scope comes from one of two places, in precedence order
+(`scope.resolve_scope`):
 
 1. **`run_context.dependencies`** (builder-registered / DB-backed agents): the
    runtime dict carries `ibmi_toolsets`, `ibmi_extra_tools`, and
-   `ibmi_extra_inventory` keys, populated from the component's persisted
+   `ibmi_extra_inventory`, populated from the component's persisted
    `config.dependencies`. Agno deep-copies it fresh per run, so mutations don't
    leak across runs. This **overrides** the instance defaults whenever any of
    the three keys is present.
@@ -115,10 +171,10 @@ Scope comes from one of two places, in this precedence order:
    at construction time.
 
 `run_tool`, `describe_tool`, and the scope path of `list_tools()` enforce the
-same allowlist: names inside the resolved toolsets **or** in the extras list
-pass; anything else is rejected with `PREFLIGHT_TOOL_NOT_IN_SCOPE`. A tool that
-is in scope per `toolsets.json` but not registered on the live MCP server fails
-with `RUNTIME_MCP_TOOL_NOT_FOUND`.
+same allowlist (`preflight.require_toolset_scope`): names inside the resolved
+toolsets **or** in the extras list pass; anything else is rejected with
+`PREFLIGHT_TOOL_NOT_IN_SCOPE`. A tool in scope per `toolsets.json` but not
+registered on the live server fails with `RUNTIME_MCP_TOOL_NOT_FOUND`.
 
 ```python
 # Static agent — construction-time toolset scope
@@ -129,27 +185,32 @@ IBMiToolkit(toolsets=["performance", "daily_health"])
 IBMiToolkit()
 ```
 
-## Security Invariants
+A `Scope` with `scoped=True` and an empty `allowed` set **denies every tool**
+(fail closed); an unrestricted agent (`scoped=False`) searches and allows every
+tool.
 
-These rules are enforced structurally, not by convention:
+## Security invariants
+
+Enforced structurally, not by convention:
 
 1. **No f-string SQL.** All SQL literals flow through `_escape_sql_literal` in
    [`sql.py`](./sql.py), which doubles single quotes per Db2 rules.
 2. **Read-only CL by default.** `run_cl(..., read_only=True)` checks the CL verb
-   against `{DSP, RTV, PRT, CHK}` before dispatch
-   (`PREFLIGHT_READ_ONLY_VIOLATION`). The server's `execute_sql` read-only check
-   is purely syntactic, so this client-side gate is the real guard on QCMDEXC.
+   against `{DSP, RTV, PRT, CHK}` and rejects control characters before dispatch.
+   The server's `execute_sql` read-only check is purely syntactic, so this
+   client-side gate is the real guard on QCMDEXC.
 3. **Small agent surface.** Only the toolkit's own methods are registered — the
    raw mutating server tools (`execute_sql`, `execute_cl_command`, …) are never
    agent-visible, so HITL is enforced at exactly the method the model calls.
-4. **Scope curation.** The scope gate used by `run_tool`/`describe_tool` is
-   resolved per run from the toolsets/extras above; the LLM cannot widen its own
-   scope at call time.
+   `run_tool` additionally refuses any tool with `readOnlyHint=false` (it has no
+   confirmation gate).
+4. **Scope curation.** The scope gate is resolved per run; the LLM cannot widen
+   its own scope at call time.
 5. **Structured logs.** Every dispatch emits one `ibmi.invoke` log line with
    tool name, MCP tool, param count, elapsed time, and error code — **never**
    raw SQL or parameters.
 
-## Dispatch Pipeline
+## Dispatch pipeline
 
 `toolkit.py:_dispatch()` is the single chokepoint for every server call:
 
@@ -158,7 +219,8 @@ method(args)
   → _dispatch(server_tool, params)
   → _invoke: get_session_for_run() → session.call_tool(server_tool, params)
        (re-establishes a stale/missing session in this task and retries once)
-  → _parse_mcp_result(CallToolResult) → Envelope   (source: "mcp")
+  → parse_mcp_result(CallToolResult) → Envelope   (source: "mcp")
+       | on exception → error_envelope_from_exception(...)   (source: "runtime")
   → structured log line
   → return Envelope
 ```
@@ -171,8 +233,7 @@ Missing `isError` means *not an error* (it defaults to `False`).
 > backs every DB-rehydrated agent. Because that instance is not in those agents'
 > `tools` list, Agno never `connect()`s it, and an MCP session opened in one
 > request's task is invalid in the next. `_invoke` handles this by
-> re-establishing the session in the current task and retrying once. (Static and
-> module-level agents that own their toolkit are connected by Agno normally.)
+> re-establishing the session in the current task and retrying once.
 
 ## Construction
 
