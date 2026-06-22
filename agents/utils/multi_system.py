@@ -17,6 +17,7 @@ from agents.config import MCP_URL
 from agents.utils.tools import get_toolsets
 from auth.connections import ConnectionsService
 from auth.mcp_tokens import get_token_manager
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def create_system_mcp_tools(
             headers={"Authorization": f"Bearer {token}"},
         ),
         transport="streamable-http",
-        timeout_seconds=30,
+        timeout_seconds=settings.mcp.tool_timeout_seconds,
         include_tools=tool_names,
         refresh_connection=True,
         **mcp_kwargs,

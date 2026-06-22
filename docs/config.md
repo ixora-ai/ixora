@@ -52,6 +52,8 @@ See [`architecture.md`](architecture.md#model-configuration) for per-agent overr
 | `DB2i_USER` | **required** (single-user) | local · railway | IBM i user profile. Same ixora-cli injection note as above. | `MYUSER` | `ibmi-mcp-server` container |
 | `DB2i_PASS` | **required** (single-user) | local · railway | IBM i password. Same ixora-cli injection note as above. | `********` | `ibmi-mcp-server` container |
 | `DB2_PORT` | `8076` | local · railway | Mapper/Db2-for-i service port on the IBM i host. The compose template defaults to `8076` per system. | `8076` | `ibmi-mcp-server` container |
+| `MCP_TOOL_TIMEOUT_SECONDS` | `30` | local · railway | **Client-side** per-call ceiling for every IBM i MCP tool call. This is the *effective* timeout: it bounds both the toolkit's `asyncio.wait_for` and the agno `ClientSession` read timeout, and fires **before** the server-side `MCP_POOL_QUERY_TIMEOUT_MS` backstop — so the client always wins. Applies to every toolkit-backed agent, including the agent-builder. Set it `≤` the server pool timeout, or accept that raising the server one alone has no effect. | `60` | `config/mcp.py`, `agents/tools/ibmi/toolkit.py`, `agents/utils/toolsets.py`, `agents/utils/multi_system.py` |
+| `MCP_POOL_QUERY_TIMEOUT_MS` | `120000` | local | **Server-side** Mapepire connection-pool per-query timeout (milliseconds) — a backstop *above* the client `MCP_TOOL_TIMEOUT_SECONDS`. Because the client cuts off first, raising this alone has no observable effect unless `MCP_TOOL_TIMEOUT_SECONDS` is raised to match. | `180000` | `compose.yaml` → `ibmi-mcp-server` container |
 
 ### Agent Feature Flags
 
