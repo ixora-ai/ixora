@@ -21,10 +21,9 @@ the MCP dispatch chokepoint, and thin per-tool methods.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
-from typing import Any
+from typing import Any, Literal
 
 from agno.exceptions import AgentRunException
 from agno.tools.function import Function
@@ -34,7 +33,7 @@ from agents.utils.tools import get_toolsets, list_toolsets
 from auth.context import MCP_AUTH_MODE
 from config import settings
 
-from .dispatch import error_envelope_from_exception, parse_mcp_result
+from .backends import CLIBackend, IBMiBackend, MCPBackend
 from .discovery import (
     describe_tool_schema,
     list_tools_envelope,
@@ -46,7 +45,6 @@ from .envelope import (
     PREFLIGHT_READ_ONLY_VIOLATION,
     PREFLIGHT_SCHEMA_NOT_DISCLOSED,
     RUNTIME_CL_COMMAND_FAILED,
-    RUNTIME_MCP_TIMEOUT,
     Envelope,
     PreflightError,
     Source,
@@ -162,6 +160,7 @@ class IBMiToolkit(MCPTools):
         system: str | None = None,
         toolsets: list[str] | None = None,
         enable_yaml_tools: bool = True,
+        backend: Literal["mcp", "cli"] = "mcp",
         url: str | None = None,
         **kwargs: Any,
     ) -> None:
@@ -202,6 +201,16 @@ class IBMiToolkit(MCPTools):
         # MCPTools forces name="MCPTools"; the registered toolkit name must stay
         # "ibmi" (asserted across the suite, used in log lines).
         self.name = "ibmi"
+
+        # Execution backend. "mcp" (the default) dispatches through this
+        # instance's inherited MCPTools session — every static / curated agent
+        # and the builder meta-agent. "cli" (the registry's builder singleton)
+        # shells out to the bundled ``ibmi`` binary and never opens an MCP
+        # connection. The preflight/scope/HITL prologue stays in this class, so
+        # both backends inherit identical gating.
+        self._backend: IBMiBackend = (
+            CLIBackend(system=self.system) if backend == "cli" else MCPBackend(self)
+        )
 
         # Register our own methods immediately so the surface is available for
         # introspection without a live connection. ``build_tools`` re-runs this
@@ -285,33 +294,8 @@ class IBMiToolkit(MCPTools):
         return resolve_scope(run_context, self.toolsets, self.allowed_tools)
 
     # ------------------------------------------------------------------
-    # MCP dispatch
+    # Backend dispatch
     # ------------------------------------------------------------------
-
-    async def _invoke(
-        self, tool_name: str, params: dict[str, Any], run_context: Any
-    ) -> Any:
-        """Call one server tool, (re)connecting in this task if needed.
-
-        A single shared instance backs every DB-rehydrated agent; because that
-        instance is not in the agent's ``tools`` list, Agno never ``connect()``s
-        it, and a session opened in one request's task is invalid in the next.
-        So if the call fails because the session is missing or stale,
-        re-establish it in **this** task (the correct anyio scope) and retry once.
-        """
-        timeout = getattr(self, "timeout_seconds", None) or 30
-        try:
-            session = await self.get_session_for_run(run_context=run_context)
-            return await asyncio.wait_for(session.call_tool(tool_name, params), timeout)
-        except TimeoutError:
-            # asyncio.wait_for cancels only the call_tool future, leaving the
-            # session's stream intact, so _dispatch gets a clean
-            # RUNTIME_MCP_TIMEOUT instead of a raw CancelledError.
-            raise
-        except Exception:
-            await self.connect(force=True)
-            session = await self.get_session_for_run(run_context=run_context)
-            return await asyncio.wait_for(session.call_tool(tool_name, params), timeout)
 
     async def _dispatch(
         self,
@@ -321,39 +305,32 @@ class IBMiToolkit(MCPTools):
         run_context: Any = None,
         envelope_tool: str | None = None,
     ) -> Envelope:
-        """Call one MCP tool and normalize the response into an Envelope.
+        """Dispatch one tool call through the active backend and log the outcome.
 
-        ``tool_name`` is the server tool to invoke; ``envelope_tool`` is the
-        toolkit method label recorded in ``ixora.tool`` (e.g. ``run_cl``
-        dispatches ``execute_sql``). ``get_session_for_run`` returns the shared
-        session in static mode or the request's per-run session in ibmi mode.
+        ``tool_name`` is the server tool to invoke (or the YAML tool name for
+        ``run_tool``); ``envelope_tool`` is the toolkit method label recorded in
+        ``ixora.tool`` (e.g. ``run_cl`` dispatches ``execute_sql``). The backend
+        (MCP or CLI) owns the transport and returns a fully-formed Envelope for
+        both success and failure; this method only labels, logs, and returns it.
         """
         label = envelope_tool or tool_name
-        start = time.monotonic()
-        try:
-            result = await self._invoke(tool_name, params, run_context)
-        except TimeoutError:
-            elapsed_ms = elapsed_ms_since(start)
-            envelope = _error_envelope(
-                label,
-                RUNTIME_MCP_TIMEOUT,
-                f"MCP call to '{tool_name}' timed out",
-                source=Source.RUNTIME,
-                elapsed_ms=elapsed_ms,
-            )
-            level = "error"
-        except Exception as exc:
-            elapsed_ms = elapsed_ms_since(start)
-            envelope = error_envelope_from_exception(
-                exc, command=label, server_tool=tool_name, elapsed_ms=elapsed_ms
-            )
+        envelope = await self._backend.dispatch(
+            tool_name, params, label=label, run_context=run_context
+        )
+        if envelope.ok:
+            level = "info"
+        elif (envelope.error_code or "").startswith(("RUNTIME_", "ENVELOPE_")):
             level = "error"
         else:
-            elapsed_ms = elapsed_ms_since(start)
-            envelope = parse_mcp_result(result, label, elapsed_ms)
-            level = "info" if envelope.ok else "warning"
-
-        self._log(label, tool_name, len(params), elapsed_ms, envelope.error_code, level)
+            level = "warning"
+        self._log(
+            label,
+            tool_name,
+            len(params),
+            envelope.elapsed_ms,
+            envelope.error_code,
+            level,
+        )
         return envelope
 
     def _log(

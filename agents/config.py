@@ -127,6 +127,9 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 ENABLE_BUILDER = settings.features.enable_builder
 USER_TOOLS_DIR = settings.tools.user_tools_dir
 PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
+# Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
+IBMI_CLI = settings.tools.ibmi_cli
+IBMI_CLI_TIMEOUT = settings.tools.ibmi_cli_timeout
 
 
 def _ensure_user_tools_dir() -> None:

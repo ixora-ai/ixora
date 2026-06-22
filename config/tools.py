@@ -20,6 +20,10 @@ class ToolSettings(BaseSettings):
         default=Path("/data/user_tools"), alias="IXORA_USER_TOOLS_DIR"
     )
 
+    # Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
+    ibmi_cli: str = Field(default="ibmi", alias="IBMI_CLI")
+    ibmi_cli_timeout: int = Field(default=120, alias="IBMI_CLI_TIMEOUT")
+
     rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")
     rag_timeout: int = Field(default=30, alias="RAG_API_TIMEOUT")
 
