@@ -2,7 +2,7 @@
 IBM i Agent
 
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample),
-runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent,
+runs CL commands, queries IBM i docs via a knowledge sub-agent,
 and pulls web context when needed.
 
 Tool composition:
@@ -46,7 +46,7 @@ NAME = system_agent_name("IBM i Agent")
 
 DESCRIPTION = """\
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), \
-runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, \
+runs CL commands, queries IBM i docs via a knowledge sub-agent, \
 and pulls web context when needed.\
 """
 

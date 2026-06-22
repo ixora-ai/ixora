@@ -99,7 +99,7 @@ Ixora ships **5 reference agents**, each demonstrating a distinct architectural 
 
 | Agent ID | Name | Pattern demonstrated | File |
 |----------|------|----------------------|------|
-| `ibmi-agent` | IBM i Agent | Tool composition — SQL + PASE/CL + context providers (web + docs) | `agents/ibmi_agent.py` |
+| `ibmi-agent` | IBM i Agent | Tool composition — SQL + CL + context providers (web + docs) | `agents/ibmi_agent.py` |
 | `ibmi-security-agent` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/ibmi_security_agent.py` |
 | `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates cookbook system_health + work_management + system_config) | `agents/ibmi_sysadmin_agent.py` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | RAG retrieval agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/ibmi_knowledge_agent.py` |
@@ -107,9 +107,9 @@ Ixora ships **5 reference agents**, each demonstrating a distinct architectural 
 
 ### IBM i Agent
 
-Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
+Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
 
-**Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`, `execute_pase_command`), `query_web` (WebContextProvider sub-agent), `query_ibmi_docs` (IBMiKnowledgeContextProvider sub-agent over `knowledge_agent_team_member`).
+**Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`), `query_web` (WebContextProvider sub-agent), `query_ibmi_docs` (IBMiKnowledgeContextProvider sub-agent over `knowledge_agent_team_member`).
 
 **Skill:** [`ibmi`](.agents/skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
 
@@ -153,7 +153,7 @@ Answers IBM i questions by retrieving documentation via 10 RAG tools backed by a
 
 ### IBM i Agent Builder
 
-Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the AgentOS components API. Local-only — requires the `ibmi` CLI. Gated by `IXORA_ENABLE_BUILDER`.
+Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the AgentOS components API. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. Gated by `IXORA_ENABLE_BUILDER`.
 
 **Tools:** `IBMiToolkit`, `AgentBuilderTools` (schema introspection, YAML generation, agent registration), web research.
 

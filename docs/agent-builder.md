@@ -28,7 +28,7 @@ The agent follows a two-phase conversational workflow (defined in
 **Phase 1 — build the agent's tools**
 
 1. **Understand the goal** — what the agent should do and which data it needs
-2. **Introspect the system** — explore schemas, tables, columns via CLI tools
+2. **Introspect the system** — explore schemas, tables, columns via the MCP-backed `IBMiToolkit`
 3. **Craft SQL tools** — write and validate SQL statements
 4. **Review with user** — display all tools in a table before creating anything
 5. **Read the schema** — `get_tool_yaml_schema` for the live YAML reference
@@ -246,8 +246,8 @@ The CLI surfaces `tools_written` and `stripped_overrides` in its human output
 and never prints `version=null`.
 
 > **Tool consumption:** an apply/builder-created agent is DB-backed and
-> rehydrated per run via `Agent.from_dict` onto the bundled `ibmi` CLI toolkit
-> (`IBMiToolkit`) by `IxoraRegistry` — so its custom `user_tools/<id>/tools.yaml`
+> rehydrated per run via `Agent.from_dict` onto the MCP-backed `IBMiToolkit`
+> by `IxoraRegistry` — so its custom `user_tools/<id>/tools.yaml`
 > tools are consumed directly by that toolkit. When an agent has both
 > curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**
 > (`source: "scope+extras"`); a custom tool whose name collides with a curated
@@ -298,8 +298,6 @@ IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/agent_builder.yaml \
 | `IXORA_ENABLE_BUILDER` | `true` | Feature flag — set to `false` to disable |
 | `IXORA_USER_TOOLS_DIR` | `/data/user_tools` | Where YAML tool files are stored |
 | `IXORA_URL` | `http://localhost:8000` | AgentOS API URL for component registration |
-| `IBMI_CLI` | `ibmi` | Path to the CLI binary |
-| `IBMI_CLI_TIMEOUT` | `120` | Subprocess timeout in seconds |
 | `DB2i_HOST` | (unset) | IBM i host for default source injection |
 | `DB2i_USER` | (unset) | IBM i user |
 | `DB2i_PASS` | (unset) | IBM i password |

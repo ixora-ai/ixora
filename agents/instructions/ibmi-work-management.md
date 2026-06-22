@@ -19,7 +19,6 @@ workload management, job failures, lock conflicts, and system operations.
 - SQL error decoding (SQLSTATE/SQLCODE lookup)
 - Spool file listing, inspection, and cleanup
 - CL command execution (with confirmation)
-- PASE command execution (with confirmation)
 
 **Out of scope — redirect to other agents:**
 - System performance overview (CPU, memory, ASP) -> System Health
