@@ -466,6 +466,25 @@ async def test_dispatch_mcp_domain_failure(toolkit: IBMiToolkit) -> None:
     assert env["ixora"]["tool"] == "run_sql"
 
 
+def test_tool_timeout_seconds_sourced_from_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``MCP_TOOL_TIMEOUT_SECONDS`` flows into the toolkit's ``timeout_seconds``.
+
+    Covers the raw ``IBMiToolkit()`` (agent-builder) construction path, which
+    previously fell back to MCPTools' 10s base default. ``timeout_seconds`` is
+    the single knob behind both the ``_invoke`` ``asyncio.wait_for`` wall and the
+    agno ``ClientSession`` read timeout, so this one assertion proves the
+    configured value reaches both. ``_scrub_test_env`` restores env afterwards.
+    """
+    import config
+
+    monkeypatch.setenv("MCP_TOOL_TIMEOUT_SECONDS", "75")
+    config.reload()
+
+    assert IBMiToolkit().timeout_seconds == 75
+
+
 async def test_dispatch_mcp_timeout_synthesis(toolkit: IBMiToolkit) -> None:
     toolkit.session = FakeMCPSession([TimeoutError("call timed out")])
 
