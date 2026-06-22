@@ -21,11 +21,9 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
-    CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
-    SQL_CONFIRMATION_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -65,15 +63,6 @@ general system administration.\
 """
 
 # =============================================================================
-# Tool Constants
-# =============================================================================
-
-SECURITY_CONFIRMATION_TOOLS = [
-    "execute_impersonation_lockdown",
-    "repopulate_special_authority_detail",
-]
-
-# =============================================================================
 # Instructions
 # =============================================================================
 
@@ -92,12 +81,7 @@ INSTRUCTIONS = build_instructions(
 # =============================================================================
 
 tools = collect_tools(
-    ixora_tools(
-        ["library_list_all", "security_all"],
-        include_tools=CORE_SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS
-        + SECURITY_CONFIRMATION_TOOLS,
-    ),
+    ixora_tools(["library_list_all", "security_all"]),
     *web_tools(),
     create_save_finding_tool(security_knowledge),
     create_introspect_security_tool(),

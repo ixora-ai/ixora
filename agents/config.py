@@ -115,44 +115,18 @@ PARALLEL_API_KEY = (
 )
 
 # ---------------------------------------------------------------------------
-# SQL tool lists (built-in to ibmi-mcp-server v0.4.1+)
-# ---------------------------------------------------------------------------
-
-CORE_SQL_TOOLS = [
-    "describe_sql_object",
-    "validate_query",
-    "execute_sql",
-]
-SQL_TOOLS = [
-    *CORE_SQL_TOOLS,
-    "list_schemas",
-    "list_tables_in_schema",
-    "get_table_columns",
-    "get_related_objects",
-]
-SQL_CONFIRMATION_TOOLS = ["execute_sql"]
-
-SYSTEM_ACTION_TOOLS = ["execute_cl_command", "execute_pase_command"]
-
-# ---------------------------------------------------------------------------
 # Agent skills directory
 # ---------------------------------------------------------------------------
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 
 # ---------------------------------------------------------------------------
-# IBM i CLI (local agent builder)
+# Agent builder + local tool discovery
 # ---------------------------------------------------------------------------
 
 ENABLE_BUILDER = settings.features.enable_builder
 USER_TOOLS_DIR = settings.tools.user_tools_dir
 PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
-IBMI_CLI = settings.tools.ibmi_cli
-IBMI_CLI_TIMEOUT = settings.tools.ibmi_cli_timeout
-
-# When true, agents talk to the local ``ibmi`` binary via IBMiCLITools
-# instead of connecting to ibmi-mcp-server.
-CLI_MODE = settings.features.cli_mode
 
 
 def _ensure_user_tools_dir() -> None:

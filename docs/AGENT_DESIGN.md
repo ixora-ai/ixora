@@ -452,7 +452,7 @@ reusable procedures. Fewer, deeper agents beat many shallow ones.
   live in Work Management as their natural home. Other agents redirect
   troubleshooting questions there.
 - **Confirmation tools** are declared per-agent for any write operations
-  (execute_sql, execute_cl_command, execute_pase_command).
+  (execute_sql, execute_cl_command).
 
 ### Scaling Model
 

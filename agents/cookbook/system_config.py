@@ -21,12 +21,9 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
-    CORE_SQL_TOOLS,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
-    SQL_CONFIRMATION_TOOLS,
-    SYSTEM_ACTION_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -82,8 +79,6 @@ tools = collect_tools(
             "ptf_management",
             "system_actions",
         ],
-        include_tools=CORE_SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + SYSTEM_ACTION_TOOLS,
     ),
     *web_tools(),
 )

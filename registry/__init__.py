@@ -66,7 +66,7 @@ class IxoraRegistry(Registry):
             if isinstance(tool, Toolkit):
                 for func in tool.functions.values():
                     # Only metadata-only functions (no entrypoint) are MCP tools.
-                    # Toolkits with real entrypoints (e.g. IBMiCLITools) use
+                    # Toolkits with real entrypoints (e.g. IBMiToolkit) use
                     # standard rehydration via the function_lookup below.
                     if func.entrypoint is None:
                         self._mcp_tool_names.add(func.name)
@@ -82,7 +82,7 @@ class IxoraRegistry(Registry):
         """Reconstruct a tool from its serialized dict.
 
         - **MCP tools**: return a live :class:`MCPTools` connection.
-        - **Toolkit-backed tools** (e.g. ``IBMiCLITools`` methods):
+        - **Toolkit-backed tools** (e.g. ``IBMiToolkit`` methods):
           return the Toolkit's live :class:`Function` object
           verbatim. This preserves ``requires_confirmation``,
           ``pre_hook``, the full parameter schema, and the
@@ -96,7 +96,7 @@ class IxoraRegistry(Registry):
         Per-component scope for builder-registered agents is
         **not** applied here — it's resolved at tool-call time from
         ``run_context.dependencies`` inside the tool method bodies.
-        See :meth:`agents.tools.ibmi_cli.IBMiCLITools._resolve_scope`.
+        See :meth:`agents.tools.ibmi.IBMiToolkit._resolve_scope`.
         """
         name = func_dict.get("name", "")
 
@@ -126,9 +126,9 @@ def create_registry() -> IxoraRegistry:
     # The shared instance carries no scope — per-component scope is
     # applied at runtime via :meth:`IxoraRegistry.rehydrate_function`.
     if settings.features.enable_builder:
-        from agents.tools.ibmi_cli import IBMiCLITools
+        from agents.tools.ibmi import IBMiToolkit
 
-        toolkits.append(IBMiCLITools())
+        toolkits.append(IBMiToolkit())
 
     if settings.tools.slack_token:
         from agents.utils.toolsets import slack_tools

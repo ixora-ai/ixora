@@ -1,6 +1,6 @@
 """Tests for :meth:`IxoraRegistry.rehydrate_function`.
 
-Per-component IBMiCLITools scoping is no longer applied here — scope
+Per-component IBMiToolkit scoping is no longer applied here — scope
 is resolved at tool-call time from ``run_context.dependencies``
 inside the tool method bodies. This suite verifies that the registry:
 
@@ -17,14 +17,14 @@ from typing import Any
 
 import pytest
 
-from agents.tools.ibmi_cli import IBMiCLITools
+from agents.tools.ibmi import IBMiToolkit
 from registry import create_registry
 
 
 @pytest.fixture
 def registry() -> Any:
     """A real registry with the builder flag enabled so the shared
-    ``IBMiCLITools()`` singleton is present in ``_entrypoint_lookup``.
+    ``IBMiToolkit()`` singleton is present in ``_entrypoint_lookup``.
     """
     prev = os.environ.get("IXORA_ENABLE_BUILDER")
     os.environ["IXORA_ENABLE_BUILDER"] = "1"
@@ -38,7 +38,7 @@ def registry() -> Any:
 
 
 def test_rehydrate_ibmi_run_tool_binds_shared_singleton(registry: Any) -> None:
-    """Non-MCP tool dicts bind to the shared IBMiCLITools instance."""
+    """Non-MCP tool dicts bind to the shared IBMiToolkit instance."""
     func = registry.rehydrate_function(
         {
             "name": "run_tool",
@@ -47,7 +47,7 @@ def test_rehydrate_ibmi_run_tool_binds_shared_singleton(registry: Any) -> None:
     )
 
     bound_self = getattr(func.entrypoint, "__self__", None)
-    assert isinstance(bound_self, IBMiCLITools)
+    assert isinstance(bound_self, IBMiToolkit)
     # Shared singleton has no curated scope (unless statically
     # constructed with toolsets, which the builder-flag path doesn't).
     assert bound_self.toolsets == ()
@@ -57,11 +57,11 @@ def test_rehydrate_ibmi_preserves_pre_hook(registry: Any) -> None:
     """The rehydrated run_tool Function keeps the list→describe→run gate.
 
     The pre_hook is attached to the singleton's
-    ``functions['run_tool']`` in ``IBMiCLITools.__init__``, so as long
+    ``functions['run_tool']`` in ``IBMiToolkit.__init__``, so as long
     as the entrypoint lookup binds to that function (not a
     Function.from_dict copy), the gate survives.
     """
-    from agents.tools.ibmi_cli.toolkit import _require_schema_disclosed
+    from agents.tools.ibmi.toolkit import _require_schema_disclosed
 
     func = registry.rehydrate_function(
         {
@@ -84,7 +84,7 @@ def test_rehydrate_list_tools_binds_shared_singleton(registry: Any) -> None:
         }
     )
     bound_self = getattr(func.entrypoint, "__self__", None)
-    assert isinstance(bound_self, IBMiCLITools)
+    assert isinstance(bound_self, IBMiToolkit)
 
 
 def test_rehydrate_preserves_requires_confirmation(registry: Any) -> None:

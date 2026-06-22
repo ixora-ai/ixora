@@ -1,5 +1,5 @@
 # IBM i System Actions (Write Tools)
-# CL command execution via QCMDEXC and PASE shell commands — require human confirmation
+# CL command execution via QCMDEXC — requires human confirmation
 # Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
 #
 # WARNING: This file contains tools that MODIFY system state.
@@ -45,52 +45,18 @@ tools:
       domain: "operations"
       category: "system_actions"
 
-  execute_pase_command:
-    source: ibmi-system
-    description: |
-      Execute a shell command in IBM PASE for i (the AIX-compatible
-      UNIX environment) via the sample.pase_call UDTF. Returns
-      stdout output as result rows. WARNING: This is a WRITE
-      operation — PASE commands can install/remove packages, modify
-      IFS files, start/stop services, and run arbitrary scripts.
-      Always explain the command to the user and wait for explicit
-      confirmation. Common uses: yum/rpm package queries, checking
-      Node.js/Python versions, listing IFS directories. Requires
-      full paths (e.g. /QOpenSys/pkgs/bin/yum) since PATH is not
-      set. The sample.pase_call UDTF must be installed on the
-      target system.
-    statement: |
-      SELECT *
-      FROM TABLE(sample.pase_call(:pase_command))
-    parameters:
-      - name: pase_command
-        type: string
-        description: "Full path to the PASE command to execute (e.g., '/QOpenSys/pkgs/bin/yum list installed', '/QOpenSys/pkgs/bin/node --version', '/QOpenSys/usr/bin/ls /QOpenSys/pkgs/bin')"
-        required: true
-        minLength: 1
-        maxLength: 5000
-    security:
-      readOnly: false
-    annotations:
-      readOnlyHint: false
-      idempotentHint: false
-      destructiveHint: true
-      domain: "operations"
-      category: "system_actions"
-
 toolsets:
   system_actions:
     title: "System Action Tools"
     description: |
-      Write-capable tools that execute CL commands (via QCMDEXC)
-      and PASE shell commands on IBM i. These modify system state
-      and ALWAYS require explicit human confirmation before use.
+      Write-capable tools that execute CL commands (via QCMDEXC) on
+      IBM i. These modify system state and ALWAYS require explicit
+      human confirmation before use.
     tools:
       - execute_cl_command
-      - execute_pase_command
 
 metadata:
   version: "1.0.0"
-  description: "System action tools (write operations) — CL via QCMDEXC and PASE via sample.pase_call"
+  description: "System action tools (write operations) — CL via QCMDEXC"
   domain: "operations"
   category: "system_actions"

@@ -3,8 +3,8 @@ IBM i Agent Builder
 
 Helps users create custom IBM i database agents — introspects the target
 system, generates validated SQL-based YAML tool definitions, and registers
-agent configurations via the AgentOS components API. Local-only — requires
-the ``ibmi`` CLI.
+agent configurations via the AgentOS components API. Local-only — introspects
+the target system through the MCP-backed ``IBMiToolkit`` (ibmi-mcp-server).
 
 Test: uv run python -m agents.ibmi_agent_builder
 """
@@ -14,7 +14,7 @@ from agno.agent import Agent
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import DEFAULT_MODEL_ID, system_agent_id, system_agent_name
 from agents.tools.builder import AgentBuilderTools
-from agents.tools.ibmi_cli import IBMiCLITools
+from agents.tools.ibmi import IBMiToolkit
 from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
 from agents.utils.toolsets import collect_tools
 from agents.utils.web_context import web_tools
@@ -44,11 +44,11 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Tools — IBM i CLI + agent builder + Parallel.ai web research sub-agent
+# Tools — IBM i toolkit (MCP) + agent builder + Parallel.ai web research sub-agent
 # =============================================================================
 
 tools = collect_tools(
-    IBMiCLITools(),
+    IBMiToolkit(),
     AgentBuilderTools(),
     *web_tools(),
 )

@@ -34,7 +34,6 @@ def test_settings_instantiates_with_empty_env(monkeypatch: pytest.MonkeyPatch) -
         "AUTH_ENCRYPTION_KEY",
         "IXORA_AGENT_MODEL",
         "IXORA_TEAM_MODEL",
-        "IXORA_CLI_MODE",
         "LOG_LEVEL",
         "CORS_ORIGINS",
         "RUNTIME_ENV",
@@ -46,7 +45,6 @@ def test_settings_instantiates_with_empty_env(monkeypatch: pytest.MonkeyPatch) -
     assert s.database.driver == "postgresql+psycopg"
     assert s.mcp.url == "http://ibmi-mcp-server:3010/mcp"
     assert s.auth.mcp_auth_mode == "none"
-    assert s.features.cli_mode is False
     assert s.runtime.log_level == "INFO"
 
 
@@ -99,11 +97,11 @@ def test_auth_rate_limit_parsed() -> None:
 
 def test_features_bool_coercion(monkeypatch: pytest.MonkeyPatch) -> None:
     for value in ("true", "True", "1", "yes"):
-        monkeypatch.setenv("IXORA_CLI_MODE", value)
-        assert FeatureFlags().cli_mode is True
+        monkeypatch.setenv("A2A_INTERFACE", value)
+        assert FeatureFlags().a2a_interface is True
     for value in ("false", "0", "no", ""):
-        monkeypatch.setenv("IXORA_CLI_MODE", value)
-        assert FeatureFlags().cli_mode is False
+        monkeypatch.setenv("A2A_INTERFACE", value)
+        assert FeatureFlags().a2a_interface is False
 
 
 def test_runtime_cors_origins_parsed(monkeypatch: pytest.MonkeyPatch) -> None:

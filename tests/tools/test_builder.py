@@ -3,7 +3,7 @@
 Covers the per-component scope flow where ``register_agent`` writes
 tool scope into ``config.dependencies`` — Agno copies that fresh into
 ``run_context.dependencies`` on every run, and
-``IBMiCLITools._resolve_scope`` reads it at call time. The registry
+``IBMiToolkit._resolve_scope`` reads it at call time. The registry
 sees the component config as completely plain — no custom tool-dict
 keys, no rehydration branch.
 """
@@ -147,7 +147,7 @@ def test_register_agent_includes_write_tools_in_tool_list(
 ) -> None:
     """Generated agents must include ``validate_and_run_sql`` and ``run_cl``
     in their tool list so the registry's ``_function_lookup`` resolves them
-    to the shared ``IBMiCLITools()`` singleton's live Function objects —
+    to the shared ``IBMiToolkit()`` singleton's live Function objects —
     which already carry ``requires_confirmation=True`` for both (wired at
     Toolkit construction time)."""
     captured = _capture_post(monkeypatch)

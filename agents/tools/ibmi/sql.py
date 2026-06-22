@@ -24,12 +24,6 @@ def qcmdexc_wrap(command: str) -> str:
     return "SELECT QSYS2.QCMDEXC('" + escaped + "') AS QCMDEXC_OK FROM SYSIBM.SYSDUMMY1"
 
 
-def pase_call_wrap(pase_command: str) -> str:
-    """Wrap a PASE shell command for the sample.pase_call UDTF."""
-    escaped = _escape_sql_literal(pase_command)
-    return "SELECT * FROM TABLE(sample.pase_call('" + escaped + "'))"
-
-
 def services_info_query(filter_pattern: str | None) -> str:
     """Build a QSYS2.SERVICES_INFO discovery query, optional SERVICE_NAME LIKE."""
     base_select = (

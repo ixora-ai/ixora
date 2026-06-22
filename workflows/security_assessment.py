@@ -18,8 +18,6 @@ from agno.workflow import Condition, Step, StepInput, Workflow
 from agents.base import get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -74,11 +72,7 @@ Present results in a structured format per vector.
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        ixora_tools(
-            ["security_all", "service_discovery"],
-            include_tools=SQL_TOOLS,
-            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-        ),
+        ixora_tools(["security_all", "service_discovery"]),
     ],
     markdown=True,
 )
@@ -119,11 +113,7 @@ Report the new findings in the same structured format as the original scan.\
 """,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     tools=[
-        ixora_tools(
-            ["security_all", "service_discovery"],
-            include_tools=SQL_TOOLS,
-            requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-        ),
+        ixora_tools(["security_all", "service_discovery"]),
     ],
     markdown=True,
 )

@@ -17,6 +17,5 @@ class FeatureFlags(BaseSettings):
     )
 
     enable_builder: BoolEnv = Field(default=True, alias="IXORA_ENABLE_BUILDER")
-    cli_mode: BoolEnv = Field(default=False, alias="IXORA_CLI_MODE")
     a2a_interface: BoolEnv = Field(default=False, alias="A2A_INTERFACE")
     agno_tracing: BoolEnv = Field(default=True, alias="AGNO_TRACING")

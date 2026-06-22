@@ -25,8 +25,6 @@ from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
-    SQL_CONFIRMATION_TOOLS,
-    SYSTEM_ACTION_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -88,18 +86,10 @@ SYSADMIN_TOOLSETS = [
     "system_actions",
 ]
 
-# Minimal SQL surface — agents need ad-hoc QSYS2 queries for triage, but
-# describe_sql_object / sample_rows / schema browsing are out of scope.
-SYSADMIN_SQL_TOOLS = ["execute_sql", "validate_query"]
-
 tools = collect_tools(
     *web_tools(agent_model_id=DEFAULT_MODEL_ID),
     *ibmi_docs_tools(agent_model_id=DEFAULT_MODEL_ID),
-    ixora_tools(
-        SYSADMIN_TOOLSETS,
-        include_tools=SYSADMIN_SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS + SYSTEM_ACTION_TOOLS,
-    ),
+    ixora_tools(SYSADMIN_TOOLSETS),
 )
 
 # =============================================================================

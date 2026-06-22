@@ -60,9 +60,6 @@ Read by `app/registry.py` at startup. Flipping either requires `docker compose r
 | Variable | Default | Contexts | Description | Example | Consumed by |
 |---|---|---|---|---|---|
 | `IXORA_ENABLE_BUILDER` | `true` | local · cli · railway | Enables the Agent Builder meta-agent that can draft new agents at runtime. Defaults to `true` in `config/features.py`. Set to `false` to opt out. | `false` | `app/registry.py` |
-| `IXORA_CLI_MODE` | `false` | local · cli | When `true`, agents call the local `ibmi` binary via `IBMiCLITools` instead of connecting to `ibmi-mcp-server`. Requires the `ibmi` CLI on `PATH` (`IBMI_CLI`) with a configured connection; missing binary → every tool call returns a `RUNTIME_CLI_NOT_FOUND` envelope. PASE (`execute_pase_command`) is unavailable in this mode. | `true` | `agents/utils/toolsets.py` |
-| `IBMI_CLI` | `ibmi` | local · cli | Path/name of the `ibmi` CLI binary used by `IBMiCLITools` (the agent builder, and all agents when `IXORA_CLI_MODE=true`). | `/usr/local/bin/ibmi` | `agents/tools/ibmi_cli` |
-| `IBMI_CLI_TIMEOUT` | `120` | local · cli | Per-invocation timeout (seconds) for `ibmi` CLI subprocesses. | `120` | `agents/tools/ibmi_cli` |
 
 ### Database
 

@@ -2,7 +2,7 @@
 IBM i Agent
 
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample),
-runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent,
+runs CL commands, queries IBM i docs via a knowledge sub-agent,
 and pulls web context when needed.
 
 Tool composition:
@@ -21,9 +21,6 @@ from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
-    SYSTEM_ACTION_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -49,7 +46,7 @@ NAME = system_agent_name("IBM i Agent")
 
 DESCRIPTION = """\
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), \
-runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, \
+runs CL commands, queries IBM i docs via a knowledge sub-agent, \
 and pulls web context when needed.\
 """
 
@@ -75,10 +72,7 @@ INSTRUCTIONS = build_instructions(
 tools = collect_tools(
     *web_tools(agent_model_id=DEFAULT_MODEL_ID),
     *ibmi_docs_tools(agent_model_id=DEFAULT_MODEL_ID),
-    ixora_tools(
-        include_tools=SQL_TOOLS + SYSTEM_ACTION_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-    ),
+    ixora_tools(),
 )
 
 # =============================================================================

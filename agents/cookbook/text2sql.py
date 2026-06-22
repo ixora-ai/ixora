@@ -21,8 +21,6 @@ from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
-    SQL_CONFIRMATION_TOOLS,
-    SQL_TOOLS,
     system_agent_id,
     system_agent_name,
 )
@@ -71,10 +69,7 @@ INSTRUCTIONS = build_instructions(
 # =============================================================================
 
 tools = collect_tools(
-    ixora_tools(
-        include_tools=SQL_TOOLS,
-        requires_confirmation_tools=SQL_CONFIRMATION_TOOLS,
-    ),
+    ixora_tools(),
     *web_tools(),
 )
 
