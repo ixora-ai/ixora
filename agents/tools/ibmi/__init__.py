@@ -12,11 +12,14 @@ failure path produces the same nested shape:
 
 Package layout (one concern per submodule):
 
-- :mod:`.envelope` — Envelope, PreflightError, error codes, factories (§B)
-- :mod:`.sql` — pure SQL builders (§C)
-- :mod:`.preflight` — pure validators returning ``PreflightError | None`` (§D)
-- :mod:`.dispatch` — MCP ``CallToolResult`` → Envelope parser (§E)
-- :mod:`.toolkit` — :class:`IBMiToolkit`, the MCP-backed toolkit (§F + §G)
+- :mod:`.envelope` — Envelope, Source, PreflightError, error codes, factories
+- :mod:`.sql` — pure SQL builders
+- :mod:`.preflight` — pure validators / coercers returning ``PreflightError``
+- :mod:`.responses` — Pydantic models for the server's ``structuredContent``
+- :mod:`.dispatch` — ``CallToolResult`` / exception → Envelope mapping
+- :mod:`.scope` — per-call tool-scope resolution (:class:`~.scope.Scope`)
+- :mod:`.discovery` — local list/describe from ``toolsets.json`` (no MCP)
+- :mod:`.toolkit` — :class:`IBMiToolkit`, the MCP-backed toolkit class
 """
 
 from __future__ import annotations

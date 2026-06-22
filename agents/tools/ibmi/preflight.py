@@ -150,3 +150,55 @@ def parse_tool_parameters(
             message="Parameters must be a JSON object (mapping).",
         )
     return parsed, None
+
+
+def coerce_tool_parameters(
+    parameters: object,
+) -> tuple[dict[str, Any] | None, PreflightError | None]:
+    """Normalize ``run_tool``'s ``parameters`` arg to a dict. Returns ``(params, error)``.
+
+    Typed ``object`` because the value arrives from the LLM as deserialized
+    JSON and is not type-enforced. Accepts a native dict (preferred), a
+    JSON-object string (legacy), or ``None`` / ``""`` (no params). Any other
+    type — a JSON number/array/bool, a set — is rejected uniformly:
+    ``json.loads`` would crash on it and falsy values (``0`` / ``[]`` /
+    ``False``) would otherwise be coerced to ``{}``.
+    """
+    if parameters is None or parameters == "":
+        return {}, None
+    if isinstance(parameters, dict):
+        return parameters, None
+    if not isinstance(parameters, str):
+        return None, PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message=(
+                "parameters must be a JSON object (dict) or a JSON-object "
+                f"string; got {type(parameters).__name__}."
+            ),
+        )
+    return parse_tool_parameters(parameters)
+
+
+def split_object_name(
+    object_name: str,
+) -> tuple[str | None, str] | PreflightError:
+    """Split ``SCHEMA.OBJECT`` into ``(library, object)``.
+
+    An unqualified name returns ``(None, object_name)``. More than one ``.``,
+    or an empty half, is a :class:`PreflightError` the caller surfaces as an
+    envelope.
+    """
+    if "." not in object_name:
+        return None, object_name
+    if object_name.count(".") > 1:
+        return PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message="object_name must be SCHEMA.OBJECT (at most one '.').",
+        )
+    library, _, name = object_name.partition(".")
+    if not library.strip() or not name.strip():
+        return PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message="object_name halves (SCHEMA.OBJECT) must be non-empty.",
+        )
+    return library, name
