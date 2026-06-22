@@ -84,5 +84,5 @@ def ixora_tools(
     # Inert for a fixed-surface toolkit — drop so they don't reach MCPTools.
     kwargs.pop("include_tools", None)
     kwargs.pop("requires_confirmation_tools", None)
-    kwargs.setdefault("timeout_seconds", 30)
+    kwargs.setdefault("timeout_seconds", settings.mcp.tool_timeout_seconds)
     return IBMiToolkit(toolsets=names or None, url=url, **kwargs)
