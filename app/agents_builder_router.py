@@ -40,11 +40,12 @@ from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
-from agents.tools.builder import (
+from agents.tools.ibmi_studio_shared import (
     _build_agent_config,
+    _build_dependencies,
     _coerce_json_object,
     _IBMI_CLI_TOOLS,
-    _read_agent_yaml_scope,
+    _inject_sources,
     _resolve_model_dict,
     _validate_tools_yaml,
 )
@@ -199,16 +200,8 @@ def _write_tools_yaml(agent_id: str, ibmi_tools: list[dict[str, Any]]) -> int:
     merged = _merge_ibmi_tools(ibmi_tools)
     if not merged.get("tools"):
         return 0
-    if "sources" not in merged:
-        # Env-var placeholders are expanded by the ibmi CLI at exec time.
-        merged["sources"] = {
-            "default": {
-                "host": "${DB2i_HOST}",
-                "user": "${DB2i_USER}",
-                "password": "${DB2i_PASS}",
-                "port": 8076,
-            }
-        }
+    # Env-var placeholders are expanded by the ibmi CLI at exec time.
+    _inject_sources(merged)
     errors = _validate_tools_yaml(merged)
     if errors:
         raise _bad_request("Invalid IBM i tool YAML: " + "; ".join(errors))
@@ -247,18 +240,12 @@ def _check_memory_exclusivity(known: dict[str, Any]) -> None:
         )
 
 
-def _build_dependencies(agent_id: str, toolsets: list[str]) -> dict[str, Any]:
-    extra_tools, extra_inventory, yaml_err = _read_agent_yaml_scope(agent_id)
-    if yaml_err is not None:
-        # _read_agent_yaml_scope returns a JSON error envelope string.
-        raise _bad_request(f"Tool scope read failed: {yaml_err}")
-    return {
-        "ibmi_toolsets": list(toolsets),
-        "ibmi_extra_tools": extra_tools,
-        "ibmi_extra_inventory": extra_inventory,
-        # Scopes the CLI backend's ``--tools`` lookup to this agent's own YAML.
-        "ibmi_tools_dir": str(USER_TOOLS_DIR / agent_id),
-    }
+def _build_dependencies_checked(agent_id: str, toolsets: list[str]) -> dict[str, Any]:
+    """Shared :func:`_build_dependencies`, surfacing scope errors as HTTP 400."""
+    try:
+        return _build_dependencies(agent_id, toolsets)
+    except ValueError as exc:
+        raise _bad_request(str(exc)) from exc
 
 
 def _build_full_config(
@@ -297,7 +284,7 @@ def _build_full_config(
 
     # Tools must be written BEFORE deps are derived (scope is read from disk).
     tools_written = _write_tools_yaml(agent_id, body.ibmiTools or [])
-    dependencies = _build_dependencies(agent_id, toolsets)
+    dependencies = _build_dependencies_checked(agent_id, toolsets)
 
     config, stripped = _build_agent_config(
         name=name,
@@ -399,7 +386,9 @@ def _merge_partial_config(
         toolsets = body.toolsets
         if toolsets is None:
             toolsets = (current.get("dependencies") or {}).get("ibmi_toolsets", [])
-        new_config["dependencies"] = _build_dependencies(agent_id, list(toolsets))
+        new_config["dependencies"] = _build_dependencies_checked(
+            agent_id, list(toolsets)
+        )
 
     # The fixed IBM i CLI toolkit never changes via update.
     new_config["tools"] = current.get("tools", [dict(t) for t in _IBMI_CLI_TOOLS])

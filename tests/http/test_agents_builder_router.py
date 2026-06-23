@@ -36,9 +36,12 @@ _INLINE_TOOL = {
 
 @pytest.fixture
 def tools_dir(tmp_path, monkeypatch):
-    """Point both modules' USER_TOOLS_DIR at a temp dir (same object in prod)."""
+    """Point every module's USER_TOOLS_DIR at a temp dir (same object in prod)."""
+    import agents.tools.ibmi_studio_shared as shared_mod
+
     monkeypatch.setattr(router_mod, "USER_TOOLS_DIR", tmp_path)
     monkeypatch.setattr(builder_mod, "USER_TOOLS_DIR", tmp_path)
+    monkeypatch.setattr(shared_mod, "USER_TOOLS_DIR", tmp_path)
     return tmp_path
 
 

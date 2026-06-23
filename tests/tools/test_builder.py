@@ -18,6 +18,7 @@ import httpx
 import pytest
 
 import agents.tools.builder as builder_mod
+import agents.tools.ibmi_studio_shared as shared_mod
 from agents.tools.builder import AgentBuilderTools
 
 
@@ -41,6 +42,9 @@ def builder(
 ) -> AgentBuilderTools:
     """Builder toolkit pointed at an isolated USER_TOOLS_DIR."""
     monkeypatch.setattr(builder_mod, "USER_TOOLS_DIR", tmp_path)
+    # The YAML-scope helpers moved to ibmi_studio_shared; patch its copy too so
+    # register_agent/update_agent read the isolated dir, not the real one.
+    monkeypatch.setattr(shared_mod, "USER_TOOLS_DIR", tmp_path)
     return AgentBuilderTools()
 
 
