@@ -203,7 +203,7 @@ async def test_unknown_label_returns_runtime_error_without_subprocess(
 
 
 # ---------------------------------------------------------------------
-# §C  --tools scoping — per-agent dir, never the whole user_tools tree
+# §C  --tools scoping — per-agent dir (scoped); whole tree only for legacy agents
 # ---------------------------------------------------------------------
 
 
@@ -226,18 +226,22 @@ async def test_run_tool_tools_path_is_agent_scoped(
     assert str(tmp_path / "user_tools") not in tools_arg.split(",")
 
 
-async def test_run_tool_tools_path_project_only_when_no_agent_dir(
+async def test_run_tool_tools_path_legacy_fallback_to_whole_tree(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """Agents predating the ibmi_tools_dir dep fall back to the whole tree."""
     project = tmp_path / "tools"
     project.mkdir()
+    user_tools = tmp_path / "user_tools"
+    user_tools.mkdir()
     monkeypatch.setattr(cli_mod, "PROJECT_TOOLS_DIR", project)
+    monkeypatch.setattr(cli_mod, "USER_TOOLS_DIR", user_tools)
     rec = _patch_run(monkeypatch)
     backend = CLIBackend()
 
     await backend.dispatch("my_tool", {}, label="run_tool", run_context=_ctx(None))
 
-    assert rec.cmd[rec.cmd.index("--tools") + 1] == str(project)
+    assert rec.cmd[rec.cmd.index("--tools") + 1] == f"{project},{user_tools}"
 
 
 # ---------------------------------------------------------------------

@@ -24,7 +24,12 @@ import subprocess
 import time
 from typing import Any
 
-from agents.config import IBMI_CLI, IBMI_CLI_TIMEOUT, PROJECT_TOOLS_DIR
+from agents.config import (
+    IBMI_CLI,
+    IBMI_CLI_TIMEOUT,
+    PROJECT_TOOLS_DIR,
+    USER_TOOLS_DIR,
+)
 
 from ..envelope import (
     ENVELOPE_MISSING_OK,
@@ -105,21 +110,24 @@ class CLIBackend(IBMiBackend):
         return None
 
     def _resolve_tools_path(self, run_context: Any) -> str | None:
-        """``--tools`` for ``run_tool``: repo tools + this agent's dir only.
+        """``--tools`` for ``run_tool``: repo tools + the agent's custom YAML.
 
         Scoped to ``PROJECT_TOOLS_DIR`` (curated repo YAML) plus the single
-        ``ibmi_tools_dir`` the builder pins per agent — never the whole
-        ``USER_TOOLS_DIR`` tree, so one built agent can't resolve another's
-        custom tools.
+        ``ibmi_tools_dir`` the builder pins per agent, so one built agent can't
+        resolve another's custom tools. Agents registered before that dependency
+        existed carry no ``ibmi_tools_dir``; for them we fall back to the whole
+        ``USER_TOOLS_DIR`` tree so their tools still resolve (the per-agent scope
+        gate already restricts which tool names a legacy agent may call).
         """
         candidates: list[str] = []
         if PROJECT_TOOLS_DIR.is_dir():
             candidates.append(str(PROJECT_TOOLS_DIR))
         deps = getattr(run_context, "dependencies", None) if run_context else None
-        if isinstance(deps, dict):
-            tools_dir = deps.get("ibmi_tools_dir")
-            if isinstance(tools_dir, str) and tools_dir:
-                candidates.append(tools_dir)
+        tools_dir = deps.get("ibmi_tools_dir") if isinstance(deps, dict) else None
+        if isinstance(tools_dir, str) and tools_dir:
+            candidates.append(tools_dir)
+        elif USER_TOOLS_DIR.is_dir():
+            candidates.append(str(USER_TOOLS_DIR))
         return ",".join(candidates) if candidates else None
 
     async def dispatch(
