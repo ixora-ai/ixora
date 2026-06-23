@@ -256,6 +256,8 @@ def _build_dependencies(agent_id: str, toolsets: list[str]) -> dict[str, Any]:
         "ibmi_toolsets": list(toolsets),
         "ibmi_extra_tools": extra_tools,
         "ibmi_extra_inventory": extra_inventory,
+        # Scopes the CLI backend's ``--tools`` lookup to this agent's own YAML.
+        "ibmi_tools_dir": str(USER_TOOLS_DIR / agent_id),
     }
 
 

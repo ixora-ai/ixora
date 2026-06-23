@@ -1,0 +1,272 @@
+"""CLI execution backend — shells out to the bundled ``ibmi`` binary.
+
+Used only by Agent-Builder agents (the registry's CLI-mode singleton). Built
+agents are single-system-scoped and dynamic, so they need no persistent MCP
+connection; the CLI reads tool YAML fresh per call from ``~/.ibmi`` creds and
+the per-agent tools dir. The toolkit's preflight/scope/HITL prologue runs
+*before* dispatch, so this backend only assembles argv, runs the subprocess off
+the event loop, and normalizes stdout into the shared :class:`Envelope`.
+
+The ``(server_tool, params)`` triple is MCP-shaped, so this backend maps it back
+to ``ibmi`` argv keyed on ``label`` (the toolkit method, 1:1 with a CLI
+subcommand and its read-only posture). ``run_tool`` always carries
+``--read-only`` — declared-write tools are already blocked by the toolkit gate,
+and an undeclared-hint tool must not be able to write via the un-confirmed
+``run_tool`` path.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import time
+from typing import Any
+
+from agents.config import (
+    IBMI_CLI,
+    IBMI_CLI_TIMEOUT,
+    PROJECT_TOOLS_DIR,
+    USER_TOOLS_DIR,
+)
+
+from ..envelope import (
+    ENVELOPE_MISSING_OK,
+    ENVELOPE_PARSE_FAILURE,
+    RUNTIME_CLI_NOT_FOUND,
+    RUNTIME_CLI_TIMEOUT,
+    RUNTIME_EXIT_CODE,
+    Envelope,
+    Source,
+    _error_envelope,
+    elapsed_ms_since,
+)
+from .base import IBMiBackend
+
+# MCP-server-only env vars leak into the ``ibmi`` CLI from the shared ``.env``
+# and crash startup when the CLI tries to read key paths only the server has.
+# Stripping them forces the CLI to fall back to ``~/.ibmi/config.yaml``.
+_IBMI_MCP_SERVER_ENV_VARS = frozenset(
+    {
+        "IBMI_HTTP_AUTH_ENABLED",
+        "IBMI_AUTH_PRIVATE_KEY_PATH",
+        "IBMI_AUTH_PUBLIC_KEY_PATH",
+        "IBMI_AUTH_KEY_ID",
+        "IBMI_AUTH_ALLOW_HTTP",
+        "IBMI_AUTH_TOKEN_EXPIRY_SECONDS",
+        "IBMI_AUTH_MAX_CONCURRENT_SESSIONS",
+        "MCP_AUTH_MODE",
+    }
+)
+
+
+def _scrub_child_env() -> dict[str, str]:
+    """Copy of ``os.environ`` with MCP-server-only vars removed."""
+    return {k: v for k, v in os.environ.items() if k not in _IBMI_MCP_SERVER_ENV_VARS}
+
+
+class CLIBackend(IBMiBackend):
+    """Dispatch by shelling out to the bundled ``ibmi`` CLI."""
+
+    def __init__(self, *, system: str | None = None) -> None:
+        self._system = system
+
+    def _build_argv(
+        self, server_tool: str, params: dict[str, Any], label: str
+    ) -> tuple[str, ...] | None:
+        """Map the MCP-shaped call onto ``ibmi`` argv, keyed on ``label``.
+
+        Returns ``None`` for a label outside the fixed toolkit surface (a
+        programming error the caller turns into a runtime envelope).
+        """
+        if label == "run_tool":
+            # --read-only is the floor for the un-confirmed run_tool path; the
+            # toolkit already blocked declared-write tools before dispatch.
+            argv = ["tool", server_tool, "--read-only"]
+            for key, value in params.items():
+                argv.extend([f"--{key.replace('_', '-')}", str(value)])
+            return tuple(argv)
+        if label == "run_cl":
+            return ("sql", params["sql"], "--no-read-only")
+        if label in ("run_sql", "discover_services"):
+            return ("sql", params["sql"], "--read-only")
+        if label == "validate_sql":
+            return ("validate", params["sql_statement"])
+        if label == "list_schemas":
+            argv = ["schemas"]
+            if params.get("filter"):
+                argv.extend(["--filter", str(params["filter"])])
+            return tuple(argv)
+        if label == "list_tables":
+            return ("tables", params["schema_name"])
+        if label == "list_columns":
+            return ("columns", params["schema_name"], params["table_name"])
+        if label == "describe":
+            library = params.get("object_library")
+            name = params["object_name"]
+            qualified = f"{library}.{name}" if library else name
+            return ("describe", qualified, "--type", params["object_type"])
+        return None
+
+    def _resolve_tools_path(self, run_context: Any) -> str | None:
+        """``--tools`` for ``run_tool``: repo tools + the agent's custom YAML.
+
+        Scoped to ``PROJECT_TOOLS_DIR`` (curated repo YAML) plus the single
+        ``ibmi_tools_dir`` the builder pins per agent, so one built agent can't
+        resolve another's custom tools. Agents registered before that dependency
+        existed carry no ``ibmi_tools_dir``; for them we fall back to the whole
+        ``USER_TOOLS_DIR`` tree so their tools still resolve (the per-agent scope
+        gate already restricts which tool names a legacy agent may call).
+        """
+        candidates: list[str] = []
+        if PROJECT_TOOLS_DIR.is_dir():
+            candidates.append(str(PROJECT_TOOLS_DIR))
+        deps = getattr(run_context, "dependencies", None) if run_context else None
+        tools_dir = deps.get("ibmi_tools_dir") if isinstance(deps, dict) else None
+        if isinstance(tools_dir, str) and tools_dir:
+            candidates.append(tools_dir)
+        elif USER_TOOLS_DIR.is_dir():
+            candidates.append(str(USER_TOOLS_DIR))
+        return ",".join(candidates) if candidates else None
+
+    async def dispatch(
+        self,
+        server_tool: str,
+        params: dict[str, Any],
+        *,
+        label: str,
+        run_context: Any,
+    ) -> Envelope:
+        """Run the ``ibmi`` subprocess off the event loop and parse its output."""
+        argv = self._build_argv(server_tool, params, label)
+        if argv is None:
+            return _error_envelope(
+                label,
+                RUNTIME_EXIT_CODE,
+                f"CLI backend cannot map tool '{label}' (server_tool={server_tool})",
+                source=Source.RUNTIME,
+            )
+
+        cmd: list[str] = [IBMI_CLI, *argv, "--format", "json"]
+        if self._system:
+            cmd.extend(["--system", self._system])
+        if label == "run_tool":
+            tools_path = self._resolve_tools_path(run_context)
+            if tools_path:
+                cmd.extend(["--tools", tools_path])
+
+        start = time.monotonic()
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run,
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=IBMI_CLI_TIMEOUT,
+                shell=False,  # explicit: never spawn a shell
+                env=_scrub_child_env(),
+            )
+        except FileNotFoundError:
+            return _error_envelope(
+                label,
+                RUNTIME_CLI_NOT_FOUND,
+                f"CLI binary not found: {IBMI_CLI}",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+            )
+        except subprocess.TimeoutExpired:
+            return _error_envelope(
+                label,
+                RUNTIME_CLI_TIMEOUT,
+                f"Command timed out after {IBMI_CLI_TIMEOUT}s",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+            )
+        return _parse_cli_envelope(
+            result.stdout,
+            result.stderr,
+            result.returncode,
+            label,
+            elapsed_ms_since(start),
+        )
+
+
+def _parse_cli_envelope(
+    stdout: str,
+    stderr: str,
+    returncode: int,
+    label: str,
+    elapsed_ms: float,
+) -> Envelope:
+    """Parse CLI stdout into an Envelope, trusting its own ``ok`` field.
+
+    The CLI emits an envelope on both success and failure — trust stdout when it
+    carries one; synthesize a runtime/envelope error only when the CLI produced
+    nothing parseable.
+    """
+    stripped = stdout.strip()
+
+    if not stripped:
+        if returncode == 0:
+            return Envelope(
+                {
+                    "ok": True,
+                    "command": label,
+                    "data": None,
+                    "meta": {"rows": 0},
+                    "ixora": {
+                        "tool": label,
+                        "elapsed_ms": round(elapsed_ms, 2),
+                        "source": Source.CLI,
+                    },
+                }
+            )
+        return _error_envelope(
+            label,
+            RUNTIME_EXIT_CODE,
+            stderr.strip() or f"CLI exited with code {returncode} and no output",
+            source=Source.RUNTIME,
+            elapsed_ms=elapsed_ms,
+            details={"exit_code": returncode},
+        )
+
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return _error_envelope(
+            label,
+            ENVELOPE_PARSE_FAILURE,
+            "CLI output was not valid JSON",
+            source=Source.RUNTIME,
+            elapsed_ms=elapsed_ms,
+            details={"stdout": stripped[:500], "stderr": stderr.strip()[:500]},
+        )
+
+    if not isinstance(parsed, dict):
+        return _error_envelope(
+            label,
+            ENVELOPE_PARSE_FAILURE,
+            "CLI output was not a JSON object",
+            source=Source.RUNTIME,
+            elapsed_ms=elapsed_ms,
+            details={"stdout": stripped[:500]},
+        )
+
+    if "ok" not in parsed:
+        return _error_envelope(
+            label,
+            ENVELOPE_MISSING_OK,
+            "CLI envelope missing 'ok' field",
+            source=Source.RUNTIME,
+            elapsed_ms=elapsed_ms,
+            details={"stdout": stripped[:500]},
+        )
+
+    # Stamp Ixora provenance without disturbing the CLI-native fields.
+    parsed["ixora"] = {
+        "tool": label,
+        "elapsed_ms": round(elapsed_ms, 2),
+        "source": Source.CLI,
+    }
+    return Envelope(parsed)

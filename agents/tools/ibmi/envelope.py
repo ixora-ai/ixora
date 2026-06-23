@@ -34,7 +34,8 @@ class Source(StrEnum):
 
     PREFLIGHT = "preflight"  # Python-side validation rejected the call
     MCP = "mcp"  # the MCP server executed the tool (success or domain failure)
-    RUNTIME = "runtime"  # the MCP call never produced a usable result
+    CLI = "cli"  # the bundled ``ibmi`` CLI executed the tool (builder agents)
+    RUNTIME = "runtime"  # the MCP/CLI call never produced a usable result
     PYTHON = "python"  # synthetic success built inside the toolkit
 
 
@@ -68,6 +69,13 @@ RUNTIME_MCP_TOOL_ERROR = "RUNTIME_MCP_TOOL_ERROR"
 # A CL command dispatched via QSYS2.QCMDEXC ran but QCMDEXC reported failure
 # (returned -1). The MCP call succeeded; the command itself did not.
 RUNTIME_CL_COMMAND_FAILED = "RUNTIME_CL_COMMAND_FAILED"
+
+# The bundled ``ibmi`` CLI backend (builder agents) failed to produce a usable
+# result: binary missing, the subprocess timed out, or it exited non-zero with
+# no parseable envelope on stdout.
+RUNTIME_CLI_NOT_FOUND = "RUNTIME_CLI_NOT_FOUND"
+RUNTIME_CLI_TIMEOUT = "RUNTIME_CLI_TIMEOUT"
+RUNTIME_EXIT_CODE = "RUNTIME_EXIT_CODE"
 
 ENVELOPE_PARSE_FAILURE = "ENVELOPE_PARSE_FAILURE"
 ENVELOPE_MISSING_OK = "ENVELOPE_MISSING_OK"

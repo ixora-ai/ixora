@@ -122,13 +122,16 @@ def create_registry() -> IxoraRegistry:
         create_toolset_toolkit(name, data) for name, data in toolsets.items()
     ]
 
-    # Register CLI toolkit when the agent builder is enabled (local only).
-    # The shared instance carries no scope — per-component scope is
-    # applied at runtime via :meth:`IxoraRegistry.rehydrate_function`.
+    # Register the CLI-backed toolkit when the agent builder is enabled (local
+    # only). Builder-created agents are single-system-scoped and dynamic, so they
+    # run their custom YAML tools through the bundled ``ibmi`` CLI rather than a
+    # persistent MCP connection. The shared instance carries no scope —
+    # per-component scope is applied at runtime via
+    # :meth:`IxoraRegistry.rehydrate_function`.
     if settings.features.enable_builder:
         from agents.tools.ibmi import IBMiToolkit
 
-        toolkits.append(IBMiToolkit())
+        toolkits.append(IBMiToolkit(backend="cli"))
 
     if settings.tools.slack_token:
         from agents.utils.toolsets import slack_tools

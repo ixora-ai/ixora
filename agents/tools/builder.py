@@ -842,11 +842,14 @@ class AgentBuilderTools(Toolkit):
         # Per-component scope. Lives in ``config.dependencies`` — Agno deep-copies
         # this fresh into ``run_context.dependencies`` on every run, so LLM
         # mutations can't leak across runs. IBMiToolkit._resolve_scope reads
-        # these keys at call time.
+        # these keys at call time. ``ibmi_tools_dir`` scopes the CLI backend's
+        # ``--tools`` lookup to this agent's own YAML so it can't resolve another
+        # built agent's custom tools.
         dependencies = {
             "ibmi_toolsets": list(toolsets),
             "ibmi_extra_tools": extra_tools,
             "ibmi_extra_inventory": extra_inventory,
+            "ibmi_tools_dir": str(USER_TOOLS_DIR / agent_id),
         }
 
         config, stripped = _build_agent_config(
