@@ -17,10 +17,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import agents.tools.builder as builder_mod
+import agents.tools.ibmi_studio_shared as shared_mod
 import app.agents_builder_router as router_mod
 import registry.databases as databases_mod
-from agents.tools.builder import _IBMI_CLI_TOOLS
+from agents.tools.ibmi_studio_shared import _IBMI_CLI_TOOLS
 
 _MODEL = "anthropic:claude-sonnet-4-6"
 _INLINE_TOOL = {
@@ -37,10 +37,7 @@ _INLINE_TOOL = {
 @pytest.fixture
 def tools_dir(tmp_path, monkeypatch):
     """Point every module's USER_TOOLS_DIR at a temp dir (same object in prod)."""
-    import agents.tools.ibmi_studio_shared as shared_mod
-
     monkeypatch.setattr(router_mod, "USER_TOOLS_DIR", tmp_path)
-    monkeypatch.setattr(builder_mod, "USER_TOOLS_DIR", tmp_path)
     monkeypatch.setattr(shared_mod, "USER_TOOLS_DIR", tmp_path)
     return tmp_path
 

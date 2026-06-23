@@ -8,11 +8,12 @@ update|delete``.
 
 A single upsert endpoint (``POST /agents:apply``) expands the friendly spec
 into the agno component config (reusing the assembly/validation contract in
-``agents.tools.builder``), writes any IBM i SQL tools to the server's
-``user_tools/<id>/tools.yaml`` so the bundled ``ibmi`` CLI picks them up on the
-next run, and persists the component via the agno ``db`` layer directly — no
-self-HTTP round-trip (which would re-enter the auth middleware) and no restart
-(DB-backed agents rehydrate per run via ``Agent.from_dict``).
+``agents.tools.ibmi_studio_shared`` — shared with the StudioTool-backed
+``IBMiStudioTools`` so both paths produce byte-identical configs), storing any
+IBM i SQL tools in ``config.dependencies.ibmi_tools`` (the CLI backend
+materializes them per run), and persists the component via the agno ``db`` layer
+directly — no self-HTTP round-trip (which would re-enter the auth middleware) and
+no restart (DB-backed agents rehydrate per run via ``Agent.from_dict``).
 
 Auth: the router inherits the app-wide ``APIKeyAuthMiddleware`` exactly like
 agno's own ``/components`` route. It deliberately adds no route-level scope
@@ -309,7 +310,7 @@ def _merge_partial_config(
     current: dict[str, Any], body: ApplyAgentRequest, agent_id: str
 ) -> tuple[dict[str, Any], list[str], int]:
     """Apply only the fields the caller actually set onto the current config
-    (sparse ``update``). Mirrors ``AgentBuilderTools.update_agent``.
+    (sparse ``update``). Mirrors ``IBMiStudioTools.edit_agent``.
     """
     provided = body.model_fields_set
     new_config: dict[str, Any] = dict(current)
