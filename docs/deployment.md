@@ -67,7 +67,7 @@ knowledge: all
 | `ibmi-security-agent` | `agents.ibmi_security_agent` | `security_assistant` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
 | `ibmi-sysadmin-agent` | `agents.ibmi_sysadmin_agent` | `sysadmin_agent` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
 | `ibmi-knowledge-agent` | `agents.ibmi_knowledge_agent` | `knowledge_agent` | — |
-| `ibmi-agent-builder` | `agents.ibmi_agent_builder` | `agent_builder_agent` | — (env-gated by `IXORA_ENABLE_BUILDER`) |
+| `ibmi-agent-builder` | `agents.ibmi_studio_agent` | `ibmi_studio_agent` | — (env-gated by `IXORA_ENABLE_BUILDER`) |
 
 ### Teams
 

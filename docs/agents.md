@@ -51,7 +51,7 @@ Core mission instructions live in markdown files under `agents/instructions/`:
 | `agents/instructions/ibmi-security-agent.md` | Security Agent |
 | `agents/instructions/ibmi-sysadmin-agent.md` | Sys Admin Agent |
 | `agents/instructions/ibmi-knowledge-agent.md` | Knowledge Agent |
-| `agents/instructions/ibmi-agent-builder.md` | Agent Builder |
+| `agents/instructions/ibmi-agent-builder.md` | IBM i Studio Agent |
 
 Cookbook agents (under `agents/cookbook/`) keep their own instruction files (`ibmi-system-health.md`, `ibmi-db-explorer.md`, `ibmi-db-performance.md`, `ibmi-work-management.md`, `ibmi-system-config.md`, `ibmi-sql-service-guide.md`, `ibmi-text2sql.md`) — they're still loaded by the cookbook modules if rehydrated into the active registry.
 
@@ -103,7 +103,7 @@ Ixora ships **5 reference agents**, each demonstrating a distinct architectural 
 | `ibmi-security-agent` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/ibmi_security_agent.py` |
 | `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates cookbook system_health + work_management + system_config) | `agents/ibmi_sysadmin_agent.py` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | RAG retrieval agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/ibmi_knowledge_agent.py` |
-| `ibmi-agent-builder` | IBM i Agent Builder | Meta-agent — introspects schemas, generates SQL YAML tools, registers new agents | `agents/ibmi_agent_builder.py` |
+| `ibmi-agent-builder` | IBM i Studio Agent | Meta-agent — introspects schemas, authors SQL tools, creates/edits/versions agents on agno StudioTool | `agents/ibmi_studio_agent.py` |
 
 ### IBM i Agent
 
@@ -151,16 +151,17 @@ Answers IBM i questions by retrieving documentation via 10 RAG tools backed by a
 
 **Tools:** `semantic_search`, `keyword_search`, `hybrid_search`, `search_headings`, `get_chunk`, `get_neighbors`, `get_section`, `get_outline`, `search_in_document`, `advanced_search`
 
-### IBM i Agent Builder
+### IBM i Studio Agent
 
-Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the AgentOS components API. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. Gated by `IXORA_ENABLE_BUILDER`.
+Authors custom IBM i database agents on agno's `StudioTool`: introspects the target system, generates validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components — DB-backed, no restart. Custom SQL tools live in the component config (`dependencies.ibmi_tools`) and are materialized to a RAM-backed path per run. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. Gated by `IXORA_ENABLE_BUILDER`. (Module `agents/ibmi_studio_agent.py`; `AGENT_ID` stays `ibmi-agent-builder`.)
 
-**Tools:** `IBMiToolkit`, `AgentBuilderTools` (schema introspection, YAML generation, agent registration), web research.
+**Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTool subclass — discovery, create/edit/delete/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Every mutating builder action is confirmation-gated.
 
 > **Declarative alternative:** agents can also be defined in a git-committable
 > `*.agent.yaml` manifest and applied via `POST /agents:apply`
 > (`app/agents_builder_router.py`) — the server side of `ixora agents
-> create|apply|update|delete`. Same agno config contract as the builder; see
+> create|apply|update|delete`. Byte-identical agno config contract to the Studio
+> agent's `create_agent`; see
 > [`agent-builder.md`](agent-builder.md#first-class-create-surface--post-agentsapply).
 
 > **Attaching a knowledge base at create time:** an agent created or updated this

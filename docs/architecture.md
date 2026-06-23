@@ -175,7 +175,7 @@ ixora/
 │   ├── ibmi_security_agent.py          # IBM i Security Agent
 │   ├── ibmi_sysadmin_agent.py          # IBM i Sys Admin Agent (jobs, perf, PTFs, CVEs)
 │   ├── ibmi_knowledge_agent.py         # IBM i Knowledge Agent (RAG)
-│   ├── ibmi_agent_builder.py           # IBM i Agent Builder (env-gated)
+│   ├── ibmi_studio_agent.py            # IBM i Studio Agent (env-gated)
 │   └── cookbook/                       # Unregistered reference examples
 ├── teams/
 │   ├── ibmi_team.py                    # Coordinator team (9 specialists)
