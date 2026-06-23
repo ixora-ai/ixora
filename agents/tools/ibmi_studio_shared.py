@@ -370,6 +370,37 @@ def _derive_scope_from_yaml(
     return extra_tools, extra_inventory
 
 
+def _canonicalize_tools_dict(
+    data: dict[str, Any],
+) -> tuple[str | None, list[str]]:
+    """Validate a tools mapping and re-dump it to a canonical YAML string.
+
+    Returns ``(canonical_yaml, [])`` on success or ``(None, errors)`` on schema
+    failure. The default ``sources`` block is **not** injected here — it carries
+    ``${DB2i_*}`` placeholders that stay out of the stored config and are added
+    at materialization time instead (see the CLI backend).
+    """
+    errors = _validate_tools_yaml(data)
+    if errors:
+        return None, errors
+    return yaml.dump(data, default_flow_style=False, sort_keys=False), []
+
+
+def _canonicalize_tools_yaml(tools_yaml: str) -> tuple[str | None, list[str]]:
+    """Parse + validate an authored tools-YAML string into canonical form.
+
+    Returns ``(canonical_yaml, [])`` or ``(None, errors)``. Used by the builder
+    to validate before storing the YAML in ``config.dependencies.ibmi_tools``.
+    """
+    try:
+        data = yaml.safe_load(tools_yaml)
+    except yaml.YAMLError as exc:
+        return None, [f"Invalid YAML: {exc}"]
+    if not isinstance(data, dict):
+        return None, ["YAML must be a mapping"]
+    return _canonicalize_tools_dict(data)
+
+
 def _validate_tools_yaml(data: dict[str, Any]) -> list[str]:
     """Validate against the official SQL tools config JSON Schema.
 
@@ -440,15 +471,33 @@ def _coerce_json_object(
     return None, f"{field} must be a JSON object, got {type(value).__name__}."
 
 
-def _build_dependencies(agent_id: str, toolsets: list[str]) -> dict[str, Any]:
-    """Per-component IBM i scope from curated toolsets + on-disk YAML extras.
+def _build_dependencies(
+    agent_id: str,
+    toolsets: list[str],
+    ibmi_tools_yaml: str | None = None,
+) -> dict[str, Any]:
+    """Per-component IBM i scope from curated toolsets + custom-tool YAML.
 
     Lives in ``config.dependencies`` — Agno deep-copies this fresh into
     ``run_context.dependencies`` on every run, so LLM mutations can't leak across
     runs. IBMiToolkit._resolve_scope reads these keys at call time.
-    ``ibmi_tools_dir`` scopes the CLI backend's ``--tools`` lookup to this agent's
-    own YAML so it can't resolve another built agent's custom tools.
+
+    When ``ibmi_tools_yaml`` (a validated, canonical YAML string) is given, the
+    custom tools travel **in the config** under ``ibmi_tools`` — version-
+    snapshotted and portable across hosts — and the CLI backend materializes
+    them to a RAM-backed path just-in-time. The scope extras
+    (``ibmi_extra_tools`` / ``ibmi_extra_inventory``) are derived from that
+    string. With no custom tools, only the curated toolsets are scoped.
     """
+    if ibmi_tools_yaml:
+        data = yaml.safe_load(ibmi_tools_yaml) or {}
+        extra_tools, extra_inventory = _derive_scope_from_yaml(data)
+        return {
+            "ibmi_toolsets": list(toolsets),
+            "ibmi_extra_tools": extra_tools,
+            "ibmi_extra_inventory": extra_inventory,
+            "ibmi_tools": ibmi_tools_yaml,
+        }
     extra_tools, extra_inventory, yaml_err = _read_agent_yaml_scope(agent_id)
     if yaml_err is not None:
         raise ValueError(f"Tool scope read failed: {yaml_err}")
@@ -456,7 +505,6 @@ def _build_dependencies(agent_id: str, toolsets: list[str]) -> dict[str, Any]:
         "ibmi_toolsets": list(toolsets),
         "ibmi_extra_tools": extra_tools,
         "ibmi_extra_inventory": extra_inventory,
-        "ibmi_tools_dir": str(USER_TOOLS_DIR / agent_id),
     }
 
 
