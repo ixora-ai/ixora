@@ -71,6 +71,12 @@ class IBMiStudioTools(StudioTool):
         kwargs["requires_confirmation_tools"] = [
             t for t in full_rct if t not in post_init_names
         ]
+        # Drop the StudioTool discovery tools we replace (list_models/list_dbs use
+        # a bare id form; our list_available_* surface the provider:id form) or
+        # don't want (list_tools/list_functions collide with IBMiToolkit;
+        # list_teams/list_workflows are noise). exclude_tools is honored by the
+        # Toolkit base during the parent's registration pass.
+        kwargs["exclude_tools"] = list(_DROPPED_STUDIO_TOOLS)
         super().__init__(
             registry=registry,
             db=db,
@@ -82,14 +88,10 @@ class IBMiStudioTools(StudioTool):
         )
         self.requires_confirmation_tools = full_rct
 
-        # Drop the StudioTool discovery tools we replace or don't want. No
-        # exclude_tools exists on StudioTool, so mutate the registered dicts.
-        for name in _DROPPED_STUDIO_TOOLS:
-            self.functions.pop(name, None)
-            self.async_functions.pop(name, None)
         # Our SYNC create/edit overrides must be authoritative — drop the
         # inherited ASYNC variants (different signature) so AgentOS's async
         # runtime can't shadow the override with the parent's tool_names form.
+        # (exclude_tools can't express this — it would drop the sync side too.)
         for name in ("create_agent", "edit_agent"):
             self.async_functions.pop(name, None)
 
