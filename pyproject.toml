@@ -8,7 +8,7 @@ authors = [{ name = "Agno", email = "hello@agno.com" }]
 
 dependencies = [
   # Agno (scheduler extra → croniter + pytz, required by the AgentOS schedules router)
-  "agno[scheduler]>=2.6.11",
+  "agno[scheduler]>=2.6.19",
   "agno-infra",
   # API
   "fastapi[standard]",
