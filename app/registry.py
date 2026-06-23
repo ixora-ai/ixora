@@ -148,7 +148,7 @@ _AGENT_MODULES: list[tuple[str, str, tuple[ComponentRef, ...]]] = [
 _ENV_GATED_AGENTS: tuple[tuple[str, tuple[str, str, tuple[ComponentRef, ...]]], ...] = (
     (
         "enable_builder",
-        ("agents.ibmi_agent_builder", "agent_builder_agent", ()),
+        ("agents.ibmi_studio_agent", "ibmi_studio_agent", ()),
     ),
 )
 

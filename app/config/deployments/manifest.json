@@ -5,7 +5,7 @@
       {
         "id": "ibmi-agent",
         "label": "IBM i Agent",
-        "description": "Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed.",
+        "description": "Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed.",
         "dependencies": [
           {
             "kind": "knowledge",
@@ -59,8 +59,8 @@
       },
       {
         "id": "ibmi-agent-builder",
-        "label": "IBM i Agent Builder",
-        "description": "Helps users create new IBM i database agents by introspecting the target system, generating validated SQL-based YAML tool definitions, and registering agent configurations via the components API.",
+        "label": "IBM i Studio Agent",
+        "description": "Authors custom IBM i database agents: introspects the target system, generates validated Db2-for-i SQL tools, and creates, edits, and versions runnable agent components on agno's StudioTool \u2014 with human-in-the-loop confirmation on every mutating action.",
         "dependencies": [],
         "gated_by": null
       }
