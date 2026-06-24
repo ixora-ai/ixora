@@ -14,7 +14,7 @@ cancellation) is already implemented in Agno; we just surface it over MCP.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any
 
 from agno.agent import Agent
 from agno.os.utils import get_agent_by_id, get_team_by_id
@@ -79,9 +79,9 @@ def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
     async def run_agent_async(
         agent_id: str,
         message: str,
-        user_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        user_id: str | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
         agent = get_agent_by_id(agent_id, os.agents)
         if agent is None or not isinstance(agent, Agent):
             raise ValueError(f"Agent {agent_id!r} not found")
@@ -113,9 +113,9 @@ def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
     async def run_team_async(
         team_id: str,
         message: str,
-        user_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        user_id: str | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
         team = get_team_by_id(team_id, os.teams)
         if team is None or not isinstance(team, Team):
             raise ValueError(f"Team {team_id!r} not found")
@@ -149,7 +149,7 @@ def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
         session_id: str,
         component_type: str,
         component_id: str,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         run = await _load_run(os, run_id, session_id, component_type, component_id)
         return {
             "run_id": run_id,
@@ -193,7 +193,7 @@ def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
         ),
         tags={"async-run"},
     )
-    async def cancel_run(run_id: str) -> Dict[str, Any]:
+    async def cancel_run(run_id: str) -> dict[str, Any]:
         cancelled = await acancel_run(run_id)
         return {"run_id": run_id, "cancelled": bool(cancelled)}
 

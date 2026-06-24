@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,7 +27,6 @@ class RemoteInstanceSpec:
 class GatewayConfig:
     remotes: list[RemoteInstanceSpec]
     source_path: Path
-    all_agent_ids: list[str] = field(default_factory=list)
 
 
 def _require_str(source: dict[str, Any], key: str, context: str) -> str:
@@ -54,7 +53,6 @@ def load_gateway_config(path: str | Path) -> GatewayConfig:
 
     remote_ids: set[str] = set()
     remotes: list[RemoteInstanceSpec] = []
-    all_agent_ids: list[str] = []
     seen_agent_ids: set[str] = set()
 
     for i, item in enumerate(raw_remotes):
@@ -90,7 +88,6 @@ def load_gateway_config(path: str | Path) -> GatewayConfig:
                 )
             seen_agent_ids.add(aid)
             agent_ids.append(aid)
-            all_agent_ids.append(aid)
 
         remotes.append(
             RemoteInstanceSpec(
@@ -106,5 +103,4 @@ def load_gateway_config(path: str | Path) -> GatewayConfig:
     return GatewayConfig(
         remotes=remotes,
         source_path=source_path,
-        all_agent_ids=all_agent_ids,
     )

@@ -53,7 +53,6 @@ if MCP_AUTH_MODE == "ibmi":
 instance_index: list[dict[str, object]] = []
 _mounted_apps: list[object] = []
 for spec in multi_config.instances:
-    spec = spec
     agent_os, deployment = create_agent_os(
         name=spec.name,
         deployment_config_path=spec.deployment_config_path,
