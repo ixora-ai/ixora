@@ -1,0 +1,223 @@
+"""Unit tests for IBMiStudioTools surface + the DB-stored-tools plumbing.
+
+No infra: a minimal stand-in registry is enough to assert the registered
+tool-name set, and the canonicalization / dependency / materialization helpers
+are pure. The DB round-trip + router byte-equality live in the integration tier.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import yaml
+
+import agents.tools.ibmi.backends.cli as cli_mod
+from agents.tools.ibmi.backends.cli import CLIBackend, _materialize_tools_yaml
+from agents.tools.ibmi_studio import IBMiStudioTools
+from agents.tools.ibmi_studio_shared import (
+    _build_dependencies,
+    _canonicalize_tools_yaml,
+)
+
+_VALID_TOOL_YAML = """
+tools:
+  active_jobs:
+    source: default
+    description: "List active jobs"
+    statement: |
+      SELECT JOB_NAME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) X
+      FETCH FIRST :limit ROWS ONLY
+    parameters:
+      - name: limit
+        type: integer
+        default: 10
+        min: 1
+        max: 100
+    security:
+      readOnly: true
+"""
+
+
+def _registry() -> Any:
+    """Minimal registry: StudioTool.__init__ only reads ``.dbs``."""
+    return SimpleNamespace(
+        dbs=[], models=[], tools=[], agents=[], functions=[], teams=[], workflows=[]
+    )
+
+
+@pytest.fixture
+def studio() -> IBMiStudioTools:
+    return IBMiStudioTools(
+        registry=_registry(),
+        requires_confirmation_tools=[
+            "create_agent",
+            "edit_agent",
+            "create_tool_yaml",
+            "delete_agent",
+        ],
+    )
+
+
+# --------------------------------------------------------------------------
+# Tool surface — the §9 #3 guard: a future agno bump that changes registration
+# (or re-adds a dropped tool) fails loudly here.
+# --------------------------------------------------------------------------
+
+_EXPECTED_SYNC_TOOLS = {
+    # inherited from StudioTool (agents-only + versioning)
+    "list_agents",
+    "get_agent",
+    "create_agent",
+    "edit_agent",
+    "delete_agent",
+    "run_agent",
+    "list_versions",
+    "get_version",
+    "publish_component",
+    "set_current_version",
+    "delete_version",
+    # IBM i additions
+    "get_tool_yaml_schema",
+    "create_tool_yaml",
+    "get_agent_tools",
+    "list_available_toolsets",
+    "list_available_models",
+    "list_available_databases",
+}
+
+_DROPPED = {
+    "list_tools",
+    "list_functions",
+    "list_models",
+    "list_dbs",
+    "list_teams",
+    "list_workflows",
+}
+
+
+def test_registered_tool_set_is_exact(studio: IBMiStudioTools) -> None:
+    assert set(studio.functions.keys()) == _EXPECTED_SYNC_TOOLS
+
+
+def test_dropped_studio_tools_absent(studio: IBMiStudioTools) -> None:
+    for name in _DROPPED:
+        assert name not in studio.functions
+        assert name not in studio.async_functions
+
+
+def test_sync_overrides_not_shadowed_by_async(studio: IBMiStudioTools) -> None:
+    # AgentOS runs async; the parent async create/edit variants (different
+    # signature) must not survive to shadow our sync overrides.
+    assert "create_agent" not in studio.async_functions
+    assert "edit_agent" not in studio.async_functions
+
+
+def test_create_agent_override_args(studio: IBMiStudioTools) -> None:
+    import inspect
+
+    params = list(
+        inspect.signature(studio.functions["create_agent"].entrypoint).parameters
+    )
+    assert "toolsets" in params
+    assert "ibmi_tools_yaml" in params
+
+
+def test_mutating_tools_require_confirmation(studio: IBMiStudioTools) -> None:
+    for name in ("create_agent", "edit_agent", "create_tool_yaml", "delete_agent"):
+        assert studio.functions[name].requires_confirmation is True
+    # Running a built agent reads through to its own HITL — not gated here.
+    assert studio.functions["run_agent"].requires_confirmation is False
+
+
+# --------------------------------------------------------------------------
+# Canonicalization + dependency building (pure)
+# --------------------------------------------------------------------------
+
+
+def test_canonicalize_valid_yaml_roundtrips() -> None:
+    canonical, errors = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
+    assert errors == []
+    assert canonical is not None
+    data = yaml.safe_load(canonical)
+    assert "active_jobs" in data["tools"]
+    # No default sources injected at storage time — placeholders stay out of DB.
+    assert "sources" not in data
+
+
+def test_canonicalize_invalid_yaml_returns_errors() -> None:
+    canonical, errors = _canonicalize_tools_yaml("tools:\n  bad:\n    statement: x")
+    assert canonical is None
+    assert errors  # missing required description/source
+
+
+def test_build_dependencies_stores_yaml_string() -> None:
+    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
+    deps = _build_dependencies("jobs", ["daily_health"], ibmi_tools_yaml=canonical)
+    assert deps["ibmi_toolsets"] == ["daily_health"]
+    assert "active_jobs" in deps["ibmi_extra_tools"]
+    assert deps["ibmi_tools"] == canonical
+    assert "ibmi_tools_dir" not in deps
+
+
+def test_build_dependencies_toolset_only_has_no_tools_key() -> None:
+    deps = _build_dependencies("jobs", ["daily_health"])
+    assert deps["ibmi_toolsets"] == ["daily_health"]
+    assert deps["ibmi_extra_tools"] == []
+    assert "ibmi_tools" not in deps
+    assert "ibmi_tools_dir" not in deps
+
+
+# --------------------------------------------------------------------------
+# CLI materialization — DB-stored YAML → RAM-backed content-addressed path
+# --------------------------------------------------------------------------
+
+
+def test_materialize_writes_content_addressed_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
+    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
+    cache_dir = _materialize_tools_yaml(canonical)
+
+    written = cache_dir / "tools.yaml"
+    assert written.is_file()
+    assert cache_dir.parent == tmp_path  # nested under the ramdir
+    data = yaml.safe_load(written.read_text())
+    assert "active_jobs" in data["tools"]
+    # Sources ARE injected at materialization (the CLI needs them).
+    assert "${DB2i_HOST}" in written.read_text()
+
+
+def test_materialize_is_idempotent(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
+    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
+    first = _materialize_tools_yaml(canonical)
+    second = _materialize_tools_yaml(canonical)
+    assert first == second  # same content hash → same dir
+
+
+def test_resolve_tools_path_materializes_db_yaml(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
+    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
+    ctx = SimpleNamespace(dependencies={"ibmi_tools": canonical})
+    path = CLIBackend()._resolve_tools_path(ctx)
+    assert path is not None
+    assert str(tmp_path) in path  # the materialized ramdir is on the --tools path
+
+
+def test_resolve_tools_path_legacy_dir_still_honored(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
+    legacy = tmp_path / "legacy_agent"
+    legacy.mkdir()
+    ctx = SimpleNamespace(dependencies={"ibmi_tools_dir": str(legacy)})
+    path = CLIBackend()._resolve_tools_path(ctx)
+    assert path is not None
+    assert str(legacy) in path
+
+
+def test_resolve_tools_path_toolset_only_no_custom_dir(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
+    ctx = SimpleNamespace(dependencies={"ibmi_toolsets": ["daily_health"]})
+    path = CLIBackend()._resolve_tools_path(ctx)
+    # Only the curated repo tools dir — no per-agent custom path, no leak.
+    assert str(tmp_path) not in (path or "")

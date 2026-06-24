@@ -18,18 +18,23 @@ and an undeclared-hint tool must not be able to write via the un-confirmed
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
 import time
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from agents.config import (
     IBMI_CLI,
     IBMI_CLI_TIMEOUT,
+    IBMI_TOOLS_RAMDIR,
     PROJECT_TOOLS_DIR,
-    USER_TOOLS_DIR,
 )
+from agents.tools.ibmi_studio_shared import _inject_sources
 
 from ..envelope import (
     ENVELOPE_MISSING_OK,
@@ -112,22 +117,24 @@ class CLIBackend(IBMiBackend):
     def _resolve_tools_path(self, run_context: Any) -> str | None:
         """``--tools`` for ``run_tool``: repo tools + the agent's custom YAML.
 
-        Scoped to ``PROJECT_TOOLS_DIR`` (curated repo YAML) plus the single
-        ``ibmi_tools_dir`` the builder pins per agent, so one built agent can't
-        resolve another's custom tools. Agents registered before that dependency
-        existed carry no ``ibmi_tools_dir``; for them we fall back to the whole
-        ``USER_TOOLS_DIR`` tree so their tools still resolve (the per-agent scope
-        gate already restricts which tool names a legacy agent may call).
+        Always includes ``PROJECT_TOOLS_DIR`` (curated repo YAML). A built agent's
+        custom tools live in ``config.dependencies.ibmi_tools`` (a YAML string);
+        we materialize that to a RAM-backed, content-addressed path just-in-time
+        so the ``ibmi`` CLI (which reads tools only from a filesystem path) can
+        pick them up — without persisting anything to durable disk. Pre-migration
+        agents instead carry ``ibmi_tools_dir`` (a real path), still honored.
         """
         candidates: list[str] = []
         if PROJECT_TOOLS_DIR.is_dir():
             candidates.append(str(PROJECT_TOOLS_DIR))
         deps = getattr(run_context, "dependencies", None) if run_context else None
-        tools_dir = deps.get("ibmi_tools_dir") if isinstance(deps, dict) else None
-        if isinstance(tools_dir, str) and tools_dir:
-            candidates.append(tools_dir)
-        elif USER_TOOLS_DIR.is_dir():
-            candidates.append(str(USER_TOOLS_DIR))
+        if isinstance(deps, dict):
+            yaml_str = deps.get("ibmi_tools")
+            tools_dir = deps.get("ibmi_tools_dir")
+            if isinstance(yaml_str, str) and yaml_str:
+                candidates.append(str(_materialize_tools_yaml(yaml_str)))
+            elif isinstance(tools_dir, str) and tools_dir:
+                candidates.append(tools_dir)
         return ",".join(candidates) if candidates else None
 
     async def dispatch(
@@ -190,6 +197,27 @@ class CLIBackend(IBMiBackend):
             label,
             elapsed_ms_since(start),
         )
+
+
+def _materialize_tools_yaml(yaml_str: str) -> Path:
+    """Write a DB-stored tool YAML to a RAM-backed, content-addressed dir.
+
+    Returns the directory to hand the ``ibmi`` CLI via ``--tools``. The content
+    hash makes materialization idempotent and race-free across concurrent runs of
+    the same agent. The default ``sources`` block (with ``${DB2i_*}`` env
+    placeholders, expanded by the CLI at exec time) is injected here, not in the
+    stored config — so credential-shaped strings never touch the DB row.
+    """
+    digest = hashlib.sha256(yaml_str.encode()).hexdigest()[:16]
+    cache_dir = IBMI_TOOLS_RAMDIR / digest
+    tool_file = cache_dir / "tools.yaml"
+    if not tool_file.exists():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        data = yaml.safe_load(yaml_str) or {}
+        if isinstance(data, dict):
+            _inject_sources(data)
+        tool_file.write_text(yaml.dump(data, default_flow_style=False, sort_keys=False))
+    return cache_dir
 
 
 def _parse_cli_envelope(

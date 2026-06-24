@@ -8,11 +8,12 @@ update|delete``.
 
 A single upsert endpoint (``POST /agents:apply``) expands the friendly spec
 into the agno component config (reusing the assembly/validation contract in
-``agents.tools.builder``), writes any IBM i SQL tools to the server's
-``user_tools/<id>/tools.yaml`` so the bundled ``ibmi`` CLI picks them up on the
-next run, and persists the component via the agno ``db`` layer directly — no
-self-HTTP round-trip (which would re-enter the auth middleware) and no restart
-(DB-backed agents rehydrate per run via ``Agent.from_dict``).
+``agents.tools.ibmi_studio_shared`` — shared with the StudioTool-backed
+``IBMiStudioTools`` so both paths produce byte-identical configs), storing any
+IBM i SQL tools in ``config.dependencies.ibmi_tools`` (the CLI backend
+materializes them per run), and persists the component via the agno ``db`` layer
+directly — no self-HTTP round-trip (which would re-enter the auth middleware) and
+no restart (DB-backed agents rehydrate per run via ``Agent.from_dict``).
 
 Auth: the router inherits the app-wide ``APIKeyAuthMiddleware`` exactly like
 agno's own ``/components`` route. It deliberately adds no route-level scope
@@ -28,7 +29,6 @@ import re
 import shutil
 from typing import Any
 
-import yaml
 from agno.db.base import ComponentType as DbComponentType
 
 # agno's own create-component handler runs this to enrich ``config["db"]`` with
@@ -40,13 +40,13 @@ from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
-from agents.tools.builder import (
+from agents.tools.ibmi_studio_shared import (
     _build_agent_config,
+    _build_dependencies,
+    _canonicalize_tools_dict,
     _coerce_json_object,
     _IBMI_CLI_TOOLS,
-    _read_agent_yaml_scope,
     _resolve_model_dict,
-    _validate_tools_yaml,
 )
 from db import get_postgres_db
 
@@ -190,37 +190,23 @@ def _merge_ibmi_tools(entries: list[dict[str, Any]]) -> dict[str, Any]:
     return merged
 
 
-def _write_tools_yaml(agent_id: str, ibmi_tools: list[dict[str, Any]]) -> int:
-    """Validate + write ``user_tools/<id>/tools.yaml`` from the merged tool
-    defs. Returns the number of tools written (0 if none). Mirrors
-    ``AgentBuilderTools.create_tool_yaml`` (default sources injection +
-    Draft7 validation) without instantiating the Toolkit.
+def _canonicalize_ibmi_tools(
+    ibmi_tools: list[dict[str, Any]],
+) -> tuple[str | None, int]:
+    """Merge + validate ``ibmiTools`` into a canonical YAML string for storage.
+
+    Returns ``(canonical_yaml | None, tool_count)``. The YAML is stored in
+    ``config.dependencies.ibmi_tools`` (not written to disk); the CLI backend
+    materializes it per run, injecting default sources then — so the stored
+    string carries no credential-shaped placeholders.
     """
     merged = _merge_ibmi_tools(ibmi_tools)
     if not merged.get("tools"):
-        return 0
-    if "sources" not in merged:
-        # Env-var placeholders are expanded by the ibmi CLI at exec time.
-        merged["sources"] = {
-            "default": {
-                "host": "${DB2i_HOST}",
-                "user": "${DB2i_USER}",
-                "password": "${DB2i_PASS}",
-                "port": 8076,
-            }
-        }
-    errors = _validate_tools_yaml(merged)
+        return None, 0
+    canonical, errors = _canonicalize_tools_dict(merged)
     if errors:
         raise _bad_request("Invalid IBM i tool YAML: " + "; ".join(errors))
-
-    tool_dir = USER_TOOLS_DIR / agent_id
-    tool_dir.mkdir(parents=True, exist_ok=True)
-    (tool_dir / "tools.yaml").write_text(
-        yaml.dump(merged, default_flow_style=False, sort_keys=False)
-    )
-    count = len(merged["tools"])
-    logger.info("Wrote %d IBM i tool(s) for agent '%s'", count, agent_id)
-    return count
+    return canonical, len(merged["tools"])
 
 
 def _split_options(
@@ -247,18 +233,14 @@ def _check_memory_exclusivity(known: dict[str, Any]) -> None:
         )
 
 
-def _build_dependencies(agent_id: str, toolsets: list[str]) -> dict[str, Any]:
-    extra_tools, extra_inventory, yaml_err = _read_agent_yaml_scope(agent_id)
-    if yaml_err is not None:
-        # _read_agent_yaml_scope returns a JSON error envelope string.
-        raise _bad_request(f"Tool scope read failed: {yaml_err}")
-    return {
-        "ibmi_toolsets": list(toolsets),
-        "ibmi_extra_tools": extra_tools,
-        "ibmi_extra_inventory": extra_inventory,
-        # Scopes the CLI backend's ``--tools`` lookup to this agent's own YAML.
-        "ibmi_tools_dir": str(USER_TOOLS_DIR / agent_id),
-    }
+def _build_dependencies_checked(
+    agent_id: str, toolsets: list[str], ibmi_tools_yaml: str | None = None
+) -> dict[str, Any]:
+    """Shared :func:`_build_dependencies`, surfacing scope errors as HTTP 400."""
+    try:
+        return _build_dependencies(agent_id, toolsets, ibmi_tools_yaml=ibmi_tools_yaml)
+    except ValueError as exc:
+        raise _bad_request(str(exc)) from exc
 
 
 def _build_full_config(
@@ -295,9 +277,10 @@ def _build_full_config(
         raise _bad_request(err)
     overrides = overrides_c or {}
 
-    # Tools must be written BEFORE deps are derived (scope is read from disk).
-    tools_written = _write_tools_yaml(agent_id, body.ibmiTools or [])
-    dependencies = _build_dependencies(agent_id, toolsets)
+    # Custom tools travel in the config (dependencies.ibmi_tools), not on disk;
+    # the scope extras are derived from the same canonical YAML.
+    ibmi_tools_yaml, tools_written = _canonicalize_ibmi_tools(body.ibmiTools or [])
+    dependencies = _build_dependencies_checked(agent_id, toolsets, ibmi_tools_yaml)
 
     config, stripped = _build_agent_config(
         name=name,
@@ -327,7 +310,7 @@ def _merge_partial_config(
     current: dict[str, Any], body: ApplyAgentRequest, agent_id: str
 ) -> tuple[dict[str, Any], list[str], int]:
     """Apply only the fields the caller actually set onto the current config
-    (sparse ``update``). Mirrors ``AgentBuilderTools.update_agent``.
+    (sparse ``update``). Mirrors ``IBMiStudioTools.edit_agent``.
     """
     provided = body.model_fields_set
     new_config: dict[str, Any] = dict(current)
@@ -391,15 +374,22 @@ def _merge_partial_config(
     if "toolsets" in provided and body.toolsets is not None:
         _validate_toolsets(body.toolsets)
 
-    # Re-read tool scope when tools or toolsets change (write THEN derive deps,
-    # since dependencies are read back from the tools.yaml on disk).
-    if "ibmiTools" in provided:
-        tools_written = _write_tools_yaml(agent_id, body.ibmiTools or [])
-    if "toolsets" in provided or "ibmiTools" in provided:
+    # Rebuild scope when tools or toolsets change. Custom tools live in the
+    # config; a toolsets-only change preserves the existing ibmi_tools YAML.
+    if "ibmiTools" in provided or "toolsets" in provided:
+        cur_deps = current.get("dependencies") or {}
+        if "ibmiTools" in provided:
+            ibmi_tools_yaml, tools_written = _canonicalize_ibmi_tools(
+                body.ibmiTools or []
+            )
+        else:
+            ibmi_tools_yaml = cur_deps.get("ibmi_tools")
         toolsets = body.toolsets
         if toolsets is None:
-            toolsets = (current.get("dependencies") or {}).get("ibmi_toolsets", [])
-        new_config["dependencies"] = _build_dependencies(agent_id, list(toolsets))
+            toolsets = cur_deps.get("ibmi_toolsets", [])
+        new_config["dependencies"] = _build_dependencies_checked(
+            agent_id, list(toolsets), ibmi_tools_yaml
+        )
 
     # The fixed IBM i CLI toolkit never changes via update.
     new_config["tools"] = current.get("tools", [dict(t) for t in _IBMI_CLI_TOOLS])

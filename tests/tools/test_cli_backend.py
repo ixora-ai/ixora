@@ -203,7 +203,7 @@ async def test_unknown_label_returns_runtime_error_without_subprocess(
 
 
 # ---------------------------------------------------------------------
-# §C  --tools scoping — per-agent dir (scoped); whole tree only for legacy agents
+# §C  --tools scoping — per-agent dir (scoped); no whole-tree leak
 # ---------------------------------------------------------------------
 
 
@@ -226,22 +226,40 @@ async def test_run_tool_tools_path_is_agent_scoped(
     assert str(tmp_path / "user_tools") not in tools_arg.split(",")
 
 
-async def test_run_tool_tools_path_legacy_fallback_to_whole_tree(
+async def test_run_tool_tools_path_no_custom_tools_uses_project_only(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Agents predating the ibmi_tools_dir dep fall back to the whole tree."""
+    """No ibmi_tools / ibmi_tools_dir → only the curated repo tools, no leak."""
     project = tmp_path / "tools"
     project.mkdir()
-    user_tools = tmp_path / "user_tools"
-    user_tools.mkdir()
     monkeypatch.setattr(cli_mod, "PROJECT_TOOLS_DIR", project)
-    monkeypatch.setattr(cli_mod, "USER_TOOLS_DIR", user_tools)
     rec = _patch_run(monkeypatch)
     backend = CLIBackend()
 
     await backend.dispatch("my_tool", {}, label="run_tool", run_context=_ctx(None))
 
-    assert rec.cmd[rec.cmd.index("--tools") + 1] == f"{project},{user_tools}"
+    assert rec.cmd[rec.cmd.index("--tools") + 1] == str(project)
+
+
+async def test_run_tool_tools_path_materializes_db_yaml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Custom tools in dependencies.ibmi_tools materialize to the RAM dir."""
+    project = tmp_path / "tools"
+    project.mkdir()
+    ramdir = tmp_path / "ram"
+    monkeypatch.setattr(cli_mod, "PROJECT_TOOLS_DIR", project)
+    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", ramdir)
+    rec = _patch_run(monkeypatch)
+    backend = CLIBackend()
+    ctx = _ctx({"ibmi_tools": "tools:\n  t:\n    source: default\n    statement: x\n"})
+
+    await backend.dispatch("t", {}, label="run_tool", run_context=ctx)
+
+    tools_arg = rec.cmd[rec.cmd.index("--tools") + 1].split(",")
+    assert str(project) in tools_arg
+    # A content-addressed subdir of the ram dir is on the path.
+    assert any(p.startswith(str(ramdir)) for p in tools_arg)
 
 
 # ---------------------------------------------------------------------

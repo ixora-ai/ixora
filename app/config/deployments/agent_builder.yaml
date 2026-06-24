@@ -1,11 +1,11 @@
-# Agent Builder — the conversational agent-creation surface only.
+# IBM i Studio Agent — the conversational agent-creation surface only.
 #
 # Resolves: ibmi-agent-builder (no dependencies). Use this profile to drive the
 # /studio chat and build / reconfigure custom IBM i agents.
 #
-# IXORA_ENABLE_BUILDER defaults to true, so the ibmi-agent-builder module is
-# registered (app/registry.py) and USER_TOOLS_DIR is created (agents/config.py)
-# without extra config. Set IXORA_ENABLE_BUILDER=false to opt out.
+# IXORA_ENABLE_BUILDER defaults to true, so the ibmi-agent-builder module
+# (agents/ibmi_studio_agent.py) is registered (app/registry.py) without extra
+# config. Set IXORA_ENABLE_BUILDER=false to opt out.
 #
 #   IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/agent_builder.yaml \
 #     uvicorn app.main:app

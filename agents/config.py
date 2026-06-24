@@ -13,6 +13,7 @@ by agent modules.
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -127,6 +128,16 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 ENABLE_BUILDER = settings.features.enable_builder
 USER_TOOLS_DIR = settings.tools.user_tools_dir
 PROJECT_TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
+# RAM-backed dir where DB-stored custom tool YAML is materialized just-in-time
+# for the ``ibmi`` CLI (which reads tools only from a filesystem path). Prefer
+# tmpfs (``/dev/shm``) on Linux/containers; fall back to the OS temp dir on
+# hosts without it (e.g. macOS dev).
+_SHM_DIR = Path("/dev/shm")
+IBMI_TOOLS_RAMDIR = (
+    _SHM_DIR / "ixora-ibmi-tools"
+    if _SHM_DIR.is_dir()
+    else Path(tempfile.gettempdir()) / "ixora-ibmi-tools"
+)
 # Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
 IBMI_CLI = settings.tools.ibmi_cli
 IBMI_CLI_TIMEOUT = settings.tools.ibmi_cli_timeout

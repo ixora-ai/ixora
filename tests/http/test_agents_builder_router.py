@@ -17,10 +17,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import agents.tools.builder as builder_mod
+import agents.tools.ibmi_studio_shared as shared_mod
 import app.agents_builder_router as router_mod
 import registry.databases as databases_mod
-from agents.tools.builder import _IBMI_CLI_TOOLS
+from agents.tools.ibmi_studio_shared import _IBMI_CLI_TOOLS
 
 _MODEL = "anthropic:claude-sonnet-4-6"
 _INLINE_TOOL = {
@@ -36,9 +36,9 @@ _INLINE_TOOL = {
 
 @pytest.fixture
 def tools_dir(tmp_path, monkeypatch):
-    """Point both modules' USER_TOOLS_DIR at a temp dir (same object in prod)."""
+    """Point every module's USER_TOOLS_DIR at a temp dir (same object in prod)."""
     monkeypatch.setattr(router_mod, "USER_TOOLS_DIR", tmp_path)
-    monkeypatch.setattr(builder_mod, "USER_TOOLS_DIR", tmp_path)
+    monkeypatch.setattr(shared_mod, "USER_TOOLS_DIR", tmp_path)
     return tmp_path
 
 
@@ -309,7 +309,7 @@ def test_create_with_unknown_knowledge_400(client, monkeypatch, known_knowledge)
 # --------------------------------------------------------------------------
 
 
-def test_inline_tool_written_and_scoped(client, monkeypatch, tools_dir):
+def test_inline_tool_stored_in_config_and_scoped(client, monkeypatch, tools_dir):
     db = mock_db(monkeypatch, existing=None)
     resp = client.post(
         "/agents:apply",
@@ -323,12 +323,15 @@ def test_inline_tool_written_and_scoped(client, monkeypatch, tools_dir):
     assert resp.status_code == 200, resp.text
     assert resp.json()["tools_written"] == 1
 
-    written = tools_dir / "jobs" / "tools.yaml"
-    assert written.is_file()
-    assert "long_running_sql" in written.read_text()
-
+    # Custom tools travel in the config, not on disk.
+    assert not (tools_dir / "jobs" / "tools.yaml").exists()
     cfg = db.create_component_with_config.call_args.kwargs["config"]
-    assert "long_running_sql" in cfg["dependencies"]["ibmi_extra_tools"]
+    deps = cfg["dependencies"]
+    assert "long_running_sql" in deps["ibmi_extra_tools"]
+    assert "long_running_sql" in deps["ibmi_tools"]
+    # No durable path reference and no credential-shaped placeholders in the DB.
+    assert "ibmi_tools_dir" not in deps
+    assert "${DB2i_" not in deps["ibmi_tools"]
 
 
 def test_invalid_tool_yaml_400(client, monkeypatch):
