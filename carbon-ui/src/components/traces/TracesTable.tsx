@@ -1,18 +1,8 @@
 'use client'
 
 import React from 'react'
-import {
-  DataTable,
-  DataTableSkeleton,
-  Table,
-  TableHead,
-  TableRow,
-  TableHeader,
-  TableBody,
-  TableCell,
-  TableContainer,
-  Tag
-} from '@carbon/react'
+import { DataTableSkeleton, Tag } from '@carbon/react'
+import { DataTableShell } from '@/components/common/DataTableShell'
 import { useStore } from '@/store'
 import type { TraceSessionStats } from '@/types/traces'
 
@@ -122,113 +112,44 @@ export function TracesTable({ sessions, loading, totalCount }: TracesTableProps)
           Showing {totalShowing} of {total} session{total !== 1 ? 's' : ''}
         </p>
       )}
-      {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-      <DataTable rows={rows as any} headers={TABLE_HEADERS}>
-        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-        {(renderProps: any) => {
-          const {
-            rows: tableRows,
-            headers,
-            getHeaderProps,
-            getRowProps,
-            getTableProps,
-            getTableContainerProps
-          } = renderProps
-
-          return (
-            <TableContainer {...getTableContainerProps()}>
-              <Table {...getTableProps()} aria-label="Trace sessions table">
-                <TableHead>
-                  <TableRow>
-                    {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                    {headers.map((header: any) => {
-                      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                      const { key: _k, ...headerProps } = getHeaderProps({ header })
-                      return (
-                        <TableHeader key={header.key} {...headerProps}>
-                          {header.header}
-                        </TableHeader>
-                      )
-                    })}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {(
-                    tableRows as Array<{
-                      id: string
-                      cells: Array<{ id: string; value: unknown; info: { header: string } }>
-                    }>
-                  ).length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={TABLE_HEADERS.length}
-                        style={{
-                          textAlign: 'center',
-                          padding: '2rem',
-                          color: 'var(--cds-text-secondary)'
-                        }}
-                      >
-                        No trace sessions found
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    (
-                      tableRows as Array<{
-                        id: string
-                        cells: Array<{
-                          id: string
-                          value: unknown
-                          info: { header: string }
-                        }>
-                      }>
-                    ).map((row) => {
-                      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                      const { key: _k, ...rowProps } = getRowProps({ row })
-                      return (
-                        <TableRow
-                          key={row.id}
-                          {...rowProps}
-                          onClick={() => handleRowClick(row.id)}
-                          style={{ cursor: 'pointer' }}
-                        >
-                        {row.cells.map((cell) => (
-                          <TableCell key={cell.id}>
-                            {cell.info.header === 'session_id' ? (
-                              <span
-                                style={{
-                                  fontFamily: 'var(--cds-code-01-font-family, monospace)',
-                                  fontSize: '0.75rem'
-                                }}
-                              >
-                                {String(cell.value ?? '').slice(0, 12)}
-                                {String(cell.value ?? '').length > 12 ? '...' : ''}
-                              </span>
-                            ) : cell.info.header === 'total_traces' ? (
-                              <Tag type="blue" size="sm">
-                                {String(cell.value ?? '0')}
-                              </Tag>
-                            ) : cell.info.header === 'first_trace_at' ||
-                              cell.info.header === 'last_trace_at' ? (
-                              <span style={{ color: 'var(--cds-text-secondary)', fontSize: '0.875rem' }}>
-                                {formatDate(cell.value as string)}
-                              </span>
-                            ) : (
-                              <span style={{ color: 'var(--cds-text-secondary)' }}>
-                                {String(cell.value ?? '-')}
-                              </span>
-                            )}
-                          </TableCell>
-                        ))}
-                        </TableRow>
-                      )
-                    })
-                  )}
-                </TableBody>
-              </Table>
-            </TableContainer>
+      <DataTableShell
+        rows={rows}
+        headers={TABLE_HEADERS}
+        ariaLabel="Trace sessions table"
+        emptyLabel="No trace sessions found"
+        onRowClick={handleRowClick}
+        renderCell={(cell) =>
+          cell.info.header === 'session_id' ? (
+            <span
+              style={{
+                fontFamily: 'var(--cds-code-01-font-family, monospace)',
+                fontSize: '0.75rem'
+              }}
+            >
+              {String(cell.value ?? '').slice(0, 12)}
+              {String(cell.value ?? '').length > 12 ? '...' : ''}
+            </span>
+          ) : cell.info.header === 'total_traces' ? (
+            <Tag type="blue" size="sm">
+              {String(cell.value ?? '0')}
+            </Tag>
+          ) : cell.info.header === 'first_trace_at' ||
+            cell.info.header === 'last_trace_at' ? (
+            <span
+              style={{
+                color: 'var(--cds-text-secondary)',
+                fontSize: '0.875rem'
+              }}
+            >
+              {formatDate(cell.value as string)}
+            </span>
+          ) : (
+            <span style={{ color: 'var(--cds-text-secondary)' }}>
+              {String(cell.value ?? '-')}
+            </span>
           )
-        }}
-      </DataTable>
+        }
+      />
     </>
   )
 }

@@ -11,7 +11,6 @@
 | `shell/CarbonThemeWrapper.tsx` | Bridges `next-themes` to Carbon `<Theme>` (`white` / `g90`) | `children` |
 | `shell/AppHeader.tsx` | Top nav bar with endpoint selector, panel toggles, theme toggle | `isSideNavExpanded`, `onClickSideNavExpand` |
 | `shell/AppSideNav.tsx` | Left rail navigation (Home, Chat, Studio, Knowledge, Memory, Sessions, Traces, Metrics) | `isSideNavExpanded`, `onSideNavBlur?` |
-| `shell/EndpointSelector.tsx` | AgentOS endpoint management panel (add/edit/delete/select) | None (Zustand) |
 
 ---
 
@@ -37,7 +36,6 @@
 | `chat/ChatBlankState.tsx` | Empty state tile when no messages exist | None |
 | `chat/ChatInput.tsx` | Message input with Enter-to-send, stop button during streaming | None |
 | `chat/InlineToolCalls.tsx` | Inline tool call cards with HITL approve/reject | `toolCalls` |
-| `chat/InlineToolCallCard.tsx` | Single tool call card with name, args, result, approval buttons | `toolCall`, `isInProgress`, `isPendingConfirmation`, `onApprove`, `onReject` |
 | `chat/ToolCallPanel.tsx` | Right-side 380px panel listing all session tool calls | None |
 | `chat/ToolCallItem.tsx` | Single `AccordionItem` for a tool call in the panel | `toolCall`, `index` |
 | `chat/SessionsPanel.tsx` | Right-side 320px panel listing chat sessions for current entity | None |

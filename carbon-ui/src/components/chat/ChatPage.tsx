@@ -59,7 +59,6 @@ export default function ChatPage() {
 
   const handleOpenConfig = () => {
     // TODO: Implement config panel
-    console.log('Open config')
   }
 
   return (

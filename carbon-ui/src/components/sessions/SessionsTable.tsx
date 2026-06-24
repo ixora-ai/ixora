@@ -2,25 +2,16 @@
 
 import React from 'react'
 import {
-  DataTable,
   DataTableSkeleton,
-  Table,
-  TableHead,
-  TableRow,
-  TableHeader,
-  TableBody,
-  TableCell,
-  TableContainer,
   TableToolbar,
   TableToolbarContent,
   TableToolbarSearch,
   TableBatchActions,
   TableBatchAction,
-  TableSelectAll,
-  TableSelectRow,
   Tag
 } from '@carbon/react'
 import { TrashCan } from '@carbon/icons-react'
+import { DataTableShell } from '@/components/common/DataTableShell'
 import { useStore } from '@/store'
 import { bulkDeleteSessionsAPI } from '@/api/os'
 import type { SessionEntry } from '@/types/os'
@@ -132,20 +123,17 @@ export function SessionsTable({
           Showing {totalShowing} of {total} session{total !== 1 ? 's' : ''}
         </p>
       )}
-      {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-      <DataTable rows={rows as any} headers={TABLE_HEADERS}>
-        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-        {(renderProps: any) => {
+      <DataTableShell
+        rows={rows}
+        headers={TABLE_HEADERS}
+        ariaLabel="Sessions table"
+        emptyLabel="No sessions found"
+        selectable
+        onRowClick={handleRowClick}
+        renderToolbar={(renderProps) => {
           const {
-            rows: tableRows,
-            headers,
-            getHeaderProps,
-            getRowProps,
-            getTableProps,
             getToolbarProps,
             onInputChange,
-            getTableContainerProps,
-            getSelectionProps,
             getBatchActionProps,
             selectedRows
           } = renderProps
@@ -159,138 +147,60 @@ export function SessionsTable({
             setSelectedSessionIds(new Set(ids))
           }
 
-          const batchProps = getBatchActionProps()
-
           return (
-            <TableContainer {...getTableContainerProps()}>
-              <TableToolbar {...getToolbarProps()}>
-                <TableBatchActions {...batchProps}>
-                  <TableBatchAction
-                    renderIcon={TrashCan}
-                    iconDescription="Delete selected sessions"
-                    onClick={() =>
-                      handleBatchDelete(selectedRows as Array<{ id: string }>)
-                    }
-                    disabled={isDeleting}
-                  >
-                    {isDeleting ? 'Deleting...' : 'Delete'}
-                  </TableBatchAction>
-                </TableBatchActions>
-                <TableToolbarContent>
-                  <TableToolbarSearch
-                    onChange={onInputChange}
-                    placeholder="Search sessions..."
-                  />
-                </TableToolbarContent>
-              </TableToolbar>
-
-              <Table {...getTableProps()} aria-label="Sessions table">
-                <TableHead>
-                  <TableRow>
-                    <TableSelectAll {...getSelectionProps()} />
-                    {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                    {headers.map((header: any) => {
-                      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                      const { key: _k, ...headerProps } = getHeaderProps({
-                        header
-                      })
-                      return (
-                        <TableHeader key={header.key} {...headerProps}>
-                          {header.header}
-                        </TableHeader>
-                      )
-                    })}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {(
-                    tableRows as Array<{
-                      id: string
-                      cells: Array<{
-                        id: string
-                        value: unknown
-                        info: { header: string }
-                      }>
-                    }>
-                  ).length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={TABLE_HEADERS.length + 1}
-                        style={{
-                          textAlign: 'center',
-                          padding: '2rem',
-                          color: 'var(--cds-text-secondary)'
-                        }}
-                      >
-                        No sessions found
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    (
-                      tableRows as Array<{
-                        id: string
-                        cells: Array<{
-                          id: string
-                          value: unknown
-                          info: { header: string }
-                        }>
-                      }>
-                    ).map((row) => {
-                      const { key, ...rowProps } = getRowProps({ row })
-                      return (
-                        <TableRow
-                          key={row.id}
-                          {...rowProps}
-                          onClick={() => handleRowClick(row.id)}
-                          style={{ cursor: 'pointer' }}
-                        >
-                        <TableSelectRow {...getSelectionProps({ row })} />
-                        {row.cells.map((cell) => (
-                          <TableCell key={cell.id}>
-                            {cell.info.header === 'session_name' ? (
-                              <span style={{ fontWeight: 500 }}>
-                                {String(cell.value ?? '')}
-                              </span>
-                            ) : cell.info.header === 'type' ? (
-                              <Tag
-                                type={
-                                  cell.value === 'agent'
-                                    ? 'blue'
-                                    : cell.value === 'team'
-                                      ? 'purple'
-                                      : 'teal'
-                                }
-                                size="sm"
-                              >
-                                {String(cell.value ?? '').toUpperCase()}
-                              </Tag>
-                            ) : cell.info.header === 'created_at' ||
-                              cell.info.header === 'updated_at' ? (
-                              <span
-                                style={{
-                                  color: 'var(--cds-text-secondary)',
-                                  fontSize: '0.875rem'
-                                }}
-                              >
-                                {formatDate(
-                                  cell.value as number | string | undefined
-                                )}
-                              </span>
-                            ) : (
-                              String(cell.value ?? '')
-                            )}
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                      )
-                    })
-                  )}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <TableToolbar {...getToolbarProps()}>
+              <TableBatchActions {...getBatchActionProps()}>
+                <TableBatchAction
+                  renderIcon={TrashCan}
+                  iconDescription="Delete selected sessions"
+                  onClick={() =>
+                    handleBatchDelete(selectedRows as Array<{ id: string }>)
+                  }
+                  disabled={isDeleting}
+                >
+                  {isDeleting ? 'Deleting...' : 'Delete'}
+                </TableBatchAction>
+              </TableBatchActions>
+              <TableToolbarContent>
+                <TableToolbarSearch
+                  onChange={onInputChange}
+                  placeholder="Search sessions..."
+                />
+              </TableToolbarContent>
+            </TableToolbar>
           )
         }}
-      </DataTable>
+        renderCell={(cell) =>
+          cell.info.header === 'session_name' ? (
+            <span style={{ fontWeight: 500 }}>{String(cell.value ?? '')}</span>
+          ) : cell.info.header === 'type' ? (
+            <Tag
+              type={
+                cell.value === 'agent'
+                  ? 'blue'
+                  : cell.value === 'team'
+                    ? 'purple'
+                    : 'teal'
+              }
+              size="sm"
+            >
+              {String(cell.value ?? '').toUpperCase()}
+            </Tag>
+          ) : cell.info.header === 'created_at' ||
+            cell.info.header === 'updated_at' ? (
+            <span
+              style={{
+                color: 'var(--cds-text-secondary)',
+                fontSize: '0.875rem'
+              }}
+            >
+              {formatDate(cell.value as number | string | undefined)}
+            </span>
+          ) : (
+            String(cell.value ?? '')
+          )
+        }
+      />
     </>
   )
 }
