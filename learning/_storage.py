@@ -11,12 +11,35 @@ through ``learning.cli`` or ``learning.factory`` instead.
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import datetime
+from typing import Any, TypedDict, cast
 
 from agno.db.postgres import PostgresDb
 from agno.knowledge import Knowledge
 from agno.knowledge.document import Document
 from agno.vectordb.pgvector import PgVector
+
+
+class KnowledgeRow(TypedDict):
+    """A row from ``list_knowledge`` (the ``ibmi_learned_knowledge`` table)."""
+
+    id: str
+    name: str | None
+    meta_data: dict[str, Any] | None
+    content: str | None
+    created_at: datetime | None
+    updated_at: datetime | None
+
+
+class StructuredRow(TypedDict, total=False):
+    """A structured-learning row from ``list_structured``."""
+
+    learning_id: str
+    learning_type: str
+    namespace: str
+    content: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
 
 
 def _db() -> PostgresDb:
@@ -53,7 +76,7 @@ def _knowledge() -> Knowledge:
 # ---------------------------------------------------------------------------
 
 
-def list_knowledge(limit: int = 20) -> list[dict[str, Any]]:
+def list_knowledge(limit: int = 20) -> list[KnowledgeRow]:
     """List knowledge entries via raw SQL (no embedding needed)."""
     from sqlalchemy import select
 
@@ -71,7 +94,9 @@ def list_knowledge(limit: int = 20) -> list[dict[str, Any]]:
             .order_by(vdb.table.c.created_at.desc())
             .limit(limit)
         )
-        return [dict(r._mapping) for r in sess.execute(stmt).fetchall()]
+        return [
+            cast(KnowledgeRow, dict(r._mapping)) for r in sess.execute(stmt).fetchall()
+        ]
 
 
 def search_knowledge(query: str, limit: int = 10) -> list[Document]:
@@ -82,9 +107,10 @@ def search_knowledge(query: str, limit: int = 10) -> list[Document]:
 def list_structured(
     learning_type: str | None = None,
     limit: int = 20,
-) -> list[dict[str, Any]]:
+) -> list[StructuredRow]:
     """List structured learnings via PostgresDb."""
-    return _db().get_learnings(learning_type=learning_type, limit=limit)
+    rows = _db().get_learnings(learning_type=learning_type, limit=limit)
+    return cast("list[StructuredRow]", rows)
 
 
 def knowledge_stats() -> dict[str, int]:

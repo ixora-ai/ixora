@@ -133,21 +133,21 @@ def cmd_export(args: argparse.Namespace) -> None:
     data: dict[str, Any] = {}
 
     if args.type in ("knowledge", "all"):
-        rows = list_knowledge(limit=99999)
-        for r in rows:
+        k_rows: list[dict[str, Any]] = [dict(r) for r in list_knowledge(limit=99999)]
+        for r in k_rows:
             r.pop("embedding", None)
             for k in ("created_at", "updated_at"):
                 if k in r and r[k] is not None:
                     r[k] = str(r[k])
-        data["knowledge"] = rows
+        data["knowledge"] = k_rows
 
     if args.type in ("structured", "all"):
-        rows = list_structured(limit=99999)
-        for r in rows:
+        s_rows: list[dict[str, Any]] = [dict(r) for r in list_structured(limit=99999)]
+        for r in s_rows:
             for k in ("created_at", "updated_at"):
                 if k in r and r[k] is not None:
                     r[k] = str(r[k])
-        data["structured"] = rows
+        data["structured"] = s_rows
 
     output = json.dumps(data, indent=2, default=str)
     if args.output:
