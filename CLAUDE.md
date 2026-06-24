@@ -4,29 +4,9 @@ Ixora is a multi-agent AI platform for IBM i systems built on **Agno AgentOS** �
 
 Stack: Python 3.12+ (FastAPI/AgentOS) · Next.js 16 frontend (IBM Carbon) · PostgreSQL + pgvector · IBM i MCP server · Docker Compose. Detailed architecture lives in [`docs/architecture.md`](docs/architecture.md).
 
-**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+## Working style
 
-## 1. Think Before Coding
-
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-
-## 2. Simplicity First
-
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+General engineering principles — think before coding, simplicity first, surgical changes, goal-driven verification — live in the always-on user-level guide and are not repeated here. **This file owns platform-specific mechanics;** workspace orientation and cross-repo conventions live in the workspace-root `CLAUDE.md`. Don't restate the same fact in both files.
 
 **When the user says "just X", do only X and stop** — output the literal deliverable, not a generalization of it:
 - Asked to *print/show* a command → print it. Never wrap it in a script or helper.
@@ -34,44 +14,6 @@ Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, sim
 - Asked to make instructions less prescriptive → cut content; don't rewrite into something longer.
 
 If you think more is warranted, propose it in one sentence instead of building it.
-
-## 3. Surgical Changes
-
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
-
-## 4. Goal-Driven Execution
-
-**Define success criteria. Loop until verified.**
-
-Transform tasks into verifiable goals:
-- "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
-- "Refactor X" → "Ensure tests pass before and after"
-
-For multi-step tasks, state a brief plan:
-```
-1. [Step] → verify: [check]
-2. [Step] → verify: [check]
-3. [Step] → verify: [check]
-```
-
-Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
-
----
-
-**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
 
 
 ## Architecture
@@ -84,7 +26,7 @@ carbon-ui (:3000) → agentos-api (:8000) → ibmi-mcp-server (:3010) → IBM i
 
 Components are **agents, teams, workflows, knowledge** — all declared in `app/registry.py` (single source of truth). At startup `app/factory.py` reads `app/config/deployments/full.yaml`, resolves dependencies, and loads modules via `importlib`. `AGENT_ID` must be a simple string assignment at module level (extracted via AST).
 
-The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/system_health.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
+The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/cookbook/system_health.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
 
 `tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `ixora_tools()` → MCP server. Regenerate the JSON after editing any YAML.
 
@@ -101,9 +43,9 @@ docker compose up -d                  # full stack
 docker compose restart agentos-api    # pick up Python edits (uvicorn reload is unreliable for new files / startup modules)
 ```
 
-Healthchecks: `agentos-api` → `http://localhost:8000/healthz`, `ibmi-mcp-server` → `http://localhost:3010/health`, `agentos-db` → `pg_isready -U ai` on `:5432`.
+Healthchecks: `agentos-api` → `http://localhost:8000/health`, `ibmi-mcp-server` → `http://localhost:3010/healthz`, `agentos-db` → `pg_isready -U ai` on `:5432`.
 
-To talk to the **running** AgentOS API — list agents/teams, run them, inspect traces, tail sessions — invoke the **`agno-cli` skill** (`.claude/skills/agno-cli/SKILL.md`). Prefer it over ad-hoc `curl`/`httpx` for status, agent/team runs, and trace inspection.
+To talk to the **running** AgentOS API — list agents/teams, run them, inspect traces, tail sessions — use the **`ixora` CLI** (`ixora agents`, `ixora teams`, `ixora traces`, `ixora sessions`); the **`use-ixora` skill** documents the surface. Prefer it over ad-hoc `curl`/`httpx` for status, agent/team runs, and trace inspection.
 
 The `ixora-cli` (the user-facing CLI in `../ixora-cli/`) bundles both surfaces in one binary as of v0.2.0: lifecycle commands moved under `ixora stack <cmd>` (e.g. `ixora stack install`, `ixora stack system add`), and the agno-cli command tree was ported in at the top level (`ixora agents list`, `ixora traces`, `ixora sessions`, etc.). The `ixora <runtime>` commands resolve their AgentOS target from Ixora's multi-system config in `~/.ixora/` — implicitly when only one system is available, otherwise via `-s, --system <name>`. Per-system optional `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (empty/absent → unauthenticated, the default for local).
 
@@ -129,7 +71,7 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 ## Working in This Repo
 
 **Ground new code in an existing analogous pattern before drafting.** Canonical examples:
-- Agent module → `agents/system_health.py` (two-variant + `ixora_tools()` + `web_tools()` + namespaced learning)
+- Agent module → `agents/cookbook/system_health.py` (two-variant + `ixora_tools()` + `web_tools()` + namespaced learning)
 - Knowledge insertion → `knowledge/security/knowledge_base.py` (correct metadata wiring; path-based inserts that leave metadata NULL are a recurring trap)
 - Auth / MCP wiring → `auth/middleware.py` + `auth/mcp_tokens.py` (RSA + AES-256-GCM credential exchange, 14-branch dispatch)
 
@@ -140,6 +82,12 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 **Act before investigating.** For "how do I" / "add a way to X" / "just do X" requests, take the simplest direct action first; open source or test files only if that fails — asked for a prompt, return the prompt rather than reading the code that consumes it. When a debugging hypothesis or probe stops being productive, stop and confirm direction instead of chasing it; if a run is a dead end, file an issue for the record. And **perform git/ops actions yourself** — when asked to pull, checkout, commit, push, push a tag, or restart a service, run the exact operation and complete the full sequence ("checkout, apply edits, commit" = all three) rather than printing a command for the user. Use the literal verb: `checkout` ≠ `reset` (the global git push-permission rules still apply).
 
 **Validation gate before commit** — `make lint` (ruff format check + ruff check + mypy), `make test-cov` (tier 1 + 3 with the 85% gate), `make test-integration` (tier 2 against `docker compose up -d agentos-db`). The same gates run in CI; a green local pass is the point of confidence.
+
+**Verify against the live local stack — not just the gate.** Before claiming a feature or change works, exercise it end-to-end against the running `docker compose` stack (`docker compose up -d`; `docker compose restart agentos-api` after Python edits; the stack must be healthy first). A green validation gate is **not** end-to-end verification. The only exception is when the user explicitly asks for a sandbox.
+
+**Test agents/teams/workflows through the `ixora` CLI** (`ixora agents run`, `ixora teams run`, `ixora workflows run`) via the `use-ixora` skill — never ad-hoc `curl`, the MCP server, or the raw AgentOS API. Reserve the `ibmi` CLI for IBM i SQL/schema work.
+
+**Commit atomically.** One logical change per commit — never bundle an unrelated refactor with a behavior change. Use conventional-commit prefixes (`feat`/`fix`/`docs`/`chore`/`refactor`); a PR squash is not an excuse for a messy in-PR history.
 
 Other invariants: use `gh` for all GitHub operations, `uv run` for every Python command, regenerate `tools/toolsets.json` after editing any `tools/*.yaml`. `make help` lists every target.
 
