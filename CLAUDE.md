@@ -83,6 +83,12 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 
 **Validation gate before commit** — `make lint` (ruff format check + ruff check + mypy), `make test-cov` (tier 1 + 3 with the 85% gate), `make test-integration` (tier 2 against `docker compose up -d agentos-db`). The same gates run in CI; a green local pass is the point of confidence.
 
+**Verify against the live local stack — not just the gate.** Before claiming a feature or change works, exercise it end-to-end against the running `docker compose` stack (`docker compose up -d`; `docker compose restart agentos-api` after Python edits; the stack must be healthy first). A green validation gate is **not** end-to-end verification. The only exception is when the user explicitly asks for a sandbox.
+
+**Test agents/teams/workflows through the `ixora` CLI** (`ixora agents run`, `ixora teams run`, `ixora workflows run`) via the `use-ixora` skill — never ad-hoc `curl`, the MCP server, or the raw AgentOS API. Reserve the `ibmi` CLI for IBM i SQL/schema work.
+
+**Commit atomically.** One logical change per commit — never bundle an unrelated refactor with a behavior change. Use conventional-commit prefixes (`feat`/`fix`/`docs`/`chore`/`refactor`); a PR squash is not an excuse for a messy in-PR history.
+
 Other invariants: use `gh` for all GitHub operations, `uv run` for every Python command, regenerate `tools/toolsets.json` after editing any `tools/*.yaml`. `make help` lists every target.
 
 ## Key Files
