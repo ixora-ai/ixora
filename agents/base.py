@@ -72,13 +72,15 @@ def get_model(
     return _agno_get_model(model=mid)
 
 
-def get_embedder() -> Any:
+def get_embedder(model_id: str | None = None, provider: str | None = None) -> Any:
     """Create an embedder using project defaults."""
-    if EMBEDDING_PROVIDER == "openai":
+    mid = model_id or EMBEDDING_MODEL
+    prov = provider or EMBEDDING_PROVIDER
+    if prov == "openai":
         from agno.knowledge.embedder.openai import OpenAIEmbedder
 
-        return OpenAIEmbedder(id=EMBEDDING_MODEL)
-    raise ValueError(f"Unsupported embedding provider: {EMBEDDING_PROVIDER}")
+        return OpenAIEmbedder(id=mid)
+    raise ValueError(f"Unsupported embedding provider: {prov}")
 
 
 # Module-level PostgresDb wrapper shared by every agent, team, and workflow.
