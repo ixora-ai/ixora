@@ -35,6 +35,7 @@ from agents.utils.common import (
     SQL_POLICY,
     WEB,
     build_instructions,
+    make_team_member,
 )
 from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
@@ -135,13 +136,7 @@ security_assistant = Agent(
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-security_assistant_team_member = security_assistant.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
+security_assistant_team_member = make_team_member(security_assistant, team_model)
 
 if __name__ == "__main__":
     security_assistant.print_response(

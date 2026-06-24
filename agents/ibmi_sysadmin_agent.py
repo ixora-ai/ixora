@@ -36,6 +36,7 @@ from agents.utils.common import (
     SQL_POLICY,
     WEB,
     build_instructions,
+    make_team_member,
 )
 from agents.utils.knowledge_context import ibmi_docs_instructions, ibmi_docs_tools
 from agents.utils.toolsets import collect_tools, ixora_tools
@@ -127,13 +128,7 @@ sysadmin_agent = Agent(
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-sysadmin_team_member = sysadmin_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
+sysadmin_team_member = make_team_member(sysadmin_agent, team_model)
 
 if __name__ == "__main__":
     sysadmin_agent.print_response(

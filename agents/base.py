@@ -6,9 +6,13 @@ Tool constructors live in ``agents.utils.toolsets``.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agno.models.utils import get_model as _agno_get_model
+
+if TYPE_CHECKING:
+    from agno.knowledge.embedder.base import Embedder
+    from agno.models.base import Model
 
 from agents.config import (
     AGENT_OVERRIDES,
@@ -35,7 +39,7 @@ __all__ = [
 
 def get_model(
     model_id: str | None = None, *, agent_id: str | None = None, team: bool = False
-) -> Any:
+) -> Model | None:
     """Resolve a model via Agno's native factory.
 
     Priority: explicit model_id -> per-agent override in agent_models.yaml -> project default.
@@ -72,7 +76,7 @@ def get_model(
     return _agno_get_model(model=mid)
 
 
-def get_embedder(model_id: str | None = None, provider: str | None = None) -> Any:
+def get_embedder(model_id: str | None = None, provider: str | None = None) -> Embedder:
     """Create an embedder using project defaults."""
     mid = model_id or EMBEDDING_MODEL
     prov = provider or EMBEDDING_PROVIDER

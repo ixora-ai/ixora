@@ -36,6 +36,7 @@ from agents.utils.common import (
     SQL_POLICY,
     WEB,
     build_instructions,
+    make_team_member,
 )
 from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
@@ -124,13 +125,7 @@ work_management_agent = Agent(
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-work_management_team_member = work_management_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
+work_management_team_member = make_team_member(work_management_agent, team_model)
 
 if __name__ == "__main__":
     work_management_agent.print_response(

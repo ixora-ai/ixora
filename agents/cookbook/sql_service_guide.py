@@ -41,6 +41,7 @@ from agents.utils.common import (
     SQL_POLICY,
     WEB,
     build_instructions,
+    make_team_member,
 )
 from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
@@ -129,13 +130,7 @@ sql_service_guide_agent = Agent(
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-sql_service_guide_team_member = sql_service_guide_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
+sql_service_guide_team_member = make_team_member(sql_service_guide_agent, team_model)
 
 if __name__ == "__main__":
     sql_service_guide_agent.print_response(

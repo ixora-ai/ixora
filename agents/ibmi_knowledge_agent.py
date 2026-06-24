@@ -27,6 +27,7 @@ from agents.utils.common import (
     LEARNING,
     WEB,
     build_instructions,
+    make_team_member,
 )
 from agents.utils.toolsets import collect_tools
 from agents.utils.web_context import web_tools
@@ -123,13 +124,7 @@ knowledge_agent = Agent(
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-knowledge_agent_team_member = knowledge_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
+knowledge_agent_team_member = make_team_member(knowledge_agent, team_model)
 
 if __name__ == "__main__":
     knowledge_agent.print_response(

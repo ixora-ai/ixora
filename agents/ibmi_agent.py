@@ -31,6 +31,7 @@ from agents.utils.common import (
     SQL_POLICY,
     WEB,
     build_instructions,
+    make_team_member,
 )
 from agents.utils.knowledge_context import ibmi_docs_instructions, ibmi_docs_tools
 from agents.utils.toolsets import collect_tools, ixora_tools
@@ -110,13 +111,7 @@ ibmi_assistant = Agent(
 # Team Member Variant (deep copy, lighter model)
 # =============================================================================
 
-ibmi_assistant_team_member = ibmi_assistant.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
+ibmi_assistant_team_member = make_team_member(ibmi_assistant, team_model)
 
 if __name__ == "__main__":
     ibmi_assistant.print_response(

@@ -5,7 +5,7 @@
       {
         "id": "ibmi-agent",
         "label": "IBM i Agent",
-        "description": "Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs PASE / CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed.",
+        "description": "Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed.",
         "dependencies": [
           {
             "kind": "knowledge",

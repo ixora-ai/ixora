@@ -6,8 +6,13 @@ by ALL agents. Import and compose them in each agent's instructions.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agents.utils.web_context import web_instructions
+
+if TYPE_CHECKING:
+    from agno.agent import Agent
+    from agno.models.base import Model
 
 INSTRUCTIONS_DIR = Path(__file__).resolve().parent.parent / "instructions"
 
@@ -16,6 +21,22 @@ def load_instructions(agent_id: str) -> str:
     """Load core mission instructions from agents/instructions/{agent_id}.md."""
     path = INSTRUCTIONS_DIR / f"{agent_id}.md"
     return path.read_text()
+
+
+def make_team_member(agent: "Agent", team_model: "Model | None") -> "Agent":
+    """Deep-copy an agent into its team-member variant.
+
+    Swaps in the lighter ``team_model``, reuses the agent's own description as
+    its ``role``, and clears ``id`` (``id=None``) so the variant does not
+    collide with the standalone agent during AgentOS registration.
+    """
+    return agent.deep_copy(
+        update={
+            "model": team_model,
+            "role": agent.description,
+            "id": None,
+        }
+    )
 
 
 # =============================================================================
