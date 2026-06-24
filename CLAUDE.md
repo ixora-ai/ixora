@@ -84,7 +84,7 @@ carbon-ui (:3000) → agentos-api (:8000) → ibmi-mcp-server (:3010) → IBM i
 
 Components are **agents, teams, workflows, knowledge** — all declared in `app/registry.py` (single source of truth). At startup `app/factory.py` reads `app/config/deployments/full.yaml`, resolves dependencies, and loads modules via `importlib`. `AGENT_ID` must be a simple string assignment at module level (extracted via AST).
 
-The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/system_health.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
+The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/cookbook/system_health.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
 
 `tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `ixora_tools()` → MCP server. Regenerate the JSON after editing any YAML.
 
@@ -101,9 +101,9 @@ docker compose up -d                  # full stack
 docker compose restart agentos-api    # pick up Python edits (uvicorn reload is unreliable for new files / startup modules)
 ```
 
-Healthchecks: `agentos-api` → `http://localhost:8000/healthz`, `ibmi-mcp-server` → `http://localhost:3010/health`, `agentos-db` → `pg_isready -U ai` on `:5432`.
+Healthchecks: `agentos-api` → `http://localhost:8000/health`, `ibmi-mcp-server` → `http://localhost:3010/healthz`, `agentos-db` → `pg_isready -U ai` on `:5432`.
 
-To talk to the **running** AgentOS API — list agents/teams, run them, inspect traces, tail sessions — invoke the **`agno-cli` skill** (`.claude/skills/agno-cli/SKILL.md`). Prefer it over ad-hoc `curl`/`httpx` for status, agent/team runs, and trace inspection.
+To talk to the **running** AgentOS API — list agents/teams, run them, inspect traces, tail sessions — use the **`ixora` CLI** (`ixora agents`, `ixora teams`, `ixora traces`, `ixora sessions`); the **`use-ixora` skill** documents the surface. Prefer it over ad-hoc `curl`/`httpx` for status, agent/team runs, and trace inspection.
 
 The `ixora-cli` (the user-facing CLI in `../ixora-cli/`) bundles both surfaces in one binary as of v0.2.0: lifecycle commands moved under `ixora stack <cmd>` (e.g. `ixora stack install`, `ixora stack system add`), and the agno-cli command tree was ported in at the top level (`ixora agents list`, `ixora traces`, `ixora sessions`, etc.). The `ixora <runtime>` commands resolve their AgentOS target from Ixora's multi-system config in `~/.ixora/` — implicitly when only one system is available, otherwise via `-s, --system <name>`. Per-system optional `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (empty/absent → unauthenticated, the default for local).
 
@@ -129,7 +129,7 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 ## Working in This Repo
 
 **Ground new code in an existing analogous pattern before drafting.** Canonical examples:
-- Agent module → `agents/system_health.py` (two-variant + `ixora_tools()` + `web_tools()` + namespaced learning)
+- Agent module → `agents/cookbook/system_health.py` (two-variant + `ixora_tools()` + `web_tools()` + namespaced learning)
 - Knowledge insertion → `knowledge/security/knowledge_base.py` (correct metadata wiring; path-based inserts that leave metadata NULL are a recurring trap)
 - Auth / MCP wiring → `auth/middleware.py` + `auth/mcp_tokens.py` (RSA + AES-256-GCM credential exchange, 14-branch dispatch)
 
