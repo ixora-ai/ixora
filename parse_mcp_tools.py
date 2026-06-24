@@ -18,12 +18,27 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 import yaml  # type: ignore[import-untyped]
 
 # Schema is bundled in the tools directory
 DEFAULT_SCHEMA_PATH = Path("tools/sql-tools-config.schema.json")
+
+
+class ToolsetEntry(TypedDict):
+    """Shape of a single toolset entry in ``tools/toolsets.json``.
+
+    Shared contract between this producer and the ``agents.utils.tools``
+    consumer so the two cannot drift. Every entry has ``tools`` and
+    ``source``; metadata fields are optional.
+    """
+
+    tools: list[str]
+    source: str
+    title: NotRequired[str]
+    description: NotRequired[str]
+    tool_metadata: NotRequired[dict[str, dict[str, Any]]]
 
 
 def validate_yaml_file(data: dict, schema: dict, filename: str) -> list[str]:
@@ -47,7 +62,7 @@ def validate_yaml_file(data: dict, schema: dict, filename: str) -> list[str]:
 
 def parse_yaml_tools(
     tools_dir: Path, schema: dict | None = None
-) -> tuple[dict, list[str]]:
+) -> tuple[dict[str, ToolsetEntry], list[str]]:
     """
     Parse all YAML files in tools_dir and extract toolset-to-tool mappings.
 
@@ -68,7 +83,7 @@ def parse_yaml_tools(
         }
     }
     """
-    toolsets: dict[str, dict[str, Any]] = {}
+    toolsets: dict[str, ToolsetEntry] = {}
     all_errors: list[str] = []
 
     yaml_files = sorted(tools_dir.glob("*.yaml")) + sorted(tools_dir.glob("*.yml"))
@@ -127,7 +142,7 @@ def parse_yaml_tools(
                 t for t in tools_list if isinstance(t, str) and not t.startswith("#")
             ]
 
-            entry: dict[str, Any] = {
+            entry: ToolsetEntry = {
                 "tools": tools_list,
                 "source": yaml_file.name,
             }
@@ -154,7 +169,7 @@ def parse_yaml_tools(
     return toolsets, all_errors
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Parse and validate MCP tool YAML files into a consolidated JSON mapping"
     )

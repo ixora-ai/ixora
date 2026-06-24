@@ -6,10 +6,10 @@ Run `python parse_mcp_tools.py` to regenerate tools/toolsets.json after
 editing any YAML file.
 
 Usage:
-    from agents.utils.tools import get_toolset, get_toolsets
+    from agents.utils.tools import get_toolsets
 
     # Single toolset
-    MCPTools(include_tools=get_toolset("performance"))
+    MCPTools(include_tools=get_toolsets("performance"))
 
     # Combine multiple toolsets (deduplicated, order-preserving)
     MCPTools(include_tools=get_toolsets("security_vulnerability_assessment", "security_audit"))
@@ -17,7 +17,9 @@ Usage:
 
 import json
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import Any, TypedDict
+
+from parse_mcp_tools import ToolsetEntry
 
 
 class ToolInventoryEntry(TypedDict):
@@ -27,25 +29,11 @@ class ToolInventoryEntry(TypedDict):
     description: str
 
 
-class _ToolsetEntry(TypedDict):
-    """Shape of a single toolset entry in ``tools/toolsets.json``.
-
-    Mirrors the structure produced by ``parse_mcp_tools.py``: every entry
-    has ``tools`` and ``source``; metadata fields are optional.
-    """
-
-    tools: list[str]
-    source: str
-    title: NotRequired[str]
-    description: NotRequired[str]
-    tool_metadata: NotRequired[dict[str, dict[str, Any]]]
-
-
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _TOOLSETS_FILE = _PROJECT_ROOT / "tools" / "toolsets.json"
 
 try:
-    _TOOLSETS: dict[str, _ToolsetEntry] = json.loads(_TOOLSETS_FILE.read_text())
+    _TOOLSETS: dict[str, ToolsetEntry] = json.loads(_TOOLSETS_FILE.read_text())
 except FileNotFoundError as exc:
     raise RuntimeError(
         f"Toolsets manifest not found at {_TOOLSETS_FILE}. "
@@ -54,35 +42,15 @@ except FileNotFoundError as exc:
     ) from exc
 
 
-def get_toolset(name: str) -> list[str]:
-    """Get tool names for a toolset. Raises KeyError if not found."""
-    return list(_TOOLSETS[name]["tools"])
-
-
-def get_toolset_inventory(name: str) -> list[ToolInventoryEntry]:
-    """Get tool entries (name + description) for a toolset.
-
-    Reads descriptions from ``tool_metadata`` in ``toolsets.json``. Falls
-    back to an empty string when a tool has no recorded description.
-    Raises ``KeyError`` if the toolset is not found.
-    """
-    toolset = _TOOLSETS[name]
-    metadata = toolset.get("tool_metadata", {})
-    return [
-        ToolInventoryEntry(
-            name=tool,
-            description=metadata.get(tool, {}).get("description", ""),
-        )
-        for tool in toolset["tools"]
-    ]
-
-
 def get_toolsets(*names: str) -> list[str]:
-    """Combine multiple toolsets into a single deduplicated tool list."""
+    """Combine multiple toolsets into a single deduplicated tool list.
+
+    Raises ``KeyError`` if a toolset is not found.
+    """
     seen = set()
     result = []
     for name in names:
-        for tool in get_toolset(name):
+        for tool in _TOOLSETS[name]["tools"]:
             if tool not in seen:
                 seen.add(tool)
                 result.append(tool)
@@ -92,36 +60,32 @@ def get_toolsets(*names: str) -> list[str]:
 def get_toolsets_inventory(*names: str) -> list[ToolInventoryEntry]:
     """Combine multiple toolsets into a single deduplicated inventory.
 
+    Each entry is ``{name, description}``; descriptions come from
+    ``tool_metadata`` in ``toolsets.json`` (empty string when absent).
     Deduplication is by tool name (first occurrence wins), preserving
     input order across toolsets. Mirrors ``get_toolsets`` semantics.
+    Raises ``KeyError`` if a toolset is not found.
     """
     seen: set[str] = set()
     result: list[ToolInventoryEntry] = []
     for name in names:
-        for entry in get_toolset_inventory(name):
-            if entry["name"] not in seen:
-                seen.add(entry["name"])
-                result.append(entry)
+        toolset = _TOOLSETS[name]
+        metadata = toolset.get("tool_metadata", {})
+        for tool in toolset["tools"]:
+            if tool not in seen:
+                seen.add(tool)
+                result.append(
+                    ToolInventoryEntry(
+                        name=tool,
+                        description=metadata.get(tool, {}).get("description", ""),
+                    )
+                )
     return result
 
 
 def list_toolsets() -> list[str]:
     """Return all available toolset names."""
     return list(_TOOLSETS.keys())
-
-
-def get_toolset_metadata(name: str) -> dict[str, Any]:
-    """Return ``{name, title, description, tool_count}`` for a toolset.
-
-    Raises ``KeyError`` if the toolset is not found.
-    """
-    entry = _TOOLSETS[name]
-    return {
-        "name": name,
-        "title": entry.get("title", ""),
-        "description": entry.get("description", ""),
-        "tool_count": len(entry.get("tools", [])),
-    }
 
 
 def get_toolset_raw(name: str) -> dict[str, Any]:
@@ -136,8 +100,10 @@ def get_toolset_raw(name: str) -> dict[str, Any]:
 def get_toolsets_metadata(*names: str) -> list[dict[str, Any]]:
     """Combine multiple toolsets into a deduplicated metadata list.
 
+    Each entry is ``{name, title, description, tool_count}``.
     First-occurrence wins; input order preserved. Mirrors
-    ``get_toolsets`` semantics.
+    ``get_toolsets`` semantics. Raises ``KeyError`` if a toolset is
+    not found.
     """
     seen: set[str] = set()
     result: list[dict[str, Any]] = []
@@ -145,5 +111,13 @@ def get_toolsets_metadata(*names: str) -> list[dict[str, Any]]:
         if name in seen:
             continue
         seen.add(name)
-        result.append(get_toolset_metadata(name))
+        entry = _TOOLSETS[name]
+        result.append(
+            {
+                "name": name,
+                "title": entry.get("title", ""),
+                "description": entry.get("description", ""),
+                "tool_count": len(entry.get("tools", [])),
+            }
+        )
     return result
