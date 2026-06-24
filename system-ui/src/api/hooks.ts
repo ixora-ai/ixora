@@ -7,21 +7,9 @@ import type {
   CreateKeyRequest,
   CreateKeyResponse,
   KeyResponse,
-  MeResponse,
   TestConnectionResponse,
   UpdateConnectionRequest,
 } from "./types";
-
-// ── Identity ────────────────────────────────────────────────────────────
-
-export function useMe(enabled = true) {
-  return useQuery<MeResponse>({
-    queryKey: ["me"],
-    queryFn: () => apiFetch("/auth/me"),
-    enabled,
-    retry: false,
-  });
-}
 
 // ── Connections (user-scoped) ───────────────────────────────────────────
 
