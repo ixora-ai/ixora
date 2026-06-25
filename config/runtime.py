@@ -22,6 +22,14 @@ class RuntimeSettings(BaseSettings):
     cors_origins_raw: str = Field(default="*", alias="CORS_ORIGINS")
     data_dir: str = Field(default="/data", alias="DATA_DIR")
 
+    # AgentOS scheduler dispatches via an in-process loopback HTTP call to the
+    # server's own API, so this must point at the *internal* uvicorn port
+    # (8000), not the host-published port. Correct as-is for local and remote
+    # deploys; override only if the internal bind ever changes.
+    scheduler_base_url: str = Field(
+        default="http://127.0.0.1:8000", alias="IXORA_SCHEDULER_BASE_URL"
+    )
+
     deployment_config: str = Field(
         default="app/config/deployments/full.yaml",
         alias="IAASSIST_DEPLOYMENT_CONFIG",

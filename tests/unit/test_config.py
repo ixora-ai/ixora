@@ -104,6 +104,26 @@ def test_features_bool_coercion(monkeypatch: pytest.MonkeyPatch) -> None:
         assert FeatureFlags().a2a_interface is False
 
 
+def test_scheduler_flag_defaults_on_and_coerces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("IXORA_SCHEDULER", raising=False)
+    assert FeatureFlags().scheduler is True
+    for value in ("false", "0", "no", ""):
+        monkeypatch.setenv("IXORA_SCHEDULER", value)
+        assert FeatureFlags().scheduler is False
+    for value in ("true", "1", "yes"):
+        monkeypatch.setenv("IXORA_SCHEDULER", value)
+        assert FeatureFlags().scheduler is True
+
+
+def test_scheduler_base_url_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("IXORA_SCHEDULER_BASE_URL", raising=False)
+    assert RuntimeSettings().scheduler_base_url == "http://127.0.0.1:8000"
+    monkeypatch.setenv("IXORA_SCHEDULER_BASE_URL", "http://127.0.0.1:9999")
+    assert RuntimeSettings().scheduler_base_url == "http://127.0.0.1:9999"
+
+
 def test_runtime_cors_origins_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CORS_ORIGINS", "https://a.com, https://b.com,")
     assert RuntimeSettings().cors_origins == ["https://a.com", "https://b.com"]
