@@ -105,6 +105,8 @@ def create_agent_os(
     tracing: bool = True,
     enable_mcp_server: bool = True,
     a2a_interface: bool = False,
+    scheduler: bool = False,
+    scheduler_base_url: str | None = None,
     base_app: FastAPI | None = None,
 ) -> tuple[AgentOS, DeploymentSelection]:
     """Create an AgentOS instance for one logical deployment group.
@@ -151,6 +153,11 @@ def create_agent_os(
         "config": config_path,
         "enable_mcp_server": enable_mcp_server,
         "a2a_interface": a2a_interface,
+        # Start the agno cron scheduler poller (off by default; only the
+        # single-instance app.main entrypoint opts in). scheduler_base_url is
+        # an internal loopback to this server's own API — see config/runtime.py.
+        "scheduler": scheduler,
+        "scheduler_base_url": scheduler_base_url,
         # Owns asetup/aclose for every IxoraToolsetProvider that any
         # loaded agent module registered via as_context_provider().
         # Combined with AgentOS's other lifespans by agno's

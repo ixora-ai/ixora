@@ -60,6 +60,7 @@ base_app.include_router(agents_builder_router)
 # ============================================================================
 deployment_config_path = settings.runtime.deployment_config
 a2a_interface = settings.features.a2a_interface
+scheduler = settings.features.scheduler
 agent_os, _deployment = create_agent_os(
     name="AgentOS",
     deployment_config_path=deployment_config_path,
@@ -67,6 +68,8 @@ agent_os, _deployment = create_agent_os(
     tracing=True,
     enable_mcp_server=True,
     a2a_interface=a2a_interface,
+    scheduler=scheduler,
+    scheduler_base_url=settings.runtime.scheduler_base_url,
     base_app=base_app,
 )
 
