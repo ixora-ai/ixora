@@ -61,6 +61,19 @@ EXEMPT_PREFIXES = (
     "/redoc",
 )
 
+# Path suffixes that never require authentication. The multi-instance app
+# (``app.multi_main``) mounts each AgentOS instance under a prefix (e.g.
+# ``/full``), so its built-in liveness routes surface as ``/full/health``,
+# ``/full/healthz``, ``/full/status`` rather than the bare paths above. Match
+# these by suffix so health probes pass regardless of mount prefix. The leading
+# ``/`` anchors the match to a path segment boundary (``/full/health`` matches,
+# ``/agents/myhealth`` does not).
+EXEMPT_SUFFIXES = (
+    "/health",
+    "/healthz",
+    "/status",
+)
+
 # Throttle touch_last_connected to at most once per 5 minutes per connection
 _TOUCH_INTERVAL_SECONDS = 300
 # Bound _last_touch dict to prevent unbounded memory growth
@@ -269,7 +282,11 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         path = request.url.path.rstrip("/")
-        if path in EXEMPT_PATHS or path.startswith(EXEMPT_PREFIXES):
+        if (
+            path in EXEMPT_PATHS
+            or path.startswith(EXEMPT_PREFIXES)
+            or path.endswith(EXEMPT_SUFFIXES)
+        ):
             return await call_next(request)
 
         if request.method == "OPTIONS":
