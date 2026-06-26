@@ -75,15 +75,14 @@ Two edits. Zero agent changes. Agno's extractor uses the dataclass metadata to p
 
 ### 2. Change namespace strategy
 
-`resolve_namespace()` in `factory.py` is the single resolution point. Phase 1 returns the literal `"ibmi"`; phase 2 will read the auth contextvar:
+`resolve_namespace()` in `factory.py` is the single resolution point. It reads the per-request `mcp_memory_namespace` contextvar (set by the auth middleware) and falls back to `"ibmi"`:
 
 ```python
 def resolve_namespace() -> str:
-    conn_id = mcp_connection_id.get(None)  # from auth/context.py
-    return f"system:{conn_id}" if conn_id else "ibmi"
+    return mcp_memory_namespace.get() or "ibmi"
 ```
 
-One function. Zero agent changes.
+One function. Zero agent changes. See [Per-system namespace resolution](#per-system-namespace-resolution) for how `MCP_AUTH_MODE=ibmi` threads this through every learning write.
 
 ### 3. Adjust per-store mode or instructions
 
@@ -112,6 +111,14 @@ learning = get_learning(
 ```
 
 One agent. One line. Everyone else keeps `get_learning()`.
+
+## Per-system namespace resolution
+
+Under `MCP_AUTH_MODE=ibmi`, learnings are partitioned per IBM i system. `resolve_namespace()` reads the per-request `mcp_memory_namespace` contextvar — the scope key the auth middleware derives from the selected connection (its explicit `memory_namespace`, or `system:<connection_id>` in `per_system` mode) — and falls back to `"ibmi"`. See [Per-System Memory & Learning Isolation](../auth/README.md#per-system-memory--learning-isolation) for how the scope key is computed.
+
+Agno never threads a per-request namespace into its entry methods, so a thin `IxoraLearningMachine(LearningMachine)` subclass injects `resolve_namespace()` into the six methods agno calls — `build_context`/`abuild_context`, `get_tools`/`aget_tools`, `process`/`aprocess` — partitioning the `agno_learnings.namespace` column without touching agent code. The dataclass `namespace` field is left intact so registry `to_dict`/`from_dict` rehydration round-trips unchanged.
+
+**Async vs. sync write path.** On the async serving path `aprocess` runs via `asyncio.create_task`, which copies the contextvar into the run task — so writes resolve to the per-system namespace. The synchronous `process` path runs in the `agno-bg` worker thread with an empty context and falls back to `"ibmi"`; that path is only reached from the local `cli.py` loop and tests, where the namespace is `"ibmi"` anyway.
 
 ## CLI
 

@@ -41,6 +41,46 @@ uv run connections create \
 uv run connections test <connection-id>
 ```
 
+## Per-System Memory & Learning Isolation
+
+When `MCP_AUTH_MODE=ibmi`, a single deployment can hold many IBM i connection profiles and isolate agent memory and learnings per system.
+
+- **Selecting a connection per request.** Send `X-System-Connection: <name|uuid>` on `agents run` / `teams run` to route that request to a specific connection (resolved in `middleware.py::_resolve_mcp_connection`). This is distinct from the CLI's `--system`, which selects the AgentOS *instance*.
+- **Scope key.** Each connection carries an optional `system_connections.memory_namespace`. The global `IXORA_MEMORY_SCOPE` (`per_system` default, or `shared`) sets the fallback. Per request:
+  `scope_key = memory_namespace OR ("system:<connection_id>" if per_system else "ibmi")`.
+  So a null namespace isolates by connection id; the same `memory_namespace` on two profiles makes them share one brain; `IXORA_MEMORY_SCOPE=shared` puts everyone back on the legacy `"ibmi"` namespace.
+- **Two isolation axes.**
+  - *Learnings* partition by the `agno_learnings.namespace` column — `learning/factory.py::resolve_namespace()` reads the scope key from a contextvar (see [Learning](../docs/learning.md#per-system-namespace-resolution)).
+  - *Agentic memory / sessions* (`agno_memories`) have no namespace column, so in `per_system` mode the middleware folds `request.state.user_id` to `"<api_key_id>:<scope_key>"`. No schema change.
+
+### Single-User Local Bootstrap
+
+For a one-person local setup, set `IXORA_LOCAL_SINGLE_USER=true` and `AUTH_MASTER_KEY=<key>`; `service.py::bootstrap_local_user` seeds one admin key named `local`. This is wired in `compose.auth.yaml`:
+
+```bash
+docker compose -f compose.yaml -f compose.auth.yaml up -d
+```
+
+### Managing Connection Namespaces
+
+`memory_namespace` is part of the `/auth/connections` create/update/response payloads and the admin CLI:
+
+```bash
+uv run connections create --name prod --host ... --user ... --memory-namespace shared-prod
+uv run connections update <id> --memory-namespace shared-prod
+```
+
+### Built / Studio Agents
+
+Built and Studio agents run their IBM i tools through the connection-aware CLI execution backend: in `ibmi` mode it injects the selected connection's credentials as `DB2i_HOST/USER/PASS` and skips `--system`. Their **agentic memory is isolated per system**, but **per-system learning is deferred** (they have no LearningMachine yet). Two deployment constraints:
+
+- **Port 8076 only (v1).** The bundled `ibmi` CLI's legacy-env path hardcodes port 8076; a routed connection on another port won't work until the upstream `@ibm/ibmi-cli` `DB2_PORT` patch lands.
+- **No competing connection source.** The deployment must not mount `~/.ibmi` with a default system and must not set `IBMI_SYSTEM` (both outrank `DB2i_*`). The CLI-generated compose for `ibmi` mode omits these, and the backend defensively drops `IBMI_SYSTEM` when routing.
+
+### Back-Compat & Migration
+
+Default `none` mode is unchanged: no contextvars are set, `user_id` is not folded, and the namespace stays `"ibmi"`. The `memory_namespace` column is additive (NULL default). **Migration warning:** flipping a live deployment from `shared` to `per_system` changes the effective `user_id` format, orphaning memories/sessions stored under the old key.
+
 ## Documentation
 
 | Document | Description |
