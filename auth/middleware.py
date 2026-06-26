@@ -35,6 +35,7 @@ from auth.context import (
     current_api_key_id,
     mcp_auth_token,
     mcp_connection_id,
+    mcp_memory_namespace,
 )
 from auth.rate_limit import RateLimiter
 from auth.service import AuthService
@@ -112,7 +113,10 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 else ""
             )
             if master_key and self._auth_service:
-                self._auth_service.bootstrap_from_env(master_key)
+                if settings.auth.local_single_user:
+                    self._auth_service.bootstrap_local_user(master_key)
+                else:
+                    self._auth_service.bootstrap_from_env(master_key)
 
             if MCP_AUTH_MODE == "ibmi":
                 # Settings' model_validator already rejects this case at
@@ -187,6 +191,26 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             return
 
         connection_id = UUID(str(conn["id"]))
+
+        # Resolve the memory/learning scope key for this connection and drive
+        # both isolation axes from it (independent of token success — memory
+        # should still be partitioned even if the IBM i token later fails).
+        #   * explicit per-profile memory_namespace wins;
+        #   * else per_system (default) isolates by connection id;
+        #   * else shared falls back to the legacy "ibmi" namespace.
+        scope_key = conn.get("memory_namespace") or (
+            f"system:{connection_id}"
+            if settings.system.memory_scope == "per_system"
+            else "ibmi"
+        )
+        mcp_memory_namespace.set(scope_key)
+        # Axis 2: fold the scope key into user_id so user_id-keyed stores
+        # (agno_memories, sessions, user_profile) isolate per system. The
+        # AgentOS router reads request.state.user_id (set in dispatch) and
+        # discards any client-sent value, so the platform must fold it here.
+        if settings.system.memory_scope == "per_system":
+            request.state.user_id = f"{api_key_id}:{scope_key}"
+
         creds = conn_svc.get_connection_credentials(connection_id, api_key_id)
         if creds is None:
             logger.warning(

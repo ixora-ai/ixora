@@ -26,6 +26,10 @@ class AuthSettings(BaseSettings):
     )
 
     enabled: BoolEnv = Field(default=False, alias="AUTH_ENABLED")
+    # Single-user-local convenience: seed one admin key named "local" from
+    # AUTH_MASTER_KEY so a local ibmi-mode stack is usable without multi-tenant
+    # setup. The CLI installer provisions the key; users never touch it.
+    local_single_user: BoolEnv = Field(default=False, alias="IXORA_LOCAL_SINGLE_USER")
     master_key: SecretStr | None = Field(default=None, alias="AUTH_MASTER_KEY")
     encryption_key: SecretStr | None = Field(default=None, alias="AUTH_ENCRYPTION_KEY")
     rate_limit: str = Field(default="100/60", alias="AUTH_RATE_LIMIT")
