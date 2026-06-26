@@ -88,6 +88,10 @@ def _child_env() -> dict[str, str]:
     env = _scrub_child_env()
     creds = mcp_ibmi_credentials.get() if MCP_AUTH_MODE == "ibmi" else None
     if creds is not None:
+        # The CLI resolver prefers IBMI_SYSTEM (and a mounted ~/.ibmi default)
+        # over the legacy DB2i_* tier — drop IBMI_SYSTEM so the injected creds
+        # win. (The ~/.ibmi mount is omitted by the ibmi-mode compose-gen.)
+        env.pop("IBMI_SYSTEM", None)
         # v1 targets port 8076 (the CLI's legacy-env path hardcodes it); a
         # routed connection on another port needs the upstream DB2_PORT patch.
         env |= {

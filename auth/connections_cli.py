@@ -143,6 +143,8 @@ def cmd_create(args: argparse.Namespace) -> None:
         "password": password,
         "is_default": args.default,
     }
+    if args.memory_namespace is not None:
+        body["memory_namespace"] = args.memory_namespace
 
     with _client() as c:
         resp = c.post("/auth/connections", json=body)
@@ -190,6 +192,9 @@ def cmd_get(args: argparse.Namespace) -> None:
     console.print(f"  [dim]User:[/dim]           {data.get('ibmi_user', '***')}")
     console.print(f"  [dim]Default:[/dim]        {default}")
     console.print(f"  [dim]Status:[/dim]         {active}")
+    console.print(
+        f"  [dim]Memory NS:[/dim]      {data.get('memory_namespace') or 'per-system'}"
+    )
     console.print(f"  [dim]Created:[/dim]        {_ts(data.get('created_at'))}")
     console.print(f"  [dim]Last Connected:[/dim] {_ts(data.get('last_connected'))}")
 
@@ -245,6 +250,8 @@ def cmd_update(args: argparse.Namespace) -> None:
         body["user"] = args.user
     if args.password is not None:
         body["password"] = args.password
+    if args.memory_namespace is not None:
+        body["memory_namespace"] = args.memory_namespace
 
     if not body:
         err.print("[yellow]Nothing to update. Specify at least one field.[/yellow]")
@@ -307,6 +314,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument(
         "--default", action="store_true", help="Set as the default connection"
     )
+    p_create.add_argument(
+        "--memory-namespace",
+        default=None,
+        help="Share memory/learnings with connections using the same namespace "
+        "(default: isolated per system)",
+    )
 
     # get
     p_get = sub.add_parser("get", help="Get connection details")
@@ -328,6 +341,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_update.add_argument("--user", "-u", default=None, help="New user")
     p_update.add_argument("--password", "-p", default=None, help="New password")
     p_update.add_argument("--port", type=int, default=None, help="New port")
+    p_update.add_argument(
+        "--memory-namespace",
+        default=None,
+        help="Set the memory/learning namespace (shared brain across connections "
+        "with the same value)",
+    )
 
     # delete
     p_delete = sub.add_parser("delete", aliases=["rm"], help="Delete a connection")

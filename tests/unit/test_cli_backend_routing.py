@@ -21,6 +21,7 @@ _CREDS = {
 def test_child_env_injects_db2i_in_ibmi_mode(monkeypatch) -> None:
     monkeypatch.setattr(cli, "MCP_AUTH_MODE", "ibmi")
     monkeypatch.setenv("MCP_AUTH_MODE", "ibmi")  # present in parent env
+    monkeypatch.setenv("IBMI_SYSTEM", "some-default")  # competing resolver tier
     token = mcp_ibmi_credentials.set(_CREDS)
     try:
         env = cli._child_env()
@@ -32,6 +33,8 @@ def test_child_env_injects_db2i_in_ibmi_mode(monkeypatch) -> None:
     assert env["DB2i_PASS"] == "secret"
     # MCP_AUTH_MODE is always scrubbed from the child env.
     assert "MCP_AUTH_MODE" not in env
+    # IBMI_SYSTEM is dropped when routed so DB2i_* wins the CLI resolver.
+    assert "IBMI_SYSTEM" not in env
 
 
 def test_child_env_no_injection_in_none_mode(monkeypatch) -> None:
