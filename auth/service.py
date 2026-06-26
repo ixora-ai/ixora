@@ -65,14 +65,16 @@ class AuthService:
     def _ensure_table(self) -> None:
         """Create the api_keys table if it doesn't exist.
 
-        Also ensures system_connections exists since list_keys() joins it.
+        Also instantiates ConnectionsService (which ensures system_connections
+        exists, since list_keys() joins it) and keeps the reference so
+        rotate_key can migrate connections to the rotated key.
         """
         from auth.connections import ConnectionsService
 
         with self.engine.begin() as conn:
             conn.execute(_CREATE_TABLE_SQL)
             conn.execute(_CREATE_INDEX_SQL)
-        ConnectionsService(engine=self.engine)
+        self.connections = ConnectionsService(engine=self.engine)
 
     # ------------------------------------------------------------------
     # Key generation
@@ -248,7 +250,13 @@ class AuthService:
         return False
 
     def rotate_key(self, key_id: UUID) -> dict[str, Any] | None:
-        """Rotate an API key: revoke old, create new with same name/scopes."""
+        """Rotate an API key: revoke old, create new, migrate connections.
+
+        Rotation is a credential refresh — same identity, new secret — so the
+        old key's IBM i connections (and their default-system selection) move
+        to the new key. Without this migration a rotated key would lose all
+        MCP connectivity until its connections were re-added by hand.
+        """
         old = self.get_key(key_id)
         if old is None:
             return None
@@ -257,11 +265,22 @@ class AuthService:
         self.revoke_key(key_id)
 
         # Create new key with same config
-        return self.create_key(
+        new = self.create_key(
             name=old["name"],
             scopes=old["scopes"],
             expires_at=old.get("expires_at"),
         )
+
+        # Migrate the old key's connections to the new key
+        moved = self.connections.reassign_connections(key_id, UUID(str(new["id"])))
+        if moved:
+            logger.info(
+                "Rotated key %s -> %s, migrated %d connection(s)",
+                key_id,
+                new["id"],
+                moved,
+            )
+        return new
 
     # ------------------------------------------------------------------
     # Bootstrap
