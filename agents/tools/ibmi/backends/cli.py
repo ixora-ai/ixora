@@ -35,6 +35,7 @@ from agents.config import (
     PROJECT_TOOLS_DIR,
 )
 from agents.tools.ibmi_studio_shared import _inject_sources
+from auth.context import MCP_AUTH_MODE, mcp_ibmi_credentials
 
 from ..envelope import (
     ENVELOPE_MISSING_OK,
@@ -69,6 +70,32 @@ _IBMI_MCP_SERVER_ENV_VARS = frozenset(
 def _scrub_child_env() -> dict[str, str]:
     """Copy of ``os.environ`` with MCP-server-only vars removed."""
     return {k: v for k, v in os.environ.items() if k not in _IBMI_MCP_SERVER_ENV_VARS}
+
+
+def _child_env() -> dict[str, str]:
+    """Build the subprocess env, routing to the per-request connection.
+
+    In ibmi auth mode, when the middleware has set ``mcp_ibmi_credentials`` for
+    the selected connection, inject them as ``DB2i_*`` so the bundled ``ibmi``
+    CLI targets that system. ``MCP_AUTH_MODE`` stays scrubbed and ``--system`` is
+    omitted by the caller, so the CLI resolver falls through to this legacy-env
+    tier instead of a baked default. Outside ibmi mode (or when no connection is
+    selected) this is just the scrubbed parent env, preserving the static path.
+
+    Concurrency-safe: each dispatch builds its own env from the per-task
+    contextvar; the shared backend singleton holds no per-request state.
+    """
+    env = _scrub_child_env()
+    creds = mcp_ibmi_credentials.get() if MCP_AUTH_MODE == "ibmi" else None
+    if creds is not None:
+        # v1 targets port 8076 (the CLI's legacy-env path hardcodes it); a
+        # routed connection on another port needs the upstream DB2_PORT patch.
+        env |= {
+            "DB2i_HOST": creds["host"],
+            "DB2i_USER": creds["user"],
+            "DB2i_PASS": creds["password"],
+        }
+    return env
 
 
 class CLIBackend(IBMiBackend):
@@ -156,7 +183,12 @@ class CLIBackend(IBMiBackend):
             )
 
         cmd: list[str] = [IBMI_CLI, *argv, "--format", "json"]
-        if self._system:
+        child_env = _child_env()
+        # When a per-request connection is routed (ibmi mode), DB2i_* in the
+        # child env selects the system — do NOT also pass --system, which would
+        # win over the env tier and silently defeat the routing.
+        routed = MCP_AUTH_MODE == "ibmi" and mcp_ibmi_credentials.get() is not None
+        if self._system and not routed:
             cmd.extend(["--system", self._system])
         if label == "run_tool":
             tools_path = self._resolve_tools_path(run_context)
@@ -172,7 +204,7 @@ class CLIBackend(IBMiBackend):
                 text=True,
                 timeout=IBMI_CLI_TIMEOUT,
                 shell=False,  # explicit: never spawn a shell
-                env=_scrub_child_env(),
+                env=child_env,
             )
         except FileNotFoundError:
             return _error_envelope(

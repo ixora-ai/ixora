@@ -35,6 +35,7 @@ from auth.context import (
     current_api_key_id,
     mcp_auth_token,
     mcp_connection_id,
+    mcp_ibmi_credentials,
     mcp_memory_namespace,
 )
 from auth.rate_limit import RateLimiter
@@ -218,6 +219,17 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             )
             request.state.mcp_auth_status = "credential-error"
             return
+
+        # Expose decrypted creds to the CLI execution backend (built/Studio
+        # agents) so it can target this connection per request via DB2i_* env.
+        mcp_ibmi_credentials.set(
+            {
+                "host": creds["host"],
+                "port": creds["port"],
+                "user": creds["user"],
+                "password": creds["password"],
+            }
+        )
 
         try:
             token = await self._token_manager.get_token(
