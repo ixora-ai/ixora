@@ -104,11 +104,11 @@ def test_features_bool_coercion(monkeypatch: pytest.MonkeyPatch) -> None:
         assert FeatureFlags().a2a_interface is False
 
 
-def test_scheduler_flag_defaults_on_and_coerces(
+def test_scheduler_flag_defaults_off_and_coerces(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("IXORA_SCHEDULER", raising=False)
-    assert FeatureFlags().scheduler is True
+    assert FeatureFlags().scheduler is False
     for value in ("false", "0", "no", ""):
         monkeypatch.setenv("IXORA_SCHEDULER", value)
         assert FeatureFlags().scheduler is False

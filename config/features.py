@@ -18,5 +18,5 @@ class FeatureFlags(BaseSettings):
 
     enable_builder: BoolEnv = Field(default=True, alias="IXORA_ENABLE_BUILDER")
     a2a_interface: BoolEnv = Field(default=False, alias="A2A_INTERFACE")
-    scheduler: BoolEnv = Field(default=True, alias="IXORA_SCHEDULER")
+    scheduler: BoolEnv = Field(default=False, alias="IXORA_SCHEDULER")
     agno_tracing: BoolEnv = Field(default=True, alias="AGNO_TRACING")
