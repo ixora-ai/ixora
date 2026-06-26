@@ -102,6 +102,30 @@ class TestExemptPaths:
         # FastAPI returns the Swagger HTML at /docs (200) or might redirect
         assert resp.status_code in (200, 307)
 
+    def test_mounted_instance_health_exempt(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        """``app.multi_main`` mounts each AgentOS instance under a prefix, so
+        its liveness route is ``/full/health`` — that must still bypass auth."""
+        from fastapi import FastAPI
+
+        def _mount_instance(app: FastAPI) -> None:
+            instance = FastAPI()
+
+            @instance.get("/health")
+            def _instance_health() -> dict[str, str]:
+                return {"status": "ok"}
+
+            app.mount("/full", instance)
+
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app(_mount_instance))
+            resp = client.get("/full/health")
+        assert resp.status_code == 200
+
     def test_options_exempt(
         self, build_app, mock_auth_service, mock_rate_limiter
     ) -> None:
