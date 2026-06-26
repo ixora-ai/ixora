@@ -233,6 +233,30 @@ class IBMiToolkit(MCPTools):
     # Registration — only our own methods, never the server's tools
     # ------------------------------------------------------------------
 
+    async def connect(self, force: bool = False) -> None:  # type: ignore[override]
+        """Connect only when a per-request token is available (ibmi mode).
+
+        In ibmi (per-request auth) mode the real MCP session needs a Bearer token
+        that only exists during a run — the auth middleware resolves it into the
+        ``mcp_auth_token`` contextvar, read by the ``header_provider``. Our fixed
+        tool methods don't thread ``run_context``, so agno's temporary-session
+        path isn't used; dispatch falls back to ``self.session``, which therefore
+        must carry the request's token.
+
+        So in ibmi mode: when no token is available (app startup) skip the eager
+        connect — otherwise it opens an unauthenticated session, 401s, and crashes
+        the lifespan via an anyio cross-task teardown. When a token IS available
+        (inside a run — the backend retries ``connect(force=True)`` in the run
+        task), do the real connect; ``_connect`` injects the token via the
+        header_provider, binding ``self.session`` to this request's connection.
+        Static (none) mode keeps the eager startup connect unchanged.
+        """
+        if MCP_AUTH_MODE == "ibmi" and not self._call_header_provider():
+            await self.build_tools()
+            self._initialized = True
+            return
+        await super().connect(force=force)
+
     async def build_tools(self) -> None:  # type: ignore[override]
         """Agno calls this on connect — register OUR methods, not the server's."""
         self._register_own_methods()
