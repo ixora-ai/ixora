@@ -100,6 +100,43 @@ class TestAuthServiceLifecycle:
         svc = AuthService(engine=bound_engine)
         assert svc.rotate_key(uuid4()) is None
 
+    def test_rotate_migrates_connections(self, bound_engine: Engine) -> None:
+        from auth.connections import ConnectionsService
+
+        svc = AuthService(engine=bound_engine)
+        conns = ConnectionsService(engine=bound_engine)
+
+        original = svc.create_key(name="rotate-conns")
+        old_id = UUID(str(original["id"]))
+        conns.create_connection(
+            api_key_id=old_id,
+            name="primary",
+            host="h1",
+            ibmi_user="u",
+            ibmi_password="p",
+            is_default=True,
+        )
+        conns.create_connection(
+            api_key_id=old_id,
+            name="secondary",
+            host="h2",
+            ibmi_user="u",
+            ibmi_password="p",
+        )
+
+        rotated = svc.rotate_key(old_id)
+        assert rotated is not None
+        new_id = UUID(str(rotated["id"]))
+
+        # Connections moved off the old (revoked) key...
+        assert conns.list_connections(old_id) == []
+        # ...and onto the new key, with the default selection preserved.
+        moved = conns.list_connections(new_id)
+        assert {c["name"] for c in moved} == {"primary", "secondary"}
+        defaults = [c for c in moved if c["is_default"]]
+        assert len(defaults) == 1
+        assert defaults[0]["name"] == "primary"
+
 
 class TestBootstrap:
     def test_bootstrap_creates_master_key(self, bound_engine: Engine) -> None:

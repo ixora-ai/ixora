@@ -137,6 +137,30 @@ class ConnectionsService:
         return record
 
     # ------------------------------------------------------------------
+    # Reassign (key rotation)
+    # ------------------------------------------------------------------
+
+    def reassign_connections(self, old_key_id: UUID, new_key_id: UUID) -> int:
+        """Move every connection from one API key to another.
+
+        Used by key rotation so the new key inherits the old key's IBM i
+        connections (and their default-system selection). The destination
+        key is freshly created with no connections, so the
+        ``UNIQUE(api_key_id, name)`` constraint cannot be violated. Returns
+        the number of connections moved.
+        """
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text("""
+                    UPDATE system_connections
+                    SET api_key_id = :new_id
+                    WHERE api_key_id = :old_id
+                """),
+                {"new_id": str(new_key_id), "old_id": str(old_key_id)},
+            )
+            return result.rowcount
+
+    # ------------------------------------------------------------------
     # Read
     # ------------------------------------------------------------------
 
