@@ -84,14 +84,21 @@ def _ts(val: str | None) -> str:
 
 
 def cmd_list(args: argparse.Namespace) -> None:
-    """List all connections for the authenticated API key."""
+    """List connections — for the authenticated key, or all keys with --all."""
+    endpoint = "/auth/connections/admin/all" if args.all else "/auth/connections"
     with _client() as c:
-        resp = c.get("/auth/connections")
+        resp = c.get(endpoint)
     _handle_error(resp)
     connections = resp.json()
 
     if not connections:
         console.print("[dim]No connections found.[/dim]")
+        if not args.all:
+            console.print(
+                "[dim]The admin key owns no connections. Run "
+                "[bold]connections list --all[/bold] to see every key's "
+                "connections.[/dim]"
+            )
         return
 
     if args.json:
@@ -104,6 +111,8 @@ def cmd_list(args: argparse.Namespace) -> None:
     t.add_column("Host", style="green")
     t.add_column("Port", style="dim")
     t.add_column("User")
+    if args.all:
+        t.add_column("Owner", style="magenta")
     t.add_column("Default", style="bold")
     t.add_column("Active", style="bold")
     t.add_column("Last Connected", style="dim", max_width=16)
@@ -111,16 +120,17 @@ def cmd_list(args: argparse.Namespace) -> None:
     for c in connections:
         default = "[green]yes[/green]" if c.get("is_default") else "-"
         active = "[green]yes[/green]" if c.get("is_active") else "[red]no[/red]"
-        t.add_row(
+        row = [
             str(c["id"]),
             c["name"],
             c["host"],
             str(c.get("port", 8076)),
             c.get("ibmi_user", "***"),
-            default,
-            active,
-            _ts(c.get("last_connected")),
-        )
+        ]
+        if args.all:
+            row.append(c.get("api_key_name") or "-")
+        row.extend([default, active, _ts(c.get("last_connected"))])
+        t.add_row(*row)
 
     console.print(t)
     console.print(f"[dim]{len(connections)} connection(s)[/dim]")
@@ -284,7 +294,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     # list
-    sub.add_parser("list", aliases=["ls"], help="List all connections")
+    p_list = sub.add_parser("list", aliases=["ls"], help="List connections")
+    p_list.add_argument(
+        "--all",
+        "-a",
+        action="store_true",
+        help="List connections across all API keys (admin)",
+    )
 
     # create
     p_create = sub.add_parser(
