@@ -75,6 +75,8 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 - Knowledge insertion → `knowledge/security/knowledge_base.py` (correct metadata wiring; path-based inserts that leave metadata NULL are a recurring trap)
 - Auth / MCP wiring → `auth/middleware.py` + `auth/mcp_tokens.py` (RSA + AES-256-GCM credential exchange, 14-branch dispatch)
 
+**Lean on Agno featrues and APIs**: Use Agno Code and APIs before handrolling your own code
+
 **When multiple paths exist** — CLI vs MCP vs API; sandbox vs real install; static vs `ibmi` MCP mode — name the chosen path before tooling up, rather than picking silently. Mid-flight redirects are the most common interrupt mode in this repo.
 
 **Scope every search and read to the target the user named.** When the user points at a specific repo, directory, venv, skill, or subsystem, search only there — never fall back to a whole-filesystem scan. Use the local project venv, not global/miniforge installs, unless told otherwise. When the named target is ambiguous (which skill? which API?), echo back the exact path/component you're about to open before reading.
