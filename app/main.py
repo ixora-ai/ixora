@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.agents_builder_router import agents_builder_router
+from app.cors import restore_wildcard_cors
 from app.factory import create_agent_os
 from app.mcp_async import register_async_tools
 from auth.connections_router import connections_router
@@ -74,6 +75,9 @@ agent_os, _deployment = create_agent_os(
 )
 
 app = agent_os.get_app()
+
+# get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
+restore_wildcard_cors(app, settings.runtime.cors_origins)
 
 # Extend Agno's MCP server with async kickoff + poll + cancel tools so MCP
 # clients with short per-call timeouts (e.g. Langflow, 30s) can still drive
