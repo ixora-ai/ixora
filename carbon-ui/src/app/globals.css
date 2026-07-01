@@ -1196,3 +1196,18 @@ body.dark-mode .cds--modal {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
+
+/* Knowledge base picker: allow multi-line menu items (name + Db Id + Table) */
+.knowledge-base-picker .cds--list-box__menu-item {
+  height: auto;
+}
+
+.knowledge-base-picker .cds--list-box__menu-item__option {
+  height: auto;
+  white-space: normal;
+}
+
+.knowledge-base-picker .cds--list-box__menu-item__selected-icon {
+  top: 0.875rem;
+  transform: none;
+}

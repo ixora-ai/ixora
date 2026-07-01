@@ -4,12 +4,12 @@ import React from 'react'
 import { Button, Pagination } from '@carbon/react'
 import { Add, Renew } from '@carbon/icons-react'
 import { useStore } from '@/store'
-import { getKnowledgeConfigAPI, listKnowledgeContentAPI } from '@/api/knowledge'
+import { getKnowledgeInstancesAPI, listKnowledgeContentAPI } from '@/api/knowledge'
 import { KnowledgeFilterBar } from './KnowledgeFilterBar'
 import { KnowledgeTable } from './KnowledgeTable'
 import { KnowledgeDetailPanel } from './KnowledgeDetailPanel'
 import { AddContentModal } from './AddContentModal'
-import type { KnowledgeContent, KnowledgeDatabaseConfig } from '@/types/knowledge'
+import type { KnowledgeContent, KnowledgeInstance } from '@/types/knowledge'
 import type { PaginationInfo } from '@/types/os'
 
 const ITEMS_PER_PAGE = 20
@@ -26,8 +26,8 @@ export function KnowledgePage() {
   const authToken = useStore((state) => state.authToken)
   const knowledgeSortOrder = useStore((state) => state.knowledgeSortOrder)
 
-  const [databases, setDatabases] = React.useState<KnowledgeDatabaseConfig[]>([])
-  const [selectedDbId, setSelectedDbId] = React.useState<string>('')
+  const [knowledgeBases, setKnowledgeBases] = React.useState<KnowledgeInstance[]>([])
+  const [selectedKnowledgeId, setSelectedKnowledgeId] = React.useState<string>('')
   const [currentPage, setCurrentPage] = React.useState(1)
   const [content, setContent] = React.useState<KnowledgeContent[]>([])
   const [paginationMeta, setPaginationMeta] = React.useState<PaginationInfo | null>(null)
@@ -35,13 +35,13 @@ export function KnowledgePage() {
   const [configLoaded, setConfigLoaded] = React.useState(false)
   const [addModalOpen, setAddModalOpen] = React.useState(false)
 
-  // Fetch databases on mount
+  // Fetch knowledge bases on mount
   React.useEffect(() => {
     const fetchConfig = async () => {
-      const dbs = await getKnowledgeConfigAPI(selectedEndpoint, authToken)
-      if (dbs && dbs.length > 0) {
-        setDatabases(dbs)
-        setSelectedDbId(dbs[0].db_id)
+      const instances = await getKnowledgeInstancesAPI(selectedEndpoint, authToken)
+      if (instances && instances.length > 0) {
+        setKnowledgeBases(instances)
+        setSelectedKnowledgeId(instances[0].id)
       }
       setConfigLoaded(true)
     }
@@ -50,7 +50,7 @@ export function KnowledgePage() {
 
   // Fetch content list
   const fetchContent = React.useCallback(async () => {
-    if (!selectedDbId) {
+    if (!selectedKnowledgeId) {
       setContent([])
       setPaginationMeta(null)
       return
@@ -62,7 +62,7 @@ export function KnowledgePage() {
     const result = await listKnowledgeContentAPI(
       selectedEndpoint,
       {
-        db_id: selectedDbId,
+        knowledge_id: selectedKnowledgeId,
         page: currentPage,
         limit: ITEMS_PER_PAGE,
         ...sortParams
@@ -78,19 +78,19 @@ export function KnowledgePage() {
       setPaginationMeta(null)
     }
     setLoading(false)
-  }, [selectedDbId, currentPage, knowledgeSortOrder, selectedEndpoint, authToken])
+  }, [selectedKnowledgeId, currentPage, knowledgeSortOrder, selectedEndpoint, authToken])
 
-  // Only fetch content once config is loaded and we have a dbId
+  // Only fetch content once config is loaded and we have a knowledge base
   React.useEffect(() => {
     if (configLoaded) {
       fetchContent()
     }
   }, [configLoaded, fetchContent])
 
-  // Reset page to 1 when db or sort changes
+  // Reset page to 1 when knowledge base or sort changes
   React.useEffect(() => {
     setCurrentPage(1)
-  }, [selectedDbId, knowledgeSortOrder])
+  }, [selectedKnowledgeId, knowledgeSortOrder])
 
   const totalItems = paginationMeta?.total_count ?? content.length
 
@@ -131,7 +131,7 @@ export function KnowledgePage() {
               renderIcon={Add}
               iconDescription="Add content"
               onClick={() => setAddModalOpen(true)}
-              disabled={!selectedDbId}
+              disabled={!selectedKnowledgeId}
             >
               Add Content
             </Button>
@@ -160,16 +160,16 @@ export function KnowledgePage() {
           }}
         >
           <KnowledgeFilterBar
-            databases={databases}
-            selectedDbId={selectedDbId}
-            onDbChange={setSelectedDbId}
+            knowledgeBases={knowledgeBases}
+            selectedKnowledgeId={selectedKnowledgeId}
+            onKnowledgeChange={setSelectedKnowledgeId}
           />
 
           <KnowledgeTable
             content={content}
             loading={loading}
             totalCount={totalItems}
-            dbId={selectedDbId}
+            knowledgeId={selectedKnowledgeId}
             onDeleteComplete={handleDeleteComplete}
           />
 
@@ -188,7 +188,7 @@ export function KnowledgePage() {
 
       {/* Detail panel */}
       <KnowledgeDetailPanel
-        dbId={selectedDbId}
+        knowledgeId={selectedKnowledgeId}
         onDeleteComplete={handleDeleteComplete}
         onSaveComplete={fetchContent}
       />
@@ -197,7 +197,7 @@ export function KnowledgePage() {
       <AddContentModal
         open={addModalOpen}
         onClose={() => setAddModalOpen(false)}
-        dbId={selectedDbId}
+        knowledgeId={selectedKnowledgeId}
         onUploadComplete={fetchContent}
       />
     </div>

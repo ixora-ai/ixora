@@ -18,7 +18,7 @@ type ContentTypeOption = 'file' | 'web' | 'text'
 interface AddContentModalProps {
   open: boolean
   onClose: () => void
-  dbId: string
+  knowledgeId: string
   onUploadComplete: () => void
 }
 
@@ -51,7 +51,7 @@ const CONTENT_TYPES: {
 export function AddContentModal({
   open,
   onClose,
-  dbId,
+  knowledgeId,
   onUploadComplete
 }: AddContentModalProps) {
   const [step, setStep] = React.useState<'select' | 'form'>('select')
@@ -126,7 +126,7 @@ export function AddContentModal({
     try {
       const result = await uploadKnowledgeContentAPI(
         selectedEndpoint,
-        dbId,
+        knowledgeId,
         formData,
         authToken
       )

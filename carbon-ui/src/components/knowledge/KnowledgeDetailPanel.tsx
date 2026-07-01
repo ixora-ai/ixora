@@ -13,13 +13,13 @@ import { KnowledgeDetailForm } from './KnowledgeDetailForm'
 import type { KnowledgeContent } from '@/types/knowledge'
 
 interface KnowledgeDetailPanelProps {
-  dbId: string
+  knowledgeId: string
   onDeleteComplete: () => void
   onSaveComplete: () => void
 }
 
 export function KnowledgeDetailPanel({
-  dbId,
+  knowledgeId,
   onDeleteComplete,
   onSaveComplete
 }: KnowledgeDetailPanelProps) {
@@ -43,7 +43,7 @@ export function KnowledgeDetailPanel({
 
   // Fetch content detail when activeKnowledgeId changes
   React.useEffect(() => {
-    if (!activeKnowledgeId || !dbId) {
+    if (!activeKnowledgeId || !knowledgeId) {
       setContent(null)
       return
     }
@@ -52,7 +52,7 @@ export function KnowledgeDetailPanel({
       const result = await getKnowledgeContentAPI(
         selectedEndpoint,
         activeKnowledgeId,
-        dbId,
+        knowledgeId,
         authToken
       )
       if (result) {
@@ -67,7 +67,7 @@ export function KnowledgeDetailPanel({
     }
 
     fetchContent()
-  }, [activeKnowledgeId, dbId, selectedEndpoint, authToken])
+  }, [activeKnowledgeId, knowledgeId, selectedEndpoint, authToken])
 
   const handleSave = async () => {
     if (!content || !activeKnowledgeId) return
@@ -80,7 +80,7 @@ export function KnowledgeDetailPanel({
       const result = await updateKnowledgeContentAPI(
         selectedEndpoint,
         activeKnowledgeId,
-        dbId,
+        knowledgeId,
         { name: editedName, description: editedDescription, metadata: metaObj },
         authToken
       )
@@ -104,7 +104,7 @@ export function KnowledgeDetailPanel({
       const result = await deleteKnowledgeContentAPI(
         selectedEndpoint,
         activeKnowledgeId,
-        dbId,
+        knowledgeId,
         authToken
       )
       if (result) {

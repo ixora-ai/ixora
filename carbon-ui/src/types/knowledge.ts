@@ -17,9 +17,10 @@ export interface KnowledgeContent {
   updated_at: string
 }
 
-export interface KnowledgeDatabaseConfig {
+/** One knowledge base from the AgentOS config `knowledge.knowledge_instances` list */
+export interface KnowledgeInstance {
+  id: string
+  name: string | null
   db_id: string
-  domain_config?: {
-    display_name?: string
-  }
+  table: string | null
 }

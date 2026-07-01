@@ -5,7 +5,7 @@ import { APIRoutes } from './routes'
 import type { PaginatedResponse } from '@/types/os'
 import type {
   KnowledgeContent,
-  KnowledgeDatabaseConfig
+  KnowledgeInstance
 } from '@/types/knowledge'
 
 const createHeaders = (authToken?: string): HeadersInit => {
@@ -26,10 +26,10 @@ const createAuthHeaders = (authToken?: string): HeadersInit => {
   return headers
 }
 
-export const getKnowledgeConfigAPI = async (
+export const getKnowledgeInstancesAPI = async (
   endpoint: string,
   authToken?: string
-): Promise<KnowledgeDatabaseConfig[] | null> => {
+): Promise<KnowledgeInstance[] | null> => {
   try {
     const response = await fetch(APIRoutes.GetConfig(endpoint), {
       method: 'GET',
@@ -40,7 +40,7 @@ export const getKnowledgeConfigAPI = async (
       return null
     }
     const config = await response.json()
-    return config?.knowledge?.dbs ?? null
+    return config?.knowledge?.knowledge_instances ?? null
   } catch {
     toast.error('Error fetching knowledge config')
     return null
@@ -50,7 +50,7 @@ export const getKnowledgeConfigAPI = async (
 export const listKnowledgeContentAPI = async (
   endpoint: string,
   params: {
-    db_id: string
+    knowledge_id: string
     page?: number
     limit?: number
     sort_by?: string
@@ -60,7 +60,7 @@ export const listKnowledgeContentAPI = async (
 ): Promise<PaginatedResponse<KnowledgeContent> | null> => {
   try {
     const url = new URL(APIRoutes.ListKnowledgeContent(endpoint))
-    url.searchParams.set('db_id', params.db_id)
+    url.searchParams.set('knowledge_id', params.knowledge_id)
     if (params.page) url.searchParams.set('page', String(params.page))
     if (params.limit) url.searchParams.set('limit', String(params.limit))
     if (params.sort_by) url.searchParams.set('sort_by', params.sort_by)
@@ -84,12 +84,12 @@ export const listKnowledgeContentAPI = async (
 export const getKnowledgeContentAPI = async (
   endpoint: string,
   contentId: string,
-  dbId: string,
+  knowledgeId: string,
   authToken?: string
 ): Promise<KnowledgeContent | null> => {
   try {
     const url = new URL(APIRoutes.GetKnowledgeContent(endpoint, contentId))
-    url.searchParams.set('db_id', dbId)
+    url.searchParams.set('knowledge_id', knowledgeId)
 
     const response = await fetch(url.toString(), {
       method: 'GET',
@@ -108,13 +108,13 @@ export const getKnowledgeContentAPI = async (
 
 export const uploadKnowledgeContentAPI = async (
   endpoint: string,
-  dbId: string,
+  knowledgeId: string,
   formData: FormData,
   authToken?: string
 ): Promise<KnowledgeContent | null> => {
   try {
     const url = new URL(APIRoutes.ListKnowledgeContent(endpoint))
-    url.searchParams.set('db_id', dbId)
+    url.searchParams.set('knowledge_id', knowledgeId)
 
     const response = await fetch(url.toString(), {
       method: 'POST',
@@ -135,7 +135,7 @@ export const uploadKnowledgeContentAPI = async (
 export const updateKnowledgeContentAPI = async (
   endpoint: string,
   contentId: string,
-  dbId: string,
+  knowledgeId: string,
   data: {
     name?: string
     description?: string
@@ -145,7 +145,7 @@ export const updateKnowledgeContentAPI = async (
 ): Promise<KnowledgeContent | null> => {
   try {
     const url = new URL(APIRoutes.GetKnowledgeContent(endpoint, contentId))
-    url.searchParams.set('db_id', dbId)
+    url.searchParams.set('knowledge_id', knowledgeId)
 
     const response = await fetch(url.toString(), {
       method: 'PATCH',
@@ -166,12 +166,12 @@ export const updateKnowledgeContentAPI = async (
 export const deleteKnowledgeContentAPI = async (
   endpoint: string,
   contentId: string,
-  dbId: string,
+  knowledgeId: string,
   authToken?: string
 ): Promise<Response | null> => {
   try {
     const url = new URL(APIRoutes.DeleteKnowledgeContent(endpoint, contentId))
-    url.searchParams.set('db_id', dbId)
+    url.searchParams.set('knowledge_id', knowledgeId)
 
     const response = await fetch(url.toString(), {
       method: 'DELETE',
@@ -191,12 +191,12 @@ export const deleteKnowledgeContentAPI = async (
 export const bulkDeleteKnowledgeContentAPI = async (
   endpoint: string,
   contentIds: string[],
-  dbId: string,
+  knowledgeId: string,
   authToken?: string
 ): Promise<Response | null> => {
   try {
     const url = new URL(APIRoutes.ListKnowledgeContent(endpoint))
-    url.searchParams.set('db_id', dbId)
+    url.searchParams.set('knowledge_id', knowledgeId)
 
     const response = await fetch(url.toString(), {
       method: 'DELETE',
