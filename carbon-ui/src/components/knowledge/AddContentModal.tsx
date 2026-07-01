@@ -118,7 +118,7 @@ export function AddContentModal({
         setNotification({ kind: 'error', message: 'Please enter some text content' })
         return
       }
-      formData.append('text', textContent)
+      formData.append('text_content', textContent)
       if (!name) formData.append('name', 'Text content')
     }
 
