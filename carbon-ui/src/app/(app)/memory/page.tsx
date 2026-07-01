@@ -1,8 +1,13 @@
 import { Cognitive } from '@carbon/icons-react'
+import { notFound } from 'next/navigation'
+import { MEMORY_PAGE_ENABLED } from '@/lib/features'
 
 export const dynamic = 'force-dynamic'
 
 export default function MemoryPage() {
+  if (!MEMORY_PAGE_ENABLED) {
+    notFound()
+  }
   return (
     <div
       style={{

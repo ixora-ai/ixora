@@ -18,6 +18,7 @@ import {
 import { usePathname } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import Link from 'next/link'
+import { MEMORY_PAGE_ENABLED, STUDIO_PAGE_ENABLED } from '@/lib/features'
 
 /*
  * IBM Cloud sidebar anatomy (from DOM inspection):
@@ -52,7 +53,11 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Memory', href: '/memory', icon: Cognitive },
   { label: 'Sessions', href: '/sessions', icon: DataVolume },
   { label: 'Traces', href: '/traces', icon: Activity },
-]
+].filter((item) => {
+  if (item.href === '/studio') return STUDIO_PAGE_ENABLED
+  if (item.href === '/memory') return MEMORY_PAGE_ENABLED
+  return true
+})
 
 function hoverIn(e: React.MouseEvent<HTMLElement>) {
   e.currentTarget.style.backgroundColor = 'var(--cds-layer-hover-01, #353535)'
