@@ -19,11 +19,7 @@ from agno.utils.log import (
 )
 from fastapi import FastAPI
 
-from app.deployment import (
-    DeploymentConfigError,
-    DeploymentSelection,
-    load_deployment_selection,
-)
+from app.packs import Deployment, PackConfigError, load_deployment
 from db import get_postgres_db
 from registry import create_registry
 
@@ -108,7 +104,7 @@ def create_agent_os(
     scheduler: bool = False,
     scheduler_base_url: str | None = None,
     base_app: FastAPI | None = None,
-) -> tuple[AgentOS, DeploymentSelection]:
+) -> tuple[AgentOS, Deployment]:
     """Create an AgentOS instance for one logical deployment group.
 
     Args:
@@ -117,22 +113,22 @@ def create_agent_os(
                   Used to inject auth middleware before AgentOS routes.
     """
     try:
-        deployment = load_deployment_selection(deployment_config_path)
-    except DeploymentConfigError as exc:
+        deployment = load_deployment(deployment_config_path)
+    except PackConfigError as exc:
         raise RuntimeError(
             f"Failed to load iAssist deployment config at '{deployment_config_path}': {exc}"
         ) from exc
 
     logger.info(
-        "Creating AgentOS instance '%s' | deployment=%s | agents=%d teams=%d workflows=%d knowledge=%d "
-        "include_dependencies=%s",
+        "Creating AgentOS instance '%s' | deployment=%s | packs=%s | "
+        "agents=%d teams=%d workflows=%d knowledge=%d",
         name,
-        deployment.source_path or "legacy-defaults",
+        deployment.source_path or "all-packs",
+        ",".join(deployment.selected_packs) or "none",
         len(deployment.agents),
         len(deployment.teams),
         len(deployment.workflows),
         len(deployment.knowledge),
-        deployment.include_dependencies,
     )
 
     config_path = (

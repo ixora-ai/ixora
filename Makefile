@@ -68,9 +68,10 @@ reset-test-db:
 
 # Regenerate the CLI-facing component manifest. The output (committed at
 # app/config/deployments/manifest.json) is what ixora-cli reads to populate
-# its Full/Custom picker without duplicating the agent list.
+# its Full/Custom picker without duplicating the agent list. Override the
+# schema version with `make manifest MANIFEST_VERSION=N` (default: app.packs).
 manifest:
-	uv run python -m app.registry
+	uv run python -m app.packs $(if $(MANIFEST_VERSION),--version $(MANIFEST_VERSION))
 
 # CI gate: regenerate the manifest then fail if it doesn't match what's in
 # git. Catches stale manifests before they end up baked into an image.
