@@ -32,14 +32,15 @@ class TestPackResolution:
     def test_full_yaml_matches_all_packs(self) -> None:
         ids, _ = read_selection("app/config/deployments/full.yaml")
         plan = resolve_selection(ids)
-        # `packs: all` reproduces the original full deployment set.
+        # `packs: all` reproduces the full deployment set (the multi-system
+        # security team is gated out of ibmi-core).
         assert plan.selected_keys["agents"][:4] == [
             "ibmi-agent",
             "ibmi-security-agent",
             "ibmi-sysadmin-agent",
             "ibmi-knowledge-agent",
         ]
-        assert plan.selected_keys["teams"] == ["ibmi-team", "multi-system-security"]
+        assert plan.selected_keys["teams"] == ["ibmi-team"]
         assert plan.selected_keys["workflows"] == ["security-assessment-v2"]
 
 
@@ -52,6 +53,6 @@ class TestComponentLoading:
         dep = load_deployment(config)
         assert isinstance(dep, Deployment)
         assert len(dep.agents) == 4
-        assert len(dep.teams) == 2
+        assert len(dep.teams) == 1
         assert len(dep.workflows) == 1
         assert len(dep.knowledge) == 3
