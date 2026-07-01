@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
+from app.cors import restore_wildcard_cors
 from app.gateway_config import (
     GatewayConfig,
     GatewayConfigError,
@@ -109,6 +110,9 @@ agent_os = AgentOS(
 )
 
 app = agent_os.get_app()
+
+# get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
+restore_wildcard_cors(app, settings.runtime.cors_origins)
 
 
 @app.get("/healthz")
