@@ -1,8 +1,8 @@
 chat:
   quick_prompts:
     ibmi-agent:
-      - "What tables are in the QIWS library?"
-      - "Sample a few rows from QIWS.QCUSTCDT and describe the columns"
+      - "What tables are in the SAMPLE library?"
+      - "Sample a few rows from SAMPLE.EMPLOYEE and describe the columns"
       - "Which SQL Services are available for job management?"
     ibmi-security-agent:
       - "What user profiles have *ALLOBJ authority?"
