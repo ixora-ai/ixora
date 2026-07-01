@@ -1,151 +1,113 @@
 {
-  "version": 1,
-  "components": {
-    "agents": [
-      {
-        "id": "ibmi-agent",
-        "label": "IBM i Agent",
-        "description": "Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed.",
-        "dependencies": [
-          {
-            "kind": "knowledge",
-            "key": "ibmi-knowledge"
-          },
-          {
-            "kind": "knowledge",
-            "key": "security-knowledge"
-          }
-        ],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-security-agent",
-        "label": "IBM i Security Agent",
-        "description": "Investigates IBM i security posture across all attack domains: library list vulnerabilities, trigger attacks, rename attacks, user profile impersonation, adopted authority and privilege escalation, *PUBLIC authority exposure on database files and commands, limited capabilities bypass, SQL injection detection, and system security baselines (QSECURITY, QAUDCTL, QCRTAUT). Does NOT handle performance, database development, job management, or general system administration.",
-        "dependencies": [
-          {
-            "kind": "knowledge",
-            "key": "ibmi-knowledge"
-          },
-          {
-            "kind": "knowledge",
-            "key": "security-knowledge"
-          }
-        ],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-sysadmin-agent",
-        "label": "IBM i Sys Admin Agent",
-        "description": "Reference sys admin agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Uses curated YAML-defined MCP toolsets plus IBM i docs and web research sub-agents. Does NOT do schema exploration or text-to-SQL \u2014 route those to the IBM i Agent.",
-        "dependencies": [
-          {
-            "kind": "knowledge",
-            "key": "ibmi-knowledge"
-          },
-          {
-            "kind": "knowledge",
-            "key": "security-knowledge"
-          }
-        ],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-knowledge-agent",
-        "label": "IBM i Knowledge Agent",
-        "description": "You are an IBM i Knowledge Assistant that answers questions about IBM i (AS/400, iSeries) by retrieving documentation via RAG tools \u2014 purposefully, incrementally, and without guessing.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "ibmi-agent-builder",
-        "label": "IBM i Studio Agent",
-        "description": "Authors custom IBM i database agents: introspects the target system, generates validated Db2-for-i SQL tools, and creates, edits, and versions runnable agent components on agno's StudioTool \u2014 with human-in-the-loop confirmation on every mutating action.",
-        "dependencies": [],
-        "gated_by": null
-      }
-    ],
-    "teams": [
-      {
-        "id": "ibmi-team",
-        "label": "IBM i Team",
-        "description": "Coordinated IBM i team with four specialist agents: a generalist IBM i Agent (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded attack-vector specialist), a Sys Admin Agent (jobs, performance, PTFs, CVEs), and a Knowledge Agent (RAG over IBM i docs). Routes requests to the right specialist and synthesizes cross-domain answers.",
-        "dependencies": [
-          {
-            "kind": "agents",
-            "key": "ibmi-agent"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-security-agent"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-sysadmin-agent"
-          },
-          {
-            "kind": "agents",
-            "key": "ibmi-knowledge-agent"
-          },
-          {
-            "kind": "knowledge",
-            "key": "ibmi-knowledge"
-          },
-          {
-            "kind": "knowledge",
-            "key": "security-knowledge"
-          }
-        ],
-        "gated_by": null
-      },
-      {
-        "id": "multi-system-security",
-        "label": "Multi-System Security Team",
-        "description": "Coordinated security team that fans out security scans across ALL connected IBM i systems in parallel, then synthesizes a cross-system comparison report.",
-        "dependencies": [
-          {
-            "kind": "agents",
-            "key": "ibmi-security-agent"
-          },
-          {
-            "kind": "knowledge",
-            "key": "security-knowledge"
-          }
-        ],
-        "gated_by": null
-      }
-    ],
-    "workflows": [
-      {
-        "id": "security-assessment-v2",
-        "label": "Security Assessment Workflow",
-        "description": "Comprehensive security assessment workflow with researcher \u2192 analyst \u2192 devil's advocate pipeline, optional re-scan, and final report synthesis.",
-        "dependencies": [],
-        "gated_by": null
-      }
-    ],
-    "knowledge": [
-      {
-        "id": "ibmi-knowledge",
-        "label": "IBM i Knowledge Base",
-        "description": "Curated IBM i documentation + accumulated agent learnings, exposed to every IBM i agent via search_knowledge=True for RAG-augmented answers.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "security-knowledge",
-        "label": "IBM i Security Knowledge",
-        "description": "Curated security attack vectors, severity rules, and assessment findings consumed by the security agent and security assessment workflow.",
-        "dependencies": [],
-        "gated_by": null
-      },
-      {
-        "id": "user-knowledge",
-        "label": "User Documents",
-        "description": "General-purpose knowledge base for user-uploaded documents. Not curated or seeded \u2014 populated entirely by uploads.",
-        "dependencies": [],
-        "gated_by": null
-      }
-    ]
-  }
+  "version": 2,
+  "packs": [
+    {
+      "id": "ibmi-core",
+      "name": "IBM i Core",
+      "version": "1.0",
+      "description": "Core IBM i specialists, the coordinating team, the security assessment workflow, and shared knowledge bases.",
+      "depends_on": [],
+      "gated_by": null,
+      "components": [
+        {
+          "id": "ibmi-agent",
+          "kind": "agents",
+          "label": "IBM i Agent",
+          "description": "Generalist IBM i agent: Db2 for i SQL, CL/PASE, docs, web.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "ibmi-security-agent",
+          "kind": "agents",
+          "label": "IBM i Security Agent",
+          "description": "Investigates IBM i security posture across attack domains.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "ibmi-sysadmin-agent",
+          "kind": "agents",
+          "label": "IBM i Sys Admin Agent",
+          "description": "Jobs, job logs, performance, PTFs, CVEs, and configuration.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "ibmi-knowledge-agent",
+          "kind": "agents",
+          "label": "IBM i Knowledge Agent",
+          "description": "Answers IBM i questions via RAG over curated documentation.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "ibmi-team",
+          "kind": "teams",
+          "label": "IBM i Team",
+          "description": "Coordinates the four IBM i specialists into one surface.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "multi-system-security",
+          "kind": "teams",
+          "label": "Multi-System Security Team",
+          "description": "Fans security scans across all connected IBM i systems.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "security-assessment-v2",
+          "kind": "workflows",
+          "label": "Security Assessment Workflow",
+          "description": "Researcher -> analyst -> devil's advocate assessment pipeline.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "ibmi-knowledge",
+          "kind": "knowledge",
+          "label": "IBM i Knowledge Base",
+          "description": "Curated IBM i documentation plus accumulated agent learnings.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "security-knowledge",
+          "kind": "knowledge",
+          "label": "IBM i Security Knowledge",
+          "description": "Security attack vectors, severity rules, and findings.",
+          "needs": [],
+          "gated_by": null
+        },
+        {
+          "id": "user-knowledge",
+          "kind": "knowledge",
+          "label": "User Documents",
+          "description": "General-purpose KB for user-uploaded documents.",
+          "needs": [],
+          "gated_by": null
+        }
+      ]
+    },
+    {
+      "id": "ibmi-builder",
+      "name": "IBM i Studio (Agent Builder)",
+      "version": "1.0",
+      "description": "Conversational agent-builder: introspects a system, generates validated Db2-for-i SQL tools, and creates runnable agents with HITL.",
+      "depends_on": [],
+      "gated_by": null,
+      "components": [
+        {
+          "id": "ibmi-agent-builder",
+          "kind": "agents",
+          "label": "IBM i Studio Agent",
+          "description": "Authors custom IBM i database agents with HITL confirmation.",
+          "needs": [],
+          "gated_by": null
+        }
+      ]
+    }
+  ]
 }

@@ -74,7 +74,7 @@ for spec in multi_config.instances:
                 deployment.source_path or spec.deployment_config_path
             ),
             "selected_keys": deployment.selected_keys,
-            "include_dependencies": deployment.include_dependencies,
+            "selected_packs": deployment.selected_packs,
         }
     )
 
