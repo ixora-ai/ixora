@@ -9,6 +9,7 @@ import {
 } from '@carbon/react'
 import { usePathname } from 'next/navigation'
 import { useQueryState } from 'nuqs'
+import { STUDIO_PAGE_ENABLED } from '@/lib/features'
 import AgentOSDropdown from './AgentOSDropdown'
 import ChatHeaderControls from './ChatHeaderControls'
 import StudioHeaderControls from './StudioHeaderControls'
@@ -30,7 +31,7 @@ export default function AppHeader({}: AppHeaderProps) {
   const pathname = usePathname()
   const isHomePage = pathname === '/'
   const isChatPage = pathname === '/chat'
-  const isStudioPage = pathname === '/studio'
+  const isStudioPage = STUDIO_PAGE_ENABLED && pathname === '/studio'
   const isSessionsPage = pathname === '/sessions'
   const isTracesPage = pathname === '/traces'
   const isKnowledgePage = pathname === '/knowledge'

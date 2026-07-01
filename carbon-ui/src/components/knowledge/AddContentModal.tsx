@@ -18,7 +18,7 @@ type ContentTypeOption = 'file' | 'web' | 'text'
 interface AddContentModalProps {
   open: boolean
   onClose: () => void
-  dbId: string
+  knowledgeId: string
   onUploadComplete: () => void
 }
 
@@ -51,7 +51,7 @@ const CONTENT_TYPES: {
 export function AddContentModal({
   open,
   onClose,
-  dbId,
+  knowledgeId,
   onUploadComplete
 }: AddContentModalProps) {
   const [step, setStep] = React.useState<'select' | 'form'>('select')
@@ -118,7 +118,7 @@ export function AddContentModal({
         setNotification({ kind: 'error', message: 'Please enter some text content' })
         return
       }
-      formData.append('text', textContent)
+      formData.append('text_content', textContent)
       if (!name) formData.append('name', 'Text content')
     }
 
@@ -126,7 +126,7 @@ export function AddContentModal({
     try {
       const result = await uploadKnowledgeContentAPI(
         selectedEndpoint,
-        dbId,
+        knowledgeId,
         formData,
         authToken
       )
@@ -162,9 +162,9 @@ export function AddContentModal({
           ? 'Add Content'
           : `Add ${contentType.charAt(0).toUpperCase() + contentType.slice(1)} Content`
       }
-      primaryButtonText={step === 'select' ? undefined : primaryLabel}
+      primaryButtonText={primaryLabel}
       secondaryButtonText={step === 'form' ? 'Back' : undefined}
-      onRequestSubmit={step === 'form' ? handleSubmit : undefined}
+      onRequestSubmit={step === 'form' ? handleSubmit : handleClose}
       onSecondarySubmit={step === 'form' ? () => setStep('select') : undefined}
       primaryButtonDisabled={isUploading}
       size="sm"

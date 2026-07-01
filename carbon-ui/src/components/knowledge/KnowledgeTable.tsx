@@ -90,8 +90,8 @@ interface KnowledgeTableProps {
   loading: boolean
   /** Total item count for display (not used for pagination — handled by parent) */
   totalCount?: number
-  /** Knowledge database ID — required for the batch delete API call */
-  dbId: string
+  /** Knowledge base ID — required for the batch delete API call */
+  knowledgeId: string
   /** Called after a successful batch delete to trigger parent re-fetch */
   onDeleteComplete: () => void
 }
@@ -119,7 +119,7 @@ interface KnowledgeTableProps {
 export function KnowledgeTable({
   content,
   loading,
-  dbId,
+  knowledgeId,
   onDeleteComplete
 }: KnowledgeTableProps) {
   const setActiveKnowledgeId = useStore((state) => state.setActiveKnowledgeId)
@@ -153,7 +153,7 @@ export function KnowledgeTable({
     if (!ids.length) return
     setIsDeleting(true)
     try {
-      await bulkDeleteKnowledgeContentAPI(selectedEndpoint, ids, dbId, authToken)
+      await bulkDeleteKnowledgeContentAPI(selectedEndpoint, ids, knowledgeId, authToken)
       setSelectedKnowledgeIds(new Set())
       onDeleteComplete()
     } finally {
