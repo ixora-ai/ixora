@@ -45,3 +45,6 @@ jobs:
 
       - name: Type-check with mypy
         run: uv run mypy .
+
+      - name: Check component manifest is up to date
+        run: make manifest-check
