@@ -135,7 +135,6 @@ The base `docker compose up -d` starts the four core services. Profiles add opti
 | `auth` | system-ui | 3001 | Admin dashboard for API keys and IBM i connections |
 | `rag` | opensearch, opensearch-init, rag-api | 9200, 8003 | IBM i knowledge base retrieval |
 | `multi` | agentos-api-multi | 8100 | Multi-instance API server |
-| `gateway` | agentos-gateway | 8200 | A2A federation gateway |
 
 ### Start with a Profile
 
@@ -499,9 +498,6 @@ docker compose --profile rag up -d
 
 # Multi-instance API server
 docker compose --profile multi up -d
-
-# A2A federation gateway
-docker compose --profile gateway up -d
 
 # Combine profiles
 docker compose -f compose.yaml -f compose.auth.yaml --profile auth --profile rag up -d

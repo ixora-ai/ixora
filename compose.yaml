@@ -7,13 +7,11 @@
 #   docker compose -f compose.yaml -f compose.auth.yaml up -d   # With auth
 #   docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d  # Auth + system-ui
 #   docker compose --profile rag up -d                          # With knowledge base
-#   docker compose --profile gateway up -d                      # A2A federation gateway
 #   docker compose down                                         # Stop all
 #
 # Profiles:
 #   auth       system-ui for connection & key management (use with compose.auth.yaml)
 #   multi      Multi-instance API server (port 8100)
-#   gateway    A2A federation gateway (port 8200)
 #   rag        OpenSearch + RAG API for knowledge base
 #
 # =============================================================================
@@ -240,45 +238,6 @@ services:
         condition: service_started
       ibmi-mcp-server:
         condition: service_healthy
-    networks:
-      - agentos
-
-  # ---------------------------------------------------------------------------
-  # Gateway profile — proxies agents from remote Ixora instances.
-  # No IBM i credentials or MCP server needed — the gateway only forwards
-  # requests to remote instances via the agentos protocol.
-  # ---------------------------------------------------------------------------
-
-  agentos-gateway:
-    container_name: agentos-gateway
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
-    command: uvicorn app.gateway:app --host 0.0.0.0 --port 8200 --reload
-    restart: unless-stopped
-    profiles: ["gateway"]
-    ports:
-      - "8200:8200"
-    volumes:
-      - .:/app
-      - agentos-data:/data
-    env_file:
-      - .env
-    environment:
-      DATA_DIR: /data
-      RUNTIME_ENV: dev
-      AUTH_ENABLED: "false"
-      IXORA_GATEWAY_CONFIG: app/config/gateway.yaml
-      DB_HOST: agentos-db
-      DB_PORT: 5432
-      DB_USER: ${DB_USER:-ai}
-      DB_PASS: ${DB_PASS:-ai}
-      DB_DATABASE: ${DB_DATABASE:-ai}
-      WAIT_FOR_DB: "True"
-    depends_on:
-      agentos-db:
-        condition: service_started
     networks:
       - agentos
 

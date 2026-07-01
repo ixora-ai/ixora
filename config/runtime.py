@@ -38,10 +38,6 @@ class RuntimeSettings(BaseSettings):
         default="app/config/instances.yaml",
         alias="IAASSIST_INSTANCES_CONFIG",
     )
-    gateway_config: str = Field(
-        default="app/config/gateway.yaml",
-        alias="IXORA_GATEWAY_CONFIG",
-    )
 
     @property
     def cors_origins(self) -> list[str]:
