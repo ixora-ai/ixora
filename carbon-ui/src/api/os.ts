@@ -67,6 +67,30 @@ export const getAgentConfigAPI = async (
   }
 }
 
+/**
+ * Fetch the per-agent/team starter prompts from the AgentOS config
+ * (`chat.quick_prompts`, keyed by agent/team id). Fails silently — quick
+ * prompts are a progressive enhancement and callers fall back to defaults.
+ */
+export const getQuickPromptsAPI = async (
+  endpoint: string,
+  authToken?: string
+): Promise<Record<string, string[]> | null> => {
+  try {
+    const response = await fetch(APIRoutes.GetConfig(endpoint), {
+      method: 'GET',
+      headers: createHeaders(authToken)
+    })
+    if (!response.ok) {
+      return null
+    }
+    const config = await response.json()
+    return config?.chat?.quick_prompts ?? null
+  } catch {
+    return null
+  }
+}
+
 export const getStatusAPI = async (
   base: string,
   authToken?: string

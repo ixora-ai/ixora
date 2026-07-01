@@ -1,8 +1,12 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { ArrowRight, Sun } from '@carbon/icons-react'
 import { Tile } from '@carbon/react'
+import { useQueryState } from 'nuqs'
 import useAIChatStreamHandler from '@/hooks/useAIStreamHandler'
+import { useStore } from '@/store'
+import { getQuickPromptsAPI } from '@/api/os'
 import { toast } from 'sonner'
 
 /**
@@ -30,7 +34,12 @@ const getTimeString = () => {
   })
 }
 
-const examplePrompts = [
+interface ExamplePrompt {
+  title?: string
+  description: string
+}
+
+const fallbackPrompts: ExamplePrompt[] = [
   {
     title: 'Security Analysis',
     description: 'Analyze security configurations and user permissions on my IBM i system'
@@ -47,6 +56,24 @@ const examplePrompts = [
 
 const ChatBlankState = () => {
   const { handleStreamResponse } = useAIChatStreamHandler()
+  const [agentId] = useQueryState('agent')
+  const [teamId] = useQueryState('team')
+  const selectedEndpoint = useStore((state) => state.selectedEndpoint)
+  const authToken = useStore((state) => state.authToken)
+  const [quickPrompts, setQuickPrompts] = useState<Record<string, string[]> | null>(null)
+
+  useEffect(() => {
+    const fetchPrompts = async () => {
+      setQuickPrompts(await getQuickPromptsAPI(selectedEndpoint, authToken))
+    }
+    fetchPrompts()
+  }, [selectedEndpoint, authToken])
+
+  const entityId = agentId ?? teamId
+  const configPrompts = entityId ? quickPrompts?.[entityId] : undefined
+  const examplePrompts: ExamplePrompt[] = configPrompts?.length
+    ? configPrompts.map((prompt) => ({ description: prompt }))
+    : fallbackPrompts
 
   const handleCardClick = async (description: string) => {
     try {
@@ -136,15 +163,17 @@ const ChatBlankState = () => {
               position: 'relative'
             }}
           >
-            <div
-              className="blank-state-card-title"
-              style={{
-                fontSize: '0.875rem',
-                fontWeight: 600
-              }}
-            >
-              {prompt.title}
-            </div>
+            {prompt.title && (
+              <div
+                className="blank-state-card-title"
+                style={{
+                  fontSize: '0.875rem',
+                  fontWeight: 600
+                }}
+              >
+                {prompt.title}
+              </div>
+            )}
             <div
               className="blank-state-card-description"
               style={{
