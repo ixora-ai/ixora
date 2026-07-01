@@ -7,7 +7,7 @@ IBM i Work Management pack, to copy and edit. To ship a pack for real:
 
 1. Copy this file to ``app/packs/catalog/<your_pack>.py`` and replace the ids,
    labels, and ``"module:attr"`` targets with your own (write the agent/team/
-   workflow modules first — see ``agents/cookbook/system_health.py``).
+   workflow modules first — see ``agents/ibmi_sysadmin_agent.py``).
 2. Add your pack to ``app/packs/catalog/__init__.py``'s ``ALL_PACKS``.
 3. Run ``make manifest``.
 
