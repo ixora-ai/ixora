@@ -53,8 +53,6 @@ Core mission instructions live in markdown files under `agents/instructions/`:
 | `agents/instructions/ibmi-knowledge-agent.md` | Knowledge Agent |
 | `agents/instructions/ibmi-agent-builder.md` | IBM i Studio Agent |
 
-Cookbook agents (under `agents/cookbook/`) keep their own instruction files (`ibmi-system-health.md`, `ibmi-db-explorer.md`, `ibmi-db-performance.md`, `ibmi-work-management.md`, `ibmi-system-config.md`, `ibmi-sql-service-guide.md`, `ibmi-text2sql.md`) — they're still loaded by the cookbook modules if rehydrated into the active registry.
-
 `build_instructions()` in `agents/utils/common.py` loads the mission from file via `agent_id=` and composes it with shared blocks (GUARDRAILS, LEARNING, SQL_POLICY, etc.). Agent-specific instruction blocks (e.g., SECURITY_LEARNING) remain inline in the agent file.
 
 See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for the full instruction authoring guide.
@@ -95,13 +93,13 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 
 <!-- When adding a new agent, add a row here and a detail section below. -->
 
-Ixora ships **5 reference agents**, each demonstrating a distinct architectural pattern on Agno AgentOS. The previous narrow sub-domain specialists (`db_explorer`, `db_performance`, `system_health`, `work_management`, `system_config`, `sql_service_guide`, `text2sql`) moved to `agents/cookbook/` — they remain importable as Agent-Builder examples but are no longer registered defaults. The `sysadmin` agent is the reference implementation that consolidates the cookbook's `system_health`, `work_management`, and `system_config` examples into one operational agent.
+Ixora ships **5 reference agents**, each demonstrating a distinct architectural pattern on Agno AgentOS. The previous narrow sub-domain specialists (`db_explorer`, `db_performance`, `system_health`, `work_management`, `system_config`, `sql_service_guide`, `text2sql`) have been removed. The `sysadmin` agent is the reference implementation that consolidates the former `system_health`, `work_management`, and `system_config` specialists into one operational agent.
 
 | Agent ID | Name | Pattern demonstrated | File |
 |----------|------|----------------------|------|
 | `ibmi-agent` | IBM i Agent | Tool composition — SQL + CL + context providers (web + docs) | `agents/ibmi_agent.py` |
 | `ibmi-security-agent` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/ibmi_security_agent.py` |
-| `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates cookbook system_health + work_management + system_config) | `agents/ibmi_sysadmin_agent.py` |
+| `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates the former system_health + work_management + system_config specialists) | `agents/ibmi_sysadmin_agent.py` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | RAG retrieval agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/ibmi_knowledge_agent.py` |
 | `ibmi-agent-builder` | IBM i Studio Agent | Meta-agent — introspects schemas, authors SQL tools, creates/edits/versions agents on agno StudioTool | `agents/ibmi_studio_agent.py` |
 
@@ -131,7 +129,7 @@ Investigates IBM i security posture across 12 attack domains: library list vulne
 
 ### IBM i Sys Admin Agent
 
-Reference operations agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Consolidates the cookbook `system_health`, `work_management`, and `system_config` examples into a single agent with a curated ~19-tool MCP surface, IBM i docs + web context providers, and a tool-agnostic `sysadmin` skill. No schema exploration or text-to-SQL — those route to the IBM i Agent.
+Reference operations agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Consolidates the former `system_health`, `work_management`, and `system_config` specialists into a single agent with a curated ~19-tool MCP surface, IBM i docs + web context providers, and a tool-agnostic `sysadmin` skill. No schema exploration or text-to-SQL — those route to the IBM i Agent.
 
 **Toolsets:** `performance`, `job_management`, `troubleshooting`, `ptf_management`, `system_actions` + minimal SQL (`execute_sql`, `validate_query`) + `query_web` + `query_ibmi_docs`.
 

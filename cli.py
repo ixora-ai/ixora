@@ -49,7 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "-a",
         "--agent",
-        default="system-health",
+        default="assistant",
         choices=sorted(AGENTS.keys()),
         help="Agent key to start with.",
     )

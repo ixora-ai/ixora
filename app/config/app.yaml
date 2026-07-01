@@ -1,50 +1,25 @@
 chat:
   quick_prompts:
-    ibmi-system-health:
-      - "Give me a full system health check"
-      - "What's consuming the most CPU right now?"
-      - "Check memory pool sizes and faulting rates"
-    ibmi-db-explorer:
+    ibmi-agent:
       - "What tables are in the QIWS library?"
-      - "Compare CUSTMAST between DEVLIB and PRODLIB"
-      - "Find unused objects in MYLIB"
-    ibmi-db-performance:
-      - "Are there any maintained temporary indexes?"
-      - "Show me the query supervisor thresholds"
-      - "What queries are running right now?"
-    ibmi-work-management:
-      - "What's locking object CUSTMAST?"
-      - "Show me active jobs for user DEVUSER"
-      - "List spool files older than 30 days"
-    ibmi-system-config:
-      - "Check my PTF currency"
-      - "What software products are installed?"
-      - "Show hardware resource details"
-    ibmi-sql-service-guide:
-      - "What SQL Services are available for performance?"
-      - "Show me an example for SYSTEM_STATUS"
-      - "Find a SQL Service for job management"
-    ibmi-knowledge-agent:
-      - "What is a job queue in IBM i?"
-      - "How does QSECURITY work?"
-      - "Explain the differences between *PUBLIC authority types"
+      - "Sample a few rows from QIWS.QCUSTCDT and describe the columns"
+      - "Which SQL Services are available for job management?"
     ibmi-security-agent:
       - "What user profiles have *ALLOBJ authority?"
       - "Check the security configuration for PRODLIB"
       - "Show me profiles that haven't signed on in 90 days"
-    ibmi-security-analyst:
-      - "Analyze the security researcher's findings and prioritize risks"
-      - "What are the most critical security issues on this system?"
-    ibmi-security-devils-advocate:
-      - "Challenge the analyst's security assessment"
-      - "What risks might we be overlooking?"
-    security-team-v2:
-      - "Run a full security assessment of this system"
-      - "Check my system for security vulnerabilities"
+    ibmi-sysadmin-agent:
+      - "Give me a full system health check"
+      - "What's consuming the most CPU right now?"
+      - "Check my PTF currency"
+    ibmi-knowledge-agent:
+      - "What is a job queue in IBM i?"
+      - "How does QSECURITY work?"
+      - "Explain the differences between *PUBLIC authority types"
+    ibmi-team:
+      - "Give me an overview of this system: health, security, and pending PTFs"
+      - "Investigate why my nightly batch job is running slow"
+      - "Find the largest tables in QIWS and check who has authority to them"
     security-assessment-v2:
       - "Run the security assessment workflow"
       - "Perform a comprehensive security audit"
-    ibmi-agent-builder:
-      - "Build me an agent that monitors active jobs"
-      - "Create an agent with tools for querying employee data"
-      - "Help me build a system health monitoring agent"

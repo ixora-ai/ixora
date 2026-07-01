@@ -26,7 +26,7 @@ carbon-ui (:3000) → agentos-api (:8000) → ibmi-mcp-server (:3010) → IBM i
 
 Components are **agents, teams, workflows, knowledge** — all declared in `app/registry.py` (single source of truth). At startup `app/factory.py` reads `app/config/deployments/full.yaml`, resolves dependencies, and loads modules via `importlib`. `AGENT_ID` must be a simple string assignment at module level (extracted via AST).
 
-The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/cookbook/system_health.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
+The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/ibmi_sysadmin_agent.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
 
 `tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `ixora_tools()` → MCP server. Regenerate the JSON after editing any YAML.
 
@@ -51,7 +51,7 @@ The `ixora-cli` (the user-facing CLI in `../ixora-cli/`) bundles both surfaces i
 
 As of v0.3.0, `~/.ixora/ixora-systems.yaml` entries carry a `kind: managed | external` discriminator. **Managed** systems are ixora-provisioned compose stacks (the existing model — port = 18000 + index-among-managed). **External** systems are any AgentOS-compatible URL ixora doesn't lifecycle-manage (typically a second locally-running AgentOS instance from a different template, or a remote endpoint). Both kinds appear in `ixora stack system list` and target via the same `--system <id>` flag; `ixora stack start|stop|restart <external-id>` hard-errors with a hint. The implicit-pick rule treats an external as always-available (no docker check), so `available = (running managed) ∪ (all external)`.
 
-For agent-only loops without the API server: `uv run python cli.py --agent text2sql`. `cli.py` auto-overrides the MCP URL to `localhost:3010/mcp`.
+For agent-only loops without the API server: `uv run python cli.py --agent assistant`. `cli.py` auto-overrides the MCP URL to `localhost:3010/mcp`.
 
 MCP auth modes — `static` shares one credential set across requests; `ibmi` hands each request its own creds via `LazyMCPTools` (see `agents/utils/lazy_mcp.py`, `auth/mcp_tokens.py`). The two modes are not interchangeable; check which one the deployment is using before debugging auth.
 
@@ -71,7 +71,7 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 ## Working in This Repo
 
 **Ground new code in an existing analogous pattern before drafting.** Canonical examples:
-- Agent module → `agents/cookbook/system_health.py` (two-variant + `ixora_tools()` + `web_tools()` + namespaced learning)
+- Agent module → `agents/ibmi_sysadmin_agent.py` (two-variant + `ixora_tools()` + `web_tools()` + namespaced learning)
 - Knowledge insertion → `knowledge/security/knowledge_base.py` (correct metadata wiring; path-based inserts that leave metadata NULL are a recurring trap)
 - Auth / MCP wiring → `auth/middleware.py` + `auth/mcp_tokens.py` (RSA + AES-256-GCM credential exchange, 14-branch dispatch)
 
