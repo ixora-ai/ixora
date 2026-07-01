@@ -50,14 +50,6 @@
           "gated_by": null
         },
         {
-          "id": "multi-system-security",
-          "kind": "teams",
-          "label": "Multi-System Security Team",
-          "description": "Fans security scans across all connected IBM i systems.",
-          "needs": [],
-          "gated_by": null
-        },
-        {
           "id": "security-assessment-v2",
           "kind": "workflows",
           "label": "Security Assessment Workflow",
