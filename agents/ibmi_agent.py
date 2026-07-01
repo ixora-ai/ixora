@@ -90,33 +90,54 @@ agent_model = get_model(model_id=DEFAULT_MODEL_ID)
 team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
 
 # =============================================================================
-# Agent Instance
+# Factories — construct on demand from the declarative config above
 # =============================================================================
+#
+# The sections above stay the single declarative source for this agent's
+# identity, instructions, tools, and skills. The factories below just assemble
+# an ``Agent`` from them, so callers build the agent when they need it instead
+# of at import time. This is the shape the registry redesign consumes via
+# ``app/catalog.py`` (see the migration plan).
 
-ibmi_assistant = Agent(
-    id=system_agent_id(AGENT_ID),
-    name=NAME,
-    model=agent_model,
-    description=DESCRIPTION,
-    instructions=INSTRUCTIONS,
-    tools=tools,
-    skills=skills,
-    db=agent_db,
-    learning=learning,
-    **_AGENT_DEFAULTS,
-)
+
+def build_ibmi_agent() -> Agent:
+    """Construct the main IBM i agent."""
+    return Agent(
+        id=system_agent_id(AGENT_ID),
+        name=NAME,
+        model=agent_model,
+        description=DESCRIPTION,
+        instructions=INSTRUCTIONS,
+        tools=tools,
+        skills=skills,
+        db=agent_db,
+        learning=learning,
+        **_AGENT_DEFAULTS,
+    )
+
+
+def build_ibmi_agent_team_member() -> Agent:
+    """Construct the team-member variant (deep copy, lighter model, no id)."""
+    return build_ibmi_agent().deep_copy(
+        update={
+            "model": team_model,
+            "role": DESCRIPTION,
+            "id": None,
+        }
+    )
+
 
 # =============================================================================
-# Team Member Variant (deep copy, lighter model)
+# Backward-compat module singletons
 # =============================================================================
+#
+# The registry loader, ``cli.py``, and ``teams/ibmi_team.py`` still import these
+# constructed instances. They delegate to the factories above and are removed
+# once the loaders call factories directly (see the registry migration plan).
 
-ibmi_assistant_team_member = ibmi_assistant.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
-)
+ibmi_assistant = build_ibmi_agent()
+ibmi_assistant_team_member = build_ibmi_agent_team_member()
+
 
 if __name__ == "__main__":
     ibmi_assistant.print_response(
