@@ -873,14 +873,6 @@ body.dark-mode .blank-state-heading {
   color: #f4f4f4;
 }
 
-.blank-state-subtitle {
-  color: var(--cds-text-secondary, #525252);
-}
-
-body.dark-mode .blank-state-subtitle {
-  color: #c6c6c6;
-}
-
 .blank-state-card {
   background: var(--cds-layer-01, #f4f4f4);
   border: 1px solid var(--cds-border-subtle-01, #e0e0e0);

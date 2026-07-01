@@ -118,25 +118,12 @@ const ChatBlankState = () => {
         style={{
           fontSize: '2.5rem',
           fontWeight: 300,
-          margin: '0 0 1rem 0',
+          margin: '0 0 2.5rem 0',
           lineHeight: 1.2
         }}
       >
         Hi, I am iXora
       </h1>
-
-      {/* Subtitle */}
-      <p
-        className="blank-state-subtitle"
-        style={{
-          margin: '0 0 2.5rem 0',
-          fontSize: '0.875rem',
-          lineHeight: 1.5,
-          maxWidth: '700px'
-        }}
-      >
-        Your dedicated IBM i AI Operations Platform. iXora features specialized agents including IBMi Security Assistant, IBMi Knowledge Assistant, and IBMi SQL Services Assistant, along with collaborative teams like IBMi Team and Multi-Session Security Team to provide comprehensive, intelligent assistance for your IBM i environment.
-      </p>
 
       {/* Example Cards */}
       <div
