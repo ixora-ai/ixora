@@ -72,10 +72,10 @@ WORKDIR ${APP_DIR}
 
 COPY --chown=${USER}:${USER} . .
 
-# Regenerate the CLI-facing component manifest from app/registry.py so the
+# Regenerate the CLI-facing component manifest from the pack catalog so the
 # image always ships a manifest in sync with the registry it loads at boot.
-# `python -m app.registry` writes app/config/deployments/manifest.json.
-RUN python -m app.registry
+# `python -m app.packs` writes app/config/deployments/manifest.json.
+RUN python -m app.packs
 
 USER ${USER}
 
