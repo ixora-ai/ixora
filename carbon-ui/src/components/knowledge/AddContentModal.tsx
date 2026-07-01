@@ -162,9 +162,9 @@ export function AddContentModal({
           ? 'Add Content'
           : `Add ${contentType.charAt(0).toUpperCase() + contentType.slice(1)} Content`
       }
-      primaryButtonText={step === 'select' ? undefined : primaryLabel}
+      primaryButtonText={primaryLabel}
       secondaryButtonText={step === 'form' ? 'Back' : undefined}
-      onRequestSubmit={step === 'form' ? handleSubmit : undefined}
+      onRequestSubmit={step === 'form' ? handleSubmit : handleClose}
       onSecondarySubmit={step === 'form' ? () => setStep('select') : undefined}
       primaryButtonDisabled={isUploading}
       size="sm"
