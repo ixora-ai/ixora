@@ -1,0 +1,14 @@
+# Runtime dependencies for the IBM i agent workbench.
+# Loose constraints — this is a template; pin if you need reproducible builds
+# (`uv pip compile pyproject.toml -o requirements.txt`).
+agno[os]
+fastapi[standard]
+uvicorn[standard]
+anthropic
+openai
+psycopg[binary]
+pgvector
+sqlalchemy
+pyyaml
+python-dotenv
+jsonschema
