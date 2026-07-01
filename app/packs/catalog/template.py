@@ -1,12 +1,14 @@
-"""TEMPLATE — IBM i Work Management pack (the canonical "ship a new pack" example).
+"""TEMPLATE — copy this file to ship a new pack.
 
-This is the reference for how a future pack of agents/teams/workflows is added.
-It is deliberately NOT in ``ALL_PACKS`` yet: the modules it references
-(``agents.ibmi_work_management`` etc.) don't exist. To ship it for real:
+This is the canonical example of adding a pack of future agents/teams/workflows.
+It is intentionally NOT in ``ALL_PACKS``: the modules it references
+(``agents.ibmi_work_management`` etc.) don't exist — it is a worked example, an
+IBM i Work Management pack, to copy and edit. To ship a pack for real:
 
-1. Write the agent/team/workflow modules (see ``agents/cookbook/system_health.py``
-   for the two-variant agent pattern) and the knowledge base.
-2. Add ``WORK_MANAGEMENT`` to ``app/packs/catalog/__init__.py``'s ``ALL_PACKS``.
+1. Copy this file to ``app/packs/catalog/<your_pack>.py`` and replace the ids,
+   labels, and ``"module:attr"`` targets with your own (write the agent/team/
+   workflow modules first — see ``agents/cookbook/system_health.py``).
+2. Add your pack to ``app/packs/catalog/__init__.py``'s ``ALL_PACKS``.
 3. Run ``make manifest``.
 
 That is the entire "add a pack" operation — one pack file plus one import line.
@@ -19,7 +21,7 @@ from __future__ import annotations
 
 from app.packs import Pack, agent, knowledge, team, workflow
 
-WORK_MANAGEMENT = Pack(
+TEMPLATE_PACK = Pack(
     id="work-management",
     name="IBM i Work Management",
     version="1.0",

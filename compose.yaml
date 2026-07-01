@@ -143,9 +143,8 @@ services:
       MCP_URL: http://ibmi-mcp-server:3010/mcp
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
       A2A_INTERFACE: "${A2A_INTERFACE:-false}"
-      # Agent builder (local only). Enabled by default; set to "false" to
-      # disable. For the builder-only deployment, also set
-      # IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/agent_builder.yaml
+      # Agent builder feature flag (local only). Enabled by default; set to
+      # "false" to disable. Not currently wired to a built-in pack.
       IXORA_ENABLE_BUILDER: "${IXORA_ENABLE_BUILDER:-true}"
       DB2i_HOST: ${DB2i_HOST:-}
       DB2i_USER: ${DB2i_USER:-}

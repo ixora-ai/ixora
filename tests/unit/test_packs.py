@@ -283,7 +283,7 @@ class TestManifest:
         manifest = emit_manifest()
         assert manifest["version"] == 2
         pack_ids = {p["id"] for p in manifest["packs"]}
-        assert {"ibmi-core", "ibmi-builder"} <= pack_ids
+        assert "ibmi-core" in pack_ids
 
     def test_core_components(self) -> None:
         manifest = emit_manifest()
@@ -293,9 +293,9 @@ class TestManifest:
 
     def test_default_true_gate_emits_null(self) -> None:
         # enable_builder defaults True -> opt-out -> gated_by null, not "requires".
-        manifest = emit_manifest()
-        builder = next(p for p in manifest["packs"] if p["id"] == "ibmi-builder")
-        assert builder["gated_by"] is None
+        pack = make_pack("g", agents=(fake_agent("a"),), gated_by="enable_builder")
+        manifest = emit_manifest(packs=[pack])
+        assert manifest["packs"][0]["gated_by"] is None
 
     def test_hard_gate_resolves_env_alias(self) -> None:
         # A default-False flag (scheduler / IXORA_SCHEDULER) is a hard gate.

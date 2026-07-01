@@ -90,24 +90,6 @@
           "gated_by": null
         }
       ]
-    },
-    {
-      "id": "ibmi-builder",
-      "name": "IBM i Studio (Agent Builder)",
-      "version": "1.0",
-      "description": "Conversational agent-builder: introspects a system, generates validated Db2-for-i SQL tools, and creates runnable agents with HITL.",
-      "depends_on": [],
-      "gated_by": null,
-      "components": [
-        {
-          "id": "ibmi-agent-builder",
-          "kind": "agents",
-          "label": "IBM i Studio Agent",
-          "description": "Authors custom IBM i database agents with HITL confirmation.",
-          "needs": [],
-          "gated_by": null
-        }
-      ]
     }
   ]
 }
