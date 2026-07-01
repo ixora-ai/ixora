@@ -169,6 +169,4 @@ The existing `multi_system_security.py` team and the fleet gateway solve differe
 |------|---------|
 | `deploy/ixora.sh` | CLI with `system add/remove/list` and multi-system compose generation |
 | `agents/config.py` | `system_agent_id()` and `system_agent_name()` helpers |
-| `app/gateway.py` | Existing gateway entry point (agentos protocol) |
-| `app/gateway_config.py` | Gateway YAML configuration loader |
 | `docs/a2a-federation-review.md` | Original 3-track architecture review |
