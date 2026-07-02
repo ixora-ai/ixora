@@ -59,6 +59,15 @@ class CreateConnectionRequest(BaseModel):
     is_default: bool = Field(
         False, description="Set as the default connection for this API key"
     )
+    memory_namespace: str | None = Field(
+        None,
+        max_length=255,
+        description=(
+            "Optional memory/learning namespace. Omit for per-system isolation "
+            "(the default); set the same value on two connections to share a "
+            "brain across them."
+        ),
+    )
 
 
 class UpdateConnectionRequest(BaseModel):
@@ -67,6 +76,7 @@ class UpdateConnectionRequest(BaseModel):
     port: int | None = Field(None, ge=1, le=65535)
     user: str | None = Field(None, min_length=1, max_length=128)
     password: str | None = Field(None, min_length=1, max_length=512)
+    memory_namespace: str | None = Field(None, max_length=255)
 
 
 class ConnectionResponse(BaseModel):
@@ -78,6 +88,7 @@ class ConnectionResponse(BaseModel):
     ibmi_user: str
     is_default: bool
     is_active: bool
+    memory_namespace: str | None = None
     created_at: Any
     updated_at: Any | None = None
     last_connected: Any | None = None
@@ -150,6 +161,7 @@ async def create_connection(
             ibmi_password=body.password,
             port=body.port,
             is_default=body.is_default,
+            memory_namespace=body.memory_namespace,
         )
     except Exception as exc:
         if "unique" in str(exc).lower():
@@ -197,6 +209,7 @@ async def update_connection(
         port=body.port,
         ibmi_user=body.user,
         ibmi_password=body.password,
+        memory_namespace=body.memory_namespace,
     )
     if result is None:
         raise HTTPException(status_code=404, detail="Connection not found")

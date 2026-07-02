@@ -35,3 +35,17 @@ mcp_connection_id: contextvars.ContextVar[UUID | None] = contextvars.ContextVar(
 current_api_key_id: contextvars.ContextVar[UUID | None] = contextvars.ContextVar(
     "current_api_key_id", default=None
 )
+
+# Per-request context: the memory/learning scope key for the selected connection.
+# Drives per-system isolation of learnings (namespace) and agentic memory (user_id
+# fold). ``None`` in static / none-mode preserves the legacy shared "ibmi" namespace.
+mcp_memory_namespace: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "mcp_memory_namespace", default=None
+)
+
+# Per-request context: decrypted IBM i credentials for the selected connection.
+# Consumed by the CLI execution backend (built/Studio agents) to target the chosen
+# system per request in ibmi mode. ``None`` outside ibmi mode keeps the static path.
+mcp_ibmi_credentials: contextvars.ContextVar[dict[str, str] | None] = (
+    contextvars.ContextVar("mcp_ibmi_credentials", default=None)
+)

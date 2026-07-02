@@ -292,6 +292,21 @@ class AuthService:
         This allows zero-touch deployment: set AUTH_MASTER_KEY in Railway env
         and the first boot creates the admin key.
         """
+        return self._bootstrap_admin_key(master_key, name="master")
+
+    def bootstrap_local_user(self, master_key: str) -> dict[str, Any] | None:
+        """Seed the single-user-local admin key (named "local") from AUTH_MASTER_KEY.
+
+        Mirrors :meth:`bootstrap_from_env` but tags the key as the auto-provisioned
+        local user, so a single local ibmi-mode deployment is usable out of the box
+        (the CLI installer mints and persists the key). Idempotent.
+        """
+        return self._bootstrap_admin_key(master_key, name="local")
+
+    def _bootstrap_admin_key(
+        self, master_key: str, *, name: str
+    ) -> dict[str, Any] | None:
+        """Idempotently register an admin key with the given *name*."""
         key_hash = self.hash_key(master_key)
 
         # Check if already registered
@@ -301,7 +316,9 @@ class AuthService:
                 {"key_hash": key_hash},
             )
             if result.fetchone():
-                logger.info("Master key already registered, skipping bootstrap")
+                logger.info(
+                    "Admin key '%s' already registered, skipping bootstrap", name
+                )
                 return None
 
         # Register with admin scopes
@@ -318,7 +335,7 @@ class AuthService:
                     RETURNING id, name, key_prefix, scopes, is_active, created_at
                 """),
                 {
-                    "name": "master",
+                    "name": name,
                     "key_hash": key_hash,
                     "key_prefix": key_prefix,
                     "scopes": json.dumps(admin_scopes),
@@ -326,7 +343,7 @@ class AuthService:
             )
             row = result.mappings().fetchone()
 
-        logger.info("Master key bootstrapped: prefix=%s", key_prefix)
+        logger.info("Admin key bootstrapped: name=%s prefix=%s", name, key_prefix)
         return dict(row) if row else None
 
     # ------------------------------------------------------------------

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS system_connections (
     ibmi_password   TEXT NOT NULL,
     is_default      BOOLEAN NOT NULL DEFAULT FALSE,
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    memory_namespace TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ,
     last_connected  TIMESTAMPTZ,
@@ -49,10 +50,16 @@ CREATE INDEX IF NOT EXISTS idx_system_connections_api_key
 ON system_connections (api_key_id)
 """)
 
+# Idempotent migration for tables created before memory_namespace existed.
+_ADD_MEMORY_NAMESPACE_SQL = text("""
+ALTER TABLE system_connections ADD COLUMN IF NOT EXISTS memory_namespace TEXT
+""")
+
 # Columns returned in non-credential queries
 _SAFE_COLUMNS = (
     "id, api_key_id, name, host, port, ibmi_user,"
-    " is_default, is_active, created_at, updated_at, last_connected"
+    " is_default, is_active, memory_namespace,"
+    " created_at, updated_at, last_connected"
 )
 
 
@@ -79,6 +86,7 @@ class ConnectionsService:
         with self.engine.begin() as conn:
             conn.execute(_CREATE_TABLE_SQL)
             conn.execute(_CREATE_INDEX_SQL)
+            conn.execute(_ADD_MEMORY_NAMESPACE_SQL)
 
     # ------------------------------------------------------------------
     # Create
@@ -93,6 +101,7 @@ class ConnectionsService:
         ibmi_password: str,
         port: int = 8076,
         is_default: bool = False,
+        memory_namespace: str | None = None,
     ) -> dict[str, Any]:
         """Register a new IBM i system connection."""
         encrypted_user = encrypt_credential(ibmi_user)
@@ -113,9 +122,11 @@ class ConnectionsService:
             result = conn.execute(
                 text(f"""
                     INSERT INTO system_connections
-                        (api_key_id, name, host, port, ibmi_user, ibmi_password, is_default)
+                        (api_key_id, name, host, port, ibmi_user, ibmi_password,
+                         is_default, memory_namespace)
                     VALUES
-                        (:api_key_id, :name, :host, :port, :ibmi_user, :ibmi_password, :is_default)
+                        (:api_key_id, :name, :host, :port, :ibmi_user, :ibmi_password,
+                         :is_default, :memory_namespace)
                     RETURNING {_SAFE_COLUMNS}
                 """),
                 {
@@ -126,6 +137,7 @@ class ConnectionsService:
                     "ibmi_user": encrypted_user,
                     "ibmi_password": encrypted_password,
                     "is_default": is_default,
+                    "memory_namespace": memory_namespace,
                 },
             )
             row = result.mappings().fetchone()
@@ -180,7 +192,8 @@ class ConnectionsService:
 
         sql = f"""
             SELECT sc.id, sc.api_key_id, sc.name, sc.host, sc.port, sc.ibmi_user,
-                   sc.is_default, sc.is_active, sc.created_at, sc.updated_at,
+                   sc.is_default, sc.is_active, sc.memory_namespace,
+                   sc.created_at, sc.updated_at,
                    sc.last_connected, k.name AS api_key_name
             FROM system_connections sc
             LEFT JOIN api_keys k ON k.id = sc.api_key_id
@@ -293,6 +306,7 @@ class ConnectionsService:
         port: int | None = None,
         ibmi_user: str | None = None,
         ibmi_password: str | None = None,
+        memory_namespace: str | None = None,
     ) -> dict[str, Any] | None:
         """Update a connection's fields. Only non-None fields are updated."""
         sets: list[str] = ["updated_at = now()"]
@@ -316,6 +330,9 @@ class ConnectionsService:
         if ibmi_password is not None:
             sets.append("ibmi_password = :ibmi_password")
             params["ibmi_password"] = encrypt_credential(ibmi_password)
+        if memory_namespace is not None:
+            sets.append("memory_namespace = :memory_namespace")
+            params["memory_namespace"] = memory_namespace
 
         sql = f"""
             UPDATE system_connections
