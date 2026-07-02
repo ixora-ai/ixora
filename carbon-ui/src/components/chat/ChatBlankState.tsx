@@ -69,8 +69,12 @@ const ChatBlankState = () => {
     fetchPrompts()
   }, [selectedEndpoint, authToken])
 
+  // Multi-system stacks register components as `<base-id>--<system-id>`,
+  // but quick_prompts in app.yaml are keyed by the base id.
   const entityId = agentId ?? teamId
-  const configPrompts = entityId ? quickPrompts?.[entityId] : undefined
+  const configPrompts = entityId
+    ? (quickPrompts?.[entityId] ?? quickPrompts?.[entityId.split('--')[0]])
+    : undefined
   const examplePrompts: ExamplePrompt[] = configPrompts?.length
     ? configPrompts.map((prompt) => ({ description: prompt }))
     : fallbackPrompts
