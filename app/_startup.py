@@ -7,6 +7,9 @@ Remove individual patches as upstream fixes land.
 
 Patches applied:
     - _suppress_mcp_noise: Silence MCP streamable-http async generator cleanup errors
+    - _anthropic_strict_tools: Strip unsupported JSON Schema keywords from tool
+      input_schemas when Anthropic ``output_format`` is active
 """
 
 import app._suppress_mcp_noise  # noqa: F401
+import app._anthropic_strict_tools  # noqa: F401
