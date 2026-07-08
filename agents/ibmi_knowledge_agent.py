@@ -1,9 +1,9 @@
 """
 IBM i Knowledge Agent
 
-Answers IBM i questions using RAG documentation retrieval.
-Uses 10 specialized retrieval tools to search IBM i documentation
-via an OpenSearch-backed RAG API.
+Answers IBM i questions from the User Documents knowledge base (user-uploaded
+docs, PgVector hybrid search) and live web search. Retrieves before answering
+rather than guessing from memory.
 
 Test: uv run python -m agents.ibmi_knowledge_agent
 """
@@ -30,21 +30,8 @@ from agents.utils.common import (
 )
 from agents.utils.toolsets import collect_tools
 from agents.utils.web_context import web_tools
+from knowledge.user.knowledge_base import user_knowledge
 from learning import get_learning
-from tools.rag import (
-    RAGAPIClient,
-    advanced_search,
-    get_chunk,
-    get_neighbors,
-    get_outline,
-    get_section,
-    hybrid_search,
-    keyword_search,
-    search_headings,
-    search_in_document,
-    semantic_search,
-    set_rag_client,
-)
 
 # =============================================================================
 # Agent Configuration
@@ -55,8 +42,8 @@ NAME = system_agent_name("IBM i Knowledge Agent")
 
 DESCRIPTION = """\
 You are an IBM i Knowledge Assistant that answers questions about IBM i \
-(AS/400, iSeries) by retrieving documentation via RAG tools — purposefully, \
-incrementally, and without guessing.\
+(AS/400, iSeries) from user-uploaded documents and web search — retrieving \
+first, then answering only from what you found, without guessing.\
 """
 
 INSTRUCTIONS = build_instructions(
@@ -70,29 +57,10 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Setup RAG Client
-# =============================================================================
-
-rag_client = RAGAPIClient()
-set_rag_client(rag_client)
-
-# =============================================================================
 # Tools
 # =============================================================================
 
-tools = collect_tools(
-    semantic_search,
-    keyword_search,
-    hybrid_search,
-    search_headings,
-    get_chunk,
-    get_neighbors,
-    get_section,
-    get_outline,
-    search_in_document,
-    advanced_search,
-    *web_tools(),
-)
+tools = collect_tools(*web_tools())
 
 # =============================================================================
 # Module References
@@ -114,6 +82,8 @@ knowledge_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
+    knowledge=user_knowledge,
+    search_knowledge=True,
     db=agent_db,
     learning=learning,
     **{**_AGENT_DEFAULTS, "num_history_runs": 5},
