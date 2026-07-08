@@ -58,12 +58,12 @@ IBMI_CORE = Pack(
         # ),
     ),
     workflows=(
-        workflow(
-            "security-assessment-v2",
-            "workflows.security_assessment:security_assessment",
-            label="Security Assessment Workflow",
-            description="Researcher -> analyst -> devil's advocate assessment pipeline.",
-        ),
+        # workflow(
+        #     "security-assessment-v2",
+        #     "workflows.security_assessment:security_assessment",
+        #     label="Security Assessment Workflow",
+        #     description="Researcher -> analyst -> devil's advocate assessment pipeline.",
+        # ),
     ),
     knowledge=(
         knowledge(
