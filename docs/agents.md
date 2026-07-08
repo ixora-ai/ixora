@@ -98,7 +98,7 @@ Ixora ships **5 reference agents**, each demonstrating a distinct architectural 
 | Agent ID | Name | Pattern demonstrated | File |
 |----------|------|----------------------|------|
 | `ibmi-agent` | IBM i Agent | Tool composition — SQL + CL + context providers (web + docs) | `agents/ibmi_agent.py` |
-| `ibmi-security-agent` | IBM i Security Agent | Security-posture domain specialist (skills + learning; persists findings) | `agents/ibmi_security_agent.py` |
+| `ibmi-security-agent` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/ibmi_security_agent.py` |
 | `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates the former system_health + work_management + system_config specialists) | `agents/ibmi_sysadmin_agent.py` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | User-docs + web knowledge agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/ibmi_knowledge_agent.py` |
 | `ibmi-agent-builder` | IBM i Studio Agent | Meta-agent — introspects schemas, authors SQL tools, creates/edits/versions agents on agno StudioTool | `agents/ibmi_studio_agent.py` |
@@ -123,7 +123,7 @@ Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL co
 
 ### IBM i Security Agent
 
-Investigates IBM i security posture across 12 attack domains: library list vulnerabilities, trigger attacks, rename attacks, impersonation, adopted authority, *PUBLIC authority on files and commands, limited capabilities bypass, SQL injection, and SQL PL obfuscation. Persists findings to the security knowledge base.
+Investigates IBM i security posture across 12 attack domains: library list vulnerabilities, trigger attacks, rename attacks, impersonation, adopted authority, *PUBLIC authority on files and commands, limited capabilities bypass, SQL injection, and SQL PL obfuscation. Includes a curated security knowledge base and finding persistence.
 
 **Toolsets:** `library_list_all` (8 tools), `security_all` (17 tools), SQL tools, web research, `introspect_security`, `save_finding`
 
