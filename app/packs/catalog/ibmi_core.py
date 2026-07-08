@@ -8,7 +8,7 @@ security-assessment workflow, and the three knowledge bases. Selecting it (or
 
 from __future__ import annotations
 
-from app.packs import Pack, agent, knowledge, team, workflow
+from app.packs import Pack, agent, knowledge, team
 
 IBMI_CORE = Pack(
     id="ibmi-core",
@@ -40,7 +40,7 @@ IBMI_CORE = Pack(
             "ibmi-knowledge-agent",
             "agents.ibmi_knowledge_agent:knowledge_agent",
             label="IBM i Knowledge Agent",
-            description="Answers IBM i questions via RAG over curated documentation.",
+            description="Answers IBM i questions from user-uploaded documents and web search.",
         ),
     ),
     teams=(
@@ -58,12 +58,12 @@ IBMI_CORE = Pack(
         # ),
     ),
     workflows=(
-        workflow(
-            "security-assessment-v2",
-            "workflows.security_assessment:security_assessment",
-            label="Security Assessment Workflow",
-            description="Researcher -> analyst -> devil's advocate assessment pipeline.",
-        ),
+        # workflow(
+        #     "security-assessment-v2",
+        #     "workflows.security_assessment:security_assessment",
+        #     label="Security Assessment Workflow",
+        #     description="Researcher -> analyst -> devil's advocate assessment pipeline.",
+        # ),
     ),
     knowledge=(
         knowledge(

@@ -2,6 +2,12 @@
 
 This document describes the integration of iAssist_RAG's documentation retrieval capabilities into ixora.
 
+> **Status:** The IBM i Knowledge Agent no longer wires these RAG tools — it now
+> answers from the User Documents knowledge base (PgVector) and web search (see
+> [`docs/agents.md`](agents.md)). The RAG pipeline below (OpenSearch, the RAG API,
+> and the 10 tools in `tools/rag/`) remains in the codebase but is not consumed by
+> any deployed agent.
+
 ## Overview
 
 The RAG (Retrieval-Augmented Generation) integration adds powerful IBM i documentation search capabilities to ixora through:
@@ -9,7 +15,7 @@ The RAG (Retrieval-Augmented Generation) integration adds powerful IBM i documen
 1. **OpenSearch** - Vector database for storing and searching documentation embeddings
 2. **RAG API** - FastAPI service for generating embeddings and performing searches
 3. **10 RAG Tools** - Specialized retrieval tools for different search scenarios
-4. **Knowledge Agent** - AI agent that uses RAG tools to answer IBM i questions
+4. **Knowledge Agent** - *(historical)* previously answered via these RAG tools; now uses the User Documents KB + web search
 
 ## Architecture
 
@@ -157,16 +163,20 @@ LOG_LEVEL=INFO
 
 ### 4. Knowledge Agent
 
-AI agent that uses RAG tools to answer IBM i questions.
+> **Note:** The IBM i Knowledge Agent no longer wires these RAG tools. It now
+> answers from the User Documents knowledge base (PgVector) and web search — see
+> [`docs/agents.md`](agents.md) for its current tools. The description below is
+> retained for the RAG pipeline's history.
 
-**Location:** `agents/knowledge_agent.py`
+AI agent that *previously* used RAG tools to answer IBM i questions.
 
-**Features:**
-- Registered in AgentOS as `knowledge-agent`
-- Has access to all 10 RAG tools
-- Automatically searches documentation before answering
-- Cites sources with chunk IDs and document titles
-- Can use multiple tools to gather comprehensive information
+**Location:** `agents/ibmi_knowledge_agent.py`
+
+**Features (historical):**
+- Registered in AgentOS as `ibmi-knowledge-agent`
+- Had access to all 10 RAG tools
+- Automatically searched documentation before answering
+- Cited sources with chunk IDs and document titles
 
 **Quick Prompts (configured in app.yaml):**
 - "What is Agno?"
@@ -244,8 +254,8 @@ The knowledge agent is automatically available in the AgentOS UI at `http://loca
 
 1. Select "IBM i Knowledge Agent" from the agent dropdown
 2. Ask questions about IBM i
-3. The agent will use RAG tools to search documentation
-4. Responses include citations with chunk IDs
+3. The agent searches the User Documents knowledge base and the web (it no longer uses these RAG tools)
+4. Responses include citations from the documents and web sources used
 
 ### Using RAG Tools Directly
 

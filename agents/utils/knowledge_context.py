@@ -2,20 +2,20 @@
 
 Mirrors ``agents/utils/web_context.py``: the calling agent gets exactly
 one ``query_ibmi_docs(question)`` tool, behind which the existing
-``knowledge_agent_team_member`` (RAG retrieval, 10 tools, IBM i docs
-skills) runs as a sub-agent and returns a synthesized answer.
+``knowledge_agent_team_member`` runs as a sub-agent — searching the User
+Documents knowledge base and the web — and returns a synthesized answer.
 
-The standalone ``knowledge_agent`` remains registered in
-``app/registry.py`` and is reachable as a team member — same source
-module, two surfaces.
+The standalone ``knowledge_agent`` remains registered via the pack catalog
+(``app/packs/catalog/ibmi_core.py``) and is reachable as a team member —
+same source module, two surfaces.
 
 Sub-agent model resolution: ``IXORA_CONTEXT_PROVIDER_MODEL`` if set,
 otherwise the calling agent's model (passed via ``agent_model_id``).
 Falls back to ``DEFAULT_MODEL_ID`` when no caller-supplied id is given.
 
-No backend lifecycle plumbing — the underlying ``RAGAPIClient`` opens
-and closes a fresh ``httpx.AsyncClient`` per request, so the provider
-has nothing to register on ``context_registry``.
+The sub-agent's knowledge (PgVector) and web backend manage their own
+per-request connections, so the provider has nothing to register on
+``context_registry``.
 
 Public surface:
 
@@ -36,13 +36,13 @@ from agno.run import RunContext
 
 from agents.base import get_model
 from agents.config import DEFAULT_MODEL_ID, resolve_context_provider_model_id
-from agents.ibmi_knowledge_agent import knowledge_agent_team_member, rag_client
+from agents.ibmi_knowledge_agent import knowledge_agent_team_member
 
 _PROVIDER: "IBMiKnowledgeContextProvider | None" = None
 
 
 class IBMiKnowledgeContextProvider(ContextProvider):
-    """Wraps the IBM i Knowledge Agent (RAG sub-agent) behind one tool."""
+    """Wraps the IBM i Knowledge Agent (docs + web sub-agent) behind one tool."""
 
     def __init__(
         self,
@@ -77,21 +77,16 @@ class IBMiKnowledgeContextProvider(ContextProvider):
         return answer_from_run(await self._agent.arun(question, **kwargs))
 
     # ------------------------------------------------------------------
-    # Status — probe the RAG API
+    # Status
     # ------------------------------------------------------------------
 
     def status(self) -> Status:
-        # Sync status isn't useful here (httpx async client); report ok=True
-        # and defer the real probe to astatus(). Matches the WebContext
-        # backends' pattern.
-        return Status(ok=True, detail="RAG API health probe is async; see astatus().")
+        # The sub-agent answers from the User Documents knowledge base
+        # (PgVector) and web search; there is no external service to probe.
+        return Status(ok=True, detail="IBM i docs sub-agent ready.")
 
     async def astatus(self) -> Status:
-        try:
-            payload = await rag_client.health_check()
-        except Exception as exc:
-            return Status(ok=False, detail=f"RAG API unreachable: {exc}")
-        return Status(ok=True, detail=f"RAG API: {payload}")
+        return self.status()
 
     # ------------------------------------------------------------------
     # Instructions
@@ -100,14 +95,14 @@ class IBMiKnowledgeContextProvider(ContextProvider):
     def instructions(self) -> str:
         if self.mode == ContextMode.tools:
             return (
-                f"`{self.name}`: use the RAG retrieval tools directly to "
-                "search IBM i documentation. Cite chunk IDs and titles."
+                f"`{self.name}`: search the User Documents knowledge base and "
+                "the web for IBM i information. Cite document names and sources."
             )
         return (
             f"`{self.name}`: call `{self.query_tool_name}(question)` for "
             "IBM i documentation lookups (concepts, commands, subsystems, "
-            "SQL services, configuration). Returns a synthesized answer "
-            "with citations from the RAG corpus."
+            "SQL services, configuration). Returns a synthesized answer with "
+            "citations from user-uploaded documents and the web."
         )
 
 

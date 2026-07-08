@@ -63,11 +63,11 @@ Both channels use the same source JSON files but serve different purposes: vecto
 
 ### Agents Using This Knowledge Base
 
-Configured in `app/deployment.py`:
+Configured in the agent modules:
 
 | Agent/Team | Usage |
 |------------|-------|
-| `security_assistant` | `knowledge=security_knowledge, search_knowledge=True` |
+| `security_assistant` | Persists findings via `save_finding` (no longer auto-searched) |
 | `ibmi_team` (triage) | Receives via component registry |
 | `multi-system-security` | Security-focused team variant |
 

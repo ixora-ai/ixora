@@ -41,7 +41,6 @@ class TestPackResolution:
             "ibmi-knowledge-agent",
         ]
         assert plan.selected_keys["teams"] == ["ibmi-team"]
-        assert plan.selected_keys["workflows"] == ["security-assessment-v2"]
 
 
 class TestComponentLoading:
@@ -54,5 +53,4 @@ class TestComponentLoading:
         assert isinstance(dep, Deployment)
         assert len(dep.agents) == 4
         assert len(dep.teams) == 1
-        assert len(dep.workflows) == 1
         assert len(dep.knowledge) == 3

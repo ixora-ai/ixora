@@ -288,7 +288,7 @@ class TestManifest:
         manifest = emit_manifest()
         core = next(p for p in manifest["packs"] if p["id"] == "ibmi-core")
         ids = {c["id"] for c in core["components"]}
-        assert {"ibmi-agent", "ibmi-team", "security-assessment-v2"} <= ids
+        assert {"ibmi-agent", "ibmi-team"} <= ids
 
     def test_default_true_gate_emits_null(self) -> None:
         # enable_builder defaults True -> opt-out -> gated_by null, not "requires".

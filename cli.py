@@ -32,7 +32,7 @@ AGENTS: dict[str, AgentSpec] = {
         "agents.ibmi_security_agent", "security_assistant", "IBM i Security Agent"
     ),
     "knowledge": AgentSpec(
-        "agents.ibmi_knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent (RAG)"
+        "agents.ibmi_knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent"
     ),
     "agent-builder": AgentSpec(
         "agents.ibmi_agent_builder",
