@@ -24,7 +24,6 @@ from app.packs import Pack, agent, knowledge, team, workflow
 TEMPLATE_PACK = Pack(
     id="work-management",
     name="IBM i Work Management",
-    version="1.0",
     description="Jobs, subsystems, job queues, and lock-contention monitoring.",
     depends_on=("ibmi-core",),
     knowledge=(

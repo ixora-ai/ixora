@@ -46,7 +46,6 @@ def make_pack(
     return Pack(
         id=pack_id,
         name=pack_id.title(),
-        version="1.0",
         agents=agents,
         teams=teams,
         workflows=workflows,
@@ -322,3 +321,38 @@ class TestManifest:
     def test_write_manifest_version_override(self, tmp_path) -> None:
         out = write_manifest(tmp_path / "m.json", version=5)
         assert json.loads(out.read_text())["version"] == 5
+
+
+class TestPackFingerprint:
+    """The per-pack ``version`` is a derived content digest, not a literal."""
+
+    def _pack_version(self, pack: Pack) -> str:
+        return emit_manifest(packs=[pack])["packs"][0]["version"]
+
+    def test_pack_version_is_short_hex_digest(self) -> None:
+        core = next(p for p in emit_manifest()["packs"] if p["id"] == "ibmi-core")
+        assert core["version"] != "1.0"
+        assert len(core["version"]) == 12
+        int(core["version"], 16)  # a hex digest, not a semver literal
+
+    def test_stable_across_calls(self) -> None:
+        assert emit_manifest() == emit_manifest()
+
+    def test_changes_when_component_added(self) -> None:
+        base = make_pack("p", agents=(fake_agent("a"),))
+        more = make_pack("p", agents=(fake_agent("a"), fake_agent("b")))
+        assert self._pack_version(base) != self._pack_version(more)
+
+    def test_changes_when_component_regated(self) -> None:
+        # scheduler is a hard gate (default False) -> resolves to IXORA_SCHEDULER.
+        plain = make_pack("p", agents=(fake_agent("a"),))
+        gated = make_pack("p", agents=(fake_agent("a", gated_by="scheduler"),))
+        assert self._pack_version(plain) != self._pack_version(gated)
+
+    def test_ignores_label_and_description(self) -> None:
+        plain = make_pack("p", agents=(fake_agent("a"),))
+        cosmetic = make_pack(
+            "p",
+            agents=(fake_agent("a", label="Fancy", description="Docs reworded"),),
+        )
+        assert self._pack_version(plain) == self._pack_version(cosmetic)

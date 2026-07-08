@@ -13,7 +13,6 @@ from app.packs import Pack, agent, knowledge, team, workflow
 IBMI_CORE = Pack(
     id="ibmi-core",
     name="IBM i Core",
-    version="1.0",
     description=(
         "Core IBM i specialists, the coordinating team, the security "
         "assessment workflow, and shared knowledge bases."

@@ -19,6 +19,7 @@ Two properties drive the design:
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 from collections.abc import Callable, Iterable, Sequence
@@ -71,7 +72,6 @@ class Pack:
 
     id: str
     name: str
-    version: str
     agents: tuple[Component, ...] = ()
     teams: tuple[Component, ...] = ()
     workflows: tuple[Component, ...] = ()
@@ -383,6 +383,40 @@ def load_deployment(config_path: str | Path | None) -> Deployment:
 MANIFEST_VERSION = 2
 
 
+def _pack_fingerprint(
+    components: list[dict[str, Any]],
+    depends_on: list[str],
+    gated_by: str | None,
+) -> str:
+    """Content fingerprint of a pack's roster — the pack's manifest ``version``.
+
+    A short, deterministic digest over each component's load-identity
+    (``kind``/``id``/``needs``/``gated_by``) plus the pack's ``depends_on`` and
+    gate. Cosmetic ``label``/``description`` are deliberately excluded so
+    doc-only edits don't churn the version; it changes iff the set of shipped
+    components (or their gating/deps) changes. ``sort_keys`` + sorted lists keep
+    it stable so ``manifest-check``'s ``git diff`` doesn't flap on reorderings.
+    """
+    payload = {
+        "components": sorted(
+            (
+                {
+                    "kind": c["kind"],
+                    "id": c["id"],
+                    "needs": sorted(c["needs"]),
+                    "gated_by": c["gated_by"],
+                }
+                for c in components
+            ),
+            key=lambda c: (c["kind"], c["id"]),
+        ),
+        "depends_on": sorted(depends_on),
+        "gated_by": gated_by,
+    }
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode()).hexdigest()[:12]
+
+
 def emit_manifest(
     packs: Sequence[Pack] | None = None, *, version: int = MANIFEST_VERSION
 ) -> dict[str, Any]:
@@ -411,20 +445,23 @@ def emit_manifest(
             "gated_by": gate(comp.gated_by),
         }
 
+    def build_pack(pack: Pack) -> dict[str, Any]:
+        components = [as_component(comp) for comp in pack.components()]
+        depends_on = list(pack.depends_on)
+        pack_gate = gate(pack.gated_by)
+        return {
+            "id": pack.id,
+            "name": pack.name,
+            "version": _pack_fingerprint(components, depends_on, pack_gate),
+            "description": pack.description,
+            "depends_on": depends_on,
+            "gated_by": pack_gate,
+            "components": components,
+        }
+
     return {
         "version": version,
-        "packs": [
-            {
-                "id": pack.id,
-                "name": pack.name,
-                "version": pack.version,
-                "description": pack.description,
-                "depends_on": list(pack.depends_on),
-                "gated_by": gate(pack.gated_by),
-                "components": [as_component(comp) for comp in pack.components()],
-            }
-            for pack in catalog
-        ],
+        "packs": [build_pack(pack) for pack in catalog],
     }
 
 
