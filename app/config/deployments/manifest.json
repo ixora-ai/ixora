@@ -4,7 +4,7 @@
     {
       "id": "ibmi-core",
       "name": "IBM i Core",
-      "version": "6cce4f686275",
+      "version": "7a2bf7b1b540",
       "description": "Core IBM i specialists, the coordinating team, the security assessment workflow, and shared knowledge bases.",
       "depends_on": [],
       "gated_by": null,
@@ -37,7 +37,7 @@
           "id": "ibmi-knowledge-agent",
           "kind": "agents",
           "label": "IBM i Knowledge Agent",
-          "description": "Answers IBM i questions via RAG over curated documentation.",
+          "description": "Answers IBM i questions from user-uploaded documents and web search.",
           "needs": [],
           "gated_by": null
         },
@@ -46,14 +46,6 @@
           "kind": "teams",
           "label": "IBM i Team",
           "description": "Coordinates the four IBM i specialists into one surface.",
-          "needs": [],
-          "gated_by": null
-        },
-        {
-          "id": "security-assessment-v2",
-          "kind": "workflows",
-          "label": "Security Assessment Workflow",
-          "description": "Researcher -> analyst -> devil's advocate assessment pipeline.",
           "needs": [],
           "gated_by": null
         },
