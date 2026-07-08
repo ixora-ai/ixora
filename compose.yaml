@@ -56,6 +56,12 @@ services:
       - TOOLS_YAML_PATH=/usr/src/app/tools
       - YAML_ALLOW_DUPLICATE_SOURCES=true
       - IBMI_ENABLE_EXECUTE_SQL=true
+      # Read-only by default: force a read-call JDBC connection (SELECT and
+      # stored-procedure CALL only, no direct INSERT/UPDATE/DELETE) across every
+      # source. The server env-merges DB2i_JDBC_OPTIONS over each YAML source
+      # (env wins), so this applies fleet-wide without editing tools/*.yaml.
+      # Override in .env (e.g. DB2i_JDBC_OPTIONS='access=all') to allow writes.
+      - DB2i_JDBC_OPTIONS=${DB2i_JDBC_OPTIONS:-access=read call}
       - MCP_RATE_LIMIT_ENABLED=true
       - MCP_RATE_LIMIT_MAX_REQUESTS=5000
       - MCP_RATE_LIMIT_WINDOW_MS=60000
