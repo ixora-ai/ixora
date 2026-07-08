@@ -8,8 +8,10 @@ authors = [{ name = "Agno", email = "hello@agno.com" }]
 
 dependencies = [
   # Agno (scheduler extra → croniter + pytz, required by the AgentOS schedules router)
+  # NOTE: do NOT add `agno-infra` — it ships an empty `agno/__init__.py` that
+  # clobbers agno's real one (dropping `agno.__version__`) and breaks imports.
+  # Its `agno.{aws,cli,docker,infra,...}` deploy tooling is unused here.
   "agno[scheduler]>=2.6.19",
-  "agno-infra",
   # API
   "fastapi[standard]",
   # Models
