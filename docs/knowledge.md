@@ -67,7 +67,7 @@ Configured in the agent modules:
 
 | Agent/Team | Usage |
 |------------|-------|
-| `security_assistant` | Persists findings via `save_finding` (no longer auto-searched) |
+| `security_assistant` | `knowledge=security_knowledge, search_knowledge=True` |
 | `ibmi_team` (triage) | Receives via component registry |
 | `multi-system-security` | Security-focused team variant |
 
