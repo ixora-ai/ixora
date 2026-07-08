@@ -124,8 +124,6 @@ security_assistant = Agent(
     instructions=INSTRUCTIONS,
     tools=tools,
     skills=skills,
-    knowledge=security_knowledge,
-    search_knowledge=True,
     db=agent_db,
     learning=learning,
     **_AGENT_DEFAULTS,
