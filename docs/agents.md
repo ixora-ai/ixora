@@ -97,17 +97,17 @@ Ixora ships **5 reference agents**, each demonstrating a distinct architectural 
 
 | Agent ID | Name | Pattern demonstrated | File |
 |----------|------|----------------------|------|
-| `ibmi-agent` | IBM i Agent | Tool composition — SQL + CL + context providers (web + docs) | `agents/ibmi_agent.py` |
+| `ibmi-agent` | IBM i Agent | Tool composition — SQL + CL + web context provider | `agents/ibmi_agent.py` |
 | `ibmi-security-agent` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/ibmi_security_agent.py` |
 | `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates the former system_health + work_management + system_config specialists) | `agents/ibmi_sysadmin_agent.py` |
-| `ibmi-knowledge-agent` | IBM i Knowledge Agent | User-docs + web knowledge agent (also runs as sub-agent behind `query_ibmi_docs`) | `agents/ibmi_knowledge_agent.py` |
+| `ibmi-knowledge-agent` | IBM i Knowledge Agent | User-docs + web knowledge agent | `agents/ibmi_knowledge_agent.py` |
 | `ibmi-agent-builder` | IBM i Studio Agent | Meta-agent — introspects schemas, authors SQL tools, creates/edits/versions agents on agno StudioTool | `agents/ibmi_studio_agent.py` |
 
 ### IBM i Agent
 
-Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, queries IBM i docs via a knowledge sub-agent, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
+Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
 
-**Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`), `query_web` (WebContextProvider sub-agent), `query_ibmi_docs` (IBMiKnowledgeContextProvider sub-agent over `knowledge_agent_team_member`).
+**Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`), `query_web` (WebContextProvider sub-agent).
 
 **Skill:** [`ibmi`](.agents/skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
 
@@ -129,9 +129,9 @@ Investigates IBM i security posture across 12 attack domains: library list vulne
 
 ### IBM i Sys Admin Agent
 
-Reference operations agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Consolidates the former `system_health`, `work_management`, and `system_config` specialists into a single agent with a curated ~19-tool MCP surface, IBM i docs + web context providers, and a tool-agnostic `sysadmin` skill. No schema exploration or text-to-SQL — those route to the IBM i Agent.
+Reference operations agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Consolidates the former `system_health`, `work_management`, and `system_config` specialists into a single agent with a curated ~19-tool MCP surface, a web context provider, and a tool-agnostic `sysadmin` skill. No schema exploration or text-to-SQL — those route to the IBM i Agent.
 
-**Toolsets:** `performance`, `job_management`, `troubleshooting`, `ptf_management`, `system_actions` + minimal SQL (`execute_sql`, `validate_query`) + `query_web` + `query_ibmi_docs`.
+**Toolsets:** `performance`, `job_management`, `troubleshooting`, `ptf_management`, `system_actions` + minimal SQL (`execute_sql`, `validate_query`) + `query_web`.
 
 **Skill:** [`sysadmin`](.agents/skills/sysadmin/) — single tool-agnostic skill with progressive-disclosure references for sys admin work:
 
@@ -145,7 +145,7 @@ Reference operations agent for IBM i. Investigates jobs, job logs, errors, perfo
 
 ### IBM i Knowledge Agent
 
-Answers IBM i questions from the User Documents knowledge base (user-uploaded docs, PgVector hybrid search) and live web search, retrieving before answering rather than guessing. Also runs as the sub-agent behind the IBM i Agent's `query_ibmi_docs` tool via `IBMiKnowledgeContextProvider`.
+Answers IBM i questions from the User Documents knowledge base (user-uploaded docs, PgVector hybrid search) and live web search, retrieving before answering rather than guessing.
 
 **Tools:** `search_knowledge` (auto-search over User Documents), `query_web` (web search)
 
