@@ -24,7 +24,7 @@ carbon-ui (:3000) → agentos-api (:8000) → ibmi-mcp-server (:3010) → IBM i
                      agentos-db (:5432)     tools/*.yaml → toolsets.json
 ```
 
-Components are **agents, teams, workflows, knowledge** — all declared in `app/registry.py` (single source of truth). At startup `app/factory.py` reads `app/config/deployments/full.yaml`, resolves dependencies, and loads modules via `importlib`. `AGENT_ID` must be a simple string assignment at module level (extracted via AST).
+Components are **agents, teams, workflows, knowledge** — declared in the component registry under `app/packs/`, which `app/factory.py` loads at startup to resolve dependencies and construct them. `AGENT_ID` is a module-level string constant: it names the agent and selects its instruction file. **Read the registry before adding or changing a component** — its shape evolves; don't work from a description here.
 
 The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/ibmi_sysadmin_agent.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
 
@@ -89,7 +89,7 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 - Edit typed config in `config/*.py` → `make sync-env` (writes `example.env`; `make sync-env-check` gates).
 - Edit `pyproject.toml` deps → `./scripts/generate_requirements.sh`, then `docker compose build agentos-api`. Keep `uv.lock` in sync with `requirements.txt`.
 
-**Adding an agent (6 steps):** create `agents/<name>.py` + `agents/instructions/<id>.md`, add the module to the right list in `app/registry.py` (`_STANDALONE_AGENT_MODULES` / `_IBMI_AGENT_MODULES` / `_RAG_AGENT_MODULES`), add it to `full.yaml`, then add rows to `docs/agents.md` and `docs/deployment.md`.
+**Adding an agent:** create `agents/<name>.py` + `agents/instructions/<id>.md`, register it in the component registry under `app/packs/`, then add rows to `docs/agents.md` and `docs/deployment.md`. Copy the shape of an existing registry entry rather than a description here.
 
 **Verify against the live local stack — not just the gate.** Before claiming a feature or change works, exercise it end-to-end against the running `docker compose` stack (`docker compose up -d`; `docker compose restart agentos-api` after Python edits; the stack must be healthy first). A green validation gate is **not** end-to-end verification. The only exception is when the user explicitly asks for a sandbox.
 
@@ -101,8 +101,8 @@ Other invariants: use `gh` for all GitHub operations and `uv run` for every Pyth
 
 ## Key Files
 
-- `app/registry.py` — component declarations (single source of truth)
-- `app/factory.py` — startup loader; resolves the deployment YAML
+- `app/packs/` — component registry: what is deployable and how it is assembled (single source of truth)
+- `app/factory.py` — startup loader; resolves the deployment config
 - `auth/middleware.py` — API key auth + MCP connection dispatch
 - `auth/mcp_tokens.py` — encrypted credential exchange with the MCP server
 - `agents/utils/lazy_mcp.py` — deferred MCP connection for per-request auth
