@@ -2,13 +2,11 @@
 IBM i Agent
 
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample),
-runs CL commands, queries IBM i docs via a knowledge sub-agent,
-and pulls web context when needed.
+runs CL commands, and pulls web context when needed.
 
 Tool composition:
   - SQL_TOOLS + SYSTEM_ACTION_TOOLS  (curated MCP toolset)
   - query_web         (WebContextProvider sub-agent — Parallel.ai)
-  - query_ibmi_docs   (IBMiKnowledgeContextProvider — knowledge_agent_team_member)
 
 Test: uv run python -m agents.ibmi_agent
 """
@@ -32,7 +30,6 @@ from agents.utils.common import (
     WEB,
     build_instructions,
 )
-from agents.utils.knowledge_context import ibmi_docs_instructions, ibmi_docs_tools
 from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_instructions, web_tools
 from learning import get_learning
@@ -46,8 +43,7 @@ NAME = system_agent_name("IBM i Agent")
 
 DESCRIPTION = """\
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), \
-runs CL commands, queries IBM i docs via a knowledge sub-agent, \
-and pulls web context when needed.\
+runs CL commands, and pulls web context when needed.\
 """
 
 # =============================================================================
@@ -60,7 +56,6 @@ INSTRUCTIONS = build_instructions(
     LEARNING,
     FORMATTING,
     WEB,
-    ibmi_docs_instructions(),
     web_instructions(),
     agent_id=AGENT_ID,
 )
@@ -71,7 +66,6 @@ INSTRUCTIONS = build_instructions(
 
 tools = collect_tools(
     *web_tools(agent_model_id=DEFAULT_MODEL_ID),
-    *ibmi_docs_tools(agent_model_id=DEFAULT_MODEL_ID),
     ixora_tools(),
 )
 

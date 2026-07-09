@@ -3,16 +3,15 @@ IBM i Sys Admin Agent
 
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors,
 performance issues, and configuration concerns (PTFs, CVEs, hardware,
-software). Combines curated YAML-defined MCP toolsets with IBM i docs +
-web context providers. No text-to-SQL or schema exploration tools — the
-generalist IBM i Agent owns that surface.
+software). Combines curated YAML-defined MCP toolsets with a web context
+provider. No text-to-SQL or schema exploration tools — the generalist
+IBM i Agent owns that surface.
 
 Tool composition:
   - performance, job_management, troubleshooting, ptf_management,
     system_actions toolsets (~19 MCP tools)
   - execute_sql, validate_query (minimal SQL for ad-hoc QSYS2 queries)
   - query_web        (WebContextProvider — Parallel.ai)
-  - query_ibmi_docs  (IBMiKnowledgeContextProvider — knowledge_agent)
 
 Test: uv run python -m agents.ibmi_sysadmin_agent
 """
@@ -37,7 +36,6 @@ from agents.utils.common import (
     WEB,
     build_instructions,
 )
-from agents.utils.knowledge_context import ibmi_docs_instructions, ibmi_docs_tools
 from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_instructions, web_tools
 from learning import get_learning
@@ -53,8 +51,8 @@ NAME = system_agent_name("IBM i Sys Admin Agent")
 DESCRIPTION = """\
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors, \
 performance issues, and configuration concerns (PTFs, CVEs, hardware, \
-software). Uses curated YAML-defined MCP toolsets plus IBM i docs and web \
-research sub-agents. Does NOT do schema exploration or text-to-SQL — route \
+software). Uses curated YAML-defined MCP toolsets plus a web research \
+sub-agent. Does NOT do schema exploration or text-to-SQL — route \
 those to the IBM i Agent.\
 """
 
@@ -69,7 +67,6 @@ INSTRUCTIONS = build_instructions(
     LEARNING,
     FORMATTING,
     WEB,
-    ibmi_docs_instructions(),
     web_instructions(),
     agent_id=AGENT_ID,
 )
@@ -88,7 +85,6 @@ SYSADMIN_TOOLSETS = [
 
 tools = collect_tools(
     *web_tools(agent_model_id=DEFAULT_MODEL_ID),
-    *ibmi_docs_tools(agent_model_id=DEFAULT_MODEL_ID),
     ixora_tools(SYSADMIN_TOOLSETS),
 )
 
