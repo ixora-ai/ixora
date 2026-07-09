@@ -96,9 +96,9 @@ Implication:
 
 ## How It Composes With Deployment System
 
-Each instance points to a deployment YAML that is resolved by `app/deployment.py`:
+Each instance points to a deployment YAML that is resolved by the pack loader in `app/packs` (invoked from `app/factory.py` at startup):
 
-- dependency expansion (`include_dependencies`)
+- dependency expansion (each pack's `depends_on` is pulled in automatically)
 - key validation
 - object loading
 

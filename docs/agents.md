@@ -17,7 +17,7 @@ Every agent follows a single-definition pattern:
    - Inherits all tools, instructions, and configuration
 
 ```python
-# agents/security_assistant.py — representative structure
+# agents/ibmi_security_agent.py — representative structure
 
 AGENT_ID = "ibmi-security-agent"
 NAME = "IBM i Security Agent"
@@ -190,5 +190,5 @@ The `_archive/agents/` directory contains ~28 experimental agents that were expl
 1. Create `agents/new_agent.py` with `AGENT_ID`, `NAME`, `DESCRIPTION` constants
 2. Create `agents/instructions/{agent-id}.md` with the mission instructions
 3. Call `build_instructions(..., agent_id=AGENT_ID)` to compose instructions
-4. Register in `app/registry.py` — add to the appropriate agent module tuple
+4. Register the agent in the component registry under `app/packs/` — copy the shape of an existing catalog entry
 5. Add a row to the inventory table above and a detail section

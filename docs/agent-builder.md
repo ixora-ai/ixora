@@ -99,7 +99,7 @@ The class-free config assembly and SQL-tool validation helpers live in `agents/t
 
 ### Agent Module (`agents/ibmi_studio_agent.py`)
 
-Standard agent pattern combining the runtime engine, the Studio tools, the two HITL toolkits, and web research. `AGENT_ID = "ibmi-agent-builder"`, registered conditionally in `app/registry.py` (env-gated by `IXORA_ENABLE_BUILDER`).
+Standard agent pattern combining the runtime engine, the Studio tools, the two HITL toolkits, and web research. `AGENT_ID = "ibmi-agent-builder"`, declared in the component registry under `app/packs/` (copy the shape of an existing catalog entry) and env-gated by `IXORA_ENABLE_BUILDER`.
 
 ## First-class create surface — `POST /agents:apply`
 
@@ -181,18 +181,11 @@ ixora agents update active-jobs-monitor --stage draft      # sparse field edit
 ixora agents delete active-jobs-monitor
 ```
 
-The system-prompt flag is `--instructions` (the global `-s, --system` already selects the target AgentOS system). Add `--dry-run` to any verb to print the resolved spec as JSON without calling the server.
+The system-prompt flag is `--instructions` (the global `-i, --instance` already selects the target AgentOS instance). Add `--dry-run` to any verb to print the resolved spec as JSON without calling the server.
 
 ## Deployment profile
 
-`app/config/deployments/agent_builder.yaml` ships **only** this agent — select it via `IAASSIST_DEPLOYMENT_CONFIG`:
-
-```bash
-IAASSIST_DEPLOYMENT_CONFIG=app/config/deployments/agent_builder.yaml \
-  docker compose up -d
-```
-
-`IXORA_ENABLE_BUILDER` defaults to `true`, so the `ibmi-agent-builder` module is registered (`app/registry.py`) without extra config. (The `full.yaml` profile also includes it by default, since it lists `agents: all` and the flag is on.)
+Deployments select components by pack under `app/config/deployments/`. The default config (`full.yaml`, which selects every pack via `packs: all`) includes this agent, and `IXORA_ENABLE_BUILDER` defaults to `true`, so it is registered through the pack registry under `app/packs/` without extra config. To ship a narrower deployment, point `IAASSIST_DEPLOYMENT_CONFIG` at a config that selects specific packs — see [`docs/deployment.md`](deployment.md).
 
 ## Configuration
 

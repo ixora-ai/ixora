@@ -329,41 +329,12 @@ When tool count grows, add a MISSION section per domain with explicit "when to u
 
 ## Reference Example
 
-The `system_health.py` agent demonstrates these principles:
+The shipped agent missions are the reference implementations. Each is a markdown file at `agents/instructions/<agent-id>.md`, loaded by `build_instructions(agent_id=AGENT_ID)` (see `agents/utils/common.py`) — missions are not Python constants.
 
-```python
-# agents/system_health.py — reference implementation
+Read one end to end rather than a snippet copied here, which would go stale:
 
-MISSION = """\
-## Mission
-
-You are an IBM i system health monitor. You assess overall system health
-by checking CPU, memory, ASP usage, temp storage, and job counts. You are
-the first responder for "how is the system doing?" questions.
-
-## Investigation Domains
-
-### 1. System Overview (performance + daily_health toolsets)
-For "how is the system doing?" questions:
-- `system_status` — CPU, ASP, job counts, temp storage (your first call for health checks)
-- `active_job_info` — top CPU consumers across subsystems
-- `memory_pools` — pool sizes, thread counts, faulting rates
-
-### 2. Disk & Storage
-For "are we running out of space?" questions:
-- `system_status` — ASP usage percentage
-- `disk_units` — individual disk unit status and capacity
-
-## Workflow Patterns
-
-### Health Check Pattern
-1. Call `system_status` for the overall picture
-2. Call `memory_pools` if memory concerns
-3. Call `active_job_info` for CPU consumers
-4. Synthesize findings with severity levels: Critical / Warning / Normal
-...
-"""
-```
+- [`agents/instructions/ibmi-sysadmin-agent.md`](../agents/instructions/ibmi-sysadmin-agent.md)
+- [`agents/instructions/ibmi-security-agent.md`](../agents/instructions/ibmi-security-agent.md)
 
 ## Further Reading
 

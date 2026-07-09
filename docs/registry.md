@@ -7,7 +7,7 @@ The registry populates AgentOS Studio's `/registry` endpoint with tool metadata,
 ```
 tools/toolsets.json ──► create_toolset_toolkit() ──┐
 agents/config.py   ──► create_model_entries()   ──┤
-db.py              ──► create_db_entries()       ──┼──► IxoraRegistry ──► AgentOS
+db/ (package)      ──► create_db_entries()       ──┼──► IxoraRegistry ──► AgentOS
                        create_vector_db_entries()──┘
 ```
 
@@ -32,7 +32,7 @@ db.py              ──► create_db_entries()       ──┼──► IxoraR
 ### `registry/databases.py`
 
 - **`create_db_entries()`** — Returns the shared PostgreSQL storage instance.
-- **`create_vector_db_entries()`** — Returns `PgVector` instances for `ibmi_learned_knowledge` and `security_knowledge` tables.
+- **`create_vector_db_entries()`** — Returns `PgVector` instances for the platform's knowledge tables (see `registry/databases.py` for the current set).
 
 ## MCP Tool Rehydration
 
@@ -43,7 +43,7 @@ The challenge: MCP tools have no Python entrypoint — they execute via HTTP to 
 `IxoraRegistry.rehydrate_function()` solves this:
 
 1. Check if the tool name is in `_mcp_tool_names` (built during `__post_init__`)
-2. If yes → return `mcp_tools(include_tools=[name])` (live MCPTools connection)
+2. If yes → return `ixora_tools(include_tools=[name])` (live MCPTools connection)
 3. If no → standard path: `Function.from_dict()` + entrypoint lookup
 
 This distinction relies on MCP toolkit functions being registered with `entrypoint=None` in `create_toolset_toolkit()`, while real toolkits (like `IBMiToolkit`) have callable entrypoints.

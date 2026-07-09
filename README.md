@@ -18,8 +18,8 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 
 **What's included:**
 
-- **3 agents** for security auditing, SQL Services operations, and RAG-powered documentation search — plus archived experimental agents in `_archive/` ([Agent Inventory](docs/agents.md))
-- **2 coordinated teams** that route requests to the right specialist ([Team Coordination](docs/teams.md))
+- **4 agents** for IBM i operations, security auditing, system administration, and documentation search — plus archived experimental agents in `_archive/` ([Agent Inventory](docs/agents.md))
+- **1 coordinated team** that routes requests to the right specialist ([Team Coordination](docs/teams.md))
 - **1 multi-step workflow** for comprehensive security assessments ([Workflow Design](docs/workflows.md))
 - **RAG-powered documentation search** across 118,000+ IBM i documentation chunks with 11 retrieval endpoints ([RAG Integration](docs/rag-integration.md))
 - **Two-tier learning system** — agents remember discoveries and build IBM i knowledge over time ([Learning & Memory](docs/learning.md))
@@ -33,7 +33,7 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 | [Architecture](docs/architecture.md) | System architecture, services, configuration, and data flow |
 | [Agents](docs/agents.md) | Agent pattern, two-variant design, base utilities, and full agent inventory |
 | [Teams](docs/teams.md) | Triage router, 4 sub-teams, coordination model, and deep_copy pattern |
-| [Workflows](docs/workflows.md) | 3 multi-step workflows: performance, security, and health check |
+| [Workflows](docs/workflows.md) | Multi-step security-assessment workflow and how to add your own |
 | [RAG Integration](docs/rag-integration.md) | OpenSearch vector database, RAG API, 10 retrieval tools, and knowledge agent |
 | [Learning](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
 | [Deployment](docs/deployment.md) | Deployable artifact index and dependency-aware deployment configuration |
@@ -82,8 +82,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — ar
 | `DB2i_USER` | Yes | - | IBM i user profile |
 | `DB2i_PASS` | Yes | - | IBM i password |
 | `PARALLEL_API_KEY` | No | - | Parallel.ai API key — raises rate limit for the `query_web` sub-agent (keyless fallback when unset) |
-| `RAG_API_URL` | No | `http://localhost:8003` | RAG API endpoint (CLI/local dev). Docker always uses `http://rag-api:8000` internally regardless of this value. |
-| `RAG_API_TIMEOUT` | No | `120` | RAG API request timeout in seconds |
+| `RAG_API_URL` | No | `http://rag-api:8000` | RAG API endpoint. Defaults to the in-Docker service address; override to `http://localhost:8003` for CLI/local dev. |
+| `RAG_API_TIMEOUT` | No | `30` | RAG API request timeout in seconds |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
 | `DB_USER` | No | `ai` | PostgreSQL user |

@@ -11,8 +11,8 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
 +------------+     +----------------+     +---------------------------+
 | Carbon UI  |---->| AgentOS API    |---->| Agents / Teams / Workflows|
 | (Next.js)  |     | (FastAPI)      |     |                           |
-| :3000      |     | :8000          |     |  9 agents, 2 teams,       |
-+------------+     +----------------+     |  1 workflow               |
+| :3000      |     | :8000          |     |  components declared in   |
++------------+     +----------------+     |  app/packs/ catalog       |
                           |               +---------------------------+
                           |                           |
                           v                           v
@@ -59,6 +59,6 @@ docker compose up -d agentos-db ibmi-mcp-server
 uv run python -m app.main
 
 # Or use the CLI
-uv run python cli.py --agent ibmi-team    # Full triage team
+uv run python cli.py --agent assistant    # Run a single agent
 uv run python cli.py --list               # List available agents
 ```
