@@ -28,7 +28,7 @@ Components are **agents, teams, workflows, knowledge** — all declared in `app/
 
 The agent two-variant pattern (main + team-member deep-copy) is documented in [`docs/agents.md`](docs/agents.md); `agents/ibmi_sysadmin_agent.py` is the canonical example. Team coordination in [`docs/teams.md`](docs/teams.md), registry mechanics in [`docs/registry.md`](docs/registry.md).
 
-`tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `ixora_tools()` → MCP server. Regenerate the JSON after editing any YAML.
+`tools/*.yaml` → `parse_mcp_tools.py` → `tools/toolsets.json` → `ixora_tools()` → MCP server.
 
 Model config priority: `agent_models.yaml` per-agent overrides → env vars (`IXORA_AGENT_MODEL`, `IXORA_TEAM_MODEL`) → defaults (`claude-sonnet-4-6`, `claude-haiku-4-5`).
 
@@ -47,9 +47,7 @@ Healthchecks: `agentos-api` → `http://localhost:8000/health`, `ibmi-mcp-server
 
 To talk to the **running** AgentOS API — list agents/teams, run them, inspect traces, tail sessions — use the **`ixora` CLI** (`ixora agents`, `ixora teams`, `ixora traces`, `ixora sessions`); the **`use-ixora` skill** documents the surface. Prefer it over ad-hoc `curl`/`httpx` for status, agent/team runs, and trace inspection.
 
-The `ixora-cli` (the user-facing CLI in `../ixora-cli/`) bundles both surfaces in one binary as of v0.2.0: lifecycle commands moved under `ixora stack <cmd>` (e.g. `ixora stack install`, `ixora stack system add`), and the agno-cli command tree was ported in at the top level (`ixora agents list`, `ixora traces`, `ixora sessions`, etc.). The `ixora <runtime>` commands resolve their AgentOS target from Ixora's multi-system config in `~/.ixora/` — implicitly when only one system is available, otherwise via `-s, --system <name>`. Per-system optional `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (empty/absent → unauthenticated, the default for local).
-
-As of v0.3.0, `~/.ixora/ixora-systems.yaml` entries carry a `kind: managed | external` discriminator. **Managed** systems are ixora-provisioned compose stacks (the existing model — port = 18000 + index-among-managed). **External** systems are any AgentOS-compatible URL ixora doesn't lifecycle-manage (typically a second locally-running AgentOS instance from a different template, or a remote endpoint). Both kinds appear in `ixora stack system list` and target via the same `--system <id>` flag; `ixora stack start|stop|restart <external-id>` hard-errors with a hint. The implicit-pick rule treats an external as always-available (no docker check), so `available = (running managed) ∪ (all external)`.
+Runtime commands resolve their AgentOS target from `~/.ixora/ixora-systems.yaml` — implicitly when only one instance is available, otherwise via `-i, --instance <name>`. Per-instance `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` is optional (empty/absent → unauthenticated, the default for local). Instances are either **managed** (ixora-provisioned compose stacks) or **external** (any AgentOS-compatible URL ixora doesn't lifecycle-manage); an external always counts as available. **Don't restate the CLI's flags or subcommands here** — they drift. Run `ixora <cmd> --help`, or read the `use-ixora` skill, which owns the current surface.
 
 For agent-only loops without the API server: `uv run python cli.py --agent assistant`. `cli.py` auto-overrides the MCP URL to `localhost:3010/mcp`.
 
@@ -83,7 +81,15 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 
 **Act before investigating.** For "how do I" / "add a way to X" / "just do X" requests, take the simplest direct action first; open source or test files only if that fails — asked for a prompt, return the prompt rather than reading the code that consumes it. When a debugging hypothesis or probe stops being productive, stop and confirm direction instead of chasing it; if a run is a dead end, file an issue for the record. And **perform git/ops actions yourself** — when asked to pull, checkout, commit, push, push a tag, or restart a service, run the exact operation and complete the full sequence ("checkout, apply edits, commit" = all three) rather than printing a command for the user. Use the literal verb: `checkout` ≠ `reset` (the global git push-permission rules still apply).
 
-**Validation gate before commit** — `make lint` (ruff format check + ruff check + mypy), `make test-cov` (tier 1 + 3 with the 85% gate), `make test-integration` (tier 2 against `docker compose up -d agentos-db`). The same gates run in CI; a green local pass is the point of confidence.
+**Validation gate before commit** — `make lint` (ruff format check + ruff check + mypy), `make test-cov` (tier 1 + 3 with the 85% gate), `make test-integration` (tier 2 against `docker compose up -d agentos-db`). `./scripts/format.sh` and `./scripts/validate.sh` are the lower-level equivalents; run lint after every code change and `./scripts/validate.sh` before pushing. The same gates run in CI; a green local pass is the point of confidence.
+
+**Regenerate-after-edit gates (CI fails if stale).**
+- Edit any `tools/*.yaml` → `uv run python parse_mcp_tools.py` (compiles `tools/toolsets.json`).
+- Edit the registry/component list → `make manifest` (writes `app/config/deployments/manifest.json`; `make manifest-check` gates).
+- Edit typed config in `config/*.py` → `make sync-env` (writes `example.env`; `make sync-env-check` gates).
+- Edit `pyproject.toml` deps → `./scripts/generate_requirements.sh`, then `docker compose build agentos-api`. Keep `uv.lock` in sync with `requirements.txt`.
+
+**Adding an agent (6 steps):** create `agents/<name>.py` + `agents/instructions/<id>.md`, add the module to the right list in `app/registry.py` (`_STANDALONE_AGENT_MODULES` / `_IBMI_AGENT_MODULES` / `_RAG_AGENT_MODULES`), add it to `full.yaml`, then add rows to `docs/agents.md` and `docs/deployment.md`.
 
 **Verify against the live local stack — not just the gate.** Before claiming a feature or change works, exercise it end-to-end against the running `docker compose` stack (`docker compose up -d`; `docker compose restart agentos-api` after Python edits; the stack must be healthy first). A green validation gate is **not** end-to-end verification. The only exception is when the user explicitly asks for a sandbox.
 
@@ -91,7 +97,7 @@ Tier selection: pure functions / data transforms → tier 1. Postgres / file-sys
 
 **Commit atomically.** One logical change per commit — never bundle an unrelated refactor with a behavior change. Use conventional-commit prefixes (`feat`/`fix`/`docs`/`chore`/`refactor`); a PR squash is not an excuse for a messy in-PR history.
 
-Other invariants: use `gh` for all GitHub operations, `uv run` for every Python command, regenerate `tools/toolsets.json` after editing any `tools/*.yaml`. `make help` lists every target.
+Other invariants: use `gh` for all GitHub operations and `uv run` for every Python command. `make help` lists every target.
 
 ## Key Files
 
@@ -104,7 +110,9 @@ Other invariants: use `gh` for all GitHub operations, `uv run` for every Python 
 
 ## Conventions
 
-- Line length 88 (ruff + mypy in `pyproject.toml`)
+- Line length 88 (ruff + mypy in `pyproject.toml`). Mypy does not type-check tests.
+- **Prefer sync over async** unless async is genuinely needed (agno's auto-init usually makes it unnecessary).
+- **Centralized config**: read env once, build a single frozen object, import the `config.settings` singleton. Don't instantiate new config objects or mutate config on the fly. If a pattern exists only for tests, change the tests.
 - MCP URL: `http://ibmi-mcp-server:3010/mcp` in Docker; `cli.py` overrides to `localhost`
 - `.project/` is gitignored scratch; `_archive/` holds experimental agents not in the main inventory
 - Generated artifacts go in dedicated dirs, never the repo root: project docs/HTML → `.project/docs` and `.project/html`; ixora instruction `.md` files → `~/.ixora/`. If no destination is given, find an existing docs dir before defaulting to root.
