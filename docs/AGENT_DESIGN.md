@@ -281,7 +281,7 @@ order, and what do I do with the results?"
 ### Architecture
 
 ```
-.agents/skills/                    <- shared skills directory
+.skills/                           <- shared skills directory
   health-check/
     SKILL.md                       <- procedure + dispatch table
     references/                    <- optional deep-dive docs
@@ -297,7 +297,7 @@ order, and what do I do with the results?"
 ```
 
 Skills are shared across agents. Any agent with the right tools can load
-and follow a skill. The `.agents/skills/` directory is the single source
+and follow a skill. The `.skills/` directory is the single source
 for all skill files.
 
 ### Skill File Format

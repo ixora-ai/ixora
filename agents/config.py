@@ -119,7 +119,7 @@ PARALLEL_API_KEY = (
 # Agent skills directory
 # ---------------------------------------------------------------------------
 
-SKILLS_DIR = Path(__file__).resolve().parents[1] / ".agents" / "skills"
+SKILLS_DIR = Path(__file__).resolve().parents[1] / ".skills"
 
 # ---------------------------------------------------------------------------
 # Agent builder + local tool discovery
