@@ -8,8 +8,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from config import settings
-
 from agno.os import AgentOS
 from agno.utils.log import (
     set_log_level_to_debug,
@@ -20,6 +18,7 @@ from agno.utils.log import (
 from fastapi import FastAPI
 
 from app.packs import Deployment, PackConfigError, load_deployment
+from config import settings
 from db import get_postgres_db
 from registry import create_registry
 

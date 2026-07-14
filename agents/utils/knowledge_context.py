@@ -29,7 +29,9 @@ from __future__ import annotations
 from typing import Any
 
 from agno.agent import Agent
-from agno.context._utils import answer_from_run  # type: ignore[reportPrivateImportUsage]
+from agno.context._utils import (
+    answer_from_run,  # type: ignore[reportPrivateImportUsage]
+)
 from agno.context.mode import ContextMode
 from agno.context.provider import Answer, ContextProvider, Status
 from agno.run import RunContext

@@ -20,24 +20,41 @@ Every agent follows a single-definition pattern:
 # agents/ibmi_security_agent.py — representative structure
 
 AGENT_ID = "ibmi-security-agent"
-NAME = "IBM i Security Agent"
+NAME = system_agent_name("IBM i Security Agent")
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
-    SECURITY_LEARNING,
+    DOMAIN_RULES,
     SQL_POLICY,
+    LEARNING,
+    FORMATTING,
+    WEB,
     agent_id=AGENT_ID,  # loads from agents/instructions/ibmi-security-agent.md
 )
 
+tools = collect_tools(
+    ixora_tools(["library_list_all", "security_all"]),  # scoped IBMiToolkit
+    *web_tools(),
+    create_save_finding_tool(security_knowledge),
+    create_introspect_security_tool(),
+)
+
 security_assistant = Agent(
-    id=AGENT_ID,
+    id=system_agent_id(AGENT_ID),
     name=NAME,
     model=get_model(model_id=DEFAULT_MODEL_ID),
     instructions=INSTRUCTIONS,
     tools=tools,
-    db=PostgresDb(id="agno-storage", db_url=db_url),
-    learning=get_agent_learning(Namespace.SECURITY_RESEARCH),
+    skills=skills,                    # security-scoped LocalSkills loaders
+    knowledge=security_knowledge,
+    search_knowledge=True,
+    db=agent_db,
+    learning=get_learning(),
     **_AGENT_DEFAULTS,
+)
+
+security_assistant_team_member = security_assistant.deep_copy(
+    update={"model": team_model, "role": DESCRIPTION, "id": None}
 )
 ```
 
@@ -107,7 +124,7 @@ Ixora ships **5 reference agents**, each demonstrating a distinct architectural 
 
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
 
-**Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`), `query_web` (WebContextProvider sub-agent).
+**Tools:** the progressive-disclosure `IBMiToolkit` surface — SQL (`validate_and_run_sql`, `validate_sql`), CL (`run_cl`), schema exploration (`list_schemas`, `list_tables`, `list_columns`, `describe`), and YAML-tool dispatch (`list_toolsets`, `list_tools`, `describe_tool`, `run_tool`) — plus `query_web` (WebContextProvider sub-agent). The toolkit registers only this fixed method surface; execution routes through ibmi-mcp-server.
 
 **Skill:** [`ibmi`](../.skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
 
@@ -174,7 +191,7 @@ Authors custom IBM i database agents on agno's `StudioTool`: introspects the tar
 
 ## Workflow Agents
 
-These agents are scoped to workflows and not registered in the main inventory:
+These agents are scoped to workflows and not registered in the main inventory. The Security Assessment workflow is currently **not deployed** — its entry in `app/packs/catalog/ibmi_core.py` is commented out; the modules are kept in-tree:
 
 | Agent ID | Name | File | Used By |
 |----------|------|------|---------|

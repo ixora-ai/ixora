@@ -21,7 +21,6 @@ from agno.context import ContextBackend, Status
 from agents.utils.context import ContextRegistry, context_registry
 from agents.utils.context import registry as registry_mod
 
-
 # ---------------------------------------------------------------------------
 # Stub backend — counts setup/close calls, optionally raises
 # ---------------------------------------------------------------------------

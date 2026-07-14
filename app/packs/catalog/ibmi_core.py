@@ -1,9 +1,9 @@
-"""IBM i Core pack — the default IBM i specialists, team, workflow, and KBs.
+"""IBM i Core pack — the default IBM i specialists, team, and KBs.
 
 This pack is the pack-model expression of Ixora's original registry: the four
-IBM i agents, the coordinating team, the multi-system security team, the
-security-assessment workflow, and the three knowledge bases. Selecting it (or
-``packs: all``) reproduces today's ``full.yaml`` deployment.
+IBM i agents, the coordinating team, and the three knowledge bases. The
+multi-system security team and the security-assessment workflow are kept
+in-tree but commented out below — uncomment their entries to deploy them.
 """
 
 from __future__ import annotations
@@ -14,8 +14,7 @@ IBMI_CORE = Pack(
     id="ibmi-core",
     name="IBM i Core",
     description=(
-        "Core IBM i specialists, the coordinating team, the security "
-        "assessment workflow, and shared knowledge bases."
+        "Core IBM i specialists, the coordinating team, and shared knowledge bases."
     ),
     agents=(
         agent(

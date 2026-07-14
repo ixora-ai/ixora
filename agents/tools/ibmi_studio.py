@@ -24,17 +24,17 @@ from agno.tools.studio import StudioTool
 
 from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import (
-    _build_agent_config,
-    _build_dependencies,
-    _canonicalize_tools_yaml,
     _COMMON_YAML_MISTAKES,
     _CURATED_MODELS,
     _IBMI_CLI_TOOLS,
-    _render_schema_props,
-    _resolve_model_dict,
     _SCHEMA_PATH,
     _TOOLS_SCHEMA,
     _YAML_TOOL_EXAMPLE,
+    _build_agent_config,
+    _build_dependencies,
+    _canonicalize_tools_yaml,
+    _render_schema_props,
+    _resolve_model_dict,
 )
 
 logger = logging.getLogger(__name__)

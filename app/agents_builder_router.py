@@ -41,11 +41,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
 from agents.tools.ibmi_studio_shared import (
+    _IBMI_CLI_TOOLS,
     _build_agent_config,
     _build_dependencies,
     _canonicalize_tools_dict,
     _coerce_json_object,
-    _IBMI_CLI_TOOLS,
     _resolve_model_dict,
 )
 from db import get_postgres_db

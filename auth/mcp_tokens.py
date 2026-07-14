@@ -33,10 +33,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from config import settings
-
 from agents.config import MCP_UPSTREAM_URL
 from auth.context import mcp_auth_token
+from config import settings
 
 logger = logging.getLogger(__name__)
 
