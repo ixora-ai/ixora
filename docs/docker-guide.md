@@ -361,6 +361,10 @@ The database image (`agnohq/pgvector`) doesn't support ppc64le. Override it in `
 IXORA_DB_IMAGE=ghcr.io/ibmi-agi/ixora-db:latest
 ```
 
+During the private preview `ghcr.io/ibmi-agi/*` images are private — pulling
+this override requires registry authentication (see
+[GHCR Image Pull Fails](#ghcr-image-pull-fails)).
+
 Then follow [Quick Start](#quick-start), substituting `podman compose` for `docker compose`.
 
 ---
@@ -470,13 +474,20 @@ Docker Desktop is not running. Start it:
 
 ### GHCR Image Pull Fails
 
-If you see `unauthorized` when pulling `ghcr.io/ibm/ibmi-mcp-server`:
+If you see `unauthorized`/`denied` when pulling any `ghcr.io` image:
 
 ```bash
 echo "$GITHUB_TOKEN" | docker login ghcr.io -u USERNAME --password-stdin
 ```
 
 Use a GitHub PAT with `read:packages` scope.
+
+During the private preview the `ghcr.io/ibmi-agi/*` images (`ixora-api`,
+`ixora-ui`, `ixora-mcp-server`, `ixora-db`) are **private** — anonymous pulls
+are denied by design. Preview participants using the `ixora` CLI should run
+`ixora stack register` with their preview access token instead of a manual
+`docker login`; contributors with repo access can log in with their own PAT
+as above.
 
 ---
 
