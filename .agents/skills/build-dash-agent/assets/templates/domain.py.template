@@ -1,0 +1,63 @@
+"""Dash domain: {{DOMAIN_NAME}} over ``{{READ_LIBS_CSV}}``.
+
+<describe the schema — tables, row counts, join keys, interesting
+columns. Anchor the Analyst's mental model in one paragraph.>
+
+This module is registered in ``app/registry.py`` under ``TEAMS``. To
+stand the stack up:
+
+    1. (Optional) Pre-create the {{STORAGE_NOUN}} {{WRITE_TARGET}}:
+{{STORAGE_PRECREATE_HINT}}
+
+    2. Knowledge is auto-seeded on startup by
+       ``agents.dash.autoseed.seed_all_domains``. To re-seed manually
+       (e.g. to bust the skip_if_exists cache):
+
+           uv run python -c "
+           from knowledge.loader import load_knowledge_dir
+           from agents.dash.examples.{{DOMAIN_ID}}.domain import CONFIG, bundle
+           load_knowledge_dir(bundle.knowledge, CONFIG.knowledge_path, recreate=True)
+           "
+
+    3. Restart AgentOS: ``docker compose restart agentos-api``.
+
+Test locally:
+
+    uv run python -m agents.dash.examples.{{DOMAIN_ID}}.domain
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from agents.dash import DashDomainConfig, make_dash_team
+
+CONFIG = DashDomainConfig(
+    domain_id="{{DOMAIN_ID}}",
+    domain_name="{{DOMAIN_NAME}}",
+    description=(
+        "<one paragraph — routed into the Team description; the Leader "
+        "reads this to decide what questions it owns>"
+    ),
+    read_libraries=({{READ_LIBS_TUPLE}}),
+    write_library="{{WRITE_LIBRARY}}",
+    knowledge_path=Path(__file__).parent / "knowledge",
+    base_toolsets=("db_utility",),
+    enable_exa=False,
+    enable_engineer=True,
+    storage_backend="{{STORAGE_BACKEND}}",
+)
+
+bundle = make_dash_team(CONFIG)
+
+AGENT_ID = CONFIG.team_id
+{{DOMAIN_ID}}_team = bundle.team
+{{DOMAIN_ID}}_analyst = bundle.analyst
+{{DOMAIN_ID}}_engineer = bundle.engineer
+
+
+if __name__ == "__main__":
+    {{DOMAIN_ID}}_team.print_response(
+        "<sample question that exercises a canonical metric>",
+        stream=True,
+    )

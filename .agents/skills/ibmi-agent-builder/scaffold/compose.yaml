@@ -1,0 +1,68 @@
+# IBM i Agent Workbench — local stack.
+#
+#   docker compose up -d        # or: podman compose up -d
+#
+# Two services: PostgreSQL (pgvector) for agent state, and the AgentOS API.
+# The API image bakes in the `ibmi` CLI, so agents talk to a live IBM i
+# system directly — no MCP server. Source is bind-mounted for hot-reload.
+#
+# Override host ports with WORKBENCH_PORT / WORKBENCH_DB_PORT if 8000/5432
+# are taken (e.g. by another local AgentOS).
+
+services:
+  agentos-db:
+    image: agnohq/pgvector:18
+    restart: unless-stopped
+    ports:
+      - "${WORKBENCH_DB_PORT:-5432}:5432"
+    volumes:
+      - workbench-pgdata:/var/lib/postgresql
+    environment:
+      POSTGRES_USER: ${DB_USER:-ai}
+      POSTGRES_PASSWORD: ${DB_PASS:-ai}
+      POSTGRES_DB: ${DB_DATABASE:-ai}
+    networks:
+      - workbench
+
+  agentos-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: >
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      --reload-dir agents --reload-dir app --reload-dir db --reload-dir tools
+    restart: unless-stopped
+    ports:
+      - "${WORKBENCH_PORT:-8000}:8000"
+    volumes:
+      - .:/app
+      # The container's `ibmi` CLI reads its connection config from
+      # ~/.ibmi/config.yaml — share the host's so connections you've set up
+      # with `ibmi config add` work inside the workbench. Remove this line if
+      # you'd rather configure the connection from inside the container
+      # (`docker compose exec agentos-api ibmi config add ...`).
+      - ${HOME}/.ibmi:/root/.ibmi
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      RUNTIME_ENV: dev
+      AGNO_DEBUG: "True"
+      PYTHONPATH: /app
+      DB_HOST: agentos-db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-ai}
+      DB_PASS: ${DB_PASS:-ai}
+      DB_DATABASE: ${DB_DATABASE:-ai}
+    depends_on:
+      - agentos-db
+    networks:
+      - workbench
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+networks:
+  workbench:
+
+volumes:
+  workbench-pgdata:

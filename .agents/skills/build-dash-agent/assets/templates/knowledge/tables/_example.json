@@ -1,0 +1,31 @@
+{
+  "table_name": "LIBRARY.TABLE",
+  "table_description": "<one paragraph — purpose, rough row count, join keys, grain (what does one row represent?)>",
+  "table_columns": [
+    {
+      "name": "PRIMARYKEY",
+      "type": "INTEGER",
+      "description": "Primary key — join semantics and which sibling table it maps to"
+    },
+    {
+      "name": "MEASURE",
+      "type": "DECIMAL(15,2)",
+      "description": "What the number means. Include the formula if it's derived (e.g. 'EXTENDEDPRICE * (1 - DISCOUNT)')"
+    },
+    {
+      "name": "FIXED_CHAR_COL",
+      "type": "CHAR(25)",
+      "description": "Fixed-width — TRIM before grouping or comparison. Values: <list the enum set if small>"
+    },
+    {
+      "name": "DATE_COL",
+      "type": "DATE",
+      "description": "Canonical time column. Coverage: <first value> through <last value>."
+    }
+  ],
+  "data_quality_notes": [
+    "Row count is <N>M — always filter by <indexed column> before joining <sibling>.",
+    "Prefer <column A> over <column B> because <reason>.",
+    "Variant tables <TABLE_H, TABLE_P, ...> look similar but have fewer columns; default to this one unless the user names a variant."
+  ]
+}

@@ -109,7 +109,7 @@ Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL co
 
 **Tools:** SQL toolset (`execute_sql`, `validate_query`, `describe_sql_object`, `sample_rows`, `list_tables_in_schema`, `get_table_columns`, `get_related_objects`, `list_schemas`), system actions (`execute_cl_command`), `query_web` (WebContextProvider sub-agent).
 
-**Skill:** [`ibmi`](.agents/skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
+**Skill:** [`ibmi`](../.skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
 
 | Reference | When it loads |
 |---|---|
@@ -133,7 +133,7 @@ Reference operations agent for IBM i. Investigates jobs, job logs, errors, perfo
 
 **Toolsets:** `performance`, `job_management`, `troubleshooting`, `ptf_management`, `system_actions` + minimal SQL (`execute_sql`, `validate_query`) + `query_web`.
 
-**Skill:** [`sysadmin`](.agents/skills/sysadmin/) — single tool-agnostic skill with progressive-disclosure references for sys admin work:
+**Skill:** [`sysadmin`](../.skills/sysadmin/) — single tool-agnostic skill with progressive-disclosure references for sys admin work:
 
 | Reference | When it loads |
 |---|---|
