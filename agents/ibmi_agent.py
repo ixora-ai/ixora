@@ -90,8 +90,7 @@ team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
 # The sections above stay the single declarative source for this agent's
 # identity, instructions, tools, and skills. The factories below just assemble
 # an ``Agent`` from them, so callers build the agent when they need it instead
-# of at import time. This is the shape the registry redesign consumes via
-# ``app/catalog.py`` (see the migration plan).
+# of at import time.
 
 
 def build_ibmi_agent() -> Agent:
