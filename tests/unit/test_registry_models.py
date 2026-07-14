@@ -1,0 +1,84 @@
+"""Unit tests for registry model entries (``IXORA_MODELS`` catalog parsing)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+import registry.models as models_mod
+from config import settings
+
+
+@pytest.fixture
+def fake_get_model(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace agno's model factory with a recorder; returns the call log."""
+    calls: list[str] = []
+
+    def _fake(model: str) -> SimpleNamespace:
+        calls.append(model)
+        if model.startswith("bogus:"):
+            raise ValueError(f"unknown provider in {model!r}")
+        provider, _, model_id = model.partition(":")
+        return SimpleNamespace(id=model_id, provider=provider)
+
+    monkeypatch.setattr(models_mod, "get_model", _fake)
+    return calls
+
+
+def _set_configured(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
+    monkeypatch.setattr(settings.models, "configured_models", value)
+
+
+def test_configured_model_ids_parses_csv(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_configured(monkeypatch, " anthropic:claude-x , ,openai:gpt-y,")
+
+    assert models_mod.configured_model_ids() == [
+        "anthropic:claude-x",
+        "openai:gpt-y",
+    ]
+
+
+def test_configured_model_ids_empty_when_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_configured(monkeypatch, None)
+
+    assert models_mod.configured_model_ids() == []
+
+
+def test_create_model_entries_appends_configured_models(
+    monkeypatch: pytest.MonkeyPatch, fake_get_model: list[str]
+) -> None:
+    _set_configured(monkeypatch, "openai:gpt-y")
+    monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
+    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
+
+    entries = models_mod.create_model_entries()
+
+    assert [entry.id for entry in entries] == ["claude-a", "claude-b", "gpt-y"]
+
+
+def test_create_model_entries_dedupes_against_defaults(
+    monkeypatch: pytest.MonkeyPatch, fake_get_model: list[str]
+) -> None:
+    _set_configured(monkeypatch, "anthropic:claude-a,openai:gpt-y,openai:gpt-y")
+    monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
+    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
+
+    entries = models_mod.create_model_entries()
+
+    assert [entry.id for entry in entries] == ["claude-a", "claude-b", "gpt-y"]
+    assert fake_get_model.count("anthropic:claude-a") == 1
+
+
+def test_create_model_entries_skips_malformed_configured_entries(
+    monkeypatch: pytest.MonkeyPatch, fake_get_model: list[str]
+) -> None:
+    _set_configured(monkeypatch, "bogus:nope,openai:gpt-y")
+    monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
+    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
+
+    entries = models_mod.create_model_entries()
+
+    assert [entry.id for entry in entries] == ["claude-a", "claude-b", "gpt-y"]
