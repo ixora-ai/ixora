@@ -122,6 +122,28 @@ def test_catalog_replaces_stale_route_and_skips_modelless_components() -> None:
     assert _ids(resp) == {("m1", "Anthropic")}
 
 
+def test_routes_land_before_a_root_mount() -> None:
+    """Regression: AgentOS apps end with a root Mount that swallows every
+    request reaching it — appended routes would 404."""
+    app = FastAPI()
+
+    @app.get("/models")
+    async def stale_models() -> list[dict[str, str]]:  # pragma: no cover
+        return [{"id": "stale", "provider": "stale"}]
+
+    catch_all = FastAPI()
+    app.mount("", catch_all)
+
+    install_models_routes(app, _os(agents=[_agent("a1", _model("m1"))]))
+    client = TestClient(app)
+
+    assert _ids(client.get("/models")) == {("m1", "Anthropic")}
+    patch = client.patch(
+        "/agents/a1/model", json={"model": "anthropic:claude-haiku-4-5"}
+    )
+    assert patch.status_code == 200
+
+
 # ---------------------------------------------------------------------------
 # PATCH /agents/{id}/model
 # ---------------------------------------------------------------------------

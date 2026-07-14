@@ -28,6 +28,7 @@ from agno.os.schema import Model as ModelSchema
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
+from starlette.routing import Mount
 
 if TYPE_CHECKING:
     from agno.os import AgentOS
@@ -229,15 +230,27 @@ def install_models_routes(app: FastAPI, agent_os: AgentOS) -> None:
     """Replace Agno's ``GET /models`` and add the model-override routes.
 
     Must run after ``AgentOS.get_app()`` so the stale route exists to be
-    dropped; route matching would otherwise hit Agno's handler first.
+    dropped. The new routes are spliced in at the stale route's position —
+    NOT appended — because AgentOS apps end with a root ``Mount`` that
+    swallows every request reaching it, so appended routes are unreachable.
     """
-    app.router.routes = [
-        route
-        for route in app.router.routes
-        if not (
+    insert_at: int | None = None
+    kept: list = []
+    for route in app.router.routes:
+        if (
             isinstance(route, APIRoute)
             and route.path == "/models"
             and "GET" in (route.methods or set())
+        ):
+            insert_at = len(kept)
+            continue
+        kept.append(route)
+    if insert_at is None:
+        # No stale route to replace: land before the first mount so a
+        # root-mounted app can't shadow the new routes.
+        insert_at = next(
+            (i for i, route in enumerate(kept) if isinstance(route, Mount)),
+            len(kept),
         )
-    ]
-    app.include_router(build_models_router(agent_os))
+    new_routes = list(build_models_router(agent_os).routes)
+    app.router.routes = kept[:insert_at] + new_routes + kept[insert_at:]
