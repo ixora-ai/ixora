@@ -6,6 +6,8 @@ Tool constructors live in ``agents.utils.toolsets``.
 
 from __future__ import annotations
 
+import logging
+import os
 from typing import Any
 
 from agno.models.utils import get_model as _agno_get_model
@@ -18,7 +20,18 @@ from agents.config import (
     EMBEDDING_PROVIDER,
 )
 from config import settings
+from config.models import EndpointConfig
 from db.session import get_postgres_db
+
+logger = logging.getLogger(__name__)
+
+# Hardcoded last-resort defaults, mirroring the fallbacks in agents/config.py.
+# Used when the *configured* default model fails to resolve — a hand-edited
+# .env must not brick API startup.
+_FALLBACK_MODEL_ID = "anthropic:claude-sonnet-4-6"
+_FALLBACK_TEAM_MODEL_ID = "anthropic:claude-haiku-4-5"
+
+_legacy_base_url_warned = False
 
 __all__ = [
     "_AGENT_DEFAULTS",
@@ -33,30 +46,56 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 
-def get_model(
-    model_id: str | None = None, *, agent_id: str | None = None, team: bool = False
-) -> Any:
-    """Resolve a model via Agno's native factory.
+def _endpoint_model(prefix: str, model_id: str, endpoint: EndpointConfig) -> Any:
+    """Build an OpenAIChat against a named endpoint from IXORA_ENDPOINTS.
 
-    Priority: explicit model_id -> per-agent override in agent_models.yaml -> project default.
-    Set team=True to resolve the team_model variant for an agent.
-
-    model_id format: "provider:model-name" (e.g. "anthropic:claude-sonnet-4-6")
-
-    When IXORA_OPENAI_BASE_URL is set and the resolved model is an openai:*
-    variant, OpenAIChat is constructed directly with an explicit base_url so
-    the endpoint is scoped to chat only — OpenAIEmbedder (used by get_embedder)
-    does not read this variable and continues to hit api.openai.com.
+    Identity (``name``/``provider``) is stamped with the stable endpoint name —
+    never anything URL-derived — because agno's Registry matches stored model
+    dicts exactly on (id, provider, name); a URL-embedded identity would orphan
+    every stored dict the moment the base URL changes.
     """
-    mid = model_id
-    if mid is None and agent_id and agent_id in AGENT_OVERRIDES:
-        key = "team_model" if team else "model"
-        mid = AGENT_OVERRIDES[agent_id].get(key)
-    if mid is None:
-        mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
+    from agno.models.openai import OpenAIChat
 
+    api_key = "sk-not-required"
+    if endpoint.api_key_var:
+        value = (os.environ.get(endpoint.api_key_var) or "").strip()
+        if value:
+            api_key = value
+        else:
+            logger.warning(
+                "Endpoint %r references %s but it is not set; "
+                "sending an unauthenticated placeholder key",
+                prefix,
+                endpoint.api_key_var,
+            )
+    model = OpenAIChat(id=model_id, base_url=endpoint.base_url, api_key=api_key)
+    model.name = prefix
+    model.provider = prefix
+    return model
+
+
+def _resolve_model_id(mid: str) -> Any:
+    """Resolve one ``prefix:id`` string: endpoint -> legacy shim -> agno factory."""
+    prefix, sep, rest = mid.partition(":")
+    if sep and rest:
+        endpoint = settings.models.endpoints.get(prefix)
+        # Endpoint branch takes precedence over agno's factory so a future agno
+        # provider with the same name shadows deterministically instead of
+        # silently stealing a user's configured endpoint.
+        if endpoint is not None:
+            return _endpoint_model(prefix, rest, endpoint)
+
+    # Legacy single-endpoint shim (pre-IXORA_ENDPOINTS), kept while released
+    # configs migrate: route every openai:* model at the global base URL.
     openai_base_url = (settings.models.openai_base_url or "").strip()
     if openai_base_url and mid.startswith("openai:"):
+        global _legacy_base_url_warned
+        if not _legacy_base_url_warned:
+            _legacy_base_url_warned = True
+            logger.warning(
+                "IXORA_OPENAI_BASE_URL is deprecated; migrate to a named "
+                "endpoint with 'ixora stack models migrate'"
+            )
         from agno.models.openai import OpenAIChat
 
         openai_secret = settings.api_keys.openai
@@ -70,6 +109,47 @@ def get_model(
         )
 
     return _agno_get_model(model=mid)
+
+
+def get_model(
+    model_id: str | None = None, *, agent_id: str | None = None, team: bool = False
+) -> Any:
+    """Resolve a model, preferring named endpoints over Agno's native factory.
+
+    Priority: explicit model_id -> per-agent override in agent_models.yaml -> project default.
+    Set team=True to resolve the team_model variant for an agent.
+
+    model_id format: "prefix:model-name" where prefix is a configured endpoint
+    name (IXORA_ENDPOINTS) or an agno provider (e.g. "anthropic:claude-sonnet-4-6").
+
+    Endpoint and legacy-base-URL routing is scoped to chat only — OpenAIEmbedder
+    (used by get_embedder) does not read either and continues to hit
+    api.openai.com.
+
+    An explicit or per-agent model_id that fails to resolve raises; a failing
+    *configured default* logs an error and falls back to the built-in default
+    so a hand-edited .env cannot brick API startup.
+    """
+    mid = model_id
+    if mid is None and agent_id and agent_id in AGENT_OVERRIDES:
+        key = "team_model" if team else "model"
+        mid = AGENT_OVERRIDES[agent_id].get(key)
+    from_default = mid is None
+    if mid is None:
+        mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
+
+    try:
+        return _resolve_model_id(mid)
+    except Exception:
+        fallback = _FALLBACK_TEAM_MODEL_ID if team else _FALLBACK_MODEL_ID
+        if not from_default or mid == fallback:
+            raise
+        logger.exception(
+            "Configured default model %r failed to resolve; falling back to %r",
+            mid,
+            fallback,
+        )
+        return _resolve_model_id(fallback)
 
 
 def get_embedder(model_id: str | None = None, provider: str | None = None) -> Any:
