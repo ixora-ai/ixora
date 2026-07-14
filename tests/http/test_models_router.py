@@ -144,6 +144,55 @@ def test_routes_land_before_a_root_mount() -> None:
     assert patch.status_code == 200
 
 
+def test_routes_land_before_a_root_mount_without_stale_route() -> None:
+    """The fallback splice (no stale GET /models to replace) must also land
+    before a root Mount."""
+    app = FastAPI()
+    app.mount("", FastAPI())
+
+    install_models_routes(app, _os(agents=[_agent("a1", _model("m1"))]))
+    client = TestClient(app)
+
+    assert _ids(client.get("/models")) == {("m1", "Anthropic")}
+
+
+def test_routes_enforce_os_security_key() -> None:
+    """Parity with agno's core router: OS_SECURITY_KEY must gate the
+    replacement routes even when ixora's own auth middleware is off."""
+    agent_os = _os(agents=[_agent("a1", _model("m1"))])
+    agent_os.settings = SimpleNamespace(
+        os_security_key="sekrit", authorization_enabled=False
+    )
+    client = _client(agent_os)
+
+    assert client.get("/models").status_code == 401
+    assert (
+        client.patch(
+            "/agents/a1/model", json={"model": "anthropic:claude-haiku-4-5"}
+        ).status_code
+        == 401
+    )
+    ok = client.get("/models", headers={"Authorization": "Bearer sekrit"})
+    assert ok.status_code == 200
+    assert _ids(ok) == {("m1", "Anthropic")}
+
+
+def test_set_agent_model_resyncs_memory_manager() -> None:
+    """Agno pins manager models at startup; the switch must re-sync them."""
+    manager = SimpleNamespace(model=_model("claude-sonnet-4-6"))
+    agent = _agent("a1", _model("claude-sonnet-4-6"))
+    agent.memory_manager = manager
+    client = _client(_os(agents=[agent]))
+
+    resp = client.patch(
+        "/agents/a1/model", json={"model": "anthropic:claude-haiku-4-5"}
+    )
+
+    assert resp.status_code == 200
+    assert agent.model.id == "claude-haiku-4-5"
+    assert manager.model.id == "claude-haiku-4-5"
+
+
 # ---------------------------------------------------------------------------
 # PATCH /agents/{id}/model
 # ---------------------------------------------------------------------------
@@ -258,7 +307,9 @@ def test_set_team_member_model_finds_nested_member() -> None:
 def test_set_team_model_unknown_targets_404(
     team_id: str, member_id: str | None, detail_fragment: str
 ) -> None:
-    team = _team("t1", _model("claude-opus-4-6"), [])
+    # Non-empty members so the ghost case exercises _find_member's matching
+    # loop rather than short-circuiting on an empty team.
+    team = _team("t1", _model("claude-opus-4-6"), [_agent("real", _model("m"))])
     client = _client(_os(teams=[team]))
     payload: dict[str, Any] = {"model": "anthropic:claude-haiku-4-5"}
     if member_id is not None:

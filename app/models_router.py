@@ -22,10 +22,11 @@ running instance without a restart cycle.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
+from agno.os.auth import get_authentication_dependency
 from agno.os.schema import Model as ModelSchema
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 from starlette.routing import Mount
@@ -141,9 +142,33 @@ def _resolve_model(model_id: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
+def _set_model(target: Any, resolved: Any) -> None:
+    """Swap a live component's model, re-syncing manager sub-models.
+
+    Agno pins each manager's model at startup (``set_memory_manager`` only
+    assigns when ``manager.model is None``), so without the re-sync
+    agentic-memory LLM calls would keep using the pre-switch model.
+    """
+    target.model = resolved
+    manager = getattr(target, "memory_manager", None)
+    if manager is not None and getattr(manager, "model", None) is not None:
+        manager.model = resolved
+
+
 def build_models_router(agent_os: AgentOS) -> APIRouter:
-    """Routes closed over one AgentOS instance (multi_main mounts several)."""
-    router = APIRouter(tags=["Core"])
+    """Routes closed over one AgentOS instance (multi_main mounts several).
+
+    Carries the same route-level auth dependency as Agno's core router, so
+    replacing ``GET /models`` never weakens auth (``OS_SECURITY_KEY`` is
+    enforced independently of ixora's own middleware).
+    """
+    # agno's dependency treats falsy settings as auth-disabled; cast keeps the
+    # duck-typed access (test fakes carry no settings) past the strict hint.
+    settings = cast(Any, getattr(agent_os, "settings", None))
+    router = APIRouter(
+        tags=["Core"],
+        dependencies=[Depends(get_authentication_dependency(settings))],
+    )
 
     @router.get(
         "/models",
@@ -177,8 +202,8 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
         agent = _find_component(agent_os.agents, agent_id)
         if agent is None:
             raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
-        agent.model = _resolve_model(body.model)
-        logger.info("Agent '%s' model set to '%s'", agent_id, body.model)
+        _set_model(agent, _resolve_model(body.model))
+        logger.info("Agent %r model set to %r", agent_id, body.model)
         return SetModelResponse(
             component_id=agent_id,
             model=ModelSchema(id=agent.model.id, provider=agent.model.provider),
@@ -210,11 +235,11 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
                     status_code=404,
                     detail=f"Member '{body.member_id}' not found in team '{team_id}'",
                 )
-        target.model = _resolve_model(body.model)
+        _set_model(target, _resolve_model(body.model))
         logger.info(
-            "Team '%s'%s model set to '%s'",
+            "Team %r%s model set to %r",
             team_id,
-            f" member '{body.member_id}'" if body.member_id else "",
+            f" member {body.member_id!r}" if body.member_id else "",
             body.model,
         )
         return SetModelResponse(

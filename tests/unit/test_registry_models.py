@@ -30,6 +30,18 @@ def _set_configured(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
     monkeypatch.setattr(settings.models, "configured_models", value)
 
 
+def test_ixora_models_env_alias_binds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """IXORA_MODELS is the cross-repo contract with ixora-cli — prove the
+    pydantic alias actually binds it (no .env file involvement)."""
+    from config.models import ModelSettings
+
+    monkeypatch.setenv("IXORA_MODELS", "openai:gpt-4o,anthropic:claude-x")
+
+    fresh = ModelSettings(_env_file=None)
+
+    assert fresh.configured_models == "openai:gpt-4o,anthropic:claude-x"
+
+
 def test_configured_model_ids_parses_csv(monkeypatch: pytest.MonkeyPatch) -> None:
     _set_configured(monkeypatch, " anthropic:claude-x , ,openai:gpt-y,")
 
