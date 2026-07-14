@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.factory import create_agent_os
 from app.instances import InstancesConfigError, load_multi_instance_config
+from app.models_router import install_models_routes
 from auth.context import MCP_AUTH_MODE
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
@@ -63,6 +64,9 @@ for spec in multi_config.instances:
         a2a_interface=spec.a2a_interface,
     )
     mounted_app = agent_os.get_app()
+    # Replace Agno's GET /models (drops agent + team-member models) and add
+    # the runtime model-override PATCH routes — per mounted instance.
+    install_models_routes(mounted_app, agent_os)
     _mounted_apps.append(mounted_app)
     app.mount(spec.mount_path, mounted_app)
     instance_index.append(

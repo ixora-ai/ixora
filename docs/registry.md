@@ -27,7 +27,7 @@ db/ (package)      ──► create_db_entries()       ──┼──► IxoraR
 
 ### `registry/models.py`
 
-- **`create_model_entries()`** — Returns `Model` instances for `DEFAULT_MODEL_ID` and `DEFAULT_TEAM_MODEL_ID` (deduplicated).
+- **`create_model_entries()`** — Returns `Model` instances for `DEFAULT_MODEL_ID`, `DEFAULT_TEAM_MODEL_ID`, and the `IXORA_MODELS` catalog entries (deduplicated; malformed catalog entries are logged and skipped).
 
 ### `registry/databases.py`
 

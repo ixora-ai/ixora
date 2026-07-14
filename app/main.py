@@ -18,6 +18,7 @@ from app.agents_builder_router import agents_builder_router
 from app.cors import restore_wildcard_cors
 from app.factory import create_agent_os
 from app.mcp_async import register_async_tools
+from app.models_router import install_models_routes
 from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
@@ -78,6 +79,10 @@ app = agent_os.get_app()
 
 # get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
 restore_wildcard_cors(app, settings.runtime.cors_origins)
+
+# Replace Agno's GET /models (drops agent + team-member models) and add the
+# runtime model-override PATCH routes.
+install_models_routes(app, agent_os)
 
 # Extend Agno's MCP server with async kickoff + poll + cancel tools so MCP
 # clients with short per-call timeouts (e.g. Langflow, 30s) can still drive

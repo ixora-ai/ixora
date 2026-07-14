@@ -22,6 +22,9 @@ class ModelSettings(BaseSettings):
 
     agent_model: str | None = Field(default=None, alias="IXORA_AGENT_MODEL")
     team_model: str | None = Field(default=None, alias="IXORA_TEAM_MODEL")
+    # Comma-separated ``provider:model-id`` catalog entries managed by
+    # ``ixora stack models add``; registered into the Agno Registry at startup.
+    configured_models: str | None = Field(default=None, alias="IXORA_MODELS")
     context_provider_model: str | None = Field(
         default=None, alias="IXORA_CONTEXT_PROVIDER_MODEL"
     )
