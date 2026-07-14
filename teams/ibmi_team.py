@@ -112,7 +112,7 @@ ibmi_team = Team(
     id=system_agent_id(TEAM_ID),
     name=NAME,
     mode=TeamMode.coordinate,
-    model=get_model(model_id="anthropic:claude-opus-4-6"),
+    model=get_model(agent_id=TEAM_ID),
     tools=team_tools,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
