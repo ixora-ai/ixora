@@ -1,6 +1,6 @@
 # Railway Deployment
 
-Deploy Ixora to Railway. Supports single-instance, multi-instance, and optional RAG and System UI services.
+Deploy Ixora to Railway. Supports single-instance, multi-instance, and an optional System UI service.
 
 ## Architecture
 
@@ -11,8 +11,6 @@ Railway runs separate services with independent lifecycles, restart policies, an
 | `ibmi-mcp-server` | 3010 (internal) | IBM i MCP tool server (Node.js) |
 | `ixora` | 8000 (exposed) | AgentOS API (Python/FastAPI) |
 | `system-ui` | 80 (exposed) | Admin dashboard — connection & API key management (optional) |
-| `opensearch` | 9200 (internal) | OpenSearch with IBM i knowledge base (optional) |
-| `rag-api` | 8000 (internal) | RAG retrieval API with embedding generation (optional) |
 
 Services communicate via Railway internal DNS (e.g., `http://ibmi-mcp-server.railway.internal:3010/mcp`). Each service restarts independently without affecting others.
 
@@ -82,9 +80,8 @@ curl -s https://<your-domain>.up.railway.app/healthz
 Set these in `.env.railway` under `[deploy]` before running `railway_up.sh`:
 
 - `DEPLOY_SYSTEM_UI=true` — admin dashboard for API keys and IBM i connections
-- `DEPLOY_RAG=true` — OpenSearch + RAG API for knowledge retrieval
 
-Or deploy them later — see the System UI and RAG sections below.
+Or deploy it later — see the System UI section below.
 
 ## Prerequisites
 
@@ -246,19 +243,6 @@ railway variables --set "CORS_ORIGINS=https://<system-ui-domain>.up.railway.app,
 ./scripts/railway_redeploy.sh api
 ```
 
-## RAG (Knowledge Agent)
-
-To deploy the OpenSearch + RAG API stack:
-
-```bash
-export DEPLOY_RAG=true
-./scripts/railway_up.sh
-```
-
-This adds `opensearch` (IBM i knowledge base baked into the image) and `rag-api` (embedding model baked in). The ixora API is automatically configured with `RAG_API_URL`.
-
-**Note:** First builds are large — OpenSearch downloads ~917 MB of snapshot data and RAG API downloads ~90 MB of model weights.
-
 ## Verification
 
 ```bash
@@ -331,7 +315,7 @@ Variables before any marker default to the `api` service. The `# [deploy]` secti
 Variables set once by `railway_up.sh` as Railway service references should **not** be in `.env.railway`:
 
 - `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE` (Railway pgvector references)
-- `MCP_URL`, `MCP_UPSTREAM_URL`, `RAG_API_URL` (Railway internal DNS references)
+- `MCP_URL`, `MCP_UPSTREAM_URL` (Railway internal DNS references)
 - `RAILWAY_DOCKERFILE_PATH`, `PORT`, `RUNTIME_ENV`, `WAIT_FOR_DB`
 - All `RAILWAY_*` auto-injected variables
 
@@ -354,8 +338,6 @@ Service name mapping:
 | `api` | `ixora` |
 | `mcp` | `ibmi-mcp-server` |
 | `system-ui` | `system-ui` |
-| `opensearch` | `opensearch` |
-| `rag` | `rag-api` |
 
 Or use Railway CLI directly:
 
@@ -372,11 +354,8 @@ railway domain --service ixora
 | `Dockerfile.mcp` | MCP server image (extends `ghcr.io/ibm/ibmi-mcp-server`, adds RSA key entrypoint) |
 | `Dockerfile.railway` | API image (Python 3.12) |
 | `Dockerfile.system-ui` | System UI image (Node build → nginx) |
-| `Dockerfile.opensearch` | OpenSearch with baked-in knowledge base snapshot |
-| `Dockerfile.rag` | RAG API with baked-in embedding model |
 | `scripts/entrypoint.mcp.sh` | Decodes base64 RSA keys from env vars to files at startup |
 | `scripts/entrypoint.railway.sh` | Waits for DB, then starts uvicorn |
-| `scripts/entrypoint.opensearch.sh` | Starts OpenSearch, restores snapshot on first boot |
 | `railway.json` | Railway build/deploy config (Dockerfile selected per service via `RAILWAY_DOCKERFILE_PATH`) |
 | `scripts/railway_up.sh` | One-shot deploy script (single-instance) |
 | `scripts/railway_multi_up.sh` | One-shot deploy script (multi-instance) |
@@ -421,7 +400,6 @@ railway domain --service ixora
 | `CORS_ORIGINS` | `.env` (optional) | Comma-separated allowed origins (include `https://os.agno.com` for Agno UI) |
 | `PARALLEL_API_KEY` | `.env` (optional) | Parallel.ai web research (keyless fallback if unset) |
 | `SLACK_TOKEN` | `.env` (optional) | Slack integration |
-| `RAG_API_URL` | Railway reference (optional) | `http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000` |
 | `LOG_LEVEL` | Static (`ERROR`) | Agno + uvicorn log level |
 | `WAIT_FOR_DB` | Static (`True`) | Wait for PostgreSQL before starting |
 | `RUNTIME_ENV` | Static (`prd`) | Production mode |
@@ -432,22 +410,6 @@ railway domain --service ixora
 |----------|--------|---------|
 | `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.system-ui`) | Selects System UI Dockerfile |
 | `VITE_API_URL` | Manual (build-time) | AgentOS API URL — baked into the SPA at build time |
-
-### OpenSearch (`opensearch`) — `DEPLOY_RAG=true`
-
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.opensearch`) | Selects OpenSearch Dockerfile |
-
-### RAG API (`rag-api`) — `DEPLOY_RAG=true`
-
-| Variable | Source | Purpose |
-|----------|--------|---------|
-| `RAILWAY_DOCKERFILE_PATH` | Static (`Dockerfile.rag`) | Selects RAG API Dockerfile |
-| `OPENSEARCH_HOST` | Railway reference | `${{opensearch.RAILWAY_PRIVATE_DOMAIN}}` |
-| `OPENSEARCH_PORT` | Static (`9200`) | OpenSearch HTTP port |
-| `OPENSEARCH_INDEX` | Static (`ibmi-docs`) | Index name for document retrieval |
-| `MODEL_PATH` | Static (`/models/all-MiniLM-L6-v2`) | Baked-in embedding model path |
 
 ## Multi-Instance Endpoints
 
@@ -489,10 +451,6 @@ railway variables --set "LOG_LEVEL=info" --service ibmi-mcp-server
 **Rate limit warnings** — If you see `Railway rate limit of 500 logs/sec reached`, lower the log level (see Logging section above).
 
 **MCP server not connecting to IBM i** — Verify `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` are correct and that Mapepire is running on port 8076.
-
-**OpenSearch OOM** — Override heap with `OPENSEARCH_JAVA_OPTS="-Xms4g -Xmx4g"`. The 118K-chunk knowledge base needs ~4GB heap.
-
-**RAG API can't connect to OpenSearch** — Check `railway logs --service opensearch` to verify snapshot restore completed. Runs automatically on first boot.
 
 **Multi-instance slow startup** — Loading multiple instances takes longer. Railway may return 502 during this window. Increase memory in `railway.json` if needed.
 

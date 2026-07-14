@@ -127,52 +127,6 @@ echo ""
 echo -e "${DIM}Waiting 15s for MCP server...${NC}"
 sleep 15
 
-# ── Deploy OpenSearch + RAG API (optional) ─────────────────────────────────
-if [[ "$DEPLOY_RAG" = "true" ]]; then
-    echo ""
-    echo -e "${BOLD}Creating OpenSearch service...${NC}"
-    echo ""
-
-    OS_VARS=(
-        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.opensearch"
-    )
-
-    railway add --service opensearch "${OS_VARS[@]}"
-
-    echo ""
-    echo -e "${BOLD}Deploying OpenSearch...${NC}"
-    echo ""
-    railway up --service opensearch -d
-
-    echo ""
-    echo -e "${DIM}Waiting 60s for OpenSearch + snapshot restore...${NC}"
-    sleep 60
-
-    echo ""
-    echo -e "${BOLD}Creating RAG API service...${NC}"
-    echo ""
-
-    RAG_VARS=(
-        --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.rag"
-        --variables 'OPENSEARCH_HOST=${{opensearch.RAILWAY_PRIVATE_DOMAIN}}'
-        --variables "OPENSEARCH_PORT=9200"
-        --variables "OPENSEARCH_INDEX=ibmi-docs"
-        --variables "MODEL_PATH=/models/all-MiniLM-L6-v2"
-        --variables "LOG_LEVEL=INFO"
-    )
-
-    railway add --service rag-api "${RAG_VARS[@]}"
-
-    echo ""
-    echo -e "${BOLD}Deploying RAG API...${NC}"
-    echo ""
-    railway up --service rag-api -d
-
-    echo ""
-    echo -e "${DIM}Waiting 30s for RAG API...${NC}"
-    sleep 30
-fi
-
 # ── Deploy application service ─────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}Creating application service...${NC}"
@@ -243,11 +197,6 @@ if [[ -n "$SLACK_TOKEN" ]]; then
     API_VARS+=(--variables "SLACK_TOKEN=${SLACK_TOKEN}")
 fi
 
-# Optional: RAG API (Knowledge Agent)
-if [[ "$DEPLOY_RAG" = "true" ]]; then
-    API_VARS+=(--variables 'RAG_API_URL=http://${{rag-api.RAILWAY_PRIVATE_DOMAIN}}:8000')
-fi
-
 railway add --service ixora "${API_VARS[@]}"
 
 echo ""
@@ -296,10 +245,6 @@ echo -e "${DIM}  railway logs --service ibmi-mcp-server${NC}"
 echo -e "${DIM}  railway logs --service ixora${NC}"
 if [[ "$DEPLOY_SYSTEM_UI" = "true" ]]; then
     echo -e "${DIM}  railway logs --service system-ui${NC}"
-fi
-if [[ "$DEPLOY_RAG" = "true" ]]; then
-    echo -e "${DIM}  railway logs --service opensearch${NC}"
-    echo -e "${DIM}  railway logs --service rag-api${NC}"
 fi
 if [[ -n "$AUTH_MASTER_KEY" ]]; then
     echo -e "${DIM}Auth: Authorization: Bearer <AUTH_MASTER_KEY>${NC}"

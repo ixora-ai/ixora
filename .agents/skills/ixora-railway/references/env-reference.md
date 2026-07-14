@@ -41,22 +41,12 @@ Complete reference of user-managed variables per Railway service. Variables list
 | `VITE_API_URL` | Yes | — | API URL (build-time, baked into SPA) |
 | `IXORA_URL` | No | — | API domain (without protocol) |
 
-## [opensearch] — opensearch
-
-| Variable | Required | Default | Purpose |
-|----------|----------|---------|---------|
-| `OPENSEARCH_JAVA_OPTS` | No | — | JVM heap (e.g., `-Xms4g -Xmx4g`) |
-| `KB_URL` | No | — | Knowledge base snapshot download URL |
-| `GITHUB_TOKEN` | No | — | Token for private KB downloads |
-
 ## Static variables (set by railway_up.sh — do NOT sync)
 
 These are set once during initial deployment and should not be changed via env sync:
 
-**ixora:** `AGENTOS_APP`, `DB_DATABASE`, `DB_DRIVER`, `DB_HOST`, `DB_PASS`, `DB_PORT`, `DB_USER`, `MCP_URL`, `MCP_UPSTREAM_URL`, `PORT`, `RAG_API_URL`, `RAILWAY_DOCKERFILE_PATH`, `RUNTIME_ENV`, `WAIT_FOR_DB`
+**ixora:** `AGENTOS_APP`, `DB_DATABASE`, `DB_DRIVER`, `DB_HOST`, `DB_PASS`, `DB_PORT`, `DB_USER`, `MCP_URL`, `MCP_UPSTREAM_URL`, `PORT`, `RAILWAY_DOCKERFILE_PATH`, `RUNTIME_ENV`, `WAIT_FOR_DB`
 
 **ibmi-mcp-server:** `IBMI_AUTH_PRIVATE_KEY_PATH`, `IBMI_AUTH_PUBLIC_KEY_PATH`, `IBMI_ENABLE_DEFAULT_TOOLS`, `IBMI_ENABLE_EXECUTE_SQL`, `MCP_RATE_LIMIT_ENABLED`, `MCP_RATE_LIMIT_MAX_REQUESTS`, `MCP_RATE_LIMIT_WINDOW_MS`, `MCP_SESSION_MODE`, `MCP_TRANSPORT_TYPE`, `PORT`, `RAILWAY_DOCKERFILE_PATH`, `TOOLS_YAML_PATH`, `YAML_ALLOW_DUPLICATE_SOURCES`
-
-**rag-api:** `LOG_LEVEL`, `MODEL_PATH`, `OPENSEARCH_HOST`, `OPENSEARCH_INDEX`, `OPENSEARCH_PORT`, `RAILWAY_DOCKERFILE_PATH`
 
 **pgvector:** All variables (Railway-managed database)

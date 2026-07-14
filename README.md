@@ -21,10 +21,9 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 - **4 agents** for IBM i operations, security auditing, system administration, and documentation search — plus archived experimental agents in `_archive/` ([Agent Inventory](docs/agents.md))
 - **1 coordinated team** that routes requests to the right specialist ([Team Coordination](docs/teams.md))
 - **1 multi-step workflow** for comprehensive security assessments ([Workflow Design](docs/workflows.md))
-- **RAG-powered documentation search** across 118,000+ IBM i documentation chunks with 11 retrieval endpoints ([RAG Integration](docs/rag-integration.md))
 - **Two-tier learning system** — agents remember discoveries and build IBM i knowledge over time ([Learning & Memory](docs/learning.md))
 - **Optional authentication** — API keys + per-user IBM i connections ([Auth](auth/README.md))
-- **Flexible deployment** — Docker Compose profiles for auth, RAG, and multi-instance ([Deployment Config](docs/deployment.md))
+- **Flexible deployment** — Docker Compose profiles for auth and multi-instance ([Deployment Config](docs/deployment.md))
 
 ## Documentation
 
@@ -34,7 +33,6 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 | [Agents](docs/agents.md) | Agent pattern, two-variant design, base utilities, and full agent inventory |
 | [Teams](docs/teams.md) | Triage router, 4 sub-teams, coordination model, and deep_copy pattern |
 | [Workflows](docs/workflows.md) | Multi-step security-assessment workflow and how to add your own |
-| [RAG Integration](docs/rag-integration.md) | OpenSearch vector database, RAG API, 10 retrieval tools, and knowledge agent |
 | [Learning](docs/learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
 | [Deployment](docs/deployment.md) | Deployable artifact index and dependency-aware deployment configuration |
 | [Instances](docs/instances.md) | Multi-instance AgentOS system: config, routing, lifecycle, and storage |
@@ -65,11 +63,11 @@ Under the hood, agents connect to your IBM i through the [IBM i MCP server](http
 
 3. **Open the UI** at [localhost:3000](http://localhost:3000) — add endpoint `localhost:8000`
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for connecting os.agno.com, enabling auth, the RAG pipeline, and extending the stack.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for connecting os.agno.com, enabling auth, and extending the stack.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — architecture overview, auth testing, RAG pipeline, adding agents/tools/teams, and development workflow.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — architecture overview, auth testing, adding agents/tools/teams, and development workflow.
 
 ---
 
@@ -82,8 +80,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — ar
 | `DB2i_USER` | Yes | - | IBM i user profile |
 | `DB2i_PASS` | Yes | - | IBM i password |
 | `PARALLEL_API_KEY` | No | - | Parallel.ai API key — raises rate limit for the `query_web` sub-agent (keyless fallback when unset) |
-| `RAG_API_URL` | No | `http://rag-api:8000` | RAG API endpoint. Defaults to the in-Docker service address; override to `http://localhost:8003` for CLI/local dev. |
-| `RAG_API_TIMEOUT` | No | `30` | RAG API request timeout in seconds |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
 | `DB_USER` | No | `ai` | PostgreSQL user |

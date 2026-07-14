@@ -20,8 +20,6 @@ Ixora runs on Railway with 6 services. The `ixora` API auto-deploys on commits t
 | `api` | `ixora` | `Dockerfile.railway` | Yes (git) |
 | `mcp` | `ibmi-mcp-server` | `Dockerfile.mcp` | No |
 | `system-ui` | `system-ui` | `Dockerfile.system-ui` | No |
-| `opensearch` | `opensearch` | `Dockerfile.opensearch` | No |
-| `rag` | `rag-api` | `Dockerfile.rag` | No |
 | `pgvector` | `pgvector` | — (template) | — |
 
 ## Common operations

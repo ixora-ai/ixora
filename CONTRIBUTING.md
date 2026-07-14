@@ -8,7 +8,7 @@ This guide is written for internal IBM team members and AI agents working on the
 
 Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is Python 3.12+ (FastAPI backend via AgentOS), a Next.js 16 frontend (IBM Carbon Design System), PostgreSQL with pgvector for session storage and embeddings, and an IBM i MCP tool server.
 
-Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
+Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. The optional **system-ui** admin dashboard manages API keys and IBM i connections.
 
 Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are declared in the pack-based component registry under `app/packs/`, which `app/factory.py` loads at startup to resolve dependencies and register components with AgentOS.
 
@@ -17,7 +17,7 @@ Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`),
 ```
 carbon-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
                        |         |
-                  agentos-db   rag-api (8003) --> opensearch (9200)
+                  agentos-db
                     (5432)
 ```
 
@@ -30,8 +30,6 @@ carbon-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
 | `agentos-api` | 8000 | — | FastAPI/AgentOS backend |
 | `carbon-ui` | 3000 | — | Next.js 16 frontend (IBM Carbon Design) |
 | `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
-| `opensearch` | 9200 | `rag` | Full-text + vector search engine |
-| `rag-api` | 8003 | `rag` | RAG retrieval API |
 
 <details>
 <summary>Internals: registry, model config, tool pipeline</summary>
@@ -131,8 +129,6 @@ Your machine must be reachable from the browser (use your LAN IP, not `localhost
 | `DB_DATABASE` | No | `ai` | PostgreSQL database name |
 | `PARALLEL_API_KEY` | No | — | Parallel.ai API key — Bearer auth for the `query_web` sub-agent. Optional; keyless fallback when unset. |
 | `CORS_ORIGINS` | No | `*` | Comma-separated allowed origins |
-| `RAG_API_URL` | No | `http://localhost:8003` | RAG API endpoint |
-| `RAG_API_TIMEOUT` | No | `120` | RAG API request timeout (seconds) |
 | `RUNTIME_ENV` | No | `prd` | Runtime environment identifier |
 | `DATA_DIR` | No | `/data` | Persistent data directory |
 
@@ -142,17 +138,15 @@ Your machine must be reachable from the browser (use your LAN IP, not `localhost
 |---------|----------------|----------|
 | *(default)* | agentos-db, ibmi-mcp-server, agentos-api, carbon-ui | Core development and testing |
 | `auth` | + system-ui (3001) | Admin dashboard for connections and API keys |
-| `rag` | + opensearch (9200), rag-api (8003) | Knowledge base retrieval |
 | `multi` | + agentos-api-multi (8100) | Secondary API server instance |
 
 Start a profile with:
 ```bash
-docker compose --profile rag up -d
 ```
 
 Combine profiles:
 ```bash
-docker compose --profile rag --profile auth up -d
+docker compose --profile auth up -d
 ```
 
 </details>
@@ -231,73 +225,6 @@ Open `http://localhost:3001` to manage API keys and IBM i connections through a 
 ### Further Reading
 
 - [`auth/README.md`](auth/README.md) — full authentication documentation
-
-</details>
-
----
-
-## Testing the RAG Pipeline
-
-The RAG (Retrieval-Augmented Generation) pipeline adds a curated IBM i knowledge base that agents can query for documentation context. It runs OpenSearch with vector embeddings and a retrieval API.
-
-### Setup and Verification
-
-```bash
-# 1. Download the knowledge base snapshot (~917 MB)
-./scripts/download-kb.sh
-
-# 2. Start RAG services alongside the core stack
-docker compose --profile rag up -d
-
-# 3. Wait for OpenSearch initialization to complete
-docker compose logs -f opensearch-init
-
-# 4. Check RAG API health
-curl http://localhost:8003/health
-
-# 5. Test retrieval
-curl -X POST http://localhost:8003/retrieve \
-  -H "Content-Type: application/json" \
-  -d '{"query": "What is a job queue?", "top_k": 3}'
-
-# 6. Test in UI: select the IBM i Knowledge Agent and ask a question
-```
-
-<details>
-<summary>RAG API endpoints, troubleshooting, architecture</summary>
-
-### RAG API Endpoints
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/retrieve` | Primary retrieval — semantic search with top_k results |
-| `POST` | `/search/keyword` | Keyword-based full-text search |
-| `POST` | `/search/hybrid` | Combined semantic + keyword search |
-| `POST` | `/headings` | List all document headings/sections |
-| `GET` | `/document/{id}/outline` | Get document structure outline |
-| `GET` | `/chunk/{id}` | Retrieve a specific chunk by ID |
-| `GET` | `/chunk/{id}/neighbors` | Get surrounding chunks for context |
-| `GET` | `/document/{id}/section/{section_id}` | Retrieve a specific document section |
-| `POST` | `/document/{id}/search` | Search within a specific document |
-| `POST` | `/search/advanced` | Advanced search with filters and options |
-| `GET` | `/health` | Health check |
-
-### Troubleshooting
-
-**Snapshot not found**: Run `./scripts/download-kb.sh` to download the pre-built OpenSearch snapshot. The index is restored automatically on first startup.
-
-**OpenSearch unhealthy**: Check `docker compose logs opensearch` for errors. OpenSearch requires at least 2 GB of available memory. On macOS, increase Docker Desktop memory allocation if needed.
-
-**RAG API cannot connect to OpenSearch**: Ensure OpenSearch is fully healthy before the RAG API starts. Run `docker compose logs opensearch-init` to verify the initialization completed. If the RAG API started before OpenSearch was ready, restart it: `docker compose restart rag-api`.
-
-### Architecture
-
-The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L6-v2** embedding model (384 dimensions). Documents are chunked, embedded, and stored in the `ibmi-docs` index. The RAG API provides a retrieval interface that agents call to augment their responses with IBM i documentation context.
-
-### Further Reading
-
-- [`docs/knowledge.md`](docs/knowledge.md) — knowledge base loading and management
-- [`docs/rag-integration.md`](docs/rag-integration.md) — RAG integration details
 
 </details>
 
@@ -541,7 +468,6 @@ All blocks are defined in `agents/utils/common.py`:
 | `scripts/register_connection.sh` | Register IBM i connection for multi-user auth |
 | `scripts/entrypoint.sh` | Docker entrypoint for API container |
 | `scripts/entrypoint.railway.sh` | Railway deployment entrypoint |
-| `scripts/rag_export_opensearch.py` | Export OpenSearch index to JSONL |
 
 ### Dependency Management
 
@@ -590,8 +516,6 @@ The frontend is a Next.js 16 app (IBM Carbon Design System) in the `carbon-ui/` 
 |----------|---------|-------------|
 | `PARALLEL_API_KEY` | — | Parallel.ai API key for the `query_web` sub-agent (keyless fallback) |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
-| `RAG_API_URL` | `http://localhost:8003` | RAG API endpoint (Docker uses `http://rag-api:8000` internally) |
-| `RAG_API_TIMEOUT` | `120` | RAG API request timeout (seconds) |
 | `RUNTIME_ENV` | `prd` | Set to `dev` for auto-reload |
 | `DATA_DIR` | `/data` | Persistent data directory |
 

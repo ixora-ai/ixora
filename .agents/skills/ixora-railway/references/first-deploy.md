@@ -51,7 +51,7 @@ The script:
 3. Creates MCP server service with IBM i connection vars
 4. Creates API service with Railway pgvector references and API keys
 5. Creates a public domain for the API
-6. Optionally deploys System UI and RAG services
+6. Optionally deploys the System UI service
 
 ### 3. Verify
 

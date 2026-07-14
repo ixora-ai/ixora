@@ -119,8 +119,6 @@ cp example.env .env
 | `IXORA_MODEL_PROVIDER` | — | Set to `openai-compatible` to flag a self-hosted OpenAI-protocol endpoint (informational; the behaviour is gated by `IXORA_OPENAI_BASE_URL`) |
 | `IXORA_OPENAI_BASE_URL` | — | Base URL of an OpenAI-compatible server (e.g., `http://host.docker.internal:8080/v1`). When set, `openai:*` models route here instead of `api.openai.com`. Embeddings are not affected. See [Model Configuration](architecture.md#model-configuration). |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
-| `RAG_API_URL` | `http://localhost:8003` | RAG API endpoint (for CLI; Docker overrides internally) |
-| `RAG_API_TIMEOUT` | `120` | RAG API request timeout in seconds |
 
 Database defaults (`ai`/`ai`/`ai`) work out of the box with Docker Compose — no configuration needed unless you have an existing PostgreSQL instance.
 
@@ -133,20 +131,16 @@ The base `docker compose up -d` starts the four core services. Profiles add opti
 | Profile | Services Added | Ports | Use Case |
 |---------|---------------|-------|----------|
 | `auth` | system-ui | 3001 | Admin dashboard for API keys and IBM i connections |
-| `rag` | opensearch, opensearch-init, rag-api | 9200, 8003 | IBM i knowledge base retrieval |
 | `multi` | agentos-api-multi | 8100 | Multi-instance API server |
 
 ### Start with a Profile
 
 ```bash
-# Knowledge base (RAG)
-docker compose --profile rag up -d
-
 # Admin dashboard (requires auth — see next section)
 docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
 
 # Combine profiles
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth --profile rag up -d
+docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
 ```
 
 ---
@@ -206,63 +200,6 @@ These are set automatically by `uv run setup-auth`. You should not need to edit 
 | `AUTH_ENCRYPTION_KEY` | Fernet key for encrypting stored credentials |
 | `MCP_AUTH_MODE` | `ibmi` for per-user connections, `none` for shared |
 | `IBMI_HTTP_AUTH_ENABLED` | Enables HTTP auth on MCP server |
-
----
-
-## Testing with RAG (Knowledge Base)
-
-The RAG profile adds a curated IBM i knowledge base that agents can search for documentation context.
-
-### 1. Download the Knowledge Base Snapshot
-
-```bash
-# Downloads ~917 MB archive to artifacts/index/
-./scripts/download-kb.sh
-```
-
-### 2. Download the Embedding Model
-
-```bash
-# Downloads ~90 MB model to artifacts/models/
-./scripts/download-models.sh
-```
-
-### 3. Start RAG Services
-
-```bash
-docker compose --profile rag up -d
-```
-
-On first startup, `opensearch-init` extracts the snapshot and restores the index. Watch its progress:
-
-```bash
-docker compose logs -f opensearch-init
-```
-
-Wait until you see the init container exit successfully, then verify:
-
-```bash
-# RAG API health check
-curl http://localhost:8003/health
-
-# Test retrieval
-curl -X POST http://localhost:8003/retrieve \
-  -H "Content-Type: application/json" \
-  -d '{"query": "What is a job queue?", "top_k": 3}'
-```
-
-### 4. Test in the UI
-
-Open `http://localhost:3000`, select the **IBM i Knowledge Agent**, and ask a question like "What is a data area?"
-
-### RAG Troubleshooting
-
-| Problem | Fix |
-|---------|-----|
-| `opensearch` unhealthy | Needs at least 2 GB RAM. On macOS, increase Docker Desktop memory in Settings > Resources. |
-| `rag-api` can't connect to OpenSearch | OpenSearch wasn't ready before rag-api started. Run `docker compose restart rag-api`. |
-| Snapshot not found | Run `./scripts/download-kb.sh` to download it. |
-| Embedding model not found | Run `./scripts/download-models.sh` to download it. |
 
 ---
 
@@ -504,14 +441,11 @@ docker compose -f compose.yaml -f compose.auth.yaml up -d
 # With auth + admin dashboard
 docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
 
-# With knowledge base (RAG)
-docker compose --profile rag up -d
-
 # Multi-instance API server
 docker compose --profile multi up -d
 
 # Combine profiles
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth --profile rag up -d
+docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
 
 # Logs, status, restart
 docker compose ps

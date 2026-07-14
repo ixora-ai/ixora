@@ -14,8 +14,6 @@
 #      api          AgentOS API (ixora)
 #      mcp          IBM i MCP server
 #      system-ui    System UI (admin dashboard)
-#      opensearch   OpenSearch (RAG)
-#      rag          RAG API
 #      all          All of the above
 #
 #    Examples:
@@ -38,7 +36,7 @@ GREEN='\033[32m'
 RED='\033[31m'
 NC='\033[0m'
 
-ALL_SERVICES="mcp api system-ui opensearch rag"
+ALL_SERVICES="mcp api system-ui"
 
 # Map friendly name → Railway service name
 railway_name() {
@@ -46,8 +44,6 @@ railway_name() {
         api)        echo "ixora" ;;
         mcp)        echo "ibmi-mcp-server" ;;
         system-ui)  echo "system-ui" ;;
-        opensearch) echo "opensearch" ;;
-        rag)        echo "rag-api" ;;
         *)          echo "" ;;
     esac
 }

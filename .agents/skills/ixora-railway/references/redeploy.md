@@ -47,12 +47,6 @@ The script maps friendly names to Railway service names and runs `railway up --s
 - After changing `VITE_API_URL` (build-time variable baked into the SPA)
 - After frontend code changes in `carbon-ui/`
 
-### OpenSearch / RAG API
-
-**Dockerfiles:** `Dockerfile.opensearch`, `Dockerfile.rag` — large images with baked-in data.
-
-Rarely need redeployment. First builds are large (~917 MB for OpenSearch snapshot, ~90 MB for embedding model).
-
 ## Tips and tricks
 
 ### Use `railway up`, not `railway redeploy`, for Dockerfile changes

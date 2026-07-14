@@ -1,4 +1,4 @@
-"""External tool settings — user tool dir, RAG API, web context, Slack."""
+"""External tool settings — user tool dir, web context, Slack."""
 
 from __future__ import annotations
 
@@ -23,9 +23,6 @@ class ToolSettings(BaseSettings):
     # Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
     ibmi_cli: str = Field(default="ibmi", alias="IBMI_CLI")
     ibmi_cli_timeout: int = Field(default=120, alias="IBMI_CLI_TIMEOUT")
-
-    rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")
-    rag_timeout: int = Field(default=30, alias="RAG_API_TIMEOUT")
 
     parallel_api_key: SecretStr | None = Field(default=None, alias="PARALLEL_API_KEY")
     slack_token: SecretStr | None = Field(default=None, alias="SLACK_TOKEN")

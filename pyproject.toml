@@ -80,12 +80,8 @@ plugins = ["pydantic.mypy"]
 exclude = [".venv*", "tmp/", "tests/", "_archive/", "services/", ".agents/"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "setuptools.*", "agno.*", "yaml", "yaml.*", "slack_sdk.*", "cryptography.*", "optimum.*", "transformers.*", "opensearchpy.*"]
+module = ["pgvector.*", "setuptools.*", "agno.*", "yaml", "yaml.*", "slack_sdk.*", "cryptography.*"]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["tools.rag.*"]
-ignore_errors = true
 
 [tool.uv.pip]
 no-annotate = true

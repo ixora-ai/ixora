@@ -82,16 +82,6 @@ compose.override.yaml
 .playwright-mcp
 .mcp.json
 
-# =========================
-# RAG Integration
-# =========================
-# Exclude large model files, snapshots, and data exports
-artifacts/models/
-artifacts/index/
-artifacts/*.jsonl
-
-# ONNX model files (downloaded at build time, ~88MB)
-services/rag-api/model-onnx/
 
 docs/superpowers/
 .project
