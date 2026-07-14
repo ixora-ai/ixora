@@ -16,7 +16,6 @@ import pytest
 from auth.rate_limit import RateLimiter, _parse_limit
 from auth.service import KEY_PREFIX, AuthService
 
-
 # ===========================================================================
 # AuthService — key generation primitives (no DB required)
 # ===========================================================================

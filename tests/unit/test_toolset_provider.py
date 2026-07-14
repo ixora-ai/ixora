@@ -27,7 +27,6 @@ from agno.context import Answer, ContextBackend, ContextProvider, Status
 from agents.utils.context.provider import ToolsetSubAgentProvider
 from auth.context import mcp_auth_token
 
-
 # ---------------------------------------------------------------------------
 # Test doubles
 # ---------------------------------------------------------------------------

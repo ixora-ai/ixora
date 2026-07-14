@@ -5,35 +5,26 @@
 Teams use Agno's `TeamMode.coordinate` — a leader model triages requests to specialist agents and synthesizes cross-domain responses.
 
 ```
-                    +---------------------+
-                    |    IBM i Team       |
-                    |  (Coordinator)      |
-                    |  Opus 4.6 leader    |
-                    +---------------------+
-                   /    |    |    |    \
-    +----------+ +----------+ +----------+ +----------+ +----------+
-    | Security | | Sys      | | DB       | | DB Perf  | | Work     |
-    | Agent    | | Health   | | Explorer | | Agent    | | Mgmt     |
-    +----------+ +----------+ +----------+ +----------+ +----------+
-    +----------+ +----------+ +----------+ +----------+
-    | Sys      | | SQL Svc  | | Text-to- | | Knowledge|
-    | Config   | | Guide    | | SQL      | | Agent    |
-    +----------+ +----------+ +----------+ +----------+
-
-    +-------------------------------+
-    | Multi-System Security Team    |
-    | (Dynamic per-user connections)|
-    +-------------------------------+
+                        +---------------------+
+                        |     IBM i Team      |
+                        |    (Coordinator)    |
+                        |  Opus-class leader  |
+                        +---------------------+
+                       /       |         |     \
+        +-----------+ +----------+ +-----------+ +-----------+
+        |  IBM i    | | Security | | Sys Admin | | Knowledge |
+        |  Agent    | | Agent    | | Agent     | | Agent     |
+        +-----------+ +----------+ +-----------+ +-----------+
 ```
 
 ## Team Inventory
 
 <!-- When adding a new team, add a row here and a detail section below. -->
 
-| Team ID | Name | File | Members |
-|---------|------|------|---------|
-| `ibmi-team` | IBM i Team | `teams/ibmi_team.py` | Security, System Health, DB Explorer, DB Performance, Work Management, System Config, SQL Service Guide, Text-to-SQL, Knowledge |
-| `multi-system-security` | Multi-System Security | `teams/multi_system_security.py` | Dynamic (one Security Agent per connected system) |
+| Team ID | Name | File | Members | Deployed |
+|---------|------|------|---------|----------|
+| `ibmi-team` | IBM i Team | `teams/ibmi_team.py` | IBM i Agent, Security, Sys Admin, Knowledge | Yes (`ibmi-core` pack) |
+| `multi-system-security` | Multi-System Security | `teams/multi_system_security.py` | Dynamic (one Security Agent per connected system) | No (commented out of the `ibmi-core` catalog) |
 
 ### IBM i Team
 
@@ -42,33 +33,26 @@ The primary team. Routes requests to the right specialist based on domain.
 | Setting | Value |
 |---------|-------|
 | File | `teams/ibmi_team.py` |
-| Leader Model | Claude Opus 4.6 |
-| Member Model | Claude Sonnet 4.6 |
+| Leader Model | Opus-class, resolved via `get_model(agent_id=TEAM_ID)` (default `anthropic:claude-opus-4-1` from the `ibmi-team` entry in `agent_models.yaml`) |
+| Member Model | Team-model default (`anthropic:claude-haiku-4-5`, overridable via `IXORA_TEAM_MODEL` / `agent_models.yaml`) |
 | Mode | `TeamMode.coordinate` |
 | Storage | PostgreSQL |
 | Learning | Full team learning suite |
 
-**Routing rules:**
-- System health / CPU / memory / ASP → System Health Agent
-- Schema discovery / table inspection / file comparison → Database Explorer
-- Query performance / indexes / MTI / database monitors → DB Performance Agent
-- Jobs / locks / spool files / CL commands → Work Management Agent
-- PTF currency / hardware / licensing / system values → System Configuration Agent
-- SQL Service discovery / "find a service" → SQL Service Guide
-- Ad-hoc SQL / "write me a query" / natural language to SQL → Text-to-SQL Agent
-- Security posture / authorities / vulnerabilities / compliance → Security Agent
-- "What is..." / "How does..." / IBM i concepts → Knowledge Agent
+**Routing rules** (mirrors the leader instructions in `teams/ibmi_team.py`):
+- Security posture / authorities / compliance / attack vectors → Security Agent
+- Jobs, job logs, performance, PTFs, CVE assessment → Sys Admin Agent
+- Pure documentation lookups ("what is X?" with no SQL needed) → Knowledge Agent
+- Everything else IBM i (SQL, PASE/CL, schema, mixed docs+queries) → IBM i Agent
 - Cross-domain requests → multiple specialists, synthesized response
 
 ### Multi-System Security Team
 
-Fans out security investigations across ALL connected IBM i systems in parallel. Uses a callable member factory (`_build_members`) that creates one Security Agent per registered connection at invocation time.
+**Not currently deployed** — its catalog entry in `app/packs/catalog/ibmi_core.py` is commented out; the module is kept in-tree for `ibmi`-auth-mode deployments. Fans out security investigations across ALL connected IBM i systems in parallel. Uses a callable member factory (`_build_members`) that creates one Security Agent per registered connection at invocation time.
 
 | Setting | Value |
 |---------|-------|
 | File | `teams/multi_system_security.py` |
-| Leader Model | Claude Opus 4.6 |
-| Member Model | Claude Sonnet 4.6 |
 | Mode | `TeamMode.coordinate` |
 | Auth | Requires `MCP_AUTH_MODE=ibmi` and registered connections |
 
@@ -81,19 +65,19 @@ Fans out security investigations across ALL connected IBM i systems in parallel.
 
 ## The `deep_copy` Pattern
 
-Team members are created from their main agent using `Agent.deep_copy()`:
+Each agent module builds its team-member variant from the main agent using `Agent.deep_copy()` (see `docs/agents.md` for the two-variant pattern):
 
 ```python
-def _team_member(agent: Agent) -> Agent:
-    copy = agent.deep_copy(update={"id": None, "model": MEMBER_MODEL})
-    # Disable tool confirmations for team context
-    for tool in copy.tools:
-        if isinstance(tool, MCPTools):
-            tool.requires_confirmation_tools = []
-    return copy
+sysadmin_team_member = sysadmin_agent.deep_copy(
+    update={
+        "model": team_model,   # lighter team-model default
+        "role": DESCRIPTION,   # role shown to the leader for routing
+        "id": None,            # prevents registration conflicts
+    }
+)
 ```
 
-This ensures team members inherit all tools, instructions, and configuration while swapping the model and removing the agent ID (prevents registration conflicts). Changes to the main agent automatically propagate.
+This ensures team members inherit all tools, instructions, and configuration while swapping the model. Changes to the main agent automatically propagate. Tool confirmations (HITL) are enforced at the IBM i toolkit layer, so the copies keep the same confirmation behavior as the main agents.
 
 ## Adding a New Team
 

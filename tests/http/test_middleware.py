@@ -34,7 +34,6 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ---------------------------------------------------------------------------
 # Helpers — keep test setup thin and readable
 # ---------------------------------------------------------------------------
@@ -308,6 +307,7 @@ class TestMcpMode:
     ) -> Any:
         """Return a single context manager that sets env + patches services."""
         from contextlib import ExitStack
+
         from cryptography.fernet import Fernet
 
         env = {

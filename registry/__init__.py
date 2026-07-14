@@ -31,7 +31,6 @@ from agno.tools.function import Function
 from agno.tools.toolkit import Toolkit
 
 from config import settings
-
 from registry.databases import (
     create_db_entries,
     create_knowledge_entries,

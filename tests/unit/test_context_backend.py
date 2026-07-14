@@ -19,7 +19,6 @@ from agno.tools.mcp import MCPTools
 from agents.utils.context.backend import IBMiMCPBackend, IBMiMCPLazyBackend
 from agents.utils.lazy_mcp import LazyMCPTools
 
-
 # ---------------------------------------------------------------------------
 # Helpers — build real MCPTools / LazyMCPTools that don't actually connect
 # ---------------------------------------------------------------------------

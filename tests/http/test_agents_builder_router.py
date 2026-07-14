@@ -9,8 +9,8 @@ is proven by the end-to-end workflow against the live stack.
 
 from __future__ import annotations
 
-from typing import Any
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest

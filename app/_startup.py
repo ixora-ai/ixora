@@ -11,5 +11,5 @@ Patches applied:
       input_schemas when Anthropic ``output_format`` is active
 """
 
-import app._suppress_mcp_noise  # noqa: F401
 import app._anthropic_strict_tools  # noqa: F401
+import app._suppress_mcp_noise  # noqa: F401

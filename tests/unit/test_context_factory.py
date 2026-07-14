@@ -26,7 +26,6 @@ from agents.utils.context import (
 from agents.utils.context.factory import as_context_provider, ibmi_mcp_backend
 from agents.utils.lazy_mcp import LazyMCPTools
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

@@ -20,7 +20,6 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from auth.mcp_tokens import MCPAuthError, MCPTokenManager, mcp_header_provider
 
-
 # ---------------------------------------------------------------------------
 # Helpers — generate an RSA keypair and decrypt the encrypted payload to
 # verify the manager produced something the real server would accept.

@@ -5,7 +5,7 @@
       "id": "ibmi-core",
       "name": "IBM i Core",
       "version": "7a2bf7b1b540",
-      "description": "Core IBM i specialists, the coordinating team, the security assessment workflow, and shared knowledge bases.",
+      "description": "Core IBM i specialists, the coordinating team, and shared knowledge bases.",
       "depends_on": [],
       "gated_by": null,
       "components": [
