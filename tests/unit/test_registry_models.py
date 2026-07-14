@@ -12,17 +12,29 @@ from config import settings
 
 @pytest.fixture
 def fake_get_model(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Replace agno's model factory with a recorder; returns the call log."""
+    """Replace the resolver seam with a recorder; returns the call log.
+
+    Mirrors ``agents.base.get_model``'s signature: ``model_id=None`` resolves
+    the default for the requested variant (the real default path never raises
+    — its built-in fallback is unit-tested in test_model_endpoints.py).
+    """
     calls: list[str] = []
 
-    def _fake(model: str) -> SimpleNamespace:
-        calls.append(model)
-        if model.startswith("bogus:"):
-            raise ValueError(f"unknown provider in {model!r}")
-        provider, _, model_id = model.partition(":")
-        return SimpleNamespace(id=model_id, provider=provider)
+    def _fake(model_id: str | None = None, *, team: bool = False) -> SimpleNamespace:
+        mid = model_id
+        if mid is None:
+            mid = (
+                models_mod.DEFAULT_TEAM_MODEL_ID
+                if team
+                else models_mod.DEFAULT_MODEL_ID
+            )
+        calls.append(mid)
+        if mid.startswith("bogus:"):
+            raise ValueError(f"unknown provider in {mid!r}")
+        provider, _, ident = mid.partition(":")
+        return SimpleNamespace(id=ident, provider=provider)
 
-    monkeypatch.setattr(models_mod, "get_model", _fake)
+    monkeypatch.setattr(models_mod, "_get_model", _fake)
     return calls
 
 

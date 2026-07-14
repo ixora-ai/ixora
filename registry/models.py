@@ -3,6 +3,13 @@
 Registers the configured default models plus the ``IXORA_MODELS`` catalog
 (managed by ``ixora stack models add``) so AgentOS Studio's ``/registry``
 endpoint exposes model provider and ID metadata for discovery.
+
+Instances are built via ``agents.base.get_model`` — not agno's raw factory —
+so named-endpoint models (``IXORA_ENDPOINTS``) register as fully-configured
+live instances. That matters beyond display: ``Agent.from_dict`` rehydration
+prefers a registered instance over rebuilding from the stored dict (which
+drops ``base_url``), so DB-backed agents only reach a custom endpoint through
+these entries.
 """
 
 from __future__ import annotations
@@ -10,7 +17,6 @@ from __future__ import annotations
 import logging
 
 from agno.models.base import Model
-from agno.models.utils import get_model
 
 from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
 from config import settings
@@ -24,16 +30,31 @@ def configured_model_ids() -> list[str]:
     return [entry.strip() for entry in raw.split(",") if entry.strip()]
 
 
+def _get_model(model_id: str | None = None, *, team: bool = False) -> Model | None:
+    """Resolve via the ixora resolver.
+
+    Lazy import: agents.base builds the shared PostgresDb wrapper at import
+    time. Module-level seam so tests can fake resolution.
+    """
+    from agents.base import get_model
+
+    return get_model(model_id, team=team)
+
+
 def create_model_entries() -> list[Model]:
     """Build model instances for registry registration."""
     seen: set[str] = set()
     models: list[Model] = []
-    for model_id in (DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID):
-        if model_id not in seen:
-            seen.add(model_id)
-            model = get_model(model=model_id)
-            if model is not None:
-                models.append(model)
+    # Defaults resolve through get_model's default path, which falls back to
+    # the built-in model (with an error log) instead of raising — a bad
+    # IXORA_AGENT_MODEL must not take the API down at startup.
+    for model_id, team in ((DEFAULT_MODEL_ID, False), (DEFAULT_TEAM_MODEL_ID, True)):
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        model = _get_model(team=team)
+        if model is not None:
+            models.append(model)
     # IXORA_MODELS entries are user-managed; a malformed entry is logged and
     # skipped so a bad env value can't take the API down at startup.
     for model_id in configured_model_ids():
@@ -41,7 +62,7 @@ def create_model_entries() -> list[Model]:
             continue
         seen.add(model_id)
         try:
-            model = get_model(model=model_id)
+            model = _get_model(model_id)
         except Exception as exc:
             logger.warning("Skipping IXORA_MODELS entry %r: %s", model_id, exc)
             continue

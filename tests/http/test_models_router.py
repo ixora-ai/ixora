@@ -319,3 +319,51 @@ def test_set_team_model_unknown_targets_404(
 
     assert resp.status_code == 404
     assert detail_fragment in resp.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Named endpoints (IXORA_ENDPOINTS)
+# ---------------------------------------------------------------------------
+
+
+def test_set_agent_model_to_named_endpoint_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live switching to a named-endpoint model resolves through the ixora
+    resolver: base_url from IXORA_ENDPOINTS, identity stamped to the prefix."""
+    from config import settings
+    from config.models import EndpointConfig
+
+    monkeypatch.setattr(
+        settings.models,
+        "endpoints",
+        {"vllm": EndpointConfig(base_url="http://vllm:8000/v1")},
+    )
+    agent = _agent("a1", _model("claude-sonnet-4-6"))
+    client = _client(_os(agents=[agent]))
+
+    resp = client.patch(
+        "/agents/a1/model", json={"model": "vllm:meta-llama/Llama-3.1-8B-Instruct"}
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["model"]["id"] == "meta-llama/Llama-3.1-8B-Instruct"
+    assert body["model"]["provider"] == "vllm"
+    assert agent.model.base_url == "http://vllm:8000/v1"
+    assert agent.model.provider == "vllm"
+
+
+def test_endpoint_models_surface_in_catalog() -> None:
+    """Registry-registered endpoint instances appear as (id, endpoint-name),
+    disambiguated from real OpenAI entries with the same served id."""
+    registry_models = [
+        _model("gpt-4o", provider="OpenAI"),
+        _model("gpt-4o", provider="litellm"),
+    ]
+    client = _client(_os(registry_models=registry_models))
+
+    assert _ids(client.get("/models")) == {
+        ("gpt-4o", "OpenAI"),
+        ("gpt-4o", "litellm"),
+    }

@@ -313,16 +313,18 @@ def _validate_tools_yaml(data: dict[str, Any]) -> list[str]:
 def _resolve_model_dict(model_id: str) -> tuple[dict[str, Any] | None, str | None]:
     """Validate a ``provider:model-id`` string and serialize it for the config.
 
-    Resolves the string via Agno's model factory (instantiation is lazy — no API
+    Resolves the string via the ixora resolver (instantiation is lazy — no API
     key required) and returns the ``{"id", "name", "provider"}`` dict that
-    ``Agent.from_dict`` expects (it does ``get_model(f"{provider}:{id}")`` on
-    rehydration). Returns ``(None, error_message)`` if the string doesn't
-    resolve.
+    ``Agent.from_dict`` expects. Named-endpoint models (``IXORA_ENDPOINTS``)
+    serialize with ``provider``/``name`` stamped to the endpoint prefix,
+    matching the instance registered at startup — rehydration prefers that
+    registered instance, which is the only place ``base_url`` survives.
+    Returns ``(None, error_message)`` if the string doesn't resolve.
     """
     try:
-        from agno.models.utils import get_model
+        from agents.base import get_model
 
-        model = get_model(model=model_id)
+        model = get_model(model_id)
         if model is None:
             return None, f"Model {model_id!r} could not be resolved (unknown id)."
         data = model.to_dict()

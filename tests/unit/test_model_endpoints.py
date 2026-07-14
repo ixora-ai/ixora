@@ -1,0 +1,224 @@
+"""Unit tests for named OpenAI-compatible endpoints (``IXORA_ENDPOINTS``).
+
+Covers the settings layer (``config.models.parse_endpoints``) and the resolver
+(``agents.base.get_model``): endpoint-prefix routing, secret indirection via
+``api_key_var``, the legacy ``IXORA_OPENAI_BASE_URL`` shim, and the built-in
+fallback for a misconfigured default model.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import agents.base as base
+from config import settings
+from config.models import EndpointConfig, ModelSettings, parse_endpoints
+
+# ---------------------------------------------------------------------------
+# parse_endpoints / ModelSettings
+# ---------------------------------------------------------------------------
+
+
+def test_parse_endpoints_valid_map() -> None:
+    raw = json.dumps(
+        {
+            "vllm": {
+                "base_url": "http://host.docker.internal:8000/v1",
+                "api_key_var": "IXORA_EP_VLLM_API_KEY",
+            },
+            "litellm": {"base_url": "http://litellm:4000/v1"},
+        }
+    )
+
+    endpoints = parse_endpoints(raw)
+
+    assert set(endpoints) == {"vllm", "litellm"}
+    assert endpoints["vllm"].api_key_var == "IXORA_EP_VLLM_API_KEY"
+    assert endpoints["litellm"].api_key_var is None
+
+
+@pytest.mark.parametrize("raw", [None, "", "   "])
+def test_parse_endpoints_empty(raw: str | None) -> None:
+    assert parse_endpoints(raw) == {}
+
+
+def test_parse_endpoints_invalid_json_degrades(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A hand-edited .env must never take settings (and the API) down."""
+    assert parse_endpoints("{not json") == {}
+    assert "not valid JSON" in caplog.text
+
+
+def test_parse_endpoints_non_object_degrades(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert parse_endpoints('["vllm"]') == {}
+    assert "must be a JSON object" in caplog.text
+
+
+def test_parse_endpoints_drops_malformed_entry_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    raw = json.dumps(
+        {
+            "vllm": {"base_url": "http://x:8000/v1"},
+            "BAD NAME": {"base_url": "http://y:8000/v1"},
+            "noturl": "not-a-config-object",
+        }
+    )
+
+    endpoints = parse_endpoints(raw)
+
+    assert set(endpoints) == {"vllm"}
+    assert "'BAD NAME'" in caplog.text
+    assert "'noturl'" in caplog.text
+
+
+def test_ixora_endpoints_env_alias_binds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """IXORA_ENDPOINTS is the cross-repo contract with ixora-cli — prove the
+    pydantic alias actually binds it (no .env file involvement)."""
+    raw = json.dumps({"vllm": {"base_url": "http://x:8000/v1"}})
+    monkeypatch.setenv("IXORA_ENDPOINTS", raw)
+
+    fresh = ModelSettings(_env_file=None)
+
+    assert fresh.configured_endpoints == raw
+    assert set(fresh.endpoints) == {"vllm"}
+
+
+# ---------------------------------------------------------------------------
+# Resolver: endpoint branch
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def vllm_endpoint(monkeypatch: pytest.MonkeyPatch) -> EndpointConfig:
+    endpoint = EndpointConfig(
+        base_url="http://host.docker.internal:8000/v1",
+        api_key_var="IXORA_EP_VLLM_API_KEY",
+    )
+    # cached_property caches per instance — shadow it on the singleton.
+    monkeypatch.setattr(settings.models, "endpoints", {"vllm": endpoint})
+    return endpoint
+
+
+def test_get_model_routes_endpoint_prefix(
+    monkeypatch: pytest.MonkeyPatch, vllm_endpoint: EndpointConfig
+) -> None:
+    monkeypatch.setenv("IXORA_EP_VLLM_API_KEY", "sk-local")
+
+    model = base.get_model("vllm:meta-llama/Llama-3.1-8B-Instruct")
+
+    assert model.id == "meta-llama/Llama-3.1-8B-Instruct"
+    assert model.base_url == vllm_endpoint.base_url
+    assert model.api_key == "sk-local"
+    # Stable identity: provider/name carry the endpoint prefix (never the URL)
+    # so GET /models round-trips to the CLI and Registry matching survives
+    # base-URL changes.
+    assert model.provider == "vllm"
+    assert model.name == "vllm"
+
+
+def test_endpoint_model_id_may_contain_slashes_and_colons(
+    monkeypatch: pytest.MonkeyPatch, vllm_endpoint: EndpointConfig
+) -> None:
+    monkeypatch.setenv("IXORA_EP_VLLM_API_KEY", "sk-local")
+
+    model = base.get_model("vllm:org/model:tag")
+
+    assert model.id == "org/model:tag"
+
+
+def test_dangling_api_key_var_warns_and_degrades(
+    monkeypatch: pytest.MonkeyPatch,
+    vllm_endpoint: EndpointConfig,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.delenv("IXORA_EP_VLLM_API_KEY", raising=False)
+
+    model = base.get_model("vllm:llama-3.1-8b")
+
+    assert model.api_key == "sk-not-required"
+    assert "IXORA_EP_VLLM_API_KEY" in caplog.text
+
+
+def test_endpoint_without_key_var_needs_no_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        settings.models,
+        "endpoints",
+        {"local": EndpointConfig(base_url="http://x:8000/v1")},
+    )
+
+    model = base.get_model("local:llama-3.1-8b")
+
+    assert model.api_key == "sk-not-required"
+
+
+# ---------------------------------------------------------------------------
+# Resolver: legacy shim + fallback
+# ---------------------------------------------------------------------------
+
+
+def test_legacy_base_url_shim_still_routes_openai(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(settings.models, "openai_base_url", "http://legacy:8000/v1")
+    monkeypatch.setattr(base, "_legacy_base_url_warned", False)
+
+    model = base.get_model("openai:local-model")
+
+    assert model.id == "local-model"
+    assert model.base_url == "http://legacy:8000/v1"
+    assert "deprecated" in caplog.text
+
+
+def test_endpoint_prefix_wins_over_legacy_shim(
+    monkeypatch: pytest.MonkeyPatch, vllm_endpoint: EndpointConfig
+) -> None:
+    """With both configured, a named prefix routes to its own endpoint."""
+    monkeypatch.setenv("IXORA_EP_VLLM_API_KEY", "sk-local")
+    monkeypatch.setattr(settings.models, "openai_base_url", "http://legacy:8000/v1")
+
+    model = base.get_model("vllm:llama-3.1-8b")
+
+    assert model.base_url == vllm_endpoint.base_url
+
+
+def test_explicit_unresolvable_model_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+
+    with pytest.raises(Exception):
+        base.get_model("bogus:model")
+
+
+def test_bad_default_model_falls_back_instead_of_raising(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A hand-edited IXORA_AGENT_MODEL must not brick API startup."""
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(base, "DEFAULT_MODEL_ID", "bogus:model")
+
+    model = base.get_model()
+
+    assert model.id == base._FALLBACK_MODEL_ID.split(":", 1)[1]
+    assert "falling back" in caplog.text
+
+
+def test_bad_default_team_model_falls_back(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "bogus:model")
+
+    model = base.get_model(team=True)
+
+    assert model.id == base._FALLBACK_TEAM_MODEL_ID.split(":", 1)[1]
+    assert "falling back" in caplog.text
