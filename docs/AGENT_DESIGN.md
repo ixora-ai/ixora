@@ -427,16 +427,9 @@ reusable procedures. Fewer, deeper agents beat many shallow ones.
 
 ### Current Agents
 
-| Agent | ID | Tools | Skills | Mission |
-|---|---|---|---|---|
-| **System Health** | `ibmi-system-health` | 13 + Exa | health-check | Monitor performance and diagnose resource issues |
-| **Database Explorer** | `ibmi-db-explorer` | 15 | schema-exploration | Investigate schemas, objects, and data |
-| **DB Performance** | `ibmi-db-performance` | 11 + Exa | db-optimization | Optimize query performance and index strategy |
-| **Work Management** | `ibmi-work-management` | 15 + Exa | troubleshooting, sql-error-diagnosis | Manage jobs, locks, spool files, and operations |
-| **System Config** | `ibmi-system-config` | 15 + Exa | ptf-assessment | Understand system setup, PTFs, and maintenance |
-| **SQL Service Guide** | `ibmi-sql-service-guide` | 15 | sql-service-discovery | Help users discover and learn SQL Services |
-| **Security** | `ibmi-security-agent` | 25 | authority-exposure, attack-vectors, system-audit, audit-journal-analysis | Investigate security posture across all domains |
-| **Knowledge** | `ibmi-knowledge-agent` | ~10 | — | Search curated documentation and knowledge bases |
+The live agent roster is maintained in [`docs/agents.md`](agents.md) (the
+inventory there is the source of truth). Each agent's `AGENT_ID` is the
+module-level constant in its `agents/*.py` file.
 
 ### Tool Allocation Rules
 
@@ -462,7 +455,8 @@ Adding new capability to Ixora:
 2. **Create a focused agent** (10-20 tools, 1-3 skills, 30-60 line instructions)
 3. **Write skills** for the procedural knowledge the agent needs
 4. **Add to the team roster** in `teams/ibmi_team.py`
-5. **Register** in `app/registry.py`
+5. **Register** it in the component registry under `app/packs/` — copy the
+   shape of an existing catalog entry
 
 No existing agents change. No instruction bloat. Just add and compose.
 
@@ -480,13 +474,9 @@ The **IBM i Team** (`teams/ibmi_team.py`) provides the single-chat UX:
 
 ```
 User → IBM i Team (coordinator) → routes to specialist
-         ├── System Health Agent
-         ├── Database Explorer
-         ├── DB Performance Agent
-         ├── Work Management Agent
-         ├── System Configuration Agent
-         ├── SQL Service Guide
+         ├── IBM i Agent
          ├── Security Agent
+         ├── Sys Admin Agent
          └── Knowledge Agent
 ```
 

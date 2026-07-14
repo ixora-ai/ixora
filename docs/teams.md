@@ -99,5 +99,5 @@ This ensures team members inherit all tools, instructions, and configuration whi
 
 1. Create `teams/new_team.py` with `TEAM_ID`, `NAME`, `DESCRIPTION` constants
 2. Define members using `deep_copy()` from existing agents
-3. Register in `app/registry.py` — add to `TEAMS` dict with `ComponentSpec` and dependencies
+3. Register in the component registry under `app/packs/` — add a team entry to the appropriate catalog module (`app/packs/catalog/`), copying the shape of an existing team entry
 4. Add a row to the inventory table above and a detail section

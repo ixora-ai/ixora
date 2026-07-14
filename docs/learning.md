@@ -32,7 +32,7 @@ learning/
 ├── factory.py      # LearningConfig + DEFAULT_CONFIG + resolve_namespace() + get_learning()
 ├── knowledge.py    # Shared PgVector Knowledge singleton (ibmi_knowledge)
 ├── cli.py          # Inspection/export/delete CLI (entry point: `uv run learning`)
-├── schemas/        # Reserved for future IBM i-specific dataclasses
+├── schemas/        # IBM i-specific learning schemas/profiles (already includes one)
 └── README.md
 ```
 
@@ -41,7 +41,7 @@ learning/
 | Table | Purpose |
 |---|---|
 | `ibmi_learned_knowledge` + `_contents` | PgVector embeddings for `LearnedKnowledge` (hybrid search: semantic + keyword) |
-| `ai.learnings` | Structured learnings — `user_profile`, `user_memory`, `session_context`, `entity_memory`, `decision_log` |
+| `ai.agno_learnings` | Structured learnings — `user_profile`, `user_memory`, `session_context`, `entity_memory`, `decision_log` |
 
 Tables are auto-created by Agno on first use. Rows are tagged with `namespace="ibmi"` via metadata.
 
@@ -101,7 +101,7 @@ DEFAULT_CONFIG = LearningConfig(
 For rare cases where a single agent needs a different learning profile (e.g. the security assistant should `PROPOSE` learned knowledge before saving):
 
 ```python
-# agents/security_assistant.py
+# agents/ibmi_security_agent.py
 from learning import LearningConfig, get_learning
 from agno.learn import LearningMode
 

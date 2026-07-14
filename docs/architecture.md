@@ -76,7 +76,7 @@ parse_mcp_tools.py        # YAML → JSON compiler (run manually after edits)
 tools/toolsets.json        # Machine-readable toolset registry
        |
        v
-mcp_tools(["performance"]) # agents/utils/toolsets.py — returns MCPTools
+ixora_tools(["performance"]) # agents/utils/toolsets.py — wired via collect_tools()
        |
        v
 MCPTools(url=..., include_tools=[...])   # Agno MCP client
@@ -125,13 +125,9 @@ Full documentation: [`auth/README.md`](../auth/README.md)
 
 Creates an `AgentOS` instance from `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) via `app/factory.py`. Exposes agents, teams, and workflows as a FastAPI app with tracing and an MCP server endpoint.
 
-### `app/registry.py` — Component Registry
+### `app/packs/` — Component Registry
 
-Single source of truth for what deployable components exist — agent/team/workflow/knowledge specs with module paths, export attributes, and dependency relationships. Used by `app/deployment.py` for selection and loading.
-
-### `app/deployment.py` — Deployment Selection
-
-Handles YAML config parsing, dependency resolution, and dynamic loading of components defined in `app/registry.py`.
+Single source of truth for what deployable components exist — agents, teams, workflows, and knowledge, declared as packs under `app/packs/`. `app/factory.py` loads the selected packs at startup, resolving dependencies and mounting components into AgentOS. To add a component, copy the shape of an existing pack entry.
 
 ### `cli.py` — Interactive CLI
 
@@ -148,7 +144,7 @@ Defines quick-prompt suggestions displayed in the Agent UI frontend.
 
 ### `app/config/deployments/full.yaml` — Deployment Selection
 
-Defines which agents, teams, and workflows are deployed to AgentOS. Dependencies are resolved automatically by `app/deployment.py`.
+Selects which packs are deployed to AgentOS. Dependencies are resolved automatically by `app/factory.py` when it loads the packs.
 
 ## Directory Structure
 
@@ -192,8 +188,7 @@ ixora/
 ├── app/
 │   ├── main.py                         # AgentOS entry point
 │   ├── factory.py                      # create_agent_os() factory
-│   ├── registry.py                     # Component specs + dependency graph
-│   ├── deployment.py                   # YAML config parsing + loading
+│   ├── packs/                          # Pack-based component registry (source of truth)
 │   └── config/
 │       ├── app.yaml                    # UI prompt suggestions
 │       ├── instances.yaml              # Multi-instance mount config

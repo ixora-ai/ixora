@@ -28,14 +28,14 @@ Systems are managed through the `ixora` CLI:
 ixora stack install
 
 # Add more systems
-ixora stack system add        # Interactive: hostname, credentials, agent profile
-ixora stack system add        # Add as many as needed
+ixora stack add        # Interactive: hostname, credentials, agent profile
+ixora stack add        # Add as many as needed
 
 # View configured systems
-ixora stack system list
+ixora stack list
 
 # Remove a system
-ixora stack system remove <id>
+ixora stack remove <id>
 
 # Restart to apply changes — compose auto-adapts to system count
 ixora stack restart
@@ -89,7 +89,7 @@ DB2i_HOST='common1.iinthecloud.com'
 DB2i_USER='ashedivy'
 DB2i_PASS='...'
 
-# Additional systems (from ixora system add)
+# Additional systems (from ixora stack add)
 SYSTEM_OSS_HOST='OSSBUILD.rzkh.de'
 SYSTEM_OSS_USER='githubadm'
 SYSTEM_OSS_PASS='...'
@@ -101,7 +101,7 @@ The `ixora-systems.yaml` config file contains only non-sensitive data (system ID
 
 - **UI connects to primary system only** — the carbon-ui on port 3000 points to `http://localhost:8000` (the primary system). To interact with other systems, use their API ports directly (e.g., `http://localhost:8001`) or the Agno UI at `os.agno.com` pointed at the desired port.
 - **Port assignments are positional** — ports are assigned in order (8000, 8001, 8002...) based on system configuration order. Removing and re-adding systems changes port assignments. Don't hardcode ports in external load balancers.
-- **The `default` system ID is reserved** — the primary system from `ixora install` always uses ID `default`. The `system add` command blocks this ID.
+- **The `default` system ID is reserved** — the primary system from `ixora install` always uses ID `default`. The `stack add` command blocks this ID.
 
 ## A2A Interface
 
@@ -167,6 +167,6 @@ The existing `multi_system_security.py` team and the fleet gateway solve differe
 
 | File | Purpose |
 |------|---------|
-| `deploy/ixora.sh` | CLI with `system add/remove/list` and multi-system compose generation |
+| `../ixora-cli` (`@ibm/ixora`) | CLI that provisions and lists stack instances (`ixora stack add`/`list`/`remove`) and generates the multi-system compose |
 | `agents/config.py` | `system_agent_id()` and `system_agent_name()` helpers |
 | `docs/a2a-federation-review.md` | Original 3-track architecture review |

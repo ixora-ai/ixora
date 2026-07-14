@@ -2,7 +2,7 @@
 
 Workflows are multi-step agent pipelines that break complex investigations into sequential phases. They use Agno's `Workflow`, `Step`, and `Condition` primitives.
 
-Workflows are registered in AgentOS via `app/registry.py` and accessible through the API.
+Workflows are registered in the component registry under `app/packs/` (loaded into AgentOS at startup by `app/factory.py`) and accessible through the API. Copy the shape of an existing pack entry under `app/packs/catalog/`.
 
 ## Workflow Inventory
 
@@ -67,5 +67,5 @@ The `_archive/workflows/` directory contains three experimental workflows from e
 1. Create `workflows/new_workflow.py` with `WORKFLOW_ID` constant
 2. Define steps using Agno's `Step`, `Parallel`, `Router`, `Condition` primitives
 3. Create any workflow-specific agents in `workflows/agents/`
-4. Register in `app/registry.py` — add to `_WORKFLOW_DEFS` tuple
+4. Register in the component registry under `app/packs/` — add a workflow entry to the appropriate pack in `app/packs/catalog/`, mirroring an existing workflow entry
 5. Add a row to the inventory table above and a detail section

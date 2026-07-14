@@ -45,7 +45,7 @@ uv run connections test <connection-id>
 
 When `MCP_AUTH_MODE=ibmi`, a single deployment can hold many IBM i connection profiles and isolate agent memory and learnings per system.
 
-- **Selecting a connection per request.** Send `X-System-Connection: <name|uuid>` on `agents run` / `teams run` to route that request to a specific connection (resolved in `middleware.py::_resolve_mcp_connection`). This is distinct from the CLI's `--system`, which selects the AgentOS *instance*.
+- **Selecting a connection per request.** Send `X-System-Connection: <name|uuid>` on `agents run` / `teams run` to route that request to a specific connection (resolved in `middleware.py::_resolve_mcp_connection`). This is distinct from the `ixora` CLI's `--instance`, which selects the AgentOS *instance*.
 - **Scope key.** Each connection carries an optional `system_connections.memory_namespace`. The global `IXORA_MEMORY_SCOPE` (`per_system` default, or `shared`) sets the fallback. Per request:
   `scope_key = memory_namespace OR ("system:<connection_id>" if per_system else "ibmi")`.
   So a null namespace isolates by connection id; the same `memory_namespace` on two profiles makes them share one brain; `IXORA_MEMORY_SCOPE=shared` puts everyone back on the legacy `"ibmi"` namespace.

@@ -519,21 +519,15 @@ instances:
     deployment_config: app/config/deployments/security-custom.yaml
 ```
 
-Each deployment config lists specific component keys (same schema as `full.yaml`, but with explicit lists instead of `all`):
+Each deployment config selects packs by id (same schema as `full.yaml`, which uses `all`). Each selected pack's dependency closure is pulled in automatically:
 
 ```yaml
 # security-custom.yaml
-include_dependencies: true
-agents:
-  - ibmi-security-agent
-teams:
-  - multi-system-security
-workflows:
-  - security-assessment-v2
-knowledge: []
+packs:
+  - ibmi-core
 ```
 
-Available component IDs are listed in `app/config/deployments/manifest.json`, regenerated from `app/registry.py` at image build time.
+Available component IDs are listed in `app/config/deployments/manifest.json`, regenerated from the component registry under `app/packs/` (via `make manifest`) at image build time.
 
 Override the instances config on Railway:
 

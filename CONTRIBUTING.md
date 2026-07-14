@@ -10,7 +10,7 @@ Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS
 
 Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
 
-Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are registered in `app/registry.py`, which the deployment system reads to resolve dependencies and load components into AgentOS at startup.
+Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are declared in the pack-based component registry under `app/packs/`, which `app/factory.py` loads at startup to resolve dependencies and register components with AgentOS.
 
 ### Service Flow
 
@@ -38,16 +38,16 @@ carbon-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
 
 ### Component Registry
 
-The **component registry** (`app/registry.py`) is the single source of truth for what deployable components exist. The deployment config (`app/config/deployments/full.yaml`) controls which components are loaded at startup. When `agents: all` is set, every registered agent is loaded; otherwise, only the listed agents (plus their dependency closures) are activated.
+The **component registry** lives in the pack catalog under `app/packs/` (see `app/packs/catalog/`) and is the single source of truth for what deployable components exist. The deployment config (`app/config/deployments/full.yaml`) controls which packs are loaded at startup. When `packs: all` is set, every pack is loaded; otherwise, only the listed packs (plus their dependency closures) are activated.
 
-The registry tracks four component kinds: `agents`, `teams`, `workflows`, and `knowledge`. Each has a `ComponentSpec` containing its key, module path, export attribute, and dependency references. Dependencies are resolved transitively at startup — if you deploy a team, all its member agents and their knowledge bases are loaded automatically.
+Each pack declares the agents, teams, workflows, and knowledge bases it provides, along with the other packs it depends on. To add a component, copy the shape of an existing entry in `app/packs/catalog/`. Dependencies are resolved transitively at startup — if you deploy a team, all its member agents and their knowledge bases are loaded automatically.
 
 ### Model Configuration Hierarchy
 
 Model selection follows a three-tier priority:
 
-1. **Per-agent override** — `app/config/agent_models.yaml` can specify `model` and `team_model` for any agent by its `AGENT_ID`
-2. **Environment variables** — `DEFAULT_MODEL_ID` and `DEFAULT_TEAM_MODEL_ID` (defaults: `anthropic:claude-sonnet-4-6` and `anthropic:claude-haiku-4-5`)
+1. **Per-agent override** — `agent_models.yaml` (repo root) can specify `model` and `team_model` for any agent by its `AGENT_ID`
+2. **Environment variables** — `IXORA_AGENT_MODEL` and `IXORA_TEAM_MODEL` (see `config/models.py`) override the derived `DEFAULT_MODEL_ID` / `DEFAULT_TEAM_MODEL_ID` module constants (defaults: `anthropic:claude-sonnet-4-6` and `anthropic:claude-haiku-4-5`)
 3. **Hardcoded defaults** in `agents/base.py` — used when neither of the above is set
 
 The `get_model()` function in `agents/base.py` resolves this chain and returns an Agno model instance.
@@ -311,8 +311,8 @@ The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L
 |------|------|--------|
 | 1 | `agents/your_agent.py` | Create agent module with `AGENT_ID` constant |
 | 2 | `agents/instructions/{agent-id}.md` | Create mission/instructions markdown |
-| 3 | `app/registry.py` | Add `(module, export)` tuple to the correct list |
-| 4 | `app/config/deployments/full.yaml` | Add to agents list (or leave `agents: all`) |
+| 3 | `app/packs/catalog/` | Register the agent in the appropriate pack — copy the shape of an existing entry |
+| 4 | `app/config/deployments/full.yaml` | Ensure the pack is selected (or leave `packs: all`) |
 | 5 | `docs/agents.md` | Add row to agent inventory table |
 | 6 | `docs/deployment.md` | Add row to artifact index table |
 
@@ -321,12 +321,12 @@ The RAG pipeline uses **OpenSearch** as its vector store with the **all-MiniLM-L
 **`collect_tools()` + `ixora_tools()` + `web_tools()`:**
 
 ```python
-from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
 
 tools = collect_tools(
-    mcp_tools(["performance", "daily_health"]),           # By toolset name
-    mcp_tools(include_tools=["execute_sql"]),              # By individual tool name
+    ixora_tools(["performance", "daily_health"]),         # By toolset name
+    ixora_tools(include_tools=["execute_sql"]),           # By individual tool name
     *web_tools(),                                          # query_web sub-agent (Parallel.ai)
 )
 ```
@@ -347,13 +347,9 @@ INSTRUCTIONS = build_instructions(
 
 Shared instruction blocks: `GUARDRAILS`, `DATA_HANDLING`, `ERROR_HANDLING`, `AUDIT`, `SQL_POLICY`, `LEARNING`, `DOMAIN_RULES`, `SLACK_POLICY`, `FORMATTING`. The `USER_CONTEXT` block is auto-appended by `build_instructions()`.
 
-**`AGENT_ID` is the deployment key.** It is extracted via AST from the module source file — the module is never imported during registration. This means the constant must be a simple string assignment at module level.
+**`AGENT_ID` is the deployment key.** It is the module-level string constant that names the agent and selects its instruction file (`agents/instructions/{AGENT_ID}.md`); keep it a simple string assignment at module level.
 
-**Registry list selection:**
-
-- `_STANDALONE_AGENT_MODULES` — no auto-injected dependencies (most agents)
-- `_IBMI_AGENT_MODULES` — auto-injects `ibmi-knowledge` + `security-knowledge` dependencies
-- `_RAG_AGENT_MODULES` — auto-injects `ibmi-knowledge` dependency
+**Pack registration:** an agent's knowledge and team dependencies are declared alongside it in the pack that provides it — copy the shape of an existing entry in `app/packs/catalog/`.
 
 **Team member variant:**
 
@@ -371,18 +367,18 @@ your_agent_team_member = your_agent.deep_copy(
 
 1. Create or edit `tools/{domain}.yaml`
 2. Run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`
-3. Reference in your agent: `mcp_tools(["your-domain"])`
+3. Reference in your agent: `ixora_tools(["your-domain"])`
 
 ### Adding Teams
 
-Teams use `deep_copy()` of existing agents as members. Register in the `TEAMS` dict in `app/registry.py` with appropriate dependency references. See [`docs/teams.md`](docs/teams.md) for coordination patterns and routing rules.
+Teams use `deep_copy()` of existing agents as members. Register the team in the appropriate pack under `app/packs/catalog/`, copying the shape of an existing team entry (including its dependency references). See [`docs/teams.md`](docs/teams.md) for coordination patterns and routing rules.
 
 <details>
 <summary>Full agent template, namespace setup, deployment resolution, instruction blocks</summary>
 
 ### Agent Module Template
 
-Based on the pattern in `agents/system_health.py`:
+Based on the pattern in `agents/ibmi_sysadmin_agent.py`:
 
 ```python
 """
@@ -400,7 +396,7 @@ from agents.base import _AGENT_DEFAULTS, get_model
 from agents.config import DEFAULT_MODEL_ID, DEFAULT_TEAM_MODEL_ID
 from learning import get_learning
 from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
-from agents.utils.toolsets import collect_tools, mcp_tools
+from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
 from db.session import db_url
 
@@ -431,7 +427,7 @@ INSTRUCTIONS = build_instructions(
 # =============================================================================
 
 tools = collect_tools(
-    mcp_tools(["your_toolset"]),
+    ixora_tools(["your_toolset"]),
     *web_tools(),  # query_web sub-agent — keyless fallback when PARALLEL_API_KEY unset
 )
 
@@ -476,8 +472,8 @@ No setup required. `get_learning()` returns the shared IBM i learning machine wi
 
 ### Deployment Resolution Flow
 
-1. `app/config/deployments/full.yaml` declares which components to load (or `all`)
-2. `app/deployment.py` reads the YAML config and resolves it against `app/registry.py`
+1. `app/config/deployments/full.yaml` declares which packs to load (or `all`)
+2. `app/factory.py` reads the YAML config and resolves it against the pack registry under `app/packs/`
 3. Dependencies are expanded transitively — if agent A depends on knowledge base K, K is included automatically
 4. Components are loaded via `importlib` in dependency order
 5. Loaded agents, teams, and workflows are registered with AgentOS

@@ -188,7 +188,7 @@ The loader is generic. To add knowledge for a new domain:
        └── {category}/      # Subdirectories of JSON/text files
    ```
 
-2. Register in `app/deployment.py` under `KNOWLEDGE`.
+2. Register in the component registry under `app/packs/catalog/` — add a `knowledge(...)` entry, copying the shape of an existing one.
 
 3. Wire into agents: `Agent(..., knowledge=my_knowledge, search_knowledge=True)`.
 

@@ -6,8 +6,8 @@ This document is the deployment reference for Ixora. It indexes all deployable a
 
 | Artifact | Path | Purpose |
 |---|---|---|
-| Component registry | `app/registry.py` | Single source of truth for component specs and dependencies |
-| Deployment resolver | `app/deployment.py` | YAML config parsing, dependency resolution, and component loading |
+| Component registry | `app/packs/` | Single source of truth: components declared as packs (catalog in `app/packs/catalog/`) |
+| Deployment loader | `app/packs` | `load_deployment()` — reads the `packs:` selection, resolves dependencies, and builds components |
 | Deployment config | `app/config/deployments/full.yaml` | Admin-controlled selection of agents, teams, workflows, and knowledge |
 | AgentOS bootstrap | `app/main.py` | Loads resolved deployment selection and registers with AgentOS |
 | AgentOS factory | `app/factory.py` | `create_agent_os()` — builds AgentOS instance from deployment config |
@@ -19,45 +19,35 @@ This document is the deployment reference for Ixora. It indexes all deployable a
 ## How Selection Works
 
 1. `app/main.py` calls `create_agent_os()` from `app/factory.py`.
-2. Factory calls `load_deployment_selection(...)` from `app/deployment.py`.
+2. Factory calls `load_deployment(...)` from `app/packs`.
 3. Resolver reads `app/config/deployments/full.yaml` (or the path in `IAASSIST_DEPLOYMENT_CONFIG`).
-4. Resolver validates keys against the registry in `app/registry.py`.
-5. If `include_dependencies: true`, dependency closure is added automatically.
+4. Selected pack ids are validated against the pack catalog in `app/packs/`.
+5. Each selected pack's dependency closure is pulled in automatically.
 6. Resolved objects are loaded via `importlib` and registered into AgentOS.
 
 ## Single Source of Truth for Agent IDs
 
-Agent deployment keys are derived from each module's `AGENT_ID` constant via AST parsing (no import required). The registry in `app/registry.py` extracts these at startup:
+Each agent module declares a plain module-level `AGENT_ID` string — it names the agent and selects its instruction file. A pack entry in `app/packs/catalog/` binds that agent to a deployment key by declaring it (with a matching id) in the pack; team, workflow, and knowledge keys are declared the same way. Copy the shape of an existing entry (`app/packs/catalog/ibmi_core.py`) when adding one.
 
-- `_agent_key()` reads `AGENT_ID` from agent module source
-- `_workflow_key()` reads `WORKFLOW_ID` from workflow module source
-- Team and knowledge keys are explicit in the registry
-
-Changing an agent's `AGENT_ID` updates its deployment key automatically.
+Keep an agent's `AGENT_ID` and its pack entry id in sync.
 
 ## Deployment YAML Schema
 
-`app/config/deployments/full.yaml` supports these top-level keys:
+`app/config/deployments/full.yaml` selects by pack under a single top-level key:
 
-- `include_dependencies`: `true` or `false`
-- `agents`: list of keys, `all`, or `null`
-- `teams`: list of keys, `all`, or `null`
-- `workflows`: list of keys, `all`, or `null`
-- `knowledge`: list of keys, `all`, or `null`
+- `packs`: a list of pack ids, or `all`
+
+`all` (or an absent `packs` key) selects every pack in the catalog. Each selected pack's `depends_on` is pulled in automatically.
 
 Current default:
 
 ```yaml
-include_dependencies: true
-agents: all
-teams: all
-workflows: all
-knowledge: all
+packs: all
 ```
 
 ## Artifact Index
 
-<!-- When adding components, update the tables below and app/registry.py -->
+<!-- When adding components, update the tables below and the pack catalog in app/packs/catalog/ (copy an existing entry) -->
 
 ### Agents
 
@@ -92,53 +82,20 @@ knowledge: all
 
 ## Configuration Examples
 
-### Deploy only the team (auto-resolves agent + knowledge dependencies)
+### Deploy everything (the default)
 
 ```yaml
-include_dependencies: true
-agents: []
-teams:
-  - ibmi-team
-workflows: []
-knowledge: []
+packs: all
 ```
 
-### Deploy only standalone agents (no team, no workflow)
+### Deploy specific packs
 
 ```yaml
-include_dependencies: true
-agents:
-  - ibmi-system-health
-  - ibmi-knowledge-agent
-teams: []
-workflows: []
-knowledge: []
+packs:
+  - ibmi-core
 ```
 
-### Strict mode — explicit dependency declaration
-
-```yaml
-include_dependencies: false
-agents:
-  - ibmi-security-agent
-teams: []
-workflows: []
-knowledge:
-  - ibmi-knowledge
-  - security-knowledge
-```
-
-If required dependencies are missing in strict mode, startup fails with a validation error.
-
-### Disable an entire category
-
-```yaml
-include_dependencies: true
-agents: all
-teams: null
-workflows: null
-knowledge: all
-```
+Each selected pack pulls in the packs it declares in `depends_on` automatically. Pack ids come from the catalog in `app/packs/catalog/`.
 
 ## Multi-Instance Deployment
 
@@ -183,9 +140,10 @@ Instance boundaries are logical routing/deployment boundaries, not storage bound
 
 ```bash
 uv run python - <<'PY'
-from app.deployment import resolve_deployment_plan
-plan = resolve_deployment_plan("app/config/deployments/full.yaml")
-for kind, keys in plan.selected_keys.items():
+from app.packs import load_deployment
+deployment = load_deployment("app/config/deployments/full.yaml")
+print("packs:", ", ".join(deployment.selected_packs))
+for kind, keys in deployment.selected_keys.items():
     print(kind, len(keys))
     for key in keys:
         print(f"  - {key}")
