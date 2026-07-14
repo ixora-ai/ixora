@@ -33,11 +33,12 @@ defaults:
   embedding_model: "text-embedding-3-small"
   embedding_provider: "openai"
 
-# Per-agent overrides (uncomment to customize)
-# agents:
-#   ibmi-security-audit:
-#     model: "anthropic:claude-sonnet-4-6"
-#   ibmi-text2sql:
-#     model: "openai:gpt-4o"
-#   pal:
-#     model: "anthropic:claude-sonnet-4-6"
+# Per-agent overrides
+agents:
+  # The IBM i Team leader triages, delegates, and synthesizes across the four
+  # specialists — it defaults to an Opus-class model for that reason.
+  ibmi-team:
+    model: "anthropic:claude-opus-4-1"
+  # More overrides (uncomment to customize):
+  # ibmi-security-agent:
+  #   model: "anthropic:claude-sonnet-4-6"

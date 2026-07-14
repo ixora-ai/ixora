@@ -9,13 +9,11 @@ Test: uv run python -m agents.ibmi_knowledge_agent
 """
 
 from agno.agent import Agent
-from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
-    SKILLS_DIR,
     system_agent_id,
     system_agent_name,
 )
@@ -81,7 +79,6 @@ knowledge_agent = Agent(
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
-    skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
     knowledge=user_knowledge,
     search_knowledge=True,
     db=agent_db,
