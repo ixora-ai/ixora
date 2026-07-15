@@ -24,6 +24,7 @@ from agents.ibmi_agent import ibmi_assistant_team_member
 from agents.ibmi_knowledge_agent import knowledge_agent_team_member
 from agents.ibmi_security_agent import security_assistant_team_member
 from agents.ibmi_sysadmin_agent import sysadmin_team_member
+from agents.utils.common import GUARDRAILS, SLACK_POLICY, SQL_POLICY
 from agents.utils.toolsets import collect_tools, ixora_tools, slack_tools
 from learning import get_learning
 
@@ -36,10 +37,11 @@ NAME = system_agent_name("IBM i Team")
 
 DESCRIPTION = """\
 Coordinated IBM i team with four specialist agents: a generalist IBM i \
-Agent (SQL, PASE/CL, docs, web), a Security Auditor (knowledge-grounded \
+Agent (SQL, CL, schema, web), a Security Auditor (knowledge-grounded \
 attack-vector specialist), a Sys Admin Agent (jobs, performance, PTFs, \
-CVEs), and a Knowledge Agent (RAG over IBM i docs). Routes requests to \
-the right specialist and synthesizes cross-domain answers.\
+CVEs), and a Knowledge Agent (user-uploaded documents + web search). \
+Routes requests to the right specialist and synthesizes cross-domain \
+answers.\
 """
 
 INSTRUCTIONS = [
@@ -50,9 +52,9 @@ INSTRUCTIONS = [
     "**IBM i Agent** — generalist for everyday IBM i work:",
     "- Db2 for i SQL: write, validate, execute, describe, sample",
     "- Schema and table exploration",
-    "- PASE / CL command execution",
-    "- IBM i documentation lookups (via its own knowledge sub-agent)",
-    "- Web research (via its own web sub-agent)",
+    "- CL command execution",
+    "- Web research when current information is needed",
+    "- Has no documentation knowledge base — doc questions go to the Knowledge Agent",
     "",
     "**Security Agent** — security posture investigations:",
     "- Library list security, search path vulnerabilities",
@@ -64,9 +66,9 @@ INSTRUCTIONS = [
     "- Performance triage (CPU, memory, top consumers)",
     "- PTF currency and CVE assessment via web research",
     "",
-    "**Knowledge Agent** — documentation retrieval:",
-    "- IBM i concepts, commands, subsystems, configuration",
-    "- Answers from RAG-indexed IBM i documentation",
+    "**Knowledge Agent** — user-uploaded documents and web search:",
+    "- Answers from documents the user has uploaded (runbooks, standards, guides)",
+    "- The upload store may be empty until users add documents; falls back to web",
     "- Use when you want a focused doc lookup without the Agent's full surface",
     "",
     "## Routing Guidelines",
@@ -75,9 +77,18 @@ INSTRUCTIONS = [
     "- 'Check who has *ALLOBJ' / security / compliance / attack vectors -> Security Agent",
     "- Jobs, job logs, performance, PTFs, CVE assessment -> Sys Admin Agent",
     "- Pure documentation lookups ('what is X?' with no SQL needed) -> Knowledge Agent",
-    "- Everything else IBM i (SQL, PASE/CL, schema, mixed docs+queries) -> IBM i Agent",
+    "- Questions about uploaded documents, runbooks, or standards -> Knowledge Agent",
+    "- Everything else IBM i (SQL, CL, schema exploration) -> IBM i Agent",
     "- Cross-domain requests -> delegate to multiple specialists and synthesize",
     "- Use your judgment — do not ask the user which agent to use",
+    "",
+    "## Direct Action vs Delegation",
+    "",
+    "You carry IBM i tools of your own, but delegation is the default:",
+    "- Delegate anything that falls in a specialist's domain",
+    "- Use your own tools only for trivial single-step lookups where delegating",
+    "  adds overhead without adding expertise",
+    "- Run multi-step investigations through the specialists, never yourself",
     "",
     "## Response Quality",
     "",
@@ -93,16 +104,25 @@ INSTRUCTIONS = [
     "- Status indicators are fine inline: checkmarks, warning signs, Xs for pass/fail/caution",
     "- Do not scatter decorative emojis throughout the response",
     "- Responses should be clean, structured, and professionally readable",
+    "",
+    GUARDRAILS,
+    "",
+    SQL_POLICY,
 ]
 
 # =============================================================================
 # Team tools
 # =============================================================================
 
+_slack = slack_tools()
+
 team_tools = collect_tools(
-    slack_tools(),
+    _slack,
     ixora_tools(),
 )
+
+if _slack is not None:
+    INSTRUCTIONS += ["", SLACK_POLICY]
 
 # =============================================================================
 # Team Instance
