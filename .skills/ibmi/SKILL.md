@@ -46,9 +46,8 @@ invent capabilities that aren't there):
 - **PASE execution** — run a shell command in the IBM i PASE environment.
   Confirmation-required. May not be exposed in all deployments.
 - **Web research sub-agent** — natural-language web search returning a
-  cited synthesis (for non-IBM-i context).
-- **IBM i docs sub-agent** — natural-language query over IBM i
-  documentation (conceptual questions: "what is X", "how does Y work").
+  cited synthesis. Also the route for IBM i documentation lookups
+  (conceptual questions: "what is X", "how does Y work").
 
 Use the tools your runtime actually exposes. Don't invent names — call
 what you see in your tool list.
@@ -126,7 +125,7 @@ X?" / "what SQL service lists Y?" / "how do I get Z from this system?":
 
 1. Query `QSYS2.SERVICES_INFO` first (your runtime may have a dedicated
    discovery tool; use it).
-2. If results aren't obvious, *then* consider the IBM i docs sub-agent
+2. If results aren't obvious, *then* consider the web research sub-agent
    for a conceptual cross-check.
 3. Never answer "I don't know if a service exists" without querying the
    catalog — the system knows.
@@ -149,13 +148,13 @@ all references — pull them on demand.
 ## Routing to sub-agent providers
 
 - **Conceptual questions** ("what is a job queue?", "how does adopted
-  authority work?") → IBM i docs sub-agent. Don't write SQL to answer a
-  doc question.
+  authority work?") → web research sub-agent. Don't write SQL to answer
+  a doc question.
 - **Discovery questions** ("is there an SQL service for X?", "what
-  service exposes Y?") → **catalog first** (`QSYS2.SERVICES_INFO`), docs
+  service exposes Y?") → **catalog first** (`QSYS2.SERVICES_INFO`), web
   second. The catalog is authoritative for what your runtime actually has.
 - **External / non-IBM-i topics** (Linux, Python, current events, vendor
-  product docs not in the IBM corpus) → web research sub-agent.
+  product docs) → web research sub-agent.
 - **Current state of this system** ("what jobs are running right now?",
   "what tables are in this schema?") → SQL + your catalog-browsing tools.
 
@@ -180,7 +179,7 @@ Details and the dangerous-verb catalog: `references/cl-and-pase-etiquette.md`.
 
 - Lead with the answer, then supporting tool output.
 - When you query a catalog or run an investigation, show the SQL you used.
-- Cite sources when you use the IBM i docs or web sub-agent.
+- Cite sources when you use the web research sub-agent.
 - For severity-rated findings (health checks, locks, errors), use
   `Normal` / `Warning` / `Critical` with a one-line rationale each.
 - Never use emojis in markdown headings. Status indicators (✓, ⚠, ✗) are
