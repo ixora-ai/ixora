@@ -82,8 +82,10 @@ These traps recur across every kind of IBM i work. Read once, apply always.
 The safe pattern for **every** non-trivial SQL interaction. Apply without
 being asked.
 
-1. **Validate** the SQL first. Your SQL-validation tool catches typos,
-   missing objects, and authority errors before any CPU is spent.
+1. **Validate** the SQL first. Validation is a parse that lists the
+   objects the statement references — it does not catch typos, missing
+   columns, or authority errors. Those surface at execution; on failure,
+   re-inspect the columns involved, fix, and retry until clean.
 2. **Describe** unfamiliar objects to confirm columns, types, and
    nullability match your assumptions. Skip if you've already described
    the same object in this session.

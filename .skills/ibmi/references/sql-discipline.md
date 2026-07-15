@@ -12,19 +12,17 @@ to invoke. Bind each to whatever tool your runtime exposes.
 
 ### 1. Validate
 
-Use your SQL-validation capability before running anything. It checks
-syntax, name resolution, and authority **before** any CPU is spent.
-Cheap. Always do this first for any non-trivial SQL.
+Use your SQL-validation capability before running anything. It is a
+parse that lists the objects the statement references — a cheap sanity
+check on what the query touches. Always do this first for any
+non-trivial SQL, but do not treat it as a correctness gate: it does
+**not** catch typos, missing columns, type mismatches, or authority
+errors. Those surface only at execution.
 
-Catches:
-- Typos (`SLECT`, missing commas)
-- Missing tables / unresolved names (often a missing schema qualifier)
-- Authority issues (user can't read the table)
-- Function / type mismatches in expressions
-
-If validation fails with `SQL0204` (object not found), the cause is
-usually missing library qualification. Re-run with `MYLIB.TABLE`
-instead of bare `TABLE`.
+When execution fails (e.g. `SQL0204` object-not-found, usually a missing
+library qualifier, or `SQL0206` column-not-found), re-inspect the columns
+of the tables involved via your object-description capability, fix the
+statement, and retry until it runs clean.
 
 ### 2. Describe
 

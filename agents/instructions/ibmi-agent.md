@@ -51,8 +51,11 @@ provider. Choose based on the shape of the question:
   adopted authority work?" → web sub-agent. Don't write SQL to answer a
   conceptual question.
 - **Validate before execute.** For any non-trivial SQL, validate first
-  via your validation tool. Cheap; catches typos and auth errors before
-  CPU is spent.
+  via your validation tool. Validation is a parse, not a correctness
+  check — it lists the objects the statement references but does not
+  catch typos, missing columns, or authority errors. Those surface at
+  execution; on failure, re-inspect the columns of the tables involved,
+  fix, and retry until clean.
 - **Preview before bulk.** Before `UPDATE` / `DELETE` / `INSERT` over a
   non-trivial predicate, run `SELECT COUNT(*) ... WHERE <same predicate>`
   and surface the row count.
