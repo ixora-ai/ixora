@@ -20,14 +20,20 @@ def fake_get_model(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """
     calls: list[str] = []
 
-    def _fake(model_id: str | None = None, *, team: bool = False) -> SimpleNamespace:
+    def _fake(
+        model_id: str | None = None,
+        *,
+        team: bool = False,
+        leader: bool = False,
+    ) -> SimpleNamespace:
         mid = model_id
         if mid is None:
-            mid = (
-                models_mod.DEFAULT_TEAM_MODEL_ID
-                if team
-                else models_mod.DEFAULT_MODEL_ID
-            )
+            if leader:
+                mid = models_mod.DEFAULT_LEADER_MODEL_ID
+            elif team:
+                mid = models_mod.DEFAULT_TEAM_MODEL_ID
+            else:
+                mid = models_mod.DEFAULT_MODEL_ID
         calls.append(mid)
         if mid.startswith("bogus:"):
             raise ValueError(f"unknown provider in {mid!r}")
@@ -77,6 +83,8 @@ def test_create_model_entries_appends_configured_models(
     _set_configured(monkeypatch, "openai:gpt-y")
     monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
     monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
+    # Leader inherits the base model by default (dedups against claude-a).
+    monkeypatch.setattr(models_mod, "DEFAULT_LEADER_MODEL_ID", "anthropic:claude-a")
 
     entries = models_mod.create_model_entries()
 
@@ -89,6 +97,8 @@ def test_create_model_entries_dedupes_against_defaults(
     _set_configured(monkeypatch, "anthropic:claude-a,openai:gpt-y,openai:gpt-y")
     monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
     monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
+    # Leader inherits the base model by default (dedups against claude-a).
+    monkeypatch.setattr(models_mod, "DEFAULT_LEADER_MODEL_ID", "anthropic:claude-a")
 
     entries = models_mod.create_model_entries()
 
@@ -102,7 +112,24 @@ def test_create_model_entries_skips_malformed_configured_entries(
     _set_configured(monkeypatch, "bogus:nope,openai:gpt-y")
     monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
     monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-b")
+    # Leader inherits the base model by default (dedups against claude-a).
+    monkeypatch.setattr(models_mod, "DEFAULT_LEADER_MODEL_ID", "anthropic:claude-a")
 
     entries = models_mod.create_model_entries()
 
     assert [entry.id for entry in entries] == ["claude-a", "claude-b", "gpt-y"]
+
+
+def test_create_model_entries_registers_divergent_leader(
+    monkeypatch: pytest.MonkeyPatch, fake_get_model: list[str]
+) -> None:
+    """An overridden leader model registers as its own entry so it shows up in
+    GET /models and the Registry."""
+    _set_configured(monkeypatch, None)
+    monkeypatch.setattr(models_mod, "DEFAULT_MODEL_ID", "anthropic:claude-a")
+    monkeypatch.setattr(models_mod, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-a")
+    monkeypatch.setattr(models_mod, "DEFAULT_LEADER_MODEL_ID", "anthropic:claude-opus")
+
+    entries = models_mod.create_model_entries()
+
+    assert [entry.id for entry in entries] == ["claude-a", "claude-opus"]

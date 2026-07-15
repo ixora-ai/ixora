@@ -14,6 +14,7 @@ from agno.models.utils import get_model as _agno_get_model
 
 from agents.config import (
     AGENT_OVERRIDES,
+    DEFAULT_LEADER_MODEL_ID,
     DEFAULT_MODEL_ID,
     DEFAULT_TEAM_MODEL_ID,
     EMBEDDING_MODEL,
@@ -25,11 +26,11 @@ from db.session import get_postgres_db
 
 logger = logging.getLogger(__name__)
 
-# Hardcoded last-resort defaults, mirroring the fallbacks in agents/config.py.
+# Hardcoded last-resort default, mirroring the fallback in agents/config.py.
 # Used when the *configured* default model fails to resolve — a hand-edited
-# .env must not brick API startup.
+# .env must not brick API startup. Members and leaders inherit this same
+# fallback, so a single constant covers every variant.
 _FALLBACK_MODEL_ID = "anthropic:claude-sonnet-4-6"
-_FALLBACK_TEAM_MODEL_ID = "anthropic:claude-haiku-4-5"
 
 _legacy_base_url_warned = False
 
@@ -112,12 +113,19 @@ def _resolve_model_id(mid: str) -> Any:
 
 
 def get_model(
-    model_id: str | None = None, *, agent_id: str | None = None, team: bool = False
+    model_id: str | None = None,
+    *,
+    agent_id: str | None = None,
+    team: bool = False,
+    leader: bool = False,
 ) -> Any:
     """Resolve a model, preferring named endpoints over Agno's native factory.
 
     Priority: explicit model_id -> per-agent override in agent_models.yaml -> project default.
-    Set team=True to resolve the team_model variant for an agent.
+    Set team=True to resolve the team-member variant, or leader=True for the
+    team-leader variant. Both inherit the base default unless separately
+    overridden (IXORA_TEAM_MODEL / IXORA_LEADER_MODEL, or the per-agent
+    team_model / leader_model YAML keys).
 
     model_id format: "prefix:model-name" where prefix is a configured endpoint
     name (IXORA_ENDPOINTS) or an agno provider (e.g. "anthropic:claude-sonnet-4-6").
@@ -132,24 +140,28 @@ def get_model(
     """
     mid = model_id
     if mid is None and agent_id and agent_id in AGENT_OVERRIDES:
-        key = "team_model" if team else "model"
+        key = "leader_model" if leader else "team_model" if team else "model"
         mid = AGENT_OVERRIDES[agent_id].get(key)
     from_default = mid is None
     if mid is None:
-        mid = DEFAULT_TEAM_MODEL_ID if team else DEFAULT_MODEL_ID
+        if leader:
+            mid = DEFAULT_LEADER_MODEL_ID
+        elif team:
+            mid = DEFAULT_TEAM_MODEL_ID
+        else:
+            mid = DEFAULT_MODEL_ID
 
     try:
         return _resolve_model_id(mid)
     except Exception:
-        fallback = _FALLBACK_TEAM_MODEL_ID if team else _FALLBACK_MODEL_ID
-        if not from_default or mid == fallback:
+        if not from_default or mid == _FALLBACK_MODEL_ID:
             raise
         logger.exception(
             "Configured default model %r failed to resolve; falling back to %r",
             mid,
-            fallback,
+            _FALLBACK_MODEL_ID,
         )
-        return _resolve_model_id(fallback)
+        return _resolve_model_id(_FALLBACK_MODEL_ID)
 
 
 def get_embedder(model_id: str | None = None, provider: str | None = None) -> Any:

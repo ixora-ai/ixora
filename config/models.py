@@ -80,7 +80,10 @@ class ModelSettings(BaseSettings):
     )
 
     agent_model: str | None = Field(default=None, alias="IXORA_AGENT_MODEL")
+    # Optional team-member override. When unset, members inherit agent_model.
     team_model: str | None = Field(default=None, alias="IXORA_TEAM_MODEL")
+    # Optional team-leader override. When unset, leaders inherit agent_model.
+    leader_model: str | None = Field(default=None, alias="IXORA_LEADER_MODEL")
     # Comma-separated ``provider:model-id`` catalog entries managed by
     # ``ixora stack models add``; registered into the Agno Registry at startup.
     configured_models: str | None = Field(default=None, alias="IXORA_MODELS")

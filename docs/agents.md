@@ -12,7 +12,7 @@ Every agent follows a single-definition pattern:
 
 2. **Team member** — Created dynamically when the agent joins a team
    - Created via `Agent.deep_copy()` by the team at initialization
-   - Model swapped to Sonnet or Haiku (cheaper, faster)
+   - Model inherits the base default unless overridden (`IXORA_TEAM_MODEL` / a per-agent `team_model` in `agent_models.yaml`) — see [`docs/teams.md`](teams.md), which also covers the `leader=True` variant used for team leaders
    - No agent ID (avoids registration conflicts)
    - Inherits all tools, instructions, and configuration
 

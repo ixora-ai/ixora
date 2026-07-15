@@ -220,5 +220,86 @@ def test_bad_default_team_model_falls_back(
 
     model = base.get_model(team=True)
 
-    assert model.id == base._FALLBACK_TEAM_MODEL_ID.split(":", 1)[1]
+    assert model.id == base._FALLBACK_MODEL_ID.split(":", 1)[1]
+    assert "falling back" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Resolver: team-member / team-leader role variants
+# ---------------------------------------------------------------------------
+
+
+def test_team_and_leader_inherit_base_by_default() -> None:
+    """One configured model flows to everything: with no override set, the
+    team-member and team-leader defaults equal the base model."""
+    import os
+
+    from agents.config import (
+        DEFAULT_LEADER_MODEL_ID,
+        DEFAULT_MODEL_ID,
+        DEFAULT_TEAM_MODEL_ID,
+    )
+
+    # These constants are computed at import; only meaningful when no override
+    # env is active (the CI default). Skip if one is exported locally.
+    if not os.environ.get("IXORA_TEAM_MODEL"):
+        assert DEFAULT_TEAM_MODEL_ID == DEFAULT_MODEL_ID
+    if not os.environ.get("IXORA_LEADER_MODEL"):
+        assert DEFAULT_LEADER_MODEL_ID == DEFAULT_MODEL_ID
+
+
+def test_get_model_leader_uses_leader_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "anthropic:claude-opus-4-1")
+
+    model = base.get_model(leader=True)
+
+    assert model.id == "claude-opus-4-1"
+
+
+def test_get_model_team_uses_team_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-haiku-4-5")
+
+    model = base.get_model(team=True)
+
+    assert model.id == "claude-haiku-4-5"
+
+
+def test_per_agent_leader_override_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A per-agent leader_model key (keyed by team id) beats the default."""
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(
+        base,
+        "AGENT_OVERRIDES",
+        {"ibmi-team": {"leader_model": "anthropic:claude-opus-4-1"}},
+    )
+
+    model = base.get_model(agent_id="ibmi-team", leader=True)
+
+    assert model.id == "claude-opus-4-1"
+
+
+def test_per_agent_team_override_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(
+        base,
+        "AGENT_OVERRIDES",
+        {"sysadmin": {"team_model": "anthropic:claude-haiku-4-5"}},
+    )
+
+    model = base.get_model(agent_id="sysadmin", team=True)
+
+    assert model.id == "claude-haiku-4-5"
+
+
+def test_bad_default_leader_model_falls_back(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "bogus:model")
+
+    model = base.get_model(leader=True)
+
+    assert model.id == base._FALLBACK_MODEL_ID.split(":", 1)[1]
     assert "falling back" in caplog.text

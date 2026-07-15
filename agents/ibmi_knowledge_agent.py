@@ -82,7 +82,7 @@ knowledge_agent = Agent(
 )
 
 # =============================================================================
-# Team Member Variant (deep copy, lighter model)
+# Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
 knowledge_agent_team_member = knowledge_agent.deep_copy(

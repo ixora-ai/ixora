@@ -16,17 +16,21 @@ Models are resolved through a three-level priority chain:
 ```
 agent_models.yaml (per-agent overrides)
         ↓ fallback
-Environment variables (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL)
+Environment variables (IXORA_AGENT_MODEL, IXORA_TEAM_MODEL, IXORA_LEADER_MODEL)
         ↓ fallback
-Hardcoded defaults (claude-sonnet-4-6, claude-haiku-4-5)
+Hardcoded default (claude-sonnet-4-6)
 ```
+
+One configured model flows to everything by default — standalone agents, team members, and team leaders all inherit `IXORA_AGENT_MODEL` (or `defaults.model`) unless individually overridden.
 
 **`agent_models.yaml`** — Central config at the project root:
 
 ```yaml
 defaults:
-  model: "anthropic:claude-sonnet-4-6"        # Main agents
-  team_model: "anthropic:claude-haiku-4-5"    # Team member variants
+  model: "anthropic:claude-sonnet-4-6"        # Base model — inherited by all
+                                               # agents, team members, and leaders
+  # team_model: "anthropic:claude-haiku-4-5"  # optional: cheaper team-member override
+  # leader_model: "anthropic:claude-opus-4-1" # optional: heavier team-leader override
   embedding_model: "text-embedding-3-small"
   embedding_provider: "openai"
 
@@ -35,7 +39,7 @@ agents:                    # Per-agent overrides (optional)
     model: "anthropic:claude-opus-4-6"
 ```
 
-The `get_model()` function in `agents/base.py` resolves this chain. Pass `team=True` to get the team model variant.
+The `get_model()` function in `agents/base.py` resolves this chain. Pass `team=True` for the team-member variant, or `leader=True` for the team-leader variant — both inherit the base default unless separately overridden.
 
 ### OpenAI-Compatible Endpoints
 

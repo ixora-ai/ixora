@@ -19,10 +19,6 @@ from agno.team import Team
 from agno.team.mode import TeamMode
 
 from agents.base import get_model
-from agents.config import (
-    DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
-)
 from agents.ibmi_security_agent import security_assistant
 from agents.utils.multi_system import (
     acquire_system_tokens,
@@ -92,7 +88,7 @@ async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
         agent = security_assistant.deep_copy(
             update={
                 "name": f"Security Assistant ({system_name})",
-                "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+                "model": get_model(team=True),
                 "role": (
                     f"Security assistant targeting IBM i system '{system_name}' "
                     f"at host {host}. Investigate security data on THIS system "
@@ -112,7 +108,7 @@ async def _build_members(team: Team) -> list[Agent]:  # noqa: ARG001
 multi_system_security_team = Team(
     name=NAME,
     mode=TeamMode.coordinate,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=get_model(leader=True),
     description=DESCRIPTION,
     instructions=[
         "You coordinate security investigations across multiple IBM i systems simultaneously.",
