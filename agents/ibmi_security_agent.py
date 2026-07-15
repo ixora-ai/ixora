@@ -7,7 +7,10 @@ and system security baselines through natural language.
 
 Combines tools from multiple sources:
   - library_list_all   (8 tools — config + security analysis)
-  - security_all       (17 tools — vulnerability assessment + audit + remediation)
+  - security_all       (17 tools — vulnerability assessment + audit +
+                        remediation command generation; the write tools that
+                        apply changes are not runnable via run_tool — route
+                        those through run_cl/validate_and_run_sql)
   - CORE_SQL_TOOLS     (built-in: execute_sql, validate_query, describe_sql_object)
   - introspect_security (pre-built SQL recipes for system value + attack surface inspection)
   - save_finding        (persist findings to security knowledge base)
@@ -21,8 +24,6 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
-    DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     system_agent_id,
     system_agent_name,
@@ -33,6 +34,7 @@ from agents.utils.common import (
     GUARDRAILS,
     LEARNING,
     SQL_POLICY,
+    TOOL_CATALOG,
     WEB,
     build_instructions,
 )
@@ -70,6 +72,7 @@ INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     DOMAIN_RULES,
     SQL_POLICY,
+    TOOL_CATALOG,
     LEARNING,
     FORMATTING,
     WEB,
@@ -109,8 +112,8 @@ skills = Skills(
 # =============================================================================
 
 learning = get_learning()
-agent_model = get_model(model_id=DEFAULT_MODEL_ID)
-team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
+agent_model = get_model(agent_id=AGENT_ID)
+team_model = get_model(agent_id=AGENT_ID, team=True)
 
 # =============================================================================
 # Agent Instance

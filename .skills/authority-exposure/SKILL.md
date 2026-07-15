@@ -34,11 +34,13 @@ Load `exposure-procedures.md` for full investigation steps per domain.
   CL command line, NOT SQL-based interfaces or API access.
 - Files exposed to both *PUBLIC update AND trigger attack = CRITICAL compound risk.
 
-## Destructive Tools (require confirmation)
+## Destructive Tools
 
-- `execute_impersonation_lockdown` — executes GRTOBJAUT commands to set *PUBLIC
-  to *EXCLUDE on vulnerable profiles. Always use
-  `generate_impersonation_lockdown_commands` first for admin review.
+- `execute_impersonation_lockdown` sets *PUBLIC to *EXCLUDE on vulnerable
+  profiles, but as a write tool (readOnlyHint=false) it cannot be invoked via
+  `run_tool`. Always run `generate_impersonation_lockdown_commands` first for
+  admin review, then apply the generated GRTOBJAUT commands through `run_cl`,
+  which enforces confirmation.
 
 ## Reference Documentation
 

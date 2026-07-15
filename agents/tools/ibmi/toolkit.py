@@ -648,8 +648,11 @@ class IBMiToolkit(MCPTools):
                 message=(
                     f"Tool '{tool_name}' is a write operation (readOnlyHint=false) "
                     f"and cannot be run via run_tool, which has no confirmation gate. "
-                    f"Use run_cl for CL commands or validate_and_run_sql for SQL so "
-                    f"the runtime can require confirmation."
+                    f"To perform the equivalent write with confirmation, reconstruct "
+                    f"the operation and run it directly: SQL statements (e.g. "
+                    f"REFRESH TABLE, GRTOBJAUT) via validate_and_run_sql, and CL "
+                    f"commands via run_cl. Call describe_tool('{tool_name}') first "
+                    f"to confirm what it does."
                 ),
                 details={"tool": tool_name},
             ).to_envelope("run_tool")

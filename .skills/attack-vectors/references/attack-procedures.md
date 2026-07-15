@@ -73,7 +73,7 @@ Detailed procedures for investigating each privilege escalation attack vector.
 
 **Investigation procedure:**
 1. Find programs via `list_adopted_authority_programs_with_public_access`
-2. Use `execute_sql` to check SET OPTION DYNUSRPRF settings (see `attack-vectors.sql`)
+2. Use `validate_and_run_sql` to check SET OPTION DYNUSRPRF settings (see `attack-vectors.sql`)
 3. Key: NAMING(*SQL) defaults USRPRF(*OWNER) for BOTH static AND dynamic SQL —
    many programs adopt authority unknowingly
 4. Check if program owners have special authorities (*ALLOBJ, *SECADM, *SAVSYS)
@@ -108,7 +108,7 @@ in all SQL procedures and functions. Never rely on NAMING convention defaults.
    - CRTDUPOBJ / CPYF — copy sensitive data
 4. Verify audit is enabled: recommend
    `CHGOBJAUD OBJ(QSYS/cmdname) OBJTYPE(*CMD) OBJAUD(*ALL)` for each
-5. If audit is enabled, check recent usage via `execute_sql` with audit journal queries
+5. If audit is enabled, check recent usage via `validate_and_run_sql` with audit journal queries
    (see `audit-journal-analysis` skill). Note: `introspect_security` does not have a
    `command_audit` category. Valid categories: `security_level`, `password`, `audit`,
    `authority`, `wrapped_procedures`, `all`.
