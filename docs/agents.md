@@ -134,7 +134,7 @@ Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL co
 | `sql-discipline` | Non-trivial SQL, bulk operations, commit modes, plan output |
 | `sql-error-diagnosis` | SQL0XXX codes, SQLSTATE classes |
 | `job-investigation` | Find / inspect / unblock a job; joblogs; locks |
-| `cl-and-pase-etiquette` | Running CL/PASE safely; library qualification; persistence |
+| `cl-etiquette` | Running CL commands safely; library qualification; persistence |
 | `system-triage` | Quick "is the system OK?" 5-check |
 
 ### IBM i Security Agent
@@ -157,7 +157,7 @@ Reference operations agent for IBM i. Investigates jobs, job logs, errors, perfo
 | `performance-triage` | "Is the system OK?" — CPU, memory, top consumers, temp storage |
 | `ptf-and-cve-assessment` | PTF currency, outdated groups, HIPER/Security priorities, CVE cross-reference |
 | `error-diagnosis` | SQLSTATE / SQLCODE / IBM i message ID decoding |
-| `config-inspection` | CL / PASE etiquette, system action discipline |
+| `config-inspection` | CL etiquette, system action discipline |
 
 ### IBM i Knowledge Agent
 

@@ -85,7 +85,7 @@ description matches one of these:
 - "find jobs using a lot of CPU", "what's running right now", "why is
   this job slow", "find the job that's hung" → load **`job-investigation`**
 - the user asks for a CL command → load
-  **`cl-and-pase-etiquette`**
+  **`cl-etiquette`**
 - "is the system OK", "is the system healthy", "system health check" →
   load **`system-triage`**
 
@@ -123,7 +123,7 @@ changes system-wide config, or affects other users:
 
 For everything else: propose, don't gate.
 
-Details: `references/cl-and-pase-etiquette.md` in the `ibmi` skill.
+Details: `references/cl-etiquette.md` in the `ibmi` skill.
 
 ## SQL preview, not blind execution
 
