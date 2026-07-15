@@ -122,7 +122,7 @@ def build_ibmi_agent() -> Agent:
 
 
 def build_ibmi_agent_team_member() -> Agent:
-    """Construct the team-member variant (deep copy, lighter model, no id)."""
+    """Construct the team-member variant (deep copy, inherits base model, no id)."""
     return build_ibmi_agent().deep_copy(
         update={
             "model": team_model,

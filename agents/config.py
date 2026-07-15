@@ -39,10 +39,15 @@ DEFAULT_MODEL_ID = (
     or _DEFAULTS.get("model")
     or "anthropic:claude-sonnet-4-6"
 )
+# Team members and team leaders inherit the base model unless explicitly
+# overridden — one configured model flows to everything by default. A cheaper
+# team-member model or a heavier leader model is opt-in (IXORA_TEAM_MODEL /
+# IXORA_LEADER_MODEL, or the per-agent team_model / leader_model YAML keys).
 DEFAULT_TEAM_MODEL_ID = (
-    settings.models.team_model
-    or _DEFAULTS.get("team_model")
-    or "anthropic:claude-haiku-4-5"
+    settings.models.team_model or _DEFAULTS.get("team_model") or DEFAULT_MODEL_ID
+)
+DEFAULT_LEADER_MODEL_ID = (
+    settings.models.leader_model or _DEFAULTS.get("leader_model") or DEFAULT_MODEL_ID
 )
 # Model used by ContextProvider sub-agents. When None (the default), each
 # provider inherits the calling agent's model. Set IXORA_CONTEXT_PROVIDER_MODEL

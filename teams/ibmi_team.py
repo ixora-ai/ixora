@@ -1,10 +1,12 @@
 """
 IBM i Team
 
-Coordinate-mode team with an Opus leader and four specialist agents:
+Coordinate-mode team with a leader and four specialist agents:
 the generalist IBM i Agent, the Security Auditor, the Sys Admin Agent,
 and the Knowledge Agent. The leader triages requests, delegates to the right specialist,
-and synthesizes cross-domain responses.
+and synthesizes cross-domain responses. The leader inherits the configured
+model by default; override it with IXORA_LEADER_MODEL (or a per-agent
+leader_model in agent_models.yaml).
 
 Usage:
     from teams.ibmi_team import ibmi_team
@@ -132,7 +134,7 @@ ibmi_team = Team(
     id=system_agent_id(TEAM_ID),
     name=NAME,
     mode=TeamMode.coordinate,
-    model=get_model(agent_id=TEAM_ID),
+    model=get_model(agent_id=TEAM_ID, leader=True),
     tools=team_tools,
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,

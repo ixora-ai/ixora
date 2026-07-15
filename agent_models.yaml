@@ -2,10 +2,19 @@
 # ========================
 # Central config for all agent models. No code changes needed to experiment.
 #
+# One configured model flows to everything by default — standalone agents,
+# team members, and team leaders all inherit `defaults.model`. A cheaper
+# team-member model or a heavier team-leader model is opt-in, either globally
+# (IXORA_TEAM_MODEL / IXORA_LEADER_MODEL) or per-agent below.
+#
 # Format:
 #   defaults:
-#     model: "provider:model-id"          # Default for all main agents
-#     team_model: "provider:model-id"     # Default for all team members
+#     model: "provider:model-id"          # Base model — inherited by all
+#                                         # agents, team members, and leaders.
+#     team_model: "provider:model-id"     # Optional: override for team-member
+#                                         # variants (inherits `model` if unset).
+#     leader_model: "provider:model-id"   # Optional: override for team leaders
+#                                         # (inherits `model` if unset).
 #     learning_model: "provider:model-id" # Optional extraction-model override
 #                                         # (entity_memory, session_context, etc.)
 #                                         # When unset, stores extract with the
@@ -14,16 +23,20 @@
 #     embedding_provider: "provider"      # Embedder provider
 #
 #   agents:
-#     <agent-id>:                       # Override model for a specific agent
-#       model: "provider:model-id"
-#       team_model: "provider:model-id"
+#     <agent-id>:                       # Per-agent overrides. `model` sets a
+#       model: "provider:model-id"      # standalone agent's model; `team_model`
+#       team_model: "provider:model-id" # its team-member variant; `leader_model`
+#       leader_model: "provider:model-id" # a team's leader (keyed by team id).
 #
 # Supported providers: anthropic, openai, google, aws, etc.
 # See Agno docs for full provider:model-id list.
 
 defaults:
   model: "anthropic:claude-sonnet-4-6"
-  team_model: "anthropic:claude-haiku-4-5"
+  # team_model: "anthropic:claude-haiku-4-5"  # uncomment to run team members
+  # on a cheaper model; otherwise they inherit `model`.
+  # leader_model: "anthropic:claude-opus-4-1"  # uncomment to run team leaders
+  # on a heavier model; otherwise they inherit `model`.
   # context_provider_model: "anthropic:claude-haiku-4-5"  # uncomment to pin
   # every ContextProvider sub-agent to one model (e.g. Haiku for cost). When
   # unset, providers inherit the calling agent's model.
@@ -33,12 +46,9 @@ defaults:
   embedding_model: "text-embedding-3-small"
   embedding_provider: "openai"
 
-# Per-agent overrides
-agents:
-  # The IBM i Team leader triages, delegates, and synthesizes across the four
-  # specialists — it defaults to an Opus-class model for that reason.
-  ibmi-team:
-    model: "anthropic:claude-opus-4-1"
-  # More overrides (uncomment to customize):
+# Per-agent overrides (optional). Uncomment to customize a specific component:
+agents: {}
+  # ibmi-team:
+  #   leader_model: "anthropic:claude-opus-4-1"   # pin this team's leader
   # ibmi-security-agent:
   #   model: "anthropic:claude-sonnet-4-6"

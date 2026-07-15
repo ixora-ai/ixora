@@ -132,7 +132,7 @@ sysadmin_agent = Agent(
 )
 
 # =============================================================================
-# Team Member Variant (deep copy, lighter model)
+# Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
 sysadmin_team_member = sysadmin_agent.deep_copy(

@@ -135,7 +135,7 @@ security_assistant = Agent(
 )
 
 # =============================================================================
-# Team Member Variant (deep copy, lighter model)
+# Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
 security_assistant_team_member = security_assistant.deep_copy(

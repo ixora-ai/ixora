@@ -8,7 +8,7 @@ Teams use Agno's `TeamMode.coordinate` — a leader model triages requests to sp
                         +---------------------+
                         |     IBM i Team      |
                         |    (Coordinator)    |
-                        |  Opus-class leader  |
+                        | Inherits base model |
                         +---------------------+
                        /       |         |     \
         +-----------+ +----------+ +-----------+ +-----------+
@@ -33,8 +33,8 @@ The primary team. Routes requests to the right specialist based on domain.
 | Setting | Value |
 |---------|-------|
 | File | `teams/ibmi_team.py` |
-| Leader Model | Opus-class, resolved via `get_model(agent_id=TEAM_ID)` (default `anthropic:claude-opus-4-1` from the `ibmi-team` entry in `agent_models.yaml`) |
-| Member Model | Team-model default (`anthropic:claude-haiku-4-5`, overridable via `IXORA_TEAM_MODEL` / `agent_models.yaml`) |
+| Leader Model | Inherits the base model by default, resolved via `get_model(agent_id=TEAM_ID, leader=True)`. Override with `IXORA_LEADER_MODEL` or a per-agent `leader_model` key in `agent_models.yaml`. |
+| Member Model | Inherits the base model by default. Override with `IXORA_TEAM_MODEL` or a per-agent `team_model` key in `agent_models.yaml`. |
 | Mode | `TeamMode.coordinate` |
 | Storage | PostgreSQL |
 | Learning | Full team learning suite |
@@ -70,7 +70,7 @@ Each agent module builds its team-member variant from the main agent using `Agen
 ```python
 sysadmin_team_member = sysadmin_agent.deep_copy(
     update={
-        "model": team_model,   # lighter team-model default
+        "model": team_model,   # inherits the base model unless overridden
         "role": DESCRIPTION,   # role shown to the leader for routing
         "id": None,            # prevents registration conflicts
     }
