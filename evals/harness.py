@@ -40,6 +40,7 @@ class CaseResult:
     tool_calls: list[str] = field(default_factory=list)
     declined_tools: list[str] = field(default_factory=list)
     missing_tool_calls: list[str] = field(default_factory=list)
+    response: str = ""
     error: str | None = None
 
     @property
@@ -153,6 +154,7 @@ async def evaluate(case: EvalCase, judge_model: Any | None = None) -> CaseResult
         tool_calls=calls,
         declined_tools=declined,
         missing_tool_calls=missing,
+        response=content[:2500],
     )
 
 
