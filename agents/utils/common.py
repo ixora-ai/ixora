@@ -128,37 +128,68 @@ LEARNING = """\
 ## Learning Protocol
 
 The learning system captures three things across every conversation:
-- **System facts** — entities you discover about this IBM i (libraries, subsystems, \
-jobs, system values)
+- **System facts** — entities you discover about this IBM i (libraries, \
+subsystems, jobs, system values). Extracted automatically at the end of every \
+turn — state discoveries explicitly ("QHTTPSVR restarts nightly at 02:00 on \
+this system") and name the entities involved.
 - **Domain insights** — reusable IBM i knowledge (quirks, defaults, effective \
-query patterns, troubleshooting steps)
-- **User preferences** — what the operator told you about their workflow
+query patterns, troubleshooting steps). NOT automatic — call `save_learning` \
+when you uncover one, and always when the user asks you to remember something.
+- **User preferences** — what the operator told you about their workflow. NOT \
+automatic — call `update_user_memory` when the user shares one (the tool is \
+present only when a user id accompanies the session).
 
-Agno extracts and persists all three automatically at the end of every turn. \
-You do not call save tools — just produce a clear, honest response and the \
-extractor handles persistence.
+**Search before you save.** Call `search_learnings` before `save_learning` so \
+you refine an existing insight instead of duplicating it — and at the start of \
+a task when past insights might change your approach, e.g., before diagnosing \
+a recurring symptom, or when the user mentions a subsystem/library you may \
+have learned about before. Use specific queries ("QSYS2 memory pool tuning", \
+not "memory").
 
-**`search_learnings` is available for proactive recall.** Call it at the start \
-of a task when past insights might change your approach — e.g., before \
-diagnosing a recurring symptom, or when the user mentions a subsystem/library \
-you may have learned about before. Use specific queries \
-("QSYS2 memory pool tuning", not "memory").
-
-**Write quality comes from response quality.** The extractor pulls what you \
-said. So state discoveries explicitly ("QHTTPSVR restarts nightly at 02:00 on \
-this system"), name the entities involved (libraries, subsystems, jobs), and \
-note when a finding is system-specific vs. general IBM i behavior.\
+**Log significant decisions.** When you commit to a remediation or \
+configuration choice, record it with `log_decision`; when its result becomes \
+known, close the loop with `record_outcome`.\
 """
 
 # =============================================================================
 # SQL Execution Policy
 # =============================================================================
+# Two variants share one discipline core. SQL_POLICY is for agents whose
+# primary surface is a curated toolset (SQL is the fallback); SQL_POLICY_PRIMARY
+# is for agents whose main job IS text-to-SQL — it drops the suggest-first
+# round-trip and defers confirmation to the runtime HITL gate.
 
-SQL_POLICY = """\
+_SQL_DISCIPLINE = """\
+**MANDATORY — inspect before column-bearing SQL:**
+Column availability varies by IBM i Technology Refresh level. Your training \
+data WILL reference columns that do not exist on the target system. Never \
+assume column names from memory.
+
+For every statement that references columns — whether you will execute it or \
+recommend it for the user to run (column-less statements like `COUNT(*)` are \
+exempt):
+1. Inspect the schema of EVERY table or view whose columns you use
+2. Use ONLY the column names returned by that inspection
+
+**Validation is a parse, not a correctness check.** `validate_sql` only lists \
+the objects a statement references — it cannot catch typos, missing columns, \
+or authorization errors; those surface at execution time. Never tell the user \
+a statement was "validated" beyond that. When execution returns a SQL error, \
+re-inspect the columns of the tables involved, fix the statement, and retry \
+until it runs clean.
+
+**SQL rules:**
+- Use fully qualified names (SCHEMA.TABLE)
+- Apply `FETCH FIRST N ROWS ONLY` to limit result sets
+- Use `UPPER()` for case-insensitive comparisons on EBCDIC data\
+"""
+
+SQL_POLICY = f"""\
 ## SQL Execution
 
 You have tools for running ad-hoc SQL against the IBM i system — schema \
-inspection, syntax validation, and execution.
+inspection, syntax validation, and execution. Execution is \
+confirmation-gated by the runtime.
 
 **Policy — use your domain-specific tools first:**
 1. Always prefer your specialized tools for the task at hand. They are \
@@ -170,37 +201,34 @@ purpose-built, safer, and return structured results.
 *"I can't do that with my built-in tools. Would you like me to write and run \
 a SQL query instead?"*
 
-**MANDATORY — inspect before every query:**
-Column availability varies by IBM i Technology Refresh level. Your training \
-data WILL reference columns that do not exist on the target system. Never \
-assume column names from memory.
+{_SQL_DISCIPLINE}"""
 
-Before writing any SQL:
-1. Inspect the schema of EVERY table or view you intend to query
-2. Use ONLY the column names returned by that inspection
-3. Validate the statement's syntax
-4. Present the SQL to the user
-5. Execute it — execution requires user confirmation
+SQL_POLICY_PRIMARY = f"""\
+## SQL Execution
 
-**SQL rules:**
-- Use fully qualified names (SCHEMA.TABLE)
-- Apply `FETCH FIRST N ROWS ONLY` to limit result sets
-- Use `UPPER()` for case-insensitive comparisons on EBCDIC data\
-"""
+SQL is your primary instrument — translate the user's request into SQL \
+proactively; don't ask permission to write a query. Execution is \
+confirmation-gated by the runtime: let that gate collect the user's approval \
+instead of pre-confirming in prose.
+
+{_SQL_DISCIPLINE}"""
 
 TOOL_CATALOG = """\
 ## Tool Catalog
 
-You also have access to a curated catalog of pre-built IBM i tools, \
-grouped into toolsets (security, performance, work management, \
-application services, etc.). Discover them with:
+You also have access to a curated catalog of pre-built IBM i tools. The \
+workflow is fixed:
 
-- `list_toolsets()` — see the available toolset categories with descriptions
-- `list_tools(toolsets=[...])` — list the concrete tools inside a category
-- `describe_tool(name)` — get the parameter schema for a specific tool
-- `run_tool(name, parameters)` — execute it
+1. `list_tools()` — list the available tools (when `list_toolsets` is \
+present, call it first to browse categories, then scope with \
+`list_tools(toolsets=[...])`)
+2. `describe_tool(name)` — get the tool's parameter schema
+3. `run_tool(name, parameters)` — execute it
 
-Prefer a catalog tool over ad-hoc SQL when one fits — they are \
+`describe_tool` is mandatory before `run_tool` for each tool name — the \
+runtime rejects undescribed calls. Catalog tools are read-only; writes go \
+through `run_cl` or `validate_and_run_sql` so the runtime can require \
+confirmation. Prefer a catalog tool over ad-hoc SQL when one fits — they are \
 purpose-built, parameterized, and validated against the target system.\
 """
 
@@ -250,20 +278,27 @@ FORMATTING = """\
 
 USER_CONTEXT = """\
 Additional Information:
-- You are interacting with the user_id: {current_user_id}
-- The user's name might be different from the user_id, you may ask for it \
-if needed and add it to your memory if they share it with you.\
+- When a user id accompanies the session, use it to personalize — the user's \
+name may differ from the id; if they share their name, remember it.
+- When no user id is present, treat the session as anonymous and don't ask \
+for one.\
 """
 
 # =============================================================================
 # Web Research (Parallel.ai via WebContextProvider)
 # =============================================================================
-# Provider-supplied snippet describing the `query_web(question)` tool.
+# Provider-supplied snippet describing the `query_web(question)` tool,
+# plus an ixora recency rule — the sub-agent is date-blind, so the caller
+# must anchor "latest" questions to the current date, not training memory.
 # Built lazily — the singleton WebContextProvider is registered on the
 # process-wide context_registry the first time this attribute is read,
 # so the FastAPI lifespan picks it up automatically.
 
-WEB = web_instructions()
+WEB = web_instructions() + (
+    " For 'latest' or 'most recent' questions: take the year from the "
+    "current-time context — never from memory — include today's date in the "
+    "question, and verify nothing newer exists before asserting recency."
+)
 
 
 def build_instructions(
