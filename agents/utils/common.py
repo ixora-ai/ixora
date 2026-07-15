@@ -181,7 +181,17 @@ until it runs clean.
 **SQL rules:**
 - Use fully qualified names (SCHEMA.TABLE)
 - Apply `FETCH FIRST N ROWS ONLY` to limit result sets
-- Use `UPPER()` for case-insensitive comparisons on EBCDIC data\
+- Use `UPPER()` for case-insensitive comparisons on EBCDIC data
+
+**Learn from SQL work:**
+- Before column-bearing SQL, `search_learnings` for the tables involved — a \
+prior failure on this system may already carry the fix. Skip for column-less \
+counts.
+- After you resolve a SQL error (a statement that failed, then ran clean), \
+call `save_learning` ONCE with the failing pattern, the SQLCODE/SQLSTATE, the \
+root cause (missing column, wrong qualifier, TR-level difference), and the \
+working fix. `search_learnings` first to dedup; tag it `sql-fix` plus the \
+SQLCODE. Never save on clean runs or save row data — only reusable insight.\
 """
 
 SQL_POLICY = f"""\

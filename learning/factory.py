@@ -102,6 +102,25 @@ DEFAULT_CONFIG = LearningConfig(
     # the blocking tail stays at two Haiku calls.
     entity_memory_mode=LearningMode.ALWAYS,
     session_context_mode=LearningMode.ALWAYS,
+    # Steer the two capture paths toward IBM i's highest-value learnings.
+    # entity_memory is the sole ALWAYS fact extractor — point it at schema
+    # truth (what exists on THIS system), the direct antidote to repeat SQL
+    # failures. learned_knowledge is AGENTIC (tool-driven) — bias the insights
+    # it saves toward reusable SQL error->fix patterns.
+    extra_instructions={
+        "entity_memory": (
+            "Record IBM i schema facts discovered this turn: which "
+            "fully-qualified QSYS2/library objects and columns EXIST or DO NOT "
+            "EXIST on this system, and note the OS/TR level when a column is "
+            "absent. Record durable system facts, not row data."
+        ),
+        "learned_knowledge": (
+            "Prioritize reusable SQL insights: when a statement failed and was "
+            "then corrected, the saved learning should capture the failing "
+            "pattern, the SQLCODE/SQLSTATE, the root cause (missing column, "
+            "wrong qualifier, TR-level difference), and the working fix."
+        ),
+    },
 )
 
 
