@@ -1,12 +1,11 @@
-# Config Inspection — CL & PASE Etiquette
+# Config Inspection — CL Etiquette
 
-Discipline for inspecting configuration and running CL / PASE actions
+Discipline for inspecting configuration and running CL actions
 to remediate sys admin findings.
 
 ## Capabilities you'll use
 
 - **CL command execution** — confirmation-required.
-- **PASE shell execution** — confirmation-required.
 - **System value lookup** — query named system values.
 - **Minimal SQL** — ad-hoc `QSYS2` catalog query when no dedicated tool fits.
 

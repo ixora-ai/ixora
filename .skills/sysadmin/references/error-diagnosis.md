@@ -10,8 +10,7 @@ Decode SQL errors (SQLSTATE / SQLCODE) and IBM i message IDs (`CPF`,
 - **SQLCODE decoding** — input: signed integer like `-204`; output:
   full message text with substitution-variable placeholders.
 - **Web research sub-agent** — IBM Knowledge Center, community
-  write-ups, message-ID explanations.
-- **IBM i docs sub-agent** — IBM-corpus conceptual lookups.
+  write-ups, message-ID explanations, conceptual lookups.
 
 ## Procedure
 
@@ -100,9 +99,8 @@ If the decoders don't give enough context:
 
 ## IBM i message IDs (non-SQL)
 
-For `CPF*`, `MCH*`, `CPI*` messages:
-1. IBM i docs sub-agent first — IBM corpus is authoritative.
-2. Web sub-agent if docs comes up short.
+For `CPF*`, `MCH*`, `CPI*` messages, use the web research sub-agent —
+IBM Knowledge Center is the authoritative corpus.
 
 Format the query as the bare message ID (`CPF5009`) — IBM Knowledge
 Center indexes them directly.
