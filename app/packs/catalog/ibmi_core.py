@@ -75,7 +75,10 @@ IBMI_CORE = Pack(
             "security-knowledge",
             "knowledge.security.knowledge_base:security_knowledge",
             label="IBM i Security Knowledge",
-            description="Security attack vectors, severity rules, and findings.",
+            description=(
+                "Security findings store; curated attack-vector and severity "
+                "content is present only after the KB loader runs."
+            ),
         ),
         knowledge(
             "user-knowledge",

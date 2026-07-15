@@ -11,7 +11,7 @@ Combines tools from multiple sources:
                         remediation command generation; the write tools that
                         apply changes are not runnable via run_tool — route
                         those through run_cl/validate_and_run_sql)
-  - CORE_SQL_TOOLS     (built-in: execute_sql, validate_query, describe_sql_object)
+  - toolkit SQL surface (validate_and_run_sql, validate_sql, describe)
   - introspect_security (pre-built SQL recipes for system value + attack surface inspection)
   - save_finding        (persist findings to security knowledge base)
   - Web research        (query_web — Parallel.ai via WebContextProvider)

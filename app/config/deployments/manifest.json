@@ -61,7 +61,7 @@
           "id": "security-knowledge",
           "kind": "knowledge",
           "label": "IBM i Security Knowledge",
-          "description": "Security attack vectors, severity rules, and findings.",
+          "description": "Security findings store; curated attack-vector and severity content is present only after the KB loader runs.",
           "needs": [],
           "gated_by": null
         },
