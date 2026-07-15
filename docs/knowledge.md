@@ -29,7 +29,7 @@ Curated Knowledge (this doc)           Dynamic Learning (docs/learning.md)
 | **Loading** | Manual CLI command (see below) | Automatic via agent tools |
 | **Content** | Attack vectors, compliance rules, SQL service metadata | Investigation insights, environment-specific findings |
 | **Tables** | `security_knowledge` + `security_knowledge_contents` | `ibmi_learned_knowledge` + `ibmi_learned_knowledge_contents` |
-| **Search** | Auto-searched before agent responses (`search_knowledge=True`) | Searched via `search_learnings` / `search_all_learnings` tools |
+| **Search** | Agent-called `search_knowledge_base` tool (registered by `search_knowledge=True`) | Searched via `search_learnings` / `search_all_learnings` tools |
 
 ## Security Knowledge Base
 
@@ -55,11 +55,11 @@ knowledge/security/
 
 The knowledge base serves agents through **two channels**:
 
-1. **Vector search** — When `search_knowledge=True`, Agno automatically searches the PgVector knowledge base before each agent response and injects relevant results into context.
+1. **Vector search** — `search_knowledge=True` registers a `search_knowledge_base` tool on the agent (agentic RAG): the model calls it during a run to retrieve relevant entries. Nothing is injected automatically before a response, and the curated content only exists in the DB after the loader script below has run — the security agent still works without it, since its severity criteria are inlined in its skills and instruction file.
 
-2. **Prompt injection** — `security_model.py` and `security_rules.py` convert the same JSON files into structured prompt strings (`SECURITY_MODEL_STR`, `SECURITY_RULES_CONTEXT`) that are always available in agent instructions, without requiring a DB query.
+2. **Prompt injection** — `security_model.py` and `security_rules.py` convert the same JSON files into structured prompt strings (`SECURITY_MODEL_STR`, `SECURITY_RULES_CONTEXT`). Today only the (undeployed) security-assessment workflow consumes `SECURITY_MODEL_STR`; the interactive security agent's instructions include neither string.
 
-Both channels use the same source JSON files but serve different purposes: vector search provides relevant retrieval for specific questions, while prompt injection gives agents a complete domain model at all times.
+Both channels use the same source JSON files but serve different purposes: vector search provides relevant retrieval for specific questions, while prompt injection hands a workflow a complete domain model without a DB query.
 
 ### Agents Using This Knowledge Base
 
@@ -77,7 +77,7 @@ Configured in the agent modules:
 
 A general-purpose destination for arbitrary documents a user uploads to an agent. Unlike the security base (curated JSON) or the learned-knowledge base (agent-written), it **ships empty** — there is no seed script, and the `user_knowledge` + `user_knowledge_contents` tables are created on the first upload. It is backed by PgVector via the same `create_knowledge()` factory.
 
-It is **not wired into any agent by default** — it exists purely as an upload and attach target. To make an agent search it, attach it by display name when creating or updating the agent (see [`docs/agents.md`](agents.md)); the CLI flag is `--knowledge "User Documents"` and the manifest key is `knowledge: "User Documents"`.
+The **IBM i Knowledge Agent searches it by default** (`knowledge=user_knowledge, search_knowledge=True`) — upload a document, then ask the Knowledge Agent. To make any other agent search it, attach it by display name when creating or updating the agent (see [`docs/agents.md`](agents.md)); the CLI flag is `--knowledge "User Documents"` and the manifest key is `knowledge: "User Documents"`.
 
 ### Discovering and uploading
 

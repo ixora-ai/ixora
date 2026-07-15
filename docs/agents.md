@@ -110,7 +110,7 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 
 <!-- When adding a new agent, add a row here and a detail section below. -->
 
-Ixora ships **5 reference agents**, each demonstrating a distinct architectural pattern on Agno AgentOS. The previous narrow sub-domain specialists (`db_explorer`, `db_performance`, `system_health`, `work_management`, `system_config`, `sql_service_guide`, `text2sql`) have been removed. The `sysadmin` agent is the reference implementation that consolidates the former `system_health`, `work_management`, and `system_config` specialists into one operational agent.
+Ixora ships **4 deployable reference agents**, each demonstrating a distinct architectural pattern on Agno AgentOS. The previous narrow sub-domain specialists (`db_explorer`, `db_performance`, `system_health`, `work_management`, `system_config`, `sql_service_guide`, `text2sql`) have been removed. The `sysadmin` agent is the reference implementation that consolidates the former `system_health`, `work_management`, and `system_config` specialists into one operational agent. The IBM i Studio Agent is kept in-tree but not deployed — see its section below.
 
 | Agent ID | Name | Pattern demonstrated | File |
 |----------|------|----------------------|------|
@@ -118,13 +118,12 @@ Ixora ships **5 reference agents**, each demonstrating a distinct architectural 
 | `ibmi-security-agent` | IBM i Security Agent | Knowledge-grounded domain specialist (curated KB + learning) | `agents/ibmi_security_agent.py` |
 | `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | Combined operations agent — jobs, performance, PTFs, CVEs (consolidates the former system_health + work_management + system_config specialists) | `agents/ibmi_sysadmin_agent.py` |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | User-docs + web knowledge agent | `agents/ibmi_knowledge_agent.py` |
-| `ibmi-agent-builder` | IBM i Studio Agent | Meta-agent — introspects schemas, authors SQL tools, creates/edits/versions agents on agno StudioTool | `agents/ibmi_studio_agent.py` |
 
 ### IBM i Agent
 
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
 
-**Tools:** the progressive-disclosure `IBMiToolkit` surface — SQL (`validate_and_run_sql`, `validate_sql`), CL (`run_cl`), schema exploration (`list_schemas`, `list_tables`, `list_columns`, `describe`), and YAML-tool dispatch (`list_toolsets`, `list_tools`, `describe_tool`, `run_tool`) — plus `query_web` (WebContextProvider sub-agent). The toolkit registers only this fixed method surface; execution routes through ibmi-mcp-server.
+**Tools:** the progressive-disclosure `IBMiToolkit` surface, scoped to a curated toolset list — SQL (`validate_and_run_sql`, `validate_sql`), CL (`run_cl`), schema exploration (`list_schemas`, `list_tables`, `list_columns`, `describe`), and YAML-tool discovery/dispatch (`list_toolsets` → `list_tools` → `describe_tool` → `run_tool`) — plus `query_web` (WebContextProvider sub-agent). The toolkit registers only this fixed method surface; execution routes through ibmi-mcp-server.
 
 **Skill:** [`ibmi`](../.skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
 
@@ -146,9 +145,9 @@ Investigates IBM i security posture across 12 attack domains: library list vulne
 
 ### IBM i Sys Admin Agent
 
-Reference operations agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Consolidates the former `system_health`, `work_management`, and `system_config` specialists into a single agent with a curated ~19-tool MCP surface, a web context provider, and a tool-agnostic `sysadmin` skill. No schema exploration or text-to-SQL — those route to the IBM i Agent.
+Reference operations agent for IBM i. Investigates jobs, job logs, errors, performance issues, and configuration concerns (PTFs, CVEs, hardware, software). Consolidates the former `system_health`, `work_management`, and `system_config` specialists into a single agent with a curated MCP toolset surface, a web context provider, and a tool-agnostic `sysadmin` skill. Business-data schema exploration and general text-to-SQL route to the IBM i Agent.
 
-**Toolsets:** `performance`, `job_management`, `troubleshooting`, `ptf_management`, `system_actions` + minimal SQL (`execute_sql`, `validate_query`) + `query_web`.
+**Toolsets:** curated operational toolsets (performance, jobs, troubleshooting, PTFs, and related services) reached via the toolkit discovery flow, plus the toolkit's fixed SQL/CL surface (`validate_and_run_sql`, `validate_sql`, `discover_services`, `run_cl`) and `query_web`.
 
 **Skill:** [`sysadmin`](../.skills/sysadmin/) — single tool-agnostic skill with progressive-disclosure references for sys admin work:
 
@@ -164,11 +163,11 @@ Reference operations agent for IBM i. Investigates jobs, job logs, errors, perfo
 
 Answers IBM i questions from the User Documents knowledge base (user-uploaded docs, PgVector hybrid search) and live web search, retrieving before answering rather than guessing.
 
-**Tools:** `search_knowledge` (auto-search over User Documents), `query_web` (web search)
+**Tools:** `search_knowledge_base` (agentic tool-call search over User Documents), `query_web` (web search)
 
-### IBM i Studio Agent
+## IBM i Studio Agent (in-tree, not deployed)
 
-Authors custom IBM i database agents on agno's `StudioTool`: introspects the target system, generates validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components — DB-backed, no restart. Custom SQL tools live in the component config (`dependencies.ibmi_tools`) and are materialized to a RAM-backed path per run. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. Gated by `IXORA_ENABLE_BUILDER`. (Module `agents/ibmi_studio_agent.py`; `AGENT_ID` stays `ibmi-agent-builder`.)
+**Not currently deployed** — it has no entry in the component registry (`app/packs/catalog/`), so it never appears in a running AgentOS; the module is kept in-tree as a reference. Authors custom IBM i database agents on agno's `StudioTool`: introspects the target system, generates validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components — DB-backed, no restart. Custom SQL tools live in the component config (`dependencies.ibmi_tools`) and are materialized to a RAM-backed path per run. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. (Module `agents/ibmi_studio_agent.py`; `AGENT_ID` stays `ibmi-agent-builder`.)
 
 **Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTool subclass — discovery, create/edit/delete/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Every mutating builder action is confirmation-gated.
 

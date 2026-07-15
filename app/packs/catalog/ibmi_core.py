@@ -21,7 +21,7 @@ IBMI_CORE = Pack(
             "ibmi-agent",
             "agents.ibmi_agent:ibmi_assistant",
             label="IBM i Agent",
-            description="Generalist IBM i agent: Db2 for i SQL, CL/PASE, docs, web.",
+            description="Generalist IBM i agent: Db2 for i SQL, CL, docs, web.",
         ),
         agent(
             "ibmi-security-agent",
@@ -69,7 +69,7 @@ IBMI_CORE = Pack(
             "ibmi-knowledge",
             "learning:ibmi_knowledge",
             label="IBM i Knowledge Base",
-            description="Curated IBM i documentation plus accumulated agent learnings.",
+            description="Accumulated agent learnings (learned-knowledge store).",
         ),
         knowledge(
             "security-knowledge",
