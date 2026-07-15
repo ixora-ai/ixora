@@ -184,8 +184,10 @@ _AGENT_DEFAULTS: dict[str, Any] = dict(
     read_tool_call_history=True,
     # Reliability
     retries=3,
-    # Memory
-    enable_agentic_memory=True,
+    # Memory: user preferences flow through the LearningMachine's
+    # namespace-scoped user_memory store (agno's legacy enable_agentic_memory
+    # would add a second, non-namespaced update_user_memory tool that shadows
+    # it — see agno/agent/_tools.py:160 vs agno/learn/stores/user_memory.py).
 )
 
 _TEAM_DEFAULTS: dict[str, Any] = dict(markdown=True)
