@@ -48,16 +48,23 @@ user profiles, and database files.
 - `generate_impersonation_lockdown_commands` — generates GRTOBJAUT CL commands
   to set *PUBLIC to *EXCLUDE on vulnerable profiles (read-only — produces
   commands for the admin to review, does NOT execute them)
-- `execute_impersonation_lockdown` — WRITE operation: executes the lockdown
-  commands (requires confirmation, destructive)
+- `execute_impersonation_lockdown` — WRITE operation (readOnlyHint=false); not
+  runnable via `run_tool`. Apply the lockdown by running the generated GRTOBJAUT
+  commands through `run_cl`, which enforces confirmation.
 
 **Investigation procedure:**
 1. `list_user_profiles_vulnerable_to_impersonation` to find exposure
-2. Cross-reference with `list_users_who_can_see_all_db2_data` to identify
+2. Before trusting special-authority results, refresh the data mart:
+   `validate_and_run_sql` with `REFRESH TABLE systools.special_authority_data_mart`
+   (the `*ALLOBJ`/`*SAVSYS` query reads this materialized table). If you cannot
+   refresh it, flag that the results may be stale.
+3. Cross-reference with `list_users_who_can_see_all_db2_data` to identify
    profiles that are both impersonatable AND have broad data access
-3. Use `introspect_security` category='authority' to see special authority distribution
-4. If the admin asks for lockdown steps: `generate_impersonation_lockdown_commands`
-5. If the admin approves execution: `execute_impersonation_lockdown` (confirm first)
+4. Use `introspect_security` category='authority' to see special authority distribution
+5. If the admin asks for lockdown steps: `generate_impersonation_lockdown_commands`
+6. If the admin approves execution: run the generated GRTOBJAUT commands via
+   `run_cl` (confirmation-gated). `execute_impersonation_lockdown` cannot be
+   invoked through `run_tool`.
 
 **Exploitation vector:**
 An attacker can submit a job running under a vulnerable profile:

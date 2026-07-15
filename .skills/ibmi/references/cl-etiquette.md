@@ -1,21 +1,16 @@
-# CL and PASE etiquette
+# CL etiquette
 
-Safe invocation patterns for CL commands and PASE shell actions. Load
-when the task involves running a CL command, executing a shell action
-on the host, or invoking the PASE environment.
+Safe invocation patterns for CL commands. Load when the task involves
+running a CL command or issuing one inline from SQL.
 
 Tool names vary by runtime; this reference describes the **capabilities**.
 Bind each to whatever your runtime exposes.
 
-## CL and PASE — two capabilities, both confirmation-required
+## CL execution — confirmation-required
 
-You have two system-action capabilities, both **confirmation-required**:
-
-- **CL execution** — run an IBM i CL command. Read-only verbs (DSP*,
-  RTV*, PRT*, CHK*) are typically allowed; everything else gets a
-  confirmation gate.
-- **PASE execution** — run a shell command in IBM i PASE. May be
-  disabled in your deployment.
+You have one system-action capability, **confirmation-required**: CL
+execution — run an IBM i CL command. Read-only verbs (DSP*, RTV*, PRT*,
+CHK*) are typically allowed; everything else gets a confirmation gate.
 
 For SQL-mediated CL invocation (when scripting a query that needs to
 issue CL inline), use `QSYS2.QCMDEXC`:
@@ -94,9 +89,9 @@ Verbs that always require explicit pre-confirmation surfacing:
   the result is almost certainly catastrophic and outside what the
   user actually intends.
 
-Your CL/PASE capabilities are already confirmation-required at the
-runtime layer. The discipline is **what to surface before the
-confirmation prompt**:
+Your CL capability is already confirmation-required at the runtime
+layer. The discipline is **what to surface before the confirmation
+prompt**:
 
 1. The exact command that will run (library-qualified)
 2. What it will affect (object, scope, persistence)
@@ -123,40 +118,12 @@ Then invoke the CL capability. The runtime gate will pause for the
 user's approval — that's how the confirmation actually happens, not by
 you refusing.
 
-## PASE — the AIX-compatible shell
-
-PASE is the AIX runtime layered on IBM i. Your PASE capability runs in
-that environment.
-
-What lives there:
-- A POSIX shell (`/usr/bin/sh` by default; `bash` and `qsh` also available)
-- IFS file system (paths like `/home/user/file.txt`, NOT `MYLIB/MYFILE`)
-- Standard Unix utilities: `ls`, `grep`, `awk`, `find`, `tar`, `curl`, …
-- A pipe to `system` for running CL: `system 'DSPLIB LIB(MYLIB)'`
-
-Gotchas:
-- **No PATH by default** in some PASE invocations — commands may need
-  absolute paths (e.g., `/QOpenSys/pkgs/bin/yum`). If a bare command
-  fails, retry with the absolute path.
-- **Working directory** — PASE jobs default to `/home/<user>` or `/`.
-  If a command needs a specific directory, use `cd /path && command`
-  in one invocation.
-- **Environment isolation** — each PASE call runs in a fresh shell;
-  exported variables don't carry to the next call. Combine setup and
-  use in one command.
-- **CCSID translation** — files in the IFS may be tagged with various
-  encodings (819 = ISO-8859-1, 1208 = UTF-8, etc.). When in doubt,
-  check with `Qp2cp` or `iconv`.
-- **Line endings** — files written by RPG/COBOL often have CRLF or
-  EBCDIC line endings. Convert with `dos2unix` if processing in PASE.
-
-## When to use which
+## Prefer SQL services for state inspection
 
 | Goal | Use |
 |---|---|
 | Quick CL command, no result needed back | CL capability |
 | CL command whose output you want to capture (limited; CL doesn't return data structures) | `QSYS2.QCMDEXC` via SQL, then query the affected catalog views |
-| Unix-style scripting, file manipulation in IFS, ad-hoc shell pipelines | PASE capability |
 | Reading IBM i system state | SQL query against `QSYS2.*` services — don't shell out to CL when an SQL service exists |
 
 The default should be **SQL services first**. Most state-inspection
@@ -172,5 +139,4 @@ For any system action:
 2. Show the exact command (qualified)
 3. Explain scope, persistence, reversibility
 4. Invoke — the runtime's confirmation prompt does the gating
-5. After the action, surface the result (joblog message ID + text for
-   CL, exit code + stdout/stderr for PASE)
+5. After the action, surface the result (joblog message ID + text)

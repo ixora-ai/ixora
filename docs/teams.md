@@ -43,7 +43,7 @@ The primary team. Routes requests to the right specialist based on domain.
 - Security posture / authorities / compliance / attack vectors → Security Agent
 - Jobs, job logs, performance, PTFs, CVE assessment → Sys Admin Agent
 - Pure documentation lookups ("what is X?" with no SQL needed) → Knowledge Agent
-- Everything else IBM i (SQL, PASE/CL, schema, mixed docs+queries) → IBM i Agent
+- Everything else IBM i (SQL, CL, schema, mixed docs+queries) → IBM i Agent
 - Cross-domain requests → multiple specialists, synthesized response
 
 ### Multi-System Security Team

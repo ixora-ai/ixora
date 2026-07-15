@@ -1,16 +1,18 @@
 # Learning System
 
-Ixora's learning system is a thin wrapper over Agno 2.6's `LearningMachine`. Every agent and team share the same configuration, run all stores in `ALWAYS` mode, and write into a single namespace (`"ibmi"`). Cross-domain recall — a security agent seeing a health agent's notes on `QHTTPSVR` — is automatic because there is nothing to isolate.
+Ixora's learning system is a thin wrapper over Agno 2.6's `LearningMachine`. Every agent and team share the same default configuration — `entity_memory` and `session_context` run in `ALWAYS` mode, every other store runs `AGENTIC` — and write into a per-system namespace that falls back to `"ibmi"`. Cross-domain recall — a security agent seeing a sysadmin agent's notes on `QHTTPSVR` — is automatic because all agents on a system share one namespace.
 
 ## What the system captures
 
 | Axis | Agno store | Scope | Mode |
 |---|---|---|---|
-| User preferences | `UserProfile` + `UserMemory` | per-user (automatic) | ALWAYS |
-| System facts | `EntityMemory` | namespace `"ibmi"` | ALWAYS |
-| Domain insights | `LearnedKnowledge` | namespace `"ibmi"` | ALWAYS |
+| User preferences | `UserProfile` + `UserMemory` | per-user (automatic) | AGENTIC |
+| System facts | `EntityMemory` | per-system namespace | ALWAYS |
+| Domain insights | `LearnedKnowledge` | per-system namespace | AGENTIC |
 | Session continuity | `SessionContext` | per-session (automatic) | ALWAYS |
-| Audit trail | `DecisionLog` | per-agent (automatic) | ALWAYS |
+| Audit trail | `DecisionLog` | per-agent (automatic) | AGENTIC |
+
+The one in-repo specialization is the sysadmin agent's trimmed health profile (`learning/schemas/health.py` → `HEALTH_LEARNING_CONFIG`): user-profile and session-context extraction off, `entity_memory` as the sole `ALWAYS` store, extraction on Haiku.
 
 Procedural knowledge lives in **skills** + the **IBM i MCP server**. Learning is only for what those two can't encode: facts about *this* specific system and preferences of *this* specific user.
 
@@ -43,7 +45,7 @@ learning/
 | `ibmi_learned_knowledge` + `_contents` | PgVector embeddings for `LearnedKnowledge` (hybrid search: semantic + keyword) |
 | `ai.agno_learnings` | Structured learnings — `user_profile`, `user_memory`, `session_context`, `entity_memory`, `decision_log` |
 
-Tables are auto-created by Agno on first use. Rows are tagged with `namespace="ibmi"` via metadata.
+Tables are auto-created by Agno on first use. Rows are tagged with the resolved namespace (`"ibmi"` unless a per-system scope key is set) via metadata.
 
 ## Extending (scale without boilerplate)
 

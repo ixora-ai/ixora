@@ -11,12 +11,7 @@ Test: uv run python -m agents.ibmi_knowledge_agent
 from agno.agent import Agent
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
-from agents.config import (
-    DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
-    system_agent_id,
-    system_agent_name,
-)
+from agents.config import system_agent_id, system_agent_name
 from agents.utils.common import (
     AUDIT,
     ERROR_HANDLING,
@@ -65,8 +60,8 @@ tools = collect_tools(*web_tools())
 # =============================================================================
 
 learning = get_learning()
-agent_model = get_model(model_id=DEFAULT_MODEL_ID)
-team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
+agent_model = get_model(agent_id=AGENT_ID)
+team_model = get_model(agent_id=AGENT_ID, team=True)
 
 # =============================================================================
 # Agent Instance

@@ -49,8 +49,8 @@ hung", "who holds this lock", "what errored". Broad → narrow → deep
    find the error messages.
 2. If SQL-related, decode with the SQL error tools (see
    `error-diagnosis.md`).
-3. If an unfamiliar IBM i message ID (e.g., `CPF5009`), use the IBM i
-   docs sub-agent first, web second.
+3. If an unfamiliar IBM i message ID (e.g., `CPF5009`), use the web
+   research sub-agent.
 4. Recommend the fix based on the root cause.
 
 ## Cross-reference

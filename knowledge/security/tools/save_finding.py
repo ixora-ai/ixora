@@ -33,6 +33,18 @@ VALID_ATTACK_VECTOR_IDS = {
     "command_authority",
     "limited_capabilities",
     "sql_injection",
+    # Domains assessed by the security agent beyond the core attack vectors:
+    # system baselines, special-authority distribution, audit config, and
+    # profile lifecycle. Without these, validated findings in those domains
+    # have no truthful vector to persist under.
+    "special_authority",
+    "system_baseline",
+    "password_policy",
+    "audit_config",
+    "audit_gap",
+    "exit_point",
+    "network_exposure",
+    "inactive_profile",
 }
 
 
@@ -58,7 +70,7 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
 
         Args:
             title: Short, searchable title for the finding.
-            attack_vector_id: One of the 12 known vector IDs (e.g., 'trigger_attack').
+            attack_vector_id: One of the known vector/domain IDs (e.g., 'trigger_attack').
             severity: CRITICAL, HIGH, MEDIUM, or LOW.
             description: Detailed description of the finding.
             affected_objects: Comma-separated list of affected objects/profiles.

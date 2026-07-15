@@ -18,22 +18,24 @@ configured securely?" and "Is the application code safe?"
 | Domain | Tool | Reference |
 |--------|------|-----------|
 | System Security Baseline | `introspect_security` | `baseline-thresholds.md` |
-| SQL Injection Detection | `execute_sql` (ad-hoc) | `sql-injection-detection.md` |
+| SQL Injection Detection | `validate_and_run_sql` (ad-hoc) | `sql-injection-detection.md` |
 | SQL PL Obfuscation | `introspect_security` (wrapped_procedures) | `obfuscation-analysis.md` |
 
 ## Investigation Flow
 
 1. Call `introspect_security` with the relevant category
-2. Execute the returned SQL via `execute_sql` to gather the data
+2. Execute the returned SQL via `validate_and_run_sql` to gather the data
 3. Interpret results against baseline thresholds (see `baseline-thresholds.md`)
 
 ## Tool Availability Note
 
-`introspect_security` and `execute_sql` are available to the security agent but
-are **not** part of the standard security MCP toolsets (`security_all`, etc.).
-`introspect_security` is a built-in Python tool that returns SQL recipes.
-`execute_sql` is a general-purpose MCP tool for running ad-hoc SQL. Both are
-registered on the agent directly and can be called alongside MCP toolset tools.
+`introspect_security` and `validate_and_run_sql` are available to the security
+agent but are **not** part of the standard security toolsets (`security_all`,
+etc.). `introspect_security` is a built-in Python tool that returns SQL recipes.
+`validate_and_run_sql` is the built-in ad-hoc SQL tool — it validates the
+statement, then runs it under a confirmation gate. The named toolset tools are
+reached through the catalog workflow: `describe_tool(name)` for the schema, then
+`run_tool(name, params)` to execute.
 
 ## Critical Gotchas
 
@@ -42,8 +44,8 @@ registered on the agent directly and can be called alongside MCP toolset tools.
 - QTEMP objects are per-job and invisible across jobs — check for procedures that
   build SQL from QTEMP tables, as these cannot be inspected externally.
 - There is no `parse_statement` MCP tool. To analyze suspicious SQL for injection
-  patterns, use `execute_sql` with `qsys2.parse_statement()` as a SQL table
-  function (e.g., `SELECT * FROM TABLE(qsys2.parse_statement('...'))`).
+  patterns, use `validate_and_run_sql` with `qsys2.parse_statement()` as a SQL
+  table function (e.g., `SELECT * FROM TABLE(qsys2.parse_statement('...'))`).
 - `qsys2.qcmdexc` embedded in SELECT or WHERE clauses is the primary IBM i SQL
   injection vector — even SELECT-only access can execute CL commands.
 - Wrapped procedures are legitimate for IP protection — not all are malicious.

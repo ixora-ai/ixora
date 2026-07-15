@@ -6,7 +6,7 @@
 --
 -- Topics covered:
 --   - System value baseline checks
---   - SQL injection detection via qsys2.parse_statement() table function (run via execute_sql)
+--   - SQL injection detection via qsys2.parse_statement() table function (run via validate_and_run_sql)
 --   - Wrapped procedure discovery
 --
 stop;
@@ -24,7 +24,7 @@ SELECT system_value_name, current_character_value, current_numeric_value
 stop;
 -- =============================================================================================
 -- SQL Injection Detection: qsys2.parse_statement() table function
--- Run via execute_sql to analyze suspicious SQL for embedded function calls like qsys2.qcmdexc.
+-- Run via validate_and_run_sql to analyze suspicious SQL for embedded function calls like qsys2.qcmdexc.
 -- If parse_statement reveals embedded qcmdexc calls, the SQL is an injection vector.
 -- =============================================================================================
 SELECT * FROM TABLE(qsys2.parse_statement(

@@ -13,7 +13,7 @@
           "id": "ibmi-agent",
           "kind": "agents",
           "label": "IBM i Agent",
-          "description": "Generalist IBM i agent: Db2 for i SQL, CL/PASE, docs, web.",
+          "description": "Generalist IBM i agent: Db2 for i SQL, CL, docs, web.",
           "needs": [],
           "gated_by": null
         },
@@ -53,7 +53,7 @@
           "id": "ibmi-knowledge",
           "kind": "knowledge",
           "label": "IBM i Knowledge Base",
-          "description": "Curated IBM i documentation plus accumulated agent learnings.",
+          "description": "Accumulated agent learnings (learned-knowledge store).",
           "needs": [],
           "gated_by": null
         },
@@ -61,7 +61,7 @@
           "id": "security-knowledge",
           "kind": "knowledge",
           "label": "IBM i Security Knowledge",
-          "description": "Security attack vectors, severity rules, and findings.",
+          "description": "Security findings store; curated attack-vector and severity content is present only after the KB loader runs.",
           "needs": [],
           "gated_by": null
         },

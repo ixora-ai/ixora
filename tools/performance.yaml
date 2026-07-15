@@ -192,6 +192,8 @@ tools:
 
 toolsets:
   performance:
+    title: "Performance Tools"
+    description: "Read-only tools for monitoring IBM i system performance: CPU, memory pools, temporary storage, remote connections, HTTP server, system values, collection services, and active jobs."
     tools:
       - system_status
       - system_activity

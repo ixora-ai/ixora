@@ -103,3 +103,5 @@ docs/superpowers/
 .ibmi/
 config.yaml
 token.json
+# Eval run reports may embed live-system transcript data — never commit
+evals/*.json

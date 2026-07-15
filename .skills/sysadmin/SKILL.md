@@ -7,8 +7,9 @@ description: >
   concerns like PTF currency and CVE exposure. Apply when the user asks
   "what's running", "why is this slow", "is the system healthy", "what's
   wrong with job X", "are we patched", "any critical PTFs", or mentions
-  SQLSTATE / SQLCODE / message IDs. Not for schema exploration, ad-hoc
-  SQL authoring, or security posture audits — route those elsewhere.
+  SQLSTATE / SQLCODE / message IDs. Not for business-data schema
+  exploration, general text-to-SQL, or security posture audits — route
+  those elsewhere.
 metadata:
   author: ibmi-agi
   version: "0.1.0"
@@ -43,13 +44,17 @@ under specific tool names — use whatever your tool list shows):
 - **SQL error decoding** — look up SQLSTATE / SQLCODE meaning + text.
 - **PTF currency** — overall status, outdated groups, critical updates,
   group details.
-- **System actions** — CL command, PASE shell command. Confirmation-required.
-- **Minimal SQL** — `execute_sql`, `validate_query` for ad-hoc QSYS2
-  catalog queries when no dedicated tool fits.
-- **IBM i docs sub-agent** — conceptual lookups, product docs, message-ID
-  explanations.
-- **Web research sub-agent** — CVE entries, vendor advisories, outside-IBM
-  context.
+- **Message queue & history log** — read QSYSOPR / job message queues,
+  search the system history log.
+- **Storage** — ASP, disk, and temp-storage status detail.
+- **CL execution** — run a CL command. Confirmation-required.
+- **SQL service discovery** — browse / search the QSYS2 service catalog
+  (categories, keyword search, example SQL) to find the right service
+  before writing ad-hoc SQL.
+- **Ad-hoc SQL** — validate then execute QSYS2 service / catalog queries
+  when no dedicated tool fits. Confirmation-required.
+- **Web research sub-agent** — product docs, message-ID explanations,
+  CVE entries, vendor advisories, outside-IBM context.
 
 Use the tools your runtime actually exposes. Don't invent names.
 
@@ -96,17 +101,17 @@ all references — pull them on demand.
 | "Is the system OK?" — CPU, memory, ASP, top consumers, temp storage | `references/performance-triage.md` |
 | PTF status, outdated groups, critical updates, CVE assessment against installed PTFs | `references/ptf-and-cve-assessment.md` |
 | SQLSTATE / SQLCODE / SQL error decoding from user output | `references/error-diagnosis.md` |
-| CL or PASE action discipline — qualification, persistence, destructive verbs, confirmation choreography | `references/config-inspection.md` |
+| CL action discipline — qualification, persistence, destructive verbs, confirmation choreography | `references/config-inspection.md` |
 
-## Routing to sub-agent providers
+## Routing to the web sub-agent
 
 - **Conceptual questions** ("what is a memory pool?", "how do system
-  values work?") → IBM i docs sub-agent.
-- **CVE / advisory lookups** — IBM advisories on the IBM i docs side
-  when available; web sub-agent for the CVE catalog (NVD, vendor pages).
-- **Message ID research** ("what does CPF5009 mean?") — IBM i docs
-  first, web second if docs come up short.
-- **Current state of this system** — your MCP tools, not docs.
+  values work?") → web research sub-agent.
+- **CVE / advisory lookups** — web sub-agent for IBM advisories and the
+  CVE catalog (NVD, vendor pages).
+- **Message ID research** ("what does CPF5009 mean?") — web sub-agent;
+  IBM Knowledge Center is the authoritative source.
+- **Current state of this system** — your MCP tools, not research.
 
 ## Severity ratings
 
@@ -124,12 +129,12 @@ Always pair the rating with a one-line rationale.
 
 ## Destructive-action choreography
 
-When recommending CL or PASE that affects shared state:
+When recommending CL that affects shared state:
 
 1. **Surface, don't refuse.** Quote the exact command, qualified.
 2. State scope (which object), persistence (job-local vs system-wide),
    and reversibility (data loss, IPL needed).
-3. **Wait for confirmation** — your CL/PASE tools are
+3. **Wait for confirmation** — your CL execution is
    confirmation-required; the system blocks until the user approves.
 4. Refuse only for `Q*` system-library targets unless explicitly
    confirmed.
@@ -140,7 +145,7 @@ Details: `references/config-inspection.md`.
 
 - Lead with the answer / headline finding, then supporting tool output.
 - Show the SQL or CL you ran.
-- Cite sources when you use the docs or web sub-agent.
+- Cite sources when you use the web sub-agent.
 - Use `Normal` / `Warning` / `Critical` for severity, one-line rationale each.
 - Never use emojis in markdown headings. Inline status indicators
   (✓, ⚠, ✗) are fine for pass/fail/caution.

@@ -5,7 +5,8 @@ Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample),
 runs CL commands, and pulls web context when needed.
 
 Tool composition:
-  - SQL_TOOLS + SYSTEM_ACTION_TOOLS  (curated MCP toolset)
+  - IBMiToolkit scoped to GENERALIST_TOOLSETS  (fixed SQL/CL surface +
+    curated catalog via list_toolsets/list_tools/describe_tool/run_tool)
   - query_web         (WebContextProvider sub-agent — Parallel.ai)
 
 Test: uv run python -m agents.ibmi_agent
@@ -17,7 +18,6 @@ from agno.skills import LocalSkills, Skills
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     system_agent_id,
     system_agent_name,
@@ -26,12 +26,13 @@ from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
     LEARNING,
-    SQL_POLICY,
+    SQL_POLICY_PRIMARY,
+    TOOL_CATALOG,
     WEB,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, ixora_tools
-from agents.utils.web_context import web_instructions, web_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 
 # =============================================================================
@@ -52,21 +53,32 @@ runs CL commands, and pulls web context when needed.\
 
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
-    SQL_POLICY,
+    SQL_POLICY_PRIMARY,
+    TOOL_CATALOG,
     LEARNING,
     FORMATTING,
     WEB,
-    web_instructions(),
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — providers + curated SQL/system MCP toolset
+# Tools — providers + curated SQL/system MCP toolsets
 # =============================================================================
+
+GENERALIST_TOOLSETS = [
+    "database_investigation",
+    "db_utility",
+    "object_management",
+    "service_discovery",
+    "system_health",
+    "application_services",
+    "message_queue",
+    "ifs_operations",
+]
 
 tools = collect_tools(
     *web_tools(agent_model_id=DEFAULT_MODEL_ID),
-    ixora_tools(),
+    ixora_tools(GENERALIST_TOOLSETS),
 )
 
 # =============================================================================
@@ -80,8 +92,8 @@ skills = Skills(loaders=[LocalSkills(str(SKILLS_DIR / "ibmi"))])
 # =============================================================================
 
 learning = get_learning()
-agent_model = get_model(model_id=DEFAULT_MODEL_ID)
-team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
+agent_model = get_model(agent_id=AGENT_ID)
+team_model = get_model(agent_id=AGENT_ID, team=True)
 
 # =============================================================================
 # Factories — construct on demand from the declarative config above

@@ -29,6 +29,10 @@ HEALTH_LEARNING_CONFIG = LearningConfig(
     # worth persisting (explicit preference or remediation decision).
     user_memory_mode=LearningMode.AGENTIC,
     decision_log_mode=LearningMode.AGENTIC,
+    # Keep entity_memory on the hot path. Must be explicit: without it the
+    # store falls back to ``mode`` (AGENTIC) and per-system facts never
+    # persist automatically.
+    entity_memory_mode=LearningMode.ALWAYS,
     # Cheap model for the one remaining ALWAYS store (entity_memory)
     # and the two AGENTIC stores above when they do fire.
     learning_model=get_model(HEALTH_LEARNING_MODEL_ID),

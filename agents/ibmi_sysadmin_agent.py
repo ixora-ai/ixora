@@ -4,13 +4,17 @@ IBM i Sys Admin Agent
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors,
 performance issues, and configuration concerns (PTFs, CVEs, hardware,
 software). Combines curated YAML-defined MCP toolsets with a web context
-provider. No text-to-SQL or schema exploration tools — the generalist
-IBM i Agent owns that surface.
+provider, plus ad-hoc SQL scoped to operational QSYS2 services. Business-data
+schema exploration and general text-to-SQL belong to the generalist
+IBM i Agent.
 
 Tool composition:
   - performance, job_management, troubleshooting, ptf_management,
-    system_actions toolsets (~19 MCP tools)
-  - execute_sql, validate_query (minimal SQL for ad-hoc QSYS2 queries)
+    message_queue, storage_management, service_discovery, and the
+    sysadmin_* service-catalog toolsets — reached via
+    list_tools → describe_tool → run_tool
+  - fixed toolkit surface: discover_services, validate_sql,
+    validate_and_run_sql (ad-hoc QSYS2 queries), run_cl (remediation)
   - query_web        (WebContextProvider — Parallel.ai)
 
 Test: uv run python -m agents.ibmi_sysadmin_agent
@@ -22,7 +26,6 @@ from agno.skills import LocalSkills, Skills
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
     DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     system_agent_id,
     system_agent_name,
@@ -32,12 +35,13 @@ from agents.utils.common import (
     FORMATTING,
     GUARDRAILS,
     LEARNING,
-    SQL_POLICY,
+    SQL_POLICY_PRIMARY,
+    TOOL_CATALOG,
     WEB,
     build_instructions,
 )
 from agents.utils.toolsets import collect_tools, ixora_tools
-from agents.utils.web_context import web_instructions, web_tools
+from agents.utils.web_context import web_tools
 from learning import get_learning
 from learning.schemas.health import HEALTH_LEARNING_CONFIG
 
@@ -52,8 +56,9 @@ DESCRIPTION = """\
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors, \
 performance issues, and configuration concerns (PTFs, CVEs, hardware, \
 software). Uses curated YAML-defined MCP toolsets plus a web research \
-sub-agent. Does NOT do schema exploration or text-to-SQL — route \
-those to the IBM i Agent.\
+sub-agent, and writes ad-hoc SQL scoped to operational QSYS2 services. \
+Route business-data schema exploration and general text-to-SQL to the \
+IBM i Agent.\
 """
 
 # =============================================================================
@@ -63,24 +68,31 @@ those to the IBM i Agent.\
 INSTRUCTIONS = build_instructions(
     GUARDRAILS,
     DOMAIN_RULES,
-    SQL_POLICY,
+    SQL_POLICY_PRIMARY,
+    TOOL_CATALOG,
     LEARNING,
     FORMATTING,
     WEB,
-    web_instructions(),
     agent_id=AGENT_ID,
 )
 
 # =============================================================================
-# Tools — curated MCP toolsets + minimal SQL + docs/web providers
+# Tools — curated MCP toolsets + ad-hoc QSYS2 SQL + web provider
 # =============================================================================
+# system_actions is deliberately absent: its only tool (execute_cl_command)
+# is write-capable and refused by run_tool — CL execution goes through run_cl.
 
 SYSADMIN_TOOLSETS = [
     "performance",
     "job_management",
     "troubleshooting",
     "ptf_management",
-    "system_actions",
+    "message_queue",
+    "storage_management",
+    "service_discovery",
+    "sysadmin_discovery",
+    "sysadmin_browse",
+    "sysadmin_search",
 ]
 
 tools = collect_tools(
@@ -99,8 +111,8 @@ skills = Skills(loaders=[LocalSkills(str(SKILLS_DIR / "sysadmin"))])
 # =============================================================================
 
 learning = get_learning(HEALTH_LEARNING_CONFIG)
-agent_model = get_model(model_id=DEFAULT_MODEL_ID)
-team_model = get_model(model_id=DEFAULT_TEAM_MODEL_ID)
+agent_model = get_model(agent_id=AGENT_ID)
+team_model = get_model(agent_id=AGENT_ID, team=True)
 
 # =============================================================================
 # Agent Instance

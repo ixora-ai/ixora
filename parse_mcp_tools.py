@@ -76,6 +76,11 @@ def parse_yaml_tools(
         print(f"Warning: No YAML files found in {tools_dir}", file=sys.stderr)
         return toolsets, all_errors
 
+    # Pass 1: parse + validate every file, and build a corpus-wide tool
+    # metadata index so toolsets can reference tools defined in other files.
+    parsed_files: list[tuple[Path, dict]] = []
+    tool_meta_lookup: dict[str, dict[str, Any]] = {}
+    defined_tools: set[str] = set()
     for yaml_file in yaml_files:
         try:
             data = yaml.safe_load(yaml_file.read_text())
@@ -94,18 +99,14 @@ def parse_yaml_tools(
             file_errors = validate_yaml_file(data, schema, yaml_file.name)
             all_errors.extend(file_errors)
 
-        # Extract toolsets regardless of validation (still useful to see what's there)
-        file_toolsets = data.get("toolsets", {})
-        if not isinstance(file_toolsets, dict):
-            continue
+        parsed_files.append((yaml_file, data))
 
-        # Build per-tool metadata lookup from the tools section
         file_tools = data.get("tools", {})
-        tool_meta_lookup: dict[str, dict[str, Any]] = {}
         if isinstance(file_tools, dict):
             for tname, tdef in file_tools.items():
                 if not isinstance(tdef, dict):
                     continue
+                defined_tools.add(tname)
                 meta: dict[str, Any] = {}
                 if "description" in tdef:
                     meta["description"] = tdef["description"]
@@ -117,6 +118,14 @@ def parse_yaml_tools(
                 if meta:
                     tool_meta_lookup[tname] = meta
 
+    # Pass 2: extract toolsets, resolving tool metadata against the global
+    # index and failing the build on references to tools defined nowhere.
+    for yaml_file, data in parsed_files:
+        # Extract toolsets regardless of validation (still useful to see what's there)
+        file_toolsets = data.get("toolsets", {})
+        if not isinstance(file_toolsets, dict):
+            continue
+
         for toolset_name, toolset_def in file_toolsets.items():
             if not isinstance(toolset_def, dict):
                 continue
@@ -126,6 +135,13 @@ def parse_yaml_tools(
             tools_list = [
                 t for t in tools_list if isinstance(t, str) and not t.startswith("#")
             ]
+
+            for t in tools_list:
+                if t not in defined_tools:
+                    all_errors.append(
+                        f"{yaml_file.name}: Toolset '{toolset_name}' references "
+                        f"tool '{t}' not defined in any YAML file"
+                    )
 
             entry: dict[str, Any] = {
                 "tools": tools_list,

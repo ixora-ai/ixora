@@ -1,6 +1,6 @@
 # IBM i conventions
 
-Foundation knowledge. Apply across SQL, CL, and PASE work.
+Foundation knowledge. Apply across SQL and CL work.
 
 ## Names — the 10-char/long-name dual surface
 

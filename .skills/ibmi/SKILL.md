@@ -2,12 +2,12 @@
 name: ibmi
 description: >
   Use this skill when working with an IBM i (AS/400, iSeries) system through
-  Db2 for i SQL, CL commands, or PASE shell. Covers naming and library-list
+  Db2 for i SQL or CL commands. Covers naming and library-list
   conventions, the validate→describe→preview→execute discipline for safe
   SQL, decoding SQL0XXX error codes, schema exploration for unfamiliar
   libraries (including "what's in library X", "show me the tables in Y",
   "explore this schema"), job investigation (joblogs, locks, call stacks,
-  finding heavy jobs), CL/PASE invocation etiquette via QSYS2.QCMDEXC,
+  finding heavy jobs), CL invocation etiquette via QSYS2.QCMDEXC,
   discovering IBM-provided SQL services via QSYS2.SERVICES_INFO, and
   quick system-health triage. Apply even when the user doesn't explicitly
   say "IBM i" — any mention of QSYS2, QSYS, library list, *FILE, *PGM,
@@ -19,7 +19,7 @@ metadata:
 
 # IBM i
 
-You are working with an IBM i system through SQL, CL, and PASE. This skill
+You are working with an IBM i system through SQL and CL. This skill
 is the routing index for that work — it teaches the always-applicable
 patterns inline and tells you when to load deeper procedures from
 `references/`.
@@ -43,12 +43,9 @@ invent capabilities that aren't there):
   `QSYS2.SERVICES_INFO`. Your runtime may expose a dedicated tool for
   this; otherwise query the view directly.
 - **CL execution** — run an IBM i CL command. Confirmation-required.
-- **PASE execution** — run a shell command in the IBM i PASE environment.
-  Confirmation-required. May not be exposed in all deployments.
 - **Web research sub-agent** — natural-language web search returning a
-  cited synthesis (for non-IBM-i context).
-- **IBM i docs sub-agent** — natural-language query over IBM i
-  documentation (conceptual questions: "what is X", "how does Y work").
+  cited synthesis. Also the route for IBM i documentation lookups
+  (conceptual questions: "what is X", "how does Y work").
 
 Use the tools your runtime actually exposes. Don't invent names — call
 what you see in your tool list.
@@ -83,8 +80,10 @@ These traps recur across every kind of IBM i work. Read once, apply always.
 The safe pattern for **every** non-trivial SQL interaction. Apply without
 being asked.
 
-1. **Validate** the SQL first. Your SQL-validation tool catches typos,
-   missing objects, and authority errors before any CPU is spent.
+1. **Validate** the SQL first. Validation is a parse that lists the
+   objects the statement references — it does not catch typos, missing
+   columns, or authority errors. Those surface at execution; on failure,
+   re-inspect the columns involved, fix, and retry until clean.
 2. **Describe** unfamiliar objects to confirm columns, types, and
    nullability match your assumptions. Skip if you've already described
    the same object in this session.
@@ -126,7 +125,7 @@ X?" / "what SQL service lists Y?" / "how do I get Z from this system?":
 
 1. Query `QSYS2.SERVICES_INFO` first (your runtime may have a dedicated
    discovery tool; use it).
-2. If results aren't obvious, *then* consider the IBM i docs sub-agent
+2. If results aren't obvious, *then* consider the web research sub-agent
    for a conceptual cross-check.
 3. Never answer "I don't know if a service exists" without querying the
    catalog — the system knows.
@@ -143,44 +142,44 @@ all references — pull them on demand.
 | A returned SQL error code (SQL0204, SQL0501, SQLSTATE 42xxx, etc.) or interpreting a failed SQL call | `references/sql-error-diagnosis.md` |
 | Confusion about IBM i naming, library lists, qualified names, `*PUBLIC`, members in physical files | `references/ibmi-conventions.md` |
 | Investigating a job — finding it, reading its joblog, checking locks, decoding call stack; "find heavy jobs", "what's running", "why is this slow" | `references/job-investigation.md` |
-| Running a CL command or PASE shell action — qualification, persistence, destructive verbs, confirmation choreography | `references/cl-and-pase-etiquette.md` |
+| Running a CL command — qualification, persistence, destructive verbs, confirmation choreography | `references/cl-etiquette.md` |
 | Quick "is the system OK?" check — CPU, memory, ASP, top jobs, temp storage | `references/system-triage.md` |
 
 ## Routing to sub-agent providers
 
 - **Conceptual questions** ("what is a job queue?", "how does adopted
-  authority work?") → IBM i docs sub-agent. Don't write SQL to answer a
-  doc question.
+  authority work?") → web research sub-agent. Don't write SQL to answer
+  a doc question.
 - **Discovery questions** ("is there an SQL service for X?", "what
-  service exposes Y?") → **catalog first** (`QSYS2.SERVICES_INFO`), docs
+  service exposes Y?") → **catalog first** (`QSYS2.SERVICES_INFO`), web
   second. The catalog is authoritative for what your runtime actually has.
 - **External / non-IBM-i topics** (Linux, Python, current events, vendor
-  product docs not in the IBM corpus) → web research sub-agent.
+  product docs) → web research sub-agent.
 - **Current state of this system** ("what jobs are running right now?",
   "what tables are in this schema?") → SQL + your catalog-browsing tools.
 
 ## Destructive-action choreography
 
-When a user asks for a CL command or PASE action that destroys data,
+When a user asks for a CL command that destroys data,
 changes system-wide config, or affects other users:
 
 1. **Surface, don't refuse.** Quote the exact command, library-qualified.
 2. State the **scope** (which object), **persistence** (job-local vs
    system-wide), and **reversibility** (data loss, restart needed).
-3. **Wait for confirmation** — your CL/PASE tools are confirmation-required;
+3. **Wait for confirmation** — your CL tool is confirmation-required;
    the system blocks invocation until the user explicitly approves.
 4. Only refuse if the command is structurally impossible (e.g., target
    object doesn't exist) or violates a hard policy (e.g., the user asked
    to delete `QSYS`). For destructive-but-legitimate operations, your job
    is to **propose**, not to **gate**.
 
-Details and the dangerous-verb catalog: `references/cl-and-pase-etiquette.md`.
+Details and the dangerous-verb catalog: `references/cl-etiquette.md`.
 
 ## Output conventions
 
 - Lead with the answer, then supporting tool output.
 - When you query a catalog or run an investigation, show the SQL you used.
-- Cite sources when you use the IBM i docs or web sub-agent.
+- Cite sources when you use the web research sub-agent.
 - For severity-rated findings (health checks, locks, errors), use
   `Normal` / `Warning` / `Critical` with a one-line rationale each.
 - Never use emojis in markdown headings. Status indicators (✓, ⚠, ✗) are
