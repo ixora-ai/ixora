@@ -2091,6 +2091,8 @@
       "active_job_info"
     ],
     "source": "performance.yaml",
+    "title": "Performance Tools",
+    "description": "Read-only tools for monitoring IBM i system performance: CPU, memory pools, temporary storage, remote connections, HTTP server, system values, collection services, and active jobs.",
     "tool_metadata": {
       "system_status": {
         "description": "First-call system health check. Returns CPU utilization (total,\ninteractive, batch, database), main storage size and usage, system\nASP capacity, active job counts, and temporary storage consumption.\nUse as the starting point before drilling into memory_pools or\nactive_job_info for specifics. See also: system_activity for\nreal-time per-pool breakdowns.\n",
@@ -2479,6 +2481,9 @@
           }
         ],
         "readOnlyHint": true
+      },
+      "list_service_categories": {
+        "description": "Summarize all SQL Service categories with service counts.\nStarting point for exploring available IBM i services. Returns\ncategory name and count, sorted by highest count. Use before\nlist_services_by_category to pick a category to drill into.\n"
       }
     }
   },
