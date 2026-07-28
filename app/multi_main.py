@@ -7,10 +7,10 @@ Each instance can have its own deployment selection while sharing storage.
 from __future__ import annotations
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
+from app.cors import add_cors
 from app.factory import create_agent_os
 from app.instances import InstancesConfigError, load_multi_instance_config
 from app.models_router import install_models_routes
@@ -36,13 +36,7 @@ app = FastAPI(
 # Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 app.add_middleware(APIKeyAuthMiddleware)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.runtime.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+add_cors(app, settings.runtime.cors_origins)
 app.include_router(auth_router)
 
 # Only expose connection management endpoints when multi-user auth is enabled
