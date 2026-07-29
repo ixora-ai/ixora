@@ -1,9 +1,58 @@
-"""CORS repair for AgentOS entry points."""
+"""CORS setup and repair for AgentOS entry points."""
 
 from __future__ import annotations
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+
+def _add_wildcard_cors(app: FastAPI) -> None:
+    """Wildcard CORS that credentialed clients can use.
+
+    ``allow_origin_regex`` makes Starlette echo the exact requesting origin
+    (plus ``Vary: Origin``) on every response instead of sending a literal
+    ``*``, which browsers reject whenever the request carries credentials —
+    os.agno.com sends credentialed requests, so the out-of-the-box
+    ``CORS_ORIGINS=*`` must echo.
+
+    Reflecting any origin with credentials enabled is safe here: ixora has
+    no cookie or session auth for a hostile page to ride — auth is
+    Authorization-header API keys, which browsers never attach cross-origin
+    — so this grants nothing beyond what a literal ``*`` already did.
+    Deployments that need origin lockdown set an explicit CORS_ORIGINS list.
+    """
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=".*",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["*"],
+    )
+
+
+def add_cors(app: FastAPI, origins: list[str]) -> None:
+    """Install the CORS middleware for the configured ``CORS_ORIGINS``.
+
+    Wildcard: echo any origin with credentials enabled (see
+    ``_add_wildcard_cors``). Explicit list: allow exactly those origins
+    with credentials enabled. Explicit lists need no wildcard repair, but
+    only ``app.main`` gets Agno's defaults merged in (``AgentOS.get_app()``
+    rewrites that app in place). ``app.multi_main``'s parent app is never
+    rewritten, and its CORS middleware answers preflights before any
+    mounted instance — an explicit list must itself name every UI origin,
+    including https://os.agno.com.
+    """
+    if "*" in origins:
+        _add_wildcard_cors(app)
+        return
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 def restore_wildcard_cors(app: FastAPI, origins: list[str]) -> None:
@@ -16,10 +65,6 @@ def restore_wildcard_cors(app: FastAPI, origins: list[str]) -> None:
     Agno allowlist, so browsers block every other UI origin (e.g. the
     ixora-cli UI on http://localhost:13000). Explicit origins survive the
     merge, so only the wildcard case needs repair.
-
-    Credentials stay disabled here: browsers reject
-    ``Access-Control-Allow-Origin: *`` on credentialed requests, and the UIs
-    authenticate with Authorization headers, not cookies.
     """
     if "*" not in origins:
         return
@@ -28,11 +73,4 @@ def restore_wildcard_cors(app: FastAPI, origins: list[str]) -> None:
         m for m in app.user_middleware if m.cls is not CORSMiddleware
     ]
     app.middleware_stack = None
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-        expose_headers=["*"],
-    )
+    _add_wildcard_cors(app)

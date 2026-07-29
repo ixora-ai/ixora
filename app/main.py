@@ -11,24 +11,16 @@ Run:
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.agents_builder_router import agents_builder_router
-from app.cors import restore_wildcard_cors
+from app.cors import add_cors, restore_wildcard_cors
 from app.factory import create_agent_os
 from app.models_router import install_models_routes
 from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 from config import settings
-
-
-def _cors_settings() -> tuple[list[str], bool]:
-    """Parse CORS_ORIGINS into (origins, allow_credentials)."""
-    origins = settings.runtime.cors_origins
-    allow_credentials = origins != ["*"]
-    return origins, allow_credentials
 
 
 # ============================================================================
@@ -39,14 +31,7 @@ base_app = FastAPI()
 # Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 base_app.add_middleware(APIKeyAuthMiddleware)
 
-_cors_origins, _allow_credentials = _cors_settings()
-base_app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins,
-    allow_credentials=_allow_credentials,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+add_cors(base_app, settings.runtime.cors_origins)
 base_app.include_router(auth_router)
 
 base_app.include_router(connections_router)
