@@ -109,9 +109,12 @@ Click the endpoint selector in the top bar, press `+`, enter `localhost:8000`, a
 
 Your machine must be reachable from the browser (use your LAN IP, not `localhost`).
 
-1. On [os.agno.com](https://os.agno.com): add endpoint `http://<your-ip>:8000`
-2. Set CORS in `.env`: `CORS_ORIGINS=https://os.agno.com` (or `*` for dev)
-3. Restart: `docker compose restart agentos-api`
+On [os.agno.com](https://os.agno.com): add endpoint `http://<your-ip>:8000`.
+
+No CORS setup needed: the default `CORS_ORIGINS=*` echoes any origin with
+credentials enabled, so os.agno.com connects out of the box. Only set an
+explicit `CORS_ORIGINS` list to lock the API down — it must then include every
+UI origin you use, and it blocks UI access via other LAN IPs or remapped ports.
 
 <details>
 <summary>Environment variables and compose profiles</summary>

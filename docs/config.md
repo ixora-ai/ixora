@@ -115,7 +115,7 @@ Requires `AUTH_ENABLED=true`. Run `uv run setup-auth` to generate all values.
 | Variable | Default | Contexts | Description | Example | Consumed by |
 |---|---|---|---|---|---|
 | `LOG_LEVEL` | `INFO` | local · railway | Controls Agno, team/workflow, and uvicorn log levels. Also sets the MCP server log level. On Railway, both services are pinned to `ERROR`/`error` by default via `scripts/railway_up.sh` — override per-service as needed. | `INFO` | `app/factory.py`, uvicorn, ibmi-mcp-server |
-| `CORS_ORIGINS` | `*` | local · railway · cli | Comma-separated allowlist for the agentos-api FastAPI CORS middleware. The default `*` echoes any requesting origin with credentials enabled, so local UIs (any host/port) and os.agno.com work without configuration. An explicit list locks the API down to exactly those origins (plus Agno's defaults) and must include every UI origin you use. | `https://os.agno.com,https://ui.example.com` | `app/cors.py` via `app/main.py`, `app/multi_main.py` |
+| `CORS_ORIGINS` | `*` | local · railway · cli | Comma-separated allowlist for the agentos-api FastAPI CORS middleware. The default `*` echoes any requesting origin with credentials enabled, so local UIs (any host/port) and os.agno.com work without configuration. An explicit list locks the API down to exactly those origins and must include every UI origin you use — only `app/main.py` additionally merges in Agno's default origins; `app/multi_main.py` serves the list as-is. | `https://os.agno.com,https://ui.example.com` | `app/cors.py` via `app/main.py`, `app/multi_main.py` |
 
 ### Optional Integrations
 
