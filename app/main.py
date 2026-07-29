@@ -17,7 +17,6 @@ import app._startup as _startup  # noqa: F401  # Early-boot patches and log conf
 from app.agents_builder_router import agents_builder_router
 from app.cors import restore_wildcard_cors
 from app.factory import create_agent_os
-from app.mcp_async import register_async_tools
 from app.models_router import install_models_routes
 from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
@@ -68,7 +67,7 @@ agent_os, _deployment = create_agent_os(
     deployment_config_path=deployment_config_path,
     app_config_path=str(Path(__file__).parent / "config/app.yaml"),
     tracing=True,
-    enable_mcp_server=True,
+    mcp_server=True,
     a2a_interface=a2a_interface,
     scheduler=scheduler,
     scheduler_base_url=settings.runtime.scheduler_base_url,
@@ -83,16 +82,6 @@ restore_wildcard_cors(app, settings.runtime.cors_origins)
 # Replace Agno's GET /models (drops agent + team-member models) and add the
 # runtime model-override PATCH routes.
 install_models_routes(app, agent_os)
-
-# Extend Agno's MCP server with async kickoff + poll + cancel tools so MCP
-# clients with short per-call timeouts (e.g. Langflow, 30s) can still drive
-# long-running IBM i agents to completion. `_mcp_app` is populated inside
-# get_app(); registering after get_app() but before uvicorn starts serving
-# guarantees the new tools are visible to the first tools/list request.
-assert agent_os._mcp_app is not None, (
-    "MCP app must be initialised before registering async tools"
-)
-register_async_tools(agent_os._mcp_app.state.fastmcp_server, agent_os)
 
 if __name__ == "__main__":
     agent_os.serve(

@@ -1,31 +1,43 @@
-"""Async kickoff / poll / cancel MCP tools.
+"""Async kickoff / poll MCP tools.
 
-Registers five tools on the live FastMCP instance owned by Agno's `AgentOS`:
+Four custom tools registered on Agno's AgentOS MCP server through
+``MCPServerConfig(tools=...)`` (see ``app/factory.py``):
 
 - ``run_agent_async``   kickoff; returns ``run_id`` immediately
 - ``run_team_async``    kickoff; returns ``run_id`` immediately
 - ``get_run_status``    lightweight poll (status only, no content)
-- ``get_run_result``    fetch the full ``RunOutput`` once a run is terminal
-- ``cancel_run``        cooperative cancellation via Agno's cancellation manager
+- ``get_run_result``    full ``RunOutput`` once a run is terminal, or the
+                        unresolved requirements when the run is PAUSED
+                        (human-in-the-loop confirmation)
 
-Each tool is thin — the heavy lifting (DB persistence, status transitions,
-cancellation) is already implemented in Agno; we just surface it over MCP.
+Each tool is thin — the heavy lifting (DB persistence, status transitions)
+is already implemented in Agno; we just surface it over MCP. Cancellation
+and HITL continuation are NOT re-implemented here: agno 2.8's built-in
+``cancel_run`` and ``continue_run`` tools cover both, and the kickoff
+payloads return the ``session_id`` + component id they require.
+
+``MCPServerConfig`` must be built before ``AgentOS`` is constructed, but the
+tools need the constructed instance to resolve agents and teams — so
+:func:`build_async_tools` returns closures over a holder plus a binder the
+factory calls immediately after ``AgentOS(...)`` returns. One holder per
+AgentOS instance keeps multi-instance deployments (``app.multi_main``)
+routing to the right OS.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from agno.agent import Agent
+from agno.os.mcp_results import trimmed_structured_content
 from agno.os.utils import get_agent_by_id, get_team_by_id
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
-from agno.run.cancel import acancel_run
 from agno.team import Team
+from agno.utils.serialize import json_serializer
 
 if TYPE_CHECKING:
     from agno.os import AgentOS
-    from fastmcp import FastMCP
 
 
 # Poll intervals surfaced in kickoff responses. Agents generally run shorter
@@ -58,31 +70,39 @@ def _has_content(run: RunOutput) -> bool:
     return False
 
 
-def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
-    """Register the five async-run tools on ``server``.
+def build_async_tools() -> Tuple[List[Callable[..., Any]], Callable[["AgentOS"], None]]:
+    """Build the four async-run tools plus a binder for the AgentOS instance.
 
-    Must run before the first HTTP request reaches ``/mcp``. Called from
-    ``app/main.py`` immediately after ``create_agent_os`` returns, which
-    guarantees registration happens on the same FastMCP instance that Agno
-    mounted and before the Starlette lifespan has opened the app.
+    Returns ``(tools, bind)``. Pass ``tools`` to ``MCPServerConfig(tools=...)``
+    and call ``bind(agent_os)`` right after ``AgentOS(...)`` returns; the
+    tools raise if used before binding.
+
+    The ``user_id`` parameter on the kickoff tools is filled by AgentOS with
+    the authenticated caller's id and hidden from the client-facing schema
+    (agno's custom-tool identity injection) — clients cannot pass or spoof it.
     """
+    holder: Dict[str, "AgentOS"] = {}
 
-    @server.tool(
-        name="run_agent_async",
-        description=(
-            "Start an agent run in the background and return a run_id immediately. "
-            "Use get_run_status to poll and get_run_result to fetch the final output. "
-            "Designed for MCP clients whose per-call timeout is shorter than a typical agent run."
-        ),
-        tags={"async-run"},
-    )
+    def _os() -> "AgentOS":
+        agent_os = holder.get("os")
+        if agent_os is None:
+            raise RuntimeError(
+                "async MCP tools invoked before bind(agent_os) — factory bug"
+            )
+        return agent_os
+
     async def run_agent_async(
         agent_id: str,
         message: str,
         user_id: Optional[str] = None,
         session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        agent = get_agent_by_id(agent_id, os.agents)
+        """Start an agent run in the background and return a run_id immediately.
+        Use get_run_status to poll and get_run_result to fetch the final output —
+        or, if the run pauses for tool confirmation, the pending requirements to
+        resolve via the continue_run tool. Designed for MCP clients whose
+        per-call timeout is shorter than a typical agent run."""
+        agent = get_agent_by_id(agent_id, _os().agents)
         if agent is None or not isinstance(agent, Agent):
             raise ValueError(f"Agent {agent_id!r} not found")
 
@@ -101,22 +121,17 @@ def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
             "suggested_poll_interval_seconds": _AGENT_POLL_SECONDS,
         }
 
-    @server.tool(
-        name="run_team_async",
-        description=(
-            "Start a team run in the background and return a run_id immediately. "
-            "Use get_run_status to poll and get_run_result to fetch the final output. "
-            "Teams coordinate multiple agents and typically run longer than single agents."
-        ),
-        tags={"async-run"},
-    )
     async def run_team_async(
         team_id: str,
         message: str,
         user_id: Optional[str] = None,
         session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        team = get_team_by_id(team_id, os.teams)
+        """Start a team run in the background and return a run_id immediately.
+        Use get_run_status to poll and get_run_result to fetch the final output
+        (or the pending confirmation requirements when PAUSED). Teams coordinate
+        multiple agents and typically run longer than single agents."""
+        team = get_team_by_id(team_id, _os().teams)
         if team is None or not isinstance(team, Team):
             raise ValueError(f"Team {team_id!r} not found")
 
@@ -135,22 +150,17 @@ def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
             "suggested_poll_interval_seconds": _TEAM_POLL_SECONDS,
         }
 
-    @server.tool(
-        name="get_run_status",
-        description=(
-            "Return just the status of a previously-started background run. "
-            "Cheap by design: never returns the RunOutput content. "
-            "Call get_run_result once status is COMPLETED, ERROR, or CANCELLED."
-        ),
-        tags={"async-run"},
-    )
     async def get_run_status(
         run_id: str,
         session_id: str,
         component_type: str,
         component_id: str,
     ) -> Dict[str, Any]:
-        run = await _load_run(os, run_id, session_id, component_type, component_id)
+        """Return just the status of a previously-started background run.
+        Cheap by design: never returns the RunOutput content. Call
+        get_run_result once status is COMPLETED, ERROR, CANCELLED — or PAUSED,
+        which returns the requirements to resolve via continue_run."""
+        run = await _load_run(_os(), run_id, session_id, component_type, component_id)
         return {
             "run_id": run_id,
             "status": _status_value(run.status),
@@ -158,44 +168,53 @@ def register_async_tools(server: "FastMCP", os: "AgentOS") -> None:
             "created_at": run.created_at,
         }
 
-    @server.tool(
-        name="get_run_result",
-        description=(
-            "Return the full RunOutput of a background run once it is terminal "
-            "(COMPLETED, ERROR, or CANCELLED). Raises if the run is still running "
-            "so the client doesn't fetch a partial payload mid-flight."
-        ),
-        tags={"async-run"},
-    )
     async def get_run_result(
         run_id: str,
         session_id: str,
         component_type: str,
         component_id: str,
-    ) -> RunOutput:
-        run = await _load_run(os, run_id, session_id, component_type, component_id)
+    ) -> Dict[str, Any]:
+        """Return the full RunOutput of a background run once it is terminal
+        (COMPLETED, ERROR, or CANCELLED). A PAUSED run returns its unresolved
+        requirements instead — resolve each one (e.g. set "confirmation": true)
+        and pass them to the built-in continue_run tool with this run_id,
+        session_id, and component id. Raises while the run is still executing
+        so the client doesn't fetch a partial payload mid-flight."""
+        run = await _load_run(_os(), run_id, session_id, component_type, component_id)
+        if getattr(run, "is_paused", False):
+            # Same serialization the built-in run tools use for PAUSED results,
+            # so the requirements round-trip into continue_run unchanged.
+            payload = trimmed_structured_content(run)
+            payload.update(
+                {
+                    "component_type": component_type,
+                    "component_id": component_id,
+                    "hint": (
+                        "Run paused for human-in-the-loop resolution. Resolve "
+                        "each requirement (e.g. set 'confirmation': true or "
+                        "false) and call continue_run with run_id, session_id, "
+                        f"{component_type}_id, and the resolved requirements."
+                    ),
+                }
+            )
+            return payload
         status = (
             run.status if isinstance(run.status, RunStatus) else RunStatus(run.status)
         )
         if status not in _TERMINAL_STATUSES:
             raise ValueError(
                 f"Run {run_id} is {_status_value(run.status)}; call get_run_result "
-                "only after status is COMPLETED, ERROR, or CANCELLED."
+                "only after status is COMPLETED, ERROR, CANCELLED, or PAUSED."
             )
-        return run
+        # Canonical agno serialization; json round-trip clears datetimes/enums.
+        import json
 
-    @server.tool(
-        name="cancel_run",
-        description=(
-            "Signal cooperative cancellation for a background run. Agno's "
-            "cancellation manager is keyed by run_id alone, so no component lookup "
-            "is required. The next get_run_status call will reflect the cancelled state."
-        ),
-        tags={"async-run"},
-    )
-    async def cancel_run(run_id: str) -> Dict[str, Any]:
-        cancelled = await acancel_run(run_id)
-        return {"run_id": run_id, "cancelled": bool(cancelled)}
+        return json.loads(json.dumps(run.to_dict(), default=json_serializer))
+
+    def bind(agent_os: "AgentOS") -> None:
+        holder["os"] = agent_os
+
+    return [run_agent_async, run_team_async, get_run_status, get_run_result], bind
 
 
 async def _load_run(

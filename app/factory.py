@@ -98,7 +98,7 @@ def create_agent_os(
     deployment_config_path: str | Path | None,
     app_config_path: str | Path | None = None,
     tracing: bool = True,
-    enable_mcp_server: bool = True,
+    mcp_server: bool = True,
     a2a_interface: bool = False,
     scheduler: bool = False,
     scheduler_base_url: str | None = None,
@@ -136,6 +136,28 @@ def create_agent_os(
         else str(Path(__file__).parent / "config/app.yaml")
     )
 
+    # MCP server: agno 2.8's MCPServerConfig registers our custom async tools
+    # alongside the 8 built-ins (run/continue/cancel + read-only sessions) on
+    # the same /mcp mount, auth, and lifespan — the supported path, replacing
+    # the old post-get_app() splice onto the private fastmcp instance. The
+    # tools need the constructed AgentOS, so they're bound right after
+    # AgentOS(...) returns.
+    mcp_config: object = False
+    bind_async_tools = None
+    if mcp_server:
+        from agno.os.config import MCPServerConfig
+
+        from app.mcp_async import build_async_tools
+
+        async_tools, bind_async_tools = build_async_tools()
+        mcp_config = MCPServerConfig(
+            tools=async_tools,
+            # Container-to-container MCP clients arrive with Host
+            # "agentos-api:8000"; the open-server default is localhost-only
+            # (DNS-rebinding guard). Localhost stays allowed implicitly.
+            allowed_hosts=["agentos-api"],
+        )
+
     kwargs: dict[str, object] = {
         "name": name,
         "tracing": tracing,
@@ -146,7 +168,7 @@ def create_agent_os(
         "workflows": deployment.workflows,
         "knowledge": deployment.knowledge,
         "config": config_path,
-        "enable_mcp_server": enable_mcp_server,
+        "mcp_server": mcp_config,
         "a2a_interface": a2a_interface,
         # Start the agno cron scheduler poller (off by default; only the
         # single-instance app.main entrypoint opts in). scheduler_base_url is
@@ -162,5 +184,16 @@ def create_agent_os(
     if base_app is not None:
         kwargs["base_app"] = base_app
 
+    if settings.auth.enabled:
+        # ixora owns auth (APIKeyAuthMiddleware, including its own
+        # OS_SECURITY_KEY legacy fallback). Suppress agno 2.8's
+        # OS_SECURITY_KEY-triggered AuthMiddleware, which ignores
+        # request.state.authenticated and would 401 every ixr_ key.
+        from agno.os.settings import AgnoAPISettings
+
+        kwargs["settings"] = AgnoAPISettings(os_security_key=None)
+
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
+    if bind_async_tools is not None:
+        bind_async_tools(agent_os)
     return agent_os, deployment

@@ -7,8 +7,11 @@ run machinery, so we mock the Agent/Team objects and assert that our tools:
   * pass the right kwargs to ``arun(background=True)`` / ``aget_run_output``
   * return the identifier-only payloads the plan specifies
   * enforce terminal-status gating on ``get_run_result``
+  * surface PAUSED-run requirements in the shape ``continue_run`` expects
   * refuse to leak content via the poll endpoint
-  * actually register on the live FastMCP instance (so MCP clients see them)
+  * register through agno's custom-tool path (``MCPServerConfig(tools=...)``
+    delegates to ``_register_custom_tool``), which hides ``user_id`` from
+    the client-facing schema
 """
 
 from __future__ import annotations
@@ -19,36 +22,19 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from agno.agent import Agent
+from agno.models.response import ToolExecution
+from agno.os.mcp import _register_custom_tool
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
-from agno.run.cancel import (
-    get_cancellation_manager,
-    register_run,
-    set_cancellation_manager,
-)
-from agno.run.cancellation_management.in_memory_cancellation_manager import (
-    InMemoryRunCancellationManager,
-)
+from agno.run.requirement import RunRequirement
 from agno.team import Team
 from fastmcp import FastMCP
 
-from app.mcp_async import register_async_tools
+from app.mcp_async import build_async_tools
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _reset_cancellation_manager():
-    """Each test starts with a clean in-memory cancellation manager so cancel
-    intents from one test don't leak into the next."""
-    original = get_cancellation_manager()
-    set_cancellation_manager(InMemoryRunCancellationManager())
-    try:
-        yield
-    finally:
-        set_cancellation_manager(original)
 
 
 def _make_agent_mock(agent_id: str = "agent-1") -> MagicMock:
@@ -75,8 +61,14 @@ def _make_os(agents=None, teams=None) -> SimpleNamespace:
 
 
 def _build_server(os_obj: SimpleNamespace) -> FastMCP:
+    """Register the tools exactly the way AgentOS does for
+    ``MCPServerConfig(tools=...)`` — through ``_register_custom_tool`` — so
+    the schema the client sees (``user_id`` hidden) matches production."""
+    tools, bind = build_async_tools()
     server: FastMCP = FastMCP("test-os")
-    register_async_tools(server, os_obj)
+    for fn in tools:
+        _register_custom_tool(server, fn)
+    bind(os_obj)  # type: ignore[arg-type]
     return server
 
 
@@ -108,13 +100,31 @@ def _unwrap(result: Any) -> Any:
     return result
 
 
+def _paused_run(run_id: str = "r1", session_id: str = "s1") -> RunOutput:
+    """A PAUSED RunOutput carrying one unresolved confirmation requirement."""
+    requirement = RunRequirement(
+        tool_execution=ToolExecution(
+            tool_call_id="tc1",
+            tool_name="validate_and_run_sql",
+            tool_args={"sql": "DELETE FROM SAMPLE.T"},
+            requires_confirmation=True,
+        )
+    )
+    return RunOutput(
+        run_id=run_id,
+        session_id=session_id,
+        status=RunStatus.paused,
+        requirements=[requirement],
+    )
+
+
 # ---------------------------------------------------------------------------
 # Registration / surface
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_all_five_tools_registered():
+async def test_all_four_tools_registered_and_no_cancel_run():
     server = _build_server(_make_os())
     tools = await server.list_tools()
     names = {t.name for t in tools}
@@ -123,8 +133,20 @@ async def test_all_five_tools_registered():
         "run_team_async",
         "get_run_status",
         "get_run_result",
-        "cancel_run",
     }.issubset(names)
+    # cancel_run is agno 2.8's built-in (with ownership checks) — we must not
+    # shadow it with a custom tool.
+    assert "cancel_run" not in names
+
+
+@pytest.mark.asyncio
+async def test_user_id_hidden_from_client_schema():
+    """Agno's custom-tool identity injection strips ``user_id`` from the
+    client-facing schema so callers cannot pass or spoof it."""
+    server = _build_server(_make_os())
+    tools = await server.list_tools()
+    kickoff = next(t for t in tools if t.name == "run_agent_async")
+    assert "user_id" not in kickoff.parameters.get("properties", {})
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +171,6 @@ async def test_run_agent_async_returns_identifier_payload():
             {
                 "agent_id": "ibmi-system-health--default",
                 "message": "full health check",
-                "user_id": "u1",
             },
         )
     )
@@ -165,7 +186,8 @@ async def test_run_agent_async_returns_identifier_payload():
     agent.arun.assert_awaited_once()
     kwargs = agent.arun.await_args.kwargs
     assert kwargs["background"] is True
-    assert kwargs["user_id"] == "u1"
+    # No HTTP identity in unit tests — injection resolves to None.
+    assert kwargs["user_id"] is None
 
 
 @pytest.mark.asyncio
@@ -313,8 +335,6 @@ async def test_get_run_result_returns_full_output_when_terminal():
             },
         )
     )
-    # FastMCP serializes the dataclass; both dict- and attr-style access work
-    # depending on transport. Normalise before asserting.
     as_dict = result if isinstance(result, dict) else result.__dict__
     assert as_dict.get("run_id") == "r1"
     assert as_dict.get("content") == "the answer"
@@ -343,31 +363,37 @@ async def test_get_run_result_refuses_while_still_running():
         )
 
 
-# ---------------------------------------------------------------------------
-# cancel_run — cooperative cancellation
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
-async def test_cancel_mid_flight_marks_run_cancelled():
-    """Register a run with Agno's real cancellation manager, then cancel via
-    the MCP tool. Verifies the tool delegates to ``acancel_run`` correctly."""
-    run_id = "run-cancel-mid-flight"
-    register_run(run_id)
+async def test_get_run_result_paused_returns_requirements_for_continue_run():
+    """A PAUSED run must surface its unresolved requirements in exactly the
+    shape the built-in ``continue_run`` tool accepts (requirement.to_dict())."""
+    agent = _make_agent_mock("a")
+    agent.aget_run_output.return_value = _paused_run()
+    server = _build_server(_make_os(agents=[agent]))
 
-    server = _build_server(_make_os())
-    result = _unwrap(await _call(server, "cancel_run", {"run_id": run_id}))
+    result = _unwrap(
+        await _call(
+            server,
+            "get_run_result",
+            {
+                "run_id": "r1",
+                "session_id": "s1",
+                "component_type": "agent",
+                "component_id": "a",
+            },
+        )
+    )
 
-    assert result == {"run_id": run_id, "cancelled": True}
-    assert get_cancellation_manager().is_cancelled(run_id)
-
-
-@pytest.mark.asyncio
-async def test_cancel_unknown_run_returns_cancelled_false():
-    server = _build_server(_make_os())
-    result = _unwrap(await _call(server, "cancel_run", {"run_id": "never-registered"}))
-    # Agno's cancellation manager stores the intent even if the run wasn't
-    # registered yet, but returns False from acancel_run to indicate that
-    # nothing was actively running. We preserve that signal.
-    assert result["run_id"] == "never-registered"
-    assert result["cancelled"] is False
+    assert result["status"] == "PAUSED"
+    assert result["run_id"] == "r1"
+    assert result["session_id"] == "s1"
+    assert result["component_type"] == "agent"
+    assert result["component_id"] == "a"
+    assert "continue_run" in result["hint"]
+    (req,) = result["requirements"]
+    exec_ = req["tool_execution"]
+    assert exec_["tool_name"] == "validate_and_run_sql"
+    assert exec_["requires_confirmation"] is True
+    assert exec_["confirmed"] is None
+    # Content is never leaked on the paused path.
+    assert "content" not in result
