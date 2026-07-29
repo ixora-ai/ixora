@@ -1,18 +1,18 @@
 # Learning System
 
-Ixora's learning system is a thin wrapper over Agno 2.6's `LearningMachine`. Every agent and team share the same default configuration — `entity_memory` and `session_context` run in `ALWAYS` mode, every other store runs `AGENTIC` — and write into a per-system namespace that falls back to `"ibmi"`. Cross-domain recall — a security agent seeing a sysadmin agent's notes on `QHTTPSVR` — is automatic because all agents on a system share one namespace.
+Ixora's learning system is a thin wrapper over Agno 2.8's `LearningMachine`. Every agent and team share the same default configuration — `session_context` is the sole `ALWAYS` store; every other store runs `AGENTIC`. `entity_memory` is agentic-only in Agno 2.8 (`ALWAYS` raises at construction, and the automatic extraction pass was removed upstream): per-system facts persist when the agent calls its entity tools, e.g. `remember_about`. All stores write into a per-system namespace that falls back to `"ibmi"`. Cross-domain recall — a security agent seeing a sysadmin agent's notes on `QHTTPSVR` — is automatic because all agents on a system share one namespace.
 
 ## What the system captures
 
 | Axis | Agno store | Scope | Mode |
 |---|---|---|---|
 | User preferences | `UserProfile` + `UserMemory` | per-user (automatic) | AGENTIC |
-| System facts | `EntityMemory` | per-system namespace | ALWAYS |
+| System facts | `EntityMemory` | per-system namespace | AGENTIC (tool-driven) |
 | Domain insights | `LearnedKnowledge` | per-system namespace | AGENTIC |
 | Session continuity | `SessionContext` | per-session (automatic) | ALWAYS |
 | Audit trail | `DecisionLog` | per-agent (automatic) | AGENTIC |
 
-The one in-repo specialization is the sysadmin agent's trimmed health profile (`learning/schemas/health.py` → `HEALTH_LEARNING_CONFIG`): user-profile and session-context extraction off, `entity_memory` as the sole `ALWAYS` store, extraction on Haiku.
+The one in-repo specialization is the sysadmin agent's trimmed health profile (`learning/schemas/health.py` → `HEALTH_LEARNING_CONFIG`): user-profile and session-context extraction off, no `ALWAYS` stores at all, agentic stores on Haiku.
 
 Procedural knowledge lives in **skills** + the **IBM i MCP server**. Learning is only for what those two can't encode: facts about *this* specific system and preferences of *this* specific user.
 
