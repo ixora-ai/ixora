@@ -198,8 +198,8 @@ class IBMiToolkit(MCPTools):
             include_tools=None,  # never auto-register the server's tools
             **mcp_kwargs,
         )
-        # MCPTools forces name="MCPTools"; the registered toolkit name must stay
-        # "ibmi" (asserted across the suite, used in log lines).
+        # MCPTools derives a URL-based default name (2.8.5); the registered
+        # toolkit name must stay "ibmi" (asserted across the suite, log lines).
         self.name = "ibmi"
 
         # Execution backend. "mcp" (the default) dispatches through this

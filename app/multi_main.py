@@ -60,7 +60,7 @@ for spec in multi_config.instances:
         deployment_config_path=spec.deployment_config_path,
         app_config_path=spec.app_config_path,
         tracing=spec.tracing,
-        enable_mcp_server=spec.enable_mcp_server,
+        mcp_server=spec.enable_mcp_server,
         a2a_interface=spec.a2a_interface,
     )
     mounted_app = agent_os.get_app()

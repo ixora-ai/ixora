@@ -96,17 +96,18 @@ class LearningConfig:
 
 DEFAULT_CONFIG = LearningConfig(
     # IBM i conversations are multi-turn troubleshooting flows, not one-off
-    # Q&A. Keep entity_memory + session_context on the hot path so the
-    # agent accumulates per-system facts and carries narrative across
-    # turns. Every other store runs AGENTIC (via ``mode`` fallback) so
-    # the blocking tail stays at two Haiku calls.
-    entity_memory_mode=LearningMode.ALWAYS,
+    # Q&A. session_context stays on the hot path (the sole ALWAYS store —
+    # one blocking Haiku call) so the agent carries narrative across turns.
+    # entity_memory is AGENTIC-only in agno 2.8 (ALWAYS raises at
+    # construction; the automatic extraction pass was removed upstream) —
+    # per-system facts persist when the agent calls its entity tools, e.g.
+    # remember_about. Every other store runs AGENTIC via ``mode`` fallback.
     session_context_mode=LearningMode.ALWAYS,
     # Steer the two capture paths toward IBM i's highest-value learnings.
-    # entity_memory is the sole ALWAYS fact extractor — point it at schema
-    # truth (what exists on THIS system), the direct antidote to repeat SQL
-    # failures. learned_knowledge is AGENTIC (tool-driven) — bias the insights
-    # it saves toward reusable SQL error->fix patterns.
+    # entity_memory is tool-driven — point it at schema truth (what exists
+    # on THIS system), the direct antidote to repeat SQL failures.
+    # learned_knowledge is also AGENTIC — bias the insights it saves toward
+    # reusable SQL error->fix patterns.
     extra_instructions={
         "entity_memory": (
             "Record IBM i schema facts discovered this turn: which "

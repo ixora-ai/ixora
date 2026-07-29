@@ -88,9 +88,12 @@ class IxoraRegistry(Registry):
           description — all flags the Toolkit wires up at
           construction time. Rebuilding via ``Function.from_dict``
           would silently drop these.
-        - **Unknown non-MCP tools**: fall back to ``Function.from_dict``
-          with an entrypoint looked up through
-          ``_entrypoint_lookup`` (legacy path).
+        - **Unknown non-MCP tools**: delegate to the base
+          ``Registry.rehydrate_function`` (resolves the entrypoint
+          from registered sources and propagates
+          ``skip_entrypoint_processing``), after defaulting the
+          ``parameters`` schema — 2.8.5's ``Function.from_dict``
+          raises when it is absent.
 
         Per-component scope for builder-registered agents is
         **not** applied here — it's resolved at tool-call time from
@@ -109,9 +112,7 @@ class IxoraRegistry(Registry):
             return live_fn
 
         func_dict.setdefault("parameters", {"type": "object", "properties": {}})
-        func = Function.from_dict(func_dict)
-        func.entrypoint = self._entrypoint_lookup.get(func.name)
-        return func
+        return super().rehydrate_function(func_dict)
 
 
 def create_registry() -> IxoraRegistry:

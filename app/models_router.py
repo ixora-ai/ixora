@@ -5,7 +5,7 @@
 adds ``PATCH`` routes for switching an agent's or team member's model at
 runtime.
 
-Why replace ``GET /models``: Agno's handler (2.6.19) skips every native
+Why replace ``GET /models``: Agno's handler (still in 2.8.5) skips every native
 agent — ``AgentProtocol`` is ``@runtime_checkable``, so ``isinstance(agent,
 AgentProtocol)`` matches all of them — and never walks ``team.members``, so
 member-only models are dropped too. The replacement walks agents, teams

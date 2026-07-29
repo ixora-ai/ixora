@@ -20,7 +20,7 @@ from typing import Any
 
 from agno.db.base import ComponentType
 from agno.os.routers.components.components import _resolve_db_in_config
-from agno.tools.studio import StudioTool
+from agno.tools.studio import StudioTools
 
 from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import (
@@ -54,8 +54,8 @@ _DROPPED_STUDIO_TOOLS: tuple[str, ...] = (
 )
 
 
-class IBMiStudioTools(StudioTool):
-    """StudioTool specialized for authoring IBM i Db2-for-i database agents."""
+class IBMiStudioTools(StudioTools):
+    """StudioTools specialized for authoring IBM i Db2-for-i database agents."""
 
     def __init__(self, registry: Any, *, db: Any = None, **kwargs: Any) -> None:
         # Force the agents-only, versioned profile regardless of caller kwargs.

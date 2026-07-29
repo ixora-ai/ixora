@@ -11,7 +11,7 @@ dependencies = [
   # NOTE: do NOT add `agno-infra` — it ships an empty `agno/__init__.py` that
   # clobbers agno's real one (dropping `agno.__version__`) and breaks imports.
   # Its `agno.{aws,cli,docker,infra,...}` deploy tooling is unused here.
-  "agno[scheduler]>=2.6.19",
+  "agno[scheduler]>=2.8.5",
   # API
   "fastapi[standard]",
   # Models
@@ -29,7 +29,12 @@ dependencies = [
   "opentelemetry-sdk",
   "openinference-instrumentation-agno",
   "anthropic>=0.77.1",
-  "fastmcp>=2.14.5",
+  # agno 2.8.5's os/mcp.py needs fastmcp 3.x. Capped below 3.4.3: agno's `mcp`
+  # extra wants >=3.4.3, but that drags fastapi 0.128->0.140 and starlette
+  # 0.50->1.3 (majors); 3.4.0 is probe-verified against agno.os.mcp with zero
+  # fastapi/starlette churn. No metadata conflict — we depend on
+  # agno[scheduler], not agno[mcp]. Lift the cap when starlette 1.x is vetted.
+  "fastmcp>=3.0.0,<3.4.3",
   # Config (typed env-var loading)
   "pydantic-settings",
   "python-dotenv",

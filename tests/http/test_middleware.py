@@ -497,3 +497,24 @@ def test_exempt_combinations(
         client = TestClient(build_app())
         resp = client.request(method, path)
     assert resp.status_code in expected_one_of
+
+
+# ---------------------------------------------------------------------------
+# agno 2.8 discovery/service-account surfaces stay gated (not exempt)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/info", "/service-accounts"])
+def test_agno_28_surfaces_require_auth(
+    build_app, mock_auth_service, mock_rate_limiter, path
+) -> None:
+    """agno 2.8 auto-adds GET /info (agnoctl discovery — leaks version and
+    auth topology) and /service-accounts. Neither is in EXEMPT_PATHS, so on
+    AUTH_ENABLED deployments the middleware must 401 them before routing."""
+    env, svc, rl = _patch_middleware(
+        mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+    )
+    with env, svc, rl:
+        client = TestClient(build_app())
+        resp = client.get(path)
+    assert resp.status_code == 401

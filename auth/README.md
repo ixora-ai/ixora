@@ -81,6 +81,25 @@ Built and Studio agents run their IBM i tools through the connection-aware CLI e
 
 Default `none` mode is unchanged: no contextvars are set, `user_id` is not folded, and the namespace stays `"ibmi"`. The `memory_namespace` column is additive (NULL default). **Migration warning:** flipping a live deployment from `shared` to `per_system` changes the effective `user_id` format, orphaning memories/sessions stored under the old key.
 
+## Agno 2.8 Surfaces
+
+Agno 2.8 auto-adds two REST surfaces and tightens `/mcp` auth:
+
+- `GET /info` (agnoctl / `agno connect` discovery — reports agno version, MCP
+  path, auth mode). Deliberately **not** in `EXEMPT_PATHS`: it leaks version
+  and auth topology, so on `AUTH_ENABLED` deployments discovery requires an
+  API key.
+- `/service-accounts` (agno PAT minting). Mint is 401-gated by agno even on
+  open instances; on `AUTH_ENABLED` deployments ixora's middleware fronts it
+  and rejects `agno_pat_` bearers.
+- `/mcp` now honors the same bearer credentials as the REST routes. With
+  `OS_SECURITY_KEY` set and `AUTH_ENABLED=false`, MCP clients must send
+  `Authorization: Bearer <OS_SECURITY_KEY>`. When ixora owns auth
+  (`AUTH_ENABLED=true`), `app/factory.py` suppresses agno's own
+  `OS_SECURITY_KEY`-triggered AuthMiddleware (it would 401 every `ixr_` key)
+  and `APIKeyAuthMiddleware` remains the single enforcement layer, including
+  the legacy `OS_SECURITY_KEY` fallback.
+
 ## Documentation
 
 | Document | Description |
