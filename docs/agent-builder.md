@@ -168,7 +168,7 @@ The manifest schema is **strict** (`extra="forbid"` on `ApplyAgentRequest`): an 
 }
 ```
 
-> **Tool consumption:** an apply/Studio-created agent is DB-backed and rehydrated per run via `Agent.from_dict` onto the MCP-backed `IBMiToolkit` by `IxoraRegistry` — its custom `ibmi_tools` are materialized for the CLI backend at run time. When an agent has both curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**; a custom tool whose name collides with a curated toolset tool loses to the toolset entry.
+> **Tool consumption:** an apply/Studio-created agent is DB-backed and rehydrated per run via `Agent.from_dict` onto the registry's CLI-backed `IBMiToolkit` (registered as **`ibmi-cli`**) — its custom `ibmi_tools` are materialized for the CLI backend at run time. `config.tools` holds fully serialized `Function` dicts tagged with that toolkit name: Agno resolves a stored tool by `(toolkit, name)` and a strict load — which is how AgentOS loads DB components — refuses a bare `{name, description}` reference. See [Tool Rehydration](registry.md#tool-rehydration); agents created before agno 3.0 must be re-saved with `ixora agents apply`. When an agent has both curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**; a custom tool whose name collides with a curated toolset tool loses to the toolset entry.
 
 ### CLI (`@ibm/ixora`)
 

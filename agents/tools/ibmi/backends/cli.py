@@ -34,7 +34,6 @@ from agents.config import (
     IBMI_TOOLS_RAMDIR,
     PROJECT_TOOLS_DIR,
 )
-from agents.tools.ibmi_studio_shared import _inject_sources
 from auth.context import MCP_AUTH_MODE, mcp_ibmi_credentials
 
 from ..envelope import (
@@ -244,6 +243,11 @@ def _materialize_tools_yaml(yaml_str: str) -> Path:
     placeholders, expanded by the CLI at exec time) is injected here, not in the
     stored config — so credential-shaped strings never touch the DB row.
     """
+    # Imported here, not at module scope: ibmi_studio_shared serializes a
+    # CLI-backed IBMiToolkit to build its tool dicts, so a top-level import
+    # would close an import cycle back through this package.
+    from agents.tools.ibmi_studio_shared import _inject_sources
+
     digest = hashlib.sha256(yaml_str.encode()).hexdigest()[:16]
     cache_dir = IBMI_TOOLS_RAMDIR / digest
     tool_file = cache_dir / "tools.yaml"

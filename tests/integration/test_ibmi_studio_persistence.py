@@ -3,7 +3,7 @@
 Proves the keystone contract end-to-end: an agent built by ``create_agent``
 persists a DB-backed config (the fixed IBM i CLI toolkit + custom SQL tools in
 ``dependencies.ibmi_tools``, no on-disk path), rehydrates through
-``Agent.from_dict(registry=IxoraRegistry)`` with HITL flags and the run_tool
+``Agent.from_dict(registry=..., strict=True)`` with HITL flags and the run_tool
 describe→run pre_hook intact, and stays byte-identical to the declarative
 ``/agents:apply`` router path.
 
@@ -116,12 +116,6 @@ def test_create_persists_db_backed_config(studio, studio_db, created) -> None:
     assert "${DB2i_" not in deps["ibmi_tools"]
 
 
-@pytest.mark.xfail(
-    reason="agno 3.0 rehydrates tools via Registry.rehydrate_functions, which never "
-    "calls IxoraRegistry.rehydrate_function; name-only tool dicts pass through "
-    "unresolved until ibmi-agi/ixora#206 lands",
-    strict=True,
-)
 def test_rehydrates_with_hitl_and_prehook(studio, studio_db, studio_registry, created):
     from agno.agent import Agent
 
@@ -138,7 +132,8 @@ def test_rehydrates_with_hitl_and_prehook(studio, studio_db, studio_registry, cr
     created.append(cid)
 
     cfg = studio_db.get_config(cid)["config"]
-    agent = Agent.from_dict(cfg, registry=studio_registry)
+    # strict=True is how AgentOS loads a DB-backed component.
+    agent = Agent.from_dict(cfg, registry=studio_registry, strict=True)
     by_name = {getattr(t, "name", None): t for t in (agent.tools or [])}
 
     # Every fixed CLI tool rehydrates as a live Function.

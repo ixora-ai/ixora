@@ -1,130 +1,137 @@
-"""Tests for :meth:`IxoraRegistry.rehydrate_function`.
+"""Tests for rehydrating a builder-created agent config off the registry.
 
-Per-component IBMiToolkit scoping is no longer applied here — scope
-is resolved at tool-call time from ``run_context.dependencies``
-inside the tool method bodies. This suite verifies that the registry:
+agno resolves a stored tool dict by ``(toolkit, name)`` against the live
+registry, and AgentOS loads DB-backed components with ``strict=True`` — so
+these tests exercise the real load path, ``Agent.from_dict(..., strict=True)``,
+rather than any registry method directly.
 
-1. Still returns live MCPTools connections for MCP-backed tool names.
-2. Rehydrates non-MCP tools via ``_entrypoint_lookup`` so the tool
-   binds to whatever shared toolkit instance was registered at
-   :func:`create_registry` time.
+What must hold: every tool in ``_IBMI_CLI_TOOLS`` binds to the registry's
+CLI-backed :class:`IBMiToolkit`, the HITL confirmation flags and the
+``run_tool`` describe→run pre_hook survive the round-trip, and a bare
+name-only reference is refused instead of silently loading a dead tool.
+
+Per-component IBMiToolkit scoping is not applied here — scope is resolved at
+tool-call time from ``run_context.dependencies`` inside the tool method bodies.
 """
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import pytest
+from agno.agent import Agent
+from agno.exceptions import ComponentRehydrationError
 
 from agents.tools.ibmi import IBMiToolkit
+from agents.tools.ibmi.backends.cli import CLIBackend
+from agents.tools.ibmi_studio_shared import (
+    IBMI_CLI_TOOLKIT_NAME,
+    _IBMI_CLI_TOOLS,
+)
 from registry import create_registry
 
 
 @pytest.fixture
 def registry() -> Any:
-    """A real registry with the builder flag enabled so the shared
-    ``IBMiToolkit()`` singleton is present in ``_entrypoint_lookup``.
+    """The real registry — the builder toolkit is on by default."""
+    return create_registry()
+
+
+@pytest.fixture
+def rehydrated(registry: Any) -> dict[str, Any]:
+    """The fixed builder tool surface, loaded the way AgentOS loads it."""
+    agent = Agent.from_dict(
+        {"name": "builder-agent", "tools": [dict(t) for t in _IBMI_CLI_TOOLS]},
+        registry=registry,
+        strict=True,
+    )
+    return {t.name: t for t in (agent.tools or [])}
+
+
+def test_registry_registers_cli_toolkit_under_its_own_name(registry: Any) -> None:
+    """The CLI-backed toolkit must not share the MCP-backed 'ibmi' name."""
+    toolkits = {tk.name: tk for tk in registry.tools}
+
+    assert IBMI_CLI_TOOLKIT_NAME in toolkits
+    assert "ibmi" not in toolkits
+    assert isinstance(toolkits[IBMI_CLI_TOOLKIT_NAME], IBMiToolkit)
+
+
+def test_every_fixed_tool_binds_to_the_cli_backend(
+    rehydrated: dict[str, Any],
+) -> None:
+    """Each stored tool resolves onto the registry's CLI-backed singleton."""
+    assert set(rehydrated) == {t["name"] for t in _IBMI_CLI_TOOLS}
+
+    for name, func in rehydrated.items():
+        bound_self = getattr(func.entrypoint, "__self__", None)
+        assert isinstance(bound_self, IBMiToolkit), name
+        assert isinstance(bound_self._backend, CLIBackend), name
+        # Shared singleton has no curated scope — scope is per-call.
+        assert bound_self.toolsets == ()
+
+
+def test_rehydrate_preserves_requires_confirmation(
+    rehydrated: dict[str, Any],
+) -> None:
+    """The write surface stays confirmation-gated after the round-trip.
+
+    (``run_sql`` is intentionally not registered on the toolkit;
+    ``validate_and_run_sql`` is the LLM-facing write surface.)
     """
-    prev = os.environ.get("IXORA_ENABLE_BUILDER")
-    os.environ["IXORA_ENABLE_BUILDER"] = "1"
-    try:
-        yield create_registry()
-    finally:
-        if prev is None:
-            os.environ.pop("IXORA_ENABLE_BUILDER", None)
-        else:
-            os.environ["IXORA_ENABLE_BUILDER"] = prev
-
-
-def test_rehydrate_ibmi_run_tool_binds_shared_singleton(registry: Any) -> None:
-    """Non-MCP tool dicts bind to the shared IBMiToolkit instance."""
-    func = registry.rehydrate_function(
-        {
-            "name": "run_tool",
-            "description": "Execute a named YAML tool",
-        }
-    )
-
-    bound_self = getattr(func.entrypoint, "__self__", None)
-    assert isinstance(bound_self, IBMiToolkit)
-    # Shared singleton has no curated scope (unless statically
-    # constructed with toolsets, which the builder-flag path doesn't).
-    assert bound_self.toolsets == ()
-
-
-def test_rehydrate_ibmi_preserves_pre_hook(registry: Any) -> None:
-    """The rehydrated run_tool Function keeps the list→describe→run gate.
-
-    The pre_hook is attached to the singleton's
-    ``functions['run_tool']`` in ``IBMiToolkit.__init__``, so as long
-    as the entrypoint lookup binds to that function (not a
-    Function.from_dict copy), the gate survives.
-    """
-    from agents.tools.ibmi.toolkit import _require_schema_disclosed
-
-    func = registry.rehydrate_function(
-        {
-            "name": "run_tool",
-            "description": "Execute a named YAML tool",
-        }
-    )
-    # Entrypoint is the bound method of the singleton, and its
-    # pre_hook attribute matches the canonical one.
-    singleton = func.entrypoint.__self__
-    assert singleton.functions["run_tool"].pre_hook is _require_schema_disclosed
-
-
-def test_rehydrate_list_tools_binds_shared_singleton(registry: Any) -> None:
-    """list_tools rehydrates to the shared singleton as well."""
-    func = registry.rehydrate_function(
-        {
-            "name": "list_tools",
-            "description": "List available YAML-defined IBM i tools",
-        }
-    )
-    bound_self = getattr(func.entrypoint, "__self__", None)
-    assert isinstance(bound_self, IBMiToolkit)
-
-
-def test_rehydrate_preserves_requires_confirmation(registry: Any) -> None:
-    """validate_and_run_sql and run_cl Functions must carry
-    requires_confirmation=True after rehydration — the Toolkit sets this at
-    construction, and the live-Function lookup in rehydrate_function must
-    not drop it. (``run_sql`` is intentionally not registered on the
-    toolkit; ``validate_and_run_sql`` is the LLM-facing write surface.)"""
-    validate_and_run_sql_fn = registry.rehydrate_function(
-        {"name": "validate_and_run_sql"}
-    )
-    run_cl_fn = registry.rehydrate_function({"name": "run_cl"})
-
-    assert validate_and_run_sql_fn.requires_confirmation is True
-    assert run_cl_fn.requires_confirmation is True
+    assert rehydrated["validate_and_run_sql"].requires_confirmation is True
+    assert rehydrated["run_cl"].requires_confirmation is True
 
 
 def test_rehydrate_read_only_tools_do_not_require_confirmation(
-    registry: Any,
+    rehydrated: dict[str, Any],
 ) -> None:
-    """Read primitives (list_schemas, describe, validate_sql) must
-    NOT require confirmation — only the write-classified primitives
-    (run_sql, run_cl) gate."""
+    """Read primitives must NOT gate — only the write-classified ones do."""
     for name in ("list_schemas", "describe", "validate_sql", "run_tool"):
-        fn = registry.rehydrate_function({"name": name})
-        assert fn.requires_confirmation in (False, None), (
+        assert rehydrated[name].requires_confirmation in (False, None), (
             f"{name} should not require confirmation"
         )
 
 
-def test_rehydrate_unknown_non_mcp_tool_falls_through(registry: Any) -> None:
-    """An unknown non-MCP tool name still returns a Function
-    (entrypoint may be None)."""
-    func = registry.rehydrate_function(
-        {
-            "name": "definitely_not_a_real_tool",
-            "description": "mystery",
-        }
-    )
-    # Function.from_dict succeeds; the entrypoint is None because
-    # the lookup missed.
-    assert func.name == "definitely_not_a_real_tool"
-    assert func.entrypoint is None
+def test_rehydrate_ibmi_preserves_pre_hook(rehydrated: dict[str, Any]) -> None:
+    """The list→describe→run gate survives: it is copied from the live Function.
+
+    ``pre_hook`` is a runtime-only field — it never serializes, so agno
+    restores it from the registry toolkit's own Function at load time.
+    """
+    from agents.tools.ibmi.toolkit import _require_schema_disclosed
+
+    assert rehydrated["run_tool"].pre_hook is _require_schema_disclosed
+
+
+def test_name_only_tool_dict_is_refused(registry: Any) -> None:
+    """A bare {name, description} reference cannot be resolved from a registry."""
+    with pytest.raises(ComponentRehydrationError):
+        Agent.from_dict(
+            {
+                "name": "legacy-agent",
+                "tools": [{"name": "run_tool", "description": "Run a YAML tool"}],
+            },
+            registry=registry,
+            strict=True,
+        )
+
+
+def test_unknown_tool_is_refused(registry: Any) -> None:
+    """A serialized tool the registry cannot supply fails the load."""
+    with pytest.raises(ComponentRehydrationError):
+        Agent.from_dict(
+            {
+                "name": "unknown-agent",
+                "tools": [
+                    {
+                        "name": "definitely_not_a_real_tool",
+                        "description": "mystery",
+                        "parameters": {"type": "object", "properties": {}},
+                        "toolkit": IBMI_CLI_TOOLKIT_NAME,
+                    }
+                ],
+            },
+            registry=registry,
+            strict=True,
+        )
