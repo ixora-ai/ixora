@@ -375,7 +375,7 @@ export interface AgentKnowledgeConfig {
 
 export interface AgentMemoryConfig {
   enable_agentic_memory?: boolean
-  enable_user_memories?: boolean
+  update_memory_on_run?: boolean
   model?: Model
 }
 
