@@ -66,7 +66,8 @@ def studio(studio_registry, studio_db):  # type: ignore[no-untyped-def]
             "create_agent",
             "edit_agent",
             "create_tool_yaml",
-            "delete_agent",
+            "archive_component",
+            "delete_version",
         ],
     )
 

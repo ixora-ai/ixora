@@ -8,7 +8,7 @@ update|delete``.
 
 A single upsert endpoint (``POST /agents:apply``) expands the friendly spec
 into the agno component config (reusing the assembly/validation contract in
-``agents.tools.ibmi_studio_shared`` — shared with the StudioTool-backed
+``agents.tools.ibmi_studio_shared`` — shared with the StudioTools-backed
 ``IBMiStudioTools`` so both paths produce byte-identical configs), storing any
 IBM i SQL tools in ``config.dependencies.ibmi_tools`` (the CLI backend
 materializes them per run), and persists the component via the agno ``db`` layer

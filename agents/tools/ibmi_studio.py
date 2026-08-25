@@ -1,6 +1,6 @@
-"""IBM i Studio toolkit — agno ``StudioTool`` with Db2-for-i tool authoring.
+"""IBM i Studio toolkit — agno ``StudioTools`` with Db2-for-i tool authoring.
 
-``IBMiStudioTools`` subclasses agno's ``StudioTool`` to reuse its registry-backed
+``IBMiStudioTools`` subclasses agno's ``StudioTools`` to reuse its registry-backed
 component discovery, per-request rebuild, and draft/published versioning, while
 overriding ``create_agent`` / ``edit_agent`` so every built agent carries the IBM
 i CLI toolkit, its per-agent tool scope, and (optionally) custom Db2-for-i SQL
@@ -39,18 +39,18 @@ from agents.tools.ibmi_studio_shared import (
 
 logger = logging.getLogger(__name__)
 
-# StudioTool discovery tools dropped from the IBM i surface:
+# StudioTools discovery tools dropped from the IBM i surface:
 #   list_tools / list_functions collide with IBMiToolkit.list_tools (YAML tools);
-#   list_models / list_dbs return bare registry ids, but our create/edit args
-#     expect the 'provider:model-id' form list_available_models surfaces;
-#   list_teams / list_workflows are noise (this toolkit is agents-only).
+#   list_models returns bare registry ids, but our create/edit args expect the
+#     'provider:model-id' form list_available_models surfaces;
+#   list_knowledge / list_schemas feed create_agent(knowledge_name=,
+#     output_schema_name=) arguments our override does not take.
 _DROPPED_STUDIO_TOOLS: tuple[str, ...] = (
     "list_tools",
     "list_functions",
     "list_models",
-    "list_dbs",
-    "list_teams",
-    "list_workflows",
+    "list_knowledge",
+    "list_schemas",
 )
 
 
@@ -59,7 +59,15 @@ class IBMiStudioTools(StudioTools):
 
     def __init__(self, registry: Any, *, db: Any = None, **kwargs: Any) -> None:
         # Force the agents-only, versioned profile regardless of caller kwargs.
-        for forced in ("agents", "teams", "workflows", "versions"):
+        # add_instructions stays off: the shipped StudioTools prose names tools
+        # we exclude and a draft-first lifecycle create_agent does not follow.
+        for forced in (
+            "create_agents",
+            "create_teams",
+            "create_workflows",
+            "versions",
+            "add_instructions",
+        ):
             kwargs.pop(forced, None)
 
         # The IBM i authoring/discovery tools are registered AFTER super().__init__,
@@ -71,19 +79,20 @@ class IBMiStudioTools(StudioTools):
         kwargs["requires_confirmation_tools"] = [
             t for t in full_rct if t not in post_init_names
         ]
-        # Drop the StudioTool discovery tools we replace (list_models/list_dbs use
-        # a bare id form; our list_available_* surface the provider:id form) or
-        # don't want (list_tools/list_functions collide with IBMiToolkit;
-        # list_teams/list_workflows are noise). exclude_tools is honored by the
-        # Toolkit base during the parent's registration pass.
+        # Drop the StudioTools discovery tools we replace (list_models uses a bare
+        # id form; our list_available_* surface the provider:id form) or don't
+        # want (list_tools/list_functions collide with IBMiToolkit; list_knowledge/
+        # list_schemas serve create_agent args we don't expose). exclude_tools is
+        # honored by the Toolkit base during the parent's registration pass.
         kwargs["exclude_tools"] = list(_DROPPED_STUDIO_TOOLS)
         super().__init__(
             registry=registry,
             db=db,
-            agents=True,
-            teams=False,
-            workflows=False,
+            create_agents=True,
+            create_teams=False,
+            create_workflows=False,
             versions=True,
+            add_instructions=False,
             **kwargs,
         )
         self.requires_confirmation_tools = full_rct
@@ -101,7 +110,7 @@ class IBMiStudioTools(StudioTools):
             self.register(fn)
 
     def _post_init_tools(self) -> tuple[Any, ...]:
-        """IBM i tools registered after super().__init__ (not in StudioTool)."""
+        """IBM i tools registered after super().__init__ (not in StudioTools)."""
         return (
             self.get_tool_yaml_schema,
             self.create_tool_yaml,
@@ -233,7 +242,7 @@ class IBMiStudioTools(StudioTools):
         toolkit list is never touched.
 
         Args:
-            agent_id: Id of the agent to edit (see ``list_agents``).
+            agent_id: Id of the agent to edit (see ``list_components``).
             instructions: New instructions. Omit to keep.
             model_id: New ``provider:model-id``. Omit to keep.
             toolsets: New curated-toolset selection. Omit to keep.
@@ -245,7 +254,7 @@ class IBMiStudioTools(StudioTools):
             JSON ``{ok, status, id, stage, version, changed_keys}`` or an error.
         """
         if self.db is None:
-            return json.dumps({"ok": False, "error": "StudioTool has no db."})
+            return json.dumps({"ok": False, "error": "StudioTools has no db."})
         try:
             current = self.db.get_config(agent_id)
             if current is None:
@@ -401,14 +410,14 @@ class IBMiStudioTools(StudioTools):
         then pass the full replacement to ``edit_agent(ibmi_tools_yaml=...)``.
 
         Args:
-            agent_id: Id of the agent (see ``list_agents``).
+            agent_id: Id of the agent (see ``list_components``).
 
         Returns:
             JSON ``{ok, id, yaml, toolsets}``; ``yaml`` is null for a
             toolset-only agent.
         """
         if self.db is None:
-            return json.dumps({"ok": False, "error": "StudioTool has no db."})
+            return json.dumps({"ok": False, "error": "StudioTools has no db."})
         current = self.db.get_config(agent_id)
         if current is None:
             return json.dumps({"ok": False, "error": f"Agent not found: {agent_id}"})

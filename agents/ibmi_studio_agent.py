@@ -1,7 +1,7 @@
 """
 IBM i Studio Agent
 
-Authors custom IBM i database agents on agno's ``StudioTool``: introspects the
+Authors custom IBM i database agents on agno's ``StudioTools``: introspects the
 target system, generates validated Db2-for-i SQL tool definitions, and
 creates/edits/versions runnable agent components — DB-backed, no restart. Adds
 first-class human-in-the-loop: multiple-choice (``UserFeedbackTools``),
@@ -41,7 +41,7 @@ NAME = system_agent_name("IBM i Studio Agent")
 DESCRIPTION = """\
 Authors custom IBM i database agents: introspects the target system, generates \
 validated Db2-for-i SQL tools, and creates, edits, and versions runnable agent \
-components on agno's StudioTool — with human-in-the-loop confirmation on every \
+components on agno's StudioTools — with human-in-the-loop confirmation on every \
 mutating action.\
 """
 
@@ -59,11 +59,12 @@ _CONFIRMATION_TOOLS = [
     "create_agent",
     "edit_agent",
     "create_tool_yaml",
-    "delete_agent",
+    "archive_component",
+    "delete_version",
 ]
 
 # =============================================================================
-# Tools — IBM i runtime engine + StudioTool builder + HITL + web research
+# Tools — IBM i runtime engine + StudioTools builder + HITL + web research
 # =============================================================================
 
 tools = collect_tools(
