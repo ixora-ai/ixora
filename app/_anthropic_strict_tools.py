@@ -1,6 +1,6 @@
 """Sanitize tool input schemas when Anthropic structured output is active.
 
-When Agno sends ``output_format`` (i.e. the agent has ``response_format`` /
+When Agno sends ``output_config.format`` (i.e. the agent has ``response_format`` /
 ``output_schema``), Anthropic enforces a stricter JSON Schema subset across
 every tool ``input_schema`` in the request — not just the output schema.
 Common Pydantic-derived MCP tool schemas trip this with two errors:
@@ -15,9 +15,9 @@ non-structured runs. Agno's ``format_tools_for_model`` already forces
 or string constraints that Anthropic's strict subset rejects.
 
 This patch wraps ``Claude._prepare_request_kwargs``. When the prepared
-request includes ``output_format`` AND ``tools``, every tool's
+request includes ``output_config.format`` AND ``tools``, every tool's
 ``input_schema`` is walked and unsupported keywords are dropped in place.
-Non-structured runs are untouched (no ``output_format`` → early return).
+Non-structured runs are untouched (no ``output_config.format`` → early return).
 
 Remove once Agno handles this in ``format_tools_for_model``.
 """
@@ -29,7 +29,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Keywords Anthropic rejects on tool input_schemas when output_format is set.
+# Keywords Anthropic rejects on tool input_schemas when output_config.format is set.
 # Sourced from observed API errors against claude-sonnet-4-6.
 _UNSUPPORTED_KEYWORDS: frozenset[str] = frozenset(
     {
@@ -122,7 +122,7 @@ def _install() -> None:
 
     def _patched(self: Claude, *args: Any, **kwargs: Any) -> dict[str, Any]:
         request_kwargs = original(self, *args, **kwargs)
-        if "output_format" not in request_kwargs:
+        if not (request_kwargs.get("output_config") or {}).get("format"):
             return request_kwargs
         tools = request_kwargs.get("tools")
         if not tools:
@@ -133,7 +133,8 @@ def _install() -> None:
                 if isinstance(input_schema, dict):
                     _sanitize_schema(input_schema)
         logger.debug(
-            "Sanitized %d tool schemas for Anthropic strict mode (output_format active)",
+            "Sanitized %d tool schemas for Anthropic strict mode "
+            "(output_config.format active)",
             len(tools),
         )
         return request_kwargs
