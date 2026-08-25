@@ -18,6 +18,7 @@ from auth.context import MCP_AUTH_MODE
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 from config import settings
+from db import migrate_databases
 
 multi_config_path = settings.runtime.instances_config
 try:
@@ -44,6 +45,11 @@ if MCP_AUTH_MODE == "ibmi":
     from auth.connections_router import connections_router
 
     app.include_router(connections_router)
+
+# Must precede the instance loop: AgentOS creates its tables on construction and
+# a 3.0 PostgresDb refuses to open a table still in the 2.x shape. Every instance
+# shares one database, so one call covers them all.
+migrate_databases()
 
 instance_index: list[dict[str, object]] = []
 _mounted_apps: list[object] = []
