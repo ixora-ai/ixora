@@ -144,6 +144,10 @@ def test_engine(_postgres_url: str) -> Iterator[Engine]:
     import db.url
 
     db.url.db_url = _postgres_url
+    # ``db.engine`` bound its own ``db_url`` global at import; without rebinding
+    # it too, ``get_engine()`` — and everything downstream of
+    # ``get_postgres_db()`` — reopens the developer's live stack database.
+    db.engine.db_url = _postgres_url
     db.engine.get_engine.cache_clear()
     os.environ["DATABASE_URL"] = _postgres_url
 
@@ -162,10 +166,22 @@ _TRUNCATE_TABLES = (
 
 def _bootstrap_ddl(engine: Engine) -> None:
     """Pre-create all tables that integration tests touch."""
+    import asyncio
+
+    from agno.db.migrations.manager import MigrationManager
+    from agno.db.postgres import PostgresDb
+
     from auth.service import AuthService
 
     # AuthService._ensure_table chains to ConnectionsService._ensure_table.
     AuthService(engine=engine)
+
+    # Bring agno's own tables up to the running agno version. Bound to
+    # ``engine`` explicitly, never ``get_postgres_db()`` — the test tier must
+    # not migrate the developer's stack database. On a fresh test DB every step
+    # is a no-op; on one carried over from an older agno it is what keeps
+    # PostgresDb from refusing to open the table.
+    asyncio.run(MigrationManager(PostgresDb(db_engine=engine)).up())
 
 
 def _truncate_all(engine: Engine) -> None:
