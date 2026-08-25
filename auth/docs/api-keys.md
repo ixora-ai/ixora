@@ -33,12 +33,14 @@ Only the SHA-256 hash is stored. The prefix (`ixr_A7bC9dEf`) is stored separatel
 
 | Scope | Grants |
 |-------|--------|
-| `admin` | Full access including key management |
+| `admin` | Full access including key management; also AgentOS's admin scope — `/queue/*` operator routes, `caller_is_admin` (session-ownership bypass on run routes), draft previews |
 | `agents:run` | Run agents |
 | `teams:run` | Run teams |
 | `workflows:run` | Run workflows |
 
 The `admin` scope bypasses all scope checks. Keys created without explicit scopes get `["agents:run", "teams:run", "workflows:run"]`.
+
+AgentOS has its own admin scope, `agent_os:admin` by default, which no `ixr_` key carries. The auth middleware stamps `request.state.admin_scope = "admin"` on every authenticated request, telling AgentOS to read ixora's `admin` scope as its admin scope instead — so admin keys (and the legacy `OS_SECURITY_KEY`) satisfy AgentOS's admin gates with no key reissue. The stamp *names* the admin scope; it does not grant it, so keys without `admin` in their scope list are unaffected. With `AUTH_ENABLED=false` nothing is stamped and AgentOS treats the deployment as unenforced.
 
 ## CLI (`uv run apikeys`)
 

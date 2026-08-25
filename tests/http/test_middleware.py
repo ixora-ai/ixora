@@ -32,6 +32,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from fastapi import Depends, Request
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
@@ -518,3 +519,88 @@ def test_agno_28_surfaces_require_auth(
         client = TestClient(build_app())
         resp = client.get(path)
     assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# agno 3.0 admin-scope stamp (#193)
+# ---------------------------------------------------------------------------
+
+
+def _queue_gate_route(app: Any) -> None:
+    """Mount a route behind agno's real ``_require_queue_admin`` dependency.
+
+    ``build_app`` mounts a bare FastAPI with no ``queue_worker`` on
+    ``app.state``, so agno's own ``/queue/*`` routes would 503 inside
+    ``_get_store`` before the gate ever runs. Depending on the gate directly
+    exercises the identical code path the durable-queue router installs
+    (``get_queue_router`` puts it in ``dependencies=[...]``).
+    """
+    from agno.os.routers.job_queue.router import _require_queue_admin
+
+    @app.get("/queue-gated", dependencies=[Depends(_require_queue_admin)])
+    def _gated(request: Request) -> dict[str, Any]:
+        return {"admin_scope": getattr(request.state, "admin_scope", None)}
+
+
+class TestAdminScopeStamp:
+    """agno 3.0 gates ``/queue/*`` on ``request.state.admin_scope``; the
+    middleware stamps ixora's own ``admin`` as that scope name in both auth
+    branches so admin ``ixr_`` keys — and the legacy key — pass the gate."""
+
+    def test_admin_key_passes_gate(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        meta = _valid_key_meta() | {"scopes": ["admin"]}
+        mock_auth_service.verify_key.return_value = meta
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app(extra_routes=_queue_gate_route))
+            resp = client.get(
+                "/queue-gated", headers={"Authorization": "Bearer admin-key"}
+            )
+        assert resp.status_code == 200
+        assert resp.json()["admin_scope"] == "admin"
+
+    def test_non_admin_key_is_forbidden(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        # _valid_key_meta() carries agents:run only.
+        mock_auth_service.verify_key.return_value = _valid_key_meta()
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            client = TestClient(build_app(extra_routes=_queue_gate_route))
+            resp = client.get(
+                "/queue-gated", headers={"Authorization": "Bearer run-only-key"}
+            )
+        assert resp.status_code == 403
+
+    def test_legacy_os_security_key_passes_gate(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        mock_auth_service.verify_key.return_value = None
+        env, svc, rl = _patch_middleware(
+            mock_auth_service,
+            mock_rate_limiter,
+            {"AUTH_ENABLED": "true", "OS_SECURITY_KEY": "my-legacy-secret"},
+        )
+        with env, svc, rl:
+            client = TestClient(build_app(extra_routes=_queue_gate_route))
+            resp = client.get(
+                "/queue-gated", headers={"Authorization": "Bearer my-legacy-secret"}
+            )
+        assert resp.status_code == 200
+        assert resp.json()["admin_scope"] == "admin"
+
+    def test_auth_disabled_still_reaches_gate(self, build_app) -> None:
+        """With ``AUTH_ENABLED=false`` the middleware stamps neither scopes nor
+        user_id, so agno reads "no JWT enforcement on this deployment" and lets
+        the request through — open deployments keep their open ``/queue/*``."""
+        with patch.dict(os.environ, {"AUTH_ENABLED": "false"}, clear=False):
+            client = TestClient(build_app(extra_routes=_queue_gate_route))
+            resp = client.get("/queue-gated")
+        assert resp.status_code == 200
+        assert resp.json()["admin_scope"] is None

@@ -363,6 +363,11 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             request.state.auth_key = key_meta
             request.state.user_id = str(key_meta["id"])
             request.state.scopes = key_meta.get("scopes", [])
+            # agno reads request.state.admin_scope to learn which scope name
+            # counts as admin (its default is "agent_os:admin"). Naming ixora's
+            # own "admin" scope here keeps our vocabulary and needs no key
+            # reissue — it names the admin scope, it does not grant it.
+            request.state.admin_scope = "admin"
             current_api_key_id.set(UUID(str(key_meta["id"])))
 
             if MCP_AUTH_MODE == "ibmi":
@@ -400,6 +405,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             request.state.authenticated = True
             request.state.user_id = "__legacy__"
             request.state.scopes = ["admin", "agents:run", "teams:run", "workflows:run"]
+            request.state.admin_scope = "admin"
 
             logger.info("auth_success_legacy method=%s path=%s", request.method, path)
             return await call_next(request)
