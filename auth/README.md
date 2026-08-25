@@ -52,6 +52,11 @@ When `MCP_AUTH_MODE=ibmi`, a single deployment can hold many IBM i connection pr
 - **Two isolation axes.**
   - *Learnings* partition by the `agno_learnings.namespace` column — `learning/factory.py::resolve_namespace()` reads the scope key from a contextvar (see [Learning](../docs/learning.md#per-system-namespace-resolution)).
   - *Agentic memory / sessions* (`agno_memories`) have no namespace column, so in `per_system` mode the middleware folds `request.state.user_id` to `"<api_key_id>:<scope_key>"`. No schema change.
+- **Sessions accept runs only from the identity that created them.** Since agno 3.0, agno's own REST run routes call `assert_session_writable`: if the session row's `user_id` differs from the caller's, the run returns **404 `Session not found`** rather than executing. agno's built-in MCP run tools enforce the same rule, but re-raise the refusal as a plain tool error rather than a 404. **Ixora's own async MCP kickoff tools are a known exception** — `run_agent_async` / `run_team_async` (`app/mcp_async/tools.py`) are registered as *custom* tools, which agno wraps only with `_inject_user_id`, so they take a client-supplied `session_id` and do not yet enforce ownership (tracked as #227). Because the folded `user_id` above *is* the session owner, this applies on two levels:
+  - A session started by one API key refuses runs from any other key.
+  - In `per_system` mode, a session started on one connection refuses runs sent with a different `X-System-Connection` — the same key on a different system is a different owner, so switching connections pins earlier sessions read-only.
+
+  A key with the `admin` scope bypasses the check (the middleware stamps `request.state.admin_scope = "admin"`, which is what agno's `caller_is_admin` reads), and a session with `user_id IS NULL` — every `AUTH_ENABLED=false` session — is shared and accepts anyone. This is *not* gated on agno's user-isolation flag: it applies to every `AUTH_ENABLED` deployment. Reads are unaffected, so session listings still show sessions that will then refuse a run. Reusing another owner's session id (`ixora agents run --session-id ...`, or a UI that re-sends one) surfaces as a bare `Session not found`; start a new session instead. Pinned by `tests/integration/test_session_ownership.py`; agno 2.8.5 accepted these runs and silently dropped the session write.
 
 ### Single-User Local Bootstrap
 
@@ -79,7 +84,7 @@ Built and Studio agents run their IBM i tools through the connection-aware CLI e
 
 ### Back-Compat & Migration
 
-Default `none` mode is unchanged: no contextvars are set, `user_id` is not folded, and the namespace stays `"ibmi"`. The `memory_namespace` column is additive (NULL default). **Migration warning:** flipping a live deployment from `shared` to `per_system` changes the effective `user_id` format, orphaning memories/sessions stored under the old key.
+Default `none` mode is unchanged: no contextvars are set, `user_id` is not folded, and the namespace stays `"ibmi"`. The `memory_namespace` column is additive (NULL default). **Migration warning:** flipping a live deployment from `shared` to `per_system` changes the effective `user_id` format, orphaning memories/sessions stored under the old key. Since agno 3.0 those sessions are not merely orphaned — a run into one returns 404 `Session not found` (see the ownership rule above).
 
 ## Agno 2.8 Surfaces
 
