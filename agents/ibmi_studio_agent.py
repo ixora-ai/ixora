@@ -5,8 +5,8 @@ Authors custom IBM i database agents on agno's ``StudioTools``: introspects the
 target system, generates validated Db2-for-i SQL tool definitions, and
 creates/edits/versions runnable agent components — DB-backed, no restart. Adds
 first-class human-in-the-loop: multiple-choice (``UserFeedbackTools``),
-free-text (``UserControlFlowTools``), and confirmation gates on every mutating
-builder action. Local-only — introspects the target system through the
+free-text (``UserControlFlowTools``), and confirmation gates on create, edit,
+SQL-tool authoring, archive, and draft-version deletion. Local-only — introspects the target system through the
 MCP-backed ``IBMiToolkit`` (ibmi-mcp-server).
 
 Test: uv run python -m agents.ibmi_studio_agent
@@ -41,8 +41,8 @@ NAME = system_agent_name("IBM i Studio Agent")
 DESCRIPTION = """\
 Authors custom IBM i database agents: introspects the target system, generates \
 validated Db2-for-i SQL tools, and creates, edits, and versions runnable agent \
-components on agno's StudioTools — with human-in-the-loop confirmation on every \
-mutating action.\
+components on agno's StudioTools — with human-in-the-loop confirmation on create, \
+edit, archive, and draft deletion.\
 """
 
 INSTRUCTIONS = build_instructions(
@@ -52,9 +52,10 @@ INSTRUCTIONS = build_instructions(
     agent_id=AGENT_ID,
 )
 
-# Every mutating/persisting builder action is confirmation-gated, satisfying the
-# invariant that builder writes pause for human approval. run_agent is NOT gated
-# — it reads through to the built agent's own HITL.
+# Builder writes that create, edit, or retire state are confirmation-gated.
+# publish_component / set_current_version / restore_component only move between
+# already-approved versions and stay ungated, as does run_agent — it reads
+# through to the built agent's own HITL.
 _CONFIRMATION_TOOLS = [
     "create_agent",
     "edit_agent",

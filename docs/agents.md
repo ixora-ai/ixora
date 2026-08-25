@@ -168,7 +168,7 @@ Answers IBM i questions from the User Documents knowledge base (user-uploaded do
 
 **Not currently deployed** — it has no entry in the component registry (`app/packs/catalog/`), so it never appears in a running AgentOS; the module is kept in-tree as a reference. Authors custom IBM i database agents on agno's `StudioTools`: introspects the target system, generates validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components — DB-backed, no restart. Custom SQL tools live in the component config (`dependencies.ibmi_tools`) and are materialized to a RAM-backed path per run. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. (Module `agents/ibmi_studio_agent.py`; `AGENT_ID` stays `ibmi-agent-builder`.)
 
-**Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTools subclass — discovery, create/edit/archive/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Every mutating builder action is confirmation-gated.
+**Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTools subclass — discovery, create/edit/archive/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Create, edit, SQL-tool authoring, archive, and draft-version deletion are confirmation-gated.
 
 > **Declarative alternative:** agents can also be defined in a git-committable
 > `*.agent.yaml` manifest and applied via `POST /agents:apply`

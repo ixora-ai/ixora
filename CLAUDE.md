@@ -33,7 +33,8 @@ Regenerate-after-edit gates — CI fails if these are stale:
 - `tools/*.yaml` → `uv run python parse_mcp_tools.py`
 - registry/component list → `make manifest`
 - typed config in `config/*.py` → `make sync-env`
-- `pyproject.toml` deps → `uv lock`, then `./scripts/generate_requirements.sh`, then rebuild the image
+
+Not CI-checked, so regenerate by hand: `pyproject.toml` deps → `uv lock`, then `./scripts/generate_requirements.sh`, then rebuild the image.
 
 ## Gotchas
 
