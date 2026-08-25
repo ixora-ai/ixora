@@ -290,7 +290,7 @@ export default function ConfigPageClient() {
               <ConfigRow
                 label="User Memories"
                 value={
-                  config.memory.enable_user_memories ? 'Enabled' : 'Disabled'
+                  config.memory.update_memory_on_run ? 'Enabled' : 'Disabled'
                 }
               />
               {config.memory.model && (
