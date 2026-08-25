@@ -1,8 +1,8 @@
 # IBM i Studio Agent
 
-The IBM i Studio Agent is a conversational agent that helps users create custom IBM i **database** agents without writing code — every agent it builds is SQL-driven. It introspects the target system, authors validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components on agno's `StudioTool`. Built agents are DB-backed and runnable immediately — no restart.
+The IBM i Studio Agent is a conversational agent that helps users create custom IBM i **database** agents without writing code — every agent it builds is SQL-driven. It introspects the target system, authors validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components on agno's `StudioTools`. Built agents are DB-backed and runnable immediately — no restart.
 
-> The module is `agents/ibmi_studio_agent.py`; its `AGENT_ID` stays `ibmi-agent-builder` (the stable registry key / chat target / instruction filename). Earlier versions shipped a hand-rolled "Agent Builder"; this is the same surface rebuilt on `StudioTool`.
+> The module is `agents/ibmi_studio_agent.py`; its `AGENT_ID` stays `ibmi-agent-builder` (the stable registry key / chat target / instruction filename). Earlier versions shipped a hand-rolled "Agent Builder"; this is the same surface rebuilt on `StudioTools`.
 
 **Enabled by default** — `IXORA_ENABLE_BUILDER` defaults to `true` in `config/features.py`. Set to `false` to opt out.
 
@@ -44,9 +44,9 @@ The agent follows a two-phase, human-in-the-loop workflow (defined in `agents/in
 8. **Preview** the full configuration and wait for explicit confirmation
 9. **Create** — `create_agent(..., ibmi_tools_yaml=<validated YAML>)` publishes the agent live immediately
 
-**Editing & versioning** — `edit_agent(agent_id, ...)` applies only the fields you pass (instructions, model, toolsets, or a full replacement `ibmi_tools_yaml`). With versioning on, edits save as a **draft**; `publish_component` promotes it, and `list_versions` / `get_version` / `set_current_version` inspect or roll back. `get_agent_tools` returns an agent's stored SQL tools so they can be read before editing. `delete_agent` removes an agent.
+**Editing & versioning** — `edit_agent(agent_id, ...)` applies only the fields you pass (instructions, model, toolsets, or a full replacement `ibmi_tools_yaml`). With versioning on, edits save as a **draft**; `publish_component` promotes it, and `list_versions` / `get_component(version=)` / `set_current_version` inspect or roll back. `get_agent_tools` returns an agent's stored SQL tools so they can be read before editing. `archive_component` retires an agent (there is no hard delete; `restore_component` brings it back).
 
-**Human-in-the-loop** — `create_agent`, `edit_agent`, `create_tool_yaml`, and `delete_agent` are confirmation-gated; the run pauses with the concrete change for the user to approve. `UserFeedbackTools` (`ask_user`, multiple-choice) and `UserControlFlowTools` (`get_user_input`, free-text) let the agent collect a missing toolset/model choice or instruction text before acting. `run_agent` is **not** gated — it reads through to the built agent's own HITL.
+**Human-in-the-loop** — `create_agent`, `edit_agent`, `create_tool_yaml`, `archive_component`, and `delete_version` are confirmation-gated; the run pauses with the concrete change for the user to approve. `UserFeedbackTools` (`ask_user`, multiple-choice) and `UserControlFlowTools` (`get_user_input`, free-text) let the agent collect a missing toolset/model choice or instruction text before acting. `run_agent` is **not** gated — it reads through to the built agent's own HITL.
 
 ## Components
 
@@ -81,15 +81,16 @@ Agno deep-copies `config.dependencies` into `run_context.dependencies` fresh on 
 
 ### Studio Tools (`agents/tools/ibmi_studio.py`)
 
-`IBMiStudioTools(StudioTool)` — an agno `StudioTool` subclass. It inherits component discovery, per-request rebuild, and draft/published versioning, and overrides create/edit to wire IBM i scope:
+`IBMiStudioTools(StudioTools)` — an agno `StudioTools` subclass. It inherits component discovery, per-request rebuild, and draft/published versioning, and overrides create/edit to wire IBM i scope:
 
 | Tool | Description |
 |------|-------------|
-| `list_agents` / `get_agent` / `run_agent` | Discover, inspect, and run DB-backed agents (inherited) |
+| `list_components` / `get_component` / `run_agent` | Discover, inspect, and run DB-backed agents (inherited; `get_component(version=)` reads a specific version) |
 | `create_agent` | Build + publish an agent: the fixed IBM i CLI toolkit, curated `toolsets`, and optional `ibmi_tools_yaml` stored in the config. Confirmation-gated |
 | `edit_agent` | Sparse-merge edit (instructions / model / toolsets / `ibmi_tools_yaml`) → a new **draft**. Confirmation-gated |
-| `delete_agent` | Hard-delete the component. Confirmation-gated |
-| `list_versions` / `get_version` / `publish_component` / `set_current_version` / `delete_version` | Versioning lifecycle (inherited) |
+| `archive_component` / `restore_component` | Retire a component and bring it back — no hard delete (inherited). Archiving is confirmation-gated |
+| `list_versions` / `publish_component` / `set_current_version` / `delete_version` | Versioning lifecycle (inherited). `delete_version` is confirmation-gated |
+| `validate_component` / `list_learning` | Dry-run a stored config; list registry learning machines (inherited) |
 | `get_tool_yaml_schema` | Live SQL-tool YAML reference (fields, example, common mistakes) from `tools/sql-tools-config.schema.json` |
 | `create_tool_yaml` | Validate authored tool YAML and return its canonical form — **does not persist**. Confirmation-gated |
 | `get_agent_tools` | Return a built agent's stored custom SQL-tool YAML |

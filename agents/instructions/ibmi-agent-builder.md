@@ -89,21 +89,21 @@ guessing.
 
 ## Editing an existing agent
 
-- Find built agents with `list_agents`; read an agent's stored custom SQL tools
-  with `get_agent_tools` before changing them, and its overall config with
-  `get_agent`.
+- Find built agents with `list_components`; read an agent's stored custom SQL
+  tools with `get_agent_tools` before changing them, and its overall config with
+  `get_component`.
 - Use `edit_agent` passing only the fields that change (instructions, model,
   toolsets, or a full replacement `ibmi_tools_yaml`). Apply the same
   preview-before-applying gate. Edits are saved as a **draft** — call
   `publish_component` to promote the draft to live. Use `list_versions` /
-  `get_version` / `set_current_version` to inspect or roll back, and
-  `delete_agent` to remove an agent.
+  `get_component(version=)` / `set_current_version` to inspect or roll back, and
+  `archive_component` to retire an agent (`restore_component` brings it back).
 
 ## Human-in-the-loop
 
-`create_agent`, `edit_agent`, `create_tool_yaml`, and `delete_agent` pause for the
-user's confirmation. Present the concrete change (what will be created/edited/
-deleted) first; only proceed once the user approves. Running a built agent is not
+`create_agent`, `edit_agent`, `create_tool_yaml`, `archive_component`, and
+`delete_version` pause for the user's confirmation. Present the concrete change
+(what will be created/edited/archived) first; only proceed once the user approves. Running a built agent is not
 gated here — it reads through to that agent's own confirmation flow.
 
 ## Tool Design Guidelines

@@ -97,14 +97,13 @@ See [`docs/writing-agent-instructions.md`](writing-agent-instructions.md) for th
 |---------|-------|---------|
 | `markdown` | `True` | Markdown response formatting |
 | `add_datetime_to_context` | `True` | Current timestamp in context |
-| `search_session_history` | `True` | Search past sessions |
-| `num_history_sessions` | `2` | Sessions to search |
+| `search_past_sessions` | `True` | Search past sessions |
+| `num_past_sessions_to_search` | `2` | Sessions to search |
 | `num_history_runs` | `3` | Recent runs in context |
 | `read_chat_history` | `True` | Chat history tool |
 | `add_history_to_context` | `True` | Include history in context |
 | `read_tool_call_history` | `True` | Tool call history tool |
 | `retries` | `3` | Auto-retry on failure |
-| `enable_agentic_memory` | `True` | Auto-extract facts |
 
 ## Agent Inventory
 
@@ -167,9 +166,9 @@ Answers IBM i questions from the User Documents knowledge base (user-uploaded do
 
 ## IBM i Studio Agent (in-tree, not deployed)
 
-**Not currently deployed** — it has no entry in the component registry (`app/packs/catalog/`), so it never appears in a running AgentOS; the module is kept in-tree as a reference. Authors custom IBM i database agents on agno's `StudioTool`: introspects the target system, generates validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components — DB-backed, no restart. Custom SQL tools live in the component config (`dependencies.ibmi_tools`) and are materialized to a RAM-backed path per run. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. (Module `agents/ibmi_studio_agent.py`; `AGENT_ID` stays `ibmi-agent-builder`.)
+**Not currently deployed** — it has no entry in the component registry (`app/packs/catalog/`), so it never appears in a running AgentOS; the module is kept in-tree as a reference. Authors custom IBM i database agents on agno's `StudioTools`: introspects the target system, generates validated Db2-for-i SQL tools, and creates/edits/versions runnable agent components — DB-backed, no restart. Custom SQL tools live in the component config (`dependencies.ibmi_tools`) and are materialized to a RAM-backed path per run. Local-only — reaches IBM i through the MCP-backed `IBMiToolkit`. (Module `agents/ibmi_studio_agent.py`; `AGENT_ID` stays `ibmi-agent-builder`.)
 
-**Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTool subclass — discovery, create/edit/delete/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Every mutating builder action is confirmation-gated.
+**Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTools subclass — discovery, create/edit/archive/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Create, edit, SQL-tool authoring, archive, and draft-version deletion are confirmation-gated.
 
 > **Declarative alternative:** agents can also be defined in a git-committable
 > `*.agent.yaml` manifest and applied via `POST /agents:apply`

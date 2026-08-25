@@ -7,34 +7,30 @@ license-files = ["LICENSE"]
 authors = [{ name = "Agno", email = "hello@agno.com" }]
 
 dependencies = [
-  # Agno (scheduler extra → croniter + pytz, required by the AgentOS schedules router)
+  # Agno extras own the floors for AgentOS (os → fastapi/uvicorn/PyJWT/otel/
+  # scheduler), MCP (mcp<2 + fastmcp>=3.4.3), Postgres + pgvector, and the
+  # model SDKs. Direct deps below stay where Ixora imports the package itself.
   # NOTE: do NOT add `agno-infra` — it ships an empty `agno/__init__.py` that
   # clobbers agno's real one (dropping `agno.__version__`) and breaks imports.
   # Its `agno.{aws,cli,docker,infra,...}` deploy tooling is unused here.
-  "agno[scheduler]>=2.8.5",
+  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a]>=3.0.0,<4",
   # API
   "fastapi[standard]",
   # Models
   "openai",
   # Database
-  "pgvector",
-  "psycopg[binary]",
   "sqlalchemy",
   # Tools
-  "mcp",
   "duckduckgo-search",
   "slack-sdk",
   # Tracing
   "opentelemetry-api",
   "opentelemetry-sdk",
-  "openinference-instrumentation-agno",
+  # >=0.1.38 wraps the module-level agno.agent._run / agno.team._run that agno 3.0
+  # uses (0.1.27 patches Agent._run and fails to instrument, silently disabling
+  # tracing) and works with wrapt 2.x.
+  "openinference-instrumentation-agno>=0.1.38",
   "anthropic>=0.77.1",
-  # agno 2.8.5's os/mcp.py needs fastmcp 3.x. Capped below 3.4.3: agno's `mcp`
-  # extra wants >=3.4.3, but that drags fastapi 0.128->0.140 and starlette
-  # 0.50->1.3 (majors); 3.4.0 is probe-verified against agno.os.mcp with zero
-  # fastapi/starlette churn. No metadata conflict — we depend on
-  # agno[scheduler], not agno[mcp]. Lift the cap when starlette 1.x is vetted.
-  "fastmcp>=3.0.0,<3.4.3",
   # Config (typed env-var loading)
   "pydantic-settings",
   "python-dotenv",

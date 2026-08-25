@@ -550,7 +550,8 @@ All blocks are defined in `agents/utils/common.py`:
 
 ```bash
 # Edit pyproject.toml to add/remove dependencies, then:
-./scripts/generate_requirements.sh           # Compile requirements.txt
+uv lock                                      # Re-lock uv.lock (CI installs from it)
+./scripts/generate_requirements.sh           # Compile requirements.txt (Docker installs from it)
 ./scripts/generate_requirements.sh upgrade   # Update all deps to latest
 
 # Rebuild Docker images after dependency changes:

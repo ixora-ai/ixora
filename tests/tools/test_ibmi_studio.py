@@ -41,7 +41,7 @@ tools:
 
 
 def _registry() -> Any:
-    """Minimal registry: StudioTool.__init__ only reads ``.dbs``."""
+    """Minimal registry: StudioTools.__init__ only reads ``.dbs``."""
     return SimpleNamespace(
         dbs=[], models=[], tools=[], agents=[], functions=[], teams=[], workflows=[]
     )
@@ -55,7 +55,8 @@ def studio() -> IBMiStudioTools:
             "create_agent",
             "edit_agent",
             "create_tool_yaml",
-            "delete_agent",
+            "archive_component",
+            "delete_version",
         ],
     )
 
@@ -66,15 +67,17 @@ def studio() -> IBMiStudioTools:
 # --------------------------------------------------------------------------
 
 _EXPECTED_SYNC_TOOLS = {
-    # inherited from StudioTool (agents-only + versioning)
-    "list_agents",
-    "get_agent",
+    # inherited from StudioTools (agents-only + versioning)
+    "list_learning",
+    "list_components",
+    "get_component",
     "create_agent",
     "edit_agent",
-    "delete_agent",
     "run_agent",
+    "validate_component",
+    "archive_component",
+    "restore_component",
     "list_versions",
-    "get_version",
     "publish_component",
     "set_current_version",
     "delete_version",
@@ -91,9 +94,8 @@ _DROPPED = {
     "list_tools",
     "list_functions",
     "list_models",
-    "list_dbs",
-    "list_teams",
-    "list_workflows",
+    "list_knowledge",
+    "list_schemas",
 }
 
 
@@ -125,7 +127,13 @@ def test_create_agent_override_args(studio: IBMiStudioTools) -> None:
 
 
 def test_mutating_tools_require_confirmation(studio: IBMiStudioTools) -> None:
-    for name in ("create_agent", "edit_agent", "create_tool_yaml", "delete_agent"):
+    for name in (
+        "create_agent",
+        "edit_agent",
+        "create_tool_yaml",
+        "archive_component",
+        "delete_version",
+    ):
         assert studio.functions[name].requires_confirmation is True
     # Running a built agent reads through to its own HITL — not gated here.
     assert studio.functions["run_agent"].requires_confirmation is False
