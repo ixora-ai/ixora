@@ -26,7 +26,10 @@ dependencies = [
   # Tracing
   "opentelemetry-api",
   "opentelemetry-sdk",
-  "openinference-instrumentation-agno",
+  # >=0.1.38 wraps the module-level agno.agent._run / agno.team._run that agno 3.0
+  # uses (0.1.27 patches Agent._run and fails to instrument, silently disabling
+  # tracing) and works with wrapt 2.x.
+  "openinference-instrumentation-agno>=0.1.38",
   "anthropic>=0.77.1",
   # Config (typed env-var loading)
   "pydantic-settings",

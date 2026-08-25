@@ -69,9 +69,9 @@ numpy==2.4.2
 ollama==0.6.1
 openai==2.21.0
 openapi-pydantic==0.5.1
-openinference-instrumentation==0.1.44
-openinference-instrumentation-agno==0.1.28
-openinference-semantic-conventions==0.1.26
+openinference-instrumentation==0.1.58
+openinference-instrumentation-agno==1.0.5
+openinference-semantic-conventions==0.1.33
 opentelemetry-api==1.39.1
 opentelemetry-instrumentation==0.60b1
 opentelemetry-sdk==1.39.1
