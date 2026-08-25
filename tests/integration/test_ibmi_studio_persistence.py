@@ -116,6 +116,12 @@ def test_create_persists_db_backed_config(studio, studio_db, created) -> None:
     assert "${DB2i_" not in deps["ibmi_tools"]
 
 
+@pytest.mark.xfail(
+    reason="agno 3.0 rehydrates tools via Registry.rehydrate_functions, which never "
+    "calls IxoraRegistry.rehydrate_function; name-only tool dicts pass through "
+    "unresolved until ibmi-agi/ixora#206 lands",
+    strict=True,
+)
 def test_rehydrates_with_hitl_and_prehook(studio, studio_db, studio_registry, created):
     from agno.agent import Agent
 
