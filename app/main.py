@@ -21,7 +21,15 @@ from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 from config import settings
+from db import migrate_databases
 
+
+# ============================================================================
+# Bring the schema up to the agno version we run
+# ============================================================================
+# Must precede create_agent_os: AgentOS creates its tables on construction and
+# a 3.0 PostgresDb refuses to open a table still in the 2.x shape.
+migrate_databases()
 
 # ============================================================================
 # Build base FastAPI app with auth middleware

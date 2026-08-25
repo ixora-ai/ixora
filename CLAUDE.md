@@ -27,7 +27,7 @@ docker compose restart agentos-api      # required after Python edits — uvicor
 
 ## Testing & gates
 
-Pick the test tier by dependency: pure logic → `tests/unit/` (85% coverage gate) · Postgres/fs/external → `tests/integration/` (real Postgres at `agentos-db:5432`, never SQLite) · FastAPI routes/middleware → `tests/http/` (`build_app` fixture) · tool YAML → `tests/yaml/`. `make lint` / `make test-*` mirror CI; `make help` lists everything. MCP-dependent tests are opt-in via `@pytest.mark.requires_mcp` (CI skips them).
+Pick the test tier by dependency: pure logic → `tests/unit/` (85% coverage gate) · Postgres/fs/external → `tests/integration/` (real Postgres at `agentos-db:5432`, never SQLite) · FastAPI routes/middleware → `tests/http/` (`build_app` fixture) · tool YAML → `tests/yaml/`. `make lint` / `make test-*` mirror CI; `make help` lists everything. MCP-dependent tests are opt-in via `@pytest.mark.requires_mcp` (CI skips them). The integration tier reuses `agentos_test` across runs and migrates agno's tables into it at bootstrap; if that migration ever fails after an agno upgrade, `make reset-test-db` drops and re-creates the database.
 
 Regenerate-after-edit gates — CI fails if these are stale:
 - `tools/*.yaml` → `uv run python parse_mcp_tools.py`
@@ -41,6 +41,7 @@ Not CI-checked, so regenerate by hand: `pyproject.toml` deps → `uv lock`, then
 - Model IDs and defaults drift — never inline them from memory; the resolution order lives in `docs/config.md`.
 - MCP auth has two non-interchangeable modes, `static` and `ibmi` (per-request creds) — check which one the deployment uses before debugging auth.
 - Knowledge inserts: path-based inserts silently leave metadata NULL — follow `knowledge/security/knowledge_base.py`.
+- Schema upgrades run at boot, not from a deploy script: `db/migrate.py:migrate_databases()` fires in `app/main.py` / `app/multi_main.py` before the first `create_agent_os()`, covering the main DB, each `*_contents` DB, and the `user_id` column pre-3.0 PgVector tables need for scoped search. Any new database or vector table gets added there — agno's own migrate route reaches neither. See `docs/architecture.md` → Boot migration.
 - Config is a frozen singleton (`config.settings`): read env once at startup; never instantiate or mutate config ad hoc.
 - Prefer sync over async — agno's auto-init usually makes async unnecessary.
 - `.agents/skills/` is tooling for coding agents working on this repo; `.skills/` is the runtime skill payload shipped to the platform's own agents. Two trees, two audiences.

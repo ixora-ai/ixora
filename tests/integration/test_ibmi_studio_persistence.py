@@ -7,7 +7,7 @@ persists a DB-backed config (the fixed IBM i CLI toolkit + custom SQL tools in
 describe→run pre_hook intact, and stays byte-identical to the declarative
 ``/agents:apply`` router path.
 
-Uses the shared local agno DB (``agentos-db``); every component is hard-deleted
+Uses the tier's own agno DB (``agentos_test``); every component is hard-deleted
 on teardown, so no schema-level isolation is needed.
 """
 
@@ -35,14 +35,22 @@ _TOOL_YAML = """tools:
 
 
 @pytest.fixture
-def studio_db():  # type: ignore[no-untyped-def]
-    """Real agno PostgresDb on the shared engine; skip if Postgres is down."""
+def studio_db(test_engine):  # type: ignore[no-untyped-def]
+    """Real agno PostgresDb on the test engine; skip only if Postgres is down.
+
+    Depends on ``test_engine`` so ``get_postgres_db()`` resolves to the test
+    database rather than the developer's live stack. The probe catches
+    ``OperationalError`` alone — a schema error such as ``MigrationRequiredError``
+    means the bootstrap migration did not do its job and must fail, not skip.
+    """
+    from sqlalchemy.exc import OperationalError
+
     from db import get_postgres_db
 
     db = get_postgres_db()
     try:
         db.get_component("__studio_probe__")  # cheap reachability probe
-    except Exception as exc:  # pragma: no cover — infra gate
+    except OperationalError as exc:  # pragma: no cover — infra gate
         pytest.skip(f"Postgres unavailable: {exc}")
     return db
 
