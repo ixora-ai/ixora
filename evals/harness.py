@@ -78,7 +78,7 @@ async def _run_agent(agent, prompt: str) -> tuple[Any, list[str]]:
             if _decide(req.tool_execution):
                 req.confirm()
             else:
-                req.reject("declined by eval harness")
+                req.reject()
                 declined.append(req.tool_execution.tool_name)
         run = await agent.acontinue_run(run_response=run, requirements=run.requirements)
     return run, declined
