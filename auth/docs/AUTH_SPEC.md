@@ -338,7 +338,7 @@ The `_row_to_dict` helper strips `ibmi_password` from all query results and decr
 
 ### Session ownership:
 
-Connection rows are not the only tenant-scoped resource. Since agno 3.0, sessions carry an owner too, and every REST and MCP **run** route enforces it via `assert_session_writable` (`agno/os/middleware/user_scope.py`):
+Connection rows are not the only tenant-scoped resource. Since agno 3.0, sessions carry an owner too, and agno's own **run** routes — every REST router, plus agno's built-in MCP run tools — enforce it via `assert_session_writable` (`agno/os/middleware/user_scope.py`):
 
 > A run submitted into an existing session whose `user_id` differs from the caller's returns **404 `Session not found`** — the run does not execute.
 
@@ -355,6 +355,7 @@ The owner is whatever the middleware pinned as `request.state.user_id` when the 
 Properties worth stating explicitly:
 
 - **Not gated on agno's user-isolation flag.** `assert_session_writable` ignores it, so the rule holds on every `AUTH_ENABLED` deployment; declining to enable user isolation does not opt out.
+- **Ixora's own async MCP kickoff tools do not enforce this yet.** `run_agent_async` / `run_team_async` (`app/mcp_async/tools.py`) are registered on the same `/mcp` mount as *custom* tools via `MCPServerConfig` (`app/factory.py`). agno wraps custom tools only with `_inject_user_id` (`agno/os/mcp.py`) — it does not add an ownership guard, and `session_id` stays a client-visible parameter — so these two tools call `arun(...)` with a caller-supplied `session_id` and never reach `assert_session_writable`. They remain on the pre-3.0 soft behaviour: the session-row write is dropped by `upsert_session`'s `ON CONFLICT` predicate, but the run row still lands under the owner's `session_id` and is replayed as history. Tracked as #227; until it lands, treat the MCP kickoff surface as **not** ownership-enforced.
 - **The admin bypass depends on the `admin_scope` stamp.** agno's `caller_is_admin` reads `request.state.admin_scope`, defaulting to `agent_os:admin` — a scope no `ixr_` key carries. The middleware stamps `"admin"` there (§3.3) so ixora admin keys, and the legacy `OS_SECURITY_KEY` identity, satisfy the bypass.
 - **Writes only.** Reads stay unscoped: session listing still returns other keys' sessions, so a client can list a session that then refuses a run.
 - **Behaviour change from agno 2.8.5**, which accepted such a run and silently dropped the session write, replaying the intruder's turn into the owner's history on the next run. Pinned by `tests/integration/test_session_ownership.py`.
