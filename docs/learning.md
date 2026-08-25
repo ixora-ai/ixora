@@ -47,6 +47,8 @@ learning/
 
 Tables are auto-created by Agno on first use. Rows are tagged with the resolved namespace (`"ibmi"` unless a per-system scope key is set) via metadata.
 
+`ibmi_learned_knowledge` also carries agno 3.0's `user_id` column. `LearnedKnowledgeStore` writes and searches unscoped today, but the table is migrated alongside the other vector stores at boot (see [architecture.md](architecture.md#boot-migration)) so it is ready when user isolation is turned on.
+
 ## Extending (scale without boilerplate)
 
 Four scale vectors, each with one extension point. **Agent code never changes.**

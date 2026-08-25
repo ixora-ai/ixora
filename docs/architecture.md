@@ -105,12 +105,13 @@ Connection is built from `DB_*` env vars in `db/url.py`, with a factory in `db/s
 
 ### Boot migration
 
-`db/migrate.py:migrate_databases()` runs from `app/main.py` and `app/multi_main.py` before the first `create_agent_os()` — AgentOS creates its tables on construction, and a 3.0 `PostgresDb` refuses to open a table still in the 2.x shape. It covers two things agno does not:
+`db/migrate.py:migrate_databases()` runs from `app/main.py` and `app/multi_main.py` before the first `create_agent_os()` — AgentOS creates its tables on construction, and a 3.0 `PostgresDb` refuses to open a table still in the 2.x shape. It covers three things agno does not:
 
 1. agno's `MigrationManager` over the main database.
 2. The same manager, `table_type="knowledge"`, over each knowledge base's own `*_contents` database — `security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`. Agno's `POST /databases/all/migrate` dedupes by `db.id` and every Ixora `PostgresDb` shares the id `agentos-db`, so that route never reaches them.
+3. A `user_id` column + index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). Agno migrates metadata tables only and leaves vector stores to the operator.
 
-Migrated tables are stamped in `ai.agno_schema_versions`, so the call is a no-op on an already-migrated or fresh stack. A failed migration stays unstamped and re-runs on the next boot; exceptions propagate rather than serving 500s behind a green `/health`.
+Migrated metadata tables are stamped in `ai.agno_schema_versions`, and the vector DDL is `IF NOT EXISTS`, so the call is a no-op on an already-migrated or fresh stack. A failed migration stays unstamped and re-runs on the next boot; exceptions propagate rather than serving 500s behind a green `/health`.
 
 If boot fails with `ScheduleDuplicateNamesError`, 3.0's per-owner unique schedule-name index cannot be built over pre-existing duplicates. Find them with `SELECT name, count(*) FROM ai.agno_schedules GROUP BY name HAVING count(*) > 1`, resolve via `ixora schedules update|delete`, and restart.
 

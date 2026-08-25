@@ -1,0 +1,101 @@
+"""Integration tests for ``db.migrate.migrate_vector_user_id``.
+
+agno 3.0's PgVector declares ``user_id`` only on a table it creates itself, and
+a scoped call against a table without the column raises instead of falling back
+to unscoped results. These tests build a pre-3.0 shaped table on the test
+database (create it through PgVector, then drop the 3.0-only column and index)
+and check that the boot helper restores it.
+
+``migrate_databases()`` itself is not exercised here: it resolves the *live*
+stack database through ``get_postgres_db()``, which the conftest patch does not
+redirect. It is verified by booting the API against a cloned pre-3.0 volume.
+"""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Engine
+
+PROBE_TABLE = "migrate_probe_knowledge"
+
+
+def _pgvector(engine: Engine, table_name: str = PROBE_TABLE):
+    """A PgVector on the test engine with a fresh column-existence cache."""
+    from agno.knowledge.embedder.openai import OpenAIEmbedder
+    from agno.vectordb.pgvector import PgVector, SearchType
+
+    return PgVector(
+        db_engine=engine,
+        table_name=table_name,
+        search_type=SearchType.hybrid,
+        embedder=OpenAIEmbedder(),
+    )
+
+
+def _columns(engine: Engine, table_name: str) -> set[str]:
+    return {c["name"] for c in inspect(engine).get_columns(table_name, schema="ai")}
+
+
+def _indexes(engine: Engine, table_name: str) -> set[str]:
+    return {i["name"] for i in inspect(engine).get_indexes(table_name, schema="ai")}
+
+
+@pytest.fixture
+def legacy_vector_table(test_engine: Engine):
+    """Create ``ai.migrate_probe_knowledge`` in its pre-3.0 shape."""
+    _pgvector(test_engine).create()
+    with test_engine.begin() as conn:
+        conn.execute(text(f'DROP INDEX IF EXISTS ai."idx_{PROBE_TABLE}_user_id"'))
+        conn.execute(
+            text(f'ALTER TABLE ai."{PROBE_TABLE}" DROP COLUMN IF EXISTS user_id')
+        )
+    yield PROBE_TABLE
+    with test_engine.begin() as conn:
+        conn.execute(text(f'DROP TABLE IF EXISTS ai."{PROBE_TABLE}"'))
+
+
+def test_adds_user_id_column_and_index(
+    test_engine: Engine, legacy_vector_table: str
+) -> None:
+    from db.migrate import migrate_vector_user_id
+
+    assert "user_id" not in _columns(test_engine, legacy_vector_table)
+
+    migrate_vector_user_id(_pgvector(test_engine))
+
+    assert "user_id" in _columns(test_engine, legacy_vector_table)
+    assert f"idx_{legacy_vector_table}_user_id" in _indexes(
+        test_engine, legacy_vector_table
+    )
+
+
+def test_scoped_lookup_recovers(test_engine: Engine, legacy_vector_table: str) -> None:
+    """A user-scoped call raises on the legacy table and succeeds after migrating."""
+    from db.migrate import migrate_vector_user_id
+
+    with pytest.raises(ValueError, match="user_id"):
+        _pgvector(test_engine).content_hash_exists("nope", user_id="alice")
+
+    migrate_vector_user_id(_pgvector(test_engine))
+
+    assert _pgvector(test_engine).content_hash_exists("nope", user_id="alice") is False
+
+
+def test_is_idempotent(test_engine: Engine, legacy_vector_table: str) -> None:
+    from db.migrate import migrate_vector_user_id
+
+    migrate_vector_user_id(_pgvector(test_engine))
+    migrate_vector_user_id(_pgvector(test_engine))
+
+    assert "user_id" in _columns(test_engine, legacy_vector_table)
+
+
+def test_missing_table_is_a_noop(test_engine: Engine) -> None:
+    """A fresh install has no table yet — the helper must not create one."""
+    from db.migrate import migrate_vector_user_id
+
+    absent = "migrate_probe_absent"
+    migrate_vector_user_id(_pgvector(test_engine, absent))
+
+    assert not inspect(test_engine).has_table(absent, schema="ai")
