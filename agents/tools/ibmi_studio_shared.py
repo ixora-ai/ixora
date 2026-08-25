@@ -23,33 +23,56 @@ from agents.config import USER_TOOLS_DIR
 logger = logging.getLogger(__name__)
 
 # Keys in `config` that the builder owns outright — they wire the IBM i CLI
-# toolkit, the per-component tool scope, and the registry db, and
-# IxoraRegistry.rehydrate_function depends on them being byte-for-byte. Never
-# let config_overrides clobber these.
+# toolkit, the per-component tool scope, and the registry db, and agno's
+# registry rehydration depends on them being byte-for-byte. Never let
+# config_overrides clobber these.
 _PROTECTED_CONFIG_KEYS: tuple[str, ...] = ("tools", "dependencies", "db")
 
-# The IBM i CLI toolkit every builder-created (database) agent gets. Plain
-# {name, description} dicts: confirmation flags (validate_and_run_sql, run_cl)
-# and the list→describe→run pre_hook on run_tool live on the shared IBMiToolkit()
-# singleton's Function objects, and IxoraRegistry.rehydrate_function returns those
-# live Functions verbatim for any name present here, so the behavior survives the
-# DB round-trip without a config-level mirror. ORDER AND CONTENTS ARE PART OF THE
-# REHYDRATION CONTRACT.
-_IBMI_CLI_TOOLS: list[dict[str, str]] = [
-    {
-        "name": "validate_and_run_sql",
-        "description": "Validate then execute SQL against IBM i",
-    },
-    {"name": "run_cl", "description": "Execute an IBM i CL command via QCMDEXC"},
-    {"name": "run_tool", "description": "Execute a named YAML tool"},
-    {"name": "describe_tool", "description": "Show a YAML tool's parameter schema"},
-    {"name": "list_tools", "description": "List available YAML-defined IBM i tools"},
-    {"name": "list_schemas", "description": "List database schemas"},
-    {"name": "list_tables", "description": "List tables in a schema"},
-    {"name": "list_columns", "description": "List columns for a table"},
-    {"name": "describe", "description": "Generate DDL for an object"},
-    {"name": "validate_sql", "description": "Validate SQL syntax"},
-]
+# Registry name of the builder's CLI-backed IBMiToolkit. Deliberately distinct
+# from "ibmi": the MCP-backed instances AgentOS discovers off the static agents
+# claim that name, and agno binds a stored tool by (toolkit, name), so sharing
+# a name would bind builder agents to the wrong backend.
+IBMI_CLI_TOOLKIT_NAME = "ibmi-cli"
+
+# The fixed IBM i toolkit surface every builder-created (database) agent gets.
+# ``discover_services`` is deliberately left off — builder agents reach SQL
+# through validate_and_run_sql. ORDER AND CONTENTS ARE PART OF THE REHYDRATION
+# CONTRACT.
+_IBMI_CLI_TOOL_NAMES: tuple[str, ...] = (
+    "validate_and_run_sql",
+    "run_cl",
+    "run_tool",
+    "describe_tool",
+    "list_tools",
+    "list_schemas",
+    "list_tables",
+    "list_columns",
+    "describe",
+    "validate_sql",
+)
+
+
+def _build_ibmi_cli_tools() -> list[dict[str, Any]]:
+    """Serialize the fixed CLI toolkit surface for a stored agent config.
+
+    Full ``Function.to_dict()`` payloads (description, parameter schema,
+    confirmation flag) tagged with their owning toolkit: agno resolves a stored
+    tool by ``(toolkit, name)`` against the live registry and refuses a bare
+    name-only reference outright. Behavior that never serializes — the
+    list→describe→run pre_hook on ``run_tool`` — is copied back from the
+    registry's live Function at rehydration, so it survives the DB round-trip
+    without a config-level mirror.
+    """
+    from agents.tools.ibmi import IBMiToolkit
+
+    toolkit = IBMiToolkit(backend="cli", name=IBMI_CLI_TOOLKIT_NAME)
+    return [
+        {**toolkit.functions[name].to_dict(), "toolkit": IBMI_CLI_TOOLKIT_NAME}
+        for name in _IBMI_CLI_TOOL_NAMES
+    ]
+
+
+_IBMI_CLI_TOOLS: list[dict[str, Any]] = _build_ibmi_cli_tools()
 
 # Known-good model ids the builder offers in addition to the registry-registered
 # defaults. Any other "provider:model-id" string is also accepted — it's validated
@@ -436,8 +459,8 @@ def _build_agent_config(
         # /continue route can find the run by ID on resume.
         "db": {"id": db_id},
         "dependencies": dependencies,
-        # See _IBMI_CLI_TOOLS — plain {name, description} dicts; live Functions
-        # (with confirmation flags / pre_hook) are restored by the registry.
+        # See _IBMI_CLI_TOOLS — serialized Functions tagged with their owning
+        # toolkit; the registry rebinds them to the live CLI-backed toolkit.
         "tools": [dict(t) for t in _IBMI_CLI_TOOLS],
     }
 

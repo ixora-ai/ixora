@@ -298,8 +298,11 @@ class IBMiStudioTools(StudioTools):
                 )
                 changed.append("dependencies")
 
-            # The fixed IBM i CLI toolkit list never changes via edit.
-            cfg["tools"] = cfg.get("tools", [dict(t) for t in _IBMI_CLI_TOOLS])
+            # The fixed IBM i CLI toolkit is not user-editable, so it is
+            # re-stamped rather than carried over — that is what heals a
+            # pre-agno-3.0 agent whose stored config still holds unresolvable
+            # name-only tool dicts.
+            cfg["tools"] = [dict(t) for t in _IBMI_CLI_TOOLS]
 
             stage = "draft" if self.enable_versions else "published"
             version = (

@@ -191,6 +191,11 @@ class IBMiToolkit(MCPTools):
         # including the raw ``IBMiToolkit()`` builder path — honors
         # ``MCP_TOOL_TIMEOUT_SECONDS`` instead of falling back to MCPTools' 10s.
         mcp_kwargs.setdefault("timeout_seconds", settings.mcp.tool_timeout_seconds)
+        # Without an explicit name MCPTools derives one from the URL, and
+        # ``Toolkit.__init__`` freezes ``id`` from whatever name it was built
+        # with — so the id would vary by endpoint. Callers needing a distinct
+        # registry identity (the builder's CLI-backed instance) pass ``name=``.
+        mcp_kwargs.setdefault("name", "ibmi")
 
         super().__init__(
             url=url or settings.mcp.url,
@@ -198,9 +203,6 @@ class IBMiToolkit(MCPTools):
             include_tools=None,  # never auto-register the server's tools
             **mcp_kwargs,
         )
-        # MCPTools derives a URL-based default name (2.8.5); the registered
-        # toolkit name must stay "ibmi" (asserted across the suite, log lines).
-        self.name = "ibmi"
 
         # Execution backend. "mcp" (the default) dispatches through this
         # instance's inherited MCPTools session — every static / curated agent

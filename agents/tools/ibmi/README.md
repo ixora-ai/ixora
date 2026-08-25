@@ -229,10 +229,14 @@ A call is treated as failed when **any** of: `isError is True`,
 `structuredContent.success is False`, or the call raised a JSON-RPC error.
 Missing `isError` means *not an error* (it defaults to `False`).
 
-> **Shared-instance note.** The registry registers a single `IBMiToolkit()` that
-> backs every DB-rehydrated agent. Because that instance is not in those agents'
-> `tools` list, Agno never `connect()`s it, and an MCP session opened in one
-> request's task is invalid in the next. `_invoke` handles this by
+> **Shared-instance note.** The registry registers a single
+> `IBMiToolkit(backend="cli", name="ibmi-cli")` that backs every DB-rehydrated
+> (builder-created) agent. The name is deliberately **not** `ibmi`: AgentOS
+> discovers the static agents' MCP-backed instances into the same registry under
+> that name, and Agno binds a stored tool by `(toolkit, name)`, so a shared name
+> would make the binding last-write-wins. Because the registry instance is not in
+> those agents' `tools` list, Agno never `connect()`s it, and an MCP session
+> opened in one request's task is invalid in the next. `_invoke` handles this by
 > re-establishing the session in the current task and retrying once.
 
 ## Construction

@@ -391,8 +391,10 @@ def _merge_partial_config(
             agent_id, list(toolsets), ibmi_tools_yaml
         )
 
-    # The fixed IBM i CLI toolkit never changes via update.
-    new_config["tools"] = current.get("tools", [dict(t) for t in _IBMI_CLI_TOOLS])
+    # The fixed IBM i CLI toolkit is not user-editable, so it is re-stamped
+    # rather than carried over — that is what heals a pre-agno-3.0 agent whose
+    # stored config still holds unresolvable name-only tool dicts.
+    new_config["tools"] = [dict(t) for t in _IBMI_CLI_TOOLS]
     new_config = _resolve_db_in_config(new_config, get_postgres_db(), None)
     return new_config, stripped, tools_written
 
