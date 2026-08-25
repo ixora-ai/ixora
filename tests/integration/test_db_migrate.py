@@ -6,9 +6,14 @@ to unscoped results. These tests build a pre-3.0 shaped table on the test
 database (create it through PgVector, then drop the 3.0-only column and index)
 and check that the boot helper restores it.
 
-``migrate_databases()`` itself is not exercised here: it resolves the *live*
-stack database through ``get_postgres_db()``, which the conftest patch does not
-redirect. It is verified by booting the API against a cloned pre-3.0 volume.
+``migrate_databases()`` itself is not exercised here. ``get_postgres_db()`` *is*
+redirected by the ``test_engine`` fixture, but the knowledge singletons the
+helper walks are not: ``knowledge/factory.py`` binds ``db_url`` at import and
+hands it to ``PgVector(db_url=...)``, which opens its own engine, so those
+vector tables still point at the developer's live stack whatever the conftest
+rebinds. Its loop-escape and fail-boot semantics are pinned in
+``tests/unit/test_db_migrate_boot.py``; the end-to-end upgrade is verified by
+booting the API against a cloned pre-3.0 volume.
 """
 
 from __future__ import annotations
