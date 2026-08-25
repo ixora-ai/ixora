@@ -72,12 +72,15 @@ async def _run_agent(agent, prompt: str) -> tuple[Any, list[str]]:
     rounds = 0
     while getattr(run, "is_paused", False) and rounds < MAX_CONFIRM_ROUNDS:
         rounds += 1
-        for tool in run.tools_requiring_confirmation or []:
-            ok = _decide(tool)
-            tool.confirmed = ok
-            if not ok:
-                declined.append(tool.tool_name)
-        run = await agent.acontinue_run(run_response=run, updated_tools=run.tools)
+        for req in run.active_requirements:
+            if not req.needs_confirmation:
+                continue
+            if _decide(req.tool_execution):
+                req.confirm()
+            else:
+                req.reject("declined by eval harness")
+                declined.append(req.tool_execution.tool_name)
+        run = await agent.acontinue_run(run_response=run, requirements=run.requirements)
     return run, declined
 
 
