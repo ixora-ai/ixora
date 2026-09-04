@@ -6,9 +6,10 @@ agno 3.0 restructures its Postgres schema — run history moves into its own
 ``agno_runs`` table, several tables gain a ``user_id`` column, and metrics and
 schedules get new keys. A 3.0 ``PostgresDb`` refuses to touch a table still in
 the 2.x shape, but nothing applies the migration on its own: AgentOS boot only
-logs a warning, and agno's ``POST /databases/all/migrate`` dedupes by ``db.id``
-— which every Ixora ``PostgresDb`` shares — so it never reaches the per-knowledge
-``*_contents`` tables. agno leaves PgVector tables to the operator entirely.
+logs a warning, and agno's ``POST /databases/all/migrate`` walks only the
+session databases (``os.dbs``), never the knowledge contents databases, so it
+never reaches the per-knowledge ``*_contents`` tables. agno leaves PgVector
+tables to the operator entirely.
 
 :func:`migrate_databases` closes both gaps. Entry points call it once, before the
 first ``create_agent_os``, so every table is current before AgentOS opens it.
