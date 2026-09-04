@@ -16,6 +16,23 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Stop every settings class from reading the repo-root ``.env``.
+
+    ``config/*.py`` declare ``env_file=".env"`` so a bare ``uv run`` picks up
+    the developer's stack config. Under pytest that file would silently supply
+    values tests assume are absent (``AUTH_ENCRYPTION_KEY``, ``SLACK_TOKEN``,
+    ...) — ``monkeypatch.delenv`` only touches ``os.environ`` — and local runs
+    would diverge from CI, which has no ``.env``. This runs before collection,
+    so modules that read ``settings`` at import time (``auth.context``) are
+    built without it too.
+    """
+    from config.settings import Settings
+
+    for cls in (Settings, *(f.annotation for f in Settings.model_fields.values())):
+        cls.model_config["env_file"] = None
+
+
 @pytest.fixture
 def repo_root() -> Path:
     """Absolute path to the repository root."""
