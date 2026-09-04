@@ -22,6 +22,13 @@ The 14 branches covered:
 | MCP_AUTH_MODE=ibmi + connection ok                | 200+H  | TestMcpMode.test_status_header_ok               |
 | MCP_AUTH_MODE=ibmi + invalid x-system-connection  | 400    | TestMcpMode.test_invalid_connection_returns_400 |
 | MCP_AUTH_MODE=ibmi + no default connection        | 200+H  | TestMcpMode.test_no_connection_status           |
+| Internal service token match                      | 200    | TestInternalServiceToken.test_matching_token_admitted |
+| Internal service token mismatch                   | 401    | TestInternalServiceToken.test_other_bearer_rejected |
+| Internal service token unset on app.state         | 401    | TestInternalServiceToken.test_unset_token_rejected |
+| Internal token + ibmi: owner names a connection   | 200+H  | TestInternalServiceToken.test_ibmi_resolves_owner_connection |
+| Internal token + ibmi: owner's default connection | 200+H  | TestInternalServiceToken.test_ibmi_owner_default_connection |
+| Internal token + ibmi: pinned connection gone     | 400    | TestInternalServiceToken.test_ibmi_missing_pinned_connection_400 |
+| Internal token + ibmi: no usable owner            | 200+H  | TestInternalServiceToken.test_ibmi_unowned_schedule_no_connection |
 """
 
 from __future__ import annotations
@@ -296,86 +303,89 @@ class TestSuccess:
 # ---------------------------------------------------------------------------
 
 
+def _patch_for_mcp(
+    env_extra: dict[str, str] | None = None,
+    connection: dict[str, Any] | None = None,
+    connection_by_name: dict[str, Any] | None = None,
+    token_value: str | None = "fake-token",
+) -> Any:
+    """Return a single context manager that sets env + patches services for
+    ``MCP_AUTH_MODE=ibmi``. The ``ConnectionsService`` mock is exposed on the
+    returned stack as ``.conn_svc`` so tests can assert which lookup ran."""
+    from contextlib import ExitStack
+
+    from cryptography.fernet import Fernet
+
+    env = {
+        "AUTH_ENABLED": "true",
+        "MCP_AUTH_MODE": "ibmi",
+        "AUTH_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+    }
+    env.update(env_extra or {})
+
+    # AuthService mock — verify_key returns valid meta
+    auth_svc = MagicMock()
+    auth_svc.verify_key.return_value = _valid_key_meta()
+
+    # RateLimiter mock — always allow
+    rl = MagicMock()
+    rl.check.return_value = (True, {})
+
+    # ConnectionsService mock
+    conn_svc = MagicMock()
+    if connection_by_name is not None:
+        conn_svc.get_connection_by_name.return_value = connection_by_name
+        conn_svc.get_connection.return_value = None
+    elif connection is not None:
+        conn_svc.get_connection.return_value = connection
+        conn_svc.get_connection_by_name.return_value = None
+    else:
+        conn_svc.get_connection.return_value = None
+        conn_svc.get_connection_by_name.return_value = None
+    conn_svc.get_default_connection.return_value = (
+        connection if connection is not None else None
+    )
+    conn_svc.get_connection_credentials.return_value = (
+        {"host": "h", "port": "8076", "user": "u", "password": "p"}
+        if connection is not None
+        else None
+    )
+
+    # Token manager mock — async get_token
+    token_mgr = MagicMock()
+
+    async def _get_token(**kwargs):  # type: ignore[no-untyped-def]
+        if token_value is None:
+            raise RuntimeError("simulated token failure")
+        return token_value
+
+    token_mgr.get_token = _get_token
+
+    # MCP_AUTH_MODE is read at import time of auth.context — re-import
+    # via patch.dict + a reload-equivalent stub: patch the module-level
+    # constant directly.
+    stack = ExitStack()
+    stack.enter_context(patch.dict(os.environ, env, clear=False))
+    stack.enter_context(patch("auth.middleware.MCP_AUTH_MODE", "ibmi"))
+    stack.enter_context(patch("auth.middleware.AuthService", return_value=auth_svc))
+    stack.enter_context(patch("auth.middleware.RateLimiter", return_value=rl))
+    stack.enter_context(
+        patch("auth.connections.ConnectionsService", return_value=conn_svc)
+    )
+    stack.enter_context(
+        patch("auth.mcp_tokens.get_token_manager", return_value=token_mgr)
+    )
+    stack.conn_svc = conn_svc
+    return stack
+
+
 class TestMcpMode:
     """Multi-user mode adds connection resolution + X-MCP-Auth-Status header."""
-
-    def _patch_for_mcp(
-        self,
-        env_extra: dict[str, str] | None = None,
-        connection: dict[str, Any] | None = None,
-        connection_by_name: dict[str, Any] | None = None,
-        token_value: str | None = "fake-token",
-    ) -> Any:
-        """Return a single context manager that sets env + patches services."""
-        from contextlib import ExitStack
-
-        from cryptography.fernet import Fernet
-
-        env = {
-            "AUTH_ENABLED": "true",
-            "MCP_AUTH_MODE": "ibmi",
-            "AUTH_ENCRYPTION_KEY": Fernet.generate_key().decode(),
-        }
-        env.update(env_extra or {})
-
-        # AuthService mock — verify_key returns valid meta
-        auth_svc = MagicMock()
-        auth_svc.verify_key.return_value = _valid_key_meta()
-
-        # RateLimiter mock — always allow
-        rl = MagicMock()
-        rl.check.return_value = (True, {})
-
-        # ConnectionsService mock
-        conn_svc = MagicMock()
-        if connection_by_name is not None:
-            conn_svc.get_connection_by_name.return_value = connection_by_name
-            conn_svc.get_connection.return_value = None
-        elif connection is not None:
-            conn_svc.get_connection.return_value = connection
-            conn_svc.get_connection_by_name.return_value = None
-        else:
-            conn_svc.get_connection.return_value = None
-            conn_svc.get_connection_by_name.return_value = None
-        conn_svc.get_default_connection.return_value = (
-            connection if connection is not None else None
-        )
-        conn_svc.get_connection_credentials.return_value = (
-            {"host": "h", "port": "8076", "user": "u", "password": "p"}
-            if connection is not None
-            else None
-        )
-
-        # Token manager mock — async get_token
-        token_mgr = MagicMock()
-
-        async def _get_token(**kwargs):  # type: ignore[no-untyped-def]
-            if token_value is None:
-                raise RuntimeError("simulated token failure")
-            return token_value
-
-        token_mgr.get_token = _get_token
-
-        # MCP_AUTH_MODE is read at import time of auth.context — re-import
-        # via patch.dict + a reload-equivalent stub: patch the module-level
-        # constant directly.
-        stack = ExitStack()
-        stack.enter_context(patch.dict(os.environ, env, clear=False))
-        stack.enter_context(patch("auth.middleware.MCP_AUTH_MODE", "ibmi"))
-        stack.enter_context(patch("auth.middleware.AuthService", return_value=auth_svc))
-        stack.enter_context(patch("auth.middleware.RateLimiter", return_value=rl))
-        stack.enter_context(
-            patch("auth.connections.ConnectionsService", return_value=conn_svc)
-        )
-        stack.enter_context(
-            patch("auth.mcp_tokens.get_token_manager", return_value=token_mgr)
-        )
-        return stack
 
     def test_status_header_ok(self, build_app) -> None:
         meta = _valid_key_meta()
         connection = {"id": str(uuid4()), "name": "ibm-prod"}
-        with self._patch_for_mcp(connection=connection):
+        with _patch_for_mcp(connection=connection):
             client = TestClient(build_app())
             resp = client.get("/protected", headers={"Authorization": "Bearer good"})
         assert resp.status_code == 200
@@ -384,7 +394,7 @@ class TestMcpMode:
 
     def test_invalid_connection_returns_400(self, build_app) -> None:
         # Pass a connection header that doesn't resolve
-        with self._patch_for_mcp(connection=None):
+        with _patch_for_mcp(connection=None):
             client = TestClient(build_app())
             resp = client.get(
                 "/protected",
@@ -399,11 +409,192 @@ class TestMcpMode:
 
     def test_no_connection_status(self, build_app) -> None:
         # No header, no default connection → "no-connection"
-        with self._patch_for_mcp(connection=None):
+        with _patch_for_mcp(connection=None):
             client = TestClient(build_app())
             resp = client.get("/protected", headers={"Authorization": "Bearer good"})
         assert resp.status_code == 200
         assert resp.headers.get("X-MCP-Auth-Status") == "no-connection"
+
+
+# ---------------------------------------------------------------------------
+# AgentOS internal service token — the scheduler executor's loopback call
+# ---------------------------------------------------------------------------
+
+INTERNAL_TOKEN = "svc-" + uuid4().hex
+
+
+def _stamp_internal_token(app: Any) -> None:
+    """Do what agno's ``AgentOS.get_app()`` does when the scheduler is on:
+    stamp the executor's bearer on the served app's state."""
+    app.state.internal_service_token = INTERNAL_TOKEN
+
+
+def _stamp_and_echo_key(app: Any) -> None:
+    """Stamp the token and echo the api-key contextvar the multi-system team
+    reads, so the ibmi tests can pin which key the owner header resolved to."""
+    from auth.context import current_api_key_id
+
+    _stamp_internal_token(app)
+
+    @app.get("/whoami-key")
+    def _whoami_key() -> dict[str, Any]:
+        key_id = current_api_key_id.get()
+        return {"api_key_id": str(key_id) if key_id else None}
+
+
+class TestInternalServiceToken:
+    """agno 3.0's ScheduleExecutor POSTs the run endpoint over loopback with
+    ``Authorization: Bearer <app.state.internal_service_token>`` — a token that
+    is in no key table. The middleware must admit it as agno's
+    ``__scheduler__`` principal (with agno's internal scopes) and nothing else
+    may pass as it."""
+
+    def test_matching_token_admitted(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        from agno.os.auth import INTERNAL_SERVICE_SCOPES
+
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_internal_token))
+            resp = client.get(
+                "/protected", headers={"Authorization": f"Bearer {INTERNAL_TOKEN}"}
+            )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["authenticated"] is True
+        assert body["user_id"] == "__scheduler__"
+        assert body["scopes"] == list(INTERNAL_SERVICE_SCOPES)
+        assert "admin" not in body["scopes"]
+        # Accepted ahead of the key table, not by falling through to it.
+        mock_auth_service.verify_key.assert_not_called()
+
+    def test_other_bearer_rejected(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        """A stamped token makes only itself valid — an unrelated bearer still
+        goes through the key table and is refused there."""
+        mock_auth_service.verify_key.return_value = None
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_internal_token))
+            resp = client.get(
+                "/protected", headers={"Authorization": f"Bearer {INTERNAL_TOKEN}x"}
+            )
+        assert resp.status_code == 401
+        mock_auth_service.verify_key.assert_called_once_with(f"{INTERNAL_TOKEN}x")
+
+    def test_unset_token_rejected(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        """Without a scheduler there is no token on ``app.state``; the value
+        the executor would have sent is just an unknown key."""
+        mock_auth_service.verify_key.return_value = None
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            _rebuild_config()
+            client = TestClient(build_app())
+            resp = client.get(
+                "/protected", headers={"Authorization": f"Bearer {INTERNAL_TOKEN}"}
+            )
+        assert resp.status_code == 401
+        mock_auth_service.verify_key.assert_called_once_with(INTERNAL_TOKEN)
+
+    # -- MCP_AUTH_MODE=ibmi: the fired run needs the *owner's* IBM i token ----
+
+    def test_ibmi_resolves_owner_connection(self, build_app) -> None:
+        """A per_system owner ``<key>:system:<conn>`` pins the connection the
+        schedule was created on; the caller identity stays the sentinel."""
+        from urllib.parse import quote
+
+        key_id, conn_id = uuid4(), uuid4()
+        connection = {"id": str(conn_id), "name": "ibm-prod"}
+        stack = _patch_for_mcp(connection=connection)
+        with stack:
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_and_echo_key))
+            headers = {
+                "Authorization": f"Bearer {INTERNAL_TOKEN}",
+                "X-Schedule-Owner": quote(f"{key_id}:system:{conn_id}", safe=""),
+            }
+            resp = client.get("/protected", headers=headers)
+            who = client.get("/whoami-key", headers=headers)
+        assert resp.status_code == 200
+        assert resp.headers.get("X-MCP-Auth-Status") == "ok"
+        # Not folded to "<key>:<scope>": agno's run routes keep the executor's
+        # form user_id (the owner) only while state.user_id is the sentinel.
+        assert resp.json()["user_id"] == "__scheduler__"
+        stack.conn_svc.get_connection.assert_called_with(conn_id, key_id)
+        stack.conn_svc.get_default_connection.assert_not_called()
+        assert who.json()["api_key_id"] == str(key_id)
+
+    def test_ibmi_owner_default_connection(self, build_app) -> None:
+        """A bare key id (shared scope) or a memory_namespace scope names no
+        connection, so the owner's default is used."""
+        from urllib.parse import quote
+
+        key_id = uuid4()
+        connection = {"id": str(uuid4()), "name": "ibm-prod"}
+        for owner in (str(key_id), f"{key_id}:shared-prod"):
+            stack = _patch_for_mcp(connection=connection)
+            with stack:
+                _rebuild_config()
+                client = TestClient(build_app(extra_routes=_stamp_internal_token))
+                resp = client.get(
+                    "/protected",
+                    headers={
+                        "Authorization": f"Bearer {INTERNAL_TOKEN}",
+                        "X-Schedule-Owner": quote(owner, safe=""),
+                    },
+                )
+            assert resp.status_code == 200, owner
+            assert resp.headers.get("X-MCP-Auth-Status") == "ok"
+            stack.conn_svc.get_default_connection.assert_called_once_with(key_id)
+            stack.conn_svc.get_connection.assert_not_called()
+
+    def test_ibmi_missing_pinned_connection_400(self, build_app) -> None:
+        """The pinned connection was deleted: refuse rather than silently run
+        the schedule against whatever the key's default is now."""
+        key_id, conn_id = uuid4(), uuid4()
+        with _patch_for_mcp(connection=None):
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_internal_token))
+            resp = client.get(
+                "/protected",
+                headers={
+                    "Authorization": f"Bearer {INTERNAL_TOKEN}",
+                    "X-Schedule-Owner": f"{key_id}:system:{conn_id}",
+                },
+            )
+        assert resp.status_code == 400
+        assert resp.json()["x_mcp_auth_status"] == "invalid-connection"
+        assert str(conn_id) in resp.json()["detail"]
+
+    @pytest.mark.parametrize("owner", [None, "__legacy__"])
+    def test_ibmi_unowned_schedule_no_connection(self, build_app, owner) -> None:
+        """No header (unowned schedule) or an owner that is no API key (the
+        legacy OS_SECURITY_KEY) has no connections to resolve."""
+        connection = {"id": str(uuid4()), "name": "ibm-prod"}
+        stack = _patch_for_mcp(connection=connection)
+        headers = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
+        if owner is not None:
+            headers["X-Schedule-Owner"] = owner
+        with stack:
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_internal_token))
+            resp = client.get("/protected", headers=headers)
+        assert resp.status_code == 200
+        assert resp.headers.get("X-MCP-Auth-Status") == "no-connection"
+        assert resp.json()["user_id"] == "__scheduler__"
+        stack.conn_svc.get_default_connection.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

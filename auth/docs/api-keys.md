@@ -103,10 +103,13 @@ Request --> APIKeyAuthMiddleware --> AgentOS routes
               +-- Exempt path (/health, /docs)? --> pass through
               +-- AUTH_ENABLED=false? --> pass through
               +-- No Bearer token? --> 401
+              +-- Matches AgentOS's internal service token? --> __scheduler__, continue
               +-- Hash token, lookup in api_keys table --> set request.state, continue
               +-- Try OS_SECURITY_KEY fallback --> continue
               +-- Nothing matched --> 401
 ```
+
+The internal service token is the credential agno's scheduler executor uses when it fires a schedule against this server's own run endpoint; see [Scheduled runs](../README.md#scheduled-runs) in the auth README.
 
 ## carbon-ui Integration
 
