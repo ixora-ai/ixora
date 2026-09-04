@@ -99,7 +99,14 @@ services:
       args:
         MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-v0.5.1}
     image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    # `--reload` is opt-in: set UVICORN_RELOAD=1 in .env (any non-empty value
+    # enables it — remove the line to disable, `false` still enables). Off by
+    # default because uvicorn's reload supervisor never notices a dead worker:
+    # when the app process is OOM-killed the supervisor keeps :8000 bound with
+    # nobody behind it, every request including /health hangs, and `restart:`
+    # never fires because PID 1 is still alive (#262). A plain worker exits on
+    # crash and `restart:` brings it back.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 ${UVICORN_RELOAD:+--reload}
     restart: unless-stopped
     ports:
       - "8000:8000"
@@ -167,6 +174,15 @@ services:
         condition: service_started
       ibmi-mcp-server:
         condition: service_healthy
+    healthcheck:
+      # Same probe the ixora-cli stack template ships (the runtime image has
+      # no curl). Surfaces a hung API as `(unhealthy)` in `docker ps` and
+      # lets `depends_on: condition: service_healthy` wait on it.
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).getcode()==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     networks:
       - agentos
 
@@ -211,7 +227,8 @@ services:
       context: .
       dockerfile: Dockerfile
     image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
-    command: uvicorn app.multi_main:app --host 0.0.0.0 --port 8100 --reload
+    # Same UVICORN_RELOAD opt-in as agentos-api (see the note there).
+    command: uvicorn app.multi_main:app --host 0.0.0.0 --port 8100 ${UVICORN_RELOAD:+--reload}
     restart: unless-stopped
     profiles: ["multi"]
     ports:
@@ -244,6 +261,13 @@ services:
         condition: service_started
       ibmi-mcp-server:
         condition: service_healthy
+    healthcheck:
+      # multi_main serves /healthz, not /health.
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=3).getcode()==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     networks:
       - agentos
 

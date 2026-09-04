@@ -266,9 +266,9 @@ Open `http://localhost:3000`, select the **IBM i Knowledge Agent**, and ask a qu
 
 ---
 
-## Local Development (Hot Reload)
+## Local Development
 
-The default compose config mounts the project directory into the API container and runs with `--reload`, so code changes take effect immediately without rebuilding.
+The default compose config mounts the project directory into the API container, so the container always runs your working tree — restart it to pick up Python edits, no rebuild needed:
 
 ```bash
 # Start services
@@ -277,12 +277,16 @@ docker compose up -d
 # Watch API logs while developing
 docker compose logs -f agentos-api
 
-# Restart just the API after changing dependencies
+# Pick up Python edits or a changed .env
 docker compose restart agentos-api
 
 # Rebuild the API image after changing Dockerfile or requirements
 docker compose build agentos-api && docker compose up -d agentos-api
 ```
+
+### Hot Reload (opt-in)
+
+Set `UVICORN_RELOAD=1` in `.env` and `docker compose up -d agentos-api` to run uvicorn with `--reload`, so Python edits restart the worker automatically. It is off by default because uvicorn's reload supervisor does not watch its worker: if the worker dies (an OOM kill under memory pressure, say) the supervisor keeps port 8000 with nothing behind it, every request — including `/health` — hangs, and `restart: unless-stopped` never fires because the supervisor is still PID 1. The compose healthcheck flags this as `(unhealthy)` in `docker ps`; `docker compose restart agentos-api` recovers it. Without `--reload` a dead worker exits the container and `restart:` brings it back on its own. Any non-empty value enables reload — remove the line to turn it off, don't set it to `false`. On a Podman machine the bind mount is virtiofs and the inotify-based watcher never sees edits — add `WATCHFILES_FORCE_POLLING=true` to `.env` as well (#271).
 
 ### Frontend Development
 
@@ -432,6 +436,10 @@ lsof -i :8000   # or :3000, :5432, :3010
 
 # Kill it or change the port in compose.yaml
 ```
+
+### API Shows `unhealthy`
+
+`docker ps` shows `agentos-api` as `(unhealthy)` once `/health` stops answering. With `UVICORN_RELOAD=1` that is the reload supervisor outliving its worker (see [Hot Reload](#hot-reload-opt-in)) — `docker compose restart agentos-api` recovers it. Otherwise read `docker compose logs agentos-api` for the boot error.
 
 ### API Starts But Agents Fail
 
