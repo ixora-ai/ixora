@@ -363,7 +363,10 @@ const useAIChatStreamHandler = () => {
                 }
                 return newMessages
               })
-            } else if (chunk.event === RunEvent.RunPaused) {
+            } else if (
+              chunk.event === RunEvent.RunPaused ||
+              chunk.event === RunEvent.TeamRunPaused
+            ) {
               // Run paused — tool(s) need user confirmation before execution
               setIsPaused(true)
 
@@ -380,7 +383,10 @@ const useAIChatStreamHandler = () => {
                 }
                 return newMessages
               })
-            } else if (chunk.event === RunEvent.RunContinued) {
+            } else if (
+              chunk.event === RunEvent.RunContinued ||
+              chunk.event === RunEvent.TeamRunContinued
+            ) {
               // Run resumed after approval — clear pause state
               setIsPaused(false)
             } else if (
@@ -564,7 +570,18 @@ const useAIChatStreamHandler = () => {
       const formData = new FormData()
       formData.append('session_id', sessionId ?? '')
       formData.append('stream', 'true')
-      formData.append('tools', JSON.stringify(toolExecutions))
+      if (mode === 'team') {
+        // The team continue route reads approvals from `requirements` (a list
+        // of RunRequirement dicts) and silently drops `tools`, which only the
+        // agent route reads. Without a requirement id the server binds each
+        // entry to the paused requirement by its unique tool_call_id.
+        formData.append(
+          'requirements',
+          JSON.stringify(toolExecutions.map((te) => ({ tool_execution: te })))
+        )
+      } else {
+        formData.append('tools', JSON.stringify(toolExecutions))
+      }
 
       const headers: Record<string, string> = {}
       if (authToken) {
@@ -585,7 +602,10 @@ const useAIChatStreamHandler = () => {
           requestBody: formData,
           signal: controller.signal,
           onChunk: (chunk: RunResponse) => {
-            if (chunk.event === RunEvent.RunContinued) {
+            if (
+              chunk.event === RunEvent.RunContinued ||
+              chunk.event === RunEvent.TeamRunContinued
+            ) {
               setIsPaused(false)
             } else if (
               chunk.event === RunEvent.ToolCallStarted ||
@@ -644,7 +664,10 @@ const useAIChatStreamHandler = () => {
                 }
                 return newMessages
               })
-            } else if (chunk.event === RunEvent.RunPaused) {
+            } else if (
+              chunk.event === RunEvent.RunPaused ||
+              chunk.event === RunEvent.TeamRunPaused
+            ) {
               // Paused again (another confirmation needed)
               setIsPaused(true)
               setMessages((prevMessages) => {

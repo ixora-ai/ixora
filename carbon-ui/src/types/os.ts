@@ -110,6 +110,8 @@ export enum RunEvent {
   RunContinued = 'RunContinued',
   // Team Events
   TeamRunStarted = 'TeamRunStarted',
+  TeamRunPaused = 'TeamRunPaused',
+  TeamRunContinued = 'TeamRunContinued',
   TeamRunContent = 'TeamRunContent',
   TeamRunCompleted = 'TeamRunCompleted',
   TeamRunError = 'TeamRunError',
