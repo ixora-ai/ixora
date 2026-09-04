@@ -36,8 +36,7 @@ _INLINE_TOOL = {
 
 @pytest.fixture
 def tools_dir(tmp_path, monkeypatch):
-    """Point every module's USER_TOOLS_DIR at a temp dir (same object in prod)."""
-    monkeypatch.setattr(router_mod, "USER_TOOLS_DIR", tmp_path)
+    """Point the legacy on-disk USER_TOOLS_DIR at a temp dir."""
     monkeypatch.setattr(shared_mod, "USER_TOOLS_DIR", tmp_path)
     return tmp_path
 
@@ -352,8 +351,41 @@ def test_delete_existing_204(client, monkeypatch):
     db = mock_db(monkeypatch, existing={"component_id": "foo"}, deleted=True)
     resp = client.delete("/agents/foo")
     assert resp.status_code == 204
-    # Hard delete so the id is freed for recreate (no soft-deleted row left).
-    db.delete_component.assert_called_once_with("foo", hard_delete=True)
+    # Archive (agno 3.0 semantics), never hard delete: the archived row is what
+    # lets agno refuse to re-enable the schedules the cascade disabled (#254).
+    db.delete_component.assert_called_once_with("foo")
+
+
+def test_delete_pinned_by_live_team_409(client, monkeypatch):
+    from agno.db.base import ComponentDependencyError
+
+    db = mock_db(monkeypatch, existing={"component_id": "foo"})
+    db.delete_component.side_effect = ComponentDependencyError(
+        "Cannot delete foo: referenced by ops-team"
+    )
+    resp = client.delete("/agents/foo")
+    assert resp.status_code == 409
+    assert "referenced by ops-team" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize("mode", ["create", "apply", "update"])
+def test_archived_id_409_names_restore(client, monkeypatch, mode):
+    # The plain read hides an archived row, so without the include_deleted probe
+    # this would surface as "already exists" (create/apply) or "not found" (update).
+    db = mock_db(monkeypatch, existing=None)
+    db.get_component.side_effect = lambda cid, **kw: (
+        {"component_id": cid, "deleted_at": 1700000000}
+        if kw.get("include_deleted")
+        else None
+    )
+    resp = client.post(
+        "/agents:apply", json={"id": "gone", "name": "Gone", "mode": mode}
+    )
+    assert resp.status_code == 409
+    assert "archived" in resp.json()["detail"]
+    assert "/components/gone/restore" in resp.json()["detail"]
+    db.create_component_with_config.assert_not_called()
+    db.upsert_config.assert_not_called()
 
 
 def test_create_duplicate_valueerror_maps_to_409(client, monkeypatch):
@@ -631,9 +663,9 @@ def test_update_invalid_toolset_writes_no_orphan_tools_yaml(
     assert not (tools_dir / "foo" / "tools.yaml").exists()
 
 
-def test_delete_removes_tool_scope_dir(client, monkeypatch, tools_dir):
-    # Delete frees the id AND its on-disk tool scope, so a recreated same-id
-    # agent never inherits stale tools.
+def test_delete_keeps_legacy_tool_scope_dir(client, monkeypatch, tools_dir):
+    # Archive is reversible: a restored legacy agent must still find its
+    # on-disk tools. The id stays reserved, so no other agent can inherit them.
     mock_db(monkeypatch, existing={"component_id": "foo"}, deleted=True)
     tool_dir = tools_dir / "foo"
     tool_dir.mkdir()
@@ -641,7 +673,7 @@ def test_delete_removes_tool_scope_dir(client, monkeypatch, tools_dir):
 
     resp = client.delete("/agents/foo")
     assert resp.status_code == 204
-    assert not tool_dir.exists()
+    assert (tool_dir / "tools.yaml").exists()
 
 
 # --------------------------------------------------------------------------

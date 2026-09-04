@@ -152,7 +152,7 @@ The manifest schema is **strict** (`extra="forbid"` on `ApplyAgentRequest`): an 
 | `apply` | Upsert: absent → create; present → new config version **only on a real diff** — `action: "unchanged"` is returned only when the resolved config bytes **and** the requested `stage` both match the current version. Never duplicates a component. |
 | `update` | 404 if absent; else **sparse merge** — only the fields you send overwrite the current config. Empty values for sent fields (e.g. `name: ""`) are rejected, and an invalid `stage` returns **400** (not 500). The merge base is the component's **current (published) config**. |
 
-`DELETE /agents/{id}` **hard-deletes** the component (204; 404 if absent) so the id is fully freed for reuse. Custom tools live in the config, so deleting the component removes them; any legacy `user_tools/<id>/` directory is also cleaned best-effort.
+`DELETE /agents/{id}` **archives** the component with the same agno 3.0 semantics as `DELETE /components/{id}` (204; 404 if absent or already archived; 409 if a live team still pins it). The id stays **reserved**: `create`/`apply`/`update` on an archived id return 409 naming the restore route until `POST /components/{id}/restore` brings the agent back with every config version. In the same transaction every schedule targeting the agent is disabled with `disabled_reason=target_archived:agent:<id>`, and agno refuses to re-enable those schedules (409) until the agent is restored — a hard delete left nothing for that guard to see. Custom tools live in the config and come back with the restore; a legacy `user_tools/<id>/` directory is left in place for the same reason.
 
 ### Response
 
