@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { ThemeProvider } from 'next-themes'
 import { NuqsAdapter } from 'nuqs/adapters/next/app'
+import { Toaster } from 'sonner'
 import CarbonThemeWrapper from '@/components/shell/CarbonThemeWrapper'
 import './globals.css'
 
@@ -27,6 +28,7 @@ export default function RootLayout({
             <NuqsAdapter>{children}</NuqsAdapter>
           </CarbonThemeWrapper>
         </ThemeProvider>
+        <Toaster />
       </body>
     </html>
   )

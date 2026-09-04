@@ -274,6 +274,8 @@ export interface Reference {
   name: string
 }
 
+export type SessionType = 'agent' | 'team' | 'workflow'
+
 export interface SessionEntry {
   session_id: string
   session_name: string

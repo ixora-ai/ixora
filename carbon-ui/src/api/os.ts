@@ -6,6 +6,7 @@ import {
   AgentDetails,
   AgentFullConfig,
   SessionEntry,
+  SessionType,
   Sessions,
   TeamDetails
 } from '@/types/os'
@@ -301,7 +302,7 @@ export const updateSessionMetadataAPI = async (
 
 export const bulkDeleteSessionsAPI = async (
   base: string,
-  sessionIds: string[],
+  sessions: Array<{ id: string; type: SessionType }>,
   dbId: string,
   authToken?: string
 ): Promise<Response> => {
@@ -313,9 +314,16 @@ export const bulkDeleteSessionsAPI = async (
     {
       method: 'DELETE',
       headers: createHeaders(authToken),
-      body: JSON.stringify({ session_ids: sessionIds })
+      body: JSON.stringify({
+        session_ids: sessions.map((s) => s.id),
+        session_types: sessions.map((s) => s.type)
+      })
     }
   )
+
+  if (!response.ok) {
+    toast.error(`Failed to delete sessions: ${response.statusText}`)
+  }
 
   return response
 }
