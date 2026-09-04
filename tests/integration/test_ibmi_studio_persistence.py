@@ -56,10 +56,7 @@ def studio_db(test_engine):  # type: ignore[no-untyped-def]
 
 
 @pytest.fixture
-def studio_registry(monkeypatch):  # type: ignore[no-untyped-def]
-    # SlackTools constructs eagerly; a dummy token keeps create_registry() happy
-    # in CI without a real Slack workspace (no network at construction).
-    monkeypatch.setenv("SLACK_TOKEN", "xoxb-test-dummy")
+def studio_registry():  # type: ignore[no-untyped-def]
     from registry import create_registry
 
     return create_registry()

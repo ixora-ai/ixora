@@ -40,7 +40,10 @@ def slack_tools() -> Toolkit | None:
 
     from agno.tools.slack import SlackTools
 
+    # Pass the typed setting explicitly: agno falls back to ``os.environ`` and
+    # a ``.env``-only value is visible to pydantic-settings but not to agno.
     return SlackTools(
+        token=secret.get_secret_value(),
         enable_send_message=True,
         enable_send_message_thread=True,
         enable_list_channels=True,
