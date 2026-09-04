@@ -139,7 +139,8 @@ services:
       DB_PASS: ${DB_PASS:-ai}
       DB_DATABASE: ${DB_DATABASE:-ai}
       WAIT_FOR_DB: "True"
-      PRINT_ENV_ON_LOAD: "True"
+      # Opt-in boot-time env dump (secret-like values masked) — docs/config.md.
+      PRINT_ENV_ON_LOAD: ${PRINT_ENV_ON_LOAD:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
       RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
@@ -233,7 +234,8 @@ services:
       DB_PASS: ${DB_PASS:-ai}
       DB_DATABASE: ${DB_DATABASE:-ai}
       WAIT_FOR_DB: "True"
-      PRINT_ENV_ON_LOAD: "True"
+      # Opt-in boot-time env dump (secret-like values masked) — docs/config.md.
+      PRINT_ENV_ON_LOAD: ${PRINT_ENV_ON_LOAD:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
       RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}

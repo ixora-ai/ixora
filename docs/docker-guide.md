@@ -424,6 +424,17 @@ docker compose logs agentos-api
 docker compose logs ibmi-mcp-server
 ```
 
+### Inspecting the Container Environment
+
+The API entrypoint can print the container's environment at boot for a one-off configuration check. It is off by default: container logs reach far more people (log shippers, support bundles, anyone with `docker logs`) than `.env` does.
+
+```bash
+PRINT_ENV_ON_LOAD=true docker compose up -d agentos-api
+docker compose logs agentos-api | head -80
+```
+
+Values of variables whose names contain `KEY`, `TOKEN`, `PASS`, `SECRET`, or `URL` print as `********`; everything else prints as-is. Unset it (or set `false`) once you have what you need.
+
 ### Port Already in Use
 
 ```bash
