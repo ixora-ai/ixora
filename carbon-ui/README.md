@@ -263,6 +263,7 @@ Passed as `Authorization: Bearer <token>` header. Set via the endpoint selector 
 | `getAgentsAPI` | GET | List all registered agents |
 | `getTeamsAPI` | GET | List all registered teams |
 | `getAgentConfigAPI` | GET | Fetch full agent configuration |
+| `getTeamConfigAPI` | GET | Fetch full team configuration |
 | `getAllSessionsAPI` | GET | List sessions for agent/team |
 | `getSessionAPI` | GET | Get session detail with runs |
 | `createSessionAPI` | POST | Create a new chat session |

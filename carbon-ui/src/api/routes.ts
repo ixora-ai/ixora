@@ -13,6 +13,8 @@ export const APIRoutes = {
     `${agentOSUrl}/agents/${agentId}`,
 
   GetTeams: (agentOSUrl: string) => `${agentOSUrl}/teams`,
+  GetTeam: (agentOSUrl: string, teamId: string) =>
+    `${agentOSUrl}/teams/${teamId}`,
   TeamRun: (agentOSUrl: string, teamId: string) =>
     `${agentOSUrl}/teams/${teamId}/runs`,
   DeleteTeamSession: (agentOSUrl: string, teamId: string, sessionId: string) =>
