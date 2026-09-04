@@ -10,10 +10,8 @@ from __future__ import annotations
 from agno.db.base import BaseDb
 from agno.knowledge import Knowledge
 from agno.vectordb.base import VectorDb
-from agno.vectordb.pgvector import PgVector, SearchType
 
-from agents.base import get_embedder
-from db import db_url, get_postgres_db
+from db import get_postgres_db
 
 
 def create_db_entries() -> list[BaseDb]:
@@ -22,27 +20,19 @@ def create_db_entries() -> list[BaseDb]:
 
 
 def create_vector_db_entries() -> list[VectorDb]:
-    """Build vector database instances for registry registration."""
-    embedder = get_embedder()
+    """Return the knowledge bases' own vector db instances for the registry.
+
+    agno's ``Registry.add_vector_db`` dedupes by ``id`` and warns about every
+    *distinct* instance that shares one. ``PgVector`` derives its id from
+    ``(db_url, table_name)``, so a copy rebuilt here would be equal-but-distinct
+    from the one each knowledge base searches through, and would collide with
+    it every time AgentOS walks a component's knowledge. Handing the registry
+    the live objects means it resolves the same vector db the agents use.
+    """
     return [
-        PgVector(
-            db_url=db_url,
-            table_name="ibmi_learned_knowledge",
-            search_type=SearchType.hybrid,
-            embedder=embedder,
-        ),
-        PgVector(
-            db_url=db_url,
-            table_name="security_knowledge",
-            search_type=SearchType.hybrid,
-            embedder=embedder,
-        ),
-        PgVector(
-            db_url=db_url,
-            table_name="user_knowledge",
-            search_type=SearchType.hybrid,
-            embedder=embedder,
-        ),
+        knowledge.vector_db
+        for knowledge in create_knowledge_entries()
+        if knowledge.vector_db is not None
     ]
 
 

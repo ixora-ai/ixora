@@ -8,7 +8,8 @@ The registry populates AgentOS Studio's `/registry` endpoint with models and dat
 agents/tools/ibmi   ──► IBMiToolkit(backend="cli") ─┐
 agents/config.py    ──► create_model_entries()      ┤
 db/ (package)       ──► create_db_entries()         ┼──► Registry ──► AgentOS
-                        create_vector_db_entries()  ┤
+knowledge/, learning/ ► create_knowledge_entries()  ┤
+                        create_vector_db_entries()  ┤   (each knowledge base's own vector_db)
 learning/factory.py ──► get_learning()  (named "ixora") ┘
 ```
 
@@ -27,7 +28,7 @@ learning/factory.py ──► get_learning()  (named "ixora") ┘
 ### `registry/databases.py`
 
 - **`create_db_entries()`** — Returns the shared PostgreSQL storage instance.
-- **`create_vector_db_entries()`** — Returns `PgVector` instances for the platform's knowledge tables (see `registry/databases.py` for the current set).
+- **`create_vector_db_entries()`** — Returns each knowledge base's own `PgVector` instance, not a rebuilt copy: the registry dedupes vector dbs by `id`, and `PgVector` derives its id from `(db_url, table)`, so a copy would collide with the live one every time AgentOS walks a component's knowledge.
 
 ## Tool Rehydration
 
