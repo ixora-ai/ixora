@@ -72,8 +72,8 @@ app = agent_os.get_app()
 # get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
 restore_wildcard_cors(app, settings.runtime.cors_origins)
 
-# Replace Agno's GET /models (drops agent + team-member models) and add the
-# runtime model-override PATCH routes.
+# Add ixora's GET /models (agents + team members + IXORA_MODELS catalog) and the
+# runtime model-override PATCH routes, spliced in ahead of the root MCP Mount.
 install_models_routes(app, agent_os)
 
 if __name__ == "__main__":
