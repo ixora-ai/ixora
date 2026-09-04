@@ -2,16 +2,15 @@
 
 import { useRouter } from 'next/navigation'
 import { Breadcrumb, BreadcrumbItem } from '@carbon/react'
-import { useStore } from '@/store'
 
-export function ConfigBreadcrumb() {
+interface ConfigBreadcrumbProps {
+  entityType: 'agent' | 'team'
+  entityName: string
+}
+
+export function ConfigBreadcrumb({ entityType, entityName }: ConfigBreadcrumbProps) {
   const router = useRouter()
-  const { configEntityId, configEntityType, agents, teams } = useStore()
-
-  const entities = configEntityType === 'team' ? teams : agents
-  const currentEntity = entities.find((e) => e.id === configEntityId)
-  const entityName = currentEntity?.name || configEntityId || 'Unknown'
-  const sectionLabel = configEntityType === 'team' ? 'Teams' : 'Agents'
+  const sectionLabel = entityType === 'team' ? 'Teams' : 'Agents'
 
   return (
     <Breadcrumb noTrailingSlash>

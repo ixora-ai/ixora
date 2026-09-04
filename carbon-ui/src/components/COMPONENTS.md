@@ -53,7 +53,7 @@
 
 | Component | Purpose | Key Props |
 |-----------|---------|-----------|
-| `config/ConfigBreadcrumb.tsx` | Breadcrumb navigation for config page | `agentName?` |
+| `config/ConfigBreadcrumb.tsx` | Breadcrumb navigation for config page | `entityType`, `entityName` |
 | `config/ConfigSection.tsx` | Accordion wrapper for a config section with key-value rows | `title`, `badge?`, `children` |
 
 ---

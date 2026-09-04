@@ -11,6 +11,7 @@ import {
   InlineNotification
 } from '@carbon/react'
 import { Renew, Launch } from '@carbon/icons-react'
+import { useQueryState } from 'nuqs'
 import { useStore } from '@/store'
 import { getAgentConfigAPI } from '@/api/os'
 import type { AgentFullConfig } from '@/types/os'
@@ -19,11 +20,17 @@ import { ConfigSection, ConfigRow } from '@/components/config/ConfigSection'
 
 export default function ConfigPageClient() {
   const router = useRouter()
+  // The selected entity lives in the URL (`?agent=` / `?team=`, as on /chat)
+  // so the page survives a reload and can be deep-linked.
+  const [agentParam] = useQueryState('agent')
+  const [teamParam] = useQueryState('team')
+  const configEntityId = agentParam ?? teamParam
+  const configEntityType: 'agent' | 'team' = agentParam ? 'agent' : 'team'
+
   const {
-    configEntityId,
-    configEntityType,
     selectedEndpoint,
     authToken,
+    hydrated,
     agents,
     teams,
     setMode,
@@ -37,6 +44,9 @@ export default function ConfigPageClient() {
 
   const entities = configEntityType === 'team' ? teams : agents
   const currentEntity = entities.find((e) => e.id === configEntityId)
+  // agents/teams are not persisted, so on a direct load the name comes from
+  // the config response rather than the store.
+  const entityName = config?.name || currentEntity?.name || configEntityId || ''
 
   const fetchConfig = useCallback(async () => {
     if (!configEntityId) return
@@ -57,8 +67,10 @@ export default function ConfigPageClient() {
   }, [configEntityId, selectedEndpoint, authToken])
 
   useEffect(() => {
-    fetchConfig()
-  }, [fetchConfig])
+    // On a direct load, wait for the persisted endpoint to rehydrate so the
+    // first request does not go to the default endpoint.
+    if (hydrated) fetchConfig()
+  }, [hydrated, fetchConfig])
 
   function handleOpenInChat() {
     if (!configEntityId) return
@@ -94,7 +106,7 @@ export default function ConfigPageClient() {
   if (loading) {
     return (
       <div style={{ height: '100%', overflowY: 'auto', padding: '2rem' }}>
-        <ConfigBreadcrumb />
+        <ConfigBreadcrumb entityType={configEntityType} entityName={entityName} />
         <div style={{ marginTop: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} style={{ padding: '1rem', border: '1px solid var(--cds-border-subtle)' }}>
@@ -113,7 +125,7 @@ export default function ConfigPageClient() {
 
   return (
     <div style={{ height: '100%', overflowY: 'auto', padding: '2rem' }}>
-      <ConfigBreadcrumb />
+      <ConfigBreadcrumb entityType={configEntityType} entityName={entityName} />
 
       {/* Header */}
       <div
@@ -127,9 +139,7 @@ export default function ConfigPageClient() {
         }}
       >
         <div>
-          <h1 className="cds--heading-04">
-            {config?.name || currentEntity?.name || configEntityId}
-          </h1>
+          <h1 className="cds--heading-04">{entityName}</h1>
           {(config?.description || currentEntity?.description) && (
             <p className="cds--body-01" style={{ color: 'var(--cds-text-secondary)', marginTop: '0.25rem' }}>
               {config?.description || currentEntity?.description}

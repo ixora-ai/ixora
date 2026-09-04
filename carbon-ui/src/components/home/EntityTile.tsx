@@ -4,7 +4,6 @@ import { useRouter } from 'next/navigation'
 import { ClickableTile, Tag } from '@carbon/react'
 import { Chat } from '@carbon/icons-react'
 import { getEntityIcon } from '@/lib/entityIcons'
-import { useStore } from '@/store'
 import type { AgentDetails, TeamDetails } from '@/types/os'
 
 interface EntityTileProps {
@@ -14,10 +13,11 @@ interface EntityTileProps {
 
 export function EntityTile({ entity, entityType }: EntityTileProps) {
   const router = useRouter()
-  const { setConfigEntityId, setConfigEntityType } = useStore()
 
   const param = entityType === 'team' ? 'team' : 'agent'
-  const chatUrl = `/chat?${param}=${encodeURIComponent(entity.id)}`
+  const entityQuery = `${param}=${encodeURIComponent(entity.id)}`
+  const chatUrl = `/chat?${entityQuery}`
+  const configUrl = `/config?${entityQuery}`
   const Icon = getEntityIcon(entity.name || entity.id, entityType)
 
   function handleTileClick() {
@@ -26,9 +26,7 @@ export function EntityTile({ entity, entityType }: EntityTileProps) {
 
   function handleViewConfig(e: React.MouseEvent) {
     e.stopPropagation()
-    setConfigEntityId(entity.id)
-    setConfigEntityType(entityType)
-    router.push('/config')
+    router.push(configUrl)
   }
 
   return (
