@@ -1,12 +1,12 @@
 'use client'
 
-import { AccordionItem, Tag } from '@carbon/react'
+import { AccordionItem } from '@carbon/react'
 
 /** Props for ConfigSection */
 interface ConfigSectionProps {
   /** Section heading text */
   title: string
-  /** Optional badge value (string or number) shown as a `Tag type="cool-gray"` */
+  /** Optional badge value (string or number) shown as a cool-gray tag */
   badge?: string | number
   /** Whether the accordion starts open (default: `false`) */
   defaultOpen?: boolean
@@ -29,13 +29,17 @@ export function ConfigSection({
   defaultOpen = false,
   children
 }: ConfigSectionProps) {
+  // The title renders inside the accordion's heading <button>. Carbon's
+  // <Tag> wraps its label in a DefinitionTooltip <button>, which would nest a
+  // button inside a button (invalid HTML, hydration error), so the badge is a
+  // plain span styled with the same tag classes.
   const titleNode = (
     <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
       {title}
       {badge !== undefined && (
-        <Tag type="cool-gray" size="sm">
-          {badge}
-        </Tag>
+        <span className="cds--tag cds--tag--sm cds--layout--size-sm cds--tag--cool-gray">
+          <span className="cds--tag__label">{badge}</span>
+        </span>
       )}
     </span>
   )
