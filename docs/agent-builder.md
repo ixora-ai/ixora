@@ -86,8 +86,8 @@ Agno deep-copies `config.dependencies` into `run_context.dependencies` fresh on 
 | Tool | Description |
 |------|-------------|
 | `list_components` / `get_component` / `run_agent` | Discover, inspect, and run DB-backed agents (inherited; `get_component(version=)` reads a specific version) |
-| `create_agent` | Build + publish an agent: the fixed IBM i CLI toolkit, curated `toolsets`, and optional `ibmi_tools_yaml` stored in the config. Confirmation-gated |
-| `edit_agent` | Sparse-merge edit (instructions / model / toolsets / `ibmi_tools_yaml`) → a new **draft**. Confirmation-gated |
+| `create_agent` | Build + publish an agent: the fixed IBM i CLI toolkit, curated `toolsets`, optional `ibmi_tools_yaml` stored in the config, and optional learning (`enable_learning=True` / `learning_name`) — the shared `ixora` machine, stored as `learning: {"name": "ixora"}`. Confirmation-gated |
+| `edit_agent` | Sparse-merge edit (instructions / model / toolsets / `ibmi_tools_yaml` / learning knobs; `learning_name=""` or `enable_learning=False` detaches) → a new **draft**. Confirmation-gated |
 | `archive_component` / `restore_component` | Retire a component and bring it back — no hard delete (inherited). Archiving is confirmation-gated |
 | `list_versions` / `publish_component` / `set_current_version` / `delete_version` | Versioning lifecycle (inherited). `delete_version` is confirmation-gated |
 | `validate_component` / `list_learning` | Dry-run a stored config; list registry learning machines (inherited) |
@@ -108,7 +108,7 @@ Besides the conversational agent, agents can be defined declaratively in a small
 
 It inherits the app-wide `APIKeyAuthMiddleware` like agno's own `/components` route (no extra route-level scope — that would 403 the local unauthenticated stack, which is the primary path).
 
-> The declarative router supports the full agno knob surface (`options` → history / session-state / memory toggles / `config_overrides`), which the conversational `create_agent` keeps off its own arg list for simplicity. Both paths share the same config assembly, so a manifest and a chat-built agent with equivalent inputs are byte-identical.
+> The declarative router supports the full agno knob surface (`options` → history / session-state / learning (`enable_learning`, `learning_name`) / legacy memory toggles / `config_overrides`), which the conversational `create_agent` keeps off its own arg list for simplicity (it takes only the learning knobs). Both paths share the same config assembly, so a manifest and a chat-built agent with equivalent inputs are byte-identical.
 
 ### Manifest (`*.agent.yaml`)
 
@@ -136,9 +136,11 @@ ibmiTools:                        # each entry: a tools-file mapping OR an inlin
       security: { readOnly: true }
 options:                          # optional agno knobs
   num_history_runs: 3
-  enable_agentic_memory: true
+  enable_learning: true           # shared `ixora` learning machine: per-system learnings + user memory
 metadata: { owner: ops-team }
 ```
+
+`enable_learning: true` (or `learning_name: ixora`) stores `learning: {"name": "ixora"}` — a reference the registry resolves to the live shared machine on every load (see [learning.md](learning.md)). It is mutually exclusive with the legacy `enable_agentic_memory` / `update_memory_on_run` flags (400 when both are asked for; an `update` that switches an agent to learning drops the pair it carried), because both register `update_user_memory` and the legacy tool would shadow the store's.
 
 The CLI reads any `--ibmi-tools <file>` / `ibmiTools` file refs and ships their **contents** in the request body (never relies on a shared filesystem), so the same manifest works against the local stack and a remote `--url` target.
 

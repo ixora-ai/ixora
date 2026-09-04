@@ -145,7 +145,9 @@ ibmi_team = Team(
         knowledge_agent_team_member,
     ],
     db=agent_db,
-    enable_agentic_memory=True,
+    # No enable_agentic_memory: user preferences flow through the learning
+    # machine's user_memory store. The legacy flag registers a second
+    # update_user_memory tool that shadows the store's (see agents/base.py).
     learning=get_learning(),
     show_members_responses=True,
     **_TEAM_DEFAULTS,

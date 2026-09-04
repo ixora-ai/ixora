@@ -10,6 +10,12 @@ points live in this file:
 
 Adding a custom schema or changing namespace strategy never requires
 touching agent code.
+
+The DEFAULT_CONFIG machine is one process-wide instance named
+``LEARNING_MACHINE_NAME`` and declared on the Ixora registry: a stored
+component references it as ``learning: {"name": "ixora"}`` and gets the live
+instance back on load. A custom-config machine is unnamed and belongs to the
+one agent that built it (agno inlines it in that agent's config).
 """
 
 from __future__ import annotations
@@ -34,16 +40,25 @@ from auth.context import mcp_memory_namespace
 from db.session import get_postgres_db
 
 
+# Registry name of the shared machine. Distinct from the "ibmi" namespace
+# fallback that list_learning shows beside it; matches the registry's own name.
+LEARNING_MACHINE_NAME = "ixora"
+
+
 @cache
 def _default_learning_model() -> Any:
-    """Resolve ``IXORA_LEARNING_MODEL`` once, or None when unset."""
+    """Resolve the extraction model once: ``IXORA_LEARNING_MODEL`` (or the
+    ``defaults.learning_model`` YAML key), else the platform default model.
+
+    The machine is shared by every component that references it, and agno
+    binds the first component's model into a machine that has none — so the
+    fallback is the configured platform default, not whichever agent happens
+    to initialize first.
+    """
+    from agents.base import get_model
     from agents.config import DEFAULT_LEARNING_MODEL_ID
 
-    if DEFAULT_LEARNING_MODEL_ID:
-        from agents.base import get_model
-
-        return get_model(DEFAULT_LEARNING_MODEL_ID)
-    return None
+    return get_model(DEFAULT_LEARNING_MODEL_ID)
 
 
 @dataclass(frozen=True)
@@ -183,19 +198,37 @@ class IxoraLearningMachine(LearningMachine):
         return await super().aprocess(*args, **kwargs)
 
 
-def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> LearningMachine:
-    """Return the shared IBM i LearningMachine.
+def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> IxoraLearningMachine:
+    """Return the IBM i LearningMachine for ``config``.
 
-    Every agent and team should call this with no arguments. Pass a
-    custom ``config`` only when a specific agent genuinely needs a
-    different learning profile.
+    Every agent and team should call this with no arguments: that returns
+    the one shared, named machine (memoized, so every caller and the
+    registry hold the same instance). Pass a custom ``config`` only when a
+    specific agent genuinely needs a different learning profile — that
+    builds a fresh, unnamed machine owned by the caller.
+    """
+    if config is DEFAULT_CONFIG:
+        return _shared_learning()
+    return _build_learning(config, name=None)
+
+
+@cache
+def _shared_learning() -> IxoraLearningMachine:
+    return _build_learning(DEFAULT_CONFIG, name=LEARNING_MACHINE_NAME)
+
+
+def _build_learning(
+    config: LearningConfig, *, name: str | None
+) -> IxoraLearningMachine:
+    """Assemble an ``IxoraLearningMachine`` from a declarative config.
 
     Disabled stores are emitted as ``False`` to LearningMachine so they
     are never initialized and never run an extraction LLM call. When
     ``config.learning_model`` is set, it overrides the per-store model
     for every enabled store; otherwise the extraction model resolves
-    lazily from ``IXORA_LEARNING_MODEL`` / ``agent_models.yaml`` via
-    ``_default_learning_model()``.
+    lazily via ``_default_learning_model()``. The resolved model is also
+    set on the machine itself so agno never binds a component's model
+    into it.
     """
     ns = resolve_namespace()
     ei = config.extra_instructions
@@ -263,7 +296,9 @@ def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> LearningMachine:
         )
 
     return IxoraLearningMachine(
+        name=name,
         db=get_postgres_db(),
+        model=model,
         knowledge=knowledge_obj,
         namespace=ns,
         user_profile=user_profile,

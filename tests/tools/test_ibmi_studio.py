@@ -17,6 +17,7 @@ import agents.tools.ibmi.backends.cli as cli_mod
 from agents.tools.ibmi.backends.cli import CLIBackend, _materialize_tools_yaml
 from agents.tools.ibmi_studio import IBMiStudioTools
 from agents.tools.ibmi_studio_shared import (
+    _apply_learning,
     _build_dependencies,
     _canonicalize_tools_yaml,
 )
@@ -124,6 +125,63 @@ def test_create_agent_override_args(studio: IBMiStudioTools) -> None:
     )
     assert "toolsets" in params
     assert "ibmi_tools_yaml" in params
+
+
+def test_create_and_edit_agent_take_the_learning_knobs(studio: IBMiStudioTools) -> None:
+    """The Studio learning surface (mirrors agno StudioTools) is on both overrides."""
+    import inspect
+
+    for name in ("create_agent", "edit_agent"):
+        params = inspect.signature(studio.functions[name].entrypoint).parameters
+        assert {"learning_name", "enable_learning"} <= set(params), name
+
+
+def test_check_learning_name_resolves_against_the_registry(
+    studio: IBMiStudioTools,
+) -> None:
+    machine = object()
+    studio.registry = SimpleNamespace(
+        learning=[machine],
+        get_learning=lambda name: machine if name == "ixora" else None,
+        learning_name_is_ambiguous=lambda name: False,
+    )
+    # Omitted and "" (detach) need no lookup.
+    assert studio._check_learning_name(None) is None
+    assert studio._check_learning_name("") is None
+    assert studio._check_learning_name("ixora") is None
+    err = studio._check_learning_name("shared-brain")
+    assert err is not None
+    assert "shared-brain" in err
+    assert "list_learning" in err
+
+
+@pytest.mark.parametrize(
+    ("learning_name", "enable_learning", "expected"),
+    [
+        (None, None, "keep"),
+        ("ixora", None, {"name": "ixora"}),
+        ("ixora", False, {"name": "ixora"}),  # a non-empty name wins
+        (None, True, {"name": "ixora"}),  # default = the shared machine
+        ("", True, {"name": "ixora"}),  # detach, then the default
+        ("", None, None),
+        (None, False, None),
+    ],
+)
+def test_apply_learning_authors_a_registry_reference(
+    learning_name: str | None, enable_learning: bool | None, expected: Any
+) -> None:
+    cfg: dict[str, Any] = {"learning": {"name": "old"}, "enable_agentic_memory": True}
+    _apply_learning(cfg, learning_name, enable_learning)
+    if expected == "keep":
+        assert cfg == {"learning": {"name": "old"}, "enable_agentic_memory": True}
+    elif expected is None:
+        # Detaching leaves the legacy pair alone — nothing to shadow.
+        assert "learning" not in cfg
+        assert cfg["enable_agentic_memory"] is True
+    else:
+        assert cfg["learning"] == expected
+        # Wired learning drops the legacy pair (both register update_user_memory).
+        assert "enable_agentic_memory" not in cfg
 
 
 def test_mutating_tools_require_confirmation(studio: IBMiStudioTools) -> None:

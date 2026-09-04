@@ -2,7 +2,12 @@
 
 from typing import TYPE_CHECKING, Any
 
-from learning.factory import DEFAULT_CONFIG, LearningConfig, get_learning
+from learning.factory import (
+    DEFAULT_CONFIG,
+    LEARNING_MACHINE_NAME,
+    LearningConfig,
+    get_learning,
+)
 
 if TYPE_CHECKING:
     # Static-analysis-only re-export. At runtime, ``ibmi_knowledge`` is
@@ -12,6 +17,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEFAULT_CONFIG",
+    "LEARNING_MACHINE_NAME",
     "LearningConfig",
     "get_learning",
     "ibmi_knowledge",

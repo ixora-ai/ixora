@@ -8,7 +8,8 @@ The registry populates AgentOS Studio's `/registry` endpoint with models and dat
 agents/tools/ibmi   ──► IBMiToolkit(backend="cli") ─┐
 agents/config.py    ──► create_model_entries()      ┤
 db/ (package)       ──► create_db_entries()         ┼──► Registry ──► AgentOS
-                        create_vector_db_entries()  ┘
+                        create_vector_db_entries()  ┤
+learning/factory.py ──► get_learning()  (named "ixora") ┘
 ```
 
 `app/factory.py` calls `create_registry()` at startup and passes the result to `AgentOS(registry=...)`.
@@ -17,7 +18,7 @@ db/ (package)       ──► create_db_entries()         ┼──► Registry 
 
 ### `registry/__init__.py`
 
-- **`create_registry()`** — Assembly point. Returns a plain Agno `Registry` holding the builder's CLI-backed `IBMiToolkit` (when `IXORA_ENABLE_BUILDER` is on), Slack tools (when `SLACK_TOKEN` is set), and the model / db / vector-db / knowledge entries from the sub-factories.
+- **`create_registry()`** — Assembly point. Returns a plain Agno `Registry` holding the builder's CLI-backed `IBMiToolkit` (when `IXORA_ENABLE_BUILDER` is on), Slack tools (when `SLACK_TOKEN` is set), the model / db / vector-db / knowledge entries from the sub-factories, and the shared learning machine (`learning=[get_learning()]`) so a stored `learning: {"name": "ixora"}` reference resolves to the live `IxoraLearningMachine` — see [learning.md](learning.md).
 
 ### `registry/models.py`
 

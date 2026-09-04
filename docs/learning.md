@@ -26,6 +26,14 @@ agent = Agent(..., learning=get_learning())
 
 Every agent, every team. No domain parameter. No namespace to pick.
 
+## One named machine, declared on the registry
+
+`get_learning()` with no arguments returns a single process-wide `IxoraLearningMachine` named `ixora` (`learning.LEARNING_MACHINE_NAME`). It is memoized, so every core agent, every team, and the Agno registry — `create_registry()` passes `Registry(learning=[get_learning()])` — hold the same instance. That matters because agno 3.0 stores a named machine on a component as a **reference**, `learning: {"name": "ixora"}`, and resolves the live instance from the registry when AgentOS loads the component out of the database; a strict load (`Agent.from_dict(..., strict=True)`, what AgentOS uses) refuses a name that is undeclared or that two distinct instances claim. The shared machine also declares its extraction model up front (`IXORA_LEARNING_MODEL`, else the platform default model) so the first component to run never binds its own model into it. `GET /registry` lists it as a `learning` resource; the Studio agent's `list_learning` shows the same row.
+
+Builder-created agents opt in through the Studio knobs — `create_agent` / `edit_agent` with `enable_learning=True` (or `learning_name="ixora"`; `""` detaches), or `options: {enable_learning: true}` in an `ixora agents create` manifest — and get the same per-system learnings and user memory as the core agents. Wiring learning drops the legacy `enable_agentic_memory` / `update_memory_on_run` pair: both register a tool named `update_user_memory` and the legacy one would shadow the store's. See [agent-builder.md](agent-builder.md).
+
+A custom config (`get_learning(HEALTH_LEARNING_CONFIG)`) builds a fresh **unnamed** machine that belongs to the one agent that made it; agno inlines its config in that agent instead of referencing it by name.
+
 ## Files
 
 ```
@@ -120,7 +128,7 @@ One agent. One line. Everyone else keeps `get_learning()`.
 
 Under `MCP_AUTH_MODE=ibmi`, learnings are partitioned per IBM i system. `resolve_namespace()` reads the per-request `mcp_memory_namespace` contextvar — the scope key the auth middleware derives from the selected connection (its explicit `memory_namespace`, or `system:<connection_id>` in `per_system` mode) — and falls back to `"ibmi"`. See [Per-System Memory & Learning Isolation](../auth/README.md#per-system-memory--learning-isolation) for how the scope key is computed.
 
-Agno never threads a per-request namespace into its entry methods, so a thin `IxoraLearningMachine(LearningMachine)` subclass injects `resolve_namespace()` into the six methods agno calls — `build_context`/`abuild_context`, `get_tools`/`aget_tools`, `process`/`aprocess` — partitioning the `agno_learnings.namespace` column without touching agent code. The dataclass `namespace` field is left intact so registry `to_dict`/`from_dict` rehydration round-trips unchanged.
+Agno never threads a per-request namespace into its entry methods, so a thin `IxoraLearningMachine(LearningMachine)` subclass injects `resolve_namespace()` into the six methods agno calls — `build_context`/`abuild_context`, `get_tools`/`aget_tools`, `process`/`aprocess` — partitioning the `agno_learnings.namespace` column without touching agent code. The subclass survives rehydration because the shared machine is resolved by name from the registry (the live `IxoraLearningMachine`), never rebuilt from a serialized config — an inline rebuild would come back as a base `LearningMachine` and lose the per-request namespace.
 
 **Async vs. sync write path.** On the async serving path `aprocess` runs via `asyncio.create_task`, which copies the contextvar into the run task — so writes resolve to the per-system namespace. The synchronous `process` path runs in the `agno-bg` worker thread with an empty context and falls back to `"ibmi"`; that path is only reached from the local `cli.py` loop and tests, where the namespace is `"ibmi"` anyway.
 

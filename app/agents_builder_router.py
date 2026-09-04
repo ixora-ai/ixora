@@ -42,6 +42,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
 from agents.tools.ibmi_studio_shared import (
     _IBMI_CLI_TOOLS,
+    _LEGACY_MEMORY_KEYS,
+    _apply_learning,
     _build_agent_config,
     _build_dependencies,
     _canonicalize_tools_dict,
@@ -49,6 +51,7 @@ from agents.tools.ibmi_studio_shared import (
     _resolve_model_dict,
 )
 from db import get_postgres_db
+from learning import LEARNING_MACHINE_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +67,12 @@ _KNOWN_OPTION_KEYS: tuple[str, ...] = (
     "enable_agentic_state",
     "enable_agentic_memory",
     "update_memory_on_run",
+    "learning_name",
+    "enable_learning",
 )
+# The learning knobs are authored into ``config["learning"]`` by
+# ``_apply_learning``, never stored under their own names.
+_LEARNING_OPTION_KEYS: tuple[str, ...] = ("learning_name", "enable_learning")
 
 _VALID_MODES: tuple[str, ...] = ("create", "apply", "update")
 _VALID_STAGES: tuple[str, ...] = ("published", "draft")
@@ -149,6 +157,19 @@ def _validate_knowledge_name(name: str) -> None:
         raise _bad_request(f"Unknown knowledge base {name!r}. Available: {names}.")
 
 
+def _validate_learning_name(name: str | None) -> None:
+    """Refuse a ``learning_name`` the registry does not declare.
+
+    ``None`` (omitted) and ``""`` (detach) pass. The platform declares exactly
+    one machine, so the check is against its name rather than a registry
+    build — a stored reference to any other name would fail strict dispatch.
+    """
+    if name and name != LEARNING_MACHINE_NAME:
+        raise _bad_request(
+            f"Unknown learning machine {name!r}. Available: {LEARNING_MACHINE_NAME}."
+        )
+
+
 def _validate_toolsets(toolsets: list[str]) -> None:
     from agents.utils.tools import list_toolsets
 
@@ -227,10 +248,24 @@ def _resolved_model_dict(model_id: str) -> dict[str, Any]:
 
 
 def _check_memory_exclusivity(known: dict[str, Any]) -> None:
-    if known.get("enable_agentic_memory") and known.get("update_memory_on_run"):
+    """Reject options that ask for two writers of the same user memory.
+
+    The legacy pair excludes each other, and either excludes learning: a
+    learning machine with user_memory and the legacy flags both register
+    ``update_user_memory``, and the legacy tool would shadow the store's.
+    """
+    legacy = [k for k in _LEGACY_MEMORY_KEYS if known.get(k)]
+    if len(legacy) == 2:
         raise _bad_request(
             "enable_agentic_memory and update_memory_on_run are mutually exclusive."
         )
+    if legacy and (known.get("learning_name") or known.get("enable_learning")):
+        raise _bad_request(
+            f"{legacy[0]} and learning are mutually exclusive: both register "
+            "update_user_memory. Use learning (enable_learning / learning_name) "
+            "for user memory."
+        )
+    _validate_learning_name(known.get("learning_name"))
 
 
 def _build_dependencies_checked(
@@ -296,6 +331,8 @@ def _build_full_config(
         enable_agentic_state=known.get("enable_agentic_state"),
         enable_agentic_memory=known.get("enable_agentic_memory"),
         update_memory_on_run=known.get("update_memory_on_run"),
+        learning_name=known.get("learning_name"),
+        enable_learning=known.get("enable_learning"),
         metadata=metadata or None,
         config_overrides=overrides,
     )
@@ -346,12 +383,21 @@ def _merge_partial_config(
 
     if "options" in provided:
         known, overrides = _split_options(body.options)
+        _check_memory_exclusivity(known)
         for key, val in known.items():
+            if key in _LEARNING_OPTION_KEYS:
+                continue
             if key == "session_state":
                 val, err = _coerce_json_object(val, "session_state")
                 if err is not None:
                     raise _bad_request(err)
             new_config[key] = val
+        # Switching an agent to learning drops the legacy pair it carried
+        # (mirrors agno Studio); adding a legacy flag to a learning agent is
+        # refused below instead.
+        _apply_learning(
+            new_config, known.get("learning_name"), known.get("enable_learning")
+        )
         overrides_c, err = _coerce_json_object(overrides, "options")
         if err is not None:
             raise _bad_request(err)
@@ -370,6 +416,14 @@ def _merge_partial_config(
         raise _bad_request(
             "Resulting config has both enable_agentic_memory and "
             "update_memory_on_run set — they are mutually exclusive."
+        )
+    if new_config.get("learning") and any(
+        new_config.get(k) for k in _LEGACY_MEMORY_KEYS
+    ):
+        raise _bad_request(
+            "Resulting config has both learning and a legacy memory flag "
+            "(enable_agentic_memory / update_memory_on_run) set — they are "
+            "mutually exclusive; both register update_user_memory."
         )
     if "toolsets" in provided and body.toolsets is not None:
         _validate_toolsets(body.toolsets)

@@ -11,7 +11,7 @@ A single `ibmi`-mode AgentOS deployment can now hold N IBM i connection profiles
 - **Learnings** partition by `agno_learnings.namespace` (`resolve_namespace()` + the `IxoraLearningMachine` subclass); **agentic memory / sessions** isolate by folding `request.state.user_id = "<api_key_id>:<scope_key>"` (no schema change).
 - **Single-user local bootstrap:** `IXORA_LOCAL_SINGLE_USER=true` + `AUTH_MASTER_KEY` seeds one `local` admin key (`auth/service.py::bootstrap_local_user`, wired in `compose.auth.yaml`). Bring up: `docker compose -f compose.yaml -f compose.auth.yaml up -d`.
 - **Connection management:** `memory_namespace` added to `/auth/connections` create/update/response and `uv run connections create|update --memory-namespace`.
-- **Built / Studio agents** route IBM i tools through the connection-aware CLI execution backend (selected creds injected as `DB2i_HOST/USER/PASS`, `--system` skipped); their memory is isolated per system, but **per-system learning is deferred** (no LearningMachine yet).
+- **Built / Studio agents** route IBM i tools through the connection-aware CLI execution backend (selected creds injected as `DB2i_HOST/USER/PASS`, `--system` skipped); their memory is isolated per system. Per-system learning for built agents landed later: they opt into the shared, registry-declared `ixora` machine (`enable_learning`), see `docs/learning.md`.
 
 ## Known limitations
 

@@ -79,10 +79,12 @@ guessing.
 7. **Choose model, toolsets, db** — recommend a `model_id` (default unless the
    user wants otherwise), decide which curated `toolsets` the agent may invoke,
    and pick a `db_id`. The agent's own custom YAML tools are always included
-   automatically.
+   automatically. Ask whether the agent should learn across runs; if so pass
+   `enable_learning=True` — the platform's shared learning machine (per-system
+   facts, reusable insights, and user memory).
 8. **Preview the full configuration** — present a single consolidated summary
-   (name, model, db, toolsets, custom tools, instructions) and wait for explicit
-   confirmation.
+   (name, model, db, toolsets, custom tools, learning, instructions) and wait
+   for explicit confirmation.
 9. **Create it** — call `create_agent`, passing the validated tool YAML as
    `ibmi_tools_yaml`. The agent is published and live immediately. Report back
    the `id`, `stage`, and `version`.
