@@ -29,13 +29,16 @@ The 14 branches covered:
 | Internal token + ibmi: owner's default connection | 200+H  | TestInternalServiceToken.test_ibmi_owner_default_connection |
 | Internal token + ibmi: pinned connection gone     | 400    | TestInternalServiceToken.test_ibmi_missing_pinned_connection_400 |
 | Internal token + ibmi: no usable owner            | 200+H  | TestInternalServiceToken.test_ibmi_unowned_schedule_no_connection |
+| Internal token: owner key valid                   | 200    | TestInternalServiceToken.test_owner_key_checked_before_admission |
+| Internal token: owner key revoked/expired/...     | 401    | TestInternalServiceToken.test_owner_key_must_be_valid |
+| Internal token + ibmi: owner key revoked          | 401    | TestInternalServiceToken.test_ibmi_revoked_owner_mints_nothing |
 """
 
 from __future__ import annotations
 
 import os
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -310,8 +313,9 @@ def _patch_for_mcp(
     token_value: str | None = "fake-token",
 ) -> Any:
     """Return a single context manager that sets env + patches services for
-    ``MCP_AUTH_MODE=ibmi``. The ``ConnectionsService`` mock is exposed on the
-    returned stack as ``.conn_svc`` so tests can assert which lookup ran."""
+    ``MCP_AUTH_MODE=ibmi``. The ``AuthService``, ``ConnectionsService`` and
+    token-manager mocks are exposed on the returned stack as ``.auth_svc``,
+    ``.conn_svc`` and ``.token_mgr`` so tests can assert which lookup ran."""
     from contextlib import ExitStack
 
     from cryptography.fernet import Fernet
@@ -323,9 +327,11 @@ def _patch_for_mcp(
     }
     env.update(env_extra or {})
 
-    # AuthService mock — verify_key returns valid meta
+    # AuthService mock — verify_key returns valid meta; any schedule owner is
+    # a valid key unless a test says otherwise.
     auth_svc = MagicMock()
     auth_svc.verify_key.return_value = _valid_key_meta()
+    auth_svc.key_invalid_reason.return_value = None
 
     # RateLimiter mock — always allow
     rl = MagicMock()
@@ -359,7 +365,7 @@ def _patch_for_mcp(
             raise RuntimeError("simulated token failure")
         return token_value
 
-    token_mgr.get_token = _get_token
+    token_mgr.get_token = AsyncMock(side_effect=_get_token)
 
     # MCP_AUTH_MODE is read at import time of auth.context — re-import
     # via patch.dict + a reload-equivalent stub: patch the module-level
@@ -375,7 +381,9 @@ def _patch_for_mcp(
     stack.enter_context(
         patch("auth.mcp_tokens.get_token_manager", return_value=token_mgr)
     )
+    stack.auth_svc = auth_svc
     stack.conn_svc = conn_svc
+    stack.token_mgr = token_mgr
     return stack
 
 
@@ -508,6 +516,58 @@ class TestInternalServiceToken:
         assert resp.status_code == 401
         mock_auth_service.verify_key.assert_called_once_with(INTERNAL_TOKEN)
 
+    # -- The owner must still be a valid key, in every MCP_AUTH_MODE ----------
+
+    def test_owner_key_checked_before_admission(
+        self, build_app, mock_auth_service, mock_rate_limiter
+    ) -> None:
+        """A live owner is admitted; its key id is checked by id (the bearer
+        is the internal token, so the key table is never consulted by hash)."""
+        key_id = uuid4()
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_internal_token))
+            resp = client.get(
+                "/protected",
+                headers={
+                    "Authorization": f"Bearer {INTERNAL_TOKEN}",
+                    "X-Schedule-Owner": str(key_id),
+                },
+            )
+        assert resp.status_code == 200
+        assert resp.json()["user_id"] == "__scheduler__"
+        mock_auth_service.key_invalid_reason.assert_called_once_with(key_id)
+        mock_auth_service.verify_key.assert_not_called()
+
+    @pytest.mark.parametrize("reason", ["revoked", "expired", "inactive", "unknown"])
+    def test_owner_key_must_be_valid(
+        self, build_app, mock_auth_service, mock_rate_limiter, reason
+    ) -> None:
+        """Revoking (or expiring) a key is the only kill switch for the
+        schedules it created: once the owner would no longer verify as an
+        interactive caller, its fired runs are refused with the reason."""
+        key_id = uuid4()
+        mock_auth_service.key_invalid_reason.return_value = reason
+        env, svc, rl = _patch_middleware(
+            mock_auth_service, mock_rate_limiter, {"AUTH_ENABLED": "true"}
+        )
+        with env, svc, rl:
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_internal_token))
+            resp = client.get(
+                "/protected",
+                headers={
+                    "Authorization": f"Bearer {INTERNAL_TOKEN}",
+                    "X-Schedule-Owner": f"{key_id}:system:{uuid4()}",
+                },
+            )
+        assert resp.status_code == 401
+        assert resp.json()["detail"] == f"Schedule owner API key {key_id} is {reason}"
+        mock_auth_service.key_invalid_reason.assert_called_once_with(key_id)
+
     # -- MCP_AUTH_MODE=ibmi: the fired run needs the *owner's* IBM i token ----
 
     def test_ibmi_resolves_owner_connection(self, build_app) -> None:
@@ -532,9 +592,36 @@ class TestInternalServiceToken:
         # Not folded to "<key>:<scope>": agno's run routes keep the executor's
         # form user_id (the owner) only while state.user_id is the sentinel.
         assert resp.json()["user_id"] == "__scheduler__"
+        stack.auth_svc.key_invalid_reason.assert_called_with(key_id)
         stack.conn_svc.get_connection.assert_called_with(conn_id, key_id)
         stack.conn_svc.get_default_connection.assert_not_called()
         assert who.json()["api_key_id"] == str(key_id)
+
+    def test_ibmi_revoked_owner_mints_nothing(self, build_app) -> None:
+        """A revoked owner's stored IBM i credentials must not be touched:
+        no connection lookup, no decrypt, no MCP token — the run is refused
+        before resolution rather than falling back to any connection."""
+        key_id, conn_id = uuid4(), uuid4()
+        connection = {"id": str(conn_id), "name": "ibm-prod"}
+        stack = _patch_for_mcp(connection=connection)
+        stack.auth_svc.key_invalid_reason.return_value = "revoked"
+        with stack:
+            _rebuild_config()
+            client = TestClient(build_app(extra_routes=_stamp_internal_token))
+            resp = client.get(
+                "/protected",
+                headers={
+                    "Authorization": f"Bearer {INTERNAL_TOKEN}",
+                    "X-Schedule-Owner": f"{key_id}:system:{conn_id}",
+                },
+            )
+        assert resp.status_code == 401
+        assert resp.json()["detail"] == f"Schedule owner API key {key_id} is revoked"
+        assert "X-MCP-Auth-Status" not in resp.headers
+        stack.conn_svc.get_connection.assert_not_called()
+        stack.conn_svc.get_default_connection.assert_not_called()
+        stack.conn_svc.get_connection_credentials.assert_not_called()
+        stack.token_mgr.get_token.assert_not_called()
 
     def test_ibmi_owner_default_connection(self, build_app) -> None:
         """A bare key id (shared scope) or a memory_namespace scope names no
@@ -594,6 +681,8 @@ class TestInternalServiceToken:
         assert resp.status_code == 200
         assert resp.headers.get("X-MCP-Auth-Status") == "no-connection"
         assert resp.json()["user_id"] == "__scheduler__"
+        # Nothing names a key, so there is no key to check.
+        stack.auth_svc.key_invalid_reason.assert_not_called()
         stack.conn_svc.get_default_connection.assert_not_called()
 
 

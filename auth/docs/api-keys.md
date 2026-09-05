@@ -109,7 +109,7 @@ Request --> APIKeyAuthMiddleware --> AgentOS routes
               +-- Nothing matched --> 401
 ```
 
-The internal service token is the credential agno's scheduler executor uses when it fires a schedule against this server's own run endpoint; see [Scheduled runs](../README.md#scheduled-runs) in the auth README.
+The internal service token is the credential agno's scheduler executor uses when it fires a schedule against this server's own run endpoint. The schedule's owner key is still held to the `api_keys` checks above (active, not revoked, not expired) — a fired schedule whose owner would no longer verify is refused with 401; see [Scheduled runs](../README.md#scheduled-runs) in the auth README.
 
 ## carbon-ui Integration
 

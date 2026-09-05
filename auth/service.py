@@ -139,14 +139,10 @@ class AuthService:
     def verify_key(self, key: str) -> dict[str, Any] | None:
         """Verify an API key. Returns key metadata if valid, None otherwise.
 
-        A key is valid if:
-        - Its hash matches a row in the table
-        - ``is_active`` is True
-        - ``revoked_at`` is NULL
-        - ``expires_at`` is NULL or in the future
+        A key is valid if its hash matches a row in the table and that row
+        passes :meth:`_invalid_reason`.
         """
         key_hash = self.hash_key(key)
-        now = datetime.now(timezone.utc)
 
         with self.engine.begin() as conn:
             result = conn.execute(
@@ -164,23 +160,44 @@ class AuthService:
             return None
 
         record = dict(row)
-
-        # Check active
-        if not record["is_active"]:
-            return None
-
-        # Check revoked
-        if record["revoked_at"] is not None:
-            return None
-
-        # Check expired
-        if record["expires_at"] is not None and record["expires_at"] < now:
+        if self._invalid_reason(record) is not None:
             return None
 
         # Update last_used_at (fire and forget — non-blocking)
         self._touch_last_used(key_hash)
 
         return record
+
+    @staticmethod
+    def _invalid_reason(record: dict[str, Any]) -> str | None:
+        """Why an ``api_keys`` row may not authenticate, or None if it may.
+
+        The one validity rule for a key — ``revoked_at`` is NULL, ``expires_at``
+        is NULL or in the future, ``is_active`` is True. ``verify_key`` applies
+        it to the bearer an interactive caller presents; ``key_invalid_reason``
+        applies it to the key that owns a fired schedule. Revocation is named
+        first because ``revoke_key`` also clears ``is_active``.
+        """
+        if record["revoked_at"] is not None:
+            return "revoked"
+        expires_at = record["expires_at"]
+        if expires_at is not None and expires_at < datetime.now(timezone.utc):
+            return "expired"
+        if not record["is_active"]:
+            return "inactive"
+        return None
+
+    def key_invalid_reason(self, key_id: UUID) -> str | None:
+        """Why the key with id *key_id* may not authenticate, or None if it may.
+
+        Returns ``"unknown"`` for an id with no row, else the same
+        ``"inactive"`` / ``"revoked"`` / ``"expired"`` verdict ``verify_key``
+        rejects on.
+        """
+        record = self.get_key(key_id)
+        if record is None:
+            return "unknown"
+        return self._invalid_reason(record)
 
     def _touch_last_used(self, key_hash: str) -> None:
         """Update last_used_at timestamp. Non-critical — silent on failure."""

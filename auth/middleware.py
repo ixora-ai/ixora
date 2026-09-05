@@ -486,27 +486,49 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         The sentinel identifies the caller, not the owner of the work: agno's
         run routes keep the executor's form-field ``user_id`` (the schedule
         owner) only while ``request.state.user_id`` is the sentinel, so it is
-        never folded the way an API key's identity is. In ``ibmi`` mode the
-        owner header names the key (and, per_system, the connection) the
-        schedule was created under, and the MCP token is resolved for that key
-        so the fired run reaches the same IBM i system its creator would.
+        never folded the way an API key's identity is.
+
+        The owner is the key the schedule was created under, and it must still
+        pass the validity check an interactive caller's bearer gets
+        (``AuthService.verify_key``): revoking or expiring a key is the only
+        kill switch for its schedules, so a fired run whose owner key is gone
+        is refused before anything is resolved for it. In ``ibmi`` mode the
+        owner header also names (per_system) the connection the schedule was
+        created on, and the MCP token is resolved for that key so the fired
+        run reaches the same IBM i system its creator would.
         """
         request.state.authenticated = True
         request.state.user_id = INTERNAL_SCHEDULER_USER_ID
         request.state.scopes = list(INTERNAL_SERVICE_SCOPES)
         owner = request.headers.get(SCHEDULE_OWNER_HEADER, "")
 
-        if MCP_AUTH_MODE == "ibmi":
-            parsed = _parse_schedule_owner(request)
-            if parsed is None:
-                request.state.mcp_auth_status = "no-connection"
-            else:
-                api_key_id, connection = parsed
-                current_api_key_id.set(api_key_id)
+        parsed = _parse_schedule_owner(request)
+        if parsed is not None:
+            api_key_id, connection = parsed
+            reason = (
+                self._auth_service.key_invalid_reason(api_key_id)
+                if self._auth_service
+                else "unknown"
+            )
+            if reason is not None:
+                logger.warning(
+                    "auth_failure reason=schedule_owner_%s owner=%s method=%s path=%s",
+                    reason,
+                    owner,
+                    request.method,
+                    path,
+                )
+                return self._unauthorized(
+                    f"Schedule owner API key {api_key_id} is {reason}"
+                )
+            current_api_key_id.set(api_key_id)
+            if MCP_AUTH_MODE == "ibmi":
                 await self._resolve_mcp_connection(request, api_key_id, connection)
                 rejected = self._invalid_connection(request, connection)
                 if rejected is not None:
                     return rejected
+        elif MCP_AUTH_MODE == "ibmi":
+            request.state.mcp_auth_status = "no-connection"
 
         logger.info(
             "auth_success_internal owner=%s method=%s path=%s",

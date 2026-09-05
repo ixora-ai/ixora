@@ -69,6 +69,30 @@ class TestAuthServiceLifecycle:
         svc = AuthService(engine=bound_engine)
         assert svc.get_key(uuid4()) is None
 
+    def test_key_invalid_reason_matches_verify_key(self, bound_engine: Engine) -> None:
+        """The by-id verdict the scheduler path uses must agree with the
+        by-bearer verdict interactive callers get, case by case."""
+        from uuid import uuid4
+
+        svc = AuthService(engine=bound_engine)
+
+        live = svc.create_key(name="live")
+        assert svc.key_invalid_reason(live["id"]) is None
+        assert svc.verify_key(live["key"]) is not None
+
+        revoked = svc.create_key(name="revoked")
+        svc.revoke_key(revoked["id"])
+        assert svc.key_invalid_reason(revoked["id"]) == "revoked"
+        assert svc.verify_key(revoked["key"]) is None
+
+        expired = svc.create_key(
+            name="expired", expires_at=datetime.now(timezone.utc) - timedelta(days=1)
+        )
+        assert svc.key_invalid_reason(expired["id"]) == "expired"
+        assert svc.verify_key(expired["key"]) is None
+
+        assert svc.key_invalid_reason(uuid4()) == "unknown"
+
     def test_list_keys_returns_all(self, bound_engine: Engine) -> None:
         svc = AuthService(engine=bound_engine)
         svc.create_key(name="a")

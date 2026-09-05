@@ -135,7 +135,7 @@ AgentOS runs its own admin gates off a separate name — `agent_os:admin` by def
 | Operation | Effect |
 |-----------|--------|
 | **Create** | Generates key, stores SHA-256 hash, returns plaintext once |
-| **Revoke** | Sets `revoked_at` timestamp, `is_active = FALSE` — immediate and permanent |
+| **Revoke** | Sets `revoked_at` timestamp, `is_active = FALSE` — immediate and permanent; schedules the key created stop firing (see `auth/README.md` → Scheduled Runs) |
 | **Rotate** | Revokes old key, creates new key with same name and scopes — atomic |
 | **Expire** | Keys with `expires_at` in the past are rejected at verification time |
 
