@@ -277,8 +277,11 @@ docker compose up -d
 # Watch API logs while developing
 docker compose logs -f agentos-api
 
-# Pick up Python edits or a changed .env
+# Pick up Python edits
 docker compose restart agentos-api
+
+# Apply a changed .env — restart reuses the container's environment; up -d recreates it
+docker compose up -d agentos-api
 
 # Rebuild the API image after changing Dockerfile or requirements
 docker compose build agentos-api && docker compose up -d agentos-api
