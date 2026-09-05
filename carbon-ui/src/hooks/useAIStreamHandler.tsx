@@ -34,6 +34,9 @@ const useAIChatStreamHandler = () => {
     (state) => state.setInProgressToolCallIds
   )
   const setIsPaused = useStore((state) => state.setIsPaused)
+  const setPausedRequirements = useStore(
+    (state) => state.setPausedRequirements
+  )
 
   const updateMessagesWithErrorState = useCallback(() => {
     setMessages((prevMessages) => {
@@ -369,6 +372,7 @@ const useAIChatStreamHandler = () => {
             ) {
               // Run paused — tool(s) need user confirmation before execution
               setIsPaused(true)
+              setPausedRequirements(chunk.requirements ?? [])
 
               // Update tool calls with confirmation data from the paused tools
               setMessages((prevMessages) => {
@@ -520,7 +524,8 @@ const useAIChatStreamHandler = () => {
       processChunkToolCalls,
       setStreamingToolCalls,
       setInProgressToolCallIds,
-      setIsPaused
+      setIsPaused,
+      setPausedRequirements
     ]
   )
 
@@ -530,7 +535,7 @@ const useAIChatStreamHandler = () => {
    */
   const continueRun = useCallback(
     async (approvedTools: ToolCall[]) => {
-      const { currentRunId, mode } = useStore.getState()
+      const { currentRunId, mode, pausedRequirements } = useStore.getState()
       if (!currentRunId) return
 
       const endpointUrl = constructEndpointUrl(selectedEndpoint)
@@ -573,12 +578,27 @@ const useAIChatStreamHandler = () => {
       if (mode === 'team') {
         // The team continue route reads approvals from `requirements` (a list
         // of RunRequirement dicts) and silently drops `tools`, which only the
-        // agent route reads. Without a requirement id the server binds each
-        // entry to the paused requirement by its unique tool_call_id.
-        formData.append(
-          'requirements',
-          JSON.stringify(toolExecutions.map((te) => ({ tool_execution: te })))
-        )
+        // agent route reads. Its binder matches every entry to a stored
+        // requirement (by id, then unique tool_call_id) and refuses the whole
+        // payload if any entry matches none — so resend the paused run's
+        // requirements exactly as issued with the decision stamped, never the
+        // run's tool list, which also holds the completed non-gated calls.
+        const decisions = new Map<string, boolean>()
+        for (const tc of approvedTools) {
+          if (tc.confirmed != null) decisions.set(tc.tool_call_id, tc.confirmed)
+        }
+        const requirements = pausedRequirements.map((req) => {
+          const decision = req.tool_execution
+            ? decisions.get(req.tool_execution.tool_call_id)
+            : undefined
+          return decision == null
+            ? req
+            : {
+                ...req,
+                tool_execution: { ...req.tool_execution, confirmed: decision }
+              }
+        })
+        formData.append('requirements', JSON.stringify(requirements))
       } else {
         formData.append('tools', JSON.stringify(toolExecutions))
       }
@@ -670,6 +690,7 @@ const useAIChatStreamHandler = () => {
             ) {
               // Paused again (another confirmation needed)
               setIsPaused(true)
+              setPausedRequirements(chunk.requirements ?? [])
               setMessages((prevMessages) => {
                 const newMessages = [...prevMessages]
                 const lastMessage = newMessages[newMessages.length - 1]
@@ -769,6 +790,7 @@ const useAIChatStreamHandler = () => {
       processChunkToolCalls,
       setStreamingToolCalls,
       setInProgressToolCallIds,
+      setPausedRequirements,
       setStreamingErrorMessage,
       focusChatInput
     ]
