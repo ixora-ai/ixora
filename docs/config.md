@@ -80,6 +80,7 @@ Defaults work out of the box with Docker Compose. Override only if you change th
 | `DB_DATABASE` | `ai` | local · railway · cli | Postgres database name. | `ai` | `agentos-db`, agentos-api |
 | `DB_HOST` | `agentos-db` | railway · cli | Override only when running api outside Docker against a remote Postgres. | `agentos-db` | agentos-api connection string |
 | `DB_PORT` | `5432` | railway · cli | Postgres port. | `5432` | agentos-api connection string |
+| `WAIT_FOR_DB` | unset (no wait); `compose.yaml`, the Railway scripts, and every CLI-generated stack set `True` | local · railway · cli | When `true`, the entrypoint blocks until Postgres at `DB_HOST:DB_PORT` accepts connections (a libpq ping, same as `pg_isready` — no credentials needed) before starting the API, and exits non-zero after 300 s rather than boot against a missing database. | `True` | `scripts/entrypoint.sh`, `scripts/entrypoint.railway.sh` → `scripts/wait_for_db.py` |
 
 ### Authentication
 

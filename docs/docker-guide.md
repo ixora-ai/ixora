@@ -449,6 +449,8 @@ Common causes:
 
 ### Database Connection Issues
 
+With `WAIT_FOR_DB=True` (the default in `compose.yaml`), the API container blocks at boot until Postgres answers, logging `database not ready (...)` once a second; after 300 s it exits with `Timed out after 300s waiting for database at agentos-db:5432` and restarts. If you see that, the database itself is the problem:
+
 ```bash
 # Check if PostgreSQL is running
 docker compose logs agentos-db

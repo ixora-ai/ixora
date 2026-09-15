@@ -29,7 +29,7 @@ echo -e "${NC}"
 # ── Wait for PostgreSQL ──────────────────────────────────────────────────
 if [[ "$WAIT_FOR_DB" = true || "$WAIT_FOR_DB" = True ]]; then
     echo -e "    ${DIM}Waiting for database at ${DB_HOST}:${DB_PORT}...${NC}"
-    dockerize -wait tcp://$DB_HOST:$DB_PORT -timeout 300s
+    python "$(dirname "$0")/wait_for_db.py"
     echo -e "    ${BOLD}Database ready.${NC}"
     echo ""
 fi

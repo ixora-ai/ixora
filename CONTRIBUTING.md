@@ -544,6 +544,7 @@ All blocks are defined in `agents/utils/common.py`:
 | `scripts/register_connection.sh` | Register IBM i connection for multi-user auth |
 | `scripts/entrypoint.sh` | Docker entrypoint for API container |
 | `scripts/entrypoint.railway.sh` | Railway deployment entrypoint |
+| `scripts/wait_for_db.py` | `WAIT_FOR_DB` probe both entrypoints run — blocks until Postgres accepts connections |
 | `scripts/rag_export_opensearch.py` | Export OpenSearch index to JSONL |
 
 ### Dependency Management
