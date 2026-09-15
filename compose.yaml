@@ -99,14 +99,9 @@ services:
       args:
         MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-v0.5.1}
     image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
-    # `--reload` is opt-in: set UVICORN_RELOAD=1 in .env (any non-empty value
-    # enables it — remove the line to disable, `false` still enables). Off by
-    # default because uvicorn's reload supervisor never notices a dead worker:
-    # when the app process is OOM-killed the supervisor keeps :8000 bound with
-    # nobody behind it, every request including /health hangs, and `restart:`
-    # never fires because PID 1 is still alive (#262). A plain worker exits on
-    # crash and `restart:` brings it back.
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 ${UVICORN_RELOAD:+--reload}
+    # Hot reload is opt-in via the UVICORN_RELOAD env entry below, not a
+    # `--reload` flag here — uvicorn's CLI reads it from the environment.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     restart: unless-stopped
     ports:
       - "8000:8000"
@@ -137,6 +132,20 @@ services:
       DATA_DIR: /data
       RUNTIME_ENV: dev
       AGNO_DEBUG: "True"
+      # Hot reload, off by default: set UVICORN_RELOAD=1 in .env. uvicorn's
+      # CLI reads it as a boolean (1/true/yes on; 0/false/no off; anything
+      # else refuses to boot). Off because uvicorn's reload supervisor never
+      # notices a dead worker: when the app process is OOM-killed the
+      # supervisor keeps :8000 bound with nobody behind it, every request
+      # including /health hangs, and `restart:` never fires because PID 1 is
+      # still alive (#262). A plain worker exits on crash and `restart:`
+      # brings it back.
+      UVICORN_RELOAD: ${UVICORN_RELOAD:-false}
+      # Podman machine mounts /app over virtiofs, which emits no inotify
+      # events, so the default reload watcher never fires (#271). Poll
+      # instead whenever reload is requested; set WATCHFILES_FORCE_POLLING=
+      # false in .env to keep inotify (Docker Desktop). Inert without reload.
+      WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-${UVICORN_RELOAD:+true}}
       AUTH_ENABLED: "false"
       MCP_AUTH_MODE: "none"
       IBMI_HTTP_AUTH_ENABLED: "false"
@@ -229,7 +238,7 @@ services:
       dockerfile: Dockerfile
     image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
     # Same UVICORN_RELOAD opt-in as agentos-api (see the note there).
-    command: uvicorn app.multi_main:app --host 0.0.0.0 --port 8100 ${UVICORN_RELOAD:+--reload}
+    command: uvicorn app.multi_main:app --host 0.0.0.0 --port 8100
     restart: unless-stopped
     profiles: ["multi"]
     ports:
@@ -243,6 +252,8 @@ services:
       DATA_DIR: /data
       RUNTIME_ENV: dev
       AGNO_DEBUG: "True"
+      UVICORN_RELOAD: ${UVICORN_RELOAD:-false}
+      WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-${UVICORN_RELOAD:+true}}
       AUTH_ENABLED: "false"
       IAASSIST_INSTANCES_CONFIG: app/config/instances.yaml
       DB_HOST: agentos-db
