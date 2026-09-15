@@ -27,7 +27,7 @@ docker compose restart agentos-api      # required after Python edits — uvicor
 
 ## Testing & gates
 
-Pick the test tier by dependency: pure logic → `tests/unit/` (85% coverage gate) · Postgres/fs/external → `tests/integration/` (real Postgres at `agentos-db:5432`, never SQLite) · FastAPI routes/middleware → `tests/http/` (`build_app` fixture) · tool YAML → `tests/yaml/`. `make lint` / `make test-*` mirror CI; `make help` lists everything. MCP-dependent tests are opt-in via `@pytest.mark.requires_mcp` (CI skips them). The integration tier reuses `agentos_test` across runs and migrates agno's tables into it at bootstrap; if that migration ever fails after an agno upgrade, `make reset-test-db` drops and re-creates the database.
+Pick the test tier by dependency: pure logic → `tests/unit/` (85% coverage gate) · Postgres/fs/external → `tests/integration/` (real Postgres at `agentos-db:5432`, never SQLite) · FastAPI routes/middleware → `tests/http/` (`build_app` fixture) · tool YAML → `tests/yaml/`. `make lint` / `make test-*` mirror CI; `make help` lists everything. Tests never see the repo-root `.env` — `tests/conftest.py` disables pydantic-settings' `env_file` before collection — so a test that needs a value sets it with `monkeypatch.setenv`, and a failure that depends on your checkout's `.env` is a bug, not something to work around. MCP-dependent tests are opt-in via `@pytest.mark.requires_mcp` (CI skips them). The integration tier reuses `agentos_test` across runs and migrates agno's tables into it at bootstrap; if that migration ever fails after an agno upgrade, `make reset-test-db` drops and re-creates the database.
 
 Regenerate-after-edit gates — CI fails if these are stale:
 - `tools/*.yaml` → `uv run python parse_mcp_tools.py`
