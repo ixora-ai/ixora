@@ -60,9 +60,15 @@ def build_app() -> Callable[..., FastAPI]:
 
 @pytest.fixture
 def mock_auth_service() -> MagicMock:
-    """A MagicMock with verify_key returning None by default."""
+    """A MagicMock with verify_key returning None by default.
+
+    ``key_invalid_reason`` (the by-id check the scheduler branch runs on a
+    schedule's owner) defaults to None — "valid" — so a MagicMock's truthy
+    default return does not read as a rejection reason.
+    """
     svc = MagicMock()
     svc.verify_key.return_value = None
+    svc.key_invalid_reason.return_value = None
     return svc
 
 
