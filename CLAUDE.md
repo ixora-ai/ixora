@@ -18,10 +18,10 @@ Lean on Agno's own APIs and patterns before hand-rolling — the `agno-style` sk
 
 ```bash
 docker compose up -d                    # full stack; profiles: auth, rag, multi (see compose.yaml)
-docker compose restart agentos-api      # required after Python edits — uvicorn reload is unreliable
+docker compose restart agentos-api      # required after Python edits — no hot reload by default (UVICORN_RELOAD=1 opts in)
 ```
 
-`agentos-api` serves `/health`; only `ibmi-mcp-server` has a compose-level healthcheck, so poll manually when scripting a wait.
+`agentos-api` serves `/health` and, like `ibmi-mcp-server`, carries a compose-level healthcheck — when scripting a wait, read `docker inspect --format '{{.State.Health.Status}}'` (or use `depends_on: condition: service_healthy`) rather than polling `/health`.
 
 **Verify changes end-to-end against this running stack** — green lint/tests are not verification. Drive the running AgentOS through the `ixora` CLI (`agents run`, `teams run`, `traces`, `sessions`); the `use-ixora` skill owns that surface — discover flags with `--help`, don't restate them here. For raw HTTP API access (scripts, integrations), base URL and auth are in `docs/architecture.md`.
 
