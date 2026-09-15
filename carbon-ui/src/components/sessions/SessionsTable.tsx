@@ -23,7 +23,7 @@ import {
 import { TrashCan } from '@carbon/icons-react'
 import { useStore } from '@/store'
 import { bulkDeleteSessionsAPI } from '@/api/os'
-import type { SessionEntry } from '@/types/os'
+import type { SessionEntry, SessionType } from '@/types/os'
 
 const TABLE_HEADERS = [
   { key: 'session_name', header: 'Session Name' },
@@ -59,6 +59,14 @@ interface SessionsTableProps {
   onDeleteComplete: () => void
 }
 
+interface SessionRow {
+  id: string
+  session_name: string
+  type: SessionType
+  created_at: number
+  updated_at: number
+}
+
 export function SessionsTable({
   sessions,
   loading,
@@ -72,7 +80,7 @@ export function SessionsTable({
   const authToken = useStore((state) => state.authToken)
   const [isDeleting, setIsDeleting] = React.useState(false)
 
-  const rows = sessions.map((session) => ({
+  const rows: SessionRow[] = sessions.map((session) => ({
     id: session.session_id,
     session_name: session.session_name || 'Untitled',
     type: session.agent_id ? 'agent' : session.team_id ? 'team' : 'workflow',
@@ -86,13 +94,16 @@ export function SessionsTable({
   }
 
   const handleBatchDelete = async (selectedRows: Array<{ id: string }>) => {
-    const ids = selectedRows.map((r) => r.id)
-    if (!ids.length) return
+    // DataTable's selectedRows carry only ids; the API needs each session's
+    // type alongside its id, so look the type up on the derived rows.
+    const selectedIds = new Set(selectedRows.map((r) => r.id))
+    const selected = rows.filter((row) => selectedIds.has(row.id))
+    if (!selected.length) return
     setIsDeleting(true)
     try {
       const response = await bulkDeleteSessionsAPI(
         selectedEndpoint,
-        ids,
+        selected.map(({ id, type }) => ({ id, type })),
         '',
         authToken
       )
