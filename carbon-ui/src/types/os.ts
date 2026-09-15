@@ -19,6 +19,18 @@ export interface ToolCall {
   external_execution_required?: boolean
 }
 
+/**
+ * A HITL requirement of a paused run, as issued on RunPaused / TeamRunPaused
+ * (agno `RunRequirement.to_dict()`). Resent as issued on continue — `id` and
+ * `tool_execution.tool_call_id` are what the server binds the decision by.
+ */
+export interface RunRequirement {
+  id: string
+  tool_execution?: ToolCall
+  confirmation?: boolean | null
+  [key: string]: unknown
+}
+
 export interface ReasoningSteps {
   title: string
   action?: string
@@ -110,6 +122,8 @@ export enum RunEvent {
   RunContinued = 'RunContinued',
   // Team Events
   TeamRunStarted = 'TeamRunStarted',
+  TeamRunPaused = 'TeamRunPaused',
+  TeamRunContinued = 'TeamRunContinued',
   TeamRunContent = 'TeamRunContent',
   TeamRunCompleted = 'TeamRunCompleted',
   TeamRunError = 'TeamRunError',
@@ -149,6 +163,7 @@ export interface RunResponseContent {
   session_id?: string
   tool?: ToolCall
   tools?: Array<ToolCall>
+  requirements?: RunRequirement[]
   created_at: number
   extra_data?: AgentExtraData
   images?: ImageData[]
@@ -171,6 +186,7 @@ export interface RunResponse {
   session_id?: string
   tool?: ToolCall
   tools?: Array<ToolCall>
+  requirements?: RunRequirement[]
   created_at: number
   extra_data?: AgentExtraData
   images?: ImageData[]

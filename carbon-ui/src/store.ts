@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 
 import {
   AgentDetails,
+  RunRequirement,
   SessionEntry,
   TeamDetails,
   ToolCall,
@@ -48,6 +49,9 @@ interface Store {
   setIsStreaming: (isStreaming: boolean) => void
   isPaused: boolean
   setIsPaused: (isPaused: boolean) => void
+  // Requirements of the paused run as issued on RunPaused / TeamRunPaused
+  pausedRequirements: RunRequirement[]
+  setPausedRequirements: (requirements: RunRequirement[]) => void
   continueRunFn: ((approvedTools: ToolCall[]) => Promise<void>) | null
   setContinueRunFn: (
     fn: ((approvedTools: ToolCall[]) => Promise<void>) | null
@@ -186,6 +190,9 @@ export const useStore = create<Store>()(
       setIsStreaming: (isStreaming) => set(() => ({ isStreaming })),
       isPaused: false,
       setIsPaused: (isPaused) => set(() => ({ isPaused })),
+      pausedRequirements: [],
+      setPausedRequirements: (pausedRequirements) =>
+        set(() => ({ pausedRequirements })),
       continueRunFn: null,
       setContinueRunFn: (fn) => set(() => ({ continueRunFn: fn })),
       isEndpointActive: false,
