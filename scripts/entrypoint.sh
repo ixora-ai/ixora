@@ -24,9 +24,21 @@ cat << 'BANNER'
 BANNER
 echo -e "${NC}"
 
+# Opt-in boot diagnostic. Container logs reach a far wider audience than
+# .env (log shippers, support bundles, anyone with `docker logs`), so values
+# of secret-looking variables are masked (#257). Iterating exported names
+# rather than piping `printenv` keeps multi-line secrets (PEM keys) masked
+# on every line, not just the first.
 if [[ "$PRINT_ENV_ON_LOAD" = true || "$PRINT_ENV_ON_LOAD" = True ]]; then
-    echo -e "    ${DIM}Environment:${NC}"
-    printenv | sed 's/^/    /'
+    echo -e "    ${DIM}Environment (values of *KEY*, *TOKEN*, *PASS*, *SECRET*, *URL* masked):${NC}"
+    shopt -s nocasematch
+    while IFS= read -r name; do
+        case "$name" in
+            *KEY*|*TOKEN*|*PASS*|*SECRET*|*URL*) printf '    %s=********\n' "$name" ;;
+            *) printf '    %s=%s\n' "$name" "${!name}" ;;
+        esac
+    done < <(compgen -e | sort)
+    shopt -u nocasematch
     echo ""
 fi
 
