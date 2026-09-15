@@ -117,11 +117,6 @@ interface Store {
   setSessionDetailOpen: (open: boolean) => void
   activeSessionId: string | null
   setActiveSessionId: (id: string | null) => void
-  // Config page state
-  configEntityId: string | null
-  setConfigEntityId: (id: string | null) => void
-  configEntityType: 'agent' | 'team'
-  setConfigEntityType: (type: 'agent' | 'team') => void
 
   // Cancel state
   currentRunId: string | null
@@ -282,11 +277,6 @@ export const useStore = create<Store>()(
       setSessionDetailOpen: (open) => set({ sessionDetailOpen: open }),
       activeSessionId: null,
       setActiveSessionId: (id) => set({ activeSessionId: id }),
-      // Config page state
-      configEntityId: null,
-      setConfigEntityId: (id) => set({ configEntityId: id }),
-      configEntityType: 'agent',
-      setConfigEntityType: (type) => set({ configEntityType: type }),
 
       // Cancel state
       currentRunId: null,
