@@ -13,7 +13,7 @@ import {
 import { Renew, Launch } from '@carbon/icons-react'
 import { useQueryState } from 'nuqs'
 import { useStore } from '@/store'
-import { getAgentConfigAPI } from '@/api/os'
+import { getAgentConfigAPI, getTeamConfigAPI } from '@/api/os'
 import type { AgentFullConfig } from '@/types/os'
 import { ConfigBreadcrumb } from '@/components/config/ConfigBreadcrumb'
 import { ConfigSection, ConfigRow } from '@/components/config/ConfigSection'
@@ -53,7 +53,9 @@ export default function ConfigPageClient() {
     setLoading(true)
     setError(null)
     try {
-      const data = await getAgentConfigAPI(
+      const fetchEntityConfig =
+        configEntityType === 'team' ? getTeamConfigAPI : getAgentConfigAPI
+      const data = await fetchEntityConfig(
         selectedEndpoint,
         configEntityId,
         authToken
@@ -64,7 +66,7 @@ export default function ConfigPageClient() {
     } finally {
       setLoading(false)
     }
-  }, [configEntityId, selectedEndpoint, authToken])
+  }, [configEntityId, configEntityType, selectedEndpoint, authToken])
 
   useEffect(() => {
     // On a direct load, wait for the persisted endpoint to rehydrate so the
@@ -184,8 +186,11 @@ export default function ConfigPageClient() {
       {/* Config Sections */}
       <div style={{ marginTop: '1.5rem' }}>
         <Accordion>
-          {/* Agent Details */}
-          <ConfigSection title="Agent Details" defaultOpen>
+          {/* Entity Details */}
+          <ConfigSection
+            title={configEntityType === 'team' ? 'Team Details' : 'Agent Details'}
+            defaultOpen
+          >
             <ConfigRow label="ID" value={config?.id || configEntityId} />
             {config?.name && <ConfigRow label="Name" value={config.name} />}
             {config?.db_id && (

@@ -200,6 +200,33 @@ export const getTeamsAPI = async (
   }
 }
 
+/**
+ * Fetch a team's full configuration. The `/teams/{id}` payload has the same
+ * shape as `/agents/{id}` (plus `mode` / `members`), so it is typed as
+ * `AgentFullConfig` and rendered by the same config sections.
+ */
+export const getTeamConfigAPI = async (
+  endpoint: string,
+  teamId: string,
+  authToken?: string
+): Promise<AgentFullConfig | null> => {
+  const url = APIRoutes.GetTeam(endpoint, teamId)
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: createHeaders(authToken)
+    })
+    if (!response.ok) {
+      toast.error(`Failed to fetch team config: ${response.statusText}`)
+      return null
+    }
+    return await response.json()
+  } catch {
+    toast.error('Error fetching team config')
+    return null
+  }
+}
+
 export const deleteTeamSessionAPI = async (
   base: string,
   teamId: string,
