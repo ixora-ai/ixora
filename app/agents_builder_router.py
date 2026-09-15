@@ -26,9 +26,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import shutil
 from typing import Any
 
+from agno.db.base import ComponentDependencyError
 from agno.db.base import ComponentType as DbComponentType
 
 # agno's own create-component handler runs this to enrich ``config["db"]`` with
@@ -39,7 +39,7 @@ from agno.os.routers.components.components import _resolve_db_in_config
 from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field
 
-from agents.config import DEFAULT_MODEL_ID, USER_TOOLS_DIR
+from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import (
     _IBMI_CLI_TOOLS,
     _LEGACY_MEMORY_KEYS,
@@ -481,6 +481,16 @@ def _apply_agent_sync(body: ApplyAgentRequest) -> dict[str, Any]:
             f"stage must be one of {', '.join(_VALID_STAGES)}, got {stage!r}."
         )
 
+    # An archived agent keeps its id reserved (agno 3.0 archive semantics) but
+    # is invisible to the plain read above; name the real cause rather than
+    # letting it surface as "already exists" / "not found".
+    if existing is None and db.get_component(component_id, include_deleted=True):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Agent '{component_id}' is archived; restore it first "
+            f"(POST /components/{component_id}/restore)",
+        )
+
     if body.mode == "create" and existing is not None:
         raise HTTPException(
             status_code=409, detail=f"Agent '{component_id}' already exists"
@@ -586,14 +596,22 @@ def _apply_agent_sync(body: ApplyAgentRequest) -> dict[str, Any]:
 
 def _delete_agent_sync(component_id: str) -> None:
     db = get_postgres_db()
-    # Hard delete so the id is fully freed — a soft delete would leave a row
-    # that blocks recreating an agent with the same id (create → duplicate 500).
-    if not db.delete_component(component_id, hard_delete=True):
+    # Archive (agno 3.0 ``DELETE /components/{id}`` semantics), never hard
+    # delete: the cascade disables every schedule aimed at the agent, and
+    # agno's enable route refuses to re-arm them only while the archived row
+    # still exists. A hard delete left nothing for that guard to see, so a
+    # schedule disabled by the cascade could be re-enabled against a target
+    # that was gone (#254). Restore via ``POST /components/{id}/restore``
+    # brings the agent and its schedules back; the legacy ``user_tools/<id>``
+    # directory is left in place for the same reason.
+    try:
+        archived = db.delete_component(component_id)
+    except ComponentDependencyError as exc:
+        # A live team still pins this agent; agno's own delete route answers 409.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not archived:
         raise HTTPException(status_code=404, detail=f"Agent '{component_id}' not found")
-    # Remove the on-disk tool scope too, so a future agent reusing this id does
-    # not inherit stale tools from user_tools/<id>/tools.yaml.
-    shutil.rmtree(USER_TOOLS_DIR / component_id, ignore_errors=True)
-    logger.info("Deleted agent '%s'", component_id)
+    logger.info("Archived agent '%s'", component_id)
 
 
 # ---------------------------------------------------------------------------
@@ -611,7 +629,7 @@ async def apply_agent(body: ApplyAgentRequest) -> dict[str, Any]:
 async def delete_agent(
     component_id: str = Path(description="Agent / component id"),
 ) -> None:
-    """Delete a DB-backed agent component."""
+    """Archive a DB-backed agent component (restore via ``POST /components/{id}/restore``)."""
     await asyncio.to_thread(_delete_agent_sync, component_id)
 
 
