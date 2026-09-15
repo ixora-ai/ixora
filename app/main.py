@@ -15,6 +15,7 @@ from fastapi import FastAPI
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 from app.agents_builder_router import agents_builder_router
 from app.cors import add_cors, restore_wildcard_cors
+from app.errors import install_error_handlers
 from app.factory import create_agent_os
 from app.models_router import install_models_routes
 from auth.connections_router import connections_router
@@ -35,6 +36,10 @@ migrate_databases()
 # Build base FastAPI app with auth middleware
 # ============================================================================
 base_app = FastAPI()
+
+# AgentOS installs its error-body handlers only on an app it built itself;
+# with base_app= they are ours to register (agno error_id/error_type, JSON 500s).
+install_error_handlers(base_app)
 
 # Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
 base_app.add_middleware(APIKeyAuthMiddleware)
