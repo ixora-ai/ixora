@@ -1,17 +1,15 @@
 """Model catalog and live model-override routes.
 
 ``install_models_routes`` runs after ``AgentOS.get_app()`` (same pattern as
-``app.cors.restore_wildcard_cors``): it replaces Agno's ``GET /models`` and
-adds ``PATCH`` routes for switching an agent's or team member's model at
-runtime.
+``app.cors.restore_wildcard_cors``): it adds ixora's ``GET /models`` and the
+``PATCH`` routes for switching an agent's or team member's model at runtime.
 
-Why replace ``GET /models``: Agno's handler (still in 2.8.5) skips every native
-agent — ``AgentProtocol`` is ``@runtime_checkable``, so ``isinstance(agent,
-AgentProtocol)`` matches all of them — and never walks ``team.members``, so
-member-only models are dropped too. The replacement walks agents, teams
-(nested members included), and the registry's configured model catalog
-(defaults + ``IXORA_MODELS``), so the endpoint reports every model the
-deployment can actually run.
+Agno has no ``GET /models`` of its own; the nearest upstream equivalent is
+``GET /config`` → ``available_models``, which covers only top-level agents and
+teams. ixora's ``GET /models`` walks agents, teams (nested members included),
+and the registry's configured model catalog (defaults + ``IXORA_MODELS``), so
+the endpoint reports every model the deployment can actually run — the CLI's
+``ixora models list`` / ``agents set-model`` depend on that fuller catalog.
 
 The ``PATCH`` routes mutate the live component in place; they don't persist
 across restarts. Persistent defaults stay env-driven (``IXORA_AGENT_MODEL``,
@@ -27,7 +25,6 @@ from typing import TYPE_CHECKING, Any, cast
 from agno.os.auth import get_authentication_dependency
 from agno.os.schema import Model as ModelSchema
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
-from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 from starlette.routing import Mount
 
@@ -159,8 +156,8 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
     """Routes closed over one AgentOS instance (multi_main mounts several).
 
     Carries the same route-level auth dependency as Agno's core router, so
-    replacing ``GET /models`` never weakens auth (``OS_SECURITY_KEY`` is
-    enforced independently of ixora's own middleware).
+    these routes are gated exactly like the built-in ones (``OS_SECURITY_KEY``
+    is enforced independently of ixora's own middleware).
     """
     # agno's dependency treats falsy settings as auth-disabled; cast keeps the
     # duck-typed access (test fakes carry no settings) past the strict hint.
@@ -252,30 +249,17 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
 
 
 def install_models_routes(app: FastAPI, agent_os: AgentOS) -> None:
-    """Replace Agno's ``GET /models`` and add the model-override routes.
+    """Add ixora's ``GET /models`` and the model-override ``PATCH`` routes.
 
-    Must run after ``AgentOS.get_app()`` so the stale route exists to be
-    dropped. The new routes are spliced in at the stale route's position —
-    NOT appended — because AgentOS apps end with a root ``Mount`` that
-    swallows every request reaching it, so appended routes are unreachable.
+    Must run after ``AgentOS.get_app()``: that is what mounts the MCP server at
+    the root, and AgentOS apps end with that root ``Mount``, which swallows
+    every request reaching it. The routes are therefore spliced in ahead of
+    the first ``Mount`` — never appended — and only land at the end when the
+    app has no mount at all.
     """
-    insert_at: int | None = None
-    kept: list = []
-    for route in app.router.routes:
-        if (
-            isinstance(route, APIRoute)
-            and route.path == "/models"
-            and "GET" in (route.methods or set())
-        ):
-            insert_at = len(kept)
-            continue
-        kept.append(route)
-    if insert_at is None:
-        # No stale route to replace: land before the first mount so a
-        # root-mounted app can't shadow the new routes.
-        insert_at = next(
-            (i for i, route in enumerate(kept) if isinstance(route, Mount)),
-            len(kept),
-        )
-    new_routes = list(build_models_router(agent_os).routes)
-    app.router.routes = kept[:insert_at] + new_routes + kept[insert_at:]
+    routes = app.router.routes
+    insert_at = next(
+        (i for i, route in enumerate(routes) if isinstance(route, Mount)),
+        len(routes),
+    )
+    routes[insert_at:insert_at] = list(build_models_router(agent_os).routes)

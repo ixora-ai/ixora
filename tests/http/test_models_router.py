@@ -1,9 +1,9 @@
-"""HTTP-tier tests for the models router (``GET /models`` replacement +
+"""HTTP-tier tests for the models router (ixora's ``GET /models`` +
 ``PATCH /agents/{id}/model`` / ``PATCH /teams/{id}/model``).
 
 The AgentOS is faked with ``SimpleNamespace`` components — these exercise the
-catalog walk (agents + teams + members + registry), the stale-route
-replacement, and the live model-override branches. The real end-to-end swap is
+catalog walk (agents + teams + members + registry), the before-root-Mount
+splice, and the live model-override branches. The real end-to-end swap is
 proven against the live stack.
 """
 
@@ -45,12 +45,6 @@ def _os(
 
 def _client(agent_os: SimpleNamespace) -> TestClient:
     app = FastAPI()
-
-    # Simulate agno's route so install proves the replacement.
-    @app.get("/models")
-    async def stale_models() -> list[dict[str, str]]:  # pragma: no cover
-        return [{"id": "stale", "provider": "stale"}]
-
     install_models_routes(app, agent_os)
     return TestClient(app)
 
@@ -65,7 +59,8 @@ def _ids(response: Any) -> set[tuple[str, str]]:
 
 
 def test_catalog_includes_team_member_models() -> None:
-    """Regression: member-only models must not be dropped (agno #get_models)."""
+    """Regression: member-only models must not be dropped (agno's own
+    ``GET /config`` → ``available_models`` never walks ``team.members``)."""
     leader = _model("claude-opus-4-6")
     member_model = _model("claude-sonnet-4-6")
     team = _team("ibmi-team", leader, [_agent("member-a", member_model)])
@@ -113,26 +108,19 @@ def test_catalog_walks_nested_teams() -> None:
     }
 
 
-def test_catalog_replaces_stale_route_and_skips_modelless_components() -> None:
+def test_catalog_skips_modelless_components() -> None:
     client = _client(_os(agents=[_agent("a1", None), _agent("a2", _model("m1"))]))
 
     resp = client.get("/models")
 
-    assert ("stale", "stale") not in _ids(resp)
     assert _ids(resp) == {("m1", "Anthropic")}
 
 
 def test_routes_land_before_a_root_mount() -> None:
-    """Regression: AgentOS apps end with a root Mount that swallows every
-    request reaching it — appended routes would 404."""
+    """Regression: AgentOS apps end with a root Mount (the MCP server) that
+    swallows every request reaching it — appended routes would 404."""
     app = FastAPI()
-
-    @app.get("/models")
-    async def stale_models() -> list[dict[str, str]]:  # pragma: no cover
-        return [{"id": "stale", "provider": "stale"}]
-
-    catch_all = FastAPI()
-    app.mount("", catch_all)
+    app.mount("", FastAPI())
 
     install_models_routes(app, _os(agents=[_agent("a1", _model("m1"))]))
     client = TestClient(app)
@@ -144,21 +132,9 @@ def test_routes_land_before_a_root_mount() -> None:
     assert patch.status_code == 200
 
 
-def test_routes_land_before_a_root_mount_without_stale_route() -> None:
-    """The fallback splice (no stale GET /models to replace) must also land
-    before a root Mount."""
-    app = FastAPI()
-    app.mount("", FastAPI())
-
-    install_models_routes(app, _os(agents=[_agent("a1", _model("m1"))]))
-    client = TestClient(app)
-
-    assert _ids(client.get("/models")) == {("m1", "Anthropic")}
-
-
 def test_routes_enforce_os_security_key() -> None:
-    """Parity with agno's core router: OS_SECURITY_KEY must gate the
-    replacement routes even when ixora's own auth middleware is off."""
+    """Parity with agno's core router: OS_SECURITY_KEY must gate ixora's
+    routes even when its own auth middleware is off."""
     agent_os = _os(agents=[_agent("a1", _model("m1"))])
     agent_os.settings = SimpleNamespace(
         os_security_key="sekrit", authorization_enabled=False
