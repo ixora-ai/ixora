@@ -4,10 +4,16 @@ Database Session
 
 PostgreSQL database connection for AgentOS.
 
-All ``PostgresDb`` instances are backed by the single shared SQLAlchemy
-engine from ``db.engine`` so agents, teams, and workflows share one
-connection pool instead of fragmenting capacity per-component.
+One ``PostgresDb`` per contents table, memoized for the life of the process, all
+backed by the single shared SQLAlchemy engine from ``db.engine``. AgentOS, every
+agent, team and workflow, the learning machine and the registry therefore hold
+the *same* main-db object, and each knowledge base holds the same contents-db
+object — agno's registry dedupes databases by ``id`` and warns about every
+distinct instance that shares one, so equal-but-distinct wrappers are not
+harmless.
 """
+
+from functools import cache
 
 from agno.db.postgres import PostgresDb
 
@@ -20,16 +26,27 @@ DB_ID = "agentos-db"
 
 
 def get_postgres_db(contents_table: str | None = None) -> PostgresDb:
-    """Create a PostgresDb bound to the shared SQLAlchemy engine.
+    """Return the process-wide PostgresDb for ``contents_table``.
 
     Args:
-        contents_table: Optional table name for storing knowledge contents.
+        contents_table: Optional table name for storing knowledge contents. Each
+            distinct value gets its own wrapper, under its own id
+            (``agentos-db:<contents_table>``); ``None`` is the main database,
+            ``agentos-db``.
 
     Returns:
-        Configured PostgresDb instance sharing the process-wide engine.
+        The memoized PostgresDb sharing the process-wide engine.
     """
+    return _postgres_db(contents_table)
+
+
+@cache
+def _postgres_db(contents_table: str | None) -> PostgresDb:
+    """Build the wrapper for ``contents_table`` once; keyed on the value alone."""
     if contents_table is not None:
         return PostgresDb(
-            id=DB_ID, db_engine=get_engine(), knowledge_table=contents_table
+            id=f"{DB_ID}:{contents_table}",
+            db_engine=get_engine(),
+            knowledge_table=contents_table,
         )
     return PostgresDb(id=DB_ID, db_engine=get_engine())

@@ -141,6 +141,7 @@ def _encryption_key(_postgres_url: str) -> Iterator[None]:
 def test_engine(_postgres_url: str) -> Iterator[Engine]:
     """Engine pointed at the test DB, with prod ``db.engine`` cache invalidated."""
     import db.engine
+    import db.session
     import db.url
 
     db.url.db_url = _postgres_url
@@ -149,12 +150,16 @@ def test_engine(_postgres_url: str) -> Iterator[Engine]:
     # ``get_postgres_db()`` — reopens the developer's live stack database.
     db.engine.db_url = _postgres_url
     db.engine.get_engine.cache_clear()
+    # ``get_postgres_db()`` memoizes its wrappers on the engine they were built
+    # with; any built at collection time still hold the live-stack engine.
+    db.session._postgres_db.cache_clear()
     os.environ["DATABASE_URL"] = _postgres_url
 
     eng = create_engine(_postgres_url, pool_pre_ping=True)
     _bootstrap_ddl(eng)
     yield eng
     eng.dispose()
+    db.session._postgres_db.cache_clear()
     db.engine.get_engine.cache_clear()
 
 
