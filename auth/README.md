@@ -77,7 +77,7 @@ uv run connections update <id> --memory-namespace shared-prod
 
 ### Built / Studio Agents
 
-Built and Studio agents run their IBM i tools through the connection-aware CLI execution backend: in `ibmi` mode it injects the selected connection's credentials as `DB2i_HOST/USER/PASS` and skips `--system`. Their **agentic memory is isolated per system**, but **per-system learning is deferred** (they have no LearningMachine yet). Two deployment constraints:
+Built and Studio agents run their IBM i tools through the connection-aware CLI execution backend: in `ibmi` mode it injects the selected connection's credentials as `DB2i_HOST/USER/PASS` and skips `--system`. An agent built with learning (`enable_learning` / `learning_name` on create or edit, or `options: {enable_learning: true}` in a manifest) references the same shared `ixora` machine the core agents use, so its **learnings and user memory partition per system** through `resolve_namespace()` exactly like theirs — see [docs/learning.md](../docs/learning.md). Two deployment constraints:
 
 - **Port 8076 only (v1).** The bundled `ibmi` CLI's legacy-env path hardcodes port 8076; a routed connection on another port won't work until the upstream `@ibm/ibmi-cli` `DB2_PORT` patch lands.
 - **No competing connection source.** The deployment must not mount `~/.ibmi` with a default system and must not set `IBMI_SYSTEM` (both outrank `DB2i_*`). The CLI-generated compose for `ibmi` mode omits these, and the backend defensively drops `IBMI_SYSTEM` when routing.

@@ -28,6 +28,8 @@ from agents.tools.ibmi_studio_shared import (
     IBMI_CLI_TOOLKIT_NAME,
     _IBMI_CLI_TOOLS,
 )
+from learning import LEARNING_MACHINE_NAME, get_learning
+from learning.factory import IxoraLearningMachine
 from registry import create_registry
 
 
@@ -135,3 +137,45 @@ def test_unknown_tool_is_refused(registry: Any) -> None:
             registry=registry,
             strict=True,
         )
+
+
+# --------------------------------------------------------------------------
+# Learning — the shared machine is a registry resource resolved by name
+# --------------------------------------------------------------------------
+
+
+def test_registry_declares_the_shared_learning_machine(registry: Any) -> None:
+    machine = registry.get_learning(LEARNING_MACHINE_NAME)
+    assert isinstance(machine, IxoraLearningMachine)
+    # The very instance every core agent/team was built with.
+    assert machine is get_learning()
+    assert not registry.learning_name_is_ambiguous(LEARNING_MACHINE_NAME)
+
+
+def test_learning_reference_rehydrates_to_the_live_machine(registry: Any) -> None:
+    """A stored ``learning: {"name": "ixora"}`` (what a builder-created agent
+    carries) resolves to the live shared machine under a strict load."""
+    agent = Agent.from_dict(
+        {"name": "learner", "learning": {"name": LEARNING_MACHINE_NAME}},
+        registry=registry,
+        strict=True,
+    )
+    assert agent.learning is get_learning()
+
+
+def test_unknown_learning_reference_is_refused(registry: Any) -> None:
+    with pytest.raises(ComponentRehydrationError):
+        Agent.from_dict(
+            {"name": "learner", "learning": {"name": "shared-brain"}},
+            registry=registry,
+            strict=True,
+        )
+
+
+def test_every_registry_build_shares_one_machine() -> None:
+    """``create_registry()`` runs twice per process (AgentOS + the Studio
+    agent's own registry); both must hold the same instance or strict
+    rehydration refuses the name as ambiguous."""
+    first = create_registry().get_learning(LEARNING_MACHINE_NAME)
+    second = create_registry().get_learning(LEARNING_MACHINE_NAME)
+    assert first is second is get_learning()

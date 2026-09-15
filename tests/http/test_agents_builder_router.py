@@ -680,3 +680,119 @@ def test_get_toolset_unknown_404(client):
     detail = resp.json()["detail"]
     assert detail == "Toolset '__nope__' not found"
     assert "[" not in detail  # no Python list repr
+
+
+# --------------------------------------------------------------------------
+# learning — the Studio knobs author config["learning"] as a registry reference
+# --------------------------------------------------------------------------
+
+
+def test_create_enable_learning_stores_registry_reference(client, monkeypatch):
+    db = mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "name": "Learner",
+            "mode": "create",
+            "model": _MODEL,
+            "options": {"enable_learning": True},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    cfg = db.create_component_with_config.call_args.kwargs["config"]
+    # The shared machine, by name — resolved from the registry on load.
+    assert cfg["learning"] == {"name": "ixora"}
+    # The knobs are authored into `learning`, never stored under their own names.
+    assert "enable_learning" not in cfg
+    assert "learning_name" not in cfg
+
+
+def test_create_learning_name_stores_registry_reference(client, monkeypatch):
+    db = mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "name": "Learner",
+            "mode": "create",
+            "model": _MODEL,
+            "options": {"learning_name": "ixora"},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    cfg = db.create_component_with_config.call_args.kwargs["config"]
+    assert cfg["learning"] == {"name": "ixora"}
+
+
+def test_create_unknown_learning_name_400(client, monkeypatch):
+    mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "name": "Learner",
+            "mode": "create",
+            "model": _MODEL,
+            "options": {"learning_name": "shared-brain"},
+        },
+    )
+    assert resp.status_code == 400
+    assert "Unknown learning machine 'shared-brain'" in resp.json()["detail"]
+
+
+def test_create_learning_with_legacy_memory_400(client, monkeypatch):
+    """Both register update_user_memory; the legacy tool would shadow the store's."""
+    mock_db(monkeypatch, existing=None)
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "name": "Learner",
+            "mode": "create",
+            "model": _MODEL,
+            "options": {"enable_learning": True, "enable_agentic_memory": True},
+        },
+    )
+    assert resp.status_code == 400
+    assert "mutually exclusive" in resp.json()["detail"]
+
+
+def test_update_enable_learning_drops_legacy_memory_pair(client, monkeypatch):
+    """Switching an agent to learning clears the pair it carried (Studio semantics)."""
+    current = _existing_current()
+    current["config"]["enable_agentic_memory"] = True
+    db = mock_db(monkeypatch, existing={"component_id": "foo"}, current_config=current)
+    resp = client.post(
+        "/agents:apply",
+        json={"id": "foo", "mode": "update", "options": {"enable_learning": True}},
+    )
+    assert resp.status_code == 200, resp.text
+    cfg = db.upsert_config.call_args.kwargs["config"]
+    assert cfg["learning"] == {"name": "ixora"}
+    assert "enable_agentic_memory" not in cfg
+
+
+def test_update_learning_name_empty_detaches(client, monkeypatch):
+    current = _existing_current()
+    current["config"]["learning"] = {"name": "ixora"}
+    db = mock_db(monkeypatch, existing={"component_id": "foo"}, current_config=current)
+    resp = client.post(
+        "/agents:apply",
+        json={"id": "foo", "mode": "update", "options": {"learning_name": ""}},
+    )
+    assert resp.status_code == 200, resp.text
+    cfg = db.upsert_config.call_args.kwargs["config"]
+    assert "learning" not in cfg
+
+
+def test_update_legacy_flag_on_learning_agent_400(client, monkeypatch):
+    current = _existing_current()
+    current["config"]["learning"] = {"name": "ixora"}
+    mock_db(monkeypatch, existing={"component_id": "foo"}, current_config=current)
+    resp = client.post(
+        "/agents:apply",
+        json={
+            "id": "foo",
+            "mode": "update",
+            "options": {"enable_agentic_memory": True},
+        },
+    )
+    assert resp.status_code == 400
+    assert "mutually exclusive" in resp.json()["detail"]

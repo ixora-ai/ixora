@@ -17,8 +17,8 @@
 #                                         # (inherits `model` if unset).
 #     learning_model: "provider:model-id" # Optional extraction-model override
 #                                         # (entity_memory, session_context, etc.)
-#                                         # When unset, stores extract with the
-#                                         # agent's own primary model.
+#                                         # When unset, the shared learning
+#                                         # machine extracts with `defaults.model`.
 #     embedding_model: "model-id"         # Default embedder
 #     embedding_provider: "provider"      # Embedder provider
 #
@@ -41,8 +41,8 @@ defaults:
   # every ContextProvider sub-agent to one model (e.g. Haiku for cost). When
   # unset, providers inherit the calling agent's model.
   # learning_model: "anthropic:claude-haiku-4-5"  # uncomment to force a
-  # cheaper global extraction model; otherwise stores extract with the
-  # agent's own model.
+  # cheaper global extraction model; otherwise the shared learning machine
+  # extracts with `model`.
   embedding_model: "text-embedding-3-small"
   embedding_provider: "openai"
 

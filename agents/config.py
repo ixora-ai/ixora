@@ -57,8 +57,8 @@ CONTEXT_PROVIDER_MODEL_ID: str | None = (
     or _DEFAULTS.get("context_provider_model")
     or None
 )
-# Optional extraction-model override. When unset, learning stores fall
-# through to the agent's own primary model via agno's default injection.
+# Optional extraction-model override. When unset, the shared learning
+# machine uses the platform default model (see learning/factory.py).
 DEFAULT_LEARNING_MODEL_ID: str | None = (
     settings.models.learning_model or _DEFAULTS.get("learning_model") or None
 )

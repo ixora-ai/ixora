@@ -19,8 +19,14 @@ import jsonschema  # type: ignore[import-untyped]
 import yaml
 
 from agents.config import USER_TOOLS_DIR
+from learning import LEARNING_MACHINE_NAME
 
 logger = logging.getLogger(__name__)
+
+# The legacy user-memory pair. Both it and a learning machine with user_memory
+# register a tool named ``update_user_memory``, and the legacy one shadows the
+# store's — so a config never carries both (see ``_apply_learning``).
+_LEGACY_MEMORY_KEYS: tuple[str, ...] = ("enable_agentic_memory", "update_memory_on_run")
 
 # Keys in `config` that the builder owns outright — they wire the IBM i CLI
 # toolkit, the per-component tool scope, and the registry db, and agno's
@@ -423,6 +429,38 @@ def _build_dependencies(
     }
 
 
+def _apply_learning(
+    config: dict[str, Any],
+    learning_name: str | None,
+    enable_learning: bool | None,
+) -> None:
+    """Author ``config["learning"]`` from the Studio learning knobs, in place.
+
+    Mirrors agno's StudioTools: a non-empty ``learning_name`` wires that
+    registry machine (the caller validates the name) and ``""`` detaches;
+    otherwise ``enable_learning`` turns the platform's shared machine on or
+    off. Ixora never writes agno's zero-config ``learning: True`` — that
+    would build a default machine on the component's own model outside the
+    per-system namespace — so "on" always means the shared ``ixora`` machine.
+    Whenever the call ends with learning wired, the legacy memory pair is
+    dropped (both register ``update_user_memory``; the legacy tool would
+    shadow the store's).
+    """
+    if learning_name is None and enable_learning is None:
+        return
+    if learning_name == "":
+        config.pop("learning", None)
+    if learning_name:
+        config["learning"] = {"name": learning_name}
+    elif enable_learning:
+        config["learning"] = {"name": LEARNING_MACHINE_NAME}
+    elif enable_learning is False:
+        config.pop("learning", None)
+    if config.get("learning"):
+        for key in _LEGACY_MEMORY_KEYS:
+            config.pop(key, None)
+
+
 def _build_agent_config(
     *,
     name: str,
@@ -438,6 +476,8 @@ def _build_agent_config(
     enable_agentic_state: bool | None,
     enable_agentic_memory: bool | None,
     update_memory_on_run: bool | None,
+    learning_name: str | None,
+    enable_learning: bool | None,
     metadata: dict[str, Any] | None,
     config_overrides: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], list[str]]:
@@ -445,9 +485,10 @@ def _build_agent_config(
 
     Starts from the base config (name/description/instructions/model/db/
     dependencies + the fixed ``_IBMI_CLI_TOOLS`` list), layers in each optional
-    Studio-form knob only when it was provided, then merges ``config_overrides``
-    last — after stripping ``_PROTECTED_CONFIG_KEYS`` so an override can't break
-    the IBM i CLI wiring. Returns ``(config, stripped_keys)``.
+    Studio-form knob only when it was provided (learning via
+    :func:`_apply_learning`), then merges ``config_overrides`` last — after
+    stripping ``_PROTECTED_CONFIG_KEYS`` so an override can't break the IBM i
+    CLI wiring. Returns ``(config, stripped_keys)``.
     """
     config: dict[str, Any] = {
         "name": name,
@@ -477,6 +518,7 @@ def _build_agent_config(
     for key, val in optional.items():
         if val is not None:
             config[key] = val
+    _apply_learning(config, learning_name, enable_learning)
 
     stripped: list[str] = []
     if config_overrides:

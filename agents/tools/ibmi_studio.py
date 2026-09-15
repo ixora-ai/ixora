@@ -30,6 +30,7 @@ from agents.tools.ibmi_studio_shared import (
     _SCHEMA_PATH,
     _TOOLS_SCHEMA,
     _YAML_TOOL_EXAMPLE,
+    _apply_learning,
     _build_agent_config,
     _build_dependencies,
     _canonicalize_tools_yaml,
@@ -134,6 +135,8 @@ class IBMiStudioTools(StudioTools):
         ibmi_tools_yaml: str | None = None,
         db_id: str | None = None,
         description: str | None = None,
+        learning_name: str | None = None,
+        enable_learning: bool | None = None,
     ) -> str:
         """Create and publish a new IBM i database agent.
 
@@ -152,6 +155,10 @@ class IBMiStudioTools(StudioTools):
                 ``create_tool_yaml``). Stored in the agent's config.
             db_id: Registry database id (call ``list_available_databases``).
             description: Optional human-readable description.
+            learning_name: Exact name from ``list_learning``; wires that shared
+                learning machine (per-system learnings, user memory).
+            enable_learning: ``True`` wires the platform's default shared
+                machine. A non-empty ``learning_name`` takes precedence.
 
         Returns:
             JSON ``{ok, status, id, stage, version}`` or an error envelope.
@@ -166,6 +173,10 @@ class IBMiStudioTools(StudioTools):
             model_dict, model_err = _resolve_model_dict(model_id or DEFAULT_MODEL_ID)
             if model_dict is None:
                 return json.dumps({"ok": False, "error": model_err})
+
+            learning_err = self._check_learning_name(learning_name)
+            if learning_err is not None:
+                return json.dumps({"ok": False, "error": learning_err})
 
             toolsets = list(toolsets or [])
             ts_err = _validate_toolsets(toolsets)
@@ -196,6 +207,8 @@ class IBMiStudioTools(StudioTools):
                 enable_agentic_state=None,
                 enable_agentic_memory=None,
                 update_memory_on_run=None,
+                learning_name=learning_name,
+                enable_learning=enable_learning,
                 metadata=None,
                 config_overrides=None,
             )
@@ -232,6 +245,8 @@ class IBMiStudioTools(StudioTools):
         toolsets: list[str] | None = None,
         ibmi_tools_yaml: str | None = None,
         description: str | None = None,
+        learning_name: str | None = None,
+        enable_learning: bool | None = None,
     ) -> str:
         """Edit a built IBM i agent — sparse merge onto its current config.
 
@@ -249,6 +264,10 @@ class IBMiStudioTools(StudioTools):
             ibmi_tools_yaml: New custom SQL-tool YAML (replaces existing).
                 Omit to keep the current tools.
             description: New description. Omit to keep.
+            learning_name: Exact name from ``list_learning``; ``""`` detaches.
+            enable_learning: ``True`` wires the platform's default shared
+                machine; ``False`` turns learning off. A non-empty
+                ``learning_name`` takes precedence. Omit both to keep.
 
         Returns:
             JSON ``{ok, status, id, stage, version, changed_keys}`` or an error.
@@ -263,6 +282,13 @@ class IBMiStudioTools(StudioTools):
                 )
             cfg: dict[str, Any] = dict(current.get("config") or {})
             changed: list[str] = []
+
+            learning_err = self._check_learning_name(learning_name)
+            if learning_err is not None:
+                return json.dumps({"ok": False, "error": learning_err})
+            if learning_name is not None or enable_learning is not None:
+                _apply_learning(cfg, learning_name, enable_learning)
+                changed.append("learning")
 
             if instructions is not None:
                 cfg["instructions"] = instructions
@@ -329,6 +355,22 @@ class IBMiStudioTools(StudioTools):
         except Exception as exc:  # noqa: BLE001
             logger.exception("IBMiStudio edit_agent failed")
             return json.dumps({"ok": False, "error": str(exc)})
+
+    def _check_learning_name(self, learning_name: str | None) -> str | None:
+        """Error message when ``learning_name`` names no registry machine.
+
+        ``None`` (omitted) and ``""`` (detach) need no lookup. Mirrors the
+        parent's ``_resolve_registry_ref("learning", ...)`` — unknown and
+        ambiguous names are refused so a published component never carries a
+        reference that strict dispatch would then reject.
+        """
+        if not learning_name:
+            return None
+        _, err = self._resolve_registry_ref("learning", learning_name)
+        if err is None:
+            return None
+        message = json.loads(err).get("error", {}).get("message") or err
+        return f"{message} (call list_learning)"
 
     # ------------------------------------------------------------------
     # IBM i SQL-tool authoring + discovery
