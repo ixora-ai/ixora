@@ -5,6 +5,7 @@ import { Button, Pagination } from '@carbon/react'
 import { Renew } from '@carbon/icons-react'
 import { useQueryState, parseAsInteger, parseAsStringLiteral } from 'nuqs'
 import { useStore } from '@/store'
+import useChatActions from '@/hooks/useChatActions'
 import { getAllSessionsAPI } from '@/api/os'
 import { SessionsFilterBar } from './SessionsFilterBar'
 import { SessionsTable } from './SessionsTable'
@@ -38,6 +39,15 @@ export function SessionsPage() {
   const authToken = useStore((state) => state.authToken)
   const agents = useStore((state) => state.agents)
   const teams = useStore((state) => state.teams)
+  const hydrated = useStore((state) => state.hydrated)
+  const isEndpointLoading = useStore((state) => state.isEndpointLoading)
+  const { loadEntities } = useChatActions()
+
+  // agents/teams are not persisted, so a direct load of this page starts with
+  // empty arrays and nothing to list sessions for — load them here.
+  React.useEffect(() => {
+    if (hydrated) loadEntities()
+  }, [hydrated, loadEntities])
 
   const fetchAllSessions = React.useCallback(async () => {
     setSessionsPageLoading(true)
@@ -216,7 +226,7 @@ export function SessionsPage() {
 
           <SessionsTable
             sessions={paginatedSessions}
-            loading={sessionsPageLoading}
+            loading={sessionsPageLoading || isEndpointLoading}
             totalCount={totalItems}
             onDeleteComplete={handleDeleteComplete}
           />
