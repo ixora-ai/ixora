@@ -100,7 +100,9 @@ def test_round_trip_attaches_skills_to_db_backed_agent(store, agno_db, created):
     assert "disabled" in ran["error"]
 
     # The store now knows the component references the skill; delete is guarded.
-    assert store.referenced_by([rec.id]) == ["skills-rt"]
+    assert store.referenced_by([rec.id]) == [
+        {"component_id": "skills-rt", "name": "Skills RT", "version": 1}
+    ]
     assert store.referenced_by(["00000000-0000-0000-0000-000000000000"]) == []
 
 
@@ -119,7 +121,13 @@ def test_referenced_by_ignores_archived_and_old_versions(store, agno_db, created
         stage="published",
     )
     created.append("skills-old")
-    assert store.referenced_by([rec.id]) == ["skills-old"]
+    assert [r["component_id"] for r in store.referenced_by([rec.id])] == ["skills-old"]
+
+    # A newer skill version does not move the pin: the row still says version 1.
+    newer, _ = store.push({"SKILL.md": SKILL_MD, "references/x.md": "x"})
+    assert newer.version == 2
+    refs = store.referenced_by(store.version_ids("ops-runbook", user_id=None))
+    assert refs == [{"component_id": "skills-old", "name": "Old", "version": 1}]
 
     # A new current version without the skill releases it.
     without = compile_manifest(

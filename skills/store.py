@@ -458,12 +458,15 @@ class SkillsStore:
             result = conn.execute(sql, {"name": name, "owner": user_id})
         return int(result.rowcount or 0)
 
-    def referenced_by(self, skill_ids: list[str]) -> list[str]:
-        """Component ids whose *current* config references any of ``skill_ids``.
+    def referenced_by(self, skill_ids: list[str]) -> list[dict[str, Any]]:
+        """Components whose *current* config references any of ``skill_ids``.
 
         Reads agno's component tables directly (``<schema>.components`` joined
         to ``component_configs`` on ``current_version``) and matches the
-        ``dependencies.skills[].id`` marker the manifest compiler writes.
+        ``dependencies.skills[].id`` marker the manifest compiler writes. Each
+        row is ``{component_id, name, version}`` — ``version`` being the skill
+        version that component pins — so a push can tell the caller which
+        agents still run an older version.
         """
         if not skill_ids:
             return []
@@ -472,22 +475,23 @@ class SkillsStore:
         db = get_postgres_db()
         schema = db.db_schema
         sql = text(f"""
-            SELECT DISTINCT c.component_id
+            SELECT DISTINCT c.component_id, c.name, k.version
             FROM "{schema}"."{db.components_table_name}" c
             JOIN "{schema}"."{db.component_configs_table_name}" cc
               ON cc.component_id = c.component_id AND cc.version = c.current_version
+            JOIN LATERAL jsonb_array_elements(
+              COALESCE(cc.config->'dependencies'->'skills', '[]'::jsonb)
+            ) AS s ON TRUE
+            JOIN ixora_skills k ON CAST(k.id AS text) = s->>'id'
             WHERE c.deleted_at IS NULL
-              AND EXISTS (
-                SELECT 1
-                FROM jsonb_array_elements(
-                  COALESCE(cc.config->'dependencies'->'skills', '[]'::jsonb)
-                ) AS s
-                WHERE s->>'id' = ANY(CAST(:ids AS text[]))
-              )
-            ORDER BY c.component_id
+              AND s->>'id' = ANY(CAST(:ids AS text[]))
+            ORDER BY c.component_id, k.version
         """)
         with self.engine.connect() as conn:
-            return [str(r[0]) for r in conn.execute(sql, {"ids": list(skill_ids)})]
+            return [
+                {"component_id": str(r[0]), "name": r[1], "version": int(r[2])}
+                for r in conn.execute(sql, {"ids": list(skill_ids)})
+            ]
 
     # -- builtin seeding -----------------------------------------------------
 

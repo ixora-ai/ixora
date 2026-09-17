@@ -91,10 +91,18 @@ class FakeStore:
     def version_ids(self, name: str, *, user_id: str | None) -> list[str]:
         return [r.id for r in self.rows if r.name == name and r.user_id == user_id]
 
-    referenced: dict[str, list[str]] = {}
+    referenced: dict[str, list[str]] = {}  # skill id -> component ids pinning it
 
-    def referenced_by(self, skill_ids: list[str]) -> list[str]:
-        return sorted({c for i in skill_ids for c in self.referenced.get(i, [])})
+    def referenced_by(self, skill_ids: list[str]) -> list[dict]:
+        by_id = {r.id: r for r in self.rows}
+        return sorted(
+            (
+                {"component_id": c, "name": c.title(), "version": by_id[i].version}
+                for i in skill_ids
+                for c in self.referenced.get(i, [])
+            ),
+            key=lambda r: (r["component_id"], r["version"]),
+        )
 
     def delete(self, name: str, *, user_id: str | None) -> int:
         before = len(self.rows)
@@ -177,9 +185,23 @@ def test_push_creates_then_reports_unchanged(anon, store):
     assert again.json()["action"] == "unchanged"
     assert again.json()["version"] == 1
 
+    assert again.json()["referenced_by"] == []
+
     changed = push(anon, **{"references/x.md": "ref"}).json()
     assert (changed["action"], changed["version"]) == ("created", 2)
     assert changed["references"] == ["x.md"]
+
+
+def test_push_reports_components_pinning_older_versions(anon, store):
+    first = push(anon).json()
+    store.referenced = {first["id"]: ["jobs-agent", "sql-helper"]}
+
+    second = push(anon, **{"references/x.md": "ref"}).json()
+    assert second["version"] == 2
+    assert second["referenced_by"] == [
+        {"component_id": "jobs-agent", "name": "Jobs-Agent", "version": 1},
+        {"component_id": "sql-helper", "name": "Sql-Helper", "version": 1},
+    ]
 
 
 def test_push_stamps_creator_even_without_isolation(alice):

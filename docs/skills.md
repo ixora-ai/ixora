@@ -28,6 +28,8 @@ skills:
 
 agno never restores `skills` in `Agent.from_dict`, so `app/_skills_attach.py` (installed from `app/_startup.py`) wraps `agno.agent._storage.from_dict` — the function `Agent.from_dict` calls through a late module-attribute lookup, so one patch covers standalone DB agents and team members alike. After the original builds the agent it reads the marker and sets `agent.skills` to a cached `PlatformSkills` (`skills/loader.py`): a `Skills` over `StoredSkills`, a loader that materializes each row once under a RAM-backed cache dir (`/dev/shm/ixora-skills`, or the OS temp dir) so agno's own path-checked `get_skill_reference` keeps working, and whose `get_skill_script` refuses `execute=True`. agno reads `agent.skills` lazily on every run — the system-prompt catalog and the three `get_skill_*` tools appear on the next run, no restart.
 
+A push answers with `referenced_by`: every component whose **current** config pins any version of that skill, with the pinned version. Pushing version N+1 therefore names the agents still on N — the CLI prints them as a warning — and they stay on N until their manifest is re-applied (a by-name reference re-resolves to the latest version at compile time; `{name, version}` stays pinned).
+
 A skill referenced by any component's **current** config cannot be deleted (`DELETE /skills/{name}` → 409 naming the components); re-apply those agents without it first. A row that disappears anyway is skipped with a warning at load time rather than failing the run.
 
 Upstream follow-up: agno resolving `skills` in `from_dict` through the `Registry` (like `learning`) would let the patch go.
