@@ -171,18 +171,18 @@ Answers IBM i questions from the User Documents knowledge base (user-uploaded do
 **Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTools subclass — discovery, create/edit/archive/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Create, edit, SQL-tool authoring, archive, and draft-version deletion are confirmation-gated.
 
 > **Declarative alternative:** agents can also be defined in a git-committable
-> `*.agent.yaml` manifest and applied via `POST /agents:apply`
-> (`app/agents_builder_router.py`) — the server side of `ixora agents
-> create|apply|update|delete`. Byte-identical agno config contract to the Studio
-> agent's `create_agent`; see
-> [`agent-builder.md`](agent-builder.md#first-class-create-surface--post-agentsapply).
+> `*.agent.yaml` manifest (v1) that `POST /components:compile` (`app/manifest/`)
+> turns into the body of agno's native `POST /components`; the `ixora` CLI does
+> the write. Byte-identical agno config contract to the Studio agent's
+> `create_agent`; see
+> [`agent-builder.md`](agent-builder.md#manifest-v1--post-componentscompile).
 
 > **Attaching a knowledge base at create time:** an agent created or updated this
 > way can be given a knowledge base by its **display name** — CLI flag
 > `ixora agents create|apply|update --knowledge "<name>"` (quote names with spaces,
 > e.g. `--knowledge "User Documents"`), or the manifest key `knowledge: "<name>"`.
-> `POST /agents:apply` accepts a `knowledge` field, validates it against the
-> available bases (400 with the available list on an unknown name), and stores it
+> `POST /components:compile` validates the manifest's `knowledge` against the
+> available bases (400 with the available list on an unknown name) and stores it
 > in the agent config; agno resolves it at run time via `registry.get_knowledge(name)`.
 > Resolution is **by display name**, not the registry slug. Discover names with
 > `ixora knowledge bases` (see [`docs/knowledge.md`](knowledge.md)).

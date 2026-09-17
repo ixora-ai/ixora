@@ -182,91 +182,18 @@ Platform validation errors (unknown toolset, model, database, knowledge base or 
 3. apply → compare `config` bytes and `stage`; on a diff `POST /components/{id}/configs` with `guard.latest_version` set to the version just read — a 409 means someone else wrote first.
 4. update → compile with `base` = the current config, then step 3.
 
-## First-class create surface — `POST /agents:apply` (removed by ixora#275)
-
-> **Deprecated:** this route and its camelCase manifest are removed by the last PR of ixora#275, once the `ixora` CLI writes through `POST /components:compile` + agno's `/components` routes. Nothing below applies to v1 manifests.
-
-Besides the conversational agent, agents can be defined declaratively in a small, git-committable manifest and applied via a single HTTP endpoint — `POST /agents:apply` (mounted by `app/agents_builder_router.py`). This is the server side of the `ixora agents create|apply|update|delete` CLI. The endpoint expands the **friendly manifest** into the same agno component config the Studio agent's `create_agent` produces (it reuses the helpers in `agents/tools/ibmi_studio_shared.py`), stores any IBM i SQL tools in `config.dependencies.ibmi_tools`, and persists the component via the agno `db` layer directly — no self-HTTP round-trip, no restart (DB-backed agents rehydrate per run via `Agent.from_dict`).
-
-It inherits the app-wide `APIKeyAuthMiddleware` like agno's own `/components` route (no extra route-level scope — that would 403 the local unauthenticated stack, which is the primary path).
-
-> The declarative router supports the full agno knob surface (`options` → history / session-state / learning (`enable_learning`, `learning_name`) / legacy memory toggles / `config_overrides`), which the conversational `create_agent` keeps off its own arg list for simplicity (it takes only the learning knobs). Both paths share the same config assembly, so a manifest and a chat-built agent with equivalent inputs are byte-identical.
-
-### Manifest (`*.agent.yaml`)
-
-```yaml
-kind: Agent                       # optional; only Agent in v1
-id: active-jobs-monitor           # stable id = component_id; defaults to slug(name)
-name: Active Jobs Monitor
-description: Monitors active jobs on IBM i
-model: anthropic:claude-sonnet-4-6   # "provider:id"
-db: agentos-db                    # optional; defaults to the registry primary db
-stage: published                  # published | draft (default published)
-instructions: |
-  You are an IBM i operations assistant. Prefer named SQL tools.
-toolsets: [daily_health, db_performance]   # curated toolset names (validated)
-ibmiTools:                        # each entry: a tools-file mapping OR an inline tool def
-  - long_running_sql:             # inline (sql-tools-config schema: statement/parameters/security)
-      source: default
-      description: SQL running longer than :seconds seconds
-      statement: |
-        SELECT JOB_NAME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) x
-        WHERE V_ELAPSED_TIME > :seconds FETCH FIRST :limit ROWS ONLY
-      parameters:
-        - { name: seconds, type: integer, default: 5,  min: 1 }
-        - { name: limit,   type: integer, default: 25, min: 1, max: 200 }
-      security: { readOnly: true }
-options:                          # optional agno knobs
-  num_history_runs: 3
-  enable_learning: true           # shared `ixora` learning machine: per-system learnings + user memory
-metadata: { owner: ops-team }
-```
-
-`enable_learning: true` (or `learning_name: ixora`) stores `learning: {"name": "ixora"}` — a reference the registry resolves to the live shared machine on every load (see [learning.md](learning.md)). It is mutually exclusive with the legacy `enable_agentic_memory` / `update_memory_on_run` flags (400 when both are asked for; an `update` that switches an agent to learning drops the pair it carried), because both register `update_user_memory` and the legacy tool would shadow the store's.
-
-The CLI reads any `--ibmi-tools <file>` / `ibmiTools` file refs and ships their **contents** in the request body (never relies on a shared filesystem), so the same manifest works against the local stack and a remote `--url` target.
-
-The manifest schema is **strict** (`extra="forbid"` on `ApplyAgentRequest`): an unknown or typo'd top-level key (e.g. `instructionz`) is **rejected**, not silently dropped — the server returns 422 and the CLI catches it client-side first (`Unknown field(s) in manifest: …`). `model` must be `provider:id` with both halves non-empty (a bad value → 400). `toolsets` and each `ibmiTools` entry are validated too: an entry missing `source`/`description`, or carrying an unknown field, is rejected with a precise JSON path (`tools.<name>: 'source' is a required property`).
-
-### Modes & idempotency
-
-| `mode` | Behavior |
-|---|---|
-| `create` | 409 if `id` already exists; else create. |
-| `apply` | Upsert: absent → create; present → new config version **only on a real diff** — `action: "unchanged"` is returned only when the resolved config bytes **and** the requested `stage` both match the current version. Never duplicates a component. |
-| `update` | 404 if absent; else **sparse merge** — only the fields you send overwrite the current config. Empty values for sent fields (e.g. `name: ""`) are rejected, and an invalid `stage` returns **400** (not 500). The merge base is the component's **current (published) config**. |
-
-`DELETE /agents/{id}` **archives** the component with the same agno 3.0 semantics as `DELETE /components/{id}` (204; 404 if absent or already archived; 409 if a live team still pins it). The id stays **reserved**: `create`/`apply`/`update` on an archived id return 409 naming the restore route until `POST /components/{id}/restore` brings the agent back with every config version. In the same transaction every schedule targeting the agent is disabled with `disabled_reason=target_archived:agent:<id>`, and agno refuses to re-enable those schedules (409) until the agent is restored — a hard delete left nothing for that guard to see. Custom tools live in the config and come back with the restore; a legacy `user_tools/<id>/` directory is left in place for the same reason.
-
-### Response
-
-```json
-{
-  "component_id": "active-jobs-monitor",
-  "stage": "published",
-  "version": 1,
-  "action": "created",          // created | updated | unchanged
-  "config_keys": ["db", "dependencies", "instructions", "model", "name", "tools"],
-  "stripped_overrides": [],       // option keys rejected as protected (tools/dependencies/db)
-  "tools_written": 1              // count of IBM i SQL tools stored in config.dependencies.ibmi_tools
-}
-```
-
-> **Tool consumption:** an apply/Studio-created agent is DB-backed and rehydrated per run via `Agent.from_dict` onto the registry's CLI-backed `IBMiToolkit` (registered as **`ibmi-cli`**) — its custom `ibmi_tools` are materialized for the CLI backend at run time. `config.tools` holds fully serialized `Function` dicts tagged with that toolkit name: Agno resolves a stored tool by `(toolkit, name)` and a strict load — which is how AgentOS loads DB components — refuses a bare `{name, description}` reference. See [Tool Rehydration](registry.md#tool-rehydration); agents created before agno 3.0 must be re-saved with `ixora agents apply`. When an agent has both curated `toolsets` and its own `ibmiTools`, `list_tools` surfaces **both**; a custom tool whose name collides with a curated toolset tool loses to the toolset entry.
-
 ### CLI (`@ibm/ixora`)
 
 ```bash
-ixora agents create -f active-jobs-monitor.agent.yaml      # imperative (409 if exists)
-ixora agents create < active-jobs-monitor.agent.yaml       # stdin
-ixora agents create --name "Monitor" --model anthropic:claude-sonnet-4-6 \
-  --instructions "..." --toolsets daily_health --ibmi-tools ./tools/active-jobs.yaml
-ixora agents apply  -f ./agents/                           # directory of *.agent.yaml
-ixora agents update active-jobs-monitor --stage draft      # sparse field edit
-ixora agents delete active-jobs-monitor
+ixora agents init > active-jobs-monitor.agent.yaml         # scaffold a v1 manifest
+ixora agents create -f active-jobs-monitor.agent.yaml      # compile → POST /components (409 if the id exists)
+ixora agents apply  -f ./agents/                           # directory of *.agent.yaml: compile → diff → new version only on a change
+ixora agents update active-jobs-monitor --stage draft      # sparse edit: compile with base = current config
+ixora agents delete active-jobs-monitor                    # DELETE /agents/{id}: archive + disable schedules
+ixora agents skills push ./skills/my-skill                 # upload a platform skill the manifest can name
 ```
 
-The system-prompt flag is `--instructions` (the global `-i, --instance` already selects the target AgentOS instance). Add `--dry-run` to any verb to print the resolved spec as JSON without calling the server.
+The CLI reads `instructions: {file}` and `tools.ibmi_files` and ships their **contents**; a `skills: [{path}]` entry is pushed first and rewritten to a name. Add `--dry-run` to any verb to print the compiled `ComponentCreate` body — the real stored shape — without calling the server. Every write goes through agno's native `/components` routes with a compare-and-set guard; a 409 means someone else wrote a newer version first.
 
 ## Deployment profile
 
