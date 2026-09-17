@@ -48,3 +48,6 @@ jobs:
 
       - name: Check component manifest is up to date
         run: make manifest-check
+
+      - name: Check manifest JSON Schema is up to date
+        run: make manifest-schema-check

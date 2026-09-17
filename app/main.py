@@ -17,6 +17,7 @@ from app.agents_builder_router import agents_builder_router
 from app.cors import add_cors, restore_wildcard_cors
 from app.errors import install_error_handlers
 from app.factory import create_agent_os
+from app.manifest import manifest_router
 from app.models_router import install_models_routes
 from auth.connections_router import connections_router
 from auth.middleware import APIKeyAuthMiddleware
@@ -53,6 +54,10 @@ base_app.include_router(connections_router)
 # Mounted before AgentOS so its routes win on exact match; inherits the
 # app-wide APIKeyAuthMiddleware like every other route.
 base_app.include_router(agents_builder_router)
+
+# Manifest v1: read-only compile + JSON Schema (ixora#275). Writes go through
+# agno's native /components routes.
+base_app.include_router(manifest_router)
 
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)
