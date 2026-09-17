@@ -15,16 +15,19 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from agno.os.middleware.user_scope import get_scoped_user_id
+from fastapi import APIRouter, HTTPException, Request
 from app.manifest.compile import ManifestError, compile_manifest
 from app.manifest.schema import CompileRequest, CompileResponse, manifest_json_schema
 
 manifest_router = APIRouter(tags=["manifests"])
 
 
-def _compile_sync(body: CompileRequest) -> CompileResponse:
+def _compile_sync(body: CompileRequest, scoped_user_id: str | None) -> CompileResponse:
     try:
-        result = compile_manifest(body.manifest, base=body.base)
+        result = compile_manifest(
+            body.manifest, base=body.base, scoped_user_id=scoped_user_id
+        )
     except ManifestError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
     return CompileResponse(
@@ -35,9 +38,13 @@ def _compile_sync(body: CompileRequest) -> CompileResponse:
 
 
 @manifest_router.post("/components:compile", response_model=CompileResponse)
-async def compile_component(body: CompileRequest) -> CompileResponse:
-    """Compile a manifest into the body ``POST /components`` takes (read-only)."""
-    return await asyncio.to_thread(_compile_sync, body)
+async def compile_component(request: Request, body: CompileRequest) -> CompileResponse:
+    """Compile a manifest into the body ``POST /components`` takes (read-only).
+
+    The only identity-dependent step is resolving ``skills`` against the store,
+    scoped exactly as agno scopes ``/components`` reads.
+    """
+    return await asyncio.to_thread(_compile_sync, body, get_scoped_user_id(request))
 
 
 @manifest_router.get("/manifests/schema")

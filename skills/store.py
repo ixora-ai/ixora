@@ -368,6 +368,16 @@ class SkillsStore:
                 int(r[0]) for r in conn.execute(sql, {"name": name, "owner": user_id})
             ]
 
+    def version_ids(self, name: str, *, user_id: str | None) -> list[str]:
+        sql = text("""
+            SELECT id FROM ixora_skills
+            WHERE name = :name AND user_id IS NOT DISTINCT FROM :owner
+        """)
+        with self.engine.connect() as conn:
+            return [
+                str(r[0]) for r in conn.execute(sql, {"name": name, "owner": user_id})
+            ]
+
     def _latest_owned(self, name: str, user_id: str | None) -> SkillRecord | None:
         sql = text(f"""
             SELECT {_COLUMNS} FROM ixora_skills
@@ -447,6 +457,37 @@ class SkillsStore:
         with self.engine.begin() as conn:
             result = conn.execute(sql, {"name": name, "owner": user_id})
         return int(result.rowcount or 0)
+
+    def referenced_by(self, skill_ids: list[str]) -> list[str]:
+        """Component ids whose *current* config references any of ``skill_ids``.
+
+        Reads agno's component tables directly (``<schema>.components`` joined
+        to ``component_configs`` on ``current_version``) and matches the
+        ``dependencies.skills[].id`` marker the manifest compiler writes.
+        """
+        if not skill_ids:
+            return []
+        from db import get_postgres_db
+
+        db = get_postgres_db()
+        schema = db.db_schema
+        sql = text(f"""
+            SELECT DISTINCT c.component_id
+            FROM "{schema}"."{db.components_table_name}" c
+            JOIN "{schema}"."{db.component_configs_table_name}" cc
+              ON cc.component_id = c.component_id AND cc.version = c.current_version
+            WHERE c.deleted_at IS NULL
+              AND EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(
+                  COALESCE(cc.config->'dependencies'->'skills', '[]'::jsonb)
+                ) AS s
+                WHERE s->>'id' = ANY(CAST(:ids AS text[]))
+              )
+            ORDER BY c.component_id
+        """)
+        with self.engine.connect() as conn:
+            return [str(r[0]) for r in conn.execute(sql, {"ids": list(skill_ids)})]
 
     # -- builtin seeding -----------------------------------------------------
 

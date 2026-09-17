@@ -47,6 +47,53 @@
       },
       "title": "ManifestTools",
       "type": "object"
+    },
+    "SkillRef": {
+      "additionalProperties": false,
+      "description": "A platform skill by name (latest visible version unless pinned) or, on\nthe client only, by local folder path \u2014 the CLI pushes it first.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Skill name in the store.",
+          "title": "Name"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pin a version.",
+          "title": "Version"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Local skill folder the CLI pushes before compiling.",
+          "title": "Path"
+        }
+      },
+      "title": "SkillRef",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -142,6 +189,29 @@
         }
       ],
       "default": null
+    },
+    "skills": {
+      "anyOf": [
+        {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SkillRef"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Platform skills the agent may load: a name (latest visible version), {name, version} to pin, or {path} for the CLI to push.",
+      "title": "Skills"
     },
     "knowledge": {
       "anyOf": [

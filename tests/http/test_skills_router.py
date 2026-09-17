@@ -88,6 +88,14 @@ class FakeStore:
         self.rows.append(rec)
         return rec, "created"
 
+    def version_ids(self, name: str, *, user_id: str | None) -> list[str]:
+        return [r.id for r in self.rows if r.name == name and r.user_id == user_id]
+
+    referenced: dict[str, list[str]] = {}
+
+    def referenced_by(self, skill_ids: list[str]) -> list[str]:
+        return sorted({c for i in skill_ids for c in self.referenced.get(i, [])})
+
     def delete(self, name: str, *, user_id: str | None) -> int:
         before = len(self.rows)
         self.rows = [
@@ -225,7 +233,12 @@ def test_scoped_visibility_owned_shadows_shared(anon, alice_isolated, store):
 def test_delete_rules(anon, alice_isolated, store):
     store.push({"SKILL.md": BUILTIN_MD}, builtin=True)
     assert anon.delete("/skills/ibmi").status_code == 409
-    push(anon)  # shared
+    shared = push(anon).json()  # shared
+    store.referenced = {shared["id"]: ["jobs-agent"]}
+    guarded = anon.delete("/skills/ops-runbook")
+    assert guarded.status_code == 409
+    assert "jobs-agent" in guarded.json()["detail"]
+    store.referenced = {}
     assert alice_isolated.delete("/skills/ops-runbook").status_code == 403
     push(alice_isolated, SKILL_MD.replace("Ops triage.", "Alice's."))
     assert alice_isolated.delete("/skills/ops-runbook").status_code == 204
