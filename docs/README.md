@@ -38,6 +38,7 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
 | [Teams](teams.md) | Team coordination, routing rules, and deep_copy pattern |
 | [Workflows](workflows.md) | Multi-step workflow pipelines |
 | [Learning](learning.md) | Two-tier learning system: shared knowledge base and agent learning machines |
+| [Platform Skills](skills.md) | Versioned, user-scoped SKILL.md bundles uploaded to the stack for DB-backed agents |
 | [Knowledge](knowledge.md) | Curated knowledge bases: loading, Railway deployment, adding new domains |
 | [Docker Guide](docker-guide.md) | End-to-end local development with Docker/Podman: setup, profiles, auth, RAG, troubleshooting |
 | [Deployment](deployment.md) | Component registry and dependency-aware deployment configuration |

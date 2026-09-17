@@ -24,6 +24,7 @@ from auth.middleware import APIKeyAuthMiddleware
 from auth.router import auth_router
 from config import settings
 from db import migrate_databases
+from skills import get_skills_store, skills_router
 
 
 # ============================================================================
@@ -32,6 +33,12 @@ from db import migrate_databases
 # Must precede create_agent_os: AgentOS creates its tables on construction and
 # a 3.0 PostgresDb refuses to open a table still in the 2.x shape.
 migrate_databases()
+
+# Register the baked-in .skills/ tree as builtin shared platform skills
+# (idempotent by content hash) so manifests can reference them by name.
+from agents.config import SKILLS_DIR  # noqa: E402
+
+get_skills_store().seed_builtin(SKILLS_DIR)
 
 # ============================================================================
 # Build base FastAPI app with auth middleware
@@ -58,6 +65,9 @@ base_app.include_router(agents_builder_router)
 # Manifest v1: read-only compile + JSON Schema (ixora#275). Writes go through
 # agno's native /components routes.
 base_app.include_router(manifest_router)
+
+# Platform skills store: upload/list/delete SKILL.md bundles (ixora#275).
+base_app.include_router(skills_router)
 
 # ============================================================================
 # Create AgentOS (merges its routes into our base_app)
