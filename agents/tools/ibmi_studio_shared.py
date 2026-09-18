@@ -3,9 +3,9 @@
 These build the agno component ``config`` dict, validate SQL-tool YAML against
 the official ``sql-tools-config`` schema, inject the default ``sources`` block,
 and derive per-agent IBM i tool scope. They are deliberately Toolkit-free so
-both ``IBMiStudioTools`` (the LLM-facing builder) and
-``app/agents_builder_router.py`` (the declarative ``POST /agents:apply`` path)
-produce **byte-identical** configs from the same inputs.
+both ``IBMiStudioTools`` (the LLM-facing builder) and the manifest compiler
+(``app/manifest/compile.py``, behind ``POST /components:compile``) produce
+**byte-identical** configs from the same inputs.
 """
 
 from __future__ import annotations

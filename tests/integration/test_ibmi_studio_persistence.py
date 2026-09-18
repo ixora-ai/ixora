@@ -5,7 +5,7 @@ persists a DB-backed config (the fixed IBM i CLI toolkit + custom SQL tools in
 ``dependencies.ibmi_tools``, no on-disk path), rehydrates through
 ``Agent.from_dict(registry=..., strict=True)`` with HITL flags and the run_tool
 describe→run pre_hook intact, and stays byte-identical to the declarative
-``/agents:apply`` router path.
+manifest compiler path (``POST /components:compile``).
 
 Uses the tier's own agno DB (``agentos_test``); every component is hard-deleted
 on teardown, so no schema-level isolation is needed.
@@ -175,11 +175,11 @@ def test_edit_drafts_new_version_with_new_tools(studio, studio_db, created) -> N
     assert "system_status" in draft["dependencies"]["ibmi_extra_tools"]
 
 
-def test_golden_config_matches_router(studio, studio_db, created) -> None:
-    """The LLM path and the declarative router path produce identical configs."""
+def test_golden_config_matches_manifest_compiler(studio, studio_db, created) -> None:
+    """The LLM path and the manifest compiler produce identical configs."""
     import yaml
 
-    from app.agents_builder_router import ApplyAgentRequest, _build_full_config
+    from app.manifest import AgentManifest, compile_manifest
 
     toolset = _toolset()
     # Same display name on both paths — the config carries `name` (the component
@@ -198,16 +198,19 @@ def test_golden_config_matches_router(studio, studio_db, created) -> None:
     created.append(cid)
     studio_cfg = studio_db.get_config(cid)["config"]
 
-    # Equivalent declarative manifest: the same tools as a single file fragment.
-    body = ApplyAgentRequest(
-        name=name,
-        instructions="Test agent.",
-        model=_MODEL_ID,
-        toolsets=[toolset],
-        ibmiTools=[yaml.safe_load(_TOOL_YAML)],
-        mode="create",
+    # Equivalent v1 manifest: the same tools as a `tools.ibmi` mapping.
+    manifest = AgentManifest.model_validate(
+        {
+            "name": name,
+            "instructions": "Test agent.",
+            "model": _MODEL_ID,
+            "tools": {
+                "toolsets": [toolset],
+                "ibmi": yaml.safe_load(_TOOL_YAML)["tools"],
+            },
+        }
     )
-    router_cfg, _, _ = _build_full_config(body, "router-id")
+    compiled_cfg = compile_manifest(manifest).component.config
 
     # Normalize through JSON (DB round-trip vs in-memory) before comparing.
-    assert json.loads(json.dumps(studio_cfg)) == json.loads(json.dumps(router_cfg))
+    assert json.loads(json.dumps(studio_cfg)) == json.loads(json.dumps(compiled_cfg))

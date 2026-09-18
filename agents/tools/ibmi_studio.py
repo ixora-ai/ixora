@@ -8,8 +8,9 @@ tools authored as YAML and stored **in the component config** — version-
 snapshotted and portable across hosts.
 
 The overrides build the component ``config`` through the same
-``agents.tools.ibmi_studio_shared`` helpers the declarative ``POST /agents:apply``
-router uses, so the LLM path and the manifest path produce byte-identical configs.
+``agents.tools.ibmi_studio_shared`` helpers the manifest compiler
+(``POST /components:compile``) uses, so the LLM path and the manifest path
+produce byte-identical configs.
 """
 
 from __future__ import annotations
