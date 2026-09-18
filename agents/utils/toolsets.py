@@ -88,4 +88,5 @@ def ixora_tools(
     kwargs.pop("include_tools", None)
     kwargs.pop("requires_confirmation_tools", None)
     kwargs.setdefault("timeout_seconds", settings.mcp.tool_timeout_seconds)
+    kwargs.setdefault("backend", settings.tools.ibmi_backend)
     return IBMiToolkit(toolsets=names or None, url=url, **kwargs)

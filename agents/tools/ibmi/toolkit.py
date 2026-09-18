@@ -33,7 +33,7 @@ from agents.utils.tools import get_toolsets, list_toolsets
 from auth.context import MCP_AUTH_MODE
 from config import settings
 
-from .backends import CLIBackend, IBMiBackend, MCPBackend
+from .backends import CLIBackend, IBMiBackend, MapepireBackend, MCPBackend
 from .discovery import (
     describe_tool_schema,
     list_tools_envelope,
@@ -160,7 +160,7 @@ class IBMiToolkit(MCPTools):
         system: str | None = None,
         toolsets: list[str] | None = None,
         enable_yaml_tools: bool = True,
-        backend: Literal["mcp", "cli"] = "mcp",
+        backend: Literal["mcp", "cli", "mapepire"] = "mcp",
         url: str | None = None,
         **kwargs: Any,
     ) -> None:
@@ -207,12 +207,21 @@ class IBMiToolkit(MCPTools):
         # Execution backend. "mcp" (the default) dispatches through this
         # instance's inherited MCPTools session — every static / curated agent
         # and the builder meta-agent. "cli" (the registry's builder singleton)
-        # shells out to the bundled ``ibmi`` binary and never opens an MCP
-        # connection. The preflight/scope/HITL prologue stays in this class, so
-        # both backends inherit identical gating.
-        self._backend: IBMiBackend = (
-            CLIBackend(system=self.system) if backend == "cli" else MCPBackend(self)
-        )
+        # shells out to the bundled ``ibmi`` binary. "mapepire" (prototype)
+        # runs the statement in-process over the Mapepire WebSocket protocol.
+        # Neither of the latter opens an MCP connection. The preflight/scope/
+        # HITL prologue stays in this class, so every backend inherits
+        # identical gating.
+        self._backend_kind = backend
+        self._backend: IBMiBackend
+        if backend == "cli":
+            self._backend = CLIBackend(system=self.system)
+        elif backend == "mapepire":
+            self._backend = MapepireBackend(
+                request_timeout=float(mcp_kwargs["timeout_seconds"])
+            )
+        else:
+            self._backend = MCPBackend(self)
 
         # Register our own methods immediately so the surface is available for
         # introspection without a live connection. ``build_tools`` re-runs this
@@ -252,8 +261,14 @@ class IBMiToolkit(MCPTools):
         task), do the real connect; ``_connect`` injects the token via the
         header_provider, binding ``self.session`` to this request's connection.
         Static (none) mode keeps the eager startup connect unchanged.
+
+        The mapepire backend never needs the MCP session at all — it only
+        registers the method surface. (The cli backend keeps the legacy eager
+        connect so its behavior is unchanged.)
         """
-        if MCP_AUTH_MODE == "ibmi" and not self._call_header_provider():
+        if self._backend_kind == "mapepire" or (
+            MCP_AUTH_MODE == "ibmi" and not self._call_header_provider()
+        ):
             await self.build_tools()
             self._initialized = True
             return

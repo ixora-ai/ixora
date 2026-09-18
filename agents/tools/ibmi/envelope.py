@@ -35,6 +35,7 @@ class Source(StrEnum):
     PREFLIGHT = "preflight"  # Python-side validation rejected the call
     MCP = "mcp"  # the MCP server executed the tool (success or domain failure)
     CLI = "cli"  # the bundled ``ibmi`` CLI executed the tool (builder agents)
+    MAPEPIRE = "mapepire"  # the in-process Mapepire client executed the tool
     RUNTIME = "runtime"  # the MCP/CLI call never produced a usable result
     PYTHON = "python"  # synthetic success built inside the toolkit
 
@@ -76,6 +77,10 @@ RUNTIME_CL_COMMAND_FAILED = "RUNTIME_CL_COMMAND_FAILED"
 RUNTIME_CLI_NOT_FOUND = "RUNTIME_CLI_NOT_FOUND"
 RUNTIME_CLI_TIMEOUT = "RUNTIME_CLI_TIMEOUT"
 RUNTIME_EXIT_CODE = "RUNTIME_EXIT_CODE"
+# In-process Mapepire backend: the daemon was unreachable / the socket died,
+# or no response arrived within the deadline.
+RUNTIME_MAPEPIRE_UNREACHABLE = "RUNTIME_MAPEPIRE_UNREACHABLE"
+RUNTIME_MAPEPIRE_TIMEOUT = "RUNTIME_MAPEPIRE_TIMEOUT"
 
 ENVELOPE_PARSE_FAILURE = "ENVELOPE_PARSE_FAILURE"
 ENVELOPE_MISSING_OK = "ENVELOPE_MISSING_OK"

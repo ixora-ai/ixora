@@ -1,0 +1,262 @@
+"""Tests for the Mapepire execution backend (agents/tools/ibmi/backends/mapepire.py).
+
+No socket is opened: ``get_pool`` is monkeypatched with a recorder that
+captures the ``(sql, binds)`` the backend produced and replays a canned
+``QueryResult`` (or raises). The toolkit prologue is exercised through
+``IBMiToolkit(backend="mapepire")`` so gate → backend → Envelope is covered.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+import agents.tools.ibmi.backends.mapepire as mp_mod
+from agents.tools.ibmi import (
+    RUNTIME_MCP_INVALID_PARAMS,
+    RUNTIME_MCP_TOOL_NOT_FOUND,
+    IBMiToolkit,
+)
+from agents.tools.ibmi.backends import MapepireBackend
+from agents.tools.ibmi.backends.mapepire import (
+    bind_named_parameters,
+    build_builtin_call,
+)
+from agents.tools.ibmi.envelope import (
+    RUNTIME_MAPEPIRE_TIMEOUT,
+    RUNTIME_MAPEPIRE_UNREACHABLE,
+)
+from mapepire import (
+    MapepireConnectionError,
+    MapepireQueryError,
+    MapepireTimeoutError,
+    QueryResult,
+)
+
+# ---------------------------------------------------------------------
+# §A  pool recorder
+# ---------------------------------------------------------------------
+
+
+class _FakePool:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[Any] | None]] = []
+        self.rows: list[dict[str, Any]] = [{"A": 1, "B": None}]
+        self.raises: Exception | None = None
+
+    async def execute(
+        self, sql: str, parameters: list[Any] | None = None, **_: Any
+    ) -> QueryResult:
+        self.calls.append((sql, parameters))
+        if self.raises is not None:
+            raise self.raises
+        return QueryResult.model_validate(
+            {
+                "id": "1",
+                "success": True,
+                "execution_time": 3,
+                "has_results": True,
+                "data": self.rows,
+                "is_done": True,
+                "metadata": {
+                    "column_count": 2,
+                    "job": "1/QUSER/QZDASOINIT",
+                    "columns": [{"name": "A", "type": "INTEGER"}],
+                },
+            }
+        )
+
+
+@pytest.fixture
+def pool(monkeypatch: pytest.MonkeyPatch) -> _FakePool:
+    fake = _FakePool()
+    monkeypatch.setattr(mp_mod, "get_pool", lambda server, **kw: fake)
+    monkeypatch.setenv("DB2i_HOST", "ibmi.example")
+    monkeypatch.setenv("DB2i_USER", "u")
+    monkeypatch.setenv("DB2i_PASS", "p")
+    return fake
+
+
+def _toolkit(**kwargs: Any) -> IBMiToolkit:
+    return IBMiToolkit(backend="mapepire", **kwargs)
+
+
+# ---------------------------------------------------------------------
+# §B  builtin server tools → SQL
+# ---------------------------------------------------------------------
+
+
+async def test_run_sql_executes_in_process(pool: _FakePool) -> None:
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1;")
+    assert env.ok
+    assert env["ixora"]["source"] == "mapepire"
+    assert pool.calls == [("SELECT 1 FROM SYSIBM.SYSDUMMY1", None)]
+    assert env["data"] == [{"A": 1, "B": None}]
+    assert env["meta"]["rows"] == 1
+    assert env["meta"]["columns"] == [{"name": "A", "type": "INTEGER"}]
+
+
+async def test_list_schemas_binds_filter_and_page(pool: _FakePool) -> None:
+    env = await _toolkit().list_schemas("QI%")
+    sql, binds = pool.calls[0]
+    assert "FROM QSYS2.SYSSCHEMAS WHERE SCHEMA_NAME LIKE UPPER(?)" in sql
+    assert binds == ["QI%", 0, mp_mod.CATALOG_LIMIT]
+    assert env.ok
+
+
+async def test_list_tables_and_columns(pool: _FakePool) -> None:
+    tk = _toolkit()
+    await tk.list_tables("QIWS")
+    assert pool.calls[-1][1] == ["QIWS", "*ALL", "*ALL", 0, mp_mod.CATALOG_LIMIT]
+    env = await tk.list_columns("QIWS", "QCUSTCDT")
+    assert pool.calls[-1][1] == ["QIWS", "QCUSTCDT"]
+    assert env["data"] == [{"A": 1}]  # nulls stripped, like the server tool
+
+
+async def test_describe_joins_generate_sql_source_lines(pool: _FakePool) -> None:
+    pool.rows = [
+        {"SRCDTA": "CREATE TABLE QIWS.QCUSTCDT ("},
+        {"SRCDTA": "  CUSNUM NUMERIC(6)"},
+        {"SRCDTA": None},
+    ]
+    env = await _toolkit().describe("QIWS.QCUSTCDT")
+    assert pool.calls[0][1] == ["QCUSTCDT", "QIWS", "TABLE"]
+    assert env["data"] == {
+        "sql": "CREATE TABLE QIWS.QCUSTCDT (\n  CUSNUM NUMERIC(6)",
+        "object_name": "QCUSTCDT",
+        "object_library": "QIWS",
+        "object_type": "TABLE",
+    }
+    assert "rows" not in env["meta"]
+
+
+async def test_validate_sql_runs_parse_statement(pool: _FakePool) -> None:
+    await _toolkit().validate_sql("SELECT * FROM QIWS.QCUSTCDT")
+    sql, binds = pool.calls[0]
+    assert sql.startswith("SELECT * FROM TABLE(QSYS2.PARSE_STATEMENT(")
+    assert binds == ["SELECT * FROM QIWS.QCUSTCDT"]
+
+
+async def test_run_cl_goes_through_qcmdexc(pool: _FakePool) -> None:
+    env = await _toolkit().run_cl("DSPLIBL")
+    assert "QSYS2.QCMDEXC('DSPLIBL')" in pool.calls[0][0]
+    assert env.ok
+
+
+def test_unmapped_builtin_is_none() -> None:
+    assert build_builtin_call("execute_cl_command", {}) is None
+
+
+# ---------------------------------------------------------------------
+# §C  YAML tools
+# ---------------------------------------------------------------------
+
+
+async def test_run_tool_binds_repo_yaml_with_defaults(pool: _FakePool) -> None:
+    tk = _toolkit(toolsets=["application_services"])
+    env = await tk.run_tool("list_commands", {"library_filter": "QGPL"})
+    sql, binds = pool.calls[0]
+    assert ":library_filter" not in sql
+    assert sql.count("?") == 3
+    assert binds == ["QGPL", "QGPL", 100]  # :library_filter twice, :limit default
+    assert env.ok
+
+
+async def test_run_tool_prefers_the_agent_inline_yaml(pool: _FakePool) -> None:
+    inline = (
+        "tools:\n"
+        "  my_tool:\n"
+        "    source: default\n"
+        "    description: x\n"
+        "    parameters:\n"
+        "      - name: n\n"
+        "        type: integer\n"
+        "        required: true\n"
+        "    statement: SELECT * FROM T WHERE N = :n\n"
+    )
+    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
+    env = await MapepireBackend().dispatch(
+        "my_tool", {"n": "5"}, label="run_tool", run_context=ctx
+    )
+    assert env.ok
+    assert pool.calls == [("SELECT * FROM T WHERE N = ?", [5])]
+
+    env = await MapepireBackend().dispatch(
+        "my_tool", {}, label="run_tool", run_context=ctx
+    )
+    assert env.error_code == RUNTIME_MCP_INVALID_PARAMS
+
+
+async def test_run_tool_unknown_yaml_tool(pool: _FakePool) -> None:
+    env = await MapepireBackend().dispatch(
+        "nope", {}, label="run_tool", run_context=None
+    )
+    assert env.error_code == RUNTIME_MCP_TOOL_NOT_FOUND
+    assert pool.calls == []
+
+
+def test_bind_named_parameters_skips_literals_and_binds_repeats() -> None:
+    sql, binds = bind_named_parameters(
+        "SELECT ':x' AS T, :a, :b, :a FROM X WHERE T = '12:30'", {"a": 1, "b": "two"}
+    )
+    assert sql == "SELECT ':x' AS T, ?, ?, ? FROM X WHERE T = '12:30'"
+    assert binds == [1, "two", 1]
+
+
+def test_bind_named_parameters_rejects_unknown_marker() -> None:
+    with pytest.raises(ValueError, match=":nope"):
+        bind_named_parameters("SELECT :nope FROM X", {})
+
+
+def test_bind_applies_defaults_types_and_required() -> None:
+    defs = [
+        {"name": "limit", "type": "integer", "default": 100},
+        {"name": "flag", "type": "boolean"},
+        {"name": "who", "type": "string", "required": True},
+    ]
+    _, binds = bind_named_parameters(
+        "VALUES (:limit, :flag, :who)", {"flag": "true", "who": 42}, defs
+    )
+    assert binds == [100, True, "42"]
+    with pytest.raises(ValueError, match="required parameter 'who'"):
+        bind_named_parameters("VALUES :who", {}, defs)
+
+
+# ---------------------------------------------------------------------
+# §D  error mapping
+# ---------------------------------------------------------------------
+
+
+async def test_missing_credentials_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+) -> None:
+    monkeypatch.delenv("DB2i_HOST")
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_MAPEPIRE_UNREACHABLE
+    assert pool.calls == []
+
+
+@pytest.mark.parametrize(
+    ("exc", "code", "source"),
+    [
+        (
+            MapepireQueryError("boom", sql_rc=-204, sql_state="42704"),
+            "SQL_ERROR",
+            "mapepire",
+        ),
+        (MapepireTimeoutError("slow"), RUNTIME_MAPEPIRE_TIMEOUT, "runtime"),
+        (MapepireConnectionError("dead"), RUNTIME_MAPEPIRE_UNREACHABLE, "runtime"),
+    ],
+)
+async def test_client_errors_map_to_envelopes(
+    pool: _FakePool, exc: Exception, code: str, source: str
+) -> None:
+    pool.raises = exc
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert not env.ok
+    assert env.error_code == code
+    assert env["ixora"]["source"] == source
+    if code == "SQL_ERROR":
+        assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}

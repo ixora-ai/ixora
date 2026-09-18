@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +24,11 @@ class ToolSettings(BaseSettings):
     # Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
     ibmi_cli: str = Field(default="ibmi", alias="IBMI_CLI")
     ibmi_cli_timeout: int = Field(default=120, alias="IBMI_CLI_TIMEOUT")
+    # Execution backend for static agents' IBMiToolkit: "mcp" (ibmi-mcp-server,
+    # default), "mapepire" (in-process WebSocket client — prototype), or "cli".
+    ibmi_backend: Literal["mcp", "cli", "mapepire"] = Field(
+        default="mcp", alias="IBMI_TOOLKIT_BACKEND"
+    )
 
     rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")
     rag_timeout: int = Field(default=30, alias="RAG_API_TIMEOUT")
