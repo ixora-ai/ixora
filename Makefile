@@ -4,7 +4,7 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db manifest manifest-check sync-env sync-env-check
+.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
 
 help:
 	@echo "Quality targets:"
@@ -13,6 +13,8 @@ help:
 	@echo "  make lint               - ruff + mypy (CI validate gate)"
 	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
 	@echo "  make manifest-check     - regen + fail if manifest.json is stale (CI gate)"
+	@echo "  make manifest-schema    - regenerate docs/schemas/agent-manifest.v1.schema.json"
+	@echo "  make manifest-schema-check - regen + fail if the manifest schema is stale (CI gate)"
 	@echo "  make sync-env           - regenerate example.env from config/ schema"
 	@echo "  make sync-env-check     - regen + fail if example.env is stale (CI gate)"
 	@echo ""
@@ -77,6 +79,15 @@ manifest:
 # git. Catches stale manifests before they end up baked into an image.
 manifest-check: manifest
 	git diff --exit-code app/config/deployments/manifest.json
+
+# Regenerate the committed manifest JSON Schema (docs/schemas/) from the
+# pydantic models in app/manifest/schema.py.
+manifest-schema:
+	uv run python -m app.manifest
+
+# CI gate: regenerate the manifest schema then fail if it differs from git.
+manifest-schema-check: manifest-schema
+	git diff --exit-code docs/schemas/agent-manifest.v1.schema.json
 
 # Regenerate example.env from the typed config/ schema. Edit fields in
 # config/*.py, then run this to refresh the committed template.
