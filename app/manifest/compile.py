@@ -41,6 +41,7 @@ from app.manifest.schema import (
     CompileResolved,
     FileRef,
     ManifestTools,
+    SkillRef,
 )
 from db import get_postgres_db
 from learning import LEARNING_MACHINE_NAME
@@ -202,6 +203,49 @@ def _check_exclusivity(config: dict[str, Any]) -> None:
         )
 
 
+def _resolve_skills(
+    refs: list[str | SkillRef] | None, scoped_user_id: str | None
+) -> list[dict[str, Any]]:
+    """Resolve manifest skill references to stored ``{id, name, version}`` markers.
+
+    A name resolves to the latest version visible to the caller (owned rows
+    shadow shared ones) and is pinned at compile time, so the agent keeps that
+    version until it is re-applied. A ``{path}`` entry is a client-side form
+    the CLI must push first.
+    """
+    if not refs:
+        return []
+    from skills.router import get_skills_store
+
+    store = get_skills_store()
+    resolved: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for ref in refs:
+        if isinstance(ref, str):
+            name, version = ref, None
+        elif ref.path:
+            raise ManifestError(
+                f"skills: unresolved path {ref.path!r}; the CLI pushes it with "
+                "`ixora agents skills push` and rewrites the reference to a name."
+            )
+        else:
+            name, version = str(ref.name), ref.version
+        record = store.get(name, scoped_user_id=scoped_user_id, version=version)
+        if record is None:
+            pin = f" version {version}" if version is not None else ""
+            raise ManifestError(
+                f"skills: unknown skill {name!r}{pin}; push it with "
+                "`ixora agents skills push <dir>` or check `ixora agents skills list`."
+            )
+        if record.name in seen:
+            raise ManifestError(f"skills: {record.name!r} is listed twice.")
+        seen.add(record.name)
+        resolved.append(
+            {"id": record.id, "name": record.name, "version": record.version}
+        )
+    return resolved
+
+
 # ---------------------------------------------------------------------------
 # Tools → dependencies
 # ---------------------------------------------------------------------------
@@ -224,28 +268,35 @@ def _canonical_ibmi_yaml(tools: ManifestTools | None) -> tuple[str | None, int]:
     return canonical, len(tools.ibmi)
 
 
-def _dependencies(toolsets: list[str], ibmi_yaml: str | None) -> dict[str, Any]:
+def _dependencies(
+    toolsets: list[str], ibmi_yaml: str | None, skills: list[dict[str, Any]]
+) -> dict[str, Any]:
     """Per-component IBM i scope, same keys as ``_build_dependencies``.
 
     Custom tools live in the config (``ibmi_tools``) and the scope extras are
     derived from that string; a v1 manifest never reads the legacy on-disk
     ``user_tools/<id>/tools.yaml``.
     """
+    deps: dict[str, Any]
     if not ibmi_yaml:
-        return {
+        deps = {
             "ibmi_toolsets": list(toolsets),
             "ibmi_extra_tools": [],
             "ibmi_extra_inventory": [],
         }
-    extra_tools, extra_inventory = _derive_scope_from_yaml(
-        yaml.safe_load(ibmi_yaml) or {}
-    )
-    return {
-        "ibmi_toolsets": list(toolsets),
-        "ibmi_extra_tools": extra_tools,
-        "ibmi_extra_inventory": extra_inventory,
-        "ibmi_tools": ibmi_yaml,
-    }
+    else:
+        extra_tools, extra_inventory = _derive_scope_from_yaml(
+            yaml.safe_load(ibmi_yaml) or {}
+        )
+        deps = {
+            "ibmi_toolsets": list(toolsets),
+            "ibmi_extra_tools": extra_tools,
+            "ibmi_extra_inventory": extra_inventory,
+            "ibmi_tools": ibmi_yaml,
+        }
+    if skills:
+        deps["skills"] = list(skills)
+    return deps
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +319,10 @@ def _stamped_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def compile_manifest(
-    manifest: AgentManifest, *, base: dict[str, Any] | None = None
+    manifest: AgentManifest,
+    *,
+    base: dict[str, Any] | None = None,
+    scoped_user_id: str | None = None,
 ) -> CompileResult:
     """Compile a v1 manifest into a ``ComponentCreate`` body.
 
@@ -277,11 +331,11 @@ def compile_manifest(
     unresolved client-side file reference, or conflicting memory knobs.
     """
     if base is not None:
-        return _compile_merge(manifest, base)
-    return _compile_full(manifest)
+        return _compile_merge(manifest, base, scoped_user_id)
+    return _compile_full(manifest, scoped_user_id)
 
 
-def _compile_full(manifest: AgentManifest) -> CompileResult:
+def _compile_full(manifest: AgentManifest, scoped_user_id: str | None) -> CompileResult:
     name = (manifest.name or "").strip()
     if not name:
         raise ManifestError("name: required.")
@@ -293,6 +347,7 @@ def _compile_full(manifest: AgentManifest) -> CompileResult:
     toolsets = list(manifest.tools.toolsets) if manifest.tools else []
     _validate_toolsets(toolsets)
     ibmi_yaml, tools_written = _canonical_ibmi_yaml(manifest.tools)
+    skills = _resolve_skills(manifest.skills, scoped_user_id)
 
     learning_name, enable_learning = _learning_knobs(manifest.learning)
     known, overrides = _split_options(manifest.options)
@@ -313,7 +368,7 @@ def _compile_full(manifest: AgentManifest) -> CompileResult:
         instructions=instructions,
         model_dict=model_dict,
         db_id=db_id,
-        dependencies=_dependencies(toolsets, ibmi_yaml),
+        dependencies=_dependencies(toolsets, ibmi_yaml, skills),
         num_history_runs=known.get("num_history_runs"),
         add_history_to_context=known.get("add_history_to_context"),
         session_state=known.get("session_state"),
@@ -345,11 +400,14 @@ def _compile_full(manifest: AgentManifest) -> CompileResult:
             model=manifest.model or DEFAULT_MODEL_ID,
             toolsets=toolsets,
             ibmi_tools=tools_written,
+            skills=skills,
         ),
     )
 
 
-def _compile_merge(manifest: AgentManifest, base: dict[str, Any]) -> CompileResult:
+def _compile_merge(
+    manifest: AgentManifest, base: dict[str, Any], scoped_user_id: str | None
+) -> CompileResult:
     """Sparse merge: apply only the fields the caller set onto ``base``."""
     provided = manifest.model_fields_set
     config: dict[str, Any] = dict(base)
@@ -401,9 +459,14 @@ def _compile_merge(manifest: AgentManifest, base: dict[str, Any]) -> CompileResu
         )
     _check_exclusivity(config)
 
+    cur_deps = base.get("dependencies") or {}
+    skills = (
+        _resolve_skills(manifest.skills, scoped_user_id)
+        if "skills" in provided
+        else list(cur_deps.get("skills") or [])
+    )
     if "tools" in provided:
         tools = manifest.tools or ManifestTools()
-        cur_deps = base.get("dependencies") or {}
         toolset_fields = tools.model_fields_set
         toolsets = (
             list(tools.toolsets)
@@ -415,7 +478,13 @@ def _compile_merge(manifest: AgentManifest, base: dict[str, Any]) -> CompileResu
             ibmi_yaml, tools_written = _canonical_ibmi_yaml(tools)
         else:
             ibmi_yaml = cur_deps.get("ibmi_tools")
-        config["dependencies"] = _dependencies(toolsets, ibmi_yaml)
+        config["dependencies"] = _dependencies(toolsets, ibmi_yaml, skills)
+    elif "skills" in provided:
+        deps = dict(cur_deps)
+        deps.pop("skills", None)
+        if skills:
+            deps["skills"] = skills
+        config["dependencies"] = deps
 
     # The fixed IBM i CLI toolkit is not user-editable: re-stamped, never
     # carried over, so a stale stored tool list heals on the next update.
@@ -437,5 +506,6 @@ def _compile_merge(manifest: AgentManifest, base: dict[str, Any]) -> CompileResu
             model=manifest.model if "model" in provided else None,
             toolsets=list(deps.get("ibmi_toolsets", [])),
             ibmi_tools=tools_written,
+            skills=list(deps.get("skills") or []),
         ),
     )

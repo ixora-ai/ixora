@@ -88,6 +88,22 @@ class FakeStore:
         self.rows.append(rec)
         return rec, "created"
 
+    def version_ids(self, name: str, *, user_id: str | None) -> list[str]:
+        return [r.id for r in self.rows if r.name == name and r.user_id == user_id]
+
+    referenced: dict[str, list[str]] = {}  # skill id -> component ids pinning it
+
+    def referenced_by(self, skill_ids: list[str]) -> list[dict]:
+        by_id = {r.id: r for r in self.rows}
+        return sorted(
+            (
+                {"component_id": c, "name": c.title(), "version": by_id[i].version}
+                for i in skill_ids
+                for c in self.referenced.get(i, [])
+            ),
+            key=lambda r: (r["component_id"], r["version"]),
+        )
+
     def delete(self, name: str, *, user_id: str | None) -> int:
         before = len(self.rows)
         self.rows = [
@@ -169,9 +185,23 @@ def test_push_creates_then_reports_unchanged(anon, store):
     assert again.json()["action"] == "unchanged"
     assert again.json()["version"] == 1
 
+    assert again.json()["referenced_by"] == []
+
     changed = push(anon, **{"references/x.md": "ref"}).json()
     assert (changed["action"], changed["version"]) == ("created", 2)
     assert changed["references"] == ["x.md"]
+
+
+def test_push_reports_components_pinning_older_versions(anon, store):
+    first = push(anon).json()
+    store.referenced = {first["id"]: ["jobs-agent", "sql-helper"]}
+
+    second = push(anon, **{"references/x.md": "ref"}).json()
+    assert second["version"] == 2
+    assert second["referenced_by"] == [
+        {"component_id": "jobs-agent", "name": "Jobs-Agent", "version": 1},
+        {"component_id": "sql-helper", "name": "Sql-Helper", "version": 1},
+    ]
 
 
 def test_push_stamps_creator_even_without_isolation(alice):
@@ -225,7 +255,12 @@ def test_scoped_visibility_owned_shadows_shared(anon, alice_isolated, store):
 def test_delete_rules(anon, alice_isolated, store):
     store.push({"SKILL.md": BUILTIN_MD}, builtin=True)
     assert anon.delete("/skills/ibmi").status_code == 409
-    push(anon)  # shared
+    shared = push(anon).json()  # shared
+    store.referenced = {shared["id"]: ["jobs-agent"]}
+    guarded = anon.delete("/skills/ops-runbook")
+    assert guarded.status_code == 409
+    assert "jobs-agent" in guarded.json()["detail"]
+    store.referenced = {}
     assert alice_isolated.delete("/skills/ops-runbook").status_code == 403
     push(alice_isolated, SKILL_MD.replace("Ops triage.", "Alice's."))
     assert alice_isolated.delete("/skills/ops-runbook").status_code == 204

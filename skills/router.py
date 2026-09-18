@@ -62,8 +62,20 @@ class SkillResponse(BaseModel):
     files: dict[str, str] | None = None
 
 
+class SkillReferenceResponse(BaseModel):
+    component_id: str
+    name: str | None = None
+    version: int = Field(description="The skill version this component pins")
+
+
 class PushSkillResponse(SkillResponse):
     action: str  # created | unchanged
+    referenced_by: list[SkillReferenceResponse] = Field(
+        description=(
+            "Components whose current config pins any version of this skill; "
+            "a version older than the one returned needs a re-apply to move."
+        )
+    )
 
 
 class SkillDetailResponse(SkillResponse):
@@ -96,7 +108,8 @@ def _push_sync(body: PushSkillRequest, creator: str | None) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=exc.errors) from exc
     except SkillNameReservedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {**_public(record), "action": action}
+    refs = store.referenced_by(store.version_ids(record.name, user_id=record.user_id))
+    return {**_public(record), "action": action, "referenced_by": refs}
 
 
 def _list_sync(scoped: str | None) -> list[dict[str, Any]]:
@@ -127,6 +140,16 @@ def _delete_sync(name: str, scoped: str | None) -> None:
         )
     if scoped is not None and record.user_id is None:
         raise HTTPException(status_code=403, detail="Cannot delete shared skill")
+    ids = store.version_ids(name, user_id=record.user_id)
+    users = sorted({r["component_id"] for r in store.referenced_by(ids)})
+    if users:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Skill '{name}' is referenced by the current config of: "
+                f"{', '.join(users)}. Re-apply those agents without it first."
+            ),
+        )
     store.delete(name, user_id=record.user_id)
 
 

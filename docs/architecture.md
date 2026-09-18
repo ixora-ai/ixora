@@ -110,6 +110,7 @@ Connection is built from `DB_*` env vars in `db/url.py`, with a factory in `db/s
 1. agno's `MigrationManager` over the main database.
 2. The same manager, `table_type="knowledge"`, over each knowledge base's own `*_contents` database — `security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`. Agno's `POST /databases/all/migrate` walks only the session databases (`os.dbs`); contents databases are tracked separately (`os.knowledge_dbs`), so that route never reaches them.
 3. A `user_id` column + index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). Agno migrates metadata tables only and leaves vector stores to the operator.
+4. Ixora's own tables, via `ensure_ixora_tables()`: the platform skills store `ixora_skills` (`IF NOT EXISTS` DDL from `skills/store.py`, public schema next to `api_keys`). `app/main.py` then seeds the repo's `.skills/` tree into it as builtin rows — see [`skills.md`](skills.md).
 
 Migrated metadata tables are stamped in `ai.agno_schema_versions`, and the vector DDL is `IF NOT EXISTS`, so the call is a no-op on an already-migrated or fresh stack. A failed migration stays unstamped and re-runs on the next boot; exceptions propagate rather than serving 500s behind a green `/health`.
 

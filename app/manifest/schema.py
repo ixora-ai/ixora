@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 API_VERSION: Literal["ixora/v1"] = "ixora/v1"
 STAGES: tuple[str, ...] = ("published", "draft")
@@ -36,6 +36,26 @@ class FileRef(_Strict):
     """A client-side file reference; the CLI replaces it with the file's text."""
 
     file: str = Field(description="Path relative to the manifest file.")
+
+
+class SkillRef(_Strict):
+    """A platform skill by name (latest visible version unless pinned) or, on
+    the client only, by local folder path — the CLI pushes it first."""
+
+    name: str | None = Field(default=None, description="Skill name in the store.")
+    version: int | None = Field(default=None, description="Pin a version.")
+    path: str | None = Field(
+        default=None,
+        description="Local skill folder the CLI pushes before compiling.",
+    )
+
+    @model_validator(mode="after")
+    def _name_xor_path(self) -> SkillRef:
+        if bool(self.name) == bool(self.path):
+            raise ValueError("a skill reference needs exactly one of name or path")
+        if self.path and self.version is not None:
+            raise ValueError("version applies to a named skill, not a path")
+        return self
 
 
 class ManifestTools(_Strict):
@@ -83,6 +103,13 @@ class AgentManifest(_Strict):
         default=None, description="System instructions, inline or `{file: path}`."
     )
     tools: ManifestTools | None = None
+    skills: list[str | SkillRef] | None = Field(
+        default=None,
+        description=(
+            "Platform skills the agent may load: a name (latest visible "
+            "version), {name, version} to pin, or {path} for the CLI to push."
+        ),
+    )
     knowledge: str | None = Field(
         default=None, description="Knowledge base display name."
     )
@@ -133,6 +160,7 @@ class CompileResolved(BaseModel):
     model: str | None = None
     toolsets: list[str] = Field(default_factory=list)
     ibmi_tools: int = 0
+    skills: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CompileResponse(BaseModel):

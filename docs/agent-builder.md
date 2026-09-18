@@ -130,6 +130,7 @@ tools:
         - { name: limit,   type: integer, default: 25, min: 1, max: 200 }
       security: { readOnly: true }
   ibmi_files: [./tools/jobs.yaml]           # merged into `ibmi` by the CLI before compiling
+skills: [ibmi, {name: ops-runbook, version: 3}, {path: ./skills/my-skill}]  # platform skills, see skills.md
 knowledge: User Documents                   # knowledge base display name
 learning: true                              # true | false | "<machine name>" ("" detaches)
 stage: published                            # published | draft (default published)
@@ -145,6 +146,7 @@ Rules:
 - **agno fields are never renamed.** Anything that maps one-to-one onto an agno `Agent` field goes under `options` with agno's name; only fields with Ixora semantics (`model`, `instructions`, `tools`, `knowledge`, `learning`) are top-level. `options.tools`, `options.dependencies` and `options.db` are protected: ignored and reported in `warnings`.
 - **`mode` is not in the file** — create / apply / update are CLI verbs.
 - **Client-side forms** (`instructions: {file: …}`, `tools.ibmi_files`) are in the schema so editors validate them, but the compiler refuses them unresolved (400): the CLI reads the files and ships their contents, so the same manifest works against a remote `--url` target.
+- **`skills`** references [platform skills](skills.md) by name (latest visible version, pinned at compile time), `{name, version}` to pin explicitly, or `{path}` — a client-side form the CLI pushes with `ixora agents skills push` before compiling. The compiled config carries `dependencies.skills: [{id, name, version}]`, and `app/_skills_attach.py` attaches them when the agent loads.
 - **`learning`** replaces the old `options.enable_learning` / `learning_name` pair, which the compiler now rejects. Wiring learning drops the legacy `enable_agentic_memory` / `update_memory_on_run` flags a config carried (the agno Studio rule); adding a legacy flag to a learning agent is refused.
 
 ### Request / response

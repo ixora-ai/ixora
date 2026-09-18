@@ -47,6 +47,10 @@ Two consequences the builder depends on:
 
 > **Upgrading:** builder agents created before agno 3.0 stored name-only tool dicts and will 422 on load. Re-save them (`ixora agents apply`) to rewrite the config with serialized tools.
 
+### Skills on load
+
+agno 3.0 restores `tools`, `knowledge`, `learning` and `db` references through the registry but never `skills` — `Agent.from_dict` has no `skills=` at all, so a DB-backed agent would always rehydrate with `skills=None`. Ixora closes that gap outside the registry: `app/_skills_attach.py` (installed from `app/_startup.py`) wraps `agno.agent._storage.from_dict`, reads the `dependencies.skills: [{id, name, version}]` marker the manifest compiler writes, and sets `agent.skills` to a cached `PlatformSkills` built from the `ixora_skills` store (`skills/loader.py`). `dependencies` round-trips verbatim and is a protected config key, which is why the marker lives there. Team members load through the same function, so one patch covers both. Details and the run-time behavior are in [`skills.md`](skills.md).
+
 ## Adding MCP Tools
 
 MCP tool metadata lives in `tools/toolsets.json` and is read directly by `agents/utils/tools.py` (toolset scoping, `list_tools`/`describe_tool`) — not through the registry.

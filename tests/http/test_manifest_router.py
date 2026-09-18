@@ -78,7 +78,12 @@ def test_compile_minimal_manifest(client):
         "ibmi_extra_inventory": [],
     }
     assert body["warnings"] == []
-    assert body["resolved"] == {"model": _MODEL, "toolsets": [], "ibmi_tools": 0}
+    assert body["resolved"] == {
+        "model": _MODEL,
+        "toolsets": [],
+        "ibmi_tools": 0,
+        "skills": [],
+    }
 
 
 def test_compile_full_manifest(client):
@@ -127,6 +132,7 @@ def test_compile_full_manifest(client):
         "model": _MODEL,
         "toolsets": ["daily_health"],
         "ibmi_tools": 1,
+        "skills": [],
     }
 
 
@@ -307,3 +313,130 @@ def test_manifest_schema_route(client):
     assert schema["title"] == "Ixora agent manifest (ixora/v1)"
     assert schema["additionalProperties"] is False
     assert set(schema["properties"]) >= {"apiVersion", "kind", "tools", "options"}
+
+
+# --------------------------------------------------------------------------
+# skills
+# --------------------------------------------------------------------------
+
+
+class _FakeSkillsStore:
+    """Two visible names, one with two versions; ``get`` mirrors the real store."""
+
+    def __init__(self) -> None:
+        from datetime import datetime, timezone
+
+        from skills.store import SkillRecord
+
+        def rec(id_: str, name: str, version: int) -> SkillRecord:
+            return SkillRecord(
+                id=id_,
+                name=name,
+                version=version,
+                user_id=None,
+                builtin=False,
+                description="d",
+                instructions="i",
+                frontmatter={},
+                files={"SKILL.md": "x"},
+                content_hash=id_,
+                created_at=datetime(2026, 9, 17, tzinfo=timezone.utc),
+            )
+
+        self.rows = [
+            rec("r1", "ops-runbook", 1),
+            rec("r2", "ops-runbook", 2),
+            rec("t1", "triage", 1),
+        ]
+        self.scoped_seen: list[str | None] = []
+
+    def get(self, name, *, scoped_user_id=None, version=None):
+        self.scoped_seen.append(scoped_user_id)
+        rows = [
+            r
+            for r in self.rows
+            if r.name == name and (version is None or r.version == version)
+        ]
+        return max(rows, key=lambda r: r.version, default=None)
+
+
+@pytest.fixture
+def skills_store(monkeypatch) -> _FakeSkillsStore:
+    store = _FakeSkillsStore()
+    monkeypatch.setattr("skills.router.get_skills_store", lambda: store)
+    return store
+
+
+def test_compile_resolves_skills_to_pinned_markers(client, skills_store):
+    resp = compile_(
+        client,
+        {
+            "name": "A",
+            "model": _MODEL,
+            "skills": ["ops-runbook", {"name": "triage", "version": 1}],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    markers = [
+        {"id": "r2", "name": "ops-runbook", "version": 2},
+        {"id": "t1", "name": "triage", "version": 1},
+    ]
+    assert body["component"]["config"]["dependencies"]["skills"] == markers
+    assert body["resolved"]["skills"] == markers
+    # Compile is scoped like agno's reads: no identity on this app → unscoped.
+    assert skills_store.scoped_seen == [None, None]
+
+
+def test_compile_pins_explicit_version(client, skills_store):
+    resp = compile_(
+        client, {"name": "A", "skills": [{"name": "ops-runbook", "version": 1}]}
+    )
+    assert resp.json()["component"]["config"]["dependencies"]["skills"] == [
+        {"id": "r1", "name": "ops-runbook", "version": 1}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("skills", "status", "fragment"),
+    [
+        (["nope"], 400, "skills: unknown skill 'nope'"),
+        ([{"name": "ops-runbook", "version": 9}], 400, "version 9"),
+        ([{"path": "./skills/x"}], 400, "skills: unresolved path"),
+        (["ops-runbook", {"name": "ops-runbook"}], 400, "listed twice"),
+        ([{"name": "a", "path": "./b"}], 422, ""),
+        ([{"path": "./b", "version": 1}], 422, ""),
+        ([{}], 422, ""),
+    ],
+)
+def test_compile_rejects_bad_skill_refs(client, skills_store, skills, status, fragment):
+    resp = compile_(client, {"name": "A", "skills": skills})
+    assert resp.status_code == status, resp.text
+    if fragment:
+        assert fragment in resp.json()["detail"]
+
+
+def test_merge_skills_replace_and_detach_without_touching_tools(client, skills_store):
+    base = compile_(
+        client, {"name": "B", "model": _MODEL, "skills": ["triage"]}
+    ).json()["component"]["config"]
+    assert base["dependencies"]["skills"] == [
+        {"id": "t1", "name": "triage", "version": 1}
+    ]
+
+    swapped = compile_(client, {"skills": ["ops-runbook"]}, base=base).json()
+    deps = swapped["component"]["config"]["dependencies"]
+    assert deps["skills"] == [{"id": "r2", "name": "ops-runbook", "version": 2}]
+    assert deps["ibmi_toolsets"] == base["dependencies"]["ibmi_toolsets"]
+    assert swapped["resolved"]["skills"] == deps["skills"]
+
+    detached = compile_(client, {"skills": []}, base=base).json()
+    assert "skills" not in detached["component"]["config"]["dependencies"]
+
+    # A tools change keeps the skills the base carried.
+    retooled = compile_(
+        client, {"tools": {"toolsets": ["daily_health"]}}, base=base
+    ).json()
+    deps = retooled["component"]["config"]["dependencies"]
+    assert deps["ibmi_toolsets"] == ["daily_health"]
+    assert deps["skills"] == base["dependencies"]["skills"]
