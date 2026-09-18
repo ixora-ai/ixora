@@ -166,6 +166,7 @@ def test_engine(_postgres_url: str) -> Iterator[Engine]:
 _TRUNCATE_TABLES = (
     "system_connections",
     "api_keys",
+    "ixora_skills",
 )
 
 
@@ -177,9 +178,11 @@ def _bootstrap_ddl(engine: Engine) -> None:
     from agno.db.postgres import PostgresDb
 
     from auth.service import AuthService
+    from skills.store import ensure_skills_table
 
     # AuthService._ensure_table chains to ConnectionsService._ensure_table.
     AuthService(engine=engine)
+    ensure_skills_table(engine)
 
     # Bring agno's own tables up to the running agno version. Bound to
     # ``engine`` explicitly, never ``get_postgres_db()`` — the test tier must

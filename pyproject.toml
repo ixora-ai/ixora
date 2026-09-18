@@ -101,7 +101,7 @@ markers = [
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
-source = ["app", "auth", "config", "db", "learning", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context"]
+source = ["app", "auth", "config", "db", "learning", "skills", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context"]
 omit = [
   "*/__init__.py",
   "*/_archive/*",

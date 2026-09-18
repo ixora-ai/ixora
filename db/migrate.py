@@ -16,7 +16,8 @@ first ``create_agent_os``, so every table is current before AgentOS opens it.
 
 Every metadata table migrated is stamped in ``ai.agno_schema_versions`` and the
 vector DDL is ``IF NOT EXISTS``, so the call is a no-op on an already-migrated
-stack and re-runs only what previously failed.
+stack and re-runs only what previously failed. Ixora's own tables
+(``ixora_skills``) are created here too, with ``IF NOT EXISTS`` DDL.
 
 Not done here: ``PostgresDb.cleanup_legacy_runs_column()``. The v3.0.0 migration
 keeps the legacy ``agno_sessions.runs`` column as a backup on purpose — drop it
@@ -33,6 +34,7 @@ from agno.utils.log import log_info
 from agno.vectordb.pgvector import PgVector
 from sqlalchemy import text
 
+from db.engine import get_engine
 from db.session import get_postgres_db
 
 
@@ -53,6 +55,7 @@ def migrate_databases() -> None:
     # manager does against a sync ``PostgresDb`` is blocking SQLAlchemy anyway.
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(asyncio.run, _migrate_databases()).result()
+    ensure_ixora_tables()
 
 
 async def _migrate_databases() -> None:
@@ -73,6 +76,18 @@ async def _migrate_databases() -> None:
         vector_db = knowledge.vector_db
         if isinstance(vector_db, PgVector):
             migrate_vector_user_id(vector_db)
+
+
+def ensure_ixora_tables() -> None:
+    """Create Ixora-owned tables in the main database (idempotent DDL).
+
+    The auth tables create themselves on first use of their services; the
+    platform skills store is created here so a fresh stack has it before the
+    first ``/skills`` request or component load.
+    """
+    from skills.store import ensure_skills_table
+
+    ensure_skills_table(get_engine())
 
 
 def migrate_vector_user_id(vector_db: PgVector) -> None:
