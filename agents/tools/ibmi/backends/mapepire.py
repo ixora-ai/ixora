@@ -15,8 +15,9 @@ What this module owns:
 2. **Call → SQL** — the builtin server tools (``execute_sql``, ``validate_query``,
    ``list_schemas``, ``list_tables_in_schema``, ``get_table_columns``,
    ``describe_sql_object``) re-expressed as the catalog SQL the server runs;
-   YAML tools (``run_tool``) bound from their ``statement`` with ``:name``
-   markers converted to positional ``?`` binds.
+   YAML tools (``run_tool``) validated against their ``parameters`` spec
+   (:func:`validate_tool_parameters`) and bound from their ``statement`` with
+   ``:name`` markers converted to positional ``?`` binds.
 3. **QueryResult → Envelope** — success/failure normalized to the shared shape.
 
 SECURITY: no value is ever interpolated into SQL here — every caller-supplied
@@ -30,6 +31,7 @@ import functools
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -50,10 +52,10 @@ from mapepire import (
 )
 
 from ..envelope import (
+    PREFLIGHT_INVALID_INPUT,
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
-    RUNTIME_MCP_INVALID_PARAMS,
     RUNTIME_MCP_TOOL_NOT_FOUND,
     Envelope,
     Source,
@@ -168,16 +170,34 @@ def build_builtin_call(
 # ---------------------------------------------------------------------------
 
 
-def _coerce(value: Any, type_name: str | None, name: str) -> Any:
+_TRUE_WORDS = frozenset({"true", "1", "yes", "on", "y"})
+_FALSE_WORDS = frozenset({"false", "0", "no", "off", "n", ""})
+
+
+def _coerce_scalar(value: Any, type_name: str | None, name: str) -> Any:
+    """Coerce one value to its YAML type, mirroring the server's rules.
+
+    Booleans become ``1`` / ``0`` because that is what the JT400 driver
+    expects as a bind for a Db2 boolean-ish predicate.
+    """
     try:
         if type_name == "integer":
-            return int(value)
+            if isinstance(value, bool):
+                return int(value)
+            if isinstance(value, float):
+                return int(value)
+            return int(str(value).strip())
         if type_name == "float":
             return float(value)
         if type_name == "boolean":
             if isinstance(value, str):
-                return value.strip().lower() in ("true", "1", "yes")
-            return bool(value)
+                word = value.strip().lower()
+                if word in _TRUE_WORDS:
+                    return 1
+                if word in _FALSE_WORDS:
+                    return 0
+                raise ValueError(word)
+            return 1 if value else 0
         if type_name == "string":
             return str(value)
     except (TypeError, ValueError) as exc:
@@ -187,23 +207,112 @@ def _coerce(value: Any, type_name: str | None, name: str) -> Any:
     return value
 
 
-def _resolve_values(
+def _check_scalar(value: Any, definition: dict[str, Any], name: str) -> None:
+    """Enforce ``enum`` / ``min`` / ``max`` / ``minLength`` / ``maxLength`` / ``pattern``."""
+    enum = definition.get("enum")
+    if enum is not None and value not in enum:
+        raise ValueError(
+            f"parameter '{name}' must be one of {list(enum)}; got {value!r}"
+        )
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        lo, hi = definition.get("min"), definition.get("max")
+        if lo is not None and value < lo:
+            raise ValueError(f"parameter '{name}' must be >= {lo}; got {value!r}")
+        if hi is not None and value > hi:
+            raise ValueError(f"parameter '{name}' must be <= {hi}; got {value!r}")
+    if isinstance(value, str):
+        lo, hi = definition.get("minLength"), definition.get("maxLength")
+        if lo is not None and len(value) < lo:
+            raise ValueError(
+                f"parameter '{name}' must be at least {lo} characters; got {value!r}"
+            )
+        if hi is not None and len(value) > hi:
+            raise ValueError(
+                f"parameter '{name}' must be at most {hi} characters; got {len(value)}"
+            )
+        pattern = definition.get("pattern")
+        if pattern is not None:
+            try:
+                ok = re.search(pattern, value) is not None
+            except re.error as exc:
+                raise ValueError(
+                    f"parameter '{name}' has an invalid pattern in its YAML: {exc}"
+                ) from exc
+            if not ok:
+                raise ValueError(
+                    f"parameter '{name}' must match pattern {pattern!r}; got {value!r}"
+                )
+
+
+def _coerce_array(value: Any, definition: dict[str, Any], name: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise ValueError(
+            f"parameter '{name}' must be a JSON array; got {type(value).__name__}"
+        )
+    if not value:
+        raise ValueError(f"parameter '{name}' must not be an empty array")
+    lo, hi = definition.get("minLength"), definition.get("maxLength")
+    if lo is not None and len(value) < lo:
+        raise ValueError(
+            f"parameter '{name}' needs at least {lo} items; got {len(value)}"
+        )
+    if hi is not None and len(value) > hi:
+        raise ValueError(
+            f"parameter '{name}' allows at most {hi} items; got {len(value)}"
+        )
+    item_type = definition.get("itemType", "string")
+    item_def = {"enum": definition.get("enum")}
+    items: list[Any] = []
+    for item in value:
+        coerced = _coerce_scalar(item, item_type, name)
+        _check_scalar(coerced, item_def, name)
+        items.append(coerced)
+    return items
+
+
+def validate_tool_parameters(
     values: dict[str, Any], definitions: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Apply YAML defaults / required / type coercion to the supplied values."""
-    resolved = dict(values)
+    """Apply a YAML tool's parameter spec to the supplied values.
+
+    Mirrors the MCP server's parameter processor: unknown keys are rejected
+    (listing the declared names), ``default`` fills a missing value, a
+    missing *required* value is an error, a missing optional value with no
+    default binds ``""``, scalars are coerced to their declared type
+    (booleans to ``1``/``0``) and checked against ``enum`` / ``min`` /
+    ``max`` / ``minLength`` / ``maxLength`` / ``pattern``, and arrays are
+    validated item by item (``itemType``, count bounds, non-empty). Raises
+    :class:`ValueError` with a message the model can act on.
+    """
+    declared = [d["name"] for d in definitions if d.get("name")]
+    unknown = sorted(set(values) - set(declared))
+    if unknown:
+        raise ValueError(
+            f"unknown parameter(s) {unknown}; this tool declares {declared or 'none'}"
+        )
+    resolved: dict[str, Any] = {}
     for definition in definitions:
         name = definition.get("name")
         if not name:
             continue
-        if resolved.get(name) is None:
-            if "default" in definition:
-                resolved[name] = definition["default"]
+        value = values.get(name)
+        if value is None:
+            if "default" in definition and definition["default"] is not None:
+                value = definition["default"]
             elif definition.get("required"):
                 raise ValueError(f"required parameter '{name}' is missing")
             else:
+                resolved[name] = ""
                 continue
-        resolved[name] = _coerce(resolved[name], definition.get("type"), name)
+        type_name = definition.get("type")
+        if type_name == "array":
+            resolved[name] = _coerce_array(value, definition, name)
+            continue
+        if isinstance(value, list):
+            raise ValueError(f"parameter '{name}' is a {type_name}, not an array")
+        coerced = _coerce_scalar(value, type_name, name)
+        _check_scalar(coerced, definition, name)
+        resolved[name] = coerced
     return resolved
 
 
@@ -216,9 +325,12 @@ def bind_named_parameters(
 
     Markers inside single-quoted string literals are left alone; a name used
     twice is bound twice; a marker with no value is an error (so a typo in the
-    YAML never reaches Db2 as literal text).
+    YAML never reaches Db2 as literal text). An array value expands to one
+    ``?`` per item (``IN (:ids)`` → ``IN (?, ?, ?)``), as the server does.
     """
-    resolved = _resolve_values(values, definitions or [])
+    resolved = (
+        validate_tool_parameters(values, definitions) if definitions else dict(values)
+    )
     out: list[str] = []
     binds: list[Any] = []
     i, n = 0, len(statement)
@@ -243,8 +355,13 @@ def bind_named_parameters(
             name = statement[i + 1 : j]
             if name not in resolved:
                 raise ValueError(f"no value for parameter ':{name}'")
-            binds.append(resolved[name])
-            out.append("?")
+            value = resolved[name]
+            if isinstance(value, list):
+                binds.extend(value)
+                out.append(", ".join("?" for _ in value))
+            else:
+                binds.append(value)
+                out.append("?")
             i = j
             continue
         out.append(ch)
@@ -270,6 +387,13 @@ def _load_tools_file(path: str) -> dict[str, dict[str, Any]]:
     return dict(data.get("tools") or {})
 
 
+def _enabled(spec: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A spec with ``enabled: false`` is treated as absent, as the server does."""
+    if spec and spec.get("enabled") is False:
+        return None
+    return spec or None
+
+
 def find_yaml_tool(tool_name: str, run_context: Any) -> dict[str, Any] | None:
     """Locate a YAML tool's spec: the run's own tools first, then the repo's."""
     deps = getattr(run_context, "dependencies", None) if run_context else None
@@ -277,18 +401,20 @@ def find_yaml_tool(tool_name: str, run_context: Any) -> dict[str, Any] | None:
         inline = deps.get("ibmi_tools")
         if isinstance(inline, str) and inline:
             data = yaml.safe_load(inline) or {}
-            spec = (data.get("tools") or {}).get(tool_name)
+            spec = _enabled((data.get("tools") or {}).get(tool_name))
             if spec:
                 return spec
         tools_dir = deps.get("ibmi_tools_dir")
         if isinstance(tools_dir, str) and Path(tools_dir).is_dir():
             for path in sorted(Path(tools_dir).glob("*.y*ml")):
-                spec = _load_tools_file(str(path)).get(tool_name)
+                spec = _enabled(_load_tools_file(str(path)).get(tool_name))
                 if spec:
                     return spec
     source = _tool_sources().get(tool_name)
     if source:
-        return _load_tools_file(str(PROJECT_TOOLS_DIR / source)).get(tool_name)
+        return _enabled(
+            _load_tools_file(str(PROJECT_TOOLS_DIR / source)).get(tool_name)
+        )
     return None
 
 
@@ -355,8 +481,11 @@ class MapepireBackend(IBMiBackend):
                     str(spec["statement"]), params, list(spec.get("parameters") or [])
                 )
             except ValueError as exc:
+                # A parameter the model got wrong (or a YAML spec mistake): a
+                # Python-side rejection before any round trip, so it carries
+                # the PREFLIGHT_ prefix the model branches on.
                 return _error_envelope(
-                    label, RUNTIME_MCP_INVALID_PARAMS, str(exc), source=Source.RUNTIME
+                    label, PREFLIGHT_INVALID_INPUT, str(exc), source=Source.PREFLIGHT
                 )
         call = build_builtin_call(server_tool, params)
         if call is None:

@@ -162,3 +162,27 @@ def _load_schema() -> dict[str, Any] | None:
     if _CACHED_SCHEMA is None and SCHEMA_PATH.is_file():
         _CACHED_SCHEMA = __import__("json").loads(SCHEMA_PATH.read_text())
     return _CACHED_SCHEMA
+
+
+# ---------------------------------------------------------------------------
+# Parameter constraints the in-process backend enforces
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("yaml_file", _YAML_FILES, ids=_YAML_IDS)
+def test_parameter_patterns_compile(yaml_file: Path) -> None:
+    """Every ``pattern:`` is a valid Python regex (checked with ``re.search``)."""
+    import re
+
+    data = load_yaml(yaml_file)
+    for tool_name, tool in get_all_tools_from_yaml(data).items():
+        for param in tool.get("parameters") or []:
+            pattern = param.get("pattern")
+            if pattern is None:
+                continue
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                pytest.fail(
+                    f"{tool_name}.{param.get('name')}: bad pattern {pattern!r}: {exc}"
+                )

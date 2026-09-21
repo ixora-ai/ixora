@@ -88,6 +88,28 @@ class TestEdgeCases:
         toolsets, _ = parse_yaml_tools(tmp_path)
         assert toolsets["ts"]["tools"] == ["real_tool"]
 
+    def test_disabled_tools_stay_defined_but_leave_toolsets(
+        self, tmp_path: Path
+    ) -> None:
+        f = tmp_path / "x.yaml"
+        f.write_text(
+            "tools:\n"
+            "  on_tool:\n"
+            "    description: on\n"
+            "    statement: SELECT 1\n"
+            "  off_tool:\n"
+            "    enabled: false\n"
+            "    description: off\n"
+            "    statement: SELECT 2\n"
+            "toolsets:\n"
+            "  ts:\n"
+            "    tools: [on_tool, off_tool]\n"
+        )
+        toolsets, errors = parse_yaml_tools(tmp_path)
+        assert errors == []  # the reference is still valid
+        assert toolsets["ts"]["tools"] == ["on_tool"]
+        assert "off_tool" not in toolsets["ts"]["tool_metadata"]
+
     def test_duplicate_toolset_recorded(self, tmp_path: Path) -> None:
         body = (
             "tools:\n"

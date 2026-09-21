@@ -125,3 +125,16 @@ async def test_read_call_job_refuses_writes(live_server: DaemonServer) -> None:
     ).data
     await pool.close()
     assert info.value.sql_state, str(info.value)
+
+
+async def test_expanded_array_binds_reach_the_driver(live_server: DaemonServer) -> None:
+    """The driver accepts ``IN (?, ?)`` with one bind per item — the shape
+    ``bind_named_parameters`` produces for a YAML array parameter."""
+    pool = MapepirePool(live_server, max_size=1)
+    result = await pool.execute(
+        "SELECT SCHEMA_NAME FROM QSYS2.SYSSCHEMAS WHERE SCHEMA_NAME IN (?, ?) "
+        "ORDER BY SCHEMA_NAME",
+        ["QSYS2", "QIWS"],
+    )
+    await pool.close()
+    assert sorted(r["SCHEMA_NAME"] for r in result.data) == ["QIWS", "QSYS2"]

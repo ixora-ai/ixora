@@ -15,7 +15,7 @@ import pytest
 
 import agents.tools.ibmi.backends.mapepire as mp_mod
 from agents.tools.ibmi import (
-    RUNTIME_MCP_INVALID_PARAMS,
+    PREFLIGHT_INVALID_INPUT,
     RUNTIME_MCP_TOOL_NOT_FOUND,
     IBMiToolkit,
 )
@@ -197,7 +197,9 @@ async def test_run_tool_prefers_the_agent_inline_yaml(pool: _FakePool) -> None:
     env = await MapepireBackend().dispatch(
         "my_tool", {}, label="run_tool", run_context=ctx
     )
-    assert env.error_code == RUNTIME_MCP_INVALID_PARAMS
+    assert env.error_code == PREFLIGHT_INVALID_INPUT
+    assert env["ixora"]["source"] == "preflight"
+    assert "required parameter 'n'" in env["error"]["message"]
 
 
 async def test_run_tool_unknown_yaml_tool(pool: _FakePool) -> None:
@@ -230,9 +232,48 @@ def test_bind_applies_defaults_types_and_required() -> None:
     _, binds = bind_named_parameters(
         "VALUES (:limit, :flag, :who)", {"flag": "true", "who": 42}, defs
     )
-    assert binds == [100, True, "42"]
+    assert binds == [100, 1, "42"]  # booleans bind as 1/0, like the server
     with pytest.raises(ValueError, match="required parameter 'who'"):
         bind_named_parameters("VALUES :who", {}, defs)
+
+
+async def test_run_tool_expands_repo_array_parameter(pool: _FakePool) -> None:
+    tk = _toolkit(toolsets=["project_management"])
+    env = await tk.run_tool(
+        "find_project_team_members", {"project_ids": ["MA2100", "AD3100"]}
+    )
+    sql, binds = pool.calls[0]
+    assert "WHERE EPA.PROJNO IN (?, ?)" in sql
+    assert binds == ["MA2100", "AD3100"]
+    assert env.ok
+
+    env = await tk.run_tool("find_project_team_members", {"project_ids": "MA2100"})
+    assert env.error_code == PREFLIGHT_INVALID_INPUT
+    assert "JSON array" in env["error"]["message"]
+
+
+async def test_run_tool_rejects_unknown_parameter(pool: _FakePool) -> None:
+    tk = _toolkit(toolsets=["application_services"])
+    env = await tk.run_tool("list_commands", {"library": "QGPL"})
+    assert env.error_code == PREFLIGHT_INVALID_INPUT
+    assert "'library_filter'" in env["error"]["message"]
+    assert pool.calls == []
+
+
+async def test_disabled_inline_yaml_tool_is_not_found(pool: _FakePool) -> None:
+    inline = (
+        "tools:\n"
+        "  off_tool:\n"
+        "    enabled: false\n"
+        "    description: x\n"
+        "    statement: SELECT 1 FROM SYSIBM.SYSDUMMY1\n"
+    )
+    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
+    env = await MapepireBackend().dispatch(
+        "off_tool", {}, label="run_tool", run_context=ctx
+    )
+    assert env.error_code == RUNTIME_MCP_TOOL_NOT_FOUND
+    assert pool.calls == []
 
 
 # ---------------------------------------------------------------------

@@ -81,6 +81,10 @@ def parse_yaml_tools(
     parsed_files: list[tuple[Path, dict]] = []
     tool_meta_lookup: dict[str, dict[str, Any]] = {}
     defined_tools: set[str] = set()
+    # ``enabled: false`` tools stay *defined* (toolset references to them
+    # remain valid) but are dropped from every toolset's tool list and from
+    # the metadata index, so discovery and the scope gate never surface them.
+    disabled_tools: set[str] = set()
     for yaml_file in yaml_files:
         try:
             data = yaml.safe_load(yaml_file.read_text())
@@ -107,6 +111,9 @@ def parse_yaml_tools(
                 if not isinstance(tdef, dict):
                     continue
                 defined_tools.add(tname)
+                if tdef.get("enabled") is False:
+                    disabled_tools.add(tname)
+                    continue
                 meta: dict[str, Any] = {}
                 if "description" in tdef:
                     meta["description"] = tdef["description"]
@@ -143,6 +150,7 @@ def parse_yaml_tools(
                         f"tool '{t}' not defined in any YAML file"
                     )
 
+            tools_list = [t for t in tools_list if t not in disabled_tools]
             entry: dict[str, Any] = {
                 "tools": tools_list,
                 "source": yaml_file.name,
