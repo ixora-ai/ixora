@@ -12,7 +12,6 @@
 #
 #    Services:
 #      api          AgentOS API (ixora)
-#      mcp          IBM i MCP server
 #      system-ui    System UI (admin dashboard)
 #      opensearch   OpenSearch (RAG)
 #      rag          RAG API
@@ -20,7 +19,6 @@
 #
 #    Examples:
 #      ./scripts/railway_redeploy.sh api              # Redeploy API only
-#      ./scripts/railway_redeploy.sh mcp api          # Redeploy MCP + API
 #      ./scripts/railway_redeploy.sh all              # Redeploy everything
 #
 #    Options:
@@ -38,13 +36,12 @@ GREEN='\033[32m'
 RED='\033[31m'
 NC='\033[0m'
 
-ALL_SERVICES="mcp api system-ui opensearch rag"
+ALL_SERVICES="api system-ui opensearch rag"
 
 # Map friendly name → Railway service name
 railway_name() {
     case "$1" in
         api)        echo "ixora" ;;
-        mcp)        echo "ibmi-mcp-server" ;;
         system-ui)  echo "system-ui" ;;
         opensearch) echo "opensearch" ;;
         rag)        echo "rag-api" ;;

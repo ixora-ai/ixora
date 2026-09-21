@@ -7,12 +7,10 @@
 #    Usage:
 #      ./scripts/railway_env.sh              # Sync all services
 #      ./scripts/railway_env.sh api          # Sync API vars only
-#      ./scripts/railway_env.sh mcp          # Sync MCP server vars only
-#      ./scripts/railway_env.sh mcp api      # Sync MCP + API
+#      ./scripts/railway_env.sh api          # Sync API vars only
 #
 #    Services:
 #      api          AgentOS API (ixora)
-#      mcp          IBM i MCP server
 #      system-ui    System UI (admin dashboard)
 #      opensearch   OpenSearch (RAG)
 #      all          All services (default)
@@ -40,7 +38,6 @@ NC='\033[0m'
 railway_name() {
     case "$1" in
         api)        echo "ixora" ;;
-        mcp)        echo "ibmi-mcp-server" ;;
         system-ui)  echo "system-ui" ;;
         opensearch) echo "opensearch" ;;
         rag)        echo "rag-api" ;;
@@ -69,7 +66,7 @@ for arg in "$@"; do
             rname=$(railway_name "$arg")
             if [[ -z "$rname" ]]; then
                 echo -e "${RED}Unknown service: ${arg}${NC}"
-                echo "Available: api mcp system-ui opensearch rag all"
+                echo "Available: api system-ui opensearch rag all"
                 exit 1
             fi
             FILTER="$FILTER $arg"

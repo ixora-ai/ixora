@@ -3,12 +3,11 @@
 Setup Multi-User IBM i Authentication
 ======================================
 
-One-command setup for multi-user MCP auth. Generates all required keys,
-updates .env, and prints next steps.
+One-command setup for multi-user IBM i auth: generates the credential
+encryption key and a master API key, updates .env, and prints next steps.
 
 Usage:
     uv run setup-auth
-    uv run setup-auth --rsa-bits 4096
     uv run setup-auth --env-file .env.production
     uv run setup-auth --railway          # Output Railway CLI commands
 """
@@ -16,61 +15,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import base64
-import subprocess
 import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-SECRETS_DIR = PROJECT_ROOT / "secrets"
 DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
-
-
-def generate_rsa_keypair(bits: int = 2048) -> tuple[Path, Path]:
-    """Generate RSA keypair in secrets/ directory."""
-    SECRETS_DIR.mkdir(mode=0o700, exist_ok=True)
-
-    private_key = SECRETS_DIR / "private.pem"
-    public_key = SECRETS_DIR / "public.pem"
-
-    if private_key.exists() and public_key.exists():
-        print(f"  RSA keypair already exists in {SECRETS_DIR}/")
-        return private_key, public_key
-
-    print(f"  Generating {bits}-bit RSA keypair...")
-    subprocess.run(
-        [
-            "openssl",
-            "genpkey",
-            "-algorithm",
-            "RSA",
-            "-out",
-            str(private_key),
-            "-pkeyopt",
-            f"rsa_keygen_bits:{bits}",
-        ],
-        check=True,
-        capture_output=True,
-    )
-    subprocess.run(
-        [
-            "openssl",
-            "rsa",
-            "-pubout",
-            "-in",
-            str(private_key),
-            "-out",
-            str(public_key),
-        ],
-        check=True,
-        capture_output=True,
-    )
-
-    private_key.chmod(0o600)
-    public_key.chmod(0o644)
-    print(f"  Private key: {private_key}")
-    print(f"  Public key:  {public_key}")
-    return private_key, public_key
 
 
 def generate_fernet_key() -> str:
@@ -151,12 +100,6 @@ def main() -> None:
         description="Setup multi-user IBM i authentication for Ixora",
     )
     parser.add_argument(
-        "--rsa-bits",
-        type=int,
-        default=2048,
-        help="RSA key size in bits (default: 2048)",
-    )
-    parser.add_argument(
         "--env-file",
         type=Path,
         default=DEFAULT_ENV_FILE,
@@ -170,7 +113,7 @@ def main() -> None:
     parser.add_argument(
         "--railway",
         action="store_true",
-        help="Output base64-encoded RSA keys and Railway CLI commands for deployment",
+        help="Output Railway CLI commands for deployment",
     )
     args = parser.parse_args()
 
@@ -181,13 +124,8 @@ def main() -> None:
     print("=" * 60)
     print()
 
-    # 1. RSA keypair
-    print("[1/3] RSA Keypair (MCP server credential exchange)")
-    generate_rsa_keypair(args.rsa_bits)
-    print()
-
-    # 2. Fernet encryption key
-    print("[2/3] Fernet Encryption Key (credential storage)")
+    # 1. Fernet encryption key
+    print("[1/2] Fernet Encryption Key (credential storage)")
     try:
         encryption_key = generate_fernet_key()
         print(f"  Generated: {encryption_key[:20]}...")
@@ -197,8 +135,8 @@ def main() -> None:
         sys.exit(1)
     print()
 
-    # 3. Master API key
-    print("[3/3] Master API Key")
+    # 2. Master API key
+    print("[2/2] Master API Key")
     existing_env = read_env_file(env_file)
     if existing_env.get("AUTH_MASTER_KEY"):
         master_key = existing_env["AUTH_MASTER_KEY"]
@@ -213,9 +151,6 @@ def main() -> None:
         "AUTH_ENABLED": "true",
         "AUTH_MASTER_KEY": master_key,
         "MCP_AUTH_MODE": "ibmi",
-        "IBMI_HTTP_AUTH_ENABLED": "true",
-        "IBMI_AUTH_KEY_ID": "ixora",
-        "IBMI_AUTH_ALLOW_HTTP": "true",
         "AUTH_ENCRYPTION_KEY": encryption_key,
     }
 
@@ -258,51 +193,23 @@ def main() -> None:
     print("=" * 60)
 
     if args.railway:
-        # Base64-encode the RSA keys for Railway env vars
-        private_key_path = SECRETS_DIR / "private.pem"
-        public_key_path = SECRETS_DIR / "public.pem"
-        private_b64 = base64.b64encode(private_key_path.read_bytes()).decode()
-        public_b64 = base64.b64encode(public_key_path.read_bytes()).decode()
-
         print()
         print("=" * 60)
         print("Railway Deployment Commands")
         print("=" * 60)
         print()
-        print("Set these in your .env (or export before running railway_up.sh):")
-        print()
-        print(f"  IBMI_AUTH_PRIVATE_KEY_B64={private_b64}")
-        print(f"  IBMI_AUTH_PUBLIC_KEY_B64={public_b64}")
-        print("  MCP_AUTH_MODE=ibmi")
-        print(f"  AUTH_ENCRYPTION_KEY={encryption_key}")
-        print("  IBMI_AUTH_KEY_ID=ixora")
-        print()
-        print("── MCP Server (ibmi-mcp-server) ──")
-        print()
-        print("  railway variables --set \\")
-        print('    "IBMI_HTTP_AUTH_ENABLED=true" \\')
-        print('    "IBMI_AUTH_KEY_ID=ixora" \\')
-        print('    "IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem" \\')
-        print('    "IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem" \\')
-        print('    "IBMI_AUTH_ALLOW_HTTP=true" \\')
-        print(f'    "IBMI_AUTH_PRIVATE_KEY_B64={private_b64}" \\')
-        print(f'    "IBMI_AUTH_PUBLIC_KEY_B64={public_b64}" \\')
-        print("    --service ibmi-mcp-server")
-        print()
         print("── API Server (ixora) ──")
         print()
         print("  railway variables --set \\")
+        print('    "AUTH_ENABLED=true" \\')
+        print(f'    "AUTH_MASTER_KEY={master_key}" \\')
         print('    "MCP_AUTH_MODE=ibmi" \\')
         print(f'    "AUTH_ENCRYPTION_KEY={encryption_key}" \\')
-        print('    "IBMI_AUTH_KEY_ID=ixora" \\')
-        print(
-            "    'MCP_UPSTREAM_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010' \\"
-        )
         print("    --service ixora")
         print()
         print("── Redeploy ──")
         print()
-        print("  ./scripts/railway_redeploy.sh mcp api")
+        print("  ./scripts/railway_redeploy.sh api")
         print()
     else:
         print()
@@ -322,7 +229,7 @@ def main() -> None:
         print("     uv run connections test <connection-id>")
         print()
         print("  4. Start using agents — they will automatically use your")
-        print("     default IBM i connection for MCP tool calls.")
+        print("     default IBM i connection for every IBM i tool call.")
         print()
         print("  For more details, see auth/README.md")
 

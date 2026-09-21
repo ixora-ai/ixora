@@ -170,7 +170,7 @@ if [[ "$SKIP_TEST" != "true" ]]; then
     else
         echo "Connection test: FAILED — ${MESSAGE}" >&2
         echo "The connection was registered but could not authenticate." >&2
-        echo "Check your credentials and ensure the MCP server is configured for auth." >&2
+        echo "Check the host, port, user and password; the API opens the IBM i job directly." >&2
         exit 1
     fi
 fi

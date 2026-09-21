@@ -1,6 +1,0 @@
-ARG MCP_SERVER_VERSION=v0.5.1
-FROM ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION}
-
-# Copy custom Ixora tool definitions into the MCP server's tools directory
-COPY tools/*.yaml /usr/src/app/tools/
-COPY tools/toolsets.json /usr/src/app/tools/

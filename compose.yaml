@@ -39,54 +39,6 @@ services:
     networks:
       - agentos
 
-  ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.5.1}
-    container_name: ibmi-mcp-server
-    restart: unless-stopped
-    ports:
-      - "3010:3010"
-    networks:
-      - agentos
-    env_file:
-      - .env
-    environment:
-      - MCP_TRANSPORT_TYPE=http
-      - MCP_SESSION_MODE=stateless
-      - YAML_AUTO_RELOAD=true
-      - TOOLS_YAML_PATH=/usr/src/app/tools
-      - YAML_ALLOW_DUPLICATE_SOURCES=true
-      - IBMI_ENABLE_EXECUTE_SQL=true
-      # Read-only by default: force a read-call JDBC connection (SELECT and
-      # stored-procedure CALL only, no direct INSERT/UPDATE/DELETE) across every
-      # source. The server env-merges DB2i_JDBC_OPTIONS over each YAML source
-      # (env wins), so this applies fleet-wide without editing tools/*.yaml.
-      # Override in .env (e.g. DB2i_JDBC_OPTIONS='access=all') to allow writes.
-      - DB2i_JDBC_OPTIONS=${DB2i_JDBC_OPTIONS:-access=read call}
-      - MCP_RATE_LIMIT_ENABLED=true
-      - MCP_RATE_LIMIT_MAX_REQUESTS=5000
-      - MCP_RATE_LIMIT_WINDOW_MS=60000
-      - MCP_RATE_LIMIT_SKIP_DEV=true
-      - MCP_POOL_QUERY_TIMEOUT_MS=${MCP_POOL_QUERY_TIMEOUT_MS:-120000}
-      # Auth disabled by default; use --profile auth to enable
-      - IBMI_ENABLE_DEFAULT_TOOLS=true
-      - MCP_AUTH_MODE=none
-      - IBMI_HTTP_AUTH_ENABLED=false
-      - IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}
-      - IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem
-      - IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem
-      - IBMI_AUTH_ALLOW_HTTP=${IBMI_AUTH_ALLOW_HTTP:-true}
-      - IBMI_AUTH_TOKEN_EXPIRY_SECONDS=${IBMI_AUTH_TOKEN_EXPIRY_SECONDS:-3600}
-      - IBMI_AUTH_MAX_CONCURRENT_SESSIONS=${IBMI_AUTH_MAX_CONCURRENT_SESSIONS:-100}
-    volumes:
-      - ./tools:/usr/src/app/tools:rw
-      - ./secrets:/secrets:ro
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3010/healthz').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      start_period: 3s
-
   # ---------------------------------------------------------------------------
   # API + UI (always starts)
   # ---------------------------------------------------------------------------
@@ -96,8 +48,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-v0.5.1}
     image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
     # Hot reload is opt-in via the UVICORN_RELOAD env entry below, not a
     # `--reload` flag here — uvicorn's CLI reads it from the environment.
@@ -111,19 +61,6 @@ services:
       - type: bind
         source: ${HOME}/.ixora/user_tools
         target: /data/user_tools
-        bind:
-          create_host_path: true
-      # ---- v1.1 Phase 4 — IBM i CLI credential path ----
-      # Host ~/.ibmi/config.yaml is mounted read-only for the bundled
-      # `ibmi` binary. Vestigial now that the IBM i toolkit runs through
-      # the MCP server — removed together with the binary in a follow-up.
-      # The target is /app/.ibmi because the container runs as the `app`
-      # user with HOME=/app. Host dir is created if missing so fresh
-      # clones do not fail the mount.
-      - type: bind
-        source: ${HOME}/.ibmi
-        target: /app/.ibmi
-        read_only: true
         bind:
           create_host_path: true
     env_file:
@@ -148,7 +85,6 @@ services:
       WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-${UVICORN_RELOAD:+true}}
       AUTH_ENABLED: "false"
       MCP_AUTH_MODE: "none"
-      IBMI_HTTP_AUTH_ENABLED: "false"
       DB_HOST: agentos-db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ai}
@@ -161,7 +97,6 @@ services:
       PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
       RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
-      MCP_URL: http://ibmi-mcp-server:3010/mcp
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
       A2A_INTERFACE: "${A2A_INTERFACE:-false}"
       # Agent builder feature flag (local only). Enabled by default; set to
@@ -171,22 +106,14 @@ services:
       DB2i_USER: ${DB2i_USER:-}
       DB2i_PASS: ${DB2i_PASS:-}
       DB2_PORT: ${DB2_PORT:-8076}
-      # Read-only floor for the in-process Mapepire backend (same value the
-      # MCP server applies to its pools; see the note on that service).
+      # Read-only floor for every IBM i job the API opens (SELECT and
+      # stored-procedure CALL only, no direct INSERT/UPDATE/DELETE). Override
+      # in .env (e.g. DB2i_JDBC_OPTIONS='access=all') to allow writes; that
+      # also switches off the toolkit's statement gates (HITL remains).
       DB2i_JDBC_OPTIONS: ${DB2i_JDBC_OPTIONS:-access=read call}
-      # IBM i CLI credentials (env var fallback for the bundled `ibmi`
-      # binary when ~/.ibmi/config.yaml is unavailable). IBMI_SYSTEM selects
-      # a named system from the mounted config; if unset, the CLI uses its
-      # default. Vestigial alongside the binary — see the mount note above.
-      IBMI_SYSTEM: "${IBMI_SYSTEM:-}"
-      IBMI_HOST: "${IBMI_HOST:-}"
-      IBMI_USER: "${IBMI_USER:-}"
-      IBMI_PASS: "${IBMI_PASS:-}"
     depends_on:
       agentos-db:
         condition: service_started
-      ibmi-mcp-server:
-        condition: service_healthy
     healthcheck:
       # Same probe the ixora-cli stack template ships (the runtime image has
       # no curl). Surfaces a hung API as `(unhealthy)` in `docker ps` and
@@ -271,12 +198,9 @@ services:
       PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
       RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
-      MCP_URL: http://ibmi-mcp-server:3010/mcp
     depends_on:
       agentos-db:
         condition: service_started
-      ibmi-mcp-server:
-        condition: service_healthy
     healthcheck:
       # multi_main serves /healthz, not /health.
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=3).getcode()==200 else 1)\""]

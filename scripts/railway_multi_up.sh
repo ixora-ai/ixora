@@ -80,57 +80,6 @@ echo ""
 echo -e "${DIM}Waiting 10s for database...${NC}"
 sleep 10
 
-# ── Deploy MCP server service ──────────────────────────────────────────────
-echo ""
-echo -e "${BOLD}Creating MCP server service...${NC}"
-echo ""
-
-MCP_VARS=(
-    # Build
-    --variables "RAILWAY_DOCKERFILE_PATH=Dockerfile.mcp"
-
-    # IBM i connection
-    --variables "DB2i_HOST=${DB2i_HOST}"
-    --variables "DB2i_USER=${DB2i_USER:-${USER}}"
-    --variables "DB2i_PASS=${DB2i_PASS}"
-    --variables "DB2_PORT=${DB2_PORT:-8076}"
-
-    # MCP server config
-    --variables "MCP_TRANSPORT_TYPE=http"
-    --variables "MCP_SESSION_MODE=stateless"
-    --variables "TOOLS_YAML_PATH=/usr/src/app/tools"
-    --variables "YAML_ALLOW_DUPLICATE_SOURCES=true"
-    --variables "IBMI_ENABLE_EXECUTE_SQL=true"
-    --variables "IBMI_ENABLE_DEFAULT_TOOLS=true"
-    --variables "MCP_RATE_LIMIT_ENABLED=true"
-    --variables "MCP_RATE_LIMIT_MAX_REQUESTS=5000"
-    --variables "MCP_RATE_LIMIT_WINDOW_MS=60000"
-    --variables "LOG_LEVEL=error"
-)
-
-# Optional: Multi-user IBM i auth (per-request credentials)
-if [[ "$MCP_AUTH_MODE" = "ibmi" ]]; then
-    MCP_VARS+=(--variables "IBMI_HTTP_AUTH_ENABLED=true")
-    MCP_VARS+=(--variables "IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}")
-    MCP_VARS+=(--variables "IBMI_AUTH_PRIVATE_KEY_PATH=/secrets/private.pem")
-    MCP_VARS+=(--variables "IBMI_AUTH_PUBLIC_KEY_PATH=/secrets/public.pem")
-    MCP_VARS+=(--variables "IBMI_AUTH_ALLOW_HTTP=true")
-    MCP_VARS+=(--variables "IBMI_AUTH_PRIVATE_KEY_B64=${IBMI_AUTH_PRIVATE_KEY_B64}")
-    MCP_VARS+=(--variables "IBMI_AUTH_PUBLIC_KEY_B64=${IBMI_AUTH_PUBLIC_KEY_B64}")
-    echo -e "${DIM}MCP server configured for multi-user auth${NC}"
-fi
-
-railway add --service ibmi-mcp-server "${MCP_VARS[@]}"
-
-echo ""
-echo -e "${BOLD}Deploying MCP server...${NC}"
-echo ""
-railway up --service ibmi-mcp-server -d
-
-echo ""
-echo -e "${DIM}Waiting 15s for MCP server...${NC}"
-sleep 15
-
 # ── Deploy OpenSearch + RAG API (optional) ─────────────────────────────────
 if [[ "$DEPLOY_RAG" = "true" ]]; then
     echo ""
@@ -198,9 +147,13 @@ API_VARS=(
     --variables "DB_DRIVER=postgresql+psycopg"
     --variables "WAIT_FOR_DB=True"
 
-    # MCP server (Railway service reference)
-    --variables 'MCP_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010/mcp'
-    --variables 'MCP_UPSTREAM_URL=http://${{ibmi-mcp-server.RAILWAY_PRIVATE_DOMAIN}}:3010'
+    # IBM i connection (the API opens Mapepire jobs directly)
+    --variables "DB2i_HOST=${DB2i_HOST}"
+    --variables "DB2i_USER=${DB2i_USER:-${USER}}"
+    --variables "DB2i_PASS=${DB2i_PASS}"
+    --variables "DB2_PORT=${DB2_PORT:-8076}"
+    --variables "DB2i_JDBC_OPTIONS=${DB2i_JDBC_OPTIONS:-access=read call}"
+
 
     # API keys
     --variables "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"
@@ -231,7 +184,6 @@ fi
 if [[ "$MCP_AUTH_MODE" = "ibmi" ]]; then
     API_VARS+=(--variables "MCP_AUTH_MODE=ibmi")
     API_VARS+=(--variables "AUTH_ENCRYPTION_KEY=${AUTH_ENCRYPTION_KEY}")
-    API_VARS+=(--variables "IBMI_AUTH_KEY_ID=${IBMI_AUTH_KEY_ID:-ixora}")
     echo -e "${DIM}API configured for multi-user IBM i auth${NC}"
 fi
 
@@ -304,7 +256,6 @@ echo -e "${DIM}  GET /instances        → List all mounted instances${NC}"
 echo -e "${DIM}  GET /full/agents      → Full deployment agents${NC}"
 echo ""
 echo -e "${DIM}Logs:${NC}"
-echo -e "${DIM}  railway logs --service ibmi-mcp-server${NC}"
 echo -e "${DIM}  railway logs --service ixora${NC}"
 if [[ "$DEPLOY_SYSTEM_UI" = "true" ]]; then
     echo -e "${DIM}  railway logs --service system-ui${NC}"
