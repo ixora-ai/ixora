@@ -29,6 +29,28 @@ class ToolSettings(BaseSettings):
     ibmi_backend: Literal["mcp", "cli", "mapepire"] = Field(
         default="mcp", alias="IBMI_TOOLKIT_BACKEND"
     )
+    # JDBC properties for every IBM i job the in-process Mapepire backend
+    # opens (same name and format the MCP server reads). ``access=read call``
+    # is the read-only floor: SELECT plus stored-procedure CALL, no direct
+    # INSERT/UPDATE/DELETE, enforced by the JDBC driver itself. Setting
+    # ``access=all`` also switches off the toolkit's statement-type gates,
+    # leaving HITL confirmation as the only brake on writes.
+    db2i_jdbc_options: str = Field(
+        default="access=read call", alias="DB2i_JDBC_OPTIONS"
+    )
+
+    @property
+    def jdbc_options(self) -> dict[str, str]:
+        """``DB2i_JDBC_OPTIONS`` parsed into a mapping (``key=value;...``)."""
+        from mapepire import parse_jdbc_options
+
+        return parse_jdbc_options(self.db2i_jdbc_options)
+
+    @property
+    def ibmi_read_only(self) -> bool:
+        """True unless the operator opened the JDBC job for writes (``access=all``)."""
+        access = self.jdbc_options.get("access", "read call").strip().lower()
+        return access in ("read only", "read call")
 
     rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")
     rag_timeout: int = Field(default=30, alias="RAG_API_TIMEOUT")

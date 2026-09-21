@@ -25,6 +25,7 @@ from agents.tools.ibmi.backends.mapepire import (
     build_builtin_call,
 )
 from agents.tools.ibmi.envelope import (
+    PREFLIGHT_READ_ONLY_VIOLATION,
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
@@ -45,6 +46,7 @@ from mapepire import (
 class _FakePool:
     def __init__(self) -> None:
         self.calls: list[tuple[str, list[Any] | None]] = []
+        self.pool_kwargs: dict[str, Any] = {}
         self.rows: list[dict[str, Any]] = [{"A": 1, "B": None}]
         self.raises: Exception | None = None
         self.output_parms: list[dict[str, Any]] | None = None
@@ -76,7 +78,12 @@ class _FakePool:
 @pytest.fixture
 def pool(monkeypatch: pytest.MonkeyPatch) -> _FakePool:
     fake = _FakePool()
-    monkeypatch.setattr(mp_mod, "get_pool", lambda server, **kw: fake)
+
+    def _get_pool(server: Any, **kw: Any) -> _FakePool:
+        fake.pool_kwargs = kw
+        return fake
+
+    monkeypatch.setattr(mp_mod, "get_pool", _get_pool)
     monkeypatch.setenv("DB2i_HOST", "ibmi.example")
     monkeypatch.setenv("DB2i_USER", "u")
     monkeypatch.setenv("DB2i_PASS", "p")
@@ -281,3 +288,80 @@ async def test_output_parms_surface_in_meta(pool: _FakePool) -> None:
     pool.output_parms = [{"index": 1, "name": "OUT1", "value": "x"}]
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
     assert env["meta"]["output_parms"] == pool.output_parms
+
+
+# ---------------------------------------------------------------------
+# §E  read-only floor
+# ---------------------------------------------------------------------
+
+
+async def test_pool_opens_with_the_read_only_jdbc_floor(pool: _FakePool) -> None:
+    await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert pool.pool_kwargs["jdbc_options"] == {"access": "read call"}
+
+
+@pytest.mark.parametrize(
+    "statement",
+    ["DELETE FROM QIWS.QCUSTCDT", "UPDATE QIWS.QCUSTCDT SET A = 1", "SET SCHEMA QIWS"],
+)
+async def test_non_query_is_refused_before_any_round_trip(
+    pool: _FakePool, statement: str
+) -> None:
+    tk = _toolkit()
+    for method in (tk.run_sql, tk.validate_and_run_sql):
+        env = await method(statement)
+        assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+        assert env["ixora"]["source"] == "preflight"
+    assert pool.calls == []
+
+
+async def test_parser_statement_type_gate_after_validate(pool: _FakePool) -> None:
+    # Lexically a query, but PARSE_STATEMENT says otherwise (e.g. a SELECT
+    # that the parser folds into a DML statement type).
+    pool.rows = [
+        {"NAME_TYPE": "TABLE", "NAME": "QCUSTCDT", "SQL_STATEMENT_TYPE": "DELETE"}
+    ]
+    env = await _toolkit().validate_and_run_sql("SELECT 1 FROM QIWS.QCUSTCDT")
+    assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+    assert env["error"]["details"] == {"statement_types": ["DELETE"]}
+    assert len(pool.calls) == 1  # validate ran, execute did not
+
+
+async def test_query_type_passes_the_parser_gate(pool: _FakePool) -> None:
+    pool.rows = [
+        {"NAME_TYPE": "TABLE", "NAME": "QCUSTCDT", "SQL_STATEMENT_TYPE": "QUERY"}
+    ]
+    env = await _toolkit().validate_and_run_sql("SELECT 1 FROM QIWS.QCUSTCDT")
+    assert env.ok
+    assert len(pool.calls) == 2
+
+
+async def test_run_tool_gates_the_bound_yaml_statement(pool: _FakePool) -> None:
+    inline = (
+        "tools:\n"
+        "  zap:\n"
+        "    source: default\n"
+        "    description: x\n"
+        "    parameters:\n"
+        "      - name: n\n"
+        "        type: integer\n"
+        "    statement: UPDATE T SET A = 0 WHERE N = :n\n"
+    )
+    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
+    env = await MapepireBackend().dispatch(
+        "zap", {"n": 1}, label="run_tool", run_context=ctx
+    )
+    assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+    assert pool.calls == []
+
+
+async def test_access_all_opens_the_job_and_drops_the_gates(
+    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings.tools, "db2i_jdbc_options", "access=all")
+    env = await _toolkit().run_sql("DELETE FROM QIWS.QCUSTCDT")
+    assert env.ok
+    assert pool.calls == [("DELETE FROM QIWS.QCUSTCDT", None)]
+    assert pool.pool_kwargs["jdbc_options"] == {"access": "all"}

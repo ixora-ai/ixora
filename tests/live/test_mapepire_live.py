@@ -95,3 +95,33 @@ async def test_sql_error_keeps_the_job(live_server: DaemonServer) -> None:
     assert pool.size == 1
     assert (await pool.execute("VALUES 4")).data
     await pool.close()
+
+
+async def test_parse_statement_types_select_vs_delete(
+    live_server: DaemonServer,
+) -> None:
+    """Pins the SQL_STATEMENT_TYPE values the read-only gate relies on."""
+    parse = (
+        "SELECT DISTINCT SQL_STATEMENT_TYPE FROM TABLE(QSYS2.PARSE_STATEMENT("
+        "SQL_STATEMENT => ?, NAMING => '*SQL', DECIMAL_POINT => '*PERIOD', "
+        "SQL_STRING_DELIMITER => '*APOSTSQL')) AS P"
+    )
+    pool = MapepirePool(live_server, max_size=1)
+    select = await pool.execute(parse, ["SELECT * FROM QIWS.QCUSTCDT"])
+    delete = await pool.execute(parse, ["DELETE FROM QIWS.QCUSTCDT"])
+    await pool.close()
+    assert [r["SQL_STATEMENT_TYPE"] for r in select.data] == ["QUERY"]
+    assert [r["SQL_STATEMENT_TYPE"] for r in delete.data] != ["QUERY"]
+
+
+async def test_read_call_job_refuses_writes(live_server: DaemonServer) -> None:
+    """``access=read call`` is enforced by the driver, not just our gate."""
+    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    with pytest.raises(MapepireQueryError) as info:
+        await pool.execute("INSERT INTO QTEMP.IXORA_RO_PROBE VALUES (1)")
+    # CALL still works under read call (needed by describe / run_cl).
+    assert (
+        await pool.execute("SELECT QSYS2.QCMDEXC('DSPLIBL') FROM SYSIBM.SYSDUMMY1")
+    ).data
+    await pool.close()
+    assert info.value.sql_state, str(info.value)

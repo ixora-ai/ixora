@@ -38,6 +38,7 @@ import yaml
 
 from agents.config import PROJECT_TOOLS_DIR
 from auth.context import MCP_AUTH_MODE, mcp_ibmi_credentials
+from config import settings
 from mapepire import (
     DaemonServer,
     MapepireAuthError,
@@ -59,6 +60,7 @@ from ..envelope import (
     _error_envelope,
     elapsed_ms_since,
 )
+from ..preflight import require_read_only_sql
 from .base import IBMiBackend
 
 logger = logging.getLogger(__name__)
@@ -388,8 +390,18 @@ class MapepireBackend(IBMiBackend):
         if isinstance(built, Envelope):
             return built
         sql, binds = built
+        # Read-only floor on the SQL that will actually run. ``run_sql`` was
+        # already gated on the raw statement; ``run_tool`` is gated here on the
+        # bound YAML statement (an agent's inline YAML is not curated).
+        if label in ("run_sql", "run_tool") and settings.tools.ibmi_read_only:
+            err = require_read_only_sql(sql)
+            if err is not None:
+                return err.to_envelope(label)
         pool = get_pool(
-            server, max_size=self._max_pool_size, request_timeout=self._request_timeout
+            server,
+            jdbc_options=settings.tools.jdbc_options or None,
+            max_size=self._max_pool_size,
+            request_timeout=self._request_timeout,
         )
         try:
             result = await pool.execute(

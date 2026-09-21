@@ -57,6 +57,7 @@ from .preflight import (
     require_identifier,
     require_inquiry_verb,
     require_nonempty,
+    require_read_only_sql,
     require_toolset_scope,
     split_object_name,
 )
@@ -413,7 +414,9 @@ class IBMiToolkit(MCPTools):
         Returns:
             Envelope with rows on success or a canonical error on failure.
         """
-        err = require_nonempty(statement, "statement")
+        err = require_nonempty(statement, "statement") or self._read_only_gate(
+            statement
+        )
         if err is not None:
             return err.to_envelope("run_sql")
         return await self._dispatch(
@@ -424,7 +427,10 @@ class IBMiToolkit(MCPTools):
         """Validate a SQL statement and execute it if valid (read-only).
 
         Runs :meth:`validate_sql` first; if validation fails, returns that
-        envelope unchanged and skips execution. Requires user confirmation.
+        envelope unchanged and skips execution. Under the read-only floor the
+        statement must be a single query: a lexical check runs before the
+        parse, and the parser's ``SQL_STATEMENT_TYPE`` is checked after it.
+        Requires user confirmation.
 
         Args:
             statement: The SQL statement to validate and execute.
@@ -433,12 +439,56 @@ class IBMiToolkit(MCPTools):
             Envelope with rows on success, the validation error envelope if
             validation fails, or a canonical error on dispatch failure.
         """
+        err = require_nonempty(statement, "statement") or self._read_only_gate(
+            statement
+        )
+        if err is not None:
+            return err.to_envelope("run_sql")
         validation = await self.validate_sql(statement)
         if not validation.ok:
             return validation
+        err = self._read_only_statement_type(validation)
+        if err is not None:
+            return err.to_envelope("run_sql")
         return await self._dispatch(
             "execute_sql", {"sql": statement}, envelope_tool="run_sql"
         )
+
+    @staticmethod
+    def _read_only_gate(statement: str) -> PreflightError | None:
+        if not settings.tools.ibmi_read_only:
+            return None
+        return require_read_only_sql(statement)
+
+    @staticmethod
+    def _read_only_statement_type(validation: Envelope) -> PreflightError | None:
+        """Reject a parsed statement whose type is not ``QUERY`` (read-only floor).
+
+        ``QSYS2.PARSE_STATEMENT`` tags every referenced object with the
+        statement's type; an object-less statement (``VALUES 1``) yields no
+        rows and passes, as the lexical gate already vetted it.
+        """
+        if not settings.tools.ibmi_read_only:
+            return None
+        data = validation.get("data")
+        rows = data.get("referenced_objects") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return None
+        types = {
+            str(r["SQL_STATEMENT_TYPE"]).upper()
+            for r in rows
+            if isinstance(r, dict) and r.get("SQL_STATEMENT_TYPE")
+        }
+        if types - {"QUERY"}:
+            return PreflightError(
+                code=PREFLIGHT_READ_ONLY_VIOLATION,
+                message=(
+                    "Read-only mode: the parser classified this statement as "
+                    f"{sorted(types - {'QUERY'})}; only queries may run."
+                ),
+                details={"statement_types": sorted(types)},
+            )
+        return None
 
     async def validate_sql(self, statement: str) -> Envelope:
         """Surface the objects a SQL statement references (syntactic parse).

@@ -1059,7 +1059,9 @@ async def test_validate_and_run_sql_validation_failure_skips_execute(
         [_fail("SQL_PARSE_ERROR", "syntax error near WHRE")]
     )
 
-    env = await toolkit.validate_and_run_sql("SELCT 1 WHRE 1=1")
+    # Passes the lexical read-only gate (first token SELECT); the server
+    # rejects the typo further in.
+    env = await toolkit.validate_and_run_sql("SELECT 1 WHRE 1=1")
 
     # Exactly ONE MCP call — execute path was short-circuited.
     assert len(toolkit.session.calls) == 1

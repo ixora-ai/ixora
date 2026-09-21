@@ -171,6 +171,9 @@ services:
       DB2i_USER: ${DB2i_USER:-}
       DB2i_PASS: ${DB2i_PASS:-}
       DB2_PORT: ${DB2_PORT:-8076}
+      # Read-only floor for the in-process Mapepire backend (same value the
+      # MCP server applies to its pools; see the note on that service).
+      DB2i_JDBC_OPTIONS: ${DB2i_JDBC_OPTIONS:-access=read call}
       # IBM i CLI credentials (env var fallback for the bundled `ibmi`
       # binary when ~/.ibmi/config.yaml is unavailable). IBMI_SYSTEM selects
       # a named system from the mounted config; if unset, the CLI uses its

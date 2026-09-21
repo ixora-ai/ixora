@@ -1,0 +1,68 @@
+"""``require_read_only_sql`` — the lexical half of the read-only floor."""
+
+from __future__ import annotations
+
+import pytest
+
+from agents.tools.ibmi.envelope import (
+    PREFLIGHT_INVALID_INPUT,
+    PREFLIGHT_READ_ONLY_VIOLATION,
+)
+from agents.tools.ibmi.preflight import MAX_SQL_LENGTH, require_read_only_sql
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT 1 FROM SYSIBM.SYSDUMMY1",
+        "select * from qiws.qcustcdt;",
+        "  \n WITH t AS (SELECT 1 AS n FROM SYSIBM.SYSDUMMY1) SELECT n FROM t",
+        "VALUES 1",
+        "-- leading comment\nSELECT 1 FROM SYSIBM.SYSDUMMY1",
+        "/* block\ncomment */ SELECT 1 FROM SYSIBM.SYSDUMMY1",
+        "(SELECT 1 FROM SYSIBM.SYSDUMMY1)",
+        "SELECT(1) FROM SYSIBM.SYSDUMMY1",
+        "SELECT 'a;b' FROM SYSIBM.SYSDUMMY1",
+        "SELECT * FROM T WHERE NAME = 'O''Brien'",
+        "SELECT QSYS2.QCMDEXC('DSPLIBL') FROM SYSIBM.SYSDUMMY1",
+    ],
+)
+def test_queries_pass(statement: str) -> None:
+    assert require_read_only_sql(statement) is None
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DELETE FROM QIWS.QCUSTCDT",
+        "delete from qiws.qcustcdt where 1=1",
+        "UPDATE QIWS.QCUSTCDT SET BALDUE = 0",
+        "INSERT INTO QIWS.QCUSTCDT VALUES (1)",
+        "CALL QSYS2.QCMDEXC('CLRPFM QIWS/QCUSTCDT')",
+        "SET SCHEMA QIWS",
+        "MERGE INTO T USING S ON 1=1 WHEN MATCHED THEN DELETE",
+        "CREATE TABLE QTEMP.X (A INT)",
+        "/* SELECT */ DROP TABLE QTEMP.X",
+        "-- SELECT\nTRUNCATE QIWS.QCUSTCDT",
+        "SELECT 1 FROM SYSIBM.SYSDUMMY1; DELETE FROM QIWS.QCUSTCDT",
+        "",
+        "   ",
+    ],
+)
+def test_non_queries_and_multi_statements_are_rejected(statement: str) -> None:
+    err = require_read_only_sql(statement)
+    assert err is not None
+    assert err.code == PREFLIGHT_READ_ONLY_VIOLATION
+
+
+def test_oversize_statement_is_invalid_input() -> None:
+    err = require_read_only_sql("SELECT " + "1," * MAX_SQL_LENGTH)
+    assert err is not None
+    assert err.code == PREFLIGHT_INVALID_INPUT
+    assert err.details == {"length": 7 + 2 * MAX_SQL_LENGTH, "max": MAX_SQL_LENGTH}
+
+
+def test_unterminated_comment_is_rejected() -> None:
+    err = require_read_only_sql("/* never closed SELECT 1")
+    assert err is not None
+    assert err.code == PREFLIGHT_READ_ONLY_VIOLATION

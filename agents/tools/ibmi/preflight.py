@@ -8,6 +8,7 @@ subprocess. The call site converts a non-None return into an
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,73 @@ from .envelope import (
 )
 
 _CL_INQUIRY_PREFIXES = ("DSP", "RTV", "PRT", "CHK")
+
+# Statement-level read-only gate. Mirrors the MCP server's execute_sql
+# guard (max length 10 000; only a query may run under read-only). The JDBC
+# ``access=read call`` job property is the real floor; this gate just fails
+# fast, before a round trip, with a code the model can act on.
+MAX_SQL_LENGTH = 10_000
+_READ_ONLY_FIRST_TOKENS = frozenset({"SELECT", "WITH", "VALUES"})
+
+
+def _strip_sql_prologue(statement: str) -> str:
+    """Drop leading whitespace, ``--`` / ``/* */`` comments, and opening parens."""
+    s = statement.lstrip()
+    while s:
+        if s.startswith("--"):
+            _, _, s = s.partition("\n")
+        elif s.startswith("/*"):
+            _, sep, s = s.partition("*/")
+            if not sep:
+                return ""
+        elif s.startswith("("):
+            s = s[1:]
+        else:
+            break
+        s = s.lstrip()
+    return s
+
+
+def require_read_only_sql(statement: str) -> PreflightError | None:
+    """Reject anything that is not a single query when the job is read-only.
+
+    Allowed first token: ``SELECT``, ``WITH``, ``VALUES``. Multi-statement
+    input (a ``;`` followed by more text) and statements over
+    :data:`MAX_SQL_LENGTH` are rejected too. Purely lexical on purpose: Db2
+    itself enforces ``access=read call`` on the job, so this is a fast,
+    explainable fail rather than the security boundary.
+    """
+    if len(statement) > MAX_SQL_LENGTH:
+        return PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message=f"statement exceeds {MAX_SQL_LENGTH} characters.",
+            details={"length": len(statement), "max": MAX_SQL_LENGTH},
+        )
+    body = _strip_sql_prologue(statement)
+    match = re.match(r"[A-Za-z_]+", body)
+    first = match.group(0).upper() if match else ""
+    if first not in _READ_ONLY_FIRST_TOKENS:
+        return PreflightError(
+            code=PREFLIGHT_READ_ONLY_VIOLATION,
+            message=(
+                "Read-only mode: only SELECT / WITH / VALUES statements may run "
+                f"(got {first or 'an empty statement'!r}). Data changes are not "
+                "permitted through this tool."
+            ),
+            details={"first_token": first},
+        )
+    head, sep, tail = body.rstrip().rstrip(";").partition(";")
+    if sep and tail.strip() and not _semicolon_inside_literal(head):
+        return PreflightError(
+            code=PREFLIGHT_READ_ONLY_VIOLATION,
+            message="Read-only mode: one statement per call (found a second ';').",
+        )
+    return None
+
+
+def _semicolon_inside_literal(head: str) -> bool:
+    """True when the first ``;`` sits inside an unterminated ``'...'`` literal."""
+    return head.count("'") % 2 == 1
 
 
 def require_nonempty(value: Any, field: str) -> PreflightError | None:

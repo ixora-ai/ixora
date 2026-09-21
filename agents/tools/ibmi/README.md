@@ -199,14 +199,30 @@ Enforced structurally, not by convention:
    against `{DSP, RTV, PRT, CHK}` and rejects control characters before dispatch.
    The server's `execute_sql` read-only check is purely syntactic, so this
    client-side gate is the real guard on QCMDEXC.
-3. **Small agent surface.** Only the toolkit's own methods are registered — the
+3. **Read-only SQL floor (mapepire backend).** Every IBM i job is opened with
+   the JDBC properties in `DB2i_JDBC_OPTIONS` (default `access=read call`:
+   SELECT plus stored-procedure CALL, no direct INSERT/UPDATE/DELETE), so the
+   driver itself refuses writes (JT400 answers `SQLSTATE 42505`, SQLCODE
+   `-99999`, "Connection authorization failure occurred"; verified live).
+   Ahead of that, `require_read_only_sql` in
+   [`preflight.py`](./preflight.py) fails fast on anything whose first token is
+   not `SELECT`/`WITH`/`VALUES`, on a second `;`-separated statement, and on
+   statements over 10 000 characters; `validate_and_run_sql` additionally
+   rejects a parsed `SQL_STATEMENT_TYPE` other than `QUERY`. `run_tool` applies
+   the lexical gate to the bound YAML statement, so an agent's inline YAML
+   cannot smuggle a write. Setting `DB2i_JDBC_OPTIONS=access=all` opens the job
+   for writes and switches both statement gates off; HITL confirmation on
+   `validate_and_run_sql` / `run_cl` is then the only brake. Note that Agno
+   collects the confirmation *before* the method runs, so a rejected write is
+   reported after the user approved it.
+4. **Small agent surface.** Only the toolkit's own methods are registered — the
    raw mutating server tools (`execute_sql`, `execute_cl_command`, …) are never
    agent-visible, so HITL is enforced at exactly the method the model calls.
    `run_tool` additionally refuses any tool with `readOnlyHint=false` (it has no
    confirmation gate).
-4. **Scope curation.** The scope gate is resolved per run; the LLM cannot widen
+5. **Scope curation.** The scope gate is resolved per run; the LLM cannot widen
    its own scope at call time.
-5. **Structured logs.** Every dispatch emits one `ibmi.invoke` log line with
+6. **Structured logs.** Every dispatch emits one `ibmi.invoke` log line with
    tool name, MCP tool, param count, elapsed time, and error code — **never**
    raw SQL or parameters.
 
