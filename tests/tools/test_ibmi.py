@@ -647,6 +647,26 @@ async def test_list_columns_maps_to_get_table_columns(toolkit: IBMiToolkit) -> N
     assert env["ixora"]["tool"] == "list_columns"
 
 
+async def test_list_related_maps_to_get_related_objects(toolkit: IBMiToolkit) -> None:
+    toolkit.session = FakeMCPSession([_ok([]), _ok([])])
+
+    await toolkit.list_related("MYLIB", "MYTBL")
+    env = await toolkit.list_related("MYLIB", "MYTBL", "index")
+
+    assert toolkit.session.calls == [
+        ("get_related_objects", {"library_name": "MYLIB", "file_name": "MYTBL"}),
+        (
+            "get_related_objects",
+            {
+                "library_name": "MYLIB",
+                "file_name": "MYTBL",
+                "object_type_filter": "INDEX",
+            },
+        ),
+    ]
+    assert env["ixora"]["tool"] == "list_related"
+
+
 async def test_describe_maps_to_describe_sql_object_unqualified(
     toolkit: IBMiToolkit,
 ) -> None:
@@ -1203,6 +1223,7 @@ def test_registered_surface_is_exactly_the_eleven_methods(
         "list_schemas",
         "list_tables",
         "list_columns",
+        "list_related",
         "describe",
         "validate_sql",
         "discover_services",
@@ -1229,9 +1250,9 @@ def test_registered_surface_is_exactly_the_eleven_methods(
 
 
 def test_scoped_surface_adds_list_toolsets(scoped_toolkit: IBMiToolkit) -> None:
-    """A scoped toolkit registers list_toolsets — twelve names total."""
+    """A scoped toolkit registers list_toolsets — thirteen names total."""
     assert "list_toolsets" in scoped_toolkit.functions
-    assert len(scoped_toolkit.functions) == 12
+    assert len(scoped_toolkit.functions) == 13
 
 
 # ---------------------------------------------------------------------

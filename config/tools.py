@@ -39,6 +39,10 @@ class ToolSettings(BaseSettings):
         default="access=read call", alias="DB2i_JDBC_OPTIONS"
     )
 
+    # Row ceiling for ad-hoc SQL and YAML tools on the in-process backend
+    # (catalog listings page at 100 in SQL; DDL generation uses its own cap).
+    # Results past the ceiling are truncated and flagged in ``meta``.
+    ibmi_max_rows: int = Field(default=1000, alias="IBMI_MAX_ROWS")
     # In-process Mapepire pools: jobs per pool, how long an idle job stays
     # open, and how many pools (one per credential/connection) the process
     # keeps before evicting the least-recently-used idle one.

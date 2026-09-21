@@ -128,6 +128,7 @@ discovery, to a local read of `toolsets.json`):
 | `list_schemas(filter_pattern="")` | `list_schemas` (`include_system=true` to keep `Q*`/`SYS*` visible) |
 | `list_tables(schema)` | `list_tables_in_schema` |
 | `list_columns(schema, table)` | `get_table_columns` |
+| `list_related(schema, table, object_type="")` | `get_related_objects` (`SYSTOOLS.RELATED_OBJECTS`; optional type filter) |
 | `describe(object_name, object_type="TABLE")` | `describe_sql_object` (splits `SCHEMA.OBJECT`) |
 | `discover_services(service_name_filter="")` | `execute_sql(QSYS2.SERVICES_INFO ...)` |
 | `list_tools(...)` | **local** — reads `toolsets.json` + per-agent YAML (no MCP) |

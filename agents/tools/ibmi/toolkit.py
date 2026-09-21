@@ -53,10 +53,13 @@ from .envelope import (
     elapsed_ms_since,
 )
 from .preflight import (
+    DESCRIBE_OBJECT_TYPES,
+    RELATED_OBJECT_TYPES,
     coerce_tool_parameters,
     require_identifier,
     require_inquiry_verb,
     require_nonempty,
+    require_object_type,
     require_read_only_sql,
     require_toolset_scope,
     split_object_name,
@@ -294,6 +297,7 @@ class IBMiToolkit(MCPTools):
             "list_schemas": self.list_schemas,
             "list_tables": self.list_tables,
             "list_columns": self.list_columns,
+            "list_related": self.list_related,
             "describe": self.describe,
             "validate_sql": self.validate_sql,
             "discover_services": self.discover_services,
@@ -643,6 +647,37 @@ class IBMiToolkit(MCPTools):
             envelope_tool="list_columns",
         )
 
+    async def list_related(
+        self, schema: str, table: str, object_type: str = ""
+    ) -> Envelope:
+        """List objects that depend on a database file (indexes, views, triggers, ...).
+
+        Backed by ``SYSTOOLS.RELATED_OBJECTS``. Useful before changing or
+        dropping a table: shows what would be affected.
+
+        Args:
+            schema: Library containing the file (e.g. ``QIWS``).
+            table: System name of the file (e.g. ``QCUSTCDT``).
+            object_type: Optional filter — one of ALIAS, FOREIGN KEY, FUNCTION,
+                HISTORY TABLE, INDEX, KEYED LOGICAL FILE, LOGICAL FILE, MASK,
+                MATERIALIZED QUERY TABLE, PERMISSION, PROCEDURE, TEXT INDEX,
+                TRIGGER, VARIABLE, VIEW, XML SCHEMA. Empty returns every type.
+
+        Returns:
+            Envelope with one row per dependent object or a canonical error.
+        """
+        err = require_identifier(schema, "schema") or require_identifier(table, "table")
+        if err is None and object_type:
+            err = require_object_type(object_type, RELATED_OBJECT_TYPES, "object_type")
+        if err is not None:
+            return err.to_envelope("list_related")
+        params: dict[str, Any] = {"library_name": schema, "file_name": table}
+        if object_type:
+            params["object_type_filter"] = object_type.strip().upper()
+        return await self._dispatch(
+            "get_related_objects", params, envelope_tool="list_related"
+        )
+
     async def describe(self, object_name: str, object_type: str = "TABLE") -> Envelope:
         """Generate DDL for a database object.
 
@@ -654,13 +689,16 @@ class IBMiToolkit(MCPTools):
         Returns:
             Envelope with the object's DDL on success or a canonical error.
         """
-        err = require_identifier(object_name, "object_name")
+        err = require_identifier(object_name, "object_name") or require_object_type(
+            object_type, DESCRIBE_OBJECT_TYPES, "object_type"
+        )
         if err is not None:
             return err.to_envelope("describe")
         split = split_object_name(object_name)
         if isinstance(split, PreflightError):
             return split.to_envelope("describe")
         library, name = split
+        object_type = object_type.strip().upper()
         params: dict[str, Any] = {"object_name": name, "object_type": object_type}
         if library is not None:
             params["object_library"] = library

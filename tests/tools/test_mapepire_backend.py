@@ -25,6 +25,7 @@ from agents.tools.ibmi.backends.mapepire import (
     build_builtin_call,
 )
 from agents.tools.ibmi.envelope import (
+    PREFLIGHT_INVALID_INPUT as _PREFLIGHT_INVALID_INPUT,
     PREFLIGHT_READ_ONLY_VIOLATION,
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
@@ -47,14 +48,17 @@ class _FakePool:
     def __init__(self) -> None:
         self.calls: list[tuple[str, list[Any] | None]] = []
         self.pool_kwargs: dict[str, Any] = {}
+        self.execute_kwargs: dict[str, Any] = {}
+        self.is_done = True
         self.rows: list[dict[str, Any]] = [{"A": 1, "B": None}]
         self.raises: Exception | None = None
         self.output_parms: list[dict[str, Any]] | None = None
 
     async def execute(
-        self, sql: str, parameters: list[Any] | None = None, **_: Any
+        self, sql: str, parameters: list[Any] | None = None, **kwargs: Any
     ) -> QueryResult:
         self.calls.append((sql, parameters))
+        self.execute_kwargs = kwargs
         if self.raises is not None:
             raise self.raises
         return QueryResult.model_validate(
@@ -64,7 +68,7 @@ class _FakePool:
                 "execution_time": 3,
                 "has_results": True,
                 "data": self.rows,
-                "is_done": True,
+                "is_done": self.is_done,
                 "output_parms": self.output_parms,
                 "metadata": {
                     "column_count": 2,
@@ -406,3 +410,63 @@ async def test_access_all_opens_the_job_and_drops_the_gates(
     assert env.ok
     assert pool.calls == [("DELETE FROM QIWS.QCUSTCDT", None)]
     assert pool.pool_kwargs["jdbc_options"] == {"access": "all"}
+
+
+# ---------------------------------------------------------------------
+# §F  builtin parity: related objects, describe, row caps
+# ---------------------------------------------------------------------
+
+
+async def test_list_related_maps_to_related_objects_sql(pool: _FakePool) -> None:
+    pool.rows = [{"SQL_OBJECT_TYPE": "INDEX", "SQL_NAME": "QCUSTCDT_IX", "X": None}]
+    tk = _toolkit()
+    env = await tk.list_related("QIWS", "QCUSTCDT")
+    sql, binds = pool.calls[-1]
+    assert sql == (
+        "SELECT * FROM TABLE(SYSTOOLS.RELATED_OBJECTS(LIBRARY_NAME => ?, "
+        "FILE_NAME => ?)) ORDER BY SQL_OBJECT_TYPE, SQL_NAME"
+    )
+    assert binds == ["QIWS", "QCUSTCDT"]
+    assert env.ok and env["data"] == [
+        {"SQL_OBJECT_TYPE": "INDEX", "SQL_NAME": "QCUSTCDT_IX"}
+    ]
+
+    await tk.list_related("QIWS", "QCUSTCDT", "view")
+    sql, binds = pool.calls[-1]
+    assert " WHERE SQL_OBJECT_TYPE = ? ORDER BY" in sql
+    assert binds == ["QIWS", "QCUSTCDT", "VIEW"]
+
+    env = await tk.list_related("QIWS", "QCUSTCDT", "SYNONYM")
+    assert env.error_code == _PREFLIGHT_INVALID_INPUT
+    assert "VIEW" in env["error"]["message"]
+
+
+async def test_describe_rejects_unknown_object_type(pool: _FakePool) -> None:
+    env = await _toolkit().describe("QIWS.QCUSTCDT", "SYNONYM")
+    assert env.error_code == _PREFLIGHT_INVALID_INPUT
+    assert pool.calls == []
+    await _toolkit().describe("QIWS.QCUSTCDT", "view")
+    assert pool.calls[-1][1] == ["QCUSTCDT", "QIWS", "VIEW"]
+
+
+async def test_describe_uses_wide_cap_and_reports_empty_ddl(pool: _FakePool) -> None:
+    pool.rows = []
+    env = await _toolkit().describe("QIWS.NOPE")
+    assert pool.execute_kwargs["max_rows"] == mp_mod.DESCRIBE_MAX_ROWS
+    assert not env.ok
+    assert env.error_code == "SQL_ERROR"
+    assert "No DDL generated" in env["error"]["message"]
+    assert env["error"]["details"]["object_name"] == "NOPE"
+
+
+async def test_row_cap_comes_from_settings_and_truncation_is_explained(
+    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings.tools, "ibmi_max_rows", 250)
+    pool.is_done = False
+    env = await _toolkit().run_sql("SELECT * FROM QIWS.QCUSTCDT")
+    assert pool.execute_kwargs == {"max_rows": 250, "page_size": 250}
+    assert env["meta"]["truncated"] is True
+    assert "FETCH FIRST" in env["meta"]["note"]

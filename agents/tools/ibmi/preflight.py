@@ -23,6 +23,62 @@ from .envelope import (
 
 _CL_INQUIRY_PREFIXES = ("DSP", "RTV", "PRT", "CHK")
 
+# Object-type vocabularies the server tools accept (QSYS2.GENERATE_SQL and
+# SYSTOOLS.RELATED_OBJECTS respectively).
+DESCRIBE_OBJECT_TYPES = frozenset(
+    {
+        "ALIAS",
+        "CONSTRAINT",
+        "FUNCTION",
+        "INDEX",
+        "MASK",
+        "PERMISSION",
+        "PROCEDURE",
+        "SCHEMA",
+        "SEQUENCE",
+        "TABLE",
+        "TRIGGER",
+        "TYPE",
+        "VARIABLE",
+        "VIEW",
+        "XSR",
+    }
+)
+RELATED_OBJECT_TYPES = frozenset(
+    {
+        "ALIAS",
+        "FOREIGN KEY",
+        "FUNCTION",
+        "HISTORY TABLE",
+        "INDEX",
+        "KEYED LOGICAL FILE",
+        "LOGICAL FILE",
+        "MASK",
+        "MATERIALIZED QUERY TABLE",
+        "PERMISSION",
+        "PROCEDURE",
+        "TEXT INDEX",
+        "TRIGGER",
+        "VARIABLE",
+        "VIEW",
+        "XML SCHEMA",
+    }
+)
+
+
+def require_object_type(
+    value: Any, allowed: frozenset[str], field: str
+) -> PreflightError | None:
+    """Reject an object type outside ``allowed`` (case-insensitive)."""
+    if not isinstance(value, str) or value.strip().upper() not in allowed:
+        return PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message=f"{field} must be one of {sorted(allowed)}; got {value!r}.",
+            details={"field": field, "allowed": sorted(allowed)},
+        )
+    return None
+
+
 # Statement-level read-only gate. Mirrors the MCP server's execute_sql
 # guard (max length 10 000; only a query may run under read-only). The JDBC
 # ``access=read call`` job property is the real floor; this gate just fails

@@ -14,7 +14,8 @@ What this module owns:
    (``mcp_ibmi_credentials`` contextvar), else the stack's ``DB2i_*`` env.
 2. **Call → SQL** — the builtin server tools (``execute_sql``, ``validate_query``,
    ``list_schemas``, ``list_tables_in_schema``, ``get_table_columns``,
-   ``describe_sql_object``) re-expressed as the catalog SQL the server runs;
+   ``get_related_objects``, ``describe_sql_object``) re-expressed as the
+   catalog SQL the server runs;
    YAML tools (``run_tool``) validated against their ``parameters`` spec
    (:func:`validate_tool_parameters`) and bound from their ``statement`` with
    ``:name`` markers converted to positional ``?`` binds.
@@ -67,11 +68,13 @@ from .base import IBMiBackend
 
 logger = logging.getLogger(__name__)
 
-# Row ceilings. Catalog listings mirror the server tools' page size; general
-# statements are capped so a runaway SELECT cannot flood the model context.
+# Row ceilings. Catalog listings mirror the server tools' page size (in SQL);
+# ad-hoc SQL and YAML tools are capped by IBMI_MAX_ROWS so a runaway SELECT
+# cannot flood the model context; DDL generation returns one row per source
+# line, so it gets its own, wider cap.
 CATALOG_LIMIT = 100
-MAX_ROWS = 500
-PAGE_SIZE = 500
+DESCRIBE_MAX_ROWS = 20_000
+PAGE_SIZE = 1000
 
 # ---------------------------------------------------------------------------
 # Builtin server tools → SQL (same catalog queries ibmi-mcp-server runs)
@@ -109,6 +112,10 @@ _GENERATE_SQL = (
     "DATABASE_OBJECT_TYPE => ?, CREATE_OR_REPLACE_OPTION => '1', "
     "PRIVILEGES_OPTION => '0', STATEMENT_FORMATTING_OPTION => '0', "
     "SOURCE_STREAM_FILE_END_OF_LINE => 'LF', SOURCE_STREAM_FILE_CCSID => 1208)"
+)
+
+_RELATED_OBJECTS = (
+    "SELECT * FROM TABLE(SYSTOOLS.RELATED_OBJECTS(LIBRARY_NAME => ?, FILE_NAME => ?))"
 )
 
 _PARSE_STATEMENT = (
@@ -162,6 +169,13 @@ def build_builtin_call(
             params.get("object_library") or "QSYS2",
             params.get("object_type") or "TABLE",
         ]
+    if server_tool == "get_related_objects":
+        sql = _RELATED_OBJECTS
+        binds = [params["library_name"], params["file_name"]]
+        if params.get("object_type_filter"):
+            sql += " WHERE SQL_OBJECT_TYPE = ?"
+            binds.append(params["object_type_filter"])
+        return sql + " ORDER BY SQL_OBJECT_TYPE, SQL_NAME", binds
     return None
 
 
@@ -457,7 +471,7 @@ class MapepireBackend(IBMiBackend):
         self,
         *,
         request_timeout: float = 30.0,
-        max_rows: int = MAX_ROWS,
+        max_rows: int | None = None,
     ) -> None:
         self._request_timeout = request_timeout
         self._max_rows = max_rows
@@ -530,8 +544,16 @@ class MapepireBackend(IBMiBackend):
             request_timeout=self._request_timeout,
         )
         try:
+            max_rows = (
+                DESCRIBE_MAX_ROWS
+                if server_tool == "describe_sql_object"
+                else (self._max_rows or int(settings.tools.ibmi_max_rows))
+            )
             result = await pool.execute(
-                sql, binds or None, max_rows=self._max_rows, page_size=PAGE_SIZE
+                sql,
+                binds or None,
+                max_rows=max_rows,
+                page_size=min(PAGE_SIZE, max_rows),
             )
         except MapepireQueryError as exc:
             details = {
@@ -595,6 +617,10 @@ def _success_envelope(
         meta["job"] = result.metadata.job
     if not result.is_done:
         meta["truncated"] = True
+        meta["note"] = (
+            f"Result truncated at {len(result.data)} rows. Narrow the query "
+            "(WHERE / FETCH FIRST n ROWS ONLY) to see the rest."
+        )
     if result.output_parms:
         meta["output_parms"] = result.output_parms
 
@@ -603,6 +629,19 @@ def _success_envelope(
         # Legacy describe shape: the DDL plus the echoed object identity, no
         # ``data`` array and no row count (matches MCPToolPayload.body).
         ddl = "\n".join(str(r["SRCDTA"]) for r in rows if r.get("SRCDTA"))
+        if not ddl:
+            return _error_envelope(
+                label,
+                "SQL_ERROR",
+                "No DDL generated: the object may not exist or the object_type "
+                "does not match (e.g. a VIEW described as TABLE).",
+                source=Source.MAPEPIRE,
+                elapsed_ms=elapsed_ms,
+                details={
+                    k: params.get(k)
+                    for k in ("object_name", "object_library", "object_type")
+                },
+            )
         data = {
             "sql": ddl,
             "object_name": params.get("object_name"),
@@ -610,7 +649,7 @@ def _success_envelope(
             "object_type": params.get("object_type") or "TABLE",
         }
     else:
-        if server_tool == "get_table_columns":
+        if server_tool in ("get_table_columns", "get_related_objects"):
             rows = [{k: v for k, v in r.items() if v is not None} for r in rows]
         data = rows
         meta["rows"] = len(rows)

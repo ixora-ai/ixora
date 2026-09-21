@@ -138,3 +138,28 @@ async def test_expanded_array_binds_reach_the_driver(live_server: DaemonServer) 
     )
     await pool.close()
     assert sorted(r["SCHEMA_NAME"] for r in result.data) == ["QIWS", "QSYS2"]
+
+
+async def test_catalog_builtins_related_objects_and_generate_sql(
+    live_server: DaemonServer,
+) -> None:
+    """The two builtins that are not plain SELECTs work under ``read call``."""
+    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    related = await pool.execute(
+        "SELECT * FROM TABLE(SYSTOOLS.RELATED_OBJECTS(LIBRARY_NAME => ?, "
+        "FILE_NAME => ?)) ORDER BY SQL_OBJECT_TYPE, SQL_NAME",
+        ["QIWS", "QCUSTCDT"],
+    )
+    assert related.is_done  # QIWS.QCUSTCDT has no dependents on a stock system
+    ddl = await pool.execute(
+        "CALL QSYS2.GENERATE_SQL(DATABASE_OBJECT_NAME => ?, "
+        "DATABASE_OBJECT_LIBRARY_NAME => ?, DATABASE_OBJECT_TYPE => ?, "
+        "CREATE_OR_REPLACE_OPTION => '1', PRIVILEGES_OPTION => '0', "
+        "STATEMENT_FORMATTING_OPTION => '0', SOURCE_STREAM_FILE_END_OF_LINE => 'LF', "
+        "SOURCE_STREAM_FILE_CCSID => 1208)",
+        ["QCUSTCDT", "QIWS", "TABLE"],
+        max_rows=20_000,
+    )
+    await pool.close()
+    text = "\n".join(str(r.get("SRCDTA") or "") for r in ddl.data)
+    assert "CREATE" in text.upper() and "QCUSTCDT" in text.upper()
