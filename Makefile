@@ -4,7 +4,7 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
+.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-live test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
 
 help:
 	@echo "Quality targets:"
@@ -24,6 +24,7 @@ help:
 	@echo "  make test-http          - tier 3 only (FastAPI TestClient, no infra)"
 	@echo "  make test-yaml          - YAML schema tests (no infra)"
 	@echo "  make test-integration   - tier 2 (real Postgres + real MCP)"
+	@echo "  make test-live          - live Mapepire tier (needs DB2i_HOST/USER/PASS; auto-skips)"
 	@echo "  make test-cov           - tier-1 coverage gate (fail-under 85%)"
 	@echo "  make test-cov-html      - HTML coverage report (open htmlcov/index.html)"
 	@echo "  make reset-test-db      - drop and re-create agentos_test"
@@ -54,15 +55,19 @@ test-yaml:
 test-integration:
 	uv run pytest tests/integration
 
+# Live tier: needs DB2i_HOST/DB2i_USER/DB2i_PASS in the environment (auto-skips otherwise).
+test-live:
+	uv run pytest tests/live -v
+
 test-cov:
-	uv run pytest tests/unit tests/http --cov --cov-report=
+	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
 	uv run coverage report \
 		--include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/backend.py,agents/utils/context/registry.py,agents/utils/context/provider.py,agents/utils/context/factory.py,agents/utils/web_context.py' \
 		--fail-under=85 \
 		--show-missing
 
 test-cov-html:
-	uv run pytest tests/unit tests/http --cov --cov-report=html
+	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=html
 	@echo "HTML coverage: open htmlcov/index.html"
 
 reset-test-db:

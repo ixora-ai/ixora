@@ -25,10 +25,12 @@ from agents.tools.ibmi.backends.mapepire import (
     build_builtin_call,
 )
 from agents.tools.ibmi.envelope import (
+    RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
 )
 from mapepire import (
+    MapepireAuthError,
     MapepireConnectionError,
     MapepireQueryError,
     MapepireTimeoutError,
@@ -45,6 +47,7 @@ class _FakePool:
         self.calls: list[tuple[str, list[Any] | None]] = []
         self.rows: list[dict[str, Any]] = [{"A": 1, "B": None}]
         self.raises: Exception | None = None
+        self.output_parms: list[dict[str, Any]] | None = None
 
     async def execute(
         self, sql: str, parameters: list[Any] | None = None, **_: Any
@@ -60,6 +63,7 @@ class _FakePool:
                 "has_results": True,
                 "data": self.rows,
                 "is_done": True,
+                "output_parms": self.output_parms,
                 "metadata": {
                     "column_count": 2,
                     "job": "1/QUSER/QZDASOINIT",
@@ -248,6 +252,7 @@ async def test_missing_credentials_is_unreachable(
         ),
         (MapepireTimeoutError("slow"), RUNTIME_MAPEPIRE_TIMEOUT, "runtime"),
         (MapepireConnectionError("dead"), RUNTIME_MAPEPIRE_UNREACHABLE, "runtime"),
+        (MapepireAuthError("nope"), RUNTIME_MAPEPIRE_AUTH_FAILED, "runtime"),
     ],
 )
 async def test_client_errors_map_to_envelopes(
@@ -260,3 +265,19 @@ async def test_client_errors_map_to_envelopes(
     assert env["ixora"]["source"] == source
     if code == "SQL_ERROR":
         assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}
+    if code == RUNTIME_MAPEPIRE_AUTH_FAILED:
+        assert "user and password" in env["error"]["message"]
+
+
+def test_resolve_server_reads_the_compose_port_name(
+    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+) -> None:
+    monkeypatch.setenv("DB2_PORT", "18076")
+    server = mp_mod.resolve_server()
+    assert server is not None and server.port == 18076
+
+
+async def test_output_parms_surface_in_meta(pool: _FakePool) -> None:
+    pool.output_parms = [{"index": 1, "name": "OUT1", "value": "x"}]
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env["meta"]["output_parms"] == pool.output_parms

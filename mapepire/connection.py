@@ -64,6 +64,15 @@ class MapepireConnectionError(MapepireError):
     """The WebSocket transport failed; the connection is dead."""
 
 
+class MapepireAuthError(MapepireConnectionError):
+    """The daemon refused the credentials.
+
+    Either HTTP 401/403 on the WebSocket upgrade or, as a real daemon does
+    it, a ``connect`` rejected with JT400's "application server rejected the
+    connection" (wrong password, unknown/disabled profile, expired password).
+    """
+
+
 class MapepireTimeoutError(MapepireError):
     """No response within the deadline; the job may still be busy."""
 
@@ -129,11 +138,41 @@ class DaemonServer(BaseModel):
         return f"{self.user}@{self.host}:{self.port}#{digest}"
 
 
+def parse_jdbc_options(raw: str | None) -> dict[str, str]:
+    """Parse ``key=value;key=value`` the way the server parses ``DB2i_JDBC_OPTIONS``.
+
+    ``;`` splits pairs, the first ``=`` splits key from value, both are
+    trimmed, and empty or ``=``-less segments are ignored.
+    """
+    options: dict[str, str] = {}
+    for segment in (raw or "").split(";"):
+        pair = segment.strip()
+        if not pair or "=" not in pair:
+            continue
+        key, value = pair.split("=", 1)
+        if key.strip():
+            options[key.strip()] = value.strip()
+    return options
+
+
 def jdbc_props(options: dict[str, Any] | None) -> str | None:
-    """Render JDBC options as the ``props`` string the ``connect`` message takes."""
+    """Render JDBC options as the ``props`` string the ``connect`` message takes.
+
+    List values join with ``,`` (``libraries=A,B``) as mapepire-js does. A
+    ``;`` or ``=`` inside a key or value would corrupt the wire string, so it
+    is rejected rather than escaped.
+    """
     if not options:
         return None
-    return ";".join(f"{k}={v}" for k, v in options.items())
+    parts: list[str] = []
+    for key, value in options.items():
+        rendered = (
+            ",".join(str(v) for v in value) if isinstance(value, list) else str(value)
+        )
+        if any(ch in key for ch in ";=") or ";" in rendered or "=" in rendered:
+            raise ValueError(f"JDBC option {key!r} contains ';' or '='")
+        parts.append(f"{key}={rendered}")
+    return ";".join(parts)
 
 
 class MapepireConnection:
@@ -184,6 +223,16 @@ class MapepireConnection:
                 open_timeout=self._open_timeout,
                 max_size=MAX_MESSAGE_BYTES,
             )
+        except websockets.InvalidStatus as exc:
+            if exc.response.status_code in (401, 403):
+                raise MapepireAuthError(
+                    f"Mapepire at {self._server.host}:{self._server.port} rejected "
+                    f"the credentials for {self._server.user} "
+                    f"(HTTP {exc.response.status_code})"
+                ) from exc
+            raise MapepireConnectionError(
+                f"WebSocket connect to {self._server.host}:{self._server.port} failed: {exc}"
+            ) from exc
         except (
             OSError,
             TimeoutError,
@@ -204,11 +253,29 @@ class MapepireConnection:
                 )
             )
         except MapepireQueryError as exc:
-            # The socket is up but the daemon could not open the JDBC job
-            # (bad password, disabled profile, ...): a connection failure, not
-            # a statement failure.
+            # The socket is up but the daemon could not open the JDBC job: a
+            # connection failure, not a statement failure. JT400 reports every
+            # credential problem (wrong password, unknown or disabled profile,
+            # expired password) as "The application server rejected the
+            # connection. (...)" — that is the auth signal on a real daemon;
+            # the HTTP 401 branch above never fires there.
             await self.close()
+            if "rejected the connection" in str(exc):
+                raise MapepireAuthError(
+                    f"Mapepire at {self._server.host}:{self._server.port} rejected "
+                    f"the credentials for {self._server.user}: {exc}"
+                ) from exc
             raise MapepireConnectionError(f"connect rejected by daemon: {exc}") from exc
+        except MapepireTimeoutError as exc:
+            await self.close()
+            raise MapepireConnectionError(
+                f"connect to {self._server.host}:{self._server.port} timed out: {exc}"
+            ) from exc
+        except BaseException:
+            # Transport failure or cancellation mid-handshake: never leak the
+            # socket and reader task behind a connection nobody holds.
+            await self.close()
+            raise
         self.job = ConnectResponse.model_validate(raw).job
         return self
 
@@ -291,16 +358,18 @@ class MapepireConnection:
             await self._ws.send(req.model_dump_json(exclude_none=True))
             msg = await asyncio.wait_for(fut, deadline)
         except ConnectionClosed as exc:
-            self._pending.pop(req.id, None)
             raise MapepireConnectionError(
                 f"connection closed during {req.kind}: {exc}"
             ) from exc
         except TimeoutError:
-            self._pending.pop(req.id, None)
             raise MapepireTimeoutError(
                 f"{req.kind} request {req.id} timed out after {deadline}s"
             ) from None
         finally:
+            # Unconditional: on success the reader already popped it; on
+            # timeout, transport failure, or cancellation the entry must not
+            # outlive the request (a late reply is then simply unmatched).
+            self._pending.pop(req.id, None)
             self.last_used = time.monotonic()
         if not msg.get("success", False):
             raise MapepireQueryError(
@@ -353,8 +422,11 @@ class MapepireConnection:
 
         Uses ``sql`` when there are no binds and ``prepare_sql_execute``
         otherwise, then ``sqlmore`` until ``is_done``. A cursor left open by the
-        row cap is closed with ``sqlclose``; ``is_done`` on the returned result
-        is ``False`` in that case so callers can flag truncation.
+        row cap (or by a mid-pagination SQL error) is closed with ``sqlclose``;
+        ``is_done`` on the returned result is ``False`` when rows were capped
+        so callers can flag truncation. After a timeout or transport failure
+        the cursor is *not* closed: the pool discards the connection and the
+        daemon ends the job with it.
         """
         first_page = min(page_size, max_rows)
         if parameters:
@@ -362,20 +434,38 @@ class MapepireConnection:
         else:
             result = await self.sql(sql, rows=first_page)
         rows: list[Any] = list(result.data)
-        done = result.is_done
-        while not done and len(rows) < max_rows:
-            more = await self.fetch_more(
-                result.id, rows=min(page_size, max_rows - len(rows))
-            )
-            rows.extend(more.data)
-            done = more.is_done
-        if not done:
-            try:
-                await self.close_cursor(result.id)
-            except MapepireError:
-                logger.debug(
-                    "mapepire: sqlclose failed for %s", result.id, exc_info=True
+        done = self._is_done(result)
+        try:
+            while not done and len(rows) < max_rows:
+                more = await self.fetch_more(
+                    result.id, rows=min(page_size, max_rows - len(rows))
                 )
+                rows.extend(more.data)
+                done = self._is_done(more)
+        except MapepireQueryError:
+            # The job is still healthy; release the server-side cursor.
+            await self._close_cursor_quietly(result.id)
+            raise
+        if len(rows) > max_rows:
+            rows = rows[:max_rows]
+            done = False
+        if not done:
+            await self._close_cursor_quietly(result.id)
         result.data = rows
         result.is_done = done
         return result
+
+    @staticmethod
+    def _is_done(result: QueryResult) -> bool:
+        if result.is_done is None:
+            logger.debug(
+                "mapepire: response %s carried no is_done; assuming done", result.id
+            )
+            return True
+        return result.is_done
+
+    async def _close_cursor_quietly(self, cont_id: str) -> None:
+        try:
+            await asyncio.wait_for(self.close_cursor(cont_id), 2.0)
+        except (MapepireError, TimeoutError):
+            logger.debug("mapepire: sqlclose failed for %s", cont_id, exc_info=True)

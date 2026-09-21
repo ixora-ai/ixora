@@ -13,11 +13,13 @@ from __future__ import annotations
 
 from .connection import (
     DaemonServer,
+    MapepireAuthError,
     MapepireConnection,
     MapepireConnectionError,
     MapepireError,
     MapepireQueryError,
     MapepireTimeoutError,
+    parse_jdbc_options,
 )
 from .pool import MapepirePool, close_all_pools, get_pool
 from .protocol import ColumnMetaData, QueryMetaData, QueryResult
@@ -25,6 +27,7 @@ from .protocol import ColumnMetaData, QueryMetaData, QueryResult
 __all__ = [
     "ColumnMetaData",
     "DaemonServer",
+    "MapepireAuthError",
     "MapepireConnection",
     "MapepireConnectionError",
     "MapepireError",
@@ -35,4 +38,5 @@ __all__ = [
     "QueryResult",
     "close_all_pools",
     "get_pool",
+    "parse_jdbc_options",
 ]

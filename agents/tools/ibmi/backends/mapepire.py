@@ -40,6 +40,7 @@ from agents.config import PROJECT_TOOLS_DIR
 from auth.context import MCP_AUTH_MODE, mcp_ibmi_credentials
 from mapepire import (
     DaemonServer,
+    MapepireAuthError,
     MapepireConnectionError,
     MapepireQueryError,
     MapepireTimeoutError,
@@ -48,6 +49,7 @@ from mapepire import (
 )
 
 from ..envelope import (
+    RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
     RUNTIME_MCP_INVALID_PARAMS,
@@ -310,12 +312,9 @@ def resolve_server() -> DaemonServer | None:
     )
     if not (host and user and password):
         return None
-    return DaemonServer(
-        host=host,
-        port=int(os.environ.get("DB2i_PORT") or 8076),
-        user=user,
-        password=password,
-    )
+    # compose.yaml and the ixora-cli template both name the port DB2_PORT.
+    port = os.environ.get("DB2_PORT") or os.environ.get("DB2i_PORT") or 8076
+    return DaemonServer(host=host, port=int(port), user=user, password=password)
 
 
 # ---------------------------------------------------------------------------
@@ -418,6 +417,14 @@ class MapepireBackend(IBMiBackend):
                 source=Source.RUNTIME,
                 elapsed_ms=elapsed_ms_since(start),
             )
+        except MapepireAuthError as exc:
+            return _error_envelope(
+                label,
+                RUNTIME_MAPEPIRE_AUTH_FAILED,
+                f"{exc}. Check the connection's IBM i user and password.",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+            )
         except MapepireConnectionError as exc:
             return _error_envelope(
                 label,
@@ -450,6 +457,8 @@ def _success_envelope(
         meta["job"] = result.metadata.job
     if not result.is_done:
         meta["truncated"] = True
+    if result.output_parms:
+        meta["output_parms"] = result.output_parms
 
     data: Any
     if server_tool == "describe_sql_object":

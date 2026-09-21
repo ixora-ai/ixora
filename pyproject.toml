@@ -97,6 +97,7 @@ asyncio_mode = "auto"
 markers = [
   "slow: tests that intentionally sleep or run real-clock waits",
   "requires_mcp: integration tests that require a reachable ibmi-mcp-server",
+  "requires_ibmi: live tests that require a reachable Mapepire daemon (DB2i_HOST/USER/PASS)",
 ]
 addopts = "-ra --strict-markers"
 

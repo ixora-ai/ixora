@@ -78,9 +78,11 @@ RUNTIME_CLI_NOT_FOUND = "RUNTIME_CLI_NOT_FOUND"
 RUNTIME_CLI_TIMEOUT = "RUNTIME_CLI_TIMEOUT"
 RUNTIME_EXIT_CODE = "RUNTIME_EXIT_CODE"
 # In-process Mapepire backend: the daemon was unreachable / the socket died,
-# or no response arrived within the deadline.
+# no response arrived within the deadline, or the daemon refused the
+# credentials (HTTP 401/403 on the WebSocket upgrade).
 RUNTIME_MAPEPIRE_UNREACHABLE = "RUNTIME_MAPEPIRE_UNREACHABLE"
 RUNTIME_MAPEPIRE_TIMEOUT = "RUNTIME_MAPEPIRE_TIMEOUT"
+RUNTIME_MAPEPIRE_AUTH_FAILED = "RUNTIME_MAPEPIRE_AUTH_FAILED"
 
 ENVELOPE_PARSE_FAILURE = "ENVELOPE_PARSE_FAILURE"
 ENVELOPE_MISSING_OK = "ENVELOPE_MISSING_OK"

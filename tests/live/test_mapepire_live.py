@@ -1,0 +1,97 @@
+"""Live checks of the in-process Mapepire client against a real daemon.
+
+Only ``QSYS2`` catalog views and ``SYSIBM.SYSDUMMY1`` are touched, so the
+tests run on any IBM i. Beyond proving the happy path, this file pins the
+protocol facts the fake daemon in ``tests/unit`` cannot: whether the daemon
+answers ``ping``/``exit`` (neither official client sends them), how a bad
+password surfaces, and that a timed-out statement leaves the pool healthy.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from mapepire import (
+    DaemonServer,
+    MapepireAuthError,
+    MapepireConnection,
+    MapepireConnectionError,
+    MapepirePool,
+    MapepireQueryError,
+    MapepireTimeoutError,
+)
+
+# Verified 2026-09-21 against Mapepire on IBM i 7.5: the daemon answers
+# ``ping`` (alive/db_alive) and ``exit``, so both stay in the client.
+pytestmark = pytest.mark.requires_ibmi
+
+
+async def test_connect_and_values(live_server: DaemonServer) -> None:
+    async with MapepireConnection(live_server) as conn:
+        assert conn.job
+        result = await conn.query_all("VALUES 1")
+    assert result.is_done
+    assert len(result.data) == 1
+    assert list(result.data[0].values()) == [1]
+
+
+async def test_daemon_answers_ping(live_server: DaemonServer) -> None:
+    """Decides whether the pool's idle probe can stay a protocol ``ping``."""
+    async with MapepireConnection(live_server) as conn:
+        try:
+            pong = await conn.ping()
+        except MapepireQueryError as exc:  # pragma: no cover - documents the daemon
+            pytest.fail(f"daemon rejected ping: {exc}")
+        assert pong.success
+
+
+async def test_pagination_caps_rows_and_closes_cursor(
+    live_server: DaemonServer,
+) -> None:
+    async with MapepireConnection(live_server) as conn:
+        result = await conn.query_all(
+            "SELECT COLUMN_NAME FROM QSYS2.SYSCOLUMNS FETCH FIRST 2500 ROWS ONLY",
+            page_size=1000,
+            max_rows=1500,
+        )
+        assert len(result.data) == 1500
+        assert result.is_done is False
+        # The job is still usable after sqlclose.
+        assert (await conn.query_all("VALUES 2")).data
+
+
+async def test_bad_password_is_an_auth_error(live_server: DaemonServer) -> None:
+    """The daemon accepts the socket and rejects ``connect`` (no HTTP 401)."""
+    bad = DaemonServer(
+        host=live_server.host,
+        port=live_server.port,
+        user=live_server.user,
+        password="definitely-wrong",
+    )
+    with pytest.raises(MapepireAuthError) as info:
+        await MapepireConnection(bad).connect()
+    assert isinstance(info.value, MapepireConnectionError)
+    assert "rejected the credentials" in str(info.value)
+
+
+async def test_timeout_discards_the_job_and_pool_recovers(
+    live_server: DaemonServer,
+) -> None:
+    pool = MapepirePool(live_server, max_size=1, request_timeout=1.0)
+    with pytest.raises(MapepireTimeoutError):
+        await pool.execute(
+            "SELECT QSYS2.QCMDEXC('DLYJOB DLY(3)') FROM SYSIBM.SYSDUMMY1"
+        )
+    assert pool.size == 0
+    assert (await pool.execute("VALUES 3")).data
+    await pool.close()
+
+
+async def test_sql_error_keeps_the_job(live_server: DaemonServer) -> None:
+    pool = MapepirePool(live_server, max_size=1)
+    with pytest.raises(MapepireQueryError) as info:
+        await pool.execute("SELECT * FROM QSYS2.NO_SUCH_VIEW_XYZ")
+    assert info.value.sql_state
+    assert pool.size == 1
+    assert (await pool.execute("VALUES 4")).data
+    await pool.close()

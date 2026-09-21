@@ -6,9 +6,10 @@ it back afterwards. Connections are created lazily up to ``max_size``; an idle
 connection that has not been used for ``idle_ping_after`` seconds is pinged
 before reuse and replaced if the ping fails.
 
-A connection is discarded (closed, not returned) when a call ended with a
-transport failure or a timeout — after a timeout the job may still be running
-the statement, so it must not be handed to the next caller.
+A connection is discarded (closed, not returned) when a call ended with
+anything other than a server-reported SQL error — after a timeout, transport
+failure, or cancellation the job may still be running the statement, so it
+must not be handed to the next caller.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from .connection import (
     MapepireConnection,
     MapepireConnectionError,
     MapepireError,
+    MapepireQueryError,
     MapepireTimeoutError,
 )
 from .protocol import QueryResult
@@ -140,7 +142,12 @@ class MapepirePool:
         discard = False
         try:
             yield conn
-        except (MapepireConnectionError, MapepireTimeoutError):
+        except MapepireQueryError:
+            # The server answered; the job is idle again and safe to reuse.
+            raise
+        except BaseException:
+            # Transport failure, timeout, or a cancelled caller: the job may
+            # still be executing, so it must not reach the next caller.
             discard = True
             raise
         finally:

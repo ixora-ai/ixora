@@ -135,14 +135,21 @@ class QueryMetaData(BaseModel):
 
 
 class QueryResult(Response):
-    """Response to ``sql`` / ``prepare_sql_execute`` / ``sqlmore`` / ``cl``."""
+    """Response to ``sql`` / ``prepare_sql_execute`` / ``sqlmore`` / ``cl``.
+
+    The server always sends ``is_done``; it is optional here only so a
+    malformed frame is visible (``None``) instead of silently reading as a
+    finished result. ``query_all`` normalizes it to a bool.
+    """
 
     has_results: bool = False
     update_count: int | None = None
     metadata: QueryMetaData | None = None
     data: list[Any] = Field(default_factory=list)
-    is_done: bool = True
+    is_done: bool | None = None
     parameter_count: int | None = None
+    # OUT / INOUT values from a ``CALL`` (``index``, ``name``, ``type``, ``value``).
+    output_parms: list[dict[str, Any]] | None = None
 
     @field_validator("data", mode="before")
     @classmethod

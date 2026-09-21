@@ -48,7 +48,7 @@ jobs:
         run: uv sync --extra dev
 
       - name: Run unit + http tiers (with coverage)
-        run: uv run pytest tests/unit tests/http --cov --cov-report=
+        run: uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
 
       - name: Enforce coverage gate on tier-1 source files
         run: |
