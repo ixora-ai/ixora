@@ -34,7 +34,7 @@ Ixora uses a two-layer authentication architecture:
 
 Both layers are **off by default**. They can be used independently or together. Multi-user IBM i auth requires API key auth as a prerequisite — the system needs to identify the caller before it can resolve their IBM i connection.
 
-When both layers are disabled, agents connect to the MCP server using shared credentials (`DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`) from the environment. No connection management, no per-user isolation, no token exchange.
+When both layers are disabled, agents open IBM i jobs with the shared credentials (`DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`) from the environment. No connection management, no per-user isolation. In every mode the IBM i is reached in-process over the Mapepire protocol; there is no MCP server and no token exchange (the `MCP_*` names are historical).
 
 ### System Context
 
@@ -49,18 +49,21 @@ When both layers are disabled, agents connect to the MCP server using shared cre
 │                        AgentOS API (FastAPI)                      │
 │                                                                   │
 │  ┌─────────────────┐  ┌──────────────┐  ┌──────────────────────┐ │
-│  │ APIKeyAuth      │→ │ MCP Connection│→ │ Agent / Team         │ │
+│  │ APIKeyAuth      │→ │ Connection   │→ │ Agent / Team         │ │
 │  │ Middleware       │  │ Resolution   │  │ Execution            │ │
-│  └─────────────────┘  └──────────────┘  └──────────┬───────────┘ │
-│                                                     │             │
-└─────────────────────────────────────────────────────┼─────────────┘
-                                                      │ Bearer <mcp-token>
-                                                      ▼
-                                               ┌──────────────┐
-                                               │ IBM i MCP    │
-                                               │ Server       │
-                                               │ (Node.js)    │
-                                               └──────────────┘
+│  └─────────────────┘  └──────┬───────┘  └──────────┬───────────┘ │
+│                              │ contextvars           │             │
+│                              ▼                       ▼             │
+│                       ┌──────────────────────────────────────┐    │
+│                       │ IBMiToolkit → MapepireBackend        │    │
+│                       │ (pool per connection, in-process)    │    │
+│                       └──────────────────┬───────────────────┘    │
+└──────────────────────────────────────────┼────────────────────────┘
+                                           │ Mapepire WebSocket (8076)
+                                           ▼
+                                    ┌──────────────┐
+                                    │   IBM i      │
+                                    └──────────────┘
 ```
 
 ---
@@ -69,11 +72,11 @@ When both layers are disabled, agents connect to the MCP server using shared cre
 
 **Zero-impact default.** Auth adds no overhead when disabled. No middleware checks, no database tables created, no services initialized. The code paths are identical to pre-auth behavior.
 
-**Credentials never leave the boundary they're needed in.** IBM i passwords are encrypted at rest in PostgreSQL, decrypted only in memory during MCP token acquisition, and immediately discarded. MCP tokens are cached; passwords are not.
+**Credentials never leave the boundary they're needed in.** IBM i passwords are encrypted at rest in PostgreSQL, decrypted only in memory for the request that needs them, and handed to the in-process Mapepire backend through context variables. Nothing is written to disk or sent to another service; open IBM i jobs are pooled, passwords are not cached.
 
 **Server-side authority.** All authorization decisions are made server-side. Client applications (carbon-ui, system-ui) are convenience layers — they cannot bypass server-side enforcement. Tenant scoping is derived from the authenticated request, never from client-supplied user identity.
 
-**Fail closed.** If the auth service fails to initialize, the middleware rejects all requests. If a connection cannot be resolved, the request proceeds without MCP credentials and agents receive an unauthenticated tool context. Status is surfaced to the client via the `X-MCP-Auth-Status` response header.
+**Fail closed.** If the auth service fails to initialize, the middleware rejects all requests. If a connection cannot be resolved, the request proceeds without IBM i credentials and every IBM i tool call returns an error envelope instead of running. Status is surfaced to the client via the `X-MCP-Auth-Status` response header.
 
 ---
 
@@ -163,7 +166,7 @@ These paths never require authentication:
 
 ## 4. Multi-User IBM i Authentication
 
-When `MCP_AUTH_MODE=ibmi`, each API key holder registers their own IBM i system connections. The middleware resolves the caller's connection on each request and acquires an MCP Bearer token using encrypted credential exchange with the MCP server.
+When `MCP_AUTH_MODE=ibmi`, each API key holder registers their own IBM i system connections. The middleware resolves the caller's connection on each request, decrypts its credentials, and hands them to the in-process Mapepire backend through context variables.
 
 ### 4.1 Connection Model
 
@@ -195,41 +198,33 @@ The middleware selects a connection for each request:
    - If not a valid UUID → look up by name (scoped to caller's API key)
    - If not found → return `400` with `x_mcp_auth_status: invalid-connection`
 2. If no header → use the caller's default connection
-3. If no default → proceed with `mcp_auth_status: no-connection` (agents run without MCP tools)
+3. If no default → proceed with `mcp_auth_status: no-connection` (IBM i tool calls return an error envelope: no credentials)
 
-### 4.3 MCP Token Acquisition
+### 4.3 Credential Hand-off
 
 Once a connection is selected, the middleware:
 
 1. Decrypts the stored credentials (Fernet)
-2. Checks the token cache for a valid, non-near-expiry token
-3. If cache miss or near-expiry: executes the RSA+AES-256-GCM credential exchange (see [Section 5.2](#52-mcp-credential-exchange-rsaaes-256-gcm))
-4. Caches the resulting MCP Bearer token
-5. Sets `mcp_auth_token` and `mcp_connection_id` context variables
+2. Sets the `mcp_ibmi_credentials` context variable (host, port, user, password) and `mcp_connection_id`
+3. Sets `mcp_auth_status` on the request state for the response header
 
-### 4.4 Token Injection into Agents
+Nothing is minted, exchanged, or cached beyond the request. The only per-connection state that outlives it is the pool of open IBM i jobs the backend keeps (see 4.4).
 
-There are two mechanisms for injecting MCP tokens into agent tool calls, used in different contexts:
+### 4.4 How Agents Reach the Connection
 
-**Standard agents (single-system, per-request):**
-
-The `ixora_tools()` factory returns a `LazyMCPTools` instance when `MCP_AUTH_MODE=ibmi`. At agent registration time (startup), no auth token exists, so `LazyMCPTools` registers tool name stubs. When the agent runs (inside a request with an active auth token), `connect()` reads the `mcp_auth_token` contextvar via `header_provider`, establishes the real MCP connection, and replaces stubs with fully-typed tool implementations.
+Every IBM i tool call goes through `IBMiToolkit` → `MapepireBackend.dispatch()` (`agents/tools/ibmi/backends/mapepire.py`). On each call `resolve_server()` reads `mcp_ibmi_credentials` when `MCP_AUTH_MODE=ibmi`, else the stack's `DB2i_*` env, and the backend runs the statement on a job from the pool keyed by `mcp_connection_id` (`conn:<uuid>`), opening the pool lazily on first use.
 
 ```
-Startup:   LazyMCPTools.connect() → no token → register stubs
-Request:   LazyMCPTools.connect() → token available → real MCP connect
-                                                   → stubs replaced with real tools
-                                                   → LLM sees correct schemas
+Startup:   IBMiToolkit registers its fixed method surface (no connection opened)
+Request:   tool call → resolve_server() reads contextvars → pool[conn:<id>] → IBM i job
 ```
 
 Key behaviors:
-- `refresh_connection=True` ensures a fresh MCP connection per agent run
-- `header_provider` reads from the `mcp_auth_token` contextvar (set by middleware)
-- Stub entrypoints include a safety-net fallback: if the LLM calls a tool before `connect()` upgrades, the stub tries to connect inline
+- Static agents and DB-rehydrated builder agents share one toolkit identity (`ibmi`); there is no lazy connect and no per-agent transport
+- Pools are bounded (`MAPEPIRE_POOL_MAX_SIZE` jobs each, `MAPEPIRE_MAX_POOLS` pools, LRU eviction of idle pools) and swept (`MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS`); all are drained on shutdown
+- Pools live in process memory, so the API runs a single uvicorn worker
 
-**Multi-system agents (parallel, pre-acquired tokens):**
-
-For multi-system teams that scan across multiple IBM i systems in parallel, the contextvar pattern breaks down — team coordinators delegate across asyncio tasks, and contextvars don't cross task boundaries. Instead, tokens are pre-acquired at team creation time and baked directly into `MCPTools` via `StreamableHTTPClientParams.headers`. See [Section 8](#8-multi-system-agent-orchestration).
+**Multi-system agents (parallel):** contextvars don't cross asyncio task boundaries, so a team that fans out across several connections cannot rely on the request-scoped variables. See [Section 8](#8-multi-system-agent-orchestration).
 
 ---
 
@@ -250,50 +245,9 @@ Each credential field (`ibmi_user`, `ibmi_password`) is encrypted independently.
 
 **Key loss:** If `AUTH_ENCRYPTION_KEY` is changed or lost, all stored credentials become permanently undecryptable. Users must re-register their connections. There is no key rotation mechanism for the encryption key itself.
 
-### 5.2 MCP Credential Exchange (RSA+AES-256-GCM)
+### 5.2 Credentials in Transit
 
-Credentials are transmitted to the MCP server using hybrid encryption:
-
-```
-AgentOS API                                    MCP Server
-     │                                              │
-     │  GET /api/v1/auth/public-key                  │
-     │──────────────────────────────────────────────→│
-     │                                              │
-     │  RSA-2048 public key (PEM)                    │
-     │←──────────────────────────────────────────────│
-     │                                              │
-     │  1. Generate random AES-256 key (32 bytes)    │
-     │  2. Generate random nonce (12 bytes)          │
-     │  3. Encrypt credentials JSON with AES-256-GCM │
-     │  4. Wrap AES key with RSA-OAEP (SHA-256)      │
-     │                                              │
-     │  POST /api/v1/auth                            │
-     │  {                                           │
-     │    keyId: "ixora",                            │
-     │    encryptedSessionKey: base64(RSA(aes_key)), │
-     │    iv: base64(nonce),                         │
-     │    authTag: base64(gcm_tag),                  │
-     │    ciphertext: base64(encrypted_creds)        │
-     │  }                                           │
-     │──────────────────────────────────────────────→│
-     │                                              │
-     │  { token: "<mcp-bearer-token>" }              │
-     │←──────────────────────────────────────────────│
-```
-
-The credentials JSON payload:
-
-```json
-{
-  "credentials": { "username": "MYUSER", "password": "..." },
-  "request": { "host": "ibmi.example.com", "port": 8076 }
-}
-```
-
-**RSA key caching:** The MCP server's public key is cached for 5 minutes to avoid repeated fetches. The key ID (`IBMI_AUTH_KEY_ID`, default `"ixora"`) identifies which RSA keypair the server should use for decryption.
-
-**AES-GCM detail:** The 16-byte GCM authentication tag is separated from the ciphertext and sent as a distinct field (`authTag`). This matches the MCP server's expected payload format.
+There is no credential exchange. Decrypted credentials stay inside the API process (context variables → `MapepireBackend`), and the only network hop that carries them is the Mapepire WebSocket from the API to the IBM i (`DB2_PORT`, default 8076), secured per the Mapepire server's own TLS configuration. The earlier RSA+AES-256-GCM exchange with a separate MCP server, and its `IBMI_AUTH_*` key material, no longer exist.
 
 ### 5.3 API Key Hashing
 
@@ -390,8 +344,7 @@ Complete request flow with both auth layers enabled:
    │   f. If MCP_AUTH_MODE=ibmi:
    │      ├─ Resolve connection (default or X-System-Connection header)
    │      ├─ Decrypt credentials (Fernet)
-   │      ├─ Acquire MCP token (cache or RSA+AES exchange)
-   │      ├─ Set mcp_auth_token contextvar
+   │      ├─ Set mcp_ibmi_credentials contextvar
    │      ├─ Set mcp_connection_id contextvar
    │      └─ If invalid-connection → 400
    │   g. → proceed to route handler
@@ -403,7 +356,8 @@ Complete request flow with both auth layers enabled:
    └─ Not found + no legacy key → 401
 
 9. Route handler executes (agent/team/workflow)
-   └─ Agent tools read mcp_auth_token via header_provider
+   └─ IBM i tool calls: MapepireBackend.resolve_server() reads mcp_ibmi_credentials
+      and runs on a pooled job keyed by mcp_connection_id
 
 10. Response
     └─ If MCP_AUTH_MODE=ibmi: add X-MCP-Auth-Status header
@@ -413,7 +367,7 @@ Complete request flow with both auth layers enabled:
 
 | Header | Values | When |
 |--------|--------|------|
-| `X-MCP-Auth-Status` | `ok`, `no-connection`, `credential-error`, `auth-failed`, `invalid-connection` | `MCP_AUTH_MODE=ibmi` |
+| `X-MCP-Auth-Status` | `ok`, `no-connection`, `credential-error`, `invalid-connection` | `MCP_AUTH_MODE=ibmi` |
 | `X-RateLimit-Limit` | requests per window | Always (when rate limiter active) |
 | `X-RateLimit-Remaining` | remaining requests | Always |
 | `X-RateLimit-Reset` | window reset timestamp | Always |
@@ -427,33 +381,26 @@ The multi-system security team enables parallel scans across all IBM i systems r
 
 ### Problem
 
-Standard agents use a contextvar-based `header_provider` to inject MCP tokens. This works for single-system requests where one token flows through one agent. Multi-system teams need multiple agents running in parallel, each targeting a different IBM i system with its own MCP token. Contextvars don't propagate across asyncio tasks created by the team coordinator.
+Standard agents rely on the request-scoped context variables (`mcp_ibmi_credentials`, `mcp_connection_id`) that the middleware sets. This works for single-system requests where one connection flows through one agent. Multi-system teams need multiple agents running in parallel, each targeting a different IBM i system. Contextvars don't propagate across asyncio tasks created by the team coordinator.
 
-### Solution: Pre-acquired Token Baking
+### Solution: Resolve Per-System Credentials at Team Creation
 
 ```
 1. Team factory receives request with authenticated API key
 2. Read current_api_key_id from contextvar
-3. Fetch all active connections for that API key
-4. Acquire MCP tokens for all connections concurrently (asyncio.gather)
-5. Create per-system agents, each with MCPTools bound to a specific token:
-   MCPTools(
-       server_params=StreamableHTTPClientParams(
-           url=MCP_URL,
-           headers={"Authorization": f"Bearer {token}"},
-       ),
-       refresh_connection=True,
-   )
-6. Team coordinator delegates tasks across agents
+3. Fetch all active connections for that API key and decrypt each one
+4. Create per-system agents, each bound to one connection's credentials
+   so its IBMiToolkit dispatches against that connection's own Mapepire pool
+5. Team coordinator delegates tasks across agents
 ```
 
-Tokens are baked into `StreamableHTTPClientParams.headers` at agent creation time — no contextvar, no `header_provider`, no cross-task issues. Each agent's `MCPTools` carries its own auth headers as immutable configuration.
+Binding happens at agent creation time, not per call, so no request-scoped state has to cross task boundaries; each pool is keyed by its connection id and lives independently.
 
-`refresh_connection=True` ensures each agent run creates a fresh MCP transport connection, keeping anyio cancel scopes within a single task.
+> The multi-system security team is not currently deployed (see `docs/teams.md`); this section records the pattern its factory must follow on the in-process backend.
 
 ### Tenant Isolation in Multi-System Context
 
-The multi-system utilities (`agents/utils/multi_system.py`) fetch connections using `ConnectionsService.list_connections(api_key_id)`, which is scoped by the authenticated caller's API key. A multi-system team can only scan systems the caller has registered — it cannot discover or access other users' connections.
+The team factory fetches connections using `ConnectionsService.list_connections(api_key_id)`, which is scoped by the authenticated caller's API key. A multi-system team can only scan systems the caller has registered — it cannot discover or access other users' connections.
 
 ---
 
@@ -545,7 +492,7 @@ The `ON DELETE CASCADE` on `api_key_id` ensures that revoking/deleting an API ke
 | `PUT` | `/auth/connections/{id}` | any valid key | Update connection settings or credentials |
 | `DELETE` | `/auth/connections/{id}` | any valid key | Delete a connection |
 | `PUT` | `/auth/connections/{id}/default` | any valid key | Set as default connection |
-| `POST` | `/auth/connections/{id}/test` | any valid key | Test the connection (attempts MCP auth) |
+| `POST` | `/auth/connections/{id}/test` | any valid key | Test the connection (opens the row's IBM i job and runs `SELECT 1 FROM SYSIBM.SYSDUMMY1`) |
 | `GET` | `/auth/connections/admin/all` | `admin` | List all connections across all API keys |
 
 ---
@@ -566,22 +513,19 @@ The `ON DELETE CASCADE` on `api_key_id` ensures that revoking/deleting an API ke
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `MCP_AUTH_MODE` | No | `none` | Set to `ibmi` for per-user IBM i connections |
+| `MCP_AUTH_MODE` | No | `none` | Set to `ibmi` for per-user IBM i connections (name is historical) |
 | `AUTH_ENCRYPTION_KEY` | Yes (when ibmi) | — | Fernet key for encrypting credentials at rest |
-| `IBMI_HTTP_AUTH_ENABLED` | Yes (when ibmi) | `false` | Tells the MCP server to require per-user auth |
-| `IBMI_AUTH_KEY_ID` | No | `ixora` | Key ID sent in MCP auth requests |
-| `IBMI_AUTH_ALLOW_HTTP` | No | `false` | Allow non-TLS MCP auth (required for local Docker) |
-| `IBMI_AUTH_TOKEN_EXPIRY_SECONDS` | No | `3600` | MCP token lifetime in seconds |
-| `IBMI_AUTH_MAX_CONCURRENT_SESSIONS` | No | `100` | Max concurrent MCP sessions |
-| `MCP_UPSTREAM_URL` | No | `http://ibmi-mcp-server:3010` | MCP server base URL |
 
-### Shared MCP Credentials (no auth mode)
+Pool sizing (`MAPEPIRE_POOL_MAX_SIZE`, `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS`, `MAPEPIRE_MAX_POOLS`), the per-request deadline (`MCP_TOOL_TIMEOUT_SECONDS`), and the read-only floor (`DB2i_JDBC_OPTIONS`) are documented in [`docs/config.md`](../../docs/config.md#ibm-i-mapepire).
+
+### Shared IBM i Credentials (no auth mode)
 
 | Variable | Description |
 |----------|-------------|
 | `DB2i_HOST` | IBM i hostname |
 | `DB2i_USER` | IBM i user profile |
 | `DB2i_PASS` | IBM i password |
+| `DB2_PORT` | Mapepire port (default 8076) |
 
 ---
 
@@ -590,15 +534,14 @@ The `ON DELETE CASCADE` on `api_key_id` ensures that revoking/deleting an API ke
 | File | Purpose |
 |------|---------|
 | `auth/service.py` | API key generation, SHA-256 hashing, CRUD, bootstrap |
-| `auth/middleware.py` | Starlette middleware — key validation, rate limiting, MCP connection resolution |
+| `auth/middleware.py` | Starlette middleware — key validation, rate limiting, per-request IBM i connection resolution |
 | `auth/router.py` | `/auth/me` and `/auth/keys` management endpoints |
 | `auth/connections.py` | `system_connections` table CRUD with Fernet encryption |
 | `auth/connections_router.py` | `/auth/connections` REST API |
 | `auth/dependencies.py` | `require_scope()` and `require_auth()` FastAPI dependencies |
 | `auth/encryption.py` | Fernet encrypt/decrypt wrappers |
-| `auth/mcp_tokens.py` | RSA+AES-256-GCM credential exchange, token caching, `mcp_header_provider` |
-| `auth/context.py` | Per-request context variables (`mcp_auth_token`, `mcp_connection_id`, `current_api_key_id`) |
+| `auth/context.py` | Per-request context variables (`mcp_ibmi_credentials`, `mcp_connection_id`, `mcp_memory_namespace`, `current_api_key_id`) |
 | `auth/rate_limit.py` | In-memory sliding-window rate limiter |
-| `agents/utils/lazy_mcp.py` | `LazyMCPTools` — deferred MCP connection for contextvar-based auth |
-| `agents/utils/multi_system.py` | Multi-system utilities — connection listing, token acquisition, `MCPTools` factory |
-| `agents/utils/toolsets.py` | `ixora_tools()` factory — selects `LazyMCPTools` or `MCPTools` based on auth mode |
+| `agents/tools/ibmi/backends/mapepire.py` | `MapepireBackend` — `resolve_server()` reads the context variables (or `DB2i_*`) and runs each call on a pooled job |
+| `mapepire/pool.py` | Per-credential job pools, idle sweeper, bounded LRU registry |
+| `agents/utils/toolsets.py` | `ixora_tools()` factory — returns a scoped `IBMiToolkit` |

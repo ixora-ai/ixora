@@ -19,11 +19,11 @@ Every database query for connections includes `WHERE api_key_id = :api_key_id`, 
 
 ## In-Transit Encryption
 
-Credentials are encrypted using RSA+AES-256-GCM before being sent to the MCP server. Inside the Docker network, communication uses HTTP (set `IBMI_AUTH_ALLOW_HTTP=true`). For production deployments outside Docker, configure TLS between the AgentOS API and MCP server.
+Decrypted credentials never leave the API process: the middleware places them in per-request context variables and the in-process Mapepire backend opens the IBM i job from them directly. The only network hop carrying credentials is the Mapepire WebSocket from the API to the IBM i (port 8076).
 
 ## Multi-System Teams
 
-When the multi-system security team scans across IBM i systems, it creates per-system agents at team creation time. Each agent receives a pre-acquired MCP Bearer token baked into its `MCPTools` headers — tokens are not passed via contextvars to avoid cross-task cancel scope issues. The team factory fetches all connections for the authenticated API key using `current_api_key_id` from the request context, maintaining tenant isolation.
+When the multi-system security team scans across IBM i systems, it creates per-system agents at team creation time. Each agent's `IBMiToolkit` runs against that connection's own Mapepire pool, keyed by connection id. The team factory fetches all connections for the authenticated API key using `current_api_key_id` from the request context, maintaining tenant isolation.
 
 ## System UI (Admin Dashboard)
 

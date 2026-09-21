@@ -16,18 +16,20 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
                           |               +---------------------------+
                           |                           |
                           v                           v
-                   +-------------+          +------------------+
-                   | PostgreSQL  |          | IBM i MCP Server |
-                   | + pgvector  |          | (Node.js)        |
-                   | :5432       |          | :3010            |
-                   +-------------+          +------------------+
+                   +-------------+          +------------------------+
+                   | PostgreSQL  |          | IBMiToolkit (in-process)|
+                   | + pgvector  |          | Mapepire WebSocket     |
+                   | :5432       |          | client (mapepire/)     |
+                   +-------------+          +------------------------+
                                                      |
                                                      v
                                               +-----------+
                                               |  IBM i    |
-                                              |  System   |
+                                              |  :8076    |
                                               +-----------+
 ```
+
+There is no separate MCP container: every IBM i tool call runs inside the API process over the Mapepire protocol, using the stack's `DB2i_*` credentials or, in multi-user mode, the caller's registered connection.
 
 ## Documentation
 
@@ -54,7 +56,7 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
 cp example.env .env  # Configure DB2i_*, DB_*, ANTHROPIC_API_KEY
 
 # Start dependencies
-docker compose up -d agentos-db ibmi-mcp-server
+docker compose up -d agentos-db
 
 # Run the API
 uv run python -m app.main

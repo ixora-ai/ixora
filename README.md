@@ -1,8 +1,8 @@
 # ixora
 
-Multi-agent AI platform for IBM i systems, built with [AgentOS](https://docs.agno.com/agent-os/introduction) and the [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server).
+Multi-agent AI platform for IBM i systems, built with [AgentOS](https://docs.agno.com/agent-os/introduction) and connected to Db2 for i over [Mapepire](https://mapepire.github.io/).
 
-[Agno Docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server)
+[Agno Docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [Mapepire](https://mapepire.github.io/)
 
 ---
 
@@ -14,7 +14,7 @@ ixora helps IBM i teams get answers and take action faster by bringing key opera
 assistants for areas like system health, security, and data, so teams can troubleshoot issues, run checks, and follow consistent workflows with less manual
 effort. The goal is to reduce time spent hunting for information and make day-to-day IBM i operations more reliable and repeatable.
 
-Under the hood, agents connect to your IBM i through the [IBM i MCP server](https://github.com/IBM/ibmi-mcp-server) and use the same SQL services and system interfaces you already rely on.
+Under the hood, agents connect to your IBM i directly from the API process over the [Mapepire](https://mapepire.github.io/) protocol (port 8076) and use the same SQL services and system interfaces you already rely on. There is no separate MCP container: the stack is the UI, the API, and Postgres.
 
 **What's included:**
 
@@ -81,6 +81,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — ar
 | `DB2i_HOST` | Yes | - | IBM i hostname or IP address |
 | `DB2i_USER` | Yes | - | IBM i user profile |
 | `DB2i_PASS` | Yes | - | IBM i password |
+| `DB2_PORT` | No | `8076` | Mapepire port on the IBM i |
 | `PARALLEL_API_KEY` | No | - | Parallel.ai API key — raises rate limit for the `query_web` sub-agent (keyless fallback when unset) |
 | `RAG_API_URL` | No | `http://rag-api:8000` | RAG API endpoint. Defaults to the in-Docker service address; override to `http://localhost:8003` for CLI/local dev. |
 | `RAG_API_TIMEOUT` | No | `30` | RAG API request timeout in seconds |
@@ -96,7 +97,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — ar
 
 ## Learn More
 
-- [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server)
+- [Mapepire](https://mapepire.github.io/)
 - [Agno Documentation](https://docs.agno.com)
 - [AgentOS Documentation](https://docs.agno.com/agent-os/introduction)
 - [Tools & Integrations](https://docs.agno.com/tools/toolkits)

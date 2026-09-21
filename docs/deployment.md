@@ -64,7 +64,6 @@ packs: all
 | Key | Module | Object | Dependencies |
 |---|---|---|---|
 | `ibmi-team` | `teams.ibmi_team` | `ibmi_team` | `agents:ibmi-agent`, `agents:ibmi-security-agent`, `agents:ibmi-sysadmin-agent`, `agents:ibmi-knowledge-agent`, `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `multi-system-security` | `teams.multi_system_security` | `multi_system_security_team` | `agents:ibmi-security-agent`, `knowledge:security-knowledge` |
 
 ### Workflows
 

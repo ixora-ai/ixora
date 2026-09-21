@@ -19,13 +19,11 @@ cp example.env.railway .env.railway
 Set at minimum in `.env.railway`:
 
 ```bash
-# [mcp] section
+# [api] section
+ANTHROPIC_API_KEY=sk-ant-***
 DB2i_HOST=your-ibmi-hostname
 DB2i_USER=your-ibmi-user
 DB2i_PASS=your-ibmi-password
-
-# [api] section
-ANTHROPIC_API_KEY=sk-ant-***
 ```
 
 Optional — enable auth before first deploy:
@@ -48,10 +46,9 @@ DEPLOY_SYSTEM_UI=true
 The script:
 1. Creates a Railway project named `ixora`
 2. Deploys PgVector database (template `3jJFCA`)
-3. Creates MCP server service with IBM i connection vars
-4. Creates API service with Railway pgvector references and API keys
-5. Creates a public domain for the API
-6. Optionally deploys System UI and RAG services
+3. Creates the API service with Railway pgvector references, API keys, and the `DB2i_*` IBM i connection vars
+4. Creates a public domain for the API
+5. Optionally deploys System UI and RAG services
 
 ### 3. Verify
 
@@ -87,8 +84,8 @@ railway variable set "CORS_ORIGINS=https://ixora-system-admin-ui.up.railway.app,
 
 ```bash
 uv run setup-auth --railway
-# Copy the printed Railway CLI commands to set variables on both services
-./scripts/railway_redeploy.sh mcp api
+# Copy the printed Railway CLI commands to set variables on the ixora service
+./scripts/railway_redeploy.sh api
 ```
 
 ### Multi-instance mode

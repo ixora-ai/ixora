@@ -24,7 +24,6 @@ Teams use Agno's `TeamMode.coordinate` — a leader model triages requests to sp
 | Team ID | Name | File | Members | Deployed |
 |---------|------|------|---------|----------|
 | `ibmi-team` | IBM i Team | `teams/ibmi_team.py` | IBM i Agent, Security, Sys Admin, Knowledge | Yes (`ibmi-core` pack) |
-| `multi-system-security` | Multi-System Security | `teams/multi_system_security.py` | Dynamic (one Security Agent per connected system) | No (commented out of the `ibmi-core` catalog) |
 
 ### IBM i Team
 
@@ -46,22 +45,9 @@ The primary team. Routes requests to the right specialist based on domain.
 - Everything else IBM i (SQL, CL, schema, mixed docs+queries) → IBM i Agent
 - Cross-domain requests → multiple specialists, synthesized response
 
-### Multi-System Security Team
+### Fan-out across systems
 
-**Not currently deployed** — its catalog entry in `app/packs/catalog/ibmi_core.py` is commented out; the module is kept in-tree for `ibmi`-auth-mode deployments. Fans out security investigations across ALL connected IBM i systems in parallel. Uses a callable member factory (`_build_members`) that creates one Security Agent per registered connection at invocation time.
-
-| Setting | Value |
-|---------|-------|
-| File | `teams/multi_system_security.py` |
-| Mode | `TeamMode.coordinate` |
-| Auth | Requires `MCP_AUTH_MODE=ibmi` and registered connections |
-
-**How it works:**
-1. At invocation, reads `current_api_key_id` from auth context
-2. Queries registered IBM i connections for that API key
-3. Acquires per-system MCP Bearer tokens via RSA+AES encrypted exchange
-4. Creates one Security Agent per system with isolated MCP tools
-5. Leader coordinates parallel investigation and synthesizes findings
+There is no longer a dedicated multi-system team in the tree (the former `multi_system_security.py` was never deployed and was removed with the MCP hop). To investigate several IBM i systems, either run one API instance per system (the ixora-cli stack model, see `docs/federation.md`) or, in `MCP_AUTH_MODE=ibmi`, select the connection per request with the `X-System-Connection` header — every `IBMiToolkit` call then runs on that connection's own Mapepire pool.
 
 ## The `deep_copy` Pattern
 

@@ -1,6 +1,6 @@
 # Federation Architecture
 
-Ixora supports deploying agents across multiple IBM i systems. Each system runs its own AgentOS instance with a dedicated MCP server, and a future gateway will unify them under a single endpoint with cross-system coordination teams.
+Ixora supports deploying agents across multiple IBM i systems. Each system runs its own AgentOS instance holding that system's IBM i credentials, and a future gateway will unify them under a single endpoint with cross-system coordination teams.
 
 ## Multi-System Deployment
 
@@ -9,13 +9,12 @@ Ixora supports deploying agents across multiple IBM i systems. Each system runs 
 Each IBM i system gets its own stack:
 
 ```
-:8000  →  api-default  →  mcp-default  →  System A (IBM i)
-:8001  →  api-oss      →  mcp-oss      →  System B (IBM i)
+:8000  →  api-default  →  System A (IBM i, Mapepire)
+:8001  →  api-oss      →  System B (IBM i, Mapepire)
 :3000  →  ui (points to primary on :8000)
 ```
 
-- **Per-system MCP server** — dedicated Node.js process with that system's IBM i credentials
-- **Per-system AgentOS** — standard Ixora API with agents, teams, and workflows
+- **Per-system AgentOS** — standard Ixora API with agents, teams, and workflows, carrying that system's `DB2i_*` credentials and opening its own Mapepire jobs in-process
 - **Shared database** — all instances share one PostgreSQL for sessions, memory, and knowledge
 - **Agent tagging** — each agent's ID and name include the system identifier (e.g., `ibmi-security-agent--default`, "IBM i Security Agent (common1.iinthecloud.com)")
 
@@ -41,7 +40,7 @@ ixora stack remove <id>
 ixora stack restart
 ```
 
-When only one system is configured, Ixora generates a standard single-service compose. When two or more systems are configured, it generates per-system MCP and API services, each on its own port.
+When only one system is configured, Ixora generates a standard single-service compose. When two or more systems are configured, it generates per-system API services, each on its own port.
 
 ### System Identity
 
@@ -150,17 +149,17 @@ os.agno.com  →  :8000 Fleet Gateway
 |----------|--------|-----------|
 | Gateway protocol | `agentos` (default) | Full feature support (sessions, streaming, knowledge) |
 | Agent ID namespacing | `{agent_id}--{system_id}` | URL-safe, unique per system, does not break remote routing |
-| Fleet team members | Callable returning RemoteAgents | Follows proven `multi_system_security.py` pattern |
-| Per-system isolation | Separate Docker containers | Clean MCP credential isolation, no CORS issues |
+| Fleet team members | Callable returning RemoteAgents | Members are built at invocation time from the registered instances |
+| Per-system isolation | Separate Docker containers | Clean credential isolation, no CORS issues |
 
-### Relationship to Multi-System Security Team
+### Relationship to per-request connections
 
-The existing `multi_system_security.py` team and the fleet gateway solve different problems:
+Two ways to reach several systems solve different problems:
 
 | Pattern | Scope | Mechanism |
 |---------|-------|-----------|
-| Multi-System Security Team | N systems through 1 instance | Per-request MCP token exchange, deep_copy agents |
-| Multi-System Deployment | N instances, 1 per system | Separate containers with per-system MCP servers |
+| Per-request connection (`MCP_AUTH_MODE=ibmi`) | N systems through 1 instance | The `X-System-Connection` header selects a `system_connections` row; the toolkit runs on that connection's own Mapepire pool (`mcp_ibmi_credentials` contextvar) |
+| Multi-System Deployment | N instances, 1 per system | Separate API containers, one per system |
 | Fleet Gateway (planned) | Unified access across N instances | RemoteAgent proxies + coordinator teams |
 
 ## Files

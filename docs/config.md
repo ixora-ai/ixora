@@ -47,21 +47,22 @@ At least one provider key is required.
 
 See [`architecture.md`](architecture.md#model-configuration) for per-agent override details.
 
-### IBM i MCP Server
+### IBM i (Mapepire)
+
+The API opens IBM i jobs itself over the Mapepire WebSocket protocol; there is no MCP container. In single-user mode (`MCP_AUTH_MODE=none`) every tool call uses the `DB2i_*` values below; in multi-user mode the caller's registered connection replaces them per request.
 
 | Variable | Default | Contexts | Description | Example | Consumed by |
 |---|---|---|---|---|---|
-| `MCP_SERVER_VERSION` | pinned in `example.env` | local | Keeps the MCP image tag in sync across compose and build files. ixora-cli uses `IXORA_VERSION` instead. | `v0.4.5` | `compose.yaml`, `Dockerfile.mcp`, `Dockerfile.mcp-tools` |
-| `DB2i_HOST` | **required** (single-user) | local · railway | IBM i hostname. The ixora-cli does **not** write this host-side anymore — it injects `SYSTEM_<ID>_HOST` into each MCP container as `DB2i_HOST` at runtime. | `pub400.com` | `ibmi-mcp-server` container |
-| `DB2i_USER` | **required** (single-user) | local · railway | IBM i user profile. Same ixora-cli injection note as above. | `MYUSER` | `ibmi-mcp-server` container |
-| `DB2i_PASS` | **required** (single-user) | local · railway | IBM i password. Same ixora-cli injection note as above. | `********` | `ibmi-mcp-server` container |
-| `DB2_PORT` | `8076` | local · railway | Mapper/Db2-for-i service port on the IBM i host. The compose template defaults to `8076` per system. | `8076` | `ibmi-mcp-server` container |
-| `DB2i_JDBC_OPTIONS` | `access=read call` | local · railway | JDBC properties (`key=value;...`) applied to every IBM i job. `access=read call` is the read-only floor (SELECT + stored-procedure CALL). The MCP server env-merges it over each YAML source; the in-process Mapepire backend (`IBMI_TOOLKIT_BACKEND=mapepire`) applies it to its own pools and, unless `access=all`, also rejects non-query statements before they leave the process. `IBMI_ENABLE_EXECUTE_SQL` is server-only and has no effect on the mapepire backend. | `access=all` | `ibmi-mcp-server` container, `config/tools.py`, `agents/tools/ibmi/backends/mapepire.py` |
+| `DB2i_HOST` | **required** (single-user) | local · railway | IBM i hostname. The ixora-cli does **not** write this host-side — it passes `SYSTEM_<ID>_HOST` to that system's api container as `DB2i_HOST` at runtime. | `pub400.com` | `agents/tools/ibmi/backends/mapepire.py` (`resolve_server`) |
+| `DB2i_USER` | **required** (single-user) | local · railway | IBM i user profile. Same ixora-cli note as above. | `MYUSER` | `agents/tools/ibmi/backends/mapepire.py` (`resolve_server`) |
+| `DB2i_PASS` | **required** (single-user) | local · railway | IBM i password. Same ixora-cli note as above. | `********` | `agents/tools/ibmi/backends/mapepire.py` (`resolve_server`) |
+| `DB2_PORT` | `8076` | local · railway | Mapepire port on the IBM i host. The compose template defaults to `8076` per system. | `8076` | `agents/tools/ibmi/backends/mapepire.py` (`resolve_server`) |
+| `DB2i_JDBC_OPTIONS` | `access=read call` | local · railway | JDBC properties (`key=value;...`) applied to every IBM i job the API opens. `access=read call` is the read-only floor: the JDBC driver refuses writes (SQLSTATE 42505), and the toolkit additionally rejects non-query statements before they leave the process (`require_read_only_sql`, plus the `SQL_STATEMENT_TYPE` check in `validate_and_run_sql`). `access=all` opens writes and switches both gates off; HITL confirmation still applies. | `access=all` | `config/tools.py`, `agents/tools/ibmi/backends/mapepire.py` |
+| `IBMI_MAX_ROWS` | `1000` | local · railway | Row ceiling for ad-hoc SQL and YAML tools. Results past it are truncated and flagged in the envelope's `meta`. Catalog listings page at 100 in SQL; DDL generation uses its own cap. | `5000` | `config/tools.py`, `agents/tools/ibmi/backends/mapepire.py` |
 | `MAPEPIRE_POOL_MAX_SIZE` | `4` | local · railway | Jobs per in-process Mapepire pool (one pool per credential / connection). Fixed when the pool is first created. | `8` | `config/tools.py`, `mapepire/pool.py` |
 | `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` | `300` | local · railway | An idle IBM i job older than this is closed by the background sweeper; a pool may drain to zero and reopens lazily. | `600` | `config/tools.py`, `mapepire/pool.py`, `app/factory.py` (lifespan) |
 | `MAPEPIRE_MAX_POOLS` | `32` | local · railway | Cap on pools the process keeps (multi-user mode opens one per connection). On overflow the least-recently-used pool with no job in use is evicted; a busy pool is never evicted. | `64` | `config/tools.py`, `mapepire/pool.py` |
-| `MCP_TOOL_TIMEOUT_SECONDS` | `30` | local · railway | **Client-side** per-call ceiling for every IBM i MCP tool call. This is the *effective* timeout: it bounds both the toolkit's `asyncio.wait_for` and the agno `ClientSession` read timeout, and fires **before** the server-side `MCP_POOL_QUERY_TIMEOUT_MS` backstop — so the client always wins. Applies to every toolkit-backed agent, including the IBM i Studio Agent. Set it `≤` the server pool timeout, or accept that raising the server one alone has no effect. | `60` | `config/mcp.py`, `agents/tools/ibmi/toolkit.py`, `agents/utils/toolsets.py`, `agents/utils/multi_system.py` |
-| `MCP_POOL_QUERY_TIMEOUT_MS` | `120000` | local | **Server-side** Mapepire connection-pool per-query timeout (milliseconds) — a backstop *above* the client `MCP_TOOL_TIMEOUT_SECONDS`. Because the client cuts off first, raising this alone has no observable effect unless `MCP_TOOL_TIMEOUT_SECONDS` is raised to match. | `180000` | `compose.yaml` → `ibmi-mcp-server` container |
+| `MCP_TOOL_TIMEOUT_SECONDS` | `30` | local · railway | Per-request Mapepire deadline for every IBM i tool call (each result page gets its own). Keeps its historical name; defined as `ibmi_tool_timeout_seconds` on `config/tools.py`. Applies to every toolkit-backed agent, including the IBM i Studio Agent. | `60` | `config/tools.py`, `agents/tools/ibmi/backends/mapepire.py` |
 
 ### Agent Feature Flags
 
@@ -99,27 +100,18 @@ Off by default for local dev. See [`auth/README.md`](../auth/README.md) for full
 
 ### Multi-User IBM i Auth
 
-Requires `AUTH_ENABLED=true`. Run `uv run setup-auth` to generate all values.
+Requires `AUTH_ENABLED=true`. Run `uv run setup-auth` to generate `AUTH_ENCRYPTION_KEY` and `AUTH_MASTER_KEY`. There is no token exchange and no RSA key material: the middleware decrypts the caller's stored connection and hands it to the in-process Mapepire backend through context variables.
 
 | Variable | Default | Contexts | Description | Example | Consumed by |
 |---|---|---|---|---|---|
-| `MCP_AUTH_MODE` | `none` | local · railway | When `ibmi`, agents use `LazyMCPTools` for per-request credential exchange instead of shared `DB2i_*`. ixora-cli pins this to `none` — it does per-system isolation at the container level instead. | `ibmi` | `agents/utils/toolsets.py`, `auth/middleware.py` |
-| `AUTH_ENCRYPTION_KEY` | **required** when `MCP_AUTH_MODE=ibmi` | local · railway | Base64 key for encrypting stored connection credentials. Generated by `setup-auth`. | generated | `auth/mcp_tokens.py` |
-| `IBMI_HTTP_AUTH_ENABLED` | `true` (multi-user mode) | local · railway | Enables the MCP server's HTTP auth middleware that validates encrypted tokens from agentos-api. | `true` | ibmi-mcp-server |
-| `IBMI_AUTH_KEY_ID` | `ixora` | local · railway | Key identifier used in the RSA+AES token exchange. | `ixora` | `auth/mcp_tokens.py` |
-| `IBMI_AUTH_ALLOW_HTTP` | `true` (local) · `false` (prod recommended) | local · railway | Allows HTTP (non-TLS) auth exchanges. Keep `true` for docker-to-docker traffic inside a compose network. | `true` | ibmi-mcp-server |
-| `IBMI_AUTH_TOKEN_EXPIRY_SECONDS` | `3600` | local · railway | Token lifetime in seconds. | `3600` | `auth/mcp_tokens.py` |
-| `IBMI_AUTH_MAX_CONCURRENT_SESSIONS` | `100` | local · railway | Maximum concurrent auth sessions. | `100` | `auth/middleware.py` |
-| `IBMI_AUTH_PRIVATE_KEY_PATH` | `/secrets/private.pem` | local | Container path to the RSA private key file. Written by `setup-auth` and mounted into the api container. | `/secrets/private.pem` | `auth/mcp_tokens.py`, ibmi-mcp-server |
-| `IBMI_AUTH_PUBLIC_KEY_PATH` | `/secrets/public.pem` | local | Container path to the RSA public key file. | `/secrets/public.pem` | `auth/mcp_tokens.py`, ibmi-mcp-server |
-| `IBMI_AUTH_PRIVATE_KEY_B64` | **required** on Railway when `MCP_AUTH_MODE=ibmi` | railway | Base64-encoded RSA private key. The entrypoint decodes it to a file and sets `IBMI_AUTH_PRIVATE_KEY_PATH`. See [`railway.md`](railway.md). | generated | entrypoint script, `auth/mcp_tokens.py` |
-| `IBMI_AUTH_PUBLIC_KEY_B64` | **required** on Railway when `MCP_AUTH_MODE=ibmi` | railway | Base64-encoded RSA public key. Decoded by entrypoint same as above. | generated | entrypoint script, `auth/mcp_tokens.py` |
+| `MCP_AUTH_MODE` | `none` | local · railway | `none`: every tool call uses the shared `DB2i_*` env credentials. `ibmi`: the middleware resolves the caller's connection row per request (`system_connections`), decrypts it, and sets the `mcp_ibmi_credentials` / `mcp_connection_id` context variables the Mapepire backend reads; pools are keyed by connection id. The name is historical. ixora-cli pins this to `none` — it does per-system isolation at the container level instead. | `ibmi` | `auth/middleware.py`, `auth/context.py`, `agents/tools/ibmi/backends/mapepire.py` |
+| `AUTH_ENCRYPTION_KEY` | **required** when `MCP_AUTH_MODE=ibmi` | local · railway | Fernet key for encrypting stored connection credentials. Generated by `setup-auth`. | generated | `auth/encryption.py`, `auth/connections.py` |
 
 ### Runtime & Observability
 
 | Variable | Default | Contexts | Description | Example | Consumed by |
 |---|---|---|---|---|---|
-| `LOG_LEVEL` | `INFO` | local · railway | Controls Agno, team/workflow, and uvicorn log levels. Also sets the MCP server log level. On Railway, both services are pinned to `ERROR`/`error` by default via `scripts/railway_up.sh` — override per-service as needed. | `INFO` | `app/factory.py`, uvicorn, ibmi-mcp-server |
+| `LOG_LEVEL` | `INFO` | local · railway | Controls Agno, team/workflow, and uvicorn log levels. On Railway the API is pinned to `ERROR` by default via `scripts/railway_up.sh` — override as needed. | `INFO` | `app/factory.py`, uvicorn |
 | `UVICORN_RELOAD` | `false` (plain uvicorn worker) | local | Set to `1` to run the dev-compose API under `uvicorn --reload`. Off by default: the reload supervisor never notices a dead worker, so an OOM-killed worker leaves the port bound with `/health` hanging and `restart:` never fires (#262); a plain worker exits on crash and restarts. uvicorn's own CLI reads this from the environment as a boolean (`1`/`true`/`yes` on; `0`/`false`/`no` or unset off; anything else refuses to boot), so compose only passes it through. Turning it on also sets `WATCHFILES_FORCE_POLLING` (next row). | `1` | `compose.yaml` → `agentos-api`, `agentos-api-multi` environment → uvicorn CLI |
 | `WATCHFILES_FORCE_POLLING` | `true` while `UVICORN_RELOAD` is set, otherwise unset (watchfiles picks inotify) | local | Makes uvicorn's reload watcher poll the `/app` tree (every 300 ms) instead of waiting for inotify events. Needed on a Podman machine, where the `/app` bind mount is virtiofs and emits no inotify events, so the default watcher never fires (#271). Set to `false` in `.env` to keep the event-driven watcher where it works (Docker Desktop). Inert while reload is off. Each poll stats every file under `/app`, including a `.venv` or `carbon-ui/node_modules` in the checkout — roughly half a core while idle for a 30k-file checkout; `WATCHFILES_POLL_DELAY_MS` (default `300`) slows it down. | `false` | `compose.yaml` → `agentos-api`, `agentos-api-multi` environment → `watchfiles` (uvicorn reload supervisor) |
 | `CORS_ORIGINS` | `*` | local · railway · cli | Comma-separated allowlist for the agentos-api FastAPI CORS middleware. The default `*` echoes any requesting origin with credentials enabled, so local UIs (any host/port) and os.agno.com work without configuration. An explicit list locks the API down to exactly those origins and must include every UI origin you use — only `app/main.py` additionally merges in Agno's default origins; `app/multi_main.py` serves the list as-is. | `https://os.agno.com,https://ui.example.com` | `app/cors.py` via `app/main.py`, `app/multi_main.py` |
@@ -133,12 +125,6 @@ Requires `AUTH_ENABLED=true`. Run `uv run setup-auth` to generate all values.
 | `SLACK_TOKEN` | — | local · railway | Slack bot token (`xoxb-*`). Enables Slack tools for agents. | `xoxb-...` | Slack tools |
 | `RAG_API_URL` | `http://rag-api:8000` (Docker default) · `http://localhost:8003` (local CLI dev) | local · railway | Base URL of the RAG documentation retrieval service. Override in `.env` to point at a remote endpoint (e.g. a hosted RAG API) and skip running `opensearch`/`rag-api` locally. | `https://ixora-rag-api.up.railway.app` | RAG tools |
 | `RAG_API_TIMEOUT` | `120` | local · railway | RAG request timeout in seconds. | `120` | RAG tools |
-
-### Internal
-
-| Variable | Default | Contexts | Description | Example | Consumed by |
-|---|---|---|---|---|---|
-| `YAML_ALLOW_DUPLICATE_SOURCES` | `true` | local · railway · cli | Allows multiple YAML tool files to declare the same source without error. | `true` | ibmi-mcp-server YAML tool loader |
 
 ---
 
@@ -158,7 +144,6 @@ docker compose up -d
 **Minimum required**:
 - `ANTHROPIC_API_KEY` (or another provider key)
 - `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` (single-user mode)
-- `MCP_SERVER_VERSION` (already pinned in `example.env`)
 
 **After editing**: `docker compose restart agentos-api` to pick up changes. See [`docker-guide.md`](docker-guide.md).
 
@@ -190,7 +175,7 @@ cp example.env.railway .env.railway
 - `~/.ixora/ixora-systems.yaml` — per-system metadata for multi-system deployments
 - `~/.ixora/docker-compose.yml` — generated compose file
 
-**Credential shape**: the CLI stores IBM i credentials as `SYSTEM_<ID>_HOST/USER/PASS/PORT` keys and expands them into each MCP container at runtime. The canonical default system uses `SYSTEM_DEFAULT_*`. Host-side `DB2i_*` keys are **not** written (removed in a recent credential dedup refactor — they're container-side only).
+**Credential shape**: the CLI stores IBM i credentials as `SYSTEM_<ID>_HOST/USER/PASS/PORT` keys and passes them to that system's api container as `DB2i_*` at runtime. The canonical default system uses `SYSTEM_DEFAULT_*`. Host-side `DB2i_*` keys are **not** written (removed in a recent credential dedup refactor — they're container-side only).
 
 **How it runs**: `ixora.sh` invokes `docker compose --env-file ~/.ixora/.env -f ~/.ixora/docker-compose.yml up`. The compose template at `ixora-cli/src/lib/templates/multi-compose.ts` defines which env vars are passed through to the api container.
 
@@ -208,10 +193,10 @@ These are written to `~/.ixora/.env` by `ixora stack install` and are **not** us
 | `IXORA_VERSION` | Pinned image tag for `ghcr.io/ibmi-agi/ixora-*` images. | `v0.4.5` | generated `docker-compose.yml` |
 | `IXORA_PREVIOUS_VERSION` | Rollback target. Updated on every `ixora stack upgrade`. | `v0.4.4` | `ixora stack upgrade` |
 | `SYSTEM_<ID>_AGENTOS_KEY` | Optional AgentOS API key per system. Empty/absent → unauthenticated (local default). Read by `ixora <runtime>` commands when targeting that system. | `SYSTEM_DEFAULT_AGENTOS_KEY=...` | ported agno-cli runtime commands |
-| `SYSTEM_<ID>_HOST` | Per-system IBM i hostname. `<ID>` is the uppercased system id from `ixora-systems.yaml`. Injected into that system's MCP container as `DB2i_HOST` at runtime. | `SYSTEM_DEFAULT_HOST=pub400.com` | multi-compose template, MCP container |
-| `SYSTEM_<ID>_USER` | Per-system IBM i user profile. Injected as `DB2i_USER`. | `SYSTEM_DEFAULT_USER=MYUSER` | multi-compose template, MCP container |
-| `SYSTEM_<ID>_PASS` | Per-system IBM i password. Injected as `DB2i_PASS`. | `SYSTEM_DEFAULT_PASS=...` | multi-compose template, MCP container |
-| `SYSTEM_<ID>_PORT` | Per-system Db2 Mapper port. Injected as `DB2_PORT`. | `SYSTEM_DEFAULT_PORT=8076` | multi-compose template, MCP container |
+| `SYSTEM_<ID>_HOST` | Per-system IBM i hostname. `<ID>` is the uppercased system id from `ixora-systems.yaml`. Passed to that system's api container as `DB2i_HOST` at runtime. | `SYSTEM_DEFAULT_HOST=pub400.com` | multi-compose template, api container |
+| `SYSTEM_<ID>_USER` | Per-system IBM i user profile. Passed as `DB2i_USER`. | `SYSTEM_DEFAULT_USER=MYUSER` | multi-compose template, api container |
+| `SYSTEM_<ID>_PASS` | Per-system IBM i password. Passed as `DB2i_PASS`. | `SYSTEM_DEFAULT_PASS=...` | multi-compose template, api container |
+| `SYSTEM_<ID>_PORT` | Per-system Mapepire port. Passed as `DB2_PORT`. | `SYSTEM_DEFAULT_PORT=8076` | multi-compose template, api container |
 | `IXORA_SYSTEM_ID` | Set by the compose template per-api-container so the api knows which system it's serving. Managed by the CLI — not user-configured. | `default` | agentos-api |
 | `IXORA_SYSTEM_NAME` | Human-readable system name from `ixora-systems.yaml`. Also managed by the CLI. | `Production` | agentos-api |
 
@@ -239,5 +224,5 @@ These are written to `~/.ixora/.env` by `ixora stack install` and are **not** us
 
 ### Single-user mode vs multi-user mode
 - **Single-user** (`MCP_AUTH_MODE=none`, the default): all agents share one `DB2i_*` credential set. Simplest to run, everyone sees the same IBM i.
-- **Multi-user** (`MCP_AUTH_MODE=ibmi`): requires `AUTH_ENABLED=true` and the full set of `IBMI_AUTH_*` + `AUTH_ENCRYPTION_KEY` vars. Each API key maps to its own IBM i connection. See [`auth/README.md`](../auth/README.md).
+- **Multi-user** (`MCP_AUTH_MODE=ibmi`): requires `AUTH_ENABLED=true` and `AUTH_ENCRYPTION_KEY`. Each API key maps to its own IBM i connection, and the API opens that connection's job per request. See [`auth/README.md`](../auth/README.md).
 - **ixora-cli multi-system**: a different axis — one api container per IBM i, each with its own `DB2i_*` baked in from `SYSTEM_<ID>_*`. Auth stays in single-user mode inside each container.

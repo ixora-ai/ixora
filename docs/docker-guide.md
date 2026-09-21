@@ -47,26 +47,24 @@ In the UI, click the endpoint selector in the top bar, press `+`, enter `localho
 
 ### What's Running
 
-After `docker compose up -d`, four services start:
+After `docker compose up -d`, three services start:
 
 | Service | Port | What it does |
 |---------|------|-------------|
 | `agentos-db` | 5432 | PostgreSQL + pgvector — sessions, memory, knowledge embeddings |
-| `ibmi-mcp-server` | 3010 | MCP tool server — executes SQL and commands on your IBM i |
-| `agentos-api` | 8000 | FastAPI backend — hosts agents, teams, and workflows |
+| `agentos-api` | 8000 | FastAPI backend — hosts agents, teams, and workflows, and runs every IBM i tool call in-process over Mapepire (port 8076 on your IBM i) |
 | `carbon-ui` | 3000 | Browser UI — chat interface for interacting with agents |
+
+There is no separate MCP container: the API talks to your IBM i directly with the `DB2i_*` values from `.env`.
 
 ### Verify Everything Works
 
 ```bash
-# All four services should show "Up" or "healthy"
+# All three services should show "Up" or "healthy"
 docker compose ps
 
 # API should return {"status":"ok"} or similar
 curl http://localhost:8000/health
-
-# MCP server should return 200
-curl http://localhost:3010/healthz
 
 # UI should be reachable
 curl -s -o /dev/null -w "%{http_code}" http://localhost:3000
@@ -109,6 +107,8 @@ cp example.env .env
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `DB2_PORT` | `8076` | Mapepire port on the IBM i |
+| `DB2i_JDBC_OPTIONS` | `access=read call` | JDBC properties for every IBM i job; the default is the read-only floor. `access=all` opens writes (see [config.md](config.md#ibm-i-mapepire)). |
 | `DB_USER` | `ai` | PostgreSQL user |
 | `DB_PASS` | `ai` | PostgreSQL password |
 | `DB_DATABASE` | `ai` | PostgreSQL database name |
@@ -128,7 +128,7 @@ Database defaults (`ai`/`ai`/`ai`) work out of the box with Docker Compose — n
 
 ## Compose Profiles
 
-The base `docker compose up -d` starts the four core services. Profiles add optional capabilities:
+The base `docker compose up -d` starts the three core services. Profiles add optional capabilities:
 
 | Profile | Services Added | Ports | Use Case |
 |---------|---------------|-------|----------|
@@ -158,11 +158,11 @@ By default, all API requests pass through without credentials. To enable API key
 ### 1. Generate Auth Keys
 
 ```bash
-# Interactive setup — generates RSA keys, Fernet encryption key, and master API key
+# Interactive setup — generates the Fernet encryption key and master API key
 uv run setup-auth
 ```
 
-This writes values into your `.env` and creates RSA keys in `secrets/`.
+This writes `AUTH_ENCRYPTION_KEY` and `AUTH_MASTER_KEY` into your `.env`. No key files are created.
 
 ### 2. Start with Auth Enabled
 
@@ -204,8 +204,7 @@ These are set automatically by `uv run setup-auth`. You should not need to edit 
 | `AUTH_ENABLED` | `true` when auth is active |
 | `AUTH_MASTER_KEY` | Admin API key (`ixr_...` format) |
 | `AUTH_ENCRYPTION_KEY` | Fernet key for encrypting stored credentials |
-| `MCP_AUTH_MODE` | `ibmi` for per-user connections, `none` for shared |
-| `IBMI_HTTP_AUTH_ENABLED` | Enables HTTP auth on MCP server |
+| `MCP_AUTH_MODE` | `ibmi` for per-user connections (the API opens each caller's registered connection per request), `none` for the shared `DB2i_*` credentials |
 
 ---
 
@@ -318,7 +317,7 @@ uv run python cli.py --agent text2sql --prompt "What tables are in QIWS?"
 uv run python cli.py --list
 ```
 
-The CLI overrides `MCP_URL` to `http://localhost:3010/mcp` automatically, so it talks to the Docker-hosted MCP server.
+The CLI uses the same in-process Mapepire backend as the API, reading `DB2i_*` from `.env`.
 
 ---
 
@@ -430,7 +429,6 @@ docker compose logs
 
 # Check a specific service
 docker compose logs agentos-api
-docker compose logs ibmi-mcp-server
 ```
 
 ### Inspecting the Container Environment
@@ -448,7 +446,7 @@ Values of variables whose names contain `KEY`, `TOKEN`, `PASS`, `SECRET`, or `UR
 
 ```bash
 # Find what's using the port
-lsof -i :8000   # or :3000, :5432, :3010
+lsof -i :8000   # or :3000, :5432
 
 # Kill it or change the port in compose.yaml
 ```
@@ -459,17 +457,18 @@ lsof -i :8000   # or :3000, :5432, :3010
 
 ### API Starts But Agents Fail
 
-The API may start before the MCP server is fully healthy. Check MCP server status:
+IBM i tool calls run inside the API, so the failure shows up in the tool envelope (`ixora.error.code`) and in the API log:
 
 ```bash
-curl http://localhost:3010/healthz
-docker compose logs ibmi-mcp-server
+docker compose logs agentos-api | grep -i mapepire
 ```
 
 Common causes:
-- **IBM i unreachable** — verify `DB2i_HOST` is correct and the system is up
-- **Bad credentials** — verify `DB2i_USER` and `DB2i_PASS` in `.env`
+- **IBM i unreachable** (`RUNTIME_MAPEPIRE_UNREACHABLE`) — verify `DB2i_HOST` / `DB2_PORT` are correct and the system is up
+- **Bad credentials** (`RUNTIME_MAPEPIRE_AUTH_FAILED`) — verify `DB2i_USER` and `DB2i_PASS` in `.env`, then `docker compose up -d agentos-api` to recreate the container with the new values
 - **Mapepire not enabled** — ensure the Mapepire server is running on your IBM i (default port 8076)
+- **Slow query** (`RUNTIME_MAPEPIRE_TIMEOUT`) — raise `MCP_TOOL_TIMEOUT_SECONDS` (default 30)
+- **Write rejected** (SQLSTATE 42505 or `PREFLIGHT_READ_ONLY_VIOLATION`) — the default `DB2i_JDBC_OPTIONS=access=read call` is the read-only floor; set `access=all` only if the stack should be allowed to write
 
 ### Database Connection Issues
 
@@ -509,7 +508,7 @@ echo "$GITHUB_TOKEN" | docker login ghcr.io -u USERNAME --password-stdin
 Use a GitHub PAT with `read:packages` scope.
 
 During the private preview the `ghcr.io/ibmi-agi/*` images (`ixora-api`,
-`ixora-ui`, `ixora-mcp-server`, `ixora-db`) are **private** — anonymous pulls
+`ixora-ui`, `ixora-db`) are **private** — anonymous pulls
 are denied by design. Preview participants using the `ixora` CLI should run
 `ixora stack register` with their preview access token instead of a manual
 `docker login`; contributors with repo access can log in with their own PAT

@@ -5,9 +5,9 @@ All Ixora Railway services are Docker-based (each has its own Dockerfile). The `
 ## Quick reference
 
 ```bash
-./scripts/railway_redeploy.sh mcp              # MCP server
+./scripts/railway_redeploy.sh api              # API
 ./scripts/railway_redeploy.sh system-ui        # System UI
-./scripts/railway_redeploy.sh mcp api          # Multiple services
+./scripts/railway_redeploy.sh api system-ui    # Multiple services
 ./scripts/railway_redeploy.sh all              # Everything
 ./scripts/railway_redeploy.sh api --restart    # Restart without rebuild
 ```
@@ -16,24 +16,9 @@ The script maps friendly names to Railway service names and runs `railway up --s
 
 ## Service-specific notes
 
-### MCP server (`ibmi-mcp-server`)
-
-**Dockerfile:** `Dockerfile.mcp` — extends `ghcr.io/ibm/ibmi-mcp-server:<version>`, copies `tools/` YAML into the image, adds RSA key entrypoint.
-
-**When to redeploy:**
-- After bumping the MCP server version in `Dockerfile.mcp` (`FROM` tag)
-- After editing `tools/*.yaml` (tools are COPYed into the image, not mounted)
-- After editing `scripts/entrypoint.mcp.sh`
-
-**Version upgrade workflow:**
-1. Update `FROM ghcr.io/ibm/ibmi-mcp-server:v0.X.Y` in `Dockerfile.mcp`
-2. Update `image: ghcr.io/ibm/ibmi-mcp-server:v0.X.Y` in `compose.yaml` (local dev)
-3. `./scripts/railway_redeploy.sh mcp`
-4. Verify: `railway logs --service ibmi-mcp-server --lines 5` — look for `applicationVersion`
-
 ### API (`ixora`)
 
-**Dockerfile:** `Dockerfile.railway` — Python 3.12, multi-stage build with uv.
+**Dockerfile:** `Dockerfile.railway` — Python 3.12, multi-stage build with uv. The image runs IBM i tool calls in-process over Mapepire; `tools/*.yaml` ship inside it, so YAML edits reach Railway on the next API deploy.
 
 **Auto-deploys on git push to main.** Manual redeploy only needed for:
 - Force-rebuilding after env var changes
@@ -81,17 +66,17 @@ When changing environment variables:
 ```bash
 # 1. Edit .env.railway
 # 2. Sync to Railway (without triggering deploys)
-./scripts/railway_env.sh mcp api
+./scripts/railway_env.sh api
 # 3. Redeploy to pick up changes
-./scripts/railway_redeploy.sh mcp api
+./scripts/railway_redeploy.sh api
 ```
 
 ### Check deployment status
 
 ```bash
 railway service status --all                              # All services
-railway logs --service ibmi-mcp-server --lines 50         # Runtime logs
-railway logs --service ibmi-mcp-server --build --lines 50 # Build logs
+railway logs --service ixora --lines 50                   # Runtime logs
+railway logs --service ixora --build --lines 50           # Build logs
 ```
 
 ### Cache-busting a build
@@ -99,8 +84,8 @@ railway logs --service ibmi-mcp-server --build --lines 50 # Build logs
 If Railway serves a cached build and you need a fresh one:
 
 ```bash
-railway variable set "CACHEBUST=$(date +%s)" --service ibmi-mcp-server
-./scripts/railway_redeploy.sh mcp
+railway variable set "CACHEBUST=$(date +%s)" --service ixora
+./scripts/railway_redeploy.sh api
 ```
 
 ### Local dev: always restart after Python changes

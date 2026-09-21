@@ -6,16 +6,16 @@ This guide is written for internal IBM team members and AI agents working on the
 
 ## Architecture Overview
 
-Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is Python 3.12+ (FastAPI backend via AgentOS), a Next.js 16 frontend (IBM Carbon Design System), PostgreSQL with pgvector for session storage and embeddings, and an IBM i MCP tool server.
+Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is Python 3.12+ (FastAPI backend via AgentOS), a Next.js 16 frontend (IBM Carbon Design System), and PostgreSQL with pgvector for session storage and embeddings.
 
-Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the **ibmi-mcp-server** (Node.js, Mapepire protocol), which executes operations on the target IBM i system. The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
+Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the in-process `IBMiToolkit`, whose Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`) opens jobs on the target IBM i over the Mapepire WebSocket protocol (port 8076). The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
 
-Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via MCP toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are declared in the pack-based component registry under `app/packs/`, which `app/factory.py` loads at startup to resolve dependencies and register components with AgentOS.
+Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via YAML toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are declared in the pack-based component registry under `app/packs/`, which `app/factory.py` loads at startup to resolve dependencies and register components with AgentOS.
 
 ### Service Flow
 
 ```
-carbon-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
+carbon-ui (3000) --> agentos-api (8000) --> IBM i (Mapepire, 8076)
                        |         |
                   agentos-db   rag-api (8003) --> opensearch (9200)
                     (5432)
@@ -26,8 +26,7 @@ carbon-ui (3000) --> agentos-api (8000) --> ibmi-mcp-server (3010) --> IBM i
 | Service | Port | Profile | Purpose |
 |---------|------|---------|---------|
 | `agentos-db` | 5432 | — | PostgreSQL + pgvector (sessions, memory, embeddings) |
-| `ibmi-mcp-server` | 3010 | — | IBM i MCP tool server (Node.js) |
-| `agentos-api` | 8000 | — | FastAPI/AgentOS backend |
+| `agentos-api` | 8000 | — | FastAPI/AgentOS backend; runs IBM i tool calls in-process over Mapepire |
 | `carbon-ui` | 3000 | — | Next.js 16 frontend (IBM Carbon Design) |
 | `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
 | `opensearch` | 9200 | `rag` | Full-text + vector search engine |
@@ -56,9 +55,9 @@ The `get_model()` function in `agents/base.py` resolves this chain and returns a
 
 Tools flow through a compile-and-serve pipeline:
 
-1. **YAML definitions** in `tools/*.yaml` — human-readable tool specifications organized by domain
-2. **`parse_mcp_tools.py`** compiles all YAML files into `tools/toolsets.json` — the machine-readable tool registry
-3. **`ixora_tools()` factory** in `agents/utils/toolsets.py` — agents reference toolsets by name or individual tools by name; the factory reads `toolsets.json` and creates MCP tool connections
+1. **YAML definitions** in `tools/*.yaml` — human-readable tool specifications organized by domain (`ibmi-mcp-server` YAML format, schema `tools/sql-tools-config.schema.json`)
+2. **`parse_mcp_tools.py`** compiles all YAML files into `tools/toolsets.json` — the machine-readable, backend-independent tool registry
+3. **`ixora_tools()` factory** in `agents/utils/toolsets.py` — agents reference toolsets by name or individual tools by name; the factory returns a scoped `IBMiToolkit`, which binds parameters and executes the statements in-process over Mapepire
 4. **`collect_tools()`** — aggregates multiple tool sources and filters out `None` entries (so optional tools like Exa are safe to include unconditionally)
 
 After editing any `tools/*.yaml` file, always run: `uv run python parse_mcp_tools.py`
@@ -143,7 +142,7 @@ UI origin you use, and it blocks UI access via other LAN IPs or remapped ports.
 
 | Profile | Services Added | Use Case |
 |---------|----------------|----------|
-| *(default)* | agentos-db, ibmi-mcp-server, agentos-api, carbon-ui | Core development and testing |
+| *(default)* | agentos-db, agentos-api, carbon-ui | Core development and testing |
 | `auth` | + system-ui (3001) | Admin dashboard for connections and API keys |
 | `rag` | + opensearch (9200), rag-api (8003) | Knowledge base retrieval |
 | `multi` | + agentos-api-multi (8100) | Secondary API server instance |
@@ -169,7 +168,7 @@ By default, ixora runs with **no authentication** — all API requests pass thro
 ### Enable Auth
 
 ```bash
-# 1. Generate RSA keys, Fernet encryption key, and master API key
+# 1. Generate the Fernet encryption key and master API key
 uv run setup-auth
 
 # 2. Start with auth enabled
@@ -191,7 +190,7 @@ curl http://localhost:8000/health
 
 ### Multi-User IBM i Connections
 
-When `MCP_AUTH_MODE=ibmi`, each user can have their own IBM i connection. Credentials are encrypted at rest (AES-256-GCM) and transmitted to the MCP server via RSA-encrypted tokens.
+When `MCP_AUTH_MODE=ibmi`, each user can have their own IBM i connection. Credentials are encrypted at rest (Fernet, `AUTH_ENCRYPTION_KEY`); per request the middleware decrypts the selected connection and the in-process Mapepire backend opens that user's own IBM i job from it. No token exchange.
 
 ```bash
 # Create a named connection
@@ -219,7 +218,6 @@ Open `http://localhost:3001` to manage API keys and IBM i connections through a 
 | `AUTH_MASTER_KEY` | — | Admin API key (required when auth enabled) |
 | `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials |
 | `MCP_AUTH_MODE` | `none` | `none` = shared creds from `.env`; `ibmi` = per-user connections |
-| `IBMI_HTTP_AUTH_ENABLED` | `false` | Enable HTTP-level auth on MCP server |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
 
 ### Auth Mode Comparison
@@ -228,7 +226,7 @@ Open `http://localhost:3001` to manage API keys and IBM i connections through a 
 |---|---------|-------------|------------|
 | **Setup** | `docker compose up -d` | `uv run setup-auth` + auth compose | + `uv run connections create` |
 | **Request header** | None | `Authorization: Bearer ixr_...` | + `X-System-Connection: <id>` |
-| **MCP credentials** | Shared from `.env` | Shared from `.env` | Per-user encrypted connections |
+| **IBM i credentials** | Shared from `.env` | Shared from `.env` | Per-user encrypted connections |
 | **Use case** | Local dev, demos | Shared team server | Production multi-tenant |
 
 ### Further Reading
@@ -492,7 +490,7 @@ All blocks are defined in `agents/utils/common.py`:
 | `DATA_HANDLING` | Query best practices — parameterized queries, result presentation, performance |
 | `ERROR_HANDLING` | Error explanation protocol — user-friendly messages, suggestions, no silent failures |
 | `AUDIT` | Action logging and reasoning visibility |
-| `SQL_POLICY` | SQL execution rules — prefer MCP tools, validate before executing, use FETCH FIRST |
+| `SQL_POLICY` | SQL execution rules — prefer YAML tools, validate before executing, use FETCH FIRST |
 | `LEARNING` | Knowledge persistence — search before save, structured learnings with tags |
 | `SLACK_POLICY` | Rules for Slack integration and message handling |
 | `FORMATTING` | Markdown style — no emojis in headings, clean tables, lead with the answer |
@@ -536,7 +534,6 @@ All blocks are defined in `agents/utils/common.py`:
 | `scripts/format.sh` | ruff format + import sorting |
 | `scripts/validate.sh` | ruff check + mypy |
 | `scripts/generate_requirements.sh` | Compile `requirements.txt` from `pyproject.toml` (pass `upgrade` to update all) |
-| `scripts/generate_mcp_keys.sh` | Generate RSA keypair for MCP auth |
 | `scripts/setup_multi_auth.py` | Interactive auth setup (run via `uv run setup-auth`) |
 | `scripts/download-kb.sh` | Download knowledge base snapshot (~917 MB) |
 | `scripts/download-models.sh` | Download embedding model (~90 MB) |
@@ -608,9 +605,5 @@ The frontend is a Next.js 16 app (IBM Carbon Design System) in the `carbon-ui/` 
 | `AUTH_MASTER_KEY` | — | Bootstrap admin API key (`ixr_...` format) |
 | `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials |
 | `MCP_AUTH_MODE` | `none` | Set to `ibmi` for per-user IBM i connections |
-| `IBMI_HTTP_AUTH_ENABLED` | `false` | Tell MCP server to require per-user auth |
-| `IBMI_AUTH_KEY_ID` | `ixora` | Key ID for MCP auth token exchange |
-| `IBMI_AUTH_ALLOW_HTTP` | `false` | Allow non-TLS MCP auth (required for local Docker) |
-| `IBMI_AUTH_TOKEN_EXPIRY_SECONDS` | `3600` | MCP auth token lifetime |
 
 </details>

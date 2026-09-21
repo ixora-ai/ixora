@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Parse MCP tool YAML files, validate against the ibmi-mcp-server JSON schema,
+Parse MCP tool YAML files, validate against the ibmi-mcp-server-compatible JSON schema,
 and generate a consolidated JSON mapping of toolsets to their tool lists.
 
 Reads all YAML files in the tools/ directory, validates each against

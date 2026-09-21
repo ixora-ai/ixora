@@ -16,14 +16,10 @@ These only take effect when `MCP_AUTH_MODE=ibmi`. Setting `MCP_AUTH_MODE=ibmi` r
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `MCP_AUTH_MODE` | No | `none` | Set to `ibmi` to enable per-user IBM i connections |
+| `MCP_AUTH_MODE` | No | `none` | Set to `ibmi` to enable per-user IBM i connections. `none` uses the shared `DB2i_*` credentials. The name is historical; the API opens IBM i jobs itself over Mapepire. |
 | `AUTH_ENCRYPTION_KEY` | Yes (when ibmi) | — | Fernet key for encrypting credentials at rest |
-| `IBMI_HTTP_AUTH_ENABLED` | Yes (when ibmi) | `false` | Tells the MCP server to require per-user auth |
-| `IBMI_AUTH_KEY_ID` | No | `ixora` | Key ID sent in MCP auth requests (must match server config) |
-| `IBMI_AUTH_ALLOW_HTTP` | No | `false` | Allow non-TLS MCP auth (required for local Docker dev) |
-| `IBMI_AUTH_TOKEN_EXPIRY_SECONDS` | No | `3600` | MCP token lifetime in seconds |
-| `IBMI_AUTH_MAX_CONCURRENT_SESSIONS` | No | `100` | Max concurrent MCP sessions |
-| `MCP_UPSTREAM_URL` | No | `http://ibmi-mcp-server:3010` | MCP server base URL |
+
+Pool sizing for the per-connection IBM i jobs (`MAPEPIRE_POOL_MAX_SIZE`, `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS`, `MAPEPIRE_MAX_POOLS`) and the read-only floor (`DB2i_JDBC_OPTIONS`) are documented in [`docs/config.md`](../../docs/config.md#ibm-i-mapepire).
 
 ## CLI Variables
 
@@ -53,7 +49,7 @@ AUTH_ENABLED=true
 AUTH_MASTER_KEY=ixr_your-key-here
 ```
 
-API is protected but all users share the same MCP credentials.
+API is protected but all users share the same `DB2i_*` credentials.
 
 ### Multi-user (full setup)
 
@@ -62,9 +58,6 @@ AUTH_ENABLED=true
 AUTH_MASTER_KEY=ixr_your-key-here
 MCP_AUTH_MODE=ibmi
 AUTH_ENCRYPTION_KEY=<fernet-key>
-IBMI_HTTP_AUTH_ENABLED=true
-IBMI_AUTH_KEY_ID=ixora
-IBMI_AUTH_ALLOW_HTTP=true
 ```
 
-Each user registers their own IBM i connection. Run `uv run setup-auth` to generate all values.
+Each user registers their own IBM i connection. Run `uv run setup-auth` to generate `AUTH_MASTER_KEY` and `AUTH_ENCRYPTION_KEY`.

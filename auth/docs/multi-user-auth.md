@@ -3,8 +3,8 @@
 When `MCP_AUTH_MODE=ibmi`, each API key holder can register their own IBM i system connections. The system automatically:
 
 1. Resolves the caller's IBM i connection on each request
-2. Acquires an MCP Bearer token using RSA-encrypted credential exchange
-3. Injects the token into all MCP tool calls via Agno's `header_provider`
+2. Decrypts its stored credentials into per-request context variables
+3. Opens (and pools) that user's own IBM i job in-process over Mapepire for every tool call
 
 Different users can connect to different IBM i systems (or the same system with different profiles) through a single Ixora deployment.
 
@@ -15,7 +15,7 @@ Multi-user auth requires API key auth (`AUTH_ENABLED=true`) to identify callers.
 ## Setup
 
 ```bash
-# One-command setup: generates RSA keys, Fernet key, master API key, updates .env
+# One-command setup: generates the Fernet key and master API key, updates .env
 uv run setup-auth
 
 # Start services with auth enabled
@@ -24,43 +24,30 @@ docker compose -f compose.yaml -f compose.auth.yaml up -d --build
 
 ### What `setup-auth` does
 
-1. Generates a 2048-bit RSA keypair in `secrets/` (for MCP server credential exchange)
-2. Generates a Fernet encryption key (for credentials stored in PostgreSQL)
-3. Generates a master API key (or keeps existing one)
-4. Updates `.env` with all required values
+1. Generates a Fernet encryption key (for credentials stored in PostgreSQL)
+2. Generates a master API key (or keeps existing one)
+3. Updates `.env` with both values
 
 ### Manual setup
 
 If you prefer to configure manually:
 
-**Step 1: Generate RSA keypair**
-
-```bash
-mkdir -p secrets
-openssl genpkey -algorithm RSA -out secrets/private.pem -pkeyopt rsa_keygen_bits:2048
-openssl rsa -pubout -in secrets/private.pem -out secrets/public.pem
-chmod 600 secrets/private.pem
-```
-
-**Step 2: Generate encryption key**
+**Step 1: Generate encryption key**
 
 ```bash
 uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-**Step 3: Configure `.env`**
+**Step 2: Configure `.env`**
 
 ```bash
 AUTH_ENABLED=true
 AUTH_MASTER_KEY=ixr_your-master-key
 MCP_AUTH_MODE=ibmi
-AUTH_ENCRYPTION_KEY=<fernet-key-from-step-2>
-IBMI_HTTP_AUTH_ENABLED=true
-IBMI_AUTH_KEY_ID=ixora
-IBMI_AUTH_ALLOW_HTTP=true    # Required for local Docker (non-TLS)
+AUTH_ENCRYPTION_KEY=<fernet-key-from-step-1>
 ```
 
-**Step 4: Start with auth and register a connection**
+**Step 3: Start with auth and register a connection**
 
 ```bash
 docker compose -f compose.yaml -f compose.auth.yaml up -d --build
@@ -111,7 +98,7 @@ All endpoints require authentication and are scoped to the caller's API key. One
 | `PUT` | `/auth/connections/{id}` | any valid key | Update connection settings or credentials |
 | `DELETE` | `/auth/connections/{id}` | any valid key | Delete a connection |
 | `PUT` | `/auth/connections/{id}/default` | any valid key | Set as default connection |
-| `POST` | `/auth/connections/{id}/test` | any valid key | Test the connection (attempts MCP auth) |
+| `POST` | `/auth/connections/{id}/test` | any valid key | Test the connection (opens the row's IBM i job and runs `SELECT 1 FROM SYSIBM.SYSDUMMY1`) |
 | `GET` | `/auth/connections/admin/all` | `admin` | List all connections across all API keys |
 
 ### Shell Script
@@ -144,52 +131,42 @@ When `MCP_AUTH_MODE=ibmi`, responses include an `X-MCP-Auth-Status` header:
 
 | Value | Meaning |
 |-------|---------|
-| `ok` | Connection resolved and MCP token acquired |
+| `ok` | Connection resolved and its credentials handed to the Mapepire backend for this request |
 | `no-connection` | No default connection configured (register one first) |
 | `credential-error` | Could not decrypt stored credentials (encryption key mismatch?) |
-| `auth-failed` | MCP server rejected the credentials |
 | `invalid-connection` | The `X-System-Connection` header value was not found |
+
+A wrong IBM i password is not an auth-status value: it surfaces per tool call as `RUNTIME_MAPEPIRE_AUTH_FAILED` in the tool envelope, or as a failed `POST /auth/connections/{id}/test`.
 
 ## Architecture
 
 ```
 Request --> API Key Auth --> Resolve Connection --> Decrypt Credentials
-    --> RSA+AES Encrypt --> MCP Server Auth --> Cache Token
-    --> Set contextvar --> MCPTools header_provider --> IBM i
+    --> Set contextvars (mcp_ibmi_credentials, mcp_connection_id)
+    --> IBMiToolkit --> MapepireBackend (pool keyed by connection id) --> IBM i
 ```
 
 ### Key components
 
 | Module | Purpose |
 |--------|---------|
-| `auth/context.py` | Per-request context variables (`mcp_auth_token`, `mcp_connection_id`, `current_api_key_id`) |
+| `auth/context.py` | Per-request context variables (`mcp_ibmi_credentials`, `mcp_connection_id`, `mcp_memory_namespace`, `current_api_key_id`) |
 | `auth/encryption.py` | Fernet encryption for credentials stored in PostgreSQL |
 | `auth/connections.py` | CRUD for the `system_connections` table |
-| `auth/connections_router.py` | REST API for connection management |
-| `auth/mcp_tokens.py` | RSA+AES-256-GCM credential exchange and token caching |
-| `auth/middleware.py` | Per-request connection resolution and token injection |
-| `agents/utils/toolsets.py` | `ixora_tools()` helper that injects `header_provider` |
-| `agents/utils/lazy_mcp.py` | `LazyMCPTools` — defers MCP connection until auth token is available |
+| `auth/connections_router.py` | REST API for connection management, including `/test` |
+| `auth/middleware.py` | Per-request connection resolution; sets the context variables |
+| `agents/tools/ibmi/backends/mapepire.py` | `resolve_server()` reads the context variables (or `DB2i_*` in `none` mode) and opens the job |
+| `mapepire/pool.py` | One pool per credential; idle jobs swept, LRU-bounded registry, drained on shutdown |
 
-### Credential exchange detail
+### Pooling detail
 
-Uses hybrid RSA+AES-256-GCM encryption:
-
-1. Fetches the MCP server's RSA public key (cached 5 minutes)
-2. Generates a random 256-bit AES key
-3. Encrypts credentials JSON with AES-256-GCM
-4. Wraps the AES key with RSA-OAEP (SHA-256)
-5. POSTs the encrypted payload to the MCP server's auth endpoint
-
-### Token caching
-
-Tokens are cached in memory by connection ID with proactive refresh at 80% of lifetime (default: 48 minutes for a 1-hour token). The cache is bounded to 500 entries with automatic eviction of expired entries.
+Each connection gets its own lazy pool of at most `MAPEPIRE_POOL_MAX_SIZE` jobs (default 4). A background sweeper closes jobs idle longer than `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` (default 300); the process keeps at most `MAPEPIRE_MAX_POOLS` pools (default 32) and evicts the least-recently-used idle one on overflow. Pools live in process memory, so the API runs a single uvicorn worker. Credentials never leave the API process; nothing is cached beyond the open jobs themselves.
 
 ## Zero-Impact Default
 
 When `MCP_AUTH_MODE` is not set (or set to `none`):
 
 - No connection services are initialized in the middleware
-- No `header_provider` is injected into MCPTools
+- The context variables are never set; `resolve_server()` falls through to `DB2i_HOST` / `DB2i_USER` / `DB2i_PASS`
 - The `/auth/connections` endpoints exist but require authentication (protected by `require_auth`)
-- All agents work exactly as before using the MCP server's default credentials from `.env`
+- All agents work exactly as before using the shared credentials from `.env`

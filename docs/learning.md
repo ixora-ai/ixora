@@ -14,7 +14,7 @@ Ixora's learning system is a thin wrapper over Agno 2.8's `LearningMachine`. Eve
 
 The one in-repo specialization is the sysadmin agent's trimmed health profile (`learning/schemas/health.py` → `HEALTH_LEARNING_CONFIG`): user-profile and session-context extraction off, no `ALWAYS` stores at all, agentic stores on Haiku.
 
-Procedural knowledge lives in **skills** + the **IBM i MCP server**. Learning is only for what those two can't encode: facts about *this* specific system and preferences of *this* specific user.
+Procedural knowledge lives in **skills** + the **IBM i toolkit** (`tools/*.yaml`). Learning is only for what those two can't encode: facts about *this* specific system and preferences of *this* specific user.
 
 ## Usage
 

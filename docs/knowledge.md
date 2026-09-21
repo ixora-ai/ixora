@@ -69,7 +69,6 @@ Configured in the agent modules:
 |------------|-------|
 | `security_assistant` | `knowledge=security_knowledge, search_knowledge=True` |
 | `ibmi_team` (triage) | Receives via component registry |
-| `multi-system-security` | Security-focused team variant |
 
 ## User Documents Base
 

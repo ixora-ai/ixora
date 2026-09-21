@@ -30,7 +30,7 @@ The agent follows a two-phase, human-in-the-loop workflow (defined in `agents/in
 **Phase 1 — design the agent's SQL tools**
 
 1. **Understand the goal** — what the agent should do and which data it needs
-2. **Introspect the system** — explore schemas, tables, columns via the MCP-backed `IBMiToolkit`
+2. **Introspect the system** — explore schemas, tables, columns via the in-process `IBMiToolkit`
 3. **Craft SQL tools** — write statements and validate each with `validate_sql`
 4. **Read the schema** — `get_tool_yaml_schema` for the live YAML reference
 5. **Validate the YAML** — `create_tool_yaml` validates against the schema and returns the canonical YAML (it does **not** persist — the YAML is attached to the agent in Phase 2)
@@ -210,7 +210,7 @@ Deployments select components by pack under `app/config/deployments/`. The defau
 
 ## YAML Tool Format
 
-Tools are defined in standard `ibmi-mcp-server` YAML format and validated against the official JSON Schema at `tools/sql-tools-config.schema.json`:
+Tools are defined in the `ibmi-mcp-server` YAML format and validated against the JSON Schema at `tools/sql-tools-config.schema.json`. The API executes them in-process over Mapepire: `source:` and `sources:` are ignored (credentials come from the stack or the caller's connection), `enabled: false` hides a tool, and parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`; arrays expand to `IN (?, ?, ?)`) are enforced before the statement runs:
 
 ```yaml
 tools:

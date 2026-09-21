@@ -15,7 +15,7 @@ focused.
 │  WHO the agent is, WHAT it must not do       │
 │  Identity, scope, constraints, domain rules  │
 ├──────────────────────────────────────────────┤
-│  Tool Descriptions (from MCP server)         │
+│  Tool Descriptions (from tools/*.yaml)       │
 │  WHAT each tool does                         │
 │  Purpose, parameters, return shape, gotchas  │
 ├──────────────────────────────────────────────┤
@@ -139,7 +139,7 @@ the agent. The mission block is always placed first by `build_instructions()`.
 
 Tool descriptions are the **single source of truth** for what each tool
 does. They live in the tool YAML definitions (`tools/*.yaml`) and are served
-by the MCP server. The agent's LLM reads these descriptions to decide which
+by the in-process `IBMiToolkit`. The agent's LLM reads these descriptions to decide which
 tool to call and how to call it.
 
 ### Quality Standard
@@ -381,7 +381,7 @@ agent sees in the skill listing — it drives discovery.
 
 **Eliminating duplication.** Before this spec, the SQL Services instruction
 file was 183 lines — ~100 of which restated tool descriptions already
-available from the MCP server. This duplication wastes context window tokens
+available from the toolkit's tool descriptions. This duplication wastes context window tokens
 and creates two sources of truth that can drift apart.
 
 **Context window efficiency.** Instructions are always in the system prompt.
@@ -435,7 +435,7 @@ module-level constant in its `agents/*.py` file.
 
 - **SQL_TOOLS** (execute_sql, validate_query, describe_sql_object, etc.)
   only go to agents whose domain requires schema exploration or ad-hoc SQL
-  (Database Explorer, DB Performance). Other agents use their curated MCP
+  (Database Explorer, DB Performance). Other agents use their curated YAML
   tools exclusively.
 - **Exa** (web search) goes to agents where external research adds value
   (health for error research, db perf for optimization articles, work

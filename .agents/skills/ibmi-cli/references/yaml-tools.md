@@ -1,6 +1,6 @@
 # YAML-defined tools — `tool`, `tools`, `toolsets`
 
-The ibmi CLI can run predefined parameterized SQL tools declared in YAML. The same YAML files feed the ibmi-mcp-server, so running them from the CLI gives identical results to an agent invocation.
+The ibmi CLI can run predefined parameterized SQL tools declared in YAML. The same YAML files (`tools/*.yaml`, in the ibmi-mcp-server format) feed Ixora's in-process `IBMiToolkit`, so running them from the CLI gives the same results as an agent's `run_tool` invocation.
 
 ## The `--tools` flag is mandatory
 
@@ -64,7 +64,7 @@ Parameter binding: tool-specific parameters are typically passed as extra positi
 ## When to prefer YAML tools over raw SQL
 
 - The tool is a canonical, reviewed query (don't reinvent it).
-- You want the same semantics the ibmi-mcp-server exposes to Ixora agents.
+- You want the same semantics Ixora agents get from `run_tool`.
 - The tool abstracts a gnarly system-catalog join (performance, active-jobs, storage analyses).
 
 Write ad-hoc `ibmi sql` when exploring; promote a recurring query to a YAML tool once it's stable.

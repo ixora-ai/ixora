@@ -58,7 +58,7 @@ The RAG (Retrieval-Augmented Generation) integration adds powerful IBM i documen
 │                                     │ Port: 9200  │             │
 │                                     └─────────────┘             │
 │                                                                   │
-│  Also running: agentos-db (5432), ibmi-mcp-server (3010)        │
+│  Also running: agentos-db (5432), agentos-api (8000)            │
 │  Network: agentos (all services)                                 │
 │  Volumes: artifacts/index (snapshots), artifacts/models          │
 └──────────────────────────────────────────────────────────────────┘

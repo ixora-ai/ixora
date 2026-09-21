@@ -11,7 +11,7 @@ description: Query and explore IBM i systems from the shell using the ibmi comma
 
 ## When NOT to use this skill
 
-Use the **ibmi-mcp-server** (via the existing Ixora MCP tools) for agent work inside the Ixora Python app — that path handles auth per request and is wired into AgentOS. This skill is for **interactive shell usage** and **agent-builder workflows** where the user is driving the terminal, exploring a library by hand, or wants to pipe output into other shell commands.
+Inside the Ixora Python app, agents never shell out to this CLI: the platform runs every IBM i tool call in-process through `IBMiToolkit` (`agents/tools/ibmi/`) over Mapepire, with per-request auth wired into AgentOS, and the API image does not bundle the `ibmi` binary. `ibmi` is a **host-side dev tool**. This skill is for **interactive shell usage** and **agent-builder workflows** where the user is driving the terminal, exploring a library by hand, or wants to pipe output into other shell commands.
 
 ## Quick workflow — explore a new library
 
