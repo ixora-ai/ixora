@@ -39,19 +39,17 @@ def create_registry() -> Registry:
     """Build the Agno :class:`Registry` with tools, models, and databases."""
     toolkits: list[Toolkit] = []
 
-    # Register the CLI-backed toolkit when the agent builder is enabled (local
-    # only). Builder-created agents are single-system-scoped and dynamic, so they
-    # run their custom YAML tools through the bundled ``ibmi`` CLI rather than a
-    # persistent MCP connection. It is registered under its own name so the
-    # MCP-backed ``ibmi`` toolkits AgentOS discovers off the static agents cannot
-    # win the binding. The shared instance carries no scope — per-component scope
-    # is applied at runtime from ``run_context.dependencies``; see
-    # :meth:`agents.tools.ibmi.toolkit.IBMiToolkit._resolve_scope`.
-    if settings.features.enable_builder:
-        from agents.tools.ibmi import IBMiToolkit
-        from agents.tools.ibmi_studio_shared import IBMI_CLI_TOOLKIT_NAME
+    # The shared IBM i toolkit every DB-backed (builder-created) agent binds
+    # its stored tools to. It carries no scope — per-component scope is applied
+    # at runtime from ``run_context.dependencies``; see
+    # :func:`agents.tools.ibmi.scope.resolve_scope`. AgentOS also discovers the
+    # static agents' instances under the same ``ibmi`` name; binding is
+    # last-write-wins and harmless, as every instance runs the same in-process
+    # backend.
+    from agents.tools.ibmi import IBMiToolkit
+    from agents.tools.ibmi_studio_shared import IBMI_TOOLKIT_NAME
 
-        toolkits.append(IBMiToolkit(backend="cli", name=IBMI_CLI_TOOLKIT_NAME))
+    toolkits.append(IBMiToolkit(name=IBMI_TOOLKIT_NAME))
 
     if settings.tools.slack_token:
         from agents.utils.toolsets import slack_tools

@@ -1,9 +1,8 @@
-"""External tool settings — user tool dir, RAG API, web context, Slack."""
+"""External tool settings — IBM i execution (Mapepire), user tool dir, RAG API, web context, Slack."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,16 +20,11 @@ class ToolSettings(BaseSettings):
         default=Path("/data/user_tools"), alias="IXORA_USER_TOOLS_DIR"
     )
 
-    # Bundled ``ibmi`` CLI — the execution backend for Agent-Builder agents.
-    ibmi_cli: str = Field(default="ibmi", alias="IBMI_CLI")
-    ibmi_cli_timeout: int = Field(default=120, alias="IBMI_CLI_TIMEOUT")
-    # Execution backend for static agents' IBMiToolkit: "mcp" (ibmi-mcp-server,
-    # default), "mapepire" (in-process WebSocket client — prototype), or "cli".
-    ibmi_backend: Literal["mcp", "cli", "mapepire"] = Field(
-        default="mcp", alias="IBMI_TOOLKIT_BACKEND"
-    )
+    # Per-call ceiling for every IBM i tool call (one Mapepire request; each
+    # result page gets its own deadline). Keeps its historical name.
+    ibmi_tool_timeout_seconds: int = Field(default=30, alias="MCP_TOOL_TIMEOUT_SECONDS")
     # JDBC properties for every IBM i job the in-process Mapepire backend
-    # opens (same name and format the MCP server reads). ``access=read call``
+    # opens (same name and format ibmi-mcp-server used). ``access=read call``
     # is the read-only floor: SELECT plus stored-procedure CALL, no direct
     # INSERT/UPDATE/DELETE, enforced by the JDBC driver itself. Setting
     # ``access=all`` also switches off the toolkit's statement-type gates,

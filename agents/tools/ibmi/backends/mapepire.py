@@ -1,12 +1,10 @@
 """Mapepire execution backend — runs IBM i tool calls in-process.
 
-Prototype of the "executor lives in the API" design: instead of forwarding the
-MCP-shaped call to ``ibmi-mcp-server`` (:mod:`.mcp`) or shelling out to the
-``ibmi`` binary (:mod:`.cli`), this backend speaks the Mapepire WebSocket
-protocol directly from the AgentOS process (:mod:`mapepire`). The tool
-*schema* is unchanged — the toolkit's preflight/scope/HITL prologue still runs
-first and the Envelope on the way out has the same shape — only the transport
-moves in-process.
+The executor lives in the API: this backend speaks the Mapepire WebSocket
+protocol directly from the AgentOS process (:mod:`mapepire`), running the
+same SQL ``ibmi-mcp-server`` used to run for each tool. The toolkit's
+preflight/scope/HITL prologue runs first and the Envelope on the way out
+keeps the shape agents have always seen.
 
 What this module owns:
 
@@ -40,7 +38,7 @@ from typing import Any
 import yaml
 
 from agents.config import PROJECT_TOOLS_DIR
-from auth.context import MCP_AUTH_MODE, mcp_ibmi_credentials
+from auth.context import MCP_AUTH_MODE, mcp_connection_id, mcp_ibmi_credentials
 from config import settings
 from mapepire import (
     DaemonServer,
@@ -57,7 +55,7 @@ from ..envelope import (
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
-    RUNTIME_MCP_TOOL_NOT_FOUND,
+    RUNTIME_TOOL_NOT_FOUND,
     Envelope,
     Source,
     _error_envelope,
@@ -484,7 +482,7 @@ class MapepireBackend(IBMiBackend):
             if spec is None or not spec.get("statement"):
                 return _error_envelope(
                     label,
-                    RUNTIME_MCP_TOOL_NOT_FOUND,
+                    RUNTIME_TOOL_NOT_FOUND,
                     f"YAML tool '{server_tool}' has no statement in the repo or agent tools",
                     source=Source.RUNTIME,
                 )
@@ -503,7 +501,7 @@ class MapepireBackend(IBMiBackend):
         if call is None:
             return _error_envelope(
                 label,
-                RUNTIME_MCP_TOOL_NOT_FOUND,
+                RUNTIME_TOOL_NOT_FOUND,
                 f"Mapepire backend has no mapping for server tool '{server_tool}'",
                 source=Source.RUNTIME,
             )
@@ -538,9 +536,14 @@ class MapepireBackend(IBMiBackend):
             err = require_read_only_sql(sql)
             if err is not None:
                 return err.to_envelope(label)
+        # In ibmi (per-request) mode key the pool by the connection row so a
+        # credential update replaces it deterministically (close_pool on PUT /
+        # DELETE); in static mode the server identity is the key.
+        conn_id = mcp_connection_id.get() if MCP_AUTH_MODE == "ibmi" else None
         pool = get_pool(
             server,
             jdbc_options=settings.tools.jdbc_options or None,
+            key=f"conn:{conn_id}" if conn_id else None,
             request_timeout=self._request_timeout,
         )
         try:

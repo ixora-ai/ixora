@@ -1,4 +1,4 @@
-"""Integration-tier fixtures: real Postgres, real MCP server.
+"""Integration-tier fixtures: real Postgres.
 
 This conftest stands up a dedicated test database (``agentos_test`` by
 default), runs schema DDL once per session, and provides a
@@ -15,8 +15,6 @@ The fixtures auto-create the database (and the ``vector`` extension) on
 first run; they do not drop it on teardown — fast reruns over many
 sessions outweigh the few MB of disk.
 
-Tests that need the real ibmi-mcp-server should depend on the
-``mcp_available`` fixture and use ``@pytest.mark.requires_mcp``.
 """
 
 from __future__ import annotations
@@ -27,7 +25,6 @@ from collections.abc import Iterator
 from os import getenv
 from uuid import UUID
 
-import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine, create_engine
@@ -249,39 +246,3 @@ def make_api_key(bound_engine: Engine):
         return UUID(str(record["id"]))
 
     return _make
-
-
-# ---------------------------------------------------------------------------
-# MCP server feature detection
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session")
-def mcp_available() -> bool:
-    """Probe ``ibmi-mcp-server`` healthz; tests marked requires_mcp skip when False."""
-    base_url = getenv("MCP_UPSTREAM_URL", "http://localhost:3010")
-    base_url = base_url.rstrip("/").removesuffix("/mcp")
-    try:
-        resp = httpx.get(f"{base_url}/healthz", timeout=2.0)
-        return resp.status_code == 200
-    except Exception:
-        return False
-
-
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
-    """Skip ``requires_mcp`` items when MCP isn't reachable."""
-    base_url = getenv("MCP_UPSTREAM_URL", "http://localhost:3010")
-    base_url = base_url.rstrip("/").removesuffix("/mcp")
-    try:
-        reachable = httpx.get(f"{base_url}/healthz", timeout=1.0).status_code == 200
-    except Exception:
-        reachable = False
-
-    if reachable:
-        return
-    skip = pytest.mark.skip(reason="ibmi-mcp-server not reachable on MCP_UPSTREAM_URL")
-    for item in items:
-        if "requires_mcp" in item.keywords:
-            item.add_marker(skip)

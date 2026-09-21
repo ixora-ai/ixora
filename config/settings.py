@@ -15,7 +15,6 @@ from .api_keys import ApiKeys
 from .auth import AuthSettings
 from .database import DatabaseSettings
 from .features import FeatureFlags
-from .mcp import McpSettings
 from .models import ModelSettings
 from .runtime import RuntimeSettings
 from .system import SystemSettings
@@ -32,7 +31,6 @@ class Settings(BaseSettings):
 
     models: ModelSettings = Field(default_factory=ModelSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
-    mcp: McpSettings = Field(default_factory=McpSettings)
     auth: AuthSettings = Field(default_factory=AuthSettings)
     features: FeatureFlags = Field(default_factory=FeatureFlags)
     system: SystemSettings = Field(default_factory=SystemSettings)

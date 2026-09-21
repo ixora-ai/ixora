@@ -24,7 +24,7 @@ from agno.utils.string import validate_component_id
 
 from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import (
-    _IBMI_CLI_TOOLS,
+    _IBMI_TOOLS,
     _LEGACY_MEMORY_KEYS,
     _PROTECTED_CONFIG_KEYS,
     _apply_learning,
@@ -486,9 +486,9 @@ def _compile_merge(
             deps["skills"] = skills
         config["dependencies"] = deps
 
-    # The fixed IBM i CLI toolkit is not user-editable: re-stamped, never
+    # The fixed IBM i toolkit is not user-editable: re-stamped, never
     # carried over, so a stale stored tool list heals on the next update.
-    config["tools"] = [dict(t) for t in _IBMI_CLI_TOOLS]
+    config["tools"] = [dict(t) for t in _IBMI_TOOLS]
     config = _resolve_db_in_config(config, get_postgres_db(), None)
 
     deps = config.get("dependencies") or {}

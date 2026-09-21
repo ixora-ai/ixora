@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 import app.manifest.compile as compile_mod
 import registry.databases as databases_mod
-from agents.tools.ibmi_studio_shared import _IBMI_CLI_TOOLS
+from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 from app.manifest import manifest_router
 
 _MODEL = "anthropic:claude-sonnet-4-6"
@@ -69,7 +69,7 @@ def test_compile_minimal_manifest(client):
     assert component["stage"] == "published"
     assert component["metadata"] == {"ixora": {"manifest_version": "ixora/v1"}}
     cfg = component["config"]
-    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_CLI_TOOLS]
+    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_TOOLS]
     assert cfg["model"]["provider"] == "Anthropic"
     assert cfg["db"]["id"] == "agentos-db"
     assert cfg["dependencies"] == {
@@ -126,7 +126,7 @@ def test_compile_full_manifest(client):
     assert deps["ibmi_extra_inventory"][0]["parameters"] == ["limit"]
     assert "long_running_sql:" in deps["ibmi_tools"]
     # The protected override never reaches the config; it is reported instead.
-    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_CLI_TOOLS]
+    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_TOOLS]
     assert body["warnings"] == ["options.tools ignored: protected key"]
     assert body["resolved"] == {
         "model": _MODEL,
@@ -224,7 +224,7 @@ def test_merge_touches_only_provided_fields(client):
     assert cfg["knowledge"] == {"name": "User Documents"}
     assert cfg["num_history_runs"] == 2
     assert cfg["dependencies"] == base["dependencies"]
-    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_CLI_TOOLS]
+    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_TOOLS]
     assert component["name"] == "Base"
     assert component["component_id"] is None
     assert component["metadata"] == {

@@ -49,12 +49,6 @@ IBMI_CORE = Pack(
             label="IBM i Team",
             description="Coordinates the four IBM i specialists into one surface.",
         ),
-        # team(
-        #     "multi-system-security",
-        #     "teams.multi_system_security:multi_system_security_team",
-        #     label="Multi-System Security Team",
-        #     description="Fans security scans across all connected IBM i systems.",
-        # ),
     ),
     workflows=(
         # workflow(

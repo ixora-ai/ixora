@@ -58,35 +58,25 @@ def collect_tools(*tools: ToolType | None) -> list[ToolType]:
 
 def ixora_tools(
     toolset: str | list[str] | None = None,
-    *,
-    url: str | None = None,
     **kwargs: Any,
 ) -> IBMiToolkit:
     """Build an agent's IBM i toolset — a scoped :class:`IBMiToolkit`.
 
     The ``toolset`` names become the toolkit's internal **scope** (used by
     ``list_tools``/``describe_tool``/``run_tool``). The toolkit registers
-    only its own fixed method surface as agent functions — never the
-    server's tools — so the agent's tool count stays small no matter how
-    many toolsets it is granted, and execution runs through ibmi-mcp-server.
-    The MCP url, transport, and per-request ``ibmi``-mode auth are resolved
-    by the toolkit itself.
+    only its own fixed method surface as agent functions, so the agent's
+    tool count stays small no matter how many toolsets it is granted;
+    execution runs in-process over Mapepire against the stack's IBM i (or
+    the caller's routed connection in ``ibmi`` auth mode).
 
         Simple:  ixora_tools("performance")
         Scoped:  ixora_tools(["performance", "daily_health"])
-        Custom:  ixora_tools("text2sql", url="http://other-mcp:3010/mcp")
 
     ``include_tools`` / ``requires_confirmation_tools`` are accepted for
-    source compatibility during migration but **ignored** — the toolkit
-    owns its method surface and its own HITL set (``validate_and_run_sql``,
-    ``run_cl``).
+    source compatibility but **ignored** — the toolkit owns its method
+    surface and its own HITL set (``validate_and_run_sql``, ``run_cl``).
     """
     names: list[str] = (
         [toolset] if isinstance(toolset, str) else list(toolset) if toolset else []
     )
-    # Inert for a fixed-surface toolkit — drop so they don't reach MCPTools.
-    kwargs.pop("include_tools", None)
-    kwargs.pop("requires_confirmation_tools", None)
-    kwargs.setdefault("timeout_seconds", settings.mcp.tool_timeout_seconds)
-    kwargs.setdefault("backend", settings.tools.ibmi_backend)
-    return IBMiToolkit(toolsets=names or None, url=url, **kwargs)
+    return IBMiToolkit(toolsets=names or None, **kwargs)

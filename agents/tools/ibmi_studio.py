@@ -27,7 +27,7 @@ from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import (
     _COMMON_YAML_MISTAKES,
     _CURATED_MODELS,
-    _IBMI_CLI_TOOLS,
+    _IBMI_TOOLS,
     _SCHEMA_PATH,
     _TOOLS_SCHEMA,
     _YAML_TOOL_EXAMPLE,
@@ -325,11 +325,11 @@ class IBMiStudioTools(StudioTools):
                 )
                 changed.append("dependencies")
 
-            # The fixed IBM i CLI toolkit is not user-editable, so it is
+            # The fixed IBM i toolkit is not user-editable, so it is
             # re-stamped rather than carried over — that is what heals a
             # pre-agno-3.0 agent whose stored config still holds unresolvable
             # name-only tool dicts.
-            cfg["tools"] = [dict(t) for t in _IBMI_CLI_TOOLS]
+            cfg["tools"] = [dict(t) for t in _IBMI_TOOLS]
 
             stage = "draft" if self.enable_versions else "published"
             version = (

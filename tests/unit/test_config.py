@@ -27,7 +27,6 @@ def test_settings_instantiates_with_empty_env(monkeypatch: pytest.MonkeyPatch) -
         "DB_PORT",
         "DB_USER",
         "DB_PASS",
-        "MCP_URL",
         "MCP_AUTH_MODE",
         "AUTH_ENABLED",
         "AUTH_MASTER_KEY",
@@ -43,7 +42,6 @@ def test_settings_instantiates_with_empty_env(monkeypatch: pytest.MonkeyPatch) -
     s = Settings()
     assert s.models.agent_model is None
     assert s.database.driver == "postgresql+psycopg"
-    assert s.mcp.url == "http://ibmi-mcp-server:3010/mcp"
     assert s.auth.mcp_auth_mode == "none"
     assert s.runtime.log_level == "INFO"
 

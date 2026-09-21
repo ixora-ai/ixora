@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -20,10 +20,9 @@ from pydantic import BaseModel, Field
 
 from auth.connections import ConnectionsService
 from auth.dependencies import require_auth, require_scope
-from auth.mcp_tokens import MCPAuthError, get_token_manager
+from config import settings
+from mapepire import DaemonServer, MapepireError, close_pool, get_pool
 
-if TYPE_CHECKING:
-    from auth.mcp_tokens import MCPTokenManager
 
 logger = logging.getLogger(__name__)
 
@@ -107,10 +106,6 @@ class TestConnectionResponse(BaseModel):
 @lru_cache(maxsize=1)
 def _get_conn_service() -> ConnectionsService:
     return ConnectionsService()
-
-
-def _get_token_manager() -> "MCPTokenManager":
-    return get_token_manager()
 
 
 def _get_api_key_id(request: Request) -> UUID:
@@ -214,7 +209,7 @@ async def update_connection(
     if result is None:
         raise HTTPException(status_code=404, detail="Connection not found")
 
-    _get_token_manager().invalidate(connection_id)
+    await close_pool(f"conn:{connection_id}")
     return result
 
 
@@ -224,7 +219,7 @@ async def delete_connection(connection_id: UUID, request: Request) -> None:
     api_key_id = _get_api_key_id(request)
     if not _get_conn_service().delete_connection(connection_id, api_key_id):
         raise HTTPException(status_code=404, detail="Connection not found")
-    _get_token_manager().invalidate(connection_id)
+    await close_pool(f"conn:{connection_id}")
 
 
 @connections_router.put("/{connection_id}/default", response_model=ConnectionResponse)
@@ -246,34 +241,34 @@ async def set_default_connection(
 
 @connections_router.post("/{connection_id}/test", response_model=TestConnectionResponse)
 async def test_connection(connection_id: UUID, request: Request) -> dict[str, Any]:
-    """Test a connection by attempting MCP server authentication."""
+    """Test a connection by opening its IBM i job and running a trivial query."""
     api_key_id = _get_api_key_id(request)
     svc = _get_conn_service()
-    tm = _get_token_manager()
 
     creds = svc.get_connection_credentials(connection_id, api_key_id)
     if creds is None:
         raise HTTPException(status_code=404, detail="Connection not found")
 
+    server = DaemonServer(
+        host=creds["host"],
+        port=int(creds.get("port") or 8076),
+        user=creds["user"],
+        password=creds["password"],
+    )
+    key = f"conn:{connection_id}"
     try:
-        await tm.get_token(
-            connection_id=connection_id,
-            host=creds["host"],
-            port=creds["port"],
-            user=creds["user"],
-            password=creds["password"],
+        pool = get_pool(
+            server, jdbc_options=settings.tools.jdbc_options or None, key=key
         )
+        await pool.execute("SELECT 1 FROM SYSIBM.SYSDUMMY1", max_rows=1)
         svc.touch_last_connected(connection_id)
         return {"success": True, "message": "Connection successful"}
-    except MCPAuthError as exc:
-        tm.invalidate(connection_id)
-        logger.warning("Connection test auth failed for %s: %s", connection_id, exc)
-        return {
-            "success": False,
-            "message": "MCP server authentication failed. Check credentials and server configuration.",
-        }
+    except MapepireError as exc:
+        await close_pool(key)
+        logger.warning("Connection test failed for %s: %s", connection_id, exc)
+        return {"success": False, "message": f"Connection failed: {exc}"}
     except Exception as exc:
-        tm.invalidate(connection_id)
+        await close_pool(key)
         logger.exception("Connection test failed for %s: %s", connection_id, exc)
         return {
             "success": False,

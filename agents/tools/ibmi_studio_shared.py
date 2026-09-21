@@ -34,17 +34,17 @@ _LEGACY_MEMORY_KEYS: tuple[str, ...] = ("enable_agentic_memory", "update_memory_
 # config_overrides clobber these.
 _PROTECTED_CONFIG_KEYS: tuple[str, ...] = ("tools", "dependencies", "db")
 
-# Registry name of the builder's CLI-backed IBMiToolkit. Deliberately distinct
-# from "ibmi": the MCP-backed instances AgentOS discovers off the static agents
-# claim that name, and agno binds a stored tool by (toolkit, name), so sharing
-# a name would bind builder agents to the wrong backend.
-IBMI_CLI_TOOLKIT_NAME = "ibmi-cli"
+# Registry name of the IBMiToolkit stored agents bind to. Every instance
+# (the registry's shared one and the static agents' own) runs the same
+# in-process Mapepire backend and resolves scope per call, so they all share
+# the ``ibmi`` identity agno binds a stored tool's (toolkit, name) against.
+IBMI_TOOLKIT_NAME = "ibmi"
 
 # The fixed IBM i toolkit surface every builder-created (database) agent gets.
 # ``discover_services`` is deliberately left off — builder agents reach SQL
 # through validate_and_run_sql. ORDER AND CONTENTS ARE PART OF THE REHYDRATION
 # CONTRACT.
-_IBMI_CLI_TOOL_NAMES: tuple[str, ...] = (
+_IBMI_TOOL_NAMES: tuple[str, ...] = (
     "validate_and_run_sql",
     "run_cl",
     "run_tool",
@@ -58,8 +58,8 @@ _IBMI_CLI_TOOL_NAMES: tuple[str, ...] = (
 )
 
 
-def _build_ibmi_cli_tools() -> list[dict[str, Any]]:
-    """Serialize the fixed CLI toolkit surface for a stored agent config.
+def _build_ibmi_tools() -> list[dict[str, Any]]:
+    """Serialize the fixed IBM i toolkit surface for a stored agent config.
 
     Full ``Function.to_dict()`` payloads (description, parameter schema,
     confirmation flag) tagged with their owning toolkit: agno resolves a stored
@@ -71,14 +71,14 @@ def _build_ibmi_cli_tools() -> list[dict[str, Any]]:
     """
     from agents.tools.ibmi import IBMiToolkit
 
-    toolkit = IBMiToolkit(backend="cli", name=IBMI_CLI_TOOLKIT_NAME)
+    toolkit = IBMiToolkit(name=IBMI_TOOLKIT_NAME)
     return [
-        {**toolkit.functions[name].to_dict(), "toolkit": IBMI_CLI_TOOLKIT_NAME}
-        for name in _IBMI_CLI_TOOL_NAMES
+        {**toolkit.functions[name].to_dict(), "toolkit": IBMI_TOOLKIT_NAME}
+        for name in _IBMI_TOOL_NAMES
     ]
 
 
-_IBMI_CLI_TOOLS: list[dict[str, Any]] = _build_ibmi_cli_tools()
+_IBMI_TOOLS: list[dict[str, Any]] = _build_ibmi_tools()
 
 # Known-good model ids the builder offers in addition to the registry-registered
 # defaults. Any other "provider:model-id" string is also accepted — it's validated
@@ -161,27 +161,6 @@ _COMMON_YAML_MISTAKES: list[str] = [
         "and must match parameter names declared in 'parameters'."
     ),
 ]
-
-
-def _inject_sources(data: dict[str, Any]) -> dict[str, Any]:
-    """Add the default ``sources`` block in-place if the YAML omits one.
-
-    Env-var placeholders (``${DB2i_*}``) are expanded by the ibmi-mcp-server /
-    ``ibmi`` CLI at tool-execution time, not by Python — so the stored YAML never
-    carries real credentials.
-    """
-    # TODO: multi-system support — resolve source per SYSTEM_ID instead of a
-    # single default.
-    if "sources" not in data:
-        data["sources"] = {
-            "default": {
-                "host": "${DB2i_HOST}",
-                "user": "${DB2i_USER}",
-                "password": "${DB2i_PASS}",
-                "port": 8076,
-            }
-        }
-    return data
 
 
 def _render_schema_props(
@@ -484,7 +463,7 @@ def _build_agent_config(
     """Assemble the ``/components`` ``config`` dict for a new agent.
 
     Starts from the base config (name/description/instructions/model/db/
-    dependencies + the fixed ``_IBMI_CLI_TOOLS`` list), layers in each optional
+    dependencies + the fixed ``_IBMI_TOOLS`` list), layers in each optional
     Studio-form knob only when it was provided (learning via
     :func:`_apply_learning`), then merges ``config_overrides`` last — after
     stripping ``_PROTECTED_CONFIG_KEYS`` so an override can't break the IBM i
@@ -500,9 +479,9 @@ def _build_agent_config(
         # /continue route can find the run by ID on resume.
         "db": {"id": db_id},
         "dependencies": dependencies,
-        # See _IBMI_CLI_TOOLS — serialized Functions tagged with their owning
+        # See _IBMI_TOOLS — serialized Functions tagged with their owning
         # toolkit; the registry rebinds them to the live CLI-backed toolkit.
-        "tools": [dict(t) for t in _IBMI_CLI_TOOLS],
+        "tools": [dict(t) for t in _IBMI_TOOLS],
     }
 
     optional = {

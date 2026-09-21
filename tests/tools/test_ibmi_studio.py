@@ -13,8 +13,6 @@ from typing import Any
 import pytest
 import yaml
 
-import agents.tools.ibmi.backends.cli as cli_mod
-from agents.tools.ibmi.backends.cli import CLIBackend, _materialize_tools_yaml
 from agents.tools.ibmi_studio import IBMiStudioTools
 from agents.tools.ibmi_studio_shared import (
     _apply_learning,
@@ -233,57 +231,3 @@ def test_build_dependencies_toolset_only_has_no_tools_key() -> None:
     assert deps["ibmi_extra_tools"] == []
     assert "ibmi_tools" not in deps
     assert "ibmi_tools_dir" not in deps
-
-
-# --------------------------------------------------------------------------
-# CLI materialization — DB-stored YAML → RAM-backed content-addressed path
-# --------------------------------------------------------------------------
-
-
-def test_materialize_writes_content_addressed_file(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
-    cache_dir = _materialize_tools_yaml(canonical)
-
-    written = cache_dir / "tools.yaml"
-    assert written.is_file()
-    assert cache_dir.parent == tmp_path  # nested under the ramdir
-    data = yaml.safe_load(written.read_text())
-    assert "active_jobs" in data["tools"]
-    # Sources ARE injected at materialization (the CLI needs them).
-    assert "${DB2i_HOST}" in written.read_text()
-
-
-def test_materialize_is_idempotent(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
-    first = _materialize_tools_yaml(canonical)
-    second = _materialize_tools_yaml(canonical)
-    assert first == second  # same content hash → same dir
-
-
-def test_resolve_tools_path_materializes_db_yaml(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    canonical, _ = _canonicalize_tools_yaml(_VALID_TOOL_YAML)
-    ctx = SimpleNamespace(dependencies={"ibmi_tools": canonical})
-    path = CLIBackend()._resolve_tools_path(ctx)
-    assert path is not None
-    assert str(tmp_path) in path  # the materialized ramdir is on the --tools path
-
-
-def test_resolve_tools_path_legacy_dir_still_honored(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    legacy = tmp_path / "legacy_agent"
-    legacy.mkdir()
-    ctx = SimpleNamespace(dependencies={"ibmi_tools_dir": str(legacy)})
-    path = CLIBackend()._resolve_tools_path(ctx)
-    assert path is not None
-    assert str(legacy) in path
-
-
-def test_resolve_tools_path_toolset_only_no_custom_dir(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "IBMI_TOOLS_RAMDIR", tmp_path)
-    ctx = SimpleNamespace(dependencies={"ibmi_toolsets": ["daily_health"]})
-    path = CLIBackend()._resolve_tools_path(ctx)
-    # Only the curated repo tools dir — no per-agent custom path, no leak.
-    assert str(tmp_path) not in (path or "")

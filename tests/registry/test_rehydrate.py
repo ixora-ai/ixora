@@ -5,8 +5,8 @@ registry, and AgentOS loads DB-backed components with ``strict=True`` — so
 these tests exercise the real load path, ``Agent.from_dict(..., strict=True)``,
 rather than any registry method directly.
 
-What must hold: every tool in ``_IBMI_CLI_TOOLS`` binds to the registry's
-CLI-backed :class:`IBMiToolkit`, the HITL confirmation flags and the
+What must hold: every tool in ``_IBMI_TOOLS`` binds to the registry's
+shared :class:`IBMiToolkit`, the HITL confirmation flags and the
 ``run_tool`` describe→run pre_hook survive the round-trip, and a bare
 name-only reference is refused instead of silently loading a dead tool.
 
@@ -23,10 +23,10 @@ from agno.agent import Agent
 from agno.exceptions import ComponentRehydrationError
 
 from agents.tools.ibmi import IBMiToolkit
-from agents.tools.ibmi.backends.cli import CLIBackend
+from agents.tools.ibmi.backends import MapepireBackend
 from agents.tools.ibmi_studio_shared import (
-    IBMI_CLI_TOOLKIT_NAME,
-    _IBMI_CLI_TOOLS,
+    IBMI_TOOLKIT_NAME,
+    _IBMI_TOOLS,
 )
 from learning import LEARNING_MACHINE_NAME, get_learning
 from learning.factory import IxoraLearningMachine
@@ -43,32 +43,31 @@ def registry() -> Any:
 def rehydrated(registry: Any) -> dict[str, Any]:
     """The fixed builder tool surface, loaded the way AgentOS loads it."""
     agent = Agent.from_dict(
-        {"name": "builder-agent", "tools": [dict(t) for t in _IBMI_CLI_TOOLS]},
+        {"name": "builder-agent", "tools": [dict(t) for t in _IBMI_TOOLS]},
         registry=registry,
         strict=True,
     )
     return {t.name: t for t in (agent.tools or [])}
 
 
-def test_registry_registers_cli_toolkit_under_its_own_name(registry: Any) -> None:
-    """The CLI-backed toolkit must not share the MCP-backed 'ibmi' name."""
+def test_registry_registers_the_ibmi_toolkit(registry: Any) -> None:
+    """Stored tools bind to the registry's shared ``ibmi`` toolkit."""
     toolkits = {tk.name: tk for tk in registry.tools}
 
-    assert IBMI_CLI_TOOLKIT_NAME in toolkits
-    assert "ibmi" not in toolkits
-    assert isinstance(toolkits[IBMI_CLI_TOOLKIT_NAME], IBMiToolkit)
+    assert IBMI_TOOLKIT_NAME == "ibmi"
+    assert isinstance(toolkits[IBMI_TOOLKIT_NAME], IBMiToolkit)
 
 
-def test_every_fixed_tool_binds_to_the_cli_backend(
+def test_every_fixed_tool_binds_to_the_mapepire_backend(
     rehydrated: dict[str, Any],
 ) -> None:
-    """Each stored tool resolves onto the registry's CLI-backed singleton."""
-    assert set(rehydrated) == {t["name"] for t in _IBMI_CLI_TOOLS}
+    """Each stored tool resolves onto the registry's shared in-process toolkit."""
+    assert set(rehydrated) == {t["name"] for t in _IBMI_TOOLS}
 
     for name, func in rehydrated.items():
         bound_self = getattr(func.entrypoint, "__self__", None)
         assert isinstance(bound_self, IBMiToolkit), name
-        assert isinstance(bound_self._backend, CLIBackend), name
+        assert isinstance(bound_self._backend, MapepireBackend), name
         # Shared singleton has no curated scope — scope is per-call.
         assert bound_self.toolsets == ()
 
@@ -130,7 +129,7 @@ def test_unknown_tool_is_refused(registry: Any) -> None:
                         "name": "definitely_not_a_real_tool",
                         "description": "mystery",
                         "parameters": {"type": "object", "properties": {}},
-                        "toolkit": IBMI_CLI_TOOLKIT_NAME,
+                        "toolkit": IBMI_TOOLKIT_NAME,
                     }
                 ],
             },

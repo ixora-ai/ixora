@@ -5,7 +5,7 @@ Auth Context
 Shared context variables and constants for the multi-user auth system.
 
 Context variables allow the middleware to pass per-request auth state
-to downstream components (e.g., MCPTools header_provider) without
+to downstream components (the Mapepire execution backend, learning) without
 threading it through function arguments.
 """
 
@@ -21,12 +21,8 @@ from config import settings
 # ``from auth.context import MCP_AUTH_MODE``.
 MCP_AUTH_MODE = settings.auth.mcp_auth_mode
 
-# Per-request context: the resolved MCP Bearer token
-mcp_auth_token: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "mcp_auth_token", default=None
-)
-
-# Per-request context: the resolved connection ID
+# Per-request context: the resolved connection ID (keys the Mapepire pool in
+# ibmi mode, so a credential update on the row replaces the pool).
 mcp_connection_id: contextvars.ContextVar[UUID | None] = contextvars.ContextVar(
     "mcp_connection_id", default=None
 )
@@ -44,8 +40,8 @@ mcp_memory_namespace: contextvars.ContextVar[str | None] = contextvars.ContextVa
 )
 
 # Per-request context: decrypted IBM i credentials for the selected connection.
-# Consumed by the CLI execution backend (built/Studio agents) to target the chosen
-# system per request in ibmi mode. ``None`` outside ibmi mode keeps the static path.
+# Consumed by the Mapepire execution backend to open the caller's own IBM i job
+# in ibmi mode. ``None`` outside ibmi mode keeps the static DB2i_* path.
 mcp_ibmi_credentials: contextvars.ContextVar[dict[str, str] | None] = (
     contextvars.ContextVar("mcp_ibmi_credentials", default=None)
 )

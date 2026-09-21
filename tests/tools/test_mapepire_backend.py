@@ -3,7 +3,7 @@
 No socket is opened: ``get_pool`` is monkeypatched with a recorder that
 captures the ``(sql, binds)`` the backend produced and replays a canned
 ``QueryResult`` (or raises). The toolkit prologue is exercised through
-``IBMiToolkit(backend="mapepire")`` so gate → backend → Envelope is covered.
+``IBMiToolkit()`` so gate → backend → Envelope is covered.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pytest
 import agents.tools.ibmi.backends.mapepire as mp_mod
 from agents.tools.ibmi import (
     PREFLIGHT_INVALID_INPUT,
-    RUNTIME_MCP_TOOL_NOT_FOUND,
+    RUNTIME_TOOL_NOT_FOUND,
     IBMiToolkit,
 )
 from agents.tools.ibmi.backends import MapepireBackend
@@ -95,7 +95,7 @@ def pool(monkeypatch: pytest.MonkeyPatch) -> _FakePool:
 
 
 def _toolkit(**kwargs: Any) -> IBMiToolkit:
-    return IBMiToolkit(backend="mapepire", **kwargs)
+    return IBMiToolkit(**kwargs)
 
 
 # ---------------------------------------------------------------------
@@ -210,7 +210,7 @@ async def test_run_tool_unknown_yaml_tool(pool: _FakePool) -> None:
     env = await MapepireBackend().dispatch(
         "nope", {}, label="run_tool", run_context=None
     )
-    assert env.error_code == RUNTIME_MCP_TOOL_NOT_FOUND
+    assert env.error_code == RUNTIME_TOOL_NOT_FOUND
     assert pool.calls == []
 
 
@@ -276,7 +276,7 @@ async def test_disabled_inline_yaml_tool_is_not_found(pool: _FakePool) -> None:
     env = await MapepireBackend().dispatch(
         "off_tool", {}, label="run_tool", run_context=ctx
     )
-    assert env.error_code == RUNTIME_MCP_TOOL_NOT_FOUND
+    assert env.error_code == RUNTIME_TOOL_NOT_FOUND
     assert pool.calls == []
 
 

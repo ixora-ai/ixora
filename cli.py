@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
-import os
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -13,10 +12,6 @@ from typing import Any
 from dotenv import load_dotenv
 
 load_dotenv()
-# This CLI runs outside Docker, so override MCP_URL to point at the
-# host-exposed port (Docker default is http://ibmi-mcp-server:3010/mcp).
-# Must happen after load_dotenv() and before any agents.* imports.
-os.environ["MCP_URL"] = "http://localhost:3010/mcp"
 
 
 @dataclass(frozen=True)
@@ -85,7 +80,7 @@ def print_help() -> None:
 
 
 async def run_once(agent: Any, prompt: str, session_id: str) -> None:
-    """Run a single prompt against an agent with proper async MCP lifecycle."""
+    """Run a single prompt against an agent inside one event loop."""
     await agent.aprint_response(prompt, stream=True, session_id=session_id)
 
 

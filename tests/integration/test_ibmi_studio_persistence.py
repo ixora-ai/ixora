@@ -20,7 +20,7 @@ from collections.abc import Iterator
 import pytest
 
 from agents.tools.ibmi_studio import IBMiStudioTools
-from agents.tools.ibmi_studio_shared import _IBMI_CLI_TOOLS
+from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 
 _MODEL_ID = "anthropic:claude-sonnet-4-6"
 
@@ -111,7 +111,7 @@ def test_create_persists_db_backed_config(studio, studio_db, created) -> None:
 
     cfg = studio_db.get_config(cid)["config"]
     # Fixed IBM i CLI toolkit, stamped verbatim.
-    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_CLI_TOOLS]
+    assert [t["name"] for t in cfg["tools"]] == [t["name"] for t in _IBMI_TOOLS]
     deps = cfg["dependencies"]
     # Custom tools live in the config; no on-disk path, no placeholders.
     assert isinstance(deps["ibmi_tools"], str)
@@ -142,7 +142,7 @@ def test_rehydrates_with_hitl_and_prehook(studio, studio_db, studio_registry, cr
     by_name = {getattr(t, "name", None): t for t in (agent.tools or [])}
 
     # Every fixed CLI tool rehydrates as a live Function.
-    for t in _IBMI_CLI_TOOLS:
+    for t in _IBMI_TOOLS:
         assert t["name"] in by_name
     # HITL write-gates survive the round-trip.
     assert by_name["validate_and_run_sql"].requires_confirmation is True

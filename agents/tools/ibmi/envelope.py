@@ -33,17 +33,14 @@ class Source(StrEnum):
     """
 
     PREFLIGHT = "preflight"  # Python-side validation rejected the call
-    MCP = "mcp"  # the MCP server executed the tool (success or domain failure)
-    CLI = "cli"  # the bundled ``ibmi`` CLI executed the tool (builder agents)
     MAPEPIRE = "mapepire"  # the in-process Mapepire client executed the tool
-    RUNTIME = "runtime"  # the MCP/CLI call never produced a usable result
+    RUNTIME = "runtime"  # the call never produced a usable result
     PYTHON = "python"  # synthetic success built inside the toolkit
 
 
-# Python-synthesized error codes. Server-origin codes (SQL_ERROR, AUTH_ERROR,
-# etc.) pass through unchanged on the envelope. The LLM can branch on the
-# prefix: PREFLIGHT_* = Python-side mistake; RUNTIME_* = the MCP call itself
-# failed; ENVELOPE_* = the server replied in a malformed shape. Each constant's
+# Python-synthesized error codes. Db2-origin codes (SQL_ERROR) pass through
+# unchanged on the envelope. The LLM can branch on the prefix: PREFLIGHT_* =
+# Python-side mistake; RUNTIME_* = the call itself failed. Each constant's
 # value equals its name so the wire code reads identically to the symbol.
 
 PREFLIGHT_TOOL_NOT_IN_SCOPE = "PREFLIGHT_TOOL_NOT_IN_SCOPE"
@@ -58,34 +55,17 @@ PREFLIGHT_INVALID_YAML = "PREFLIGHT_INVALID_YAML"
 PREFLIGHT_SCHEMA_NOT_DISCLOSED = "PREFLIGHT_SCHEMA_NOT_DISCLOSED"
 PREFLIGHT_INVALID_INPUT = "PREFLIGHT_INVALID_INPUT"
 
-RUNTIME_MCP_UNREACHABLE = "RUNTIME_MCP_UNREACHABLE"
-RUNTIME_MCP_TIMEOUT = "RUNTIME_MCP_TIMEOUT"
-RUNTIME_MCP_TOOL_NOT_FOUND = "RUNTIME_MCP_TOOL_NOT_FOUND"
-# JSON-RPC -32602 on a tool that IS registered: bad argument (wrong enum,
-# too-long string, missing required param) — distinct from tool-not-found.
-RUNTIME_MCP_INVALID_PARAMS = "RUNTIME_MCP_INVALID_PARAMS"
-# Server reported a tool-level error (``isError``) whose JSON-RPC code was
-# not in a structured field — recovered from the text body when possible.
-RUNTIME_MCP_TOOL_ERROR = "RUNTIME_MCP_TOOL_ERROR"
+# The named server tool (builtin or YAML) has no implementation / statement.
+RUNTIME_TOOL_NOT_FOUND = "RUNTIME_TOOL_NOT_FOUND"
 # A CL command dispatched via QSYS2.QCMDEXC ran but QCMDEXC reported failure
-# (returned -1). The MCP call succeeded; the command itself did not.
+# (returned -1). The SQL call succeeded; the command itself did not.
 RUNTIME_CL_COMMAND_FAILED = "RUNTIME_CL_COMMAND_FAILED"
-
-# The bundled ``ibmi`` CLI backend (builder agents) failed to produce a usable
-# result: binary missing, the subprocess timed out, or it exited non-zero with
-# no parseable envelope on stdout.
-RUNTIME_CLI_NOT_FOUND = "RUNTIME_CLI_NOT_FOUND"
-RUNTIME_CLI_TIMEOUT = "RUNTIME_CLI_TIMEOUT"
-RUNTIME_EXIT_CODE = "RUNTIME_EXIT_CODE"
 # In-process Mapepire backend: the daemon was unreachable / the socket died,
 # no response arrived within the deadline, or the daemon refused the
-# credentials (HTTP 401/403 on the WebSocket upgrade).
+# credentials.
 RUNTIME_MAPEPIRE_UNREACHABLE = "RUNTIME_MAPEPIRE_UNREACHABLE"
 RUNTIME_MAPEPIRE_TIMEOUT = "RUNTIME_MAPEPIRE_TIMEOUT"
 RUNTIME_MAPEPIRE_AUTH_FAILED = "RUNTIME_MAPEPIRE_AUTH_FAILED"
-
-ENVELOPE_PARSE_FAILURE = "ENVELOPE_PARSE_FAILURE"
-ENVELOPE_MISSING_OK = "ENVELOPE_MISSING_OK"
 
 
 class Envelope(dict):

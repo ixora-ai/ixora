@@ -22,7 +22,6 @@ class SystemSettings(BaseSettings):
 
     system_id: str = Field(default="", alias="IXORA_SYSTEM_ID")
     system_name: str = Field(default="", alias="IXORA_SYSTEM_NAME")
-    ibmi_system: str | None = Field(default=None, alias="IBMI_SYSTEM")
 
     # Memory/learning isolation default for ibmi-mode connections.
     # ``per_system`` (default): each connection gets its own memory + learning

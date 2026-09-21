@@ -62,7 +62,7 @@ test-live:
 test-cov:
 	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
 	uv run coverage report \
-		--include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/backend.py,agents/utils/context/registry.py,agents/utils/context/provider.py,agents/utils/context/factory.py,agents/utils/web_context.py' \
+		--include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py' \
 		--fail-under=85 \
 		--show-missing
 

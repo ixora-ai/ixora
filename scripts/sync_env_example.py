@@ -38,11 +38,10 @@ SECTION_TITLES = {
     "api_keys": "AI model provider API keys",
     "models": "Model selection",
     "database": "Database (PostgreSQL)",
-    "mcp": "IBM i MCP server",
     "auth": "Authentication & multi-user mode",
     "features": "Feature flags",
     "system": "Multi-system identity",
-    "tools": "External tools (ibmi CLI, RAG, Slack, Parallel.ai)",
+    "tools": "External tools (IBM i via Mapepire, RAG, Slack, Parallel.ai)",
     "runtime": "Runtime / deployment paths / server",
 }
 

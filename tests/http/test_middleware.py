@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -310,12 +310,11 @@ def _patch_for_mcp(
     env_extra: dict[str, str] | None = None,
     connection: dict[str, Any] | None = None,
     connection_by_name: dict[str, Any] | None = None,
-    token_value: str | None = "fake-token",
 ) -> Any:
     """Return a single context manager that sets env + patches services for
     ``MCP_AUTH_MODE=ibmi``. The ``AuthService``, ``ConnectionsService`` and
     token-manager mocks are exposed on the returned stack as ``.auth_svc``,
-    ``.conn_svc`` and ``.token_mgr`` so tests can assert which lookup ran."""
+    ``.conn_svc`` so tests can assert which lookup ran."""
     from contextlib import ExitStack
 
     from cryptography.fernet import Fernet
@@ -357,16 +356,6 @@ def _patch_for_mcp(
         else None
     )
 
-    # Token manager mock — async get_token
-    token_mgr = MagicMock()
-
-    async def _get_token(**kwargs):  # type: ignore[no-untyped-def]
-        if token_value is None:
-            raise RuntimeError("simulated token failure")
-        return token_value
-
-    token_mgr.get_token = AsyncMock(side_effect=_get_token)
-
     # MCP_AUTH_MODE is read at import time of auth.context — re-import
     # via patch.dict + a reload-equivalent stub: patch the module-level
     # constant directly.
@@ -378,12 +367,8 @@ def _patch_for_mcp(
     stack.enter_context(
         patch("auth.connections.ConnectionsService", return_value=conn_svc)
     )
-    stack.enter_context(
-        patch("auth.mcp_tokens.get_token_manager", return_value=token_mgr)
-    )
     stack.auth_svc = auth_svc
     stack.conn_svc = conn_svc
-    stack.token_mgr = token_mgr
     return stack
 
 
@@ -599,7 +584,7 @@ class TestInternalServiceToken:
 
     def test_ibmi_revoked_owner_mints_nothing(self, build_app) -> None:
         """A revoked owner's stored IBM i credentials must not be touched:
-        no connection lookup, no decrypt, no MCP token — the run is refused
+        no connection lookup, no decrypt — the run is refused
         before resolution rather than falling back to any connection."""
         key_id, conn_id = uuid4(), uuid4()
         connection = {"id": str(conn_id), "name": "ibm-prod"}
@@ -621,7 +606,6 @@ class TestInternalServiceToken:
         stack.conn_svc.get_connection.assert_not_called()
         stack.conn_svc.get_default_connection.assert_not_called()
         stack.conn_svc.get_connection_credentials.assert_not_called()
-        stack.token_mgr.get_token.assert_not_called()
 
     def test_ibmi_owner_default_connection(self, build_app) -> None:
         """A bare key id (shared scope) or a memory_namespace scope names no

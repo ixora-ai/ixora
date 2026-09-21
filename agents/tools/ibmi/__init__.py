@@ -18,16 +18,14 @@ Package layout (one concern per submodule):
 - :mod:`.responses` — Pydantic models for the server's ``structuredContent``
 - :mod:`.dispatch` — ``CallToolResult`` / exception → Envelope mapping
 - :mod:`.scope` — per-call tool-scope resolution (:class:`~.scope.Scope`)
-- :mod:`.discovery` — local list/describe from ``toolsets.json`` (no MCP)
-- :mod:`.toolkit` — :class:`IBMiToolkit`, the MCP-backed toolkit class
+- :mod:`.discovery` — local list/describe from ``toolsets.json``
+- :mod:`.toolkit` — :class:`IBMiToolkit`, the Mapepire-backed toolkit class
 """
 
 from __future__ import annotations
 
 # --- Envelope types + error codes (§B) -------------------------------
 from .envelope import (
-    ENVELOPE_MISSING_OK,
-    ENVELOPE_PARSE_FAILURE,
     PREFLIGHT_AMBIGUOUS_DISCOVERY,
     PREFLIGHT_FILE_NOT_FOUND,
     PREFLIGHT_INVALID_INPUT,
@@ -40,14 +38,7 @@ from .envelope import (
     PREFLIGHT_TOOL_NOT_IN_SCOPE,
     PREFLIGHT_UNKNOWN_TOOLSET,
     RUNTIME_CL_COMMAND_FAILED,
-    RUNTIME_CLI_NOT_FOUND,
-    RUNTIME_CLI_TIMEOUT,
-    RUNTIME_EXIT_CODE,
-    RUNTIME_MCP_INVALID_PARAMS,
-    RUNTIME_MCP_TIMEOUT,
-    RUNTIME_MCP_TOOL_ERROR,
-    RUNTIME_MCP_TOOL_NOT_FOUND,
-    RUNTIME_MCP_UNREACHABLE,
+    RUNTIME_TOOL_NOT_FOUND,
     Envelope,
     PreflightError,
 )
@@ -73,8 +64,6 @@ __all__ = [
     "qcmdexc_wrap",
     "services_info_query",
     # Error codes — imported by tests + referenced internally
-    "ENVELOPE_MISSING_OK",
-    "ENVELOPE_PARSE_FAILURE",
     "PREFLIGHT_AMBIGUOUS_DISCOVERY",
     "PREFLIGHT_FILE_NOT_FOUND",
     "PREFLIGHT_INVALID_INPUT",
@@ -87,12 +76,5 @@ __all__ = [
     "PREFLIGHT_TOOL_NOT_IN_SCOPE",
     "PREFLIGHT_UNKNOWN_TOOLSET",
     "RUNTIME_CL_COMMAND_FAILED",
-    "RUNTIME_CLI_NOT_FOUND",
-    "RUNTIME_CLI_TIMEOUT",
-    "RUNTIME_EXIT_CODE",
-    "RUNTIME_MCP_INVALID_PARAMS",
-    "RUNTIME_MCP_TIMEOUT",
-    "RUNTIME_MCP_TOOL_ERROR",
-    "RUNTIME_MCP_TOOL_NOT_FOUND",
-    "RUNTIME_MCP_UNREACHABLE",
+    "RUNTIME_TOOL_NOT_FOUND",
 ]

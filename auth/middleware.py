@@ -13,7 +13,7 @@ the token the app stamped on itself at startup, so that call authenticates as
 the ``__scheduler__`` principal rather than an API key.
 
 When multi-user auth is enabled (``MCP_AUTH_MODE=ibmi``), also resolves the
-caller's IBM i system connection and sets the ``mcp_auth_token`` context
+caller's IBM i system connection and sets the ``mcp_ibmi_credentials`` context
 variable so the MCPTools header_provider can inject per-user Bearer tokens.
 """
 
@@ -37,12 +37,10 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp
 
     from auth.connections import ConnectionsService
-    from auth.mcp_tokens import MCPTokenManager
 
 from auth.context import (
     MCP_AUTH_MODE,
     current_api_key_id,
-    mcp_auth_token,
     mcp_connection_id,
     mcp_ibmi_credentials,
     mcp_memory_namespace,
@@ -145,9 +143,8 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             else ""
         )
         self._initialized = False
-        # Lazy-loaded connection services (only when MCP_AUTH_MODE=ibmi)
+        # Lazy-loaded connection service (only when MCP_AUTH_MODE=ibmi)
         self._conn_service: ConnectionsService | None = None
-        self._token_manager: MCPTokenManager | None = None
         # Track last touch time per connection to throttle DB writes
         self._last_touch: dict[UUID, float] = {}
 
@@ -180,11 +177,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                     )
 
                 from auth.connections import ConnectionsService
-                from auth.mcp_tokens import get_token_manager
 
                 self._conn_service = ConnectionsService()
-                self._token_manager = get_token_manager()
-                logger.info("Multi-user MCP auth enabled (MCP_AUTH_MODE=ibmi)")
+                logger.info("Multi-user IBM i auth enabled (MCP_AUTH_MODE=ibmi)")
 
             self._initialized = True
         except Exception:
@@ -195,22 +190,24 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
     async def _resolve_mcp_connection(
         self, request: Request, api_key_id: UUID, connection: str | None
     ) -> str | None:
-        """Resolve *api_key_id*'s IBM i connection and acquire an MCP token.
+        """Resolve *api_key_id*'s IBM i connection for this request.
 
         ``connection`` selects one of the key's connections by id or name (the
         caller's ``X-System-Connection`` header, or the connection a schedule
         was created on); ``None`` picks the key's default.
 
-        Sets context variables for the MCPTools header_provider.
-        Also sets ``request.state.mcp_auth_status`` so downstream handlers
-        and response middleware can surface connection state to clients.
+        Sets the ``mcp_ibmi_credentials`` / ``mcp_connection_id`` context
+        variables the Mapepire execution backend reads, and
+        ``request.state.mcp_auth_status`` so downstream handlers and the
+        response middleware can surface connection state to clients.
 
-        Status values: "ok", "no-connection", "credential-error", "auth-failed"
+        Status values: "ok", "no-connection", "credential-error",
+        "invalid-connection"
 
         Returns the connection's memory/learning scope key once a connection
-        resolved (whatever the token outcome), else None.
+        resolved (whatever the credential outcome), else None.
         """
-        if not self._conn_service or not self._token_manager:
+        if not self._conn_service:
             return None
 
         conn_svc = self._conn_service
@@ -243,8 +240,8 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         connection_id = UUID(str(conn["id"]))
 
         # Resolve the memory/learning scope key for this connection and drive
-        # the learning axis from it (independent of token success — memory
-        # should still be partitioned even if the IBM i token later fails).
+        # the learning axis from it (independent of credential success — memory
+        # should still be partitioned even if the IBM i job later fails).
         #   * explicit per-profile memory_namespace wins;
         #   * else per_system (default) isolates by connection id;
         #   * else shared falls back to the legacy "ibmi" namespace.
@@ -263,8 +260,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
             request.state.mcp_auth_status = "credential-error"
             return scope_key
 
-        # Expose decrypted creds to the CLI execution backend (built/Studio
-        # agents) so it can target this connection per request via DB2i_* env.
+        # Expose the decrypted credentials to the Mapepire execution backend,
+        # which opens (and pools, keyed by the connection id) the caller's own
+        # IBM i job for this request.
         mcp_ibmi_credentials.set(
             {
                 "host": creds["host"],
@@ -273,48 +271,29 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 "password": creds["password"],
             }
         )
+        mcp_connection_id.set(connection_id)
+        request.state.mcp_connection_id = str(connection_id)
+        request.state.mcp_auth_status = "ok"
+        logger.debug(
+            "IBM i connection resolved: connection=%s host=%s user=%s",
+            connection_id,
+            creds["host"],
+            creds["user"],
+        )
 
-        try:
-            token = await self._token_manager.get_token(
-                connection_id=connection_id,
-                host=creds["host"],
-                port=creds["port"],
-                user=creds["user"],
-                password=creds["password"],
-            )
-            mcp_auth_token.set(token)
-            mcp_connection_id.set(connection_id)
-
-            request.state.mcp_token = token
-            request.state.mcp_connection_id = str(connection_id)
-            request.state.mcp_auth_status = "ok"
-            logger.debug(
-                "MCP connection resolved: connection=%s host=%s user=%s token=%s...",
-                connection_id,
-                creds["host"],
-                creds["user"],
-                token[:20],
-            )
-
-            # Throttled touch — only write if >5 minutes since last
-            now = time.time()
-            last = self._last_touch.get(connection_id, 0.0)
-            if now - last > _TOUCH_INTERVAL_SECONDS:
-                conn_svc.touch_last_connected(connection_id)
-                self._last_touch[connection_id] = now
-                # Prune oldest entries if dict grows too large
-                if len(self._last_touch) > _MAX_TOUCH_ENTRIES:
-                    oldest = heapq.nsmallest(
-                        100, self._last_touch.items(), key=lambda kv: kv[1]
-                    )
-                    for k, _ in oldest:
-                        del self._last_touch[k]
-
-        except Exception:
-            logger.exception(
-                "Failed to acquire MCP token for connection %s", connection_id
-            )
-            request.state.mcp_auth_status = "auth-failed"
+        # Throttled touch — only write if >5 minutes since last
+        now = time.time()
+        last = self._last_touch.get(connection_id, 0.0)
+        if now - last > _TOUCH_INTERVAL_SECONDS:
+            conn_svc.touch_last_connected(connection_id)
+            self._last_touch[connection_id] = now
+            # Prune oldest entries if dict grows too large
+            if len(self._last_touch) > _MAX_TOUCH_ENTRIES:
+                oldest = heapq.nsmallest(
+                    100, self._last_touch.items(), key=lambda kv: kv[1]
+                )
+                for k, _ in oldest:
+                    del self._last_touch[k]
         return scope_key
 
     @staticmethod
@@ -494,7 +473,7 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         kill switch for its schedules, so a fired run whose owner key is gone
         is refused before anything is resolved for it. In ``ibmi`` mode the
         owner header also names (per_system) the connection the schedule was
-        created on, and the MCP token is resolved for that key so the fired
+        created on, and its credentials are resolved for that key so the fired
         run reaches the same IBM i system its creator would.
         """
         request.state.authenticated = True

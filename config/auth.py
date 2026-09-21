@@ -33,15 +33,11 @@ class AuthSettings(BaseSettings):
     master_key: SecretStr | None = Field(default=None, alias="AUTH_MASTER_KEY")
     encryption_key: SecretStr | None = Field(default=None, alias="AUTH_ENCRYPTION_KEY")
     rate_limit: str = Field(default="100/60", alias="AUTH_RATE_LIMIT")
+    # ``ibmi``: every request resolves the caller's IBM i connection from
+    # ``system_connections`` (encrypted at rest, hence the key requirement);
+    # ``none``: the stack's single ``DB2i_*`` credentials serve every request.
     mcp_auth_mode: Literal["none", "ibmi"] = Field(
         default="none", alias="MCP_AUTH_MODE"
-    )
-    ibmi_key_id: str = Field(default="ixora", alias="IBMI_AUTH_KEY_ID")
-    private_key_path: str = Field(
-        default="/secrets/private.pem", alias="IBMI_AUTH_PRIVATE_KEY_PATH"
-    )
-    public_key_path: str = Field(
-        default="/secrets/public.pem", alias="IBMI_AUTH_PUBLIC_KEY_PATH"
     )
     os_security_key: SecretStr | None = Field(default=None, alias="OS_SECURITY_KEY")
     ixora_url: str = Field(default="http://localhost:8000", alias="IXORA_URL")

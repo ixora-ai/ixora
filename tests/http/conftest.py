@@ -6,8 +6,7 @@ FastAPI app per test, mount the real ``APIKeyAuthMiddleware``, and exercise
 the composition with FastAPI's ``TestClient``.
 
 We mock the DB-touching dependencies (``AuthService``, ``RateLimiter``,
-``ConnectionsService``, ``MCPTokenManager``) so this tier runs without a
-running Postgres or MCP server.
+``ConnectionsService``) so this tier runs without a running Postgres.
 """
 
 from __future__ import annotations
@@ -82,15 +81,14 @@ def mock_rate_limiter() -> MagicMock:
 
 @pytest.fixture(autouse=True)
 def _reset_auth_contextvars() -> Iterator[None]:
-    """Reset MCP / api-key contextvars between tests.
+    """Reset connection / api-key contextvars between tests.
 
     The middleware sets these via ``contextvar.set()`` per request; without
     resetting, test order can leak the previous test's values.
     """
-    from auth.context import current_api_key_id, mcp_auth_token, mcp_connection_id
+    from auth.context import current_api_key_id, mcp_connection_id
 
     tokens = (
-        mcp_auth_token.set(""),
         mcp_connection_id.set(None),
         current_api_key_id.set(None),
     )
@@ -98,6 +96,5 @@ def _reset_auth_contextvars() -> Iterator[None]:
         yield
     finally:
         # contextvar.reset takes the token returned by set()
-        mcp_auth_token.reset(tokens[0])
-        mcp_connection_id.reset(tokens[1])
-        current_api_key_id.reset(tokens[2])
+        mcp_connection_id.reset(tokens[0])
+        current_api_key_id.reset(tokens[1])

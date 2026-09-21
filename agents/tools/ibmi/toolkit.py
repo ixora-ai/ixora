@@ -1,39 +1,38 @@
-"""IBMiToolkit — Agno toolkit that runs IBM i tools through the MCP server.
+"""IBMiToolkit — Agno toolkit that runs IBM i tools in-process over Mapepire.
 
 A fixed, small surface of progressive-disclosure methods
 (``list_tools`` → ``describe_tool`` → ``run_tool``, plus SQL and introspection
 helpers). Discovery reads the local ``toolsets.json`` (see :mod:`.discovery`);
-execution dispatches to ``ibmi-mcp-server`` via ``tools/call``.
+execution builds the SQL and runs it on a pooled Mapepire job
+(:mod:`.backends.mapepire`).
 
-The class subclasses :class:`~agno.tools.mcp.MCPTools` so Agno drives its
-connection lifecycle, but it registers **only its own methods** as agent
-functions — never the server's tools. Every method returns an
-:class:`~.envelope.Envelope`. The heavy lifting lives in collaborators:
+The class registers **only its own methods** as agent functions. Every method
+returns an :class:`~.envelope.Envelope`. The heavy lifting lives in
+collaborators:
 
 - :mod:`.scope` — resolve the per-call tool scope.
-- :mod:`.discovery` — answer list/describe from ``toolsets.json`` (no MCP).
-- :mod:`.dispatch` — parse a ``CallToolResult`` / exception into an Envelope.
+- :mod:`.discovery` — answer list/describe from ``toolsets.json``.
+- :mod:`.backends.mapepire` — call → SQL, execution, result → Envelope.
 - :mod:`.preflight` / :mod:`.sql` — pure validators and SQL builders.
 
 This module is left with the Agno wiring (registration, the describe→run gate),
-the MCP dispatch chokepoint, and thin per-tool methods.
+the dispatch chokepoint, and thin per-tool methods.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Literal
+from typing import Any
 
 from agno.exceptions import AgentRunException
 from agno.tools.function import Function
-from agno.tools.mcp import MCPTools
+from agno.tools.toolkit import Toolkit
 
 from agents.utils.tools import get_toolsets, list_toolsets
-from auth.context import MCP_AUTH_MODE
 from config import settings
 
-from .backends import CLIBackend, IBMiBackend, MapepireBackend, MCPBackend
+from .backends import IBMiBackend, MapepireBackend
 from .discovery import (
     describe_tool_schema,
     list_tools_envelope,
@@ -147,89 +146,54 @@ def _qcmdexc_failed(data: Any) -> bool:
     return isinstance(row, dict) and -1 in row.values()
 
 
-class IBMiToolkit(MCPTools):
-    """IBM i toolkit — a fixed progressive-disclosure surface over MCP.
+class IBMiToolkit(Toolkit):
+    """IBM i toolkit — a fixed progressive-disclosure surface over Mapepire.
 
-    Subclasses :class:`~agno.tools.mcp.MCPTools` so Agno drives the connection
-    lifecycle, but registers **only its own methods** as agent functions (never
-    the server's tools). Every method returns an :class:`~.envelope.Envelope`
-    whose ``__str__`` emits canonical JSON at the Agno wire boundary; Python
-    callers access fields directly.
+    Registers **only its own methods** as agent functions; execution runs
+    in-process through :class:`~agents.tools.ibmi.backends.MapepireBackend`.
+    Every method returns an :class:`~.envelope.Envelope` whose ``__str__``
+    emits canonical JSON at the Agno wire boundary; Python callers access
+    fields directly. There is no connection to open: pools are created
+    lazily on the first call and owned by the process (see :mod:`mapepire`).
     """
 
     def __init__(
         self,
         *,
         tools_dir: str | None = None,
-        system: str | None = None,
         toolsets: list[str] | None = None,
         enable_yaml_tools: bool = True,
-        backend: Literal["mcp", "cli", "mapepire"] = "mcp",
-        url: str | None = None,
+        name: str = "ibmi",
+        request_timeout: float | None = None,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
         self._enable_yaml_tools = enable_yaml_tools
-        # ``system`` is retained for logging/identity only. The MCP server binds
-        # its IBM i pool at the connection level (one pool per deployment), so
-        # per-call ``--system`` selection has no MCP equivalent.
-        self.system = system or settings.system.ibmi_system or None
         # Construction-time scope is the static-agent path — an agent passes a
         # curated ``toolsets`` list and shares one instance. Per-call dynamic
         # scope (builder-registered agents) comes from run_context.dependencies
         # and overrides these defaults when present (see :func:`resolve_scope`).
         self.toolsets: tuple[str, ...] = tuple(toolsets) if toolsets else ()
         self.allowed_tools: frozenset[str] = self._resolve_static_allowed()
+        # Accepted for source compatibility with older call sites; the toolkit
+        # owns its own method surface and HITL set, so these are inert.
+        for inert in (
+            "include_tools",
+            "requires_confirmation_tools",
+            "timeout_seconds",
+        ):
+            kwargs.pop(inert, None)
+        # ``Toolkit.__init__`` freezes ``id`` from the name it is built with, so
+        # every instance shares the ``ibmi`` identity agno binds stored tools
+        # to (the registry's shared instance and the static agents' own).
+        super().__init__(name=name, **kwargs)
 
-        # Per-request IBM i auth (ibmi mode) rides on a header_provider that
-        # reads the request's bearer token from a contextvar; static mode uses
-        # one shared anonymous session. Either way the methods call
-        # ``get_session_for_run`` so the correct session is used.
-        mcp_kwargs: dict[str, Any] = dict(kwargs)
-        if MCP_AUTH_MODE == "ibmi" and "header_provider" not in mcp_kwargs:
-            from auth.mcp_tokens import mcp_header_provider
-
-            mcp_kwargs["header_provider"] = mcp_header_provider
-            mcp_kwargs.setdefault("refresh_connection", True)
-        # Source the per-call timeout from config so every construction path —
-        # including the raw ``IBMiToolkit()`` builder path — honors
-        # ``MCP_TOOL_TIMEOUT_SECONDS`` instead of falling back to MCPTools' 10s.
-        mcp_kwargs.setdefault("timeout_seconds", settings.mcp.tool_timeout_seconds)
-        # Without an explicit name MCPTools derives one from the URL, and
-        # ``Toolkit.__init__`` freezes ``id`` from whatever name it was built
-        # with — so the id would vary by endpoint. Callers needing a distinct
-        # registry identity (the builder's CLI-backed instance) pass ``name=``.
-        mcp_kwargs.setdefault("name", "ibmi")
-
-        super().__init__(
-            url=url or settings.mcp.url,
-            transport="streamable-http",
-            include_tools=None,  # never auto-register the server's tools
-            **mcp_kwargs,
+        timeout = (
+            float(request_timeout)
+            if request_timeout is not None
+            else float(settings.tools.ibmi_tool_timeout_seconds)
         )
-
-        # Execution backend. "mcp" (the default) dispatches through this
-        # instance's inherited MCPTools session — every static / curated agent
-        # and the builder meta-agent. "cli" (the registry's builder singleton)
-        # shells out to the bundled ``ibmi`` binary. "mapepire" (prototype)
-        # runs the statement in-process over the Mapepire WebSocket protocol.
-        # Neither of the latter opens an MCP connection. The preflight/scope/
-        # HITL prologue stays in this class, so every backend inherits
-        # identical gating.
-        self._backend_kind = backend
-        self._backend: IBMiBackend
-        if backend == "cli":
-            self._backend = CLIBackend(system=self.system)
-        elif backend == "mapepire":
-            self._backend = MapepireBackend(
-                request_timeout=float(mcp_kwargs["timeout_seconds"])
-            )
-        else:
-            self._backend = MCPBackend(self)
-
-        # Register our own methods immediately so the surface is available for
-        # introspection without a live connection. ``build_tools`` re-runs this
-        # when Agno connects — but never lists server tools.
+        self._backend: IBMiBackend = MapepireBackend(request_timeout=timeout)
         self._register_own_methods()
 
     def _resolve_static_allowed(self) -> frozenset[str]:
@@ -245,42 +209,8 @@ class IBMiToolkit(MCPTools):
             ) from exc
 
     # ------------------------------------------------------------------
-    # Registration — only our own methods, never the server's tools
+    # Registration — only our own methods, never a server's tools
     # ------------------------------------------------------------------
-
-    async def connect(self, force: bool = False) -> None:  # type: ignore[override]
-        """Connect only when a per-request token is available (ibmi mode).
-
-        In ibmi (per-request auth) mode the real MCP session needs a Bearer token
-        that only exists during a run — the auth middleware resolves it into the
-        ``mcp_auth_token`` contextvar, read by the ``header_provider``. Our fixed
-        tool methods don't thread ``run_context``, so agno's temporary-session
-        path isn't used; dispatch falls back to ``self.session``, which therefore
-        must carry the request's token.
-
-        So in ibmi mode: when no token is available (app startup) skip the eager
-        connect — otherwise it opens an unauthenticated session, 401s, and crashes
-        the lifespan via an anyio cross-task teardown. When a token IS available
-        (inside a run — the backend retries ``connect(force=True)`` in the run
-        task), do the real connect; ``_connect`` injects the token via the
-        header_provider, binding ``self.session`` to this request's connection.
-        Static (none) mode keeps the eager startup connect unchanged.
-
-        The mapepire backend never needs the MCP session at all — it only
-        registers the method surface. (The cli backend keeps the legacy eager
-        connect so its behavior is unchanged.)
-        """
-        if self._backend_kind == "mapepire" or (
-            MCP_AUTH_MODE == "ibmi" and not self._call_header_provider()
-        ):
-            await self.build_tools()
-            self._initialized = True
-            return
-        await super().connect(force=force)
-
-    async def build_tools(self) -> None:  # type: ignore[override]
-        """Agno calls this on connect — register OUR methods, not the server's."""
-        self._register_own_methods()
 
     def _register_own_methods(self) -> None:
         """Populate ``self.functions`` with the fixed toolkit surface.
@@ -356,8 +286,8 @@ class IBMiToolkit(MCPTools):
         ``tool_name`` is the server tool to invoke (or the YAML tool name for
         ``run_tool``); ``envelope_tool`` is the toolkit method label recorded in
         ``ixora.tool`` (e.g. ``run_cl`` dispatches ``execute_sql``). The backend
-        (MCP or CLI) owns the transport and returns a fully-formed Envelope for
-        both success and failure; this method only labels, logs, and returns it.
+        owns the transport and returns a fully-formed Envelope for both success
+        and failure; this method only labels, logs, and returns it.
         """
         label = envelope_tool or tool_name
         envelope = await self._backend.dispatch(
@@ -365,7 +295,7 @@ class IBMiToolkit(MCPTools):
         )
         if envelope.ok:
             level = "info"
-        elif (envelope.error_code or "").startswith(("RUNTIME_", "ENVELOPE_")):
+        elif (envelope.error_code or "").startswith("RUNTIME_"):
             level = "error"
         else:
             level = "warning"
@@ -395,7 +325,6 @@ class IBMiToolkit(MCPTools):
                 "ibmi_tool": tool_label,
                 "ibmi_mcp_tool": mcp_tool,
                 "ibmi_param_count": param_count,
-                "ibmi_system": self.system,
                 "ibmi_elapsed_ms": round(elapsed_ms, 2),
                 "ibmi_error_code": error_code,
             },
