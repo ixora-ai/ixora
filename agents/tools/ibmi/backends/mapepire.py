@@ -457,11 +457,9 @@ class MapepireBackend(IBMiBackend):
         self,
         *,
         request_timeout: float = 30.0,
-        max_pool_size: int = 4,
         max_rows: int = MAX_ROWS,
     ) -> None:
         self._request_timeout = request_timeout
-        self._max_pool_size = max_pool_size
         self._max_rows = max_rows
 
     def _build(
@@ -529,7 +527,6 @@ class MapepireBackend(IBMiBackend):
         pool = get_pool(
             server,
             jdbc_options=settings.tools.jdbc_options or None,
-            max_size=self._max_pool_size,
             request_timeout=self._request_timeout,
         )
         try:

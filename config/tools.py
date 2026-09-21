@@ -39,6 +39,15 @@ class ToolSettings(BaseSettings):
         default="access=read call", alias="DB2i_JDBC_OPTIONS"
     )
 
+    # In-process Mapepire pools: jobs per pool, how long an idle job stays
+    # open, and how many pools (one per credential/connection) the process
+    # keeps before evicting the least-recently-used idle one.
+    mapepire_pool_max_size: int = Field(default=4, alias="MAPEPIRE_POOL_MAX_SIZE")
+    mapepire_pool_idle_timeout_seconds: int = Field(
+        default=300, alias="MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS"
+    )
+    mapepire_max_pools: int = Field(default=32, alias="MAPEPIRE_MAX_POOLS")
+
     @property
     def jdbc_options(self) -> dict[str, str]:
         """``DB2i_JDBC_OPTIONS`` parsed into a mapping (``key=value;...``)."""

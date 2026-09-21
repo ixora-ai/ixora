@@ -21,7 +21,15 @@ from .connection import (
     MapepireTimeoutError,
     parse_jdbc_options,
 )
-from .pool import MapepirePool, close_all_pools, get_pool
+from .pool import (
+    MapepirePool,
+    close_all_pools,
+    close_pool,
+    get_pool,
+    pool_stats,
+    start_sweeper,
+    sweep_idle_pools,
+)
 from .protocol import ColumnMetaData, QueryMetaData, QueryResult
 
 __all__ = [
@@ -37,6 +45,10 @@ __all__ = [
     "QueryMetaData",
     "QueryResult",
     "close_all_pools",
+    "close_pool",
     "get_pool",
     "parse_jdbc_options",
+    "pool_stats",
+    "start_sweeper",
+    "sweep_idle_pools",
 ]

@@ -46,13 +46,21 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     error logging; this layer only enforces the gather semantics.
     """
     from agents.utils.context import context_registry
+    from mapepire import close_all_pools, start_sweeper
 
     backends = context_registry.backends()
     await context_registry.asetup_all()
     logger.info("MCP context providers ready: %d", len(backends))
+    # One process-wide sweeper closes idle IBM i jobs; shutdown drains every
+    # pool the in-process Mapepire backend opened.
+    sweeper = start_sweeper()
     try:
         yield
     finally:
+        sweeper.cancel()
+        closed = await close_all_pools()
+        if closed:
+            logger.info("mapepire: closed %d pool(s) on shutdown", closed)
         await context_registry.aclose_all()
 
 

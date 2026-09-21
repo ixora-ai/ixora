@@ -1,15 +1,21 @@
-"""A bounded pool of Mapepire jobs for one ``DaemonServer``.
+"""A bounded pool of Mapepire jobs for one ``DaemonServer``, plus the registry.
 
 Each job runs one statement at a time (the daemon serializes per job), so the
 pool hands out a connection exclusively for the duration of a call and takes
 it back afterwards. Connections are created lazily up to ``max_size``; an idle
 connection that has not been used for ``idle_ping_after`` seconds is pinged
-before reuse and replaced if the ping fails.
+before reuse and replaced if the ping fails; one idle for longer than
+``idle_timeout`` is closed by the sweeper (a pool may drain to zero).
 
 A connection is discarded (closed, not returned) when a call ended with
 anything other than a server-reported SQL error — after a timeout, transport
 failure, or cancellation the job may still be running the statement, so it
 must not be handed to the next caller.
+
+The process-wide registry (:func:`get_pool`) shares one pool per key across
+requests, is bounded (least-recently-used idle pool evicted on overflow), and
+is drained by the app lifespan (:func:`close_all_pools`) with a single
+background sweeper (:func:`start_sweeper`) closing idle connections.
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ class MapepirePool:
         request_timeout: float = 30.0,
         acquire_timeout: float = 30.0,
         idle_ping_after: float = 60.0,
+        idle_timeout: float = 300.0,
         application: str = "ixora",
     ) -> None:
         if max_size < 1:
@@ -55,11 +62,17 @@ class MapepirePool:
         self._request_timeout = request_timeout
         self._acquire_timeout = acquire_timeout
         self._idle_ping_after = idle_ping_after
+        self._idle_timeout = idle_timeout
         self._application = application
         self._idle: deque[MapepireConnection] = deque()
         self._all: set[MapepireConnection] = set()
         self._slots = asyncio.Semaphore(max_size)
         self._closed = False
+        self._in_use = 0
+        self._waiters = 0
+        self._opened_total = 0
+        self._discarded_total = 0
+        self.last_used = time.monotonic()
 
     # ------------------------------------------------------------------
     # Introspection
@@ -77,12 +90,34 @@ class MapepirePool:
     def idle(self) -> int:
         return len(self._idle)
 
+    @property
+    def in_use(self) -> int:
+        return self._in_use
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "size": self.size,
+            "idle": self.idle,
+            "in_use": self._in_use,
+            "waiters": self._waiters,
+            "max_size": self._max_size,
+            "opened_total": self._opened_total,
+            "discarded_total": self._discarded_total,
+            "idle_seconds": round(time.monotonic() - self.last_used, 1),
+            "closed": self._closed,
+        }
+
     # ------------------------------------------------------------------
     # Checkout / checkin
     # ------------------------------------------------------------------
     async def acquire(self) -> MapepireConnection:
         if self._closed:
             raise MapepireConnectionError("pool is closed")
+        self._waiters += 1
         try:
             await asyncio.wait_for(self._slots.acquire(), self._acquire_timeout)
         except TimeoutError:
@@ -90,6 +125,8 @@ class MapepirePool:
                 f"no free Mapepire connection within {self._acquire_timeout}s "
                 f"(max_size={self._max_size})"
             ) from None
+        finally:
+            self._waiters -= 1
         try:
             while self._idle:
                 conn = self._idle.popleft()
@@ -102,6 +139,7 @@ class MapepirePool:
                     except MapepireError:
                         await self._discard(conn)
                         continue
+                self._in_use += 1
                 return conn
             conn = MapepireConnection(
                 self._server,
@@ -111,6 +149,8 @@ class MapepirePool:
             )
             await conn.connect()
             self._all.add(conn)
+            self._opened_total += 1
+            self._in_use += 1
             logger.info(
                 "mapepire: opened job %s (%s, pool size %d)",
                 conn.job,
@@ -129,9 +169,13 @@ class MapepirePool:
             else:
                 self._idle.append(conn)
         finally:
+            self._in_use -= 1
+            self.last_used = time.monotonic()
             self._slots.release()
 
     async def _discard(self, conn: MapepireConnection) -> None:
+        if conn in self._all:
+            self._discarded_total += 1
         self._all.discard(conn)
         await conn.close()
 
@@ -170,8 +214,35 @@ class MapepirePool:
                 sql, parameters, page_size=page_size, max_rows=max_rows
             )
 
-    async def close(self) -> None:
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+    async def sweep_idle(self) -> int:
+        """Close idle connections unused for longer than ``idle_timeout``."""
+        now = time.monotonic()
+        stale = [c for c in self._idle if now - c.last_used > self._idle_timeout]
+        for conn in stale:
+            self._idle.remove(conn)
+            await self._discard(conn)
+        if stale:
+            logger.info(
+                "mapepire: closed %d idle job(s) (%s, pool size %d)",
+                len(stale),
+                self._server.key(),
+                self.size,
+            )
+        return len(stale)
+
+    async def close(self, *, drain_timeout: float = 5.0) -> None:
+        """Stop handing out jobs, wait briefly for in-flight calls, close all.
+
+        A caller still holding a connection after ``drain_timeout`` has it
+        closed underneath; its pending request fails with a connection error.
+        """
         self._closed = True
+        deadline = time.monotonic() + drain_timeout
+        while self._in_use and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
         conns = list(self._all)
         self._all.clear()
         self._idle.clear()
@@ -179,36 +250,137 @@ class MapepirePool:
 
 
 # ---------------------------------------------------------------------------
-# Process-wide registry — one pool per (server, options) shared across requests
+# Process-wide registry — one pool per key shared across requests
 # ---------------------------------------------------------------------------
 
 _pools: dict[str, MapepirePool] = {}
+
+
+def _registry_limits() -> tuple[int, float, int]:
+    """``(max_size, idle_timeout, max_pools)`` from settings; safe without them."""
+    try:
+        from config import settings
+
+        tools = settings.tools
+        return (
+            int(tools.mapepire_pool_max_size),
+            float(tools.mapepire_pool_idle_timeout_seconds),
+            int(tools.mapepire_max_pools),
+        )
+    except Exception:  # noqa: BLE001 — standalone use of the client package
+        return 4, 300.0, 32
 
 
 def get_pool(
     server: DaemonServer,
     *,
     jdbc_options: dict[str, Any] | None = None,
+    key: str | None = None,
     **pool_kwargs: Any,
 ) -> MapepirePool:
-    """Return the shared pool for ``server`` (+ JDBC options), creating it once.
+    """Return the shared pool for ``key``, creating it on first use.
 
-    ``pool_kwargs`` (``max_size``, ``request_timeout``, ...) apply only when the
-    pool is first created.
+    The default key is the server identity plus the JDBC options; callers
+    that own a stable identity for the credentials (a connection row) pass
+    ``key`` so a credential rotation replaces the pool deterministically.
+    ``pool_kwargs`` (``request_timeout``, ``max_size``, ...) apply only when
+    the pool is created; ``max_size`` and ``idle_timeout`` default to the
+    ``MAPEPIRE_POOL_*`` settings. On overflow of ``MAPEPIRE_MAX_POOLS`` the
+    least-recently-used pool with no job in use is evicted (closed in the
+    background); a busy pool is never evicted.
     """
-    key = (
+    max_size, idle_timeout, max_pools = _registry_limits()
+    key = key or (
         server.key()
         + "|"
         + (";".join(f"{k}={v}" for k, v in (jdbc_options or {}).items()))
     )
     pool = _pools.get(key)
-    if pool is None:
-        pool = MapepirePool(server, jdbc_options=jdbc_options, **pool_kwargs)
-        _pools[key] = pool
+    if pool is not None and not pool.closed:
+        return pool
+    if pool is not None:
+        _pools.pop(key, None)
+    while len(_pools) >= max_pools:
+        victim_key = next(
+            (
+                k
+                for k, p in sorted(_pools.items(), key=lambda kv: kv[1].last_used)
+                if p.in_use == 0
+            ),
+            None,
+        )
+        if victim_key is None:
+            logger.warning(
+                "mapepire: %d pools open and all busy; exceeding MAPEPIRE_MAX_POOLS=%d",
+                len(_pools),
+                max_pools,
+            )
+            break
+        victim = _pools.pop(victim_key)
+        logger.warning(
+            "mapepire: evicting idle pool %s (MAPEPIRE_MAX_POOLS=%d)",
+            victim_key.split("|", 1)[0],
+            max_pools,
+        )
+        _close_in_background(victim)
+    pool_kwargs.setdefault("max_size", max_size)
+    pool_kwargs.setdefault("idle_timeout", idle_timeout)
+    pool = MapepirePool(server, jdbc_options=jdbc_options, **pool_kwargs)
+    _pools[key] = pool
     return pool
 
 
-async def close_all_pools() -> None:
+def _close_in_background(pool: MapepirePool) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        logger.warning("mapepire: no running loop; pool left for GC")
+        return
+    loop.create_task(pool.close(), name="mapepire-pool-close")
+
+
+async def close_pool(key: str) -> bool:
+    """Close and forget the pool registered under ``key``; False if absent."""
+    pool = _pools.pop(key, None)
+    if pool is None:
+        return False
+    await pool.close()
+    return True
+
+
+async def close_all_pools() -> int:
+    """Close every registered pool (app shutdown). Returns how many closed."""
     pools = list(_pools.values())
     _pools.clear()
     await asyncio.gather(*(p.close() for p in pools), return_exceptions=True)
+    return len(pools)
+
+
+async def sweep_idle_pools() -> int:
+    """Run :meth:`MapepirePool.sweep_idle` on every registered pool."""
+    closed = 0
+    for pool in list(_pools.values()):
+        try:
+            closed += await pool.sweep_idle()
+        except Exception:  # noqa: BLE001 — one bad pool must not stop the sweep
+            logger.debug("mapepire: sweep failed for a pool", exc_info=True)
+    return closed
+
+
+def pool_stats() -> dict[str, dict[str, Any]]:
+    """Per-pool stats keyed by the registry key with the credential hash dropped."""
+    return {k.split("#", 1)[0]: p.stats() for k, p in _pools.items()}
+
+
+def start_sweeper(interval: float | None = None) -> asyncio.Task[None]:
+    """Start the single background idle sweep; cancel the task to stop it."""
+    if interval is None:
+        _, idle_timeout, _ = _registry_limits()
+        interval = max(10.0, idle_timeout / 2)
+
+    async def _run() -> None:
+        while True:
+            await asyncio.sleep(interval)
+            await sweep_idle_pools()
+
+    return asyncio.get_running_loop().create_task(_run(), name="mapepire-sweeper")

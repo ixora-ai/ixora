@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -27,7 +28,12 @@ from mapepire import (
     MapepirePool,
     MapepireQueryError,
     MapepireTimeoutError,
+    close_all_pools,
+    close_pool,
+    get_pool,
     parse_jdbc_options,
+    pool_stats,
+    start_sweeper,
 )
 from mapepire.connection import jdbc_props
 
@@ -452,3 +458,109 @@ async def test_pool_acquire_times_out_when_exhausted(daemon: FakeDaemon) -> None
         await pool.acquire()
     await pool.release(conn)
     await pool.close()
+
+
+# ---------------------------------------------------------------------
+# §D  lifecycle: sweeper, draining close, stats, registry
+# ---------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+async def _clean_registry() -> AsyncIterator[None]:
+    yield
+    await close_all_pools()
+
+
+def _backdate_idle(pool: MapepirePool, seconds: float) -> None:
+    """Pretend every idle job was last used ``seconds`` ago.
+
+    (``frozen_clock`` cannot be used here: it patches ``time.monotonic``,
+    which the event loop uses for timers, so every ``await`` would hang.)
+    """
+    for conn in pool._idle:
+        conn.last_used = time.monotonic() - seconds
+
+
+async def test_sweep_closes_idle_connections_past_idle_timeout(
+    daemon: FakeDaemon,
+) -> None:
+    pool = MapepirePool(_server(daemon), max_size=2, idle_timeout=100.0)
+    await pool.execute("ROWS 1")
+    assert (pool.size, pool.idle) == (1, 1)
+    _backdate_idle(pool, 50)
+    assert await pool.sweep_idle() == 0
+    _backdate_idle(pool, 110)
+    assert await pool.sweep_idle() == 1
+    assert (pool.size, pool.idle) == (0, 0)
+    assert pool.stats()["discarded_total"] == 1
+    await pool.close()
+
+
+async def test_close_waits_for_in_flight_then_closes(daemon: FakeDaemon) -> None:
+    pool = MapepirePool(_server(daemon), max_size=1)
+    task = asyncio.create_task(pool.execute("SLEEP 0.2"))
+    await asyncio.sleep(0.05)
+    assert pool.in_use == 1
+    await pool.close(drain_timeout=2.0)
+    assert (await task).is_done
+    assert pool.size == 0
+    with pytest.raises(MapepireConnectionError, match="pool is closed"):
+        await pool.acquire()
+
+
+async def test_stats_track_usage(daemon: FakeDaemon) -> None:
+    pool = MapepirePool(_server(daemon), max_size=2, request_timeout=0.1)
+    await pool.execute("ROWS 1")
+    with pytest.raises(MapepireTimeoutError):
+        await pool.execute("SLEEP 0.3")
+    s = pool.stats()
+    assert (s["size"], s["idle"], s["in_use"], s["waiters"]) == (0, 0, 0, 0)
+    assert (s["opened_total"], s["discarded_total"], s["max_size"]) == (1, 1, 2)
+    await pool.close()
+
+
+async def test_registry_shares_by_key_and_closes_by_key(daemon: FakeDaemon) -> None:
+    server = _server(daemon)
+    a = get_pool(server, key="conn:1")
+    assert get_pool(server, key="conn:1") is a
+    assert get_pool(server) is not a  # default key = server identity
+    await a.execute("ROWS 1")
+    assert "conn:1" in pool_stats()
+    assert await close_pool("conn:1") is True
+    assert await close_pool("conn:1") is False
+    assert a.closed
+    assert get_pool(server, key="conn:1") is not a  # closed pools are replaced
+
+
+async def test_registry_evicts_least_recently_used_idle_pool(
+    daemon: FakeDaemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings.tools, "mapepire_max_pools", 2)
+    server = _server(daemon)
+    old = get_pool(server, key="old")
+    await old.execute("ROWS 1")
+    busy = get_pool(server, key="busy")
+    holder = await busy.acquire()  # in use: must never be evicted
+    get_pool(server, key="new")
+    await asyncio.sleep(0.05)  # background close of the victim
+    assert old.closed
+    assert not busy.closed
+    assert set(pool_stats()) == {"busy", "new"}
+    await busy.release(holder)
+
+
+async def test_sweeper_task_runs_sweep_idle_pools(daemon: FakeDaemon) -> None:
+    pool = get_pool(_server(daemon), key="swept", idle_timeout=10.0)
+    await pool.execute("ROWS 1")
+    _backdate_idle(pool, 11)
+    task = start_sweeper(interval=0.05)
+    try:
+        for _ in range(40):
+            await asyncio.sleep(0.02)
+            if pool.size == 0:
+                break
+        assert pool.size == 0
+    finally:
+        task.cancel()
