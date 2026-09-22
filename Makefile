@@ -53,21 +53,21 @@ test-yaml:
 	uv run pytest tests/yaml
 
 test-integration:
-	uv run pytest tests/integration
+	uv run pytest tests/integration tests/registry
 
 # Live tier: needs DB2i_HOST/DB2i_USER/DB2i_PASS in the environment (auto-skips otherwise).
 test-live:
 	uv run pytest tests/live -v
 
 test-cov:
-	uv run pytest tests/unit tests/http tests/tools tests/registry --cov --cov-report=
+	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
 	uv run coverage report \
 		--include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
 		--fail-under=85 \
 		--show-missing
 
 test-cov-html:
-	uv run pytest tests/unit tests/http tests/tools tests/registry --cov --cov-report=html
+	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=html
 	@echo "HTML coverage: open htmlcov/index.html"
 
 reset-test-db:
