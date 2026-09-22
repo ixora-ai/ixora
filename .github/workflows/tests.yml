@@ -48,12 +48,12 @@ jobs:
         run: uv sync --extra dev
 
       - name: Run unit + http tiers (with coverage)
-        run: uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
+        run: uv run pytest tests/unit tests/http tests/tools tests/registry --cov --cov-report=
 
       - name: Enforce coverage gate on tier-1 source files
         run: |
           uv run coverage report \
-            --include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py' \
+            --include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
             --fail-under=85 \
             --show-missing
 
@@ -126,5 +126,5 @@ jobs:
           KEY=$(uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
           echo "AUTH_ENCRYPTION_KEY=${KEY}" >> "$GITHUB_ENV"
 
-      - name: Run integration tier (skip requires_mcp)
+      - name: Run integration tier
         run: uv run pytest tests/integration -v

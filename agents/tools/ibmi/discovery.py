@@ -2,7 +2,7 @@
 
 Everything here reads the compiled ``tools/toolsets.json`` (plus a run's own
 ``ibmi_extra_inventory``) and returns an :class:`Envelope` or a schema dict.
-**None of it touches the MCP server** — discovery is the cheap, offline half
+**None of it touches the IBM i** — discovery is the cheap, offline half
 of progressive disclosure (``list_tools`` → ``describe_tool`` → ``run_tool``);
 only the final ``run_tool`` hop hits the wire.
 
@@ -74,7 +74,7 @@ def describe_tool_schema(
     toolsets, read_only?}`` — or a :class:`PreflightError` if not in scope.
 
     Reads ``toolsets.json`` and the run's ``ibmi_extra_inventory``; never the
-    MCP server. The raw SQL ``statement`` is intentionally not surfaced — the
+    IBM i. The raw SQL ``statement`` is intentionally not surfaced — the
     describe→run gate keys off the tool name, not its SQL.
     """
     meta: dict[str, Any] | None = None

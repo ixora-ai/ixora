@@ -390,7 +390,7 @@ The RAG API uses `all-MiniLM-L6-v2` (384-dim) for query embeddings. Two implemen
 
 ### Why ONNX for Railway
 
-Railway allocates 8GB total across all services. OpenSearch alone needs 4GB heap for the 118K-chunk knowledge base. The ONNX image (~350MB) vs PyTorch (~2GB) frees ~1.6GB of headroom for the API and MCP server.
+Railway allocates 8GB total across all services. OpenSearch alone needs 4GB heap for the 118K-chunk knowledge base. The ONNX image (~350MB) vs PyTorch (~2GB) frees ~1.6GB of headroom for the API.
 
 ### How the Swap Works
 

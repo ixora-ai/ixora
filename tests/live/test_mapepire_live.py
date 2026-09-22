@@ -114,17 +114,60 @@ async def test_parse_statement_types_select_vs_delete(
     assert [r["SQL_STATEMENT_TYPE"] for r in delete.data] != ["QUERY"]
 
 
+# Nothing creates this table: under ``access=read call`` JT400 refuses the
+# statement before Db2 resolves the object (SQLSTATE 42505), and under
+# ``access=all`` the same statement reaches Db2 and fails as "not found"
+# (SQL0204, SQLSTATE 42704) — so the two access modes are told apart without
+# ever writing a row.
+_WRITE_PROBE = "INSERT INTO QTEMP.IXORA_RO_PROBE VALUES (1)"
+
+
 async def test_read_call_job_refuses_writes(live_server: DaemonServer) -> None:
     """``access=read call`` is enforced by the driver, not just our gate."""
     pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
     with pytest.raises(MapepireQueryError) as info:
-        await pool.execute("INSERT INTO QTEMP.IXORA_RO_PROBE VALUES (1)")
+        await pool.execute(_WRITE_PROBE)
+    assert info.value.sql_state == "42505", str(info.value)
     # CALL still works under read call (needed by describe / run_cl).
     assert (
         await pool.execute("SELECT QSYS2.QCMDEXC('DSPLIBL') FROM SYSIBM.SYSDUMMY1")
     ).data
     await pool.close()
-    assert info.value.sql_state, str(info.value)
+
+
+async def test_read_call_job_does_not_see_a_data_change_table_reference(
+    live_server: DaemonServer,
+) -> None:
+    """Pins why ``require_read_only_sql`` rejects ``FINAL/NEW/OLD TABLE (...)``.
+
+    JT400 classifies ``SELECT ... FROM FINAL TABLE (INSERT ...)`` as a query, so
+    ``access=read call`` lets the INSERT inside run. QTEMP is private to this
+    job and vanishes with it, so nothing persists.
+    """
+    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    # CALL is allowed under read call, which is how a QTEMP file can exist here.
+    await pool.execute("CALL QSYS2.QCMDEXC('CRTPF FILE(QTEMP/IXORARO) RCDLEN(10)')")
+    with pytest.raises(MapepireQueryError) as plain:
+        await pool.execute("INSERT INTO QTEMP.IXORARO VALUES ('plain')")
+    assert plain.value.sql_state == "42505"
+    hidden = await pool.execute(
+        "SELECT * FROM FINAL TABLE (INSERT INTO QTEMP.IXORARO VALUES ('final'))"
+    )
+    assert len(hidden.data) == 1  # the driver let the write through
+    count = await pool.execute("SELECT COUNT(*) AS N FROM QTEMP.IXORARO")
+    await pool.close()
+    assert list(count.data[0].values()) == [1]
+
+
+async def test_access_all_job_lets_the_same_write_reach_db2(
+    live_server: DaemonServer,
+) -> None:
+    """Proves the test above is not vacuous: without the floor Db2 sees the INSERT."""
+    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "all"})
+    with pytest.raises(MapepireQueryError) as info:
+        await pool.execute(_WRITE_PROBE)
+    await pool.close()
+    assert info.value.sql_state == "42704", str(info.value)  # object not found
 
 
 async def test_expanded_array_binds_reach_the_driver(live_server: DaemonServer) -> None:

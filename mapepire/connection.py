@@ -123,11 +123,13 @@ class DaemonServer(BaseModel):
         if not self.tls:
             return None
         ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
-        if self.ignore_unauthorized:
+        # A supplied CA bundle always wins: pinning a certificate and then
+        # skipping verification would silently accept any peer.
+        if self.ca:
+            ctx.load_verify_locations(cadata=self.ca)
+        elif self.ignore_unauthorized:
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-        elif self.ca:
-            ctx.load_verify_locations(cadata=self.ca)
         return ctx
 
     def key(self) -> str:
@@ -383,21 +385,30 @@ class MapepireConnection:
     # ------------------------------------------------------------------
     # Protocol operations
     # ------------------------------------------------------------------
-    async def sql(self, sql: str, *, rows: int | None = None) -> QueryResult:
+    async def sql(
+        self, sql: str, *, rows: int | None = None, timeout: float | None = None
+    ) -> QueryResult:
         req = SqlRequest(id=self._next_id(), sql=sql, rows=rows)
-        return QueryResult.model_validate(await self.request(req))
+        return QueryResult.model_validate(await self.request(req, timeout=timeout))
 
     async def execute(
-        self, sql: str, parameters: list[Any], *, rows: int | None = None
+        self,
+        sql: str,
+        parameters: list[Any],
+        *,
+        rows: int | None = None,
+        timeout: float | None = None,
     ) -> QueryResult:
         req = PrepareSqlExecuteRequest(
             id=self._next_id(), sql=sql, parameters=parameters, rows=rows
         )
-        return QueryResult.model_validate(await self.request(req))
+        return QueryResult.model_validate(await self.request(req, timeout=timeout))
 
-    async def fetch_more(self, cont_id: str, *, rows: int | None = None) -> QueryResult:
+    async def fetch_more(
+        self, cont_id: str, *, rows: int | None = None, timeout: float | None = None
+    ) -> QueryResult:
         req = SqlMoreRequest(id=self._next_id(), cont_id=cont_id, rows=rows)
-        return QueryResult.model_validate(await self.request(req))
+        return QueryResult.model_validate(await self.request(req, timeout=timeout))
 
     async def close_cursor(self, cont_id: str) -> None:
         await self.request(SqlCloseRequest(id=self._next_id(), cont_id=cont_id))
@@ -417,6 +428,7 @@ class MapepireConnection:
         *,
         page_size: int = 1000,
         max_rows: int = 10_000,
+        timeout: float | None = None,
     ) -> QueryResult:
         """Run a statement and page through the cursor up to ``max_rows``.
 
@@ -426,19 +438,24 @@ class MapepireConnection:
         ``is_done`` on the returned result is ``False`` when rows were capped
         so callers can flag truncation. After a timeout or transport failure
         the cursor is *not* closed: the pool discards the connection and the
-        daemon ends the job with it.
+        daemon ends the job with it. ``timeout`` applies to each page (``None``
+        = the connection's ``request_timeout``).
         """
         first_page = min(page_size, max_rows)
         if parameters:
-            result = await self.execute(sql, parameters, rows=first_page)
+            result = await self.execute(
+                sql, parameters, rows=first_page, timeout=timeout
+            )
         else:
-            result = await self.sql(sql, rows=first_page)
+            result = await self.sql(sql, rows=first_page, timeout=timeout)
         rows: list[Any] = list(result.data)
         done = self._is_done(result)
         try:
             while not done and len(rows) < max_rows:
                 more = await self.fetch_more(
-                    result.id, rows=min(page_size, max_rows - len(rows))
+                    result.id,
+                    rows=min(page_size, max_rows - len(rows)),
+                    timeout=timeout,
                 )
                 rows.extend(more.data)
                 done = self._is_done(more)

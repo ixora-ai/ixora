@@ -6,8 +6,8 @@ target system, generates validated Db2-for-i SQL tool definitions, and
 creates/edits/versions runnable agent components — DB-backed, no restart. Adds
 first-class human-in-the-loop: multiple-choice (``UserFeedbackTools``),
 free-text (``UserControlFlowTools``), and confirmation gates on create, edit,
-SQL-tool authoring, archive, and draft-version deletion. Local-only — introspects the target system through the
-MCP-backed ``IBMiToolkit`` (ibmi-mcp-server).
+SQL-tool authoring, archive, and draft-version deletion. Local-only — introspects the target system through
+``IBMiToolkit``, which runs in-process over Mapepire.
 
 Test: uv run python -m agents.ibmi_studio_agent
 """

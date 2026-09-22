@@ -85,6 +85,13 @@ def require_object_type(
 # fast, before a round trip, with a code the model can act on.
 MAX_SQL_LENGTH = 10_000
 _READ_ONLY_FIRST_TOKENS = frozenset({"SELECT", "WITH", "VALUES"})
+# A data-change table reference (``SELECT ... FROM FINAL TABLE (INSERT ...)``,
+# ``NEW TABLE``, ``OLD TABLE``) is a query to the JT400 driver, so
+# ``access=read call`` lets it through and the INSERT/UPDATE/DELETE inside
+# runs (verified live: rows landed in a QTEMP file on a read-call job). It is
+# the one write shape only this gate can stop.
+_DATA_CHANGE_TABLE_REF = re.compile(r"\b(FINAL|NEW|OLD)\s+TABLE\s*\(", re.IGNORECASE)
+_SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def _strip_sql_prologue(statement: str) -> str:
@@ -109,10 +116,11 @@ def require_read_only_sql(statement: str) -> PreflightError | None:
     """Reject anything that is not a single query when the job is read-only.
 
     Allowed first token: ``SELECT``, ``WITH``, ``VALUES``. Multi-statement
-    input (a ``;`` followed by more text) and statements over
-    :data:`MAX_SQL_LENGTH` are rejected too. Purely lexical on purpose: Db2
-    itself enforces ``access=read call`` on the job, so this is a fast,
-    explainable fail rather than the security boundary.
+    input (a ``;`` followed by more text), a data-change table reference
+    (``FINAL`` / ``NEW`` / ``OLD TABLE (...)``) and statements over
+    :data:`MAX_SQL_LENGTH` are rejected too. Lexical on purpose: the JDBC
+    ``access=read call`` job refuses every other write shape itself, so this
+    is a fast, explainable fail plus the one check the driver does not make.
     """
     if len(statement) > MAX_SQL_LENGTH:
         return PreflightError(
@@ -133,18 +141,59 @@ def require_read_only_sql(statement: str) -> PreflightError | None:
             ),
             details={"first_token": first},
         )
-    head, sep, tail = body.rstrip().rstrip(";").partition(";")
-    if sep and tail.strip() and not _semicolon_inside_literal(head):
+    if _has_second_statement(body):
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
             message="Read-only mode: one statement per call (found a second ';').",
         )
+    if _DATA_CHANGE_TABLE_REF.search(_blank_literals_and_comments(body)):
+        return PreflightError(
+            code=PREFLIGHT_READ_ONLY_VIOLATION,
+            message=(
+                "Read-only mode: FINAL/NEW/OLD TABLE (...) wraps a data change "
+                "and is not permitted through this tool."
+            ),
+        )
     return None
 
 
-def _semicolon_inside_literal(head: str) -> bool:
-    """True when the first ``;`` sits inside an unterminated ``'...'`` literal."""
-    return head.count("'") % 2 == 1
+def _blank_literals_and_comments(body: str) -> str:
+    """The statement with comment text and quoted content replaced by spaces.
+
+    Keywords inside ``'...'`` / ``"..."`` or a comment never execute, so they
+    must neither trip a keyword check nor hide one that follows them.
+    """
+    out: list[str] = []
+    quote: str | None = None
+    for ch in _SQL_COMMENT.sub(" ", body):
+        if quote:
+            if ch == quote:
+                quote = None
+            out.append(" ")
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(" ")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _has_second_statement(body: str) -> bool:
+    """True when a ``;`` outside a ``'...'`` / ``"..."`` literal has text after it.
+
+    Scans the whole statement tracking quote state, so a quoted ``;`` neither
+    trips the check nor hides a real statement separator later on.
+    """
+    quote: str | None = None
+    for i, ch in enumerate(body):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == ";" and body[i + 1 :].strip():
+            return True
+    return False
 
 
 def require_nonempty(value: Any, field: str) -> PreflightError | None:

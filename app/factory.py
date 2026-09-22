@@ -30,12 +30,11 @@ logger = logging.getLogger(__name__)
 # Context-provider lifespan — owns asetup/aclose for ContextBackend instances
 # ---------------------------------------------------------------------------
 #
-# Driven by agents.utils.context.context_registry. Loading any agent module
-# that calls `as_context_provider(...)` registers the underlying backend on
-# that registry; this lifespan iterates it once at startup and once at
-# shutdown. Keeping the calls on the lifespan task is required for MCP
-# cancel-scope safety — the anyio scopes that MCPTools/_connect creates must
-# exit on the same task that entered them.
+# Driven by agents.utils.context.context_registry. A module that builds a
+# context provider registers its backend with `context_registry.register()`
+# (today the only registrant is the web-search backend in
+# agents/utils/web_context.py); this lifespan iterates the registry once at
+# startup and once at shutdown.
 
 
 @asynccontextmanager
@@ -51,7 +50,7 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     backends = context_registry.backends()
     await context_registry.asetup_all()
-    logger.info("MCP context providers ready: %d", len(backends))
+    logger.info("context providers ready: %d", len(backends))
     # One process-wide sweeper closes idle IBM i jobs; the stack connection's
     # pool is warmed in the background so the first request does not pay the
     # ~1 s TLS + JDBC job open; shutdown drains every pool the in-process
@@ -190,8 +189,8 @@ def create_agent_os(
         # an internal loopback to this server's own API — see config/runtime.py.
         "scheduler": scheduler,
         "scheduler_base_url": scheduler_base_url,
-        # Owns asetup/aclose for every IxoraToolsetProvider that any
-        # loaded agent module registered via as_context_provider().
+        # Owns asetup/aclose for every ContextBackend registered on
+        # context_registry (see _context_provider_lifespan).
         # Combined with AgentOS's other lifespans by agno's
         # _combine_app_lifespans helper.
         "lifespan": _context_provider_lifespan,

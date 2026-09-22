@@ -23,7 +23,12 @@ from agents.tools.ibmi.preflight import MAX_SQL_LENGTH, require_read_only_sql
         "(SELECT 1 FROM SYSIBM.SYSDUMMY1)",
         "SELECT(1) FROM SYSIBM.SYSDUMMY1",
         "SELECT 'a;b' FROM SYSIBM.SYSDUMMY1",
+        "SELECT 'a;b' FROM SYSIBM.SYSDUMMY1;",
+        'SELECT "odd;name" FROM SYSIBM.SYSDUMMY1',
         "SELECT * FROM T WHERE NAME = 'O''Brien'",
+        "SELECT 'FINAL TABLE (INSERT INTO T VALUES (1))' FROM SYSIBM.SYSDUMMY1",
+        "SELECT NEW_TABLE, OLD_TABLE FROM T -- FINAL TABLE (INSERT ...)",
+        "SELECT * FROM FINAL_TABLE(1)",
         "SELECT QSYS2.QCMDEXC('DSPLIBL') FROM SYSIBM.SYSDUMMY1",
     ],
 )
@@ -45,6 +50,15 @@ def test_queries_pass(statement: str) -> None:
         "/* SELECT */ DROP TABLE QTEMP.X",
         "-- SELECT\nTRUNCATE QIWS.QCUSTCDT",
         "SELECT 1 FROM SYSIBM.SYSDUMMY1; DELETE FROM QIWS.QCUSTCDT",
+        "SELECT ';x' FROM SYSIBM.SYSDUMMY1; DELETE FROM QIWS.QCUSTCDT",
+        "SELECT 'a;b', 'c' FROM SYSIBM.SYSDUMMY1; DELETE FROM QIWS.QCUSTCDT",
+        # Data-change table references are queries to the JDBC driver, so the
+        # access=read call floor lets the INSERT inside run (verified live).
+        "SELECT * FROM FINAL TABLE (INSERT INTO QIWS.QCUSTCDT (CUSNUM) VALUES (1))",
+        "SELECT * FROM NEW TABLE (INSERT INTO QIWS.QCUSTCDT (CUSNUM) VALUES (1))",
+        "select cusnum from old table (delete from qiws.qcustcdt where cusnum = 1)",
+        "WITH x AS (SELECT 1 FROM SYSIBM.SYSDUMMY1) SELECT * FROM FINAL\n TABLE(INSERT INTO T VALUES (1))",
+        "SELECT * FROM /* c */ FINAL TABLE (INSERT INTO T VALUES ('x'))",
         "",
         "   ",
     ],

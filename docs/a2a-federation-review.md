@@ -95,7 +95,6 @@ These coexist — users choose the pattern that fits their deployment:
 
 | Pattern | Use Case | Mechanism |
 |---------|----------|-----------|
-| `multi_system_security.py` | N systems through 1 instance | Per-request MCP token exchange, deep_copy agents |
 | Gateway proxy (Track A) | N instances with 1 system each | RemoteAgent in AgentOS.agents, agentos protocol |
 | Fleet teams (Track C) | Coordinated cross-instance scans | RemoteAgent as Team.members (pending POC) |
 

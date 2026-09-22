@@ -124,6 +124,6 @@ class AgentOSConfig(BaseModel):
 ## What NOT to borrow
 
 - **Full router-per-domain at Ixora's scale**: Agno has ~12 routers. Ixora's auth/connection endpoints can stay merged. Splitting for the sake of mirroring Agno would dilute focus.
-- **Agno's JWT/security model**: Agno's auth is bearer + optional JWT. Ixora's API key + multi-user MCP token exchange is more complex — keep custom middleware.
-- **MCP server integration via FastAPI mount**: Agno mounts an MCP server inside its FastAPI app. Ixora keeps MCP separate (ibmi-mcp-server container). Preserve that decoupling.
+- **Agno's JWT/security model**: Agno's auth is bearer + optional JWT. Ixora's API key + multi-user connection routing is more complex — the auth middleware decrypts the caller's `system_connections` row into contextvars rather than exchanging a token — so keep the custom middleware.
+- **A second MCP layer for IBM i execution**: Ixora already mounts AgentOS's own MCP server via `MCPServerConfig` in `app/factory.py`; IBM i execution itself is in-process over Mapepire with no MCP hop. Don't reintroduce an MCP hop between the API and the IBM i.
 - **Remote*Factory / Registry at full scale**: useful only if Ixora later supports remote agents. Premature otherwise.

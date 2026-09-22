@@ -206,6 +206,30 @@ async def test_run_tool_prefers_the_agent_inline_yaml(pool: _FakePool) -> None:
     assert "required parameter 'n'" in env["error"]["message"]
 
 
+@pytest.mark.parametrize(
+    "inline",
+    ["tools:\n  a: [unclosed\n", "just a plain string", "- a\n- b\n", "tools: 7\n"],
+)
+async def test_unparseable_inline_yaml_is_tool_not_found(
+    pool: _FakePool, inline: str
+) -> None:
+    """dispatch never raises: bad YAML reads as "no such tool"."""
+    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
+    env = await MapepireBackend().dispatch(
+        "my_tool", {}, label="run_tool", run_context=ctx
+    )
+    assert env.error_code == RUNTIME_TOOL_NOT_FOUND
+    assert pool.calls == []
+
+
+async def test_request_timeout_rides_on_each_call(pool: _FakePool) -> None:
+    """A pool created earlier (boot warm-up) still honours this toolkit's deadline."""
+    env = await _toolkit(request_timeout=7).run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.ok
+    assert pool.execute_kwargs["timeout"] == 7.0
+    assert "request_timeout" not in pool.pool_kwargs
+
+
 async def test_run_tool_unknown_yaml_tool(pool: _FakePool) -> None:
     env = await MapepireBackend().dispatch(
         "nope", {}, label="run_tool", run_context=None
@@ -387,6 +411,21 @@ async def test_run_tool_gates_the_bound_yaml_statement(pool: _FakePool) -> None:
     assert pool.calls == []
 
 
+async def test_jdbc_options_without_access_keep_the_read_only_floor(
+    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+) -> None:
+    """Adding an unrelated option must not silently open the job for writes."""
+    from config import settings
+
+    monkeypatch.setattr(settings.tools, "db2i_jdbc_options", "naming=sql")
+    assert settings.tools.ibmi_read_only
+    env = await _toolkit().run_sql("DELETE FROM QIWS.QCUSTCDT")
+    assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.ok
+    assert pool.pool_kwargs["jdbc_options"] == {"naming": "sql", "access": "read call"}
+
+
 async def test_access_all_opens_the_job_and_drops_the_gates(
     monkeypatch: pytest.MonkeyPatch, pool: _FakePool
 ) -> None:
@@ -454,6 +493,6 @@ async def test_row_cap_comes_from_settings_and_truncation_is_explained(
     monkeypatch.setattr(settings.tools, "ibmi_max_rows", 250)
     pool.is_done = False
     env = await _toolkit().run_sql("SELECT * FROM QIWS.QCUSTCDT")
-    assert pool.execute_kwargs == {"max_rows": 250, "page_size": 250}
+    assert pool.execute_kwargs == {"max_rows": 250, "page_size": 250, "timeout": 30.0}
     assert env["meta"]["truncated"] is True
     assert "FETCH FIRST" in env["meta"]["note"]

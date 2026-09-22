@@ -23,7 +23,7 @@ help:
 	@echo "  make test-unit          - tier 1 only (pure unit tests, no infra)"
 	@echo "  make test-http          - tier 3 only (FastAPI TestClient, no infra)"
 	@echo "  make test-yaml          - YAML schema tests (no infra)"
-	@echo "  make test-integration   - tier 2 (real Postgres + real MCP)"
+	@echo "  make test-integration   - tier 2 (real Postgres)"
 	@echo "  make test-live          - live Mapepire tier (needs DB2i_HOST/USER/PASS; auto-skips)"
 	@echo "  make test-cov           - tier-1 coverage gate (fail-under 85%)"
 	@echo "  make test-cov-html      - HTML coverage report (open htmlcov/index.html)"
@@ -60,14 +60,14 @@ test-live:
 	uv run pytest tests/live -v
 
 test-cov:
-	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
+	uv run pytest tests/unit tests/http tests/tools tests/registry --cov --cov-report=
 	uv run coverage report \
-		--include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py' \
+		--include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
 		--fail-under=85 \
 		--show-missing
 
 test-cov-html:
-	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=html
+	uv run pytest tests/unit tests/http tests/tools tests/registry --cov --cov-report=html
 	@echo "HTML coverage: open htmlcov/index.html"
 
 reset-test-db:

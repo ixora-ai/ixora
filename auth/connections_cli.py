@@ -210,7 +210,7 @@ def cmd_get(args: argparse.Namespace) -> None:
 
 
 def cmd_test(args: argparse.Namespace) -> None:
-    """Test a connection by attempting MCP server authentication."""
+    """Test a connection by opening its IBM i job and running a trivial query."""
     console.print(f"Testing connection {args.connection_id}...")
 
     with _client() as c:

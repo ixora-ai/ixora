@@ -127,7 +127,7 @@ discovery, to a local read of `toolsets.json`:
 
 | Toolkit method | Backed by |
 |---|---|
-| `validate_and_run_sql(statement)` | `validate_query` → then `execute_sql` (skips execute if validation fails) |
+| `validate_and_run_sql(statement)` | `execute_sql` (confirmation-gated; the lexical read-only gate runs first, no parse round trip) |
 | `validate_sql(statement)` | `validate_query` |
 | `run_cl(command, read_only=True)` | `execute_sql(QSYS2.QCMDEXC(...))`; read-only enforces the inquiry-verb allowlist (`DSP`/`RTV`/`PRT`/`CHK`) client-side |
 | `list_schemas(filter_pattern="")` | `list_schemas` (`include_system=true` to keep `Q*`/`SYS*` visible) |
@@ -161,6 +161,10 @@ Discovery (`list_tools` / `describe_tool`) is **local** — it reads
 execution (`run_tool`) and the SQL/CL methods open a job. Successful
 `describe_tool` calls record the tool name in
 `run_context.session_state["ibmi_described"]`, which the pre-hook inspects.
+
+Repo tool YAML is parsed once per process (`lru_cache`); after editing
+`tools/*.yaml` run `uv run python parse_mcp_tools.py` and
+`docker compose restart agentos-api` — there is no hot reload.
 
 ## Curating the tool surface
 
@@ -211,16 +215,21 @@ Enforced structurally, not by convention:
    SELECT plus stored-procedure CALL, no direct INSERT/UPDATE/DELETE), so the
    driver itself refuses writes (JT400 answers `SQLSTATE 42505`, SQLCODE
    `-99999`, "Connection authorization failure occurred"; verified live).
+   An `access` key is always present: if `DB2i_JDBC_OPTIONS` omits it,
+   `access=read call` is added.
    Ahead of that, `require_read_only_sql` in
    [`preflight.py`](./preflight.py) fails fast on anything whose first token is
-   not `SELECT`/`WITH`/`VALUES`, on a second `;`-separated statement, and on
+   not `SELECT`/`WITH`/`VALUES`, on a second `;`-separated statement, on a
+   data-change table reference (`FINAL` / `NEW` / `OLD TABLE (...)`), and on
    statements over 10 000 characters. There is no parse round trip on the
-   execute path: a syntax error surfaces from Db2 at execution, and the one
-   shape the lexical gate cannot see (`SELECT ... FROM FINAL TABLE (INSERT ...)`)
-   is refused by the driver under `access=read call`. `run_tool` applies
+   execute path: a syntax error surfaces from Db2 at execution. The
+   data-change check is the one the driver does not make: JT400 treats
+   `SELECT ... FROM FINAL TABLE (INSERT ...)` as a query, so under
+   `access=read call` the INSERT inside runs (verified live against a QTEMP
+   file; `tests/live` pins it). `run_tool` applies
    the lexical gate to the bound YAML statement, so an agent's inline YAML
    cannot smuggle a write. Setting `DB2i_JDBC_OPTIONS=access=all` opens the job
-   for writes and switches both statement gates off; HITL confirmation on
+   for writes and switches the lexical gate off; HITL confirmation on
    `validate_and_run_sql` / `run_cl` is then the only brake. Note that Agno
    collects the confirmation *before* the method runs, so a rejected write is
    reported after the user approved it.

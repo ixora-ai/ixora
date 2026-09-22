@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
+import ssl
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -53,6 +55,8 @@ class FakeDaemon:
     reply, ``DROP`` closes the socket without replying. ``reject_upgrade``
     answers the handshake with 401; ``hang_connect`` never answers ``connect``;
     ``reject_connect`` fails ``connect`` the way JT400 reports a bad password.
+    ``fail_ping`` answers ``ping`` with ``success: false``; ``ping_delay`` and
+    ``sql_delay`` hold the reply for that many seconds.
     """
 
     connections: int = 0
@@ -60,6 +64,9 @@ class FakeDaemon:
     reject_upgrade: bool = False
     hang_connect: bool = False
     reject_connect: bool = False
+    fail_ping: bool = False
+    ping_delay: float = 0.0
+    sql_delay: float = 0.0
     auth_headers: list[str] = field(default_factory=list)
     closed_cursors: list[str] = field(default_factory=list)
     requests: list[dict[str, Any]] = field(default_factory=list)
@@ -121,6 +128,8 @@ class FakeDaemon:
                 await reply(rid, job=job)
             elif kind in ("sql", "prepare_sql_execute"):
                 sql = msg["sql"]
+                if self.sql_delay:
+                    await asyncio.sleep(self.sql_delay)
                 if sql.startswith("SLEEP"):
                     await asyncio.sleep(float(sql.split()[1]))
                     await reply(rid, data=[], is_done=True)
@@ -198,7 +207,12 @@ class FakeDaemon:
                     is_done=True,
                 )
             elif kind == "ping":
-                await reply(rid, alive=True, db_alive=True)
+                if self.ping_delay:
+                    await asyncio.sleep(self.ping_delay)
+                if self.fail_ping:
+                    await fail(rid)
+                else:
+                    await reply(rid, alive=True, db_alive=True)
             elif kind == "exit":
                 await reply(rid)
                 await ws.close()
@@ -551,6 +565,23 @@ async def test_registry_evicts_least_recently_used_idle_pool(
     await busy.release(holder)
 
 
+async def test_close_all_pools_joins_an_in_flight_eviction(
+    daemon: FakeDaemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shutdown racing an eviction still closes the evicted pool's jobs."""
+    from config import settings
+
+    monkeypatch.setattr(settings.tools, "mapepire_max_pools", 1)
+    server = _server(daemon)
+    old = get_pool(server, key="old")
+    await old.execute("ROWS 1")
+    victim_conn = next(iter(old._all))
+    get_pool(server, key="new")  # evicts "old": close scheduled, not awaited
+    assert not victim_conn.closed
+    await close_all_pools()
+    assert old.closed and victim_conn.closed
+
+
 async def test_sweeper_task_runs_sweep_idle_pools(daemon: FakeDaemon) -> None:
     pool = get_pool(_server(daemon), key="swept", idle_timeout=10.0, min_idle=0)
     await pool.execute("ROWS 1")
@@ -597,7 +628,8 @@ async def test_warm_opens_min_idle_jobs_and_parks_them(daemon: FakeDaemon) -> No
     assert (pool.size, pool.idle, pool.in_use) == (2, 2, 0)
     assert daemon.connections == 2
     assert await pool.warm() == 0  # already at min_idle
-    assert await pool.warm(3) == 1  # explicit count tops up to 3
+    assert await pool.warm(3) == 1  # explicit count tops up to 3 with a NEW job
+    assert (pool.size, pool.idle, daemon.connections) == (3, 3, 3)
     await pool.close()
 
 
@@ -607,3 +639,134 @@ async def test_registry_default_pool_gets_min_idle_from_settings(
     pool = get_pool(_server(daemon), key="defaults")
     assert pool.stats()["min_idle"] == 1
     assert pool.stats()["max_size"] == 8
+
+
+# ---------------------------------------------------------------------
+# §E  checkout edge cases: stale-job ping, cancellation, closed pool, warm-up
+# ---------------------------------------------------------------------
+
+
+async def test_idle_job_is_pinged_before_reuse_and_replaced_when_dead(
+    daemon: FakeDaemon,
+) -> None:
+    pool = MapepirePool(_server(daemon), max_size=1, idle_ping_after=0.0)
+    await pool.execute("ROWS 1")
+    daemon.fail_ping = True
+    assert (await pool.execute("ROWS 1")).data
+    assert daemon.connections == 2
+    assert pool.stats()["discarded_total"] == 1
+    assert any(r["type"] == "ping" for r in daemon.requests)
+    await pool.close()
+
+
+async def test_closed_idle_job_is_dropped_not_handed_out(daemon: FakeDaemon) -> None:
+    pool = MapepirePool(_server(daemon), max_size=1)
+    await pool.execute("ROWS 1")
+    await pool._idle[-1].close()
+    assert (await pool.execute("ROWS 1")).data
+    assert (pool.size, daemon.connections) == (1, 2)
+    await pool.close()
+
+
+async def test_cancelled_ping_discards_the_idle_job(daemon: FakeDaemon) -> None:
+    """A caller cancelled mid-ping must not strand the popped job outside the pool."""
+    pool = MapepirePool(_server(daemon), max_size=1, idle_ping_after=0.0)
+    await pool.execute("ROWS 1")
+    daemon.ping_delay = 1.0
+    task = asyncio.create_task(pool.execute("ROWS 1"))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert (pool.size, pool.idle, pool.in_use) == (0, 0, 0)
+    assert pool.stats()["discarded_total"] == 1
+    daemon.ping_delay = 0.0
+    assert (await pool.execute("ROWS 1")).data
+    assert daemon.connections == 2
+    await pool.close()
+
+
+async def test_waiter_queued_before_close_does_not_open_a_job(
+    daemon: FakeDaemon,
+) -> None:
+    pool = MapepirePool(_server(daemon), max_size=1)
+    holder = await pool.acquire()
+    waiter = asyncio.create_task(pool.acquire())
+    await asyncio.sleep(0.01)  # queued on the semaphore
+    closing = asyncio.create_task(pool.close(drain_timeout=1.0))
+    await asyncio.sleep(0.01)
+    await pool.release(holder)
+    with pytest.raises(MapepireConnectionError, match="pool is closed"):
+        await waiter
+    await closing
+    assert daemon.connections == 1
+
+
+async def test_warm_discards_a_job_whose_priming_times_out(
+    daemon: FakeDaemon,
+) -> None:
+    pool = MapepirePool(_server(daemon), max_size=2, request_timeout=0.1)
+    daemon.sql_delay = 0.3
+    assert await pool.warm(1) == 0
+    # The job may still be running the statement: it must not be parked idle.
+    assert (pool.size, pool.idle, pool.in_use) == (0, 0, 0)
+    assert pool.stats()["discarded_total"] == 1
+    await pool.close()
+
+
+async def test_cancelled_warm_up_releases_the_slot(daemon: FakeDaemon) -> None:
+    pool = MapepirePool(_server(daemon), max_size=1)
+    daemon.sql_delay = 1.0
+    task = asyncio.create_task(pool.warm(1))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert (pool.size, pool.in_use) == (0, 0)
+    started = time.monotonic()
+    await pool.close(drain_timeout=5.0)
+    assert time.monotonic() - started < 1.0  # nothing left "in use" to drain
+
+
+async def test_execute_timeout_overrides_the_pool_default(daemon: FakeDaemon) -> None:
+    pool = MapepirePool(_server(daemon), max_size=1, request_timeout=5.0)
+    with pytest.raises(MapepireTimeoutError):
+        await pool.execute("SLEEP 0.3", timeout=0.1)
+    assert pool.size == 0
+    await pool.close()
+
+
+async def test_registry_pool_gets_request_timeout_from_settings(
+    daemon: FakeDaemon,
+) -> None:
+    pool = get_pool(_server(daemon), key="timeout-defaults")
+    assert pool._request_timeout == 30.0  # MCP_TOOL_TIMEOUT_SECONDS default
+
+
+async def test_job_logs_omit_the_credential_digest(
+    daemon: FakeDaemon, caplog: pytest.LogCaptureFixture
+) -> None:
+    pool = MapepirePool(_server(daemon), max_size=1)
+    with caplog.at_level(logging.INFO, logger="mapepire.pool"):
+        await pool.execute("ROWS 1")
+    messages = [
+        r.getMessage() for r in caplog.records if "opened job" in r.getMessage()
+    ]
+    assert messages and all("alice@127.0.0.1" in m and "#" not in m for m in messages)
+    await pool.close()
+
+
+def test_ssl_context_prefers_a_supplied_ca(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded: list[str] = []
+    monkeypatch.setattr(
+        ssl.SSLContext,
+        "load_verify_locations",
+        lambda self, cafile=None, capath=None, cadata=None: loaded.append(cadata),
+    )
+    server = DaemonServer(host="h", user="u", password="p", ca="PEM")
+    ctx = server.ssl_context()
+    assert ctx is not None
+    assert loaded == ["PEM"]
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    ctx = DaemonServer(host="h", user="u", password="p").ssl_context()
+    assert ctx is not None and ctx.verify_mode == ssl.CERT_NONE

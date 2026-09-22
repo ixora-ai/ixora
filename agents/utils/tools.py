@@ -6,13 +6,13 @@ Run `python parse_mcp_tools.py` to regenerate tools/toolsets.json after
 editing any YAML file.
 
 Usage:
-    from agents.utils.tools import get_toolset, get_toolsets
+    from agents.utils.toolsets import ixora_tools
 
-    # Single toolset
-    MCPTools(include_tools=get_toolset("performance"))
+    # Single toolset (the toolkit resolves names through this catalog)
+    ixora_tools("performance")
 
-    # Combine multiple toolsets (deduplicated, order-preserving)
-    MCPTools(include_tools=get_toolsets("security_vulnerability_assessment", "security_audit"))
+    # Combine multiple toolsets
+    ixora_tools(["security_vulnerability_assessment", "security_audit"])
 
 The module-level functions are a thin facade over the process-wide
 :data:`CATALOG` singleton. Use :class:`ToolsetCatalog` directly (e.g.

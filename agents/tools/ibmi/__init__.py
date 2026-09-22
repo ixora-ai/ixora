@@ -1,4 +1,4 @@
-"""IBM i toolkit — runs IBM i tools through the ibmi-mcp-server.
+"""IBM i toolkit — runs IBM i tools in-process over Mapepire (no MCP hop).
 
 SECURITY: SQL literals are escaped by doubling single quotes (Db2 rule);
 f-string SQL is prohibited. ``list_tools`` refuses paths outside the
@@ -8,17 +8,17 @@ Every tool returns an :class:`Envelope` — a ``dict[str, Any]`` subclass
 that stringifies to canonical JSON at the Agno wire boundary. Every
 failure path produces the same nested shape:
 ``{ok: False, command, error: {code, message, details?}, ixora}``.
-``ixora.source`` is one of ``"preflight"``, ``"mcp"``, ``"runtime"``, or ``"python"``.
+``ixora.source`` is one of ``"preflight"``, ``"mapepire"``, ``"runtime"``, or ``"python"``.
 
 Package layout (one concern per submodule):
 
 - :mod:`.envelope` — Envelope, Source, PreflightError, error codes, factories
 - :mod:`.sql` — pure SQL builders
 - :mod:`.preflight` — pure validators / coercers returning ``PreflightError``
-- :mod:`.responses` — Pydantic models for the server's ``structuredContent``
-- :mod:`.dispatch` — ``CallToolResult`` / exception → Envelope mapping
 - :mod:`.scope` — per-call tool-scope resolution (:class:`~.scope.Scope`)
 - :mod:`.discovery` — local list/describe from ``toolsets.json``
+- :mod:`.backends` — :class:`~.backends.IBMiBackend` and :class:`~.backends.MapepireBackend`,
+  the in-process execution backend (wire client in ``mapepire/``)
 - :mod:`.toolkit` — :class:`IBMiToolkit`, the Mapepire-backed toolkit class
 """
 

@@ -92,7 +92,7 @@ golden code excerpts → what Ixora can borrow → what NOT to borrow.
 | Reference | When to read |
 |-----------|--------------|
 | [agents-teams.md](references/agents-teams.md) | Touching `agents/base.py`, `agents/utils/`, or thinking about agent class shape |
-| [models-tools.md](references/models-tools.md) | Touching `agents/utils/toolsets.py`, `agents/utils/lazy_mcp.py`, model selection in `agents/base.py` |
+| [models-tools.md](references/models-tools.md) | Touching `agents/utils/toolsets.py`, `agents/utils/web_context.py`, model selection in `agents/base.py` |
 | [knowledge-memory.md](references/knowledge-memory.md) | Touching `knowledge/`, `learning/factory.py`, `learning/knowledge.py` |
 | [storage-db.md](references/storage-db.md) | Touching DB construction (`learning/cli.py:_db`, `auth/connections.py`), defining a new schema |
 | [app-os-middleware.md](references/app-os-middleware.md) | Touching `app/main.py`, `app/factory.py`, `auth/middleware.py`, FastAPI router setup |

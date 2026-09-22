@@ -13,8 +13,10 @@ the token the app stamped on itself at startup, so that call authenticates as
 the ``__scheduler__`` principal rather than an API key.
 
 When multi-user auth is enabled (``MCP_AUTH_MODE=ibmi``), also resolves the
-caller's IBM i system connection and sets the ``mcp_ibmi_credentials`` context
-variable so the MCPTools header_provider can inject per-user Bearer tokens.
+caller's ``system_connections`` row, decrypts it, and sets the
+``mcp_ibmi_credentials`` / ``mcp_connection_id`` / ``mcp_memory_namespace``
+context variables the in-process Mapepire backend reads. No token is
+minted or exchanged.
 """
 
 from __future__ import annotations
@@ -128,8 +130,10 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
     4. Reject with 401
 
     When ``MCP_AUTH_MODE=ibmi``, after successful API key auth the middleware
-    resolves the user's IBM i system connection and acquires an MCP Bearer
-    token, setting context variables for the MCPTools header_provider.
+    resolves the caller's ``system_connections`` row, decrypts it, and sets
+    the ``mcp_ibmi_credentials`` / ``mcp_connection_id`` /
+    ``mcp_memory_namespace`` context variables the in-process Mapepire
+    backend reads (see ``_resolve_mcp_connection``). No token is minted.
     """
 
     def __init__(self, app: ASGIApp) -> None:

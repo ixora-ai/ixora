@@ -149,9 +149,9 @@ class Team:
 
 ## What Ixora can borrow
 
-- **Private-module organization for `agents/utils/`**: Ixora's `agents/utils/lazy_mcp.py` (173 LOC) already does one thing well. Apply the same discipline elsewhere — e.g., split `agents/utils/toolsets.py` credential-gating into `agents/utils/_credentials.py` if it grows.
+- **Private-module organization for `agents/utils/`**: Ixora's `agents/utils/web_context.py` already does one thing well. Apply the same discipline elsewhere — e.g., split `agents/utils/toolsets.py` credential-gating into `agents/utils/_credentials.py` if it grows.
 - **Init helpers as pure functions**: Ixora's `agents/base.py` `get_model()` and `get_embedder()` are already pure. Keep that style; resist the urge to add stateful caches to them.
-- **Callable factory for tools** at the agent level: Ixora's 11 agents call `mcp_tools(["x", "y"])` directly. That's already the right shape — don't introduce a Toolkit class for the sake of mirroring Agno.
+- **Callable factory for tools** at the agent level: Ixora's 11 agents call `ixora_tools(["x", "y"])` directly. That's already the right shape — don't introduce a Toolkit class for the sake of mirroring Agno.
 
 ## What NOT to borrow
 

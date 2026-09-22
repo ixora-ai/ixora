@@ -393,10 +393,28 @@ def _tool_sources() -> dict[str, str]:
     return sources
 
 
+def _parse_tools_yaml(text: str, origin: str) -> dict[str, dict[str, Any]]:
+    """``tools:`` mapping from a YAML document; ``{}`` (logged) when it is not one.
+
+    ``dispatch`` never raises, so a hand-edited file that no longer parses or a
+    stored ``ibmi_tools`` string that is not a mapping reads as "no tools" and
+    surfaces to the model as ``RUNTIME_TOOL_NOT_FOUND``.
+    """
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        logger.warning("ibmi: tool YAML %s does not parse: %s", origin, exc)
+        return {}
+    if not isinstance(data, dict):
+        logger.warning("ibmi: tool YAML %s is not a mapping", origin)
+        return {}
+    tools = data.get("tools")
+    return dict(tools) if isinstance(tools, dict) else {}
+
+
 @functools.lru_cache(maxsize=64)
 def _load_tools_file(path: str) -> dict[str, dict[str, Any]]:
-    data = yaml.safe_load(Path(path).read_text()) or {}
-    return dict(data.get("tools") or {})
+    return _parse_tools_yaml(Path(path).read_text(), path)
 
 
 def _enabled(spec: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -412,8 +430,9 @@ def find_yaml_tool(tool_name: str, run_context: Any) -> dict[str, Any] | None:
     if isinstance(deps, dict):
         inline = deps.get("ibmi_tools")
         if isinstance(inline, str) and inline:
-            data = yaml.safe_load(inline) or {}
-            spec = _enabled((data.get("tools") or {}).get(tool_name))
+            spec = _enabled(
+                _parse_tools_yaml(inline, "run.dependencies.ibmi_tools").get(tool_name)
+            )
             if spec:
                 return spec
         tools_dir = deps.get("ibmi_tools_dir")
@@ -562,7 +581,6 @@ class MapepireBackend(IBMiBackend):
             server,
             jdbc_options=self._jdbc_options,
             key=f"conn:{conn_id}" if conn_id else None,
-            request_timeout=self._request_timeout,
         )
         try:
             max_rows = (
@@ -570,11 +588,15 @@ class MapepireBackend(IBMiBackend):
                 if server_tool == "describe_sql_object"
                 else (self._max_rows or int(settings.tools.ibmi_max_rows))
             )
+            # The deadline rides on the call, not the pool: a pool created by
+            # the boot warm-up (or by another toolkit instance) still honours
+            # this toolkit's request_timeout.
             result = await pool.execute(
                 sql,
                 binds or None,
                 max_rows=max_rows,
                 page_size=min(PAGE_SIZE, max_rows),
+                timeout=self._request_timeout,
             )
         except MapepireQueryError as exc:
             details = {

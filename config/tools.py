@@ -51,15 +51,23 @@ class ToolSettings(BaseSettings):
 
     @property
     def jdbc_options(self) -> dict[str, str]:
-        """``DB2i_JDBC_OPTIONS`` parsed into a mapping (``key=value;...``)."""
+        """``DB2i_JDBC_OPTIONS`` parsed into a mapping (``key=value;...``).
+
+        ``access`` is always present: when the operator sets unrelated options
+        (``naming=sql``) without spelling it out, the read-only floor
+        ``access=read call`` is added rather than silently falling back to the
+        driver's read/write default. This is the map every job is opened with.
+        """
         from mapepire import parse_jdbc_options
 
-        return parse_jdbc_options(self.db2i_jdbc_options)
+        options = parse_jdbc_options(self.db2i_jdbc_options)
+        options.setdefault("access", "read call")
+        return options
 
     @property
     def ibmi_read_only(self) -> bool:
         """True unless the operator opened the JDBC job for writes (``access=all``)."""
-        access = self.jdbc_options.get("access", "read call").strip().lower()
+        access = self.jdbc_options["access"].strip().lower()
         return access in ("read only", "read call")
 
     rag_url: str = Field(default="http://rag-api:8000", alias="RAG_API_URL")

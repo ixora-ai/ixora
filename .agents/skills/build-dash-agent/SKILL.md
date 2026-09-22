@@ -35,7 +35,7 @@ Each domain is declared by one `DashDomainConfig` that the factory (`make_dash_t
 
 ### 1. Explore the source library
 
-Use the `ibmi` CLI — not the MCP server — to build a concrete picture of what's there before writing knowledge files.
+Use the `ibmi` CLI to build a concrete picture of what's there before writing knowledge files.
 
 ```bash
 ibmi tables <LIBRARY> --format markdown             # objects + row counts

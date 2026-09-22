@@ -609,7 +609,7 @@ class IBMiToolkit(Toolkit):
         parameters: dict[str, Any] | str | None = None,
         run_context: Any = None,
     ) -> Envelope:
-        """Execute a named YAML-defined tool via the MCP server.
+        """Execute a named YAML-defined tool in-process over Mapepire.
 
         **You MUST call describe_tool(tool_name) first in the same session.**
         The workflow is: list_tools → describe_tool(name) → run_tool(name, params).
@@ -669,7 +669,7 @@ class IBMiToolkit(Toolkit):
         **You MUST call this before calling run_tool for the same tool name.**
         The workflow is: list_tools → describe_tool(name) → run_tool(name, params).
         Reads the schema locally from ``toolsets.json`` (and the agent's own
-        ``ibmi_extra_inventory``) — discovery never needs the MCP server. The
+        ``ibmi_extra_inventory``) — discovery never touches the IBM i. The
         returned ``data`` is ``{name, description, parameters, toolsets,
         read_only?}``.
 

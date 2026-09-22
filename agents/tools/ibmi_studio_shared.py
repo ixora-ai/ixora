@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 # store's — so a config never carries both (see ``_apply_learning``).
 _LEGACY_MEMORY_KEYS: tuple[str, ...] = ("enable_agentic_memory", "update_memory_on_run")
 
-# Keys in `config` that the builder owns outright — they wire the IBM i CLI
+# Keys in `config` that the builder owns outright — they wire the IBM i
 # toolkit, the per-component tool scope, and the registry db, and agno's
 # registry rehydration depends on them being byte-for-byte. Never let
 # config_overrides clobber these.
@@ -275,8 +275,9 @@ def _canonicalize_tools_dict(
 
     Returns ``(canonical_yaml, [])`` on success or ``(None, errors)`` on schema
     failure. The default ``sources`` block is **not** injected here — it carries
-    ``${DB2i_*}`` placeholders that stay out of the stored config and are added
-    at materialization time instead (see the CLI backend).
+    ``${DB2i_*}`` placeholders that stay out of the stored config, and the
+    in-process Mapepire backend ignores ``sources:`` anyway (credentials
+    come from the stack or the caller's connection).
     """
     errors = _validate_tools_yaml(data)
     if errors:
@@ -384,8 +385,8 @@ def _build_dependencies(
 
     When ``ibmi_tools_yaml`` (a validated, canonical YAML string) is given, the
     custom tools travel **in the config** under ``ibmi_tools`` — version-
-    snapshotted and portable across hosts — and the CLI backend materializes
-    them to a RAM-backed path just-in-time. The scope extras
+    snapshotted and portable across hosts — and the Mapepire backend parses
+    them from ``run_context.dependencies`` at call time. The scope extras
     (``ibmi_extra_tools`` / ``ibmi_extra_inventory``) are derived from that
     string. With no custom tools, only the curated toolsets are scoped.
     """
@@ -467,7 +468,7 @@ def _build_agent_config(
     Studio-form knob only when it was provided (learning via
     :func:`_apply_learning`), then merges ``config_overrides`` last — after
     stripping ``_PROTECTED_CONFIG_KEYS`` so an override can't break the IBM i
-    CLI wiring. Returns ``(config, stripped_keys)``.
+    toolkit wiring. Returns ``(config, stripped_keys)``.
     """
     config: dict[str, Any] = {
         "name": name,
@@ -480,7 +481,7 @@ def _build_agent_config(
         "db": {"id": db_id},
         "dependencies": dependencies,
         # See _IBMI_TOOLS — serialized Functions tagged with their owning
-        # toolkit; the registry rebinds them to the live CLI-backed toolkit.
+        # toolkit; the registry rebinds them to the live Mapepire-backed toolkit.
         "tools": [dict(t) for t in _IBMI_TOOLS],
     }
 

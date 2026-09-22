@@ -34,6 +34,9 @@ dependencies = [
   # Config (typed env-var loading)
   "pydantic-settings",
   "python-dotenv",
+  # IBM i execution: the in-process Mapepire wire client (mapepire/) needs the
+  # asyncio implementation and InvalidStatus, both websockets >= 14.
+  "websockets>=14",
   # Multi-user auth
   "cryptography",
   "httpx",
@@ -101,7 +104,7 @@ markers = [
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
-source = ["app", "auth", "config", "db", "learning", "skills", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context"]
+source = ["app", "auth", "config", "db", "learning", "skills", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context", "mapepire", "agents.tools.ibmi"]
 omit = [
   "*/__init__.py",
   "*/_archive/*",
