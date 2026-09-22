@@ -214,8 +214,10 @@ Enforced structurally, not by convention:
    Ahead of that, `require_read_only_sql` in
    [`preflight.py`](./preflight.py) fails fast on anything whose first token is
    not `SELECT`/`WITH`/`VALUES`, on a second `;`-separated statement, and on
-   statements over 10 000 characters; `validate_and_run_sql` additionally
-   rejects a parsed `SQL_STATEMENT_TYPE` other than `QUERY`. `run_tool` applies
+   statements over 10 000 characters. There is no parse round trip on the
+   execute path: a syntax error surfaces from Db2 at execution, and the one
+   shape the lexical gate cannot see (`SELECT ... FROM FINAL TABLE (INSERT ...)`)
+   is refused by the driver under `access=read call`. `run_tool` applies
    the lexical gate to the bound YAML statement, so an agent's inline YAML
    cannot smuggle a write. Setting `DB2i_JDBC_OPTIONS=access=all` opens the job
    for writes and switches both statement gates off; HITL confirmation on

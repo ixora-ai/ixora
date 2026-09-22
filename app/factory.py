@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -51,12 +52,18 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     backends = context_registry.backends()
     await context_registry.asetup_all()
     logger.info("MCP context providers ready: %d", len(backends))
-    # One process-wide sweeper closes idle IBM i jobs; shutdown drains every
-    # pool the in-process Mapepire backend opened.
+    # One process-wide sweeper closes idle IBM i jobs; the stack connection's
+    # pool is warmed in the background so the first request does not pay the
+    # ~1 s TLS + JDBC job open; shutdown drains every pool the in-process
+    # Mapepire backend opened.
+    from agents.tools.ibmi.backends.mapepire import warm_default_pool
+
     sweeper = start_sweeper()
+    warmer = asyncio.create_task(warm_default_pool(), name="mapepire-warm")
     try:
         yield
     finally:
+        warmer.cancel()
         sweeper.cancel()
         closed = await close_all_pools()
         if closed:

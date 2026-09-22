@@ -52,10 +52,13 @@ class MapepirePool:
         acquire_timeout: float = 30.0,
         idle_ping_after: float = 60.0,
         idle_timeout: float = 300.0,
+        min_idle: int = 0,
         application: str = "ixora",
     ) -> None:
         if max_size < 1:
             raise ValueError("max_size must be >= 1")
+        if not 0 <= min_idle <= max_size:
+            raise ValueError("min_idle must be between 0 and max_size")
         self._server = server
         self._jdbc_options = jdbc_options
         self._max_size = max_size
@@ -63,6 +66,7 @@ class MapepirePool:
         self._acquire_timeout = acquire_timeout
         self._idle_ping_after = idle_ping_after
         self._idle_timeout = idle_timeout
+        self._min_idle = min_idle
         self._application = application
         self._idle: deque[MapepireConnection] = deque()
         self._all: set[MapepireConnection] = set()
@@ -105,6 +109,7 @@ class MapepirePool:
             "in_use": self._in_use,
             "waiters": self._waiters,
             "max_size": self._max_size,
+            "min_idle": self._min_idle,
             "opened_total": self._opened_total,
             "discarded_total": self._discarded_total,
             "idle_seconds": round(time.monotonic() - self.last_used, 1),
@@ -129,7 +134,10 @@ class MapepirePool:
             self._waiters -= 1
         try:
             while self._idle:
-                conn = self._idle.popleft()
+                # LIFO: the most recently released job is the one whose Db2
+                # statement cache is warm for sequential traffic; the oldest
+                # idle jobs sit at the left end for the sweeper to close.
+                conn = self._idle.pop()
                 if conn.closed:
                     self._all.discard(conn)
                     continue
@@ -218,9 +226,15 @@ class MapepirePool:
     # Lifecycle
     # ------------------------------------------------------------------
     async def sweep_idle(self) -> int:
-        """Close idle connections unused for longer than ``idle_timeout``."""
+        """Close idle connections unused for longer than ``idle_timeout``.
+
+        Keeps at least ``min_idle`` idle jobs open regardless of age, so the
+        next caller after a quiet period does not pay a fresh job open.
+        """
         now = time.monotonic()
         stale = [c for c in self._idle if now - c.last_used > self._idle_timeout]
+        keep = max(0, self._min_idle - (len(self._idle) - len(stale)))
+        stale = stale[: max(0, len(stale) - keep)]  # oldest first (left end)
         for conn in stale:
             self._idle.remove(conn)
             await self._discard(conn)
@@ -232,6 +246,41 @@ class MapepirePool:
                 self.size,
             )
         return len(stale)
+
+    async def warm(self, count: int | None = None) -> int:
+        """Open up to ``count`` jobs (default ``min_idle``) in parallel and park
+        them idle. Failures are logged, not raised; returns jobs opened."""
+        want = self._min_idle if count is None else count
+        want = min(want, self._max_size) - self.size
+        if want <= 0 or self._closed:
+            return 0
+
+        async def _open() -> bool:
+            try:
+                conn = await self.acquire()
+            except MapepireError as exc:
+                logger.warning(
+                    "mapepire: warm-up failed for %s: %s", self._server.key(), exc
+                )
+                return False
+            try:
+                # A job's first statement pays Db2's SQL environment setup
+                # (package open, ODP creation); pay it now, not on the first
+                # user query.
+                await conn.sql("SELECT 1 FROM SYSIBM.SYSDUMMY1", rows=1)
+            except MapepireError as exc:
+                logger.warning(
+                    "mapepire: warm-up statement failed for %s: %s",
+                    self._server.key(),
+                    exc,
+                )
+            await self.release(conn)
+            return True
+
+        opened = sum(await asyncio.gather(*(_open() for _ in range(want))))
+        if opened:
+            logger.info("mapepire: warmed %d job(s) for %s", opened, self._server.key())
+        return opened
 
     async def close(self, *, drain_timeout: float = 5.0) -> None:
         """Stop handing out jobs, wait briefly for in-flight calls, close all.
@@ -256,8 +305,8 @@ class MapepirePool:
 _pools: dict[str, MapepirePool] = {}
 
 
-def _registry_limits() -> tuple[int, float, int]:
-    """``(max_size, idle_timeout, max_pools)`` from settings; safe without them."""
+def _registry_limits() -> tuple[int, float, int, int]:
+    """``(max_size, idle_timeout, max_pools, min_idle)`` from settings; safe without them."""
     try:
         from config import settings
 
@@ -266,9 +315,10 @@ def _registry_limits() -> tuple[int, float, int]:
             int(tools.mapepire_pool_max_size),
             float(tools.mapepire_pool_idle_timeout_seconds),
             int(tools.mapepire_max_pools),
+            int(tools.mapepire_pool_min_idle),
         )
     except Exception:  # noqa: BLE001 — standalone use of the client package
-        return 4, 300.0, 32
+        return 8, 300.0, 32, 1
 
 
 def get_pool(
@@ -289,7 +339,7 @@ def get_pool(
     least-recently-used pool with no job in use is evicted (closed in the
     background); a busy pool is never evicted.
     """
-    max_size, idle_timeout, max_pools = _registry_limits()
+    max_size, idle_timeout, max_pools, min_idle = _registry_limits()
     key = key or (
         server.key()
         + "|"
@@ -325,6 +375,7 @@ def get_pool(
         _close_in_background(victim)
     pool_kwargs.setdefault("max_size", max_size)
     pool_kwargs.setdefault("idle_timeout", idle_timeout)
+    pool_kwargs.setdefault("min_idle", min(min_idle, pool_kwargs["max_size"]))
     pool = MapepirePool(server, jdbc_options=jdbc_options, **pool_kwargs)
     _pools[key] = pool
     return pool
@@ -375,7 +426,7 @@ def pool_stats() -> dict[str, dict[str, Any]]:
 def start_sweeper(interval: float | None = None) -> asyncio.Task[None]:
     """Start the single background idle sweep; cancel the task to stop it."""
     if interval is None:
-        _, idle_timeout, _ = _registry_limits()
+        _, idle_timeout, _, _ = _registry_limits()
         interval = max(10.0, idle_timeout / 2)
 
     async def _run() -> None:

@@ -38,9 +38,12 @@ class ToolSettings(BaseSettings):
     # Results past the ceiling are truncated and flagged in ``meta``.
     ibmi_max_rows: int = Field(default=1000, alias="IBMI_MAX_ROWS")
     # In-process Mapepire pools: jobs per pool, how long an idle job stays
-    # open, and how many pools (one per credential/connection) the process
-    # keeps before evicting the least-recently-used idle one.
-    mapepire_pool_max_size: int = Field(default=4, alias="MAPEPIRE_POOL_MAX_SIZE")
+    # open, how many idle jobs the sweeper always keeps (also the boot-time
+    # warm-up count for the stack's own connection), and how many pools (one
+    # per credential/connection) the process keeps before evicting the
+    # least-recently-used idle one.
+    mapepire_pool_max_size: int = Field(default=8, alias="MAPEPIRE_POOL_MAX_SIZE")
+    mapepire_pool_min_idle: int = Field(default=1, alias="MAPEPIRE_POOL_MIN_IDLE")
     mapepire_pool_idle_timeout_seconds: int = Field(
         default=300, alias="MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS"
     )

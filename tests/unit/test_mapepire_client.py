@@ -552,7 +552,7 @@ async def test_registry_evicts_least_recently_used_idle_pool(
 
 
 async def test_sweeper_task_runs_sweep_idle_pools(daemon: FakeDaemon) -> None:
-    pool = get_pool(_server(daemon), key="swept", idle_timeout=10.0)
+    pool = get_pool(_server(daemon), key="swept", idle_timeout=10.0, min_idle=0)
     await pool.execute("ROWS 1")
     _backdate_idle(pool, 11)
     task = start_sweeper(interval=0.05)
@@ -564,3 +564,46 @@ async def test_sweeper_task_runs_sweep_idle_pools(daemon: FakeDaemon) -> None:
         assert pool.size == 0
     finally:
         task.cancel()
+
+
+async def test_pool_hands_out_the_most_recently_released_job(
+    daemon: FakeDaemon,
+) -> None:
+    """LIFO checkout keeps one job hot for sequential traffic."""
+    pool = MapepirePool(_server(daemon), max_size=2)
+    a = await pool.acquire()
+    b = await pool.acquire()
+    await pool.release(a)
+    await pool.release(b)
+    assert await pool.acquire() is b
+    await pool.release(b)
+    await pool.close()
+
+
+async def test_sweep_keeps_min_idle_jobs_open(daemon: FakeDaemon) -> None:
+    pool = MapepirePool(_server(daemon), max_size=3, idle_timeout=10.0, min_idle=1)
+    await asyncio.gather(*(pool.execute("SLEEP 0.05") for _ in range(3)))
+    assert pool.idle == 3
+    _backdate_idle(pool, 11)
+    assert await pool.sweep_idle() == 2
+    assert (pool.size, pool.idle) == (1, 1)
+    # The survivor is the most recently used one (right end of the deque).
+    await pool.close()
+
+
+async def test_warm_opens_min_idle_jobs_and_parks_them(daemon: FakeDaemon) -> None:
+    pool = MapepirePool(_server(daemon), max_size=4, min_idle=2)
+    assert await pool.warm() == 2
+    assert (pool.size, pool.idle, pool.in_use) == (2, 2, 0)
+    assert daemon.connections == 2
+    assert await pool.warm() == 0  # already at min_idle
+    assert await pool.warm(3) == 1  # explicit count tops up to 3
+    await pool.close()
+
+
+async def test_registry_default_pool_gets_min_idle_from_settings(
+    daemon: FakeDaemon,
+) -> None:
+    pool = get_pool(_server(daemon), key="defaults")
+    assert pool.stats()["min_idle"] == 1
+    assert pool.stats()["max_size"] == 8

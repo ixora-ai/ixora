@@ -360,25 +360,12 @@ async def test_non_query_is_refused_before_any_round_trip(
     assert pool.calls == []
 
 
-async def test_parser_statement_type_gate_after_validate(pool: _FakePool) -> None:
-    # Lexically a query, but PARSE_STATEMENT says otherwise (e.g. a SELECT
-    # that the parser folds into a DML statement type).
-    pool.rows = [
-        {"NAME_TYPE": "TABLE", "NAME": "QCUSTCDT", "SQL_STATEMENT_TYPE": "DELETE"}
-    ]
-    env = await _toolkit().validate_and_run_sql("SELECT 1 FROM QIWS.QCUSTCDT")
-    assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
-    assert env["error"]["details"] == {"statement_types": ["DELETE"]}
-    assert len(pool.calls) == 1  # validate ran, execute did not
-
-
-async def test_query_type_passes_the_parser_gate(pool: _FakePool) -> None:
-    pool.rows = [
-        {"NAME_TYPE": "TABLE", "NAME": "QCUSTCDT", "SQL_STATEMENT_TYPE": "QUERY"}
-    ]
+async def test_validate_and_run_sql_is_one_round_trip(pool: _FakePool) -> None:
+    """The lexical gate and the JDBC floor replace the PARSE_STATEMENT trip."""
     env = await _toolkit().validate_and_run_sql("SELECT 1 FROM QIWS.QCUSTCDT")
     assert env.ok
-    assert len(pool.calls) == 2
+    assert len(pool.calls) == 1
+    assert pool.calls[0][0] == "SELECT 1 FROM QIWS.QCUSTCDT"
 
 
 async def test_run_tool_gates_the_bound_yaml_statement(pool: _FakePool) -> None:

@@ -435,6 +435,20 @@ def find_yaml_tool(tool_name: str, run_context: Any) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 
 
+async def warm_default_pool() -> int:
+    """Open the stack connection's ``MAPEPIRE_POOL_MIN_IDLE`` jobs at boot.
+
+    Only the static ``DB2i_*`` connection can be warmed ahead of a request;
+    per-request (``ibmi`` mode) pools warm on first use. Unreachable hosts
+    are logged and skipped so a bad ``.env`` never blocks startup.
+    """
+    server = resolve_server() if MCP_AUTH_MODE != "ibmi" else None
+    if server is None:
+        return 0
+    pool = get_pool(server, jdbc_options=settings.tools.jdbc_options or None)
+    return await pool.warm()
+
+
 def resolve_server() -> DaemonServer | None:
     """The IBM i to talk to: the routed per-request connection, else ``DB2i_*``."""
     creds = mcp_ibmi_credentials.get() if MCP_AUTH_MODE == "ibmi" else None
@@ -473,6 +487,10 @@ class MapepireBackend(IBMiBackend):
     ) -> None:
         self._request_timeout = request_timeout
         self._max_rows = max_rows
+        # Snapshot the JDBC floor once; settings are a frozen singleton and
+        # re-parsing DB2i_JDBC_OPTIONS on every call is pure overhead.
+        self._jdbc_options = settings.tools.jdbc_options or None
+        self._read_only = settings.tools.ibmi_read_only
 
     def _build(
         self, server_tool: str, params: dict[str, Any], label: str, run_context: Any
@@ -532,7 +550,7 @@ class MapepireBackend(IBMiBackend):
         # Read-only floor on the SQL that will actually run. ``run_sql`` was
         # already gated on the raw statement; ``run_tool`` is gated here on the
         # bound YAML statement (an agent's inline YAML is not curated).
-        if label in ("run_sql", "run_tool") and settings.tools.ibmi_read_only:
+        if label in ("run_sql", "run_tool") and self._read_only:
             err = require_read_only_sql(sql)
             if err is not None:
                 return err.to_envelope(label)
@@ -542,7 +560,7 @@ class MapepireBackend(IBMiBackend):
         conn_id = mcp_connection_id.get() if MCP_AUTH_MODE == "ibmi" else None
         pool = get_pool(
             server,
-            jdbc_options=settings.tools.jdbc_options or None,
+            jdbc_options=self._jdbc_options,
             key=f"conn:{conn_id}" if conn_id else None,
             request_timeout=self._request_timeout,
         )

@@ -965,83 +965,48 @@ def test_list_tools_scope_via_dependencies_toolsets(
 
 
 # ---------------------------------------------------------------------
-# §K  validate_and_run_sql — validate-then-execute composition
+# §K  validate_and_run_sql — one execute round trip behind the read-only gate
 # ---------------------------------------------------------------------
 
 
-async def test_validate_and_run_sql_happy_path_runs_both_steps(
-    toolkit: IBMiToolkit,
-) -> None:
-    """Validation OK → execute runs; two server-tool calls in order."""
-    toolkit._backend = FakeBackend(
-        [_ok({"valid": True}), _ok([{"COL": 1}], metadata={"rowCount": 1})]
-    )
+async def test_validate_and_run_sql_is_a_single_execute(toolkit: IBMiToolkit) -> None:
+    """No parse round trip: the lexical gate + the JDBC floor are the guard."""
+    toolkit._backend = FakeBackend([_ok([{"COL": 1}], metadata={"rowCount": 1})])
 
     env = await toolkit.validate_and_run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
 
-    # Step 1: validate_query; step 2: execute_sql — both carry the statement.
     assert toolkit._backend.calls == [
-        ("validate_query", {"sql_statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}),
         ("execute_sql", {"sql": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}),
     ]
-    # Returned envelope is the EXECUTE result, tagged run_sql (the dispatch
-    # label), not validate_and_run_sql.
     assert env["ok"] is True
     assert env["data"] == [{"COL": 1}]
     assert env["ixora"]["tool"] == "run_sql"
 
 
-async def test_validate_and_run_sql_validation_failure_skips_execute(
+async def test_validate_and_run_sql_syntax_error_comes_from_execute(
     toolkit: IBMiToolkit,
 ) -> None:
-    """Validation NOT OK → execute is skipped; envelope returned verbatim."""
-    toolkit._backend = FakeBackend([_fail("SQL_PARSE_ERROR", "syntax error near WHRE")])
+    """A typo past the lexical gate is reported by Db2 at execution."""
+    toolkit._backend = FakeBackend([_fail("SQL_ERROR", "SQL0104 token WHRE")])
 
-    # Passes the lexical read-only gate (first token SELECT); the server
-    # rejects the typo further in.
     env = await toolkit.validate_and_run_sql("SELECT 1 WHRE 1=1")
 
-    # Exactly ONE server-tool call — execute path was short-circuited.
-    assert len(toolkit._backend.calls) == 1
-    assert toolkit._backend.calls[0][0] == "validate_query"
-
-    # Validation envelope is returned UNCHANGED so the LLM sees which step
-    # failed.
+    assert toolkit._backend.calls == [("execute_sql", {"sql": "SELECT 1 WHRE 1=1"})]
     assert env["ok"] is False
-    assert env["error"]["code"] == "SQL_PARSE_ERROR"
-    assert env["ixora"]["tool"] == "validate_sql"
-
-
-async def test_validate_and_run_sql_execute_failure_propagates(
-    toolkit: IBMiToolkit,
-) -> None:
-    """Validate OK, execute fails → execute envelope is returned as-is."""
-    toolkit._backend = FakeBackend(
-        [_ok({"valid": True}), _fail("SQL_RUNTIME", "table locked")]
-    )
-
-    env = await toolkit.validate_and_run_sql("SELECT * FROM LOCKED_TBL")
-
-    assert len(toolkit._backend.calls) == 2
-    assert env["ok"] is False
-    assert env["error"]["code"] == "SQL_RUNTIME"
-    # Execute step's tag — confirms the second dispatch ran.
+    assert env["error"]["code"] == "SQL_ERROR"
     assert env["ixora"]["tool"] == "run_sql"
 
 
 async def test_validate_and_run_sql_preserves_statement_with_quotes(
     toolkit: IBMiToolkit,
 ) -> None:
-    """Statement is forwarded verbatim to BOTH steps — no escaping here."""
+    """Statement is forwarded verbatim — no escaping here."""
     statement = "SELECT * FROM T WHERE NAME = 'O''Brien'"
-    toolkit._backend = FakeBackend([_ok({"valid": True}), _ok([])])
+    toolkit._backend = FakeBackend([_ok([])])
 
     await toolkit.validate_and_run_sql(statement)
 
-    assert toolkit._backend.calls == [
-        ("validate_query", {"sql_statement": statement}),
-        ("execute_sql", {"sql": statement}),
-    ]
+    assert toolkit._backend.calls == [("execute_sql", {"sql": statement})]
 
 
 # ---------------------------------------------------------------------
