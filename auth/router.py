@@ -1,181 +1,125 @@
-"""
-Auth Router
-===========
+"""``/auth`` routes: who am I, and access-token management.
 
-Key management endpoints: create, list, revoke, rotate.
-
-All endpoints require ``admin`` scope except listing (which shows only metadata).
+Minting and listing tokens is for admins. A principal may revoke its own tokens;
+an admin may revoke any. A new token is returned once and never again.
 """
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from auth.dependencies import require_auth, require_scope
-from auth.service import AuthService
-
-logger = logging.getLogger(__name__)
+from auth.dependencies import current_principal, require_admin
+from auth.principals import (
+    DEFAULT_EXPIRY_DAYS,
+    IssuedToken,
+    Principal,
+    PrincipalService,
+    Role,
+    TokenInfo,
+    get_principal_service,
+    validate_principal_name,
+)
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-# ---------------------------------------------------------------------------
-# Request / Response models
-# ---------------------------------------------------------------------------
-
-
-class CreateKeyRequest(BaseModel):
-    name: str = Field(
-        ...,
-        min_length=1,
-        max_length=255,
-        description="Human-readable label for the key",
-    )
-    scopes: list[str] | None = Field(
-        None, description="Permission scopes (defaults to agent/team/workflow run)"
-    )
-    expires_at: datetime | None = Field(
-        None, description="Optional expiration timestamp (UTC)"
-    )
-
-
-class MeResponse(BaseModel):
+class CurrentToken(BaseModel):
     id: UUID
+    label: str
+    prefix: str
+    expires_at: datetime | None
+
+
+class Me(BaseModel):
     name: str
-    key_prefix: str
-    scopes: list[str]
-    is_active: bool
-    created_at: datetime
-    expires_at: datetime | None = None
-    last_used_at: datetime | None = None
+    role: Role
+    # None when the caller holds no token (IXORA_AUTH=none, the scheduler).
+    token: CurrentToken | None
 
 
-class KeyResponse(BaseModel):
-    id: UUID
-    name: str
-    key_prefix: str
-    scopes: list[str]
-    is_active: bool
-    created_at: datetime
-    expires_at: datetime | None = None
-    revoked_at: datetime | None = None
-    last_used_at: datetime | None = None
-    connection_count: int = 0
+class CreateToken(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user: str
+    role: Role | None = None
+    label: str = Field(default="cli", min_length=1, max_length=64)
+    # null: the token never expires.
+    expires_in_days: int | None = Field(default=DEFAULT_EXPIRY_DAYS, ge=1, le=3650)
+
+    @field_validator("user")
+    @classmethod
+    def _valid_name(cls, value: str) -> str:
+        return validate_principal_name(value)
 
 
-class CreateKeyResponse(KeyResponse):
-    key: str = Field(
-        ..., description="The API key — shown once, never stored. Save it now."
-    )
+@auth_router.get("/me", response_model=Me)
+def me(
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
+) -> Me:
+    token = None
+    if principal.token_id is not None:
+        info = next(
+            (
+                t
+                for t in service.list_tokens(principal_name=principal.name)
+                if t.id == principal.token_id
+            ),
+            None,
+        )
+        if info is not None:
+            token = CurrentToken(
+                id=info.id,
+                label=info.label,
+                prefix=info.prefix,
+                expires_at=info.expires_at,
+            )
+    return Me(name=principal.name, role=principal.role, token=token)
 
 
-# ---------------------------------------------------------------------------
-# Singleton service (lazy init)
-# ---------------------------------------------------------------------------
-
-_service: AuthService | None = None
-
-
-def _get_service() -> AuthService:
-    global _service
-    if _service is None:
-        _service = AuthService()
-    return _service
-
-
-# ---------------------------------------------------------------------------
-# Endpoints
-# ---------------------------------------------------------------------------
-
-
-@auth_router.get("/me", response_model=MeResponse)
-async def get_me(
-    request: Request,
-    _: None = Depends(require_auth),
-) -> dict[str, Any]:
-    """Return metadata about the currently authenticated API key."""
-    auth_key = getattr(request.state, "auth_key", None)
-    if not auth_key:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    return auth_key
+@auth_router.post("/tokens", response_model=IssuedToken, status_code=201)
+def create_token(
+    body: CreateToken,
+    admin: Principal = Depends(require_admin),
+    service: PrincipalService = Depends(get_principal_service),
+) -> IssuedToken:
+    """Mint a token for ``user``, creating the user (default role member) if new."""
+    try:
+        return service.issue_token(
+            body.user,
+            role=body.role,
+            label=body.label,
+            expires_in_days=body.expires_in_days,
+            created_by=admin,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
-@auth_router.post("/keys", response_model=CreateKeyResponse, status_code=201)
-async def create_key(
-    body: CreateKeyRequest,
-    request: Request,
-    _: None = Depends(require_scope("admin")),
-) -> dict[str, Any]:
-    """Create a new API key.
-
-    The plaintext key is returned **once** in the response.
-    Store it securely — it cannot be retrieved again.
-    """
-    svc = _get_service()
-    result = svc.create_key(
-        name=body.name,
-        scopes=body.scopes,
-        expires_at=body.expires_at,
-    )
-    return result
-
-
-@auth_router.get("/keys", response_model=list[KeyResponse])
-async def list_keys(
-    request: Request,
-    _: None = Depends(require_scope("admin")),
-) -> list[dict[str, Any]]:
-    """List all API keys (metadata only — no secrets)."""
-    svc = _get_service()
-    return svc.list_keys()
-
-
-@auth_router.get("/keys/{key_id}", response_model=KeyResponse)
-async def get_key(
-    key_id: UUID,
-    request: Request,
-    _: None = Depends(require_scope("admin")),
-) -> dict[str, Any]:
-    """Get a single API key's metadata."""
-    svc = _get_service()
-    result = svc.get_key(key_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Key not found")
-    return result
-
-
-@auth_router.delete("/keys/{key_id}", status_code=204)
-async def revoke_key(
-    key_id: UUID,
-    request: Request,
-    _: None = Depends(require_scope("admin")),
-) -> None:
-    """Revoke an API key immediately."""
-    svc = _get_service()
-    if not svc.revoke_key(key_id):
-        raise HTTPException(status_code=404, detail="Key not found or already revoked")
-
-
-@auth_router.post(
-    "/keys/{key_id}/rotate", response_model=CreateKeyResponse, status_code=201
+@auth_router.get(
+    "/tokens", response_model=list[TokenInfo], dependencies=[Depends(require_admin)]
 )
-async def rotate_key(
-    key_id: UUID,
-    request: Request,
-    _: None = Depends(require_scope("admin")),
-) -> dict[str, Any]:
-    """Rotate an API key: revoke the old one and create a new one with the same name and scopes.
+def list_tokens(
+    user: str | None = None,
+    service: PrincipalService = Depends(get_principal_service),
+) -> list[TokenInfo]:
+    """Every token's metadata, or one user's; never a token or its hash."""
+    return service.list_tokens(principal_name=user)
 
-    The new plaintext key is returned **once**.
-    """
-    svc = _get_service()
-    result = svc.rotate_key(key_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Key not found")
-    return result
+
+@auth_router.delete("/tokens/{token_id}", status_code=204)
+def revoke_token(
+    token_id: UUID,
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
+) -> Response:
+    allowed = principal.is_admin or any(
+        t.id == token_id for t in service.list_tokens(principal_name=principal.name)
+    )
+    if not allowed or not service.revoke_token(token_id):
+        raise HTTPException(status_code=404, detail=f"No token {token_id}")
+    return Response(status_code=204)

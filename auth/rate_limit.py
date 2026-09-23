@@ -4,7 +4,7 @@ Rate Limiter
 
 In-memory sliding-window rate limiter using cachetools.
 
-Keyed by API key hash (or IP for unauthenticated requests).
+Keyed by client IP and by access token id (``auth.middleware``).
 Resets on container restart — this is abuse prevention, not a security guarantee.
 """
 

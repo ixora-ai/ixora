@@ -1,16 +1,9 @@
 """
-Auth Module
-===========
+Auth
+====
 
-API key authentication and multi-user IBM i connection management for AgentOS.
+Principals (named users with a role) and their ``ixp_`` access tokens, the
+request middleware that authenticates them, and the ``/auth`` routes.
+``IXORA_AUTH=token`` (default) requires a bearer token; ``none`` runs every
+request as the built-in ``local`` admin.
 """
-
-from auth.middleware import APIKeyAuthMiddleware
-from auth.router import auth_router
-from auth.service import AuthService
-
-__all__ = [
-    "APIKeyAuthMiddleware",
-    "AuthService",
-    "auth_router",
-]

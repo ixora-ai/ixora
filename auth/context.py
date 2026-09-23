@@ -1,47 +1,15 @@
-"""
-Auth Context
-============
+"""Per-request auth state for code that has no ``Request`` (tools, services).
 
-Shared context variables and constants for the multi-user auth system.
-
-Context variables allow the middleware to pass per-request auth state
-to downstream components (the Mapepire execution backend, learning) without
-threading it through function arguments.
+The auth middleware sets :data:`current_principal` for the life of each
+request; outside a request it is ``None``.
 """
 
 from __future__ import annotations
 
-import contextvars
-from uuid import UUID
+from contextvars import ContextVar
 
-from config import settings
+from auth.principals import Principal
 
-# MCP auth mode — "ibmi" enables per-user IBM i authentication.
-# Re-exported from settings.auth for backward compat with imports like
-# ``from auth.context import MCP_AUTH_MODE``.
-MCP_AUTH_MODE = settings.auth.mcp_auth_mode
-
-# Per-request context: the resolved connection ID (keys the Mapepire pool in
-# ibmi mode, so a credential update on the row replaces the pool).
-mcp_connection_id: contextvars.ContextVar[UUID | None] = contextvars.ContextVar(
-    "mcp_connection_id", default=None
-)
-
-# Per-request context: the authenticated API key ID (for multi-system lookups)
-current_api_key_id: contextvars.ContextVar[UUID | None] = contextvars.ContextVar(
-    "current_api_key_id", default=None
-)
-
-# Per-request context: the memory/learning scope key for the selected connection.
-# Drives per-system isolation of learnings (namespace) and agentic memory (user_id
-# fold). ``None`` in static / none-mode preserves the legacy shared "ibmi" namespace.
-mcp_memory_namespace: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "mcp_memory_namespace", default=None
-)
-
-# Per-request context: decrypted IBM i credentials for the selected connection.
-# Consumed by the Mapepire execution backend to open the caller's own IBM i job
-# in ibmi mode. ``None`` outside ibmi mode keeps the static DB2i_* path.
-mcp_ibmi_credentials: contextvars.ContextVar[dict[str, str] | None] = (
-    contextvars.ContextVar("mcp_ibmi_credentials", default=None)
+current_principal: ContextVar[Principal | None] = ContextVar(
+    "current_principal", default=None
 )
