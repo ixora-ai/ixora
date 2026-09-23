@@ -11,25 +11,42 @@ Needs `podman compose` (or podman-compose) and Node 22+ on the host.
 ```bash
 dev/sandbox/sbx up        # first run builds localhost/ixora-sandbox-api:default (minutes)
 dev/sandbox/sbx ixora secrets set ANTHROPIC_API_KEY && dev/sandbox/sbx restart
-dev/sandbox/sbx ixora connections add --host <ibmi-host> --user <USER>
-dev/sandbox/sbx ixora agents apply dev/sandbox/examples/system-status.yaml
-dev/sandbox/sbx ixora agents bind system-status <user>@<system>
+dev/sandbox/sbx ixora connections add --host <ibmi-host> --user <USER>   # your default
+dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-status.yaml
 dev/sandbox/sbx ixora agents run system-status 'How busy is the system right now?'
+```
+
+Your first connection is your default: the agents you apply, and the ones shipped
+with the instance, run on it without a bind (`sbx ixora connections default` shows
+or changes it). Bind a slot when other users run the agent, when it needs a service
+profile rather than yours, or before you schedule it — schedules use bindings only:
+
+```bash
+dev/sandbox/sbx ixora agents bind system-status <user>@<system>
 ```
 
 `sbx ixora …` runs the host build of the CLI worktree (rebuilt when `src/` changes)
 with `HOME=.state/<name>/home`, where instance `sandbox` points at the API with the
 admin token. `sbx shell` opens the `cli` container instead (`sbx shell ixora …` runs
-one command there): the same CLI built on Linux, examples under `/workspace/examples`.
+one command there): the same CLI built on Linux, the example agents under `/workspace/examples`.
 The same container opens as a VS Code dev container from `dev/sandbox/.devcontainer/`.
 
-The two-profile example binds each slot separately; bind `jobs` to a user without
-`*JOBCTL` to see the missing authority and its fix:
+The two-profile example runs both slots on your default until you bind them. Bind
+each slot to its own connection to give it its own profile; `jobs` bound to a user
+without `*JOBCTL` shows the missing authority and its fix:
 
 ```bash
-dev/sandbox/sbx ixora agents apply dev/sandbox/examples/system-triage
+dev/sandbox/sbx ixora agents apply dev/sandbox/workspace/agents/system-triage
 dev/sandbox/sbx ixora agents bind system-triage inspect=<connection> jobs=<connection>
 ```
+
+## Build agents with a coding assistant
+
+`dev/sandbox/sbx workspace` makes a workbench beside the repos (`../ixora-workbench`):
+a git folder with the example agents in `agents/`, the `build-ibmi-agent` and
+`use-ixora` skills installed for Claude Code and IBM Bob, and `bin/ixora` pointed at
+this sandbox. Open it with `./start` (Claude Code), `./start bob` (Bob Shell), or open the
+folder in the Bob IDE. Its README covers the build loop.
 
 ## Day to day
 

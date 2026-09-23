@@ -1,10 +1,11 @@
 # A complete single-file agent: inline instructions and inline tools over
 # QSYS2 services, so it runs on any IBM i 7.4+. No `profiles:` means one
-# implicit slot, bound without a slot name:
+# implicit slot. Applied by you, it runs on your default connection; bind the
+# slot (no slot name needed) for other users and for schedules:
 #
-#   sbx ixora agents apply dev/sandbox/examples/system-status.yaml
-#   sbx ixora agents bind system-status <connection>
-#   sbx ixora agents run system-status 'How busy is the system right now?'
+#   ixora agents apply agents/system-status.yaml
+#   ixora agents run system-status 'How busy is the system right now?'
+#   ixora agents bind system-status <connection>
 kind: Agent
 id: system-status
 name: System Status

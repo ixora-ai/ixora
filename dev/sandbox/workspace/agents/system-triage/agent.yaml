@@ -1,11 +1,13 @@
 # A folder agent with two profile slots. `inspect` reads system-wide QSYS2
 # views and needs nothing beyond *PUBLIC; `jobs` reads every user's jobs and
-# job logs, which takes *JOBCTL. Bind them to different connections to see a
-# missing authority reported with its fix:
+# job logs, which takes *JOBCTL. Applied by you, both run on your default
+# connection. Bind them to different connections to give each its own profile
+# (and for other users and schedules); a `jobs` user without *JOBCTL shows the
+# missing authority with its fix:
 #
-#   sbx ixora agents apply dev/sandbox/examples/system-triage
-#   sbx ixora agents bind system-triage inspect=<connection> jobs=<connection>
-#   sbx ixora agents run system-triage 'Is anything stuck or eating CPU?'
+#   ixora agents apply agents/system-triage
+#   ixora agents run system-triage 'Is anything stuck or eating CPU?'
+#   ixora agents bind system-triage inspect=<connection> jobs=<connection>
 kind: Agent
 id: system-triage
 name: System Triage

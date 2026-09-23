@@ -16,6 +16,8 @@ Usage: sbx [--name NAME] <command> [options]
   reset                                 remove containers, volumes, image, and state
   shell [command...]                    bash (or a command) in the cli container, `ixora` preconfigured
   ixora <args...>                       run the host CLI build against this sandbox
+  workspace [DIR] [--agent AGENT]...    make or refresh a workbench for building agents with a
+                                        coding assistant (default claude-code; workspace/README.md)
   logs [compose logs args...]           e.g. `sbx logs -f api`
   status                                show configuration and containers
 
@@ -194,6 +196,82 @@ cmd_shell() {
   exec podman exec "${flags[@]}" -w /workspace/ixora-cli "ixora-sbx-$NAME-cli" "$@"
 }
 
+# A workbench: a git workspace where a coding assistant builds agents against
+# this sandbox, rendered from workspace/, where names that would act on this
+# repo are disguised: a leading dot- becomes a dot and a trailing .in is dropped.
+# bin/ixora, start, env.sh, .envrc, and the skills are refreshed on every run;
+# the other files are created once, and agents/ and git history are left alone.
+cmd_workspace() {
+  local dir="" tpl="$SBX_DIR/workspace" ws f rel src s n c copies names=""
+  local agents=()
+  while (($#)); do
+    case $1 in
+      --agent) agents+=("${2:?--agent needs a name, e.g. claude-code, bob, or cursor}"); shift 2 ;;
+      -h|--help) usage; exit 0 ;;
+      -*) die "workspace: unknown option $1" ;;
+      *) [[ -z $dir ]] || die "workspace: one directory only"; dir=$1; shift ;;
+    esac
+  done
+  ((${#agents[@]})) || agents=(claude-code bob)
+  load_state
+  if [[ -z $dir ]]; then
+    # Two levels above the ixora checkout (outside the multi-repo workspace), so
+    # the workspace's own CLAUDE.md/AGENTS.md do not load into build sessions.
+    ws=$(cd "$SBX_DIR/../.." && pwd)
+    ws=${ws%/.claude/worktrees/*}
+    dir="$(dirname "$(dirname "$ws")")/ixora-workbench"
+    [[ $NAME == default ]] || dir+="-$NAME"
+  fi
+  mkdir -p "$dir"
+  ws=$(abspath "$dir")
+  [[ "$ws$SBX_DIR$SBX_CLI_DIR" != *[\'\|\&\\]* ]] || die "paths must not contain ' | & or \\"
+
+  while IFS= read -r f; do
+    rel=${f#"$tpl"/}; rel=${rel%.in}; [[ $rel != dot-* ]] || rel=.${rel#dot-}
+    case $rel in
+      bin/ixora|start|env.sh|.envrc) ;;
+      *) [[ ! -e $ws/$rel ]] || continue ;;
+    esac
+    mkdir -p "$(dirname "$ws/$rel")"
+    sed -e "s|@SBX@|$SBX_DIR/sbx|g; s|@SBX_DIR@|$SBX_DIR|g; s|@CLI_DIR@|$SBX_CLI_DIR|g" \
+      -e "s|@NAME@|$NAME|g; s|@API_URL@|http://localhost:$SBX_API_PORT|g; s|@WORKBENCH@|$ws|g" \
+      "$f" > "$ws/$rel"
+    [[ ! -x $f ]] || chmod +x "$ws/$rel"
+  done < <(find "$tpl" -type f ! -name .DS_Store)
+  [[ -d $ws/agents ]] || { mkdir "$ws/agents"; : > "$ws/agents/.gitkeep"; }
+  [[ -e $ws/AGENTS.md || -L $ws/AGENTS.md ]] || ln -s CLAUDE.md "$ws/AGENTS.md"
+  if [[ ! -d $ws/.git ]]; then
+    git -C "$ws" init -q -b main
+    git -C "$ws" add -A
+    git -C "$ws" commit -q -m "Ixora workbench for sandbox '$NAME'"
+  fi
+
+  # One install per assistant: with several at once the skills CLI keeps a single
+  # copy in .agents/skills and links only some assistants' folders (not .bob/skills).
+  for a in "${agents[@]}"; do
+    (cd "$ws" && bin/ixora skills install --agent "$a" --yes) || die "skills install for $a failed"
+  done
+  # Every copy of a bundled skill in the workbench must match the CLI worktree.
+  src="$SBX_CLI_DIR/plugins/use-ixora/skills"
+  for s in "$src"/*/; do
+    n=$(basename "$s")
+    copies=$(cd "$ws" && find . \( -path ./.git -o -path ./agents \) -prune -o -type d -path "*/skills/$n" -print)
+    [[ -n $copies ]] || die "skill $n is not installed in $ws"
+    while IFS= read -r c; do
+      diff -rq "$s" "$ws/${c#./}" > /dev/null ||
+        die "$ws/${c#./} differs from $s (installed for another assistant? re-run with its --agent, or delete it)"
+    done <<< "$copies"
+    names+=" $n"
+  done
+  cat <<EOF
+
+Workbench for sandbox '$NAME': $ws
+  start    cd '$ws' && ./start    (claude; ./start <command> for another assistant, --dry-run to check)
+  shell    . '$ws/env.sh'    (\`ixora\` runs sbx$NAME_FLAG ixora)
+  skills  $names for ${agents[*]}, current with $src
+EOF
+}
+
 cmd_reset() {
   if [[ -f $ENV_FILE ]]; then
     load_state
@@ -247,6 +325,7 @@ case $cmd in
   reset) cmd_reset ;;
   shell) cmd_shell "${args[@]+"${args[@]}"}" ;;
   ixora) cmd_ixora "${args[@]+"${args[@]}"}" ;;
+  workspace) cmd_workspace "${args[@]+"${args[@]}"}" ;;
   logs) load_state; compose logs "${args[@]+"${args[@]}"}" ;;
   status) cmd_status ;;
   "") usage; exit 1 ;;

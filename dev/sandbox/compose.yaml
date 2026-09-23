@@ -85,7 +85,7 @@ services:
       - cli-dist:/workspace/ixora-cli/dist
       - cli-home:/home/sbx
       - ./cli-entrypoint.sh:/usr/local/bin/sbx-cli-entrypoint:ro
-      - ./examples:/workspace/examples:ro
+      - ./workspace/agents:/workspace/examples:ro
       - ${SBX_STATE_DIR}/admin-token:/run/secrets/ixora-admin-token:ro
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/sbx-ready"]
