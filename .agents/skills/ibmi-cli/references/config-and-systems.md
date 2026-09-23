@@ -46,9 +46,9 @@ ibmi system show dev
 
 ```bash
 ibmi system add dev \
-  --host common1.iinthecloud.com \
+  --host acmedev.example.com \
   --port 8076 \
-  --user ashedivy \
+  --user DEVUSER \
   --password '${MY_IBMI_PASS}' \
   --default-schema TOYSTORE \
   --description 'Shared dev box'
