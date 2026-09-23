@@ -53,7 +53,7 @@ from mapepire import (
     QueryResult,
     get_pool,
 )
-from runtime.resolve import NoProfile, UnboundProfile, resolve_target
+from runtime.resolve import NoProfile, ShadowedAgent, UnboundProfile, resolve_target
 from vault.errors import VaultError
 
 from ..envelope import (
@@ -552,7 +552,7 @@ class MapepireBackend(IBMiBackend):
             return _error_envelope(
                 label, PREFLIGHT_TOOL_NOT_IN_SCOPE, str(exc), source=Source.PREFLIGHT
             )
-        except UnboundProfile as exc:
+        except (UnboundProfile, ShadowedAgent) as exc:
             return _error_envelope(
                 label, RUNTIME_PROFILE_UNBOUND, str(exc), source=Source.RUNTIME
             )

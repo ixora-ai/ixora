@@ -2,10 +2,11 @@
 rollback.
 
 agno's component store is a ``MagicMock`` shaped like its rows; binding
-lookups, connections, and ``check_requires`` are faked at the names
-``app.manifest.apply``, ``app.manifest.checks``, and ``runtime.bindings``
-import, so the shared ``BindingsService.check_authority`` runs as is. The real
-store is exercised in ``tests/integration/test_manifest_apply.py``.
+rows, connections, and ``check_requires`` are faked at the names
+``app.manifest.apply``, ``app.manifest.checks``, ``runtime.bindings``, and
+``runtime.authority`` import, so ``BindingsService.targets`` and
+``check_slots`` run as is. The real store is exercised in
+``tests/integration/test_manifest_apply.py``.
 """
 
 from __future__ import annotations
@@ -23,13 +24,15 @@ from fastapi.testclient import TestClient
 import app.manifest.apply as apply_mod
 import app.manifest.checks as checks_mod
 import app.manifest.router as router_mod
+import runtime.authority as authority_mod
 import runtime.bindings as bindings_mod
 from app.manifest import Bundle, compile_bundle, manifest_router
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from connections.service import ConnectionNotFound
+from runtime.agents import definition_surface
 from runtime.authority import Finding
-from runtime.bindings import BindingsService
+from runtime.bindings import Binding, BindingsService
 from tests.fixtures.manifests import (
     ORDER_HOLDS_DIR,
     ORDER_HOLDS_FILE,
@@ -50,21 +53,35 @@ _LINE_ITEMS = """
 
 
 class _Bindings(BindingsService):
-    """The real service over an in-memory slot → connection id map."""
+    """The real service over an in-memory slot → connection id map; a
+    binding covers ``surface`` (``None``: an earlier definition's)."""
 
     def __init__(self) -> None:
         super().__init__()
         self.bound: dict[str, UUID] = {}
+        self.surface: str | None = None
+        self.reconfirmed: list[tuple[str, str]] = []
+        self.surfaces: list[str] = []
 
-    def connection_id(self, agent_id: str, slot: str) -> UUID | None:
-        return self.bound.get(slot)
+    def rows(self, agent_id: str) -> dict[str, Binding]:
+        return {slot: Binding(cid, self.surface) for slot, cid in self.bound.items()}
+
+    def reconfirm(self, principal: Principal, agent_id: str, surface: str) -> None:
+        self.reconfirmed.append((principal.name, agent_id))
+        self.surfaces.append(surface)
 
 
 class _Connections:
-    """``target`` for the wiring lookup and ``query`` for PARSE_STATEMENT."""
+    """``by_id`` / ``target`` for the wiring and ``query`` for PARSE_STATEMENT."""
 
     def __init__(self) -> None:
         self.broken: set[UUID] = set()
+        self.owners: dict[UUID, str] = {}
+
+    def by_id(self, connection_id: UUID) -> Any:
+        return SimpleNamespace(
+            owner=self.owners.get(connection_id, "adam"), name=f"conn-{connection_id}"
+        )
 
     def target(self, connection_id: UUID, *, agent_id: str | None = None) -> Any:
         if connection_id in self.broken:
@@ -72,6 +89,8 @@ class _Connections:
         return SimpleNamespace(name=f"conn-{connection_id}")
 
     async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
+        if sql == authority_mod.SYSTEM_TABLE_NAMES:
+            return []  # compare names as written
         (statement,) = params
         table = (
             statement.split("FROM ", 1)[1].split()[0] if "FROM " in statement else ""
@@ -112,21 +131,27 @@ def wiring(monkeypatch) -> SimpleNamespace:
         ]
 
     monkeypatch.setattr(apply_mod, "get_bindings_service", lambda: bindings)
+    monkeypatch.setattr(router_mod, "get_bindings_service", lambda: bindings)
     monkeypatch.setattr(apply_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(checks_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(bindings_mod, "get_connections_service", lambda: connections)
-    monkeypatch.setattr(bindings_mod, "check_requires", check_requires)
+    monkeypatch.setattr(authority_mod, "get_connections_service", lambda: connections)
+    monkeypatch.setattr(authority_mod, "check_requires", check_requires)
     return SimpleNamespace(bindings=bindings, connections=connections, checked=checked)
 
 
 @pytest.fixture
-def client(monkeypatch, db, wiring) -> TestClient:
+def caller() -> SimpleNamespace:
+    """Who calls the routes; tests may swap the principal."""
+    return SimpleNamespace(principal=Principal(id=uuid4(), name="adam", role="member"))
+
+
+@pytest.fixture
+def client(monkeypatch, db, wiring, caller) -> TestClient:
     stub_platform(monkeypatch)
     app = FastAPI()
     app.include_router(manifest_router)
-    app.dependency_overrides[current_principal] = lambda: Principal(
-        id=uuid4(), name="adam", role="member"
-    )
+    app.dependency_overrides[current_principal] = lambda: caller.principal
     return TestClient(app)
 
 
@@ -316,6 +341,92 @@ def test_an_unusable_connection_is_reported_and_skipped(client, wiring) -> None:
     assert result["warnings"] == []
 
 
+def _surface(body: dict[str, Any]) -> str:
+    return definition_surface(compile_bundle(Bundle.model_validate(body)).config)
+
+
+def test_an_apply_by_the_owner_keeps_their_bindings(client, db, wiring) -> None:
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
+    body = load_bundle(ORDER_HOLDS_DIR)
+    body["files"]["tools/holds.yaml"] += _LINE_ITEMS
+
+    result = client.post("/manifests:apply", json=body).json()
+
+    assert result["unbound"] == [] and result["warnings"] == []
+    assert wiring.bindings.reconfirmed == [("adam", "order-holds")]
+    # A diff writes nothing, so it reconfirms nothing.
+    client.post("/manifests:diff", json=body)
+    assert wiring.bindings.reconfirmed == [("adam", "order-holds")]
+
+
+def test_an_unchanged_apply_keeps_the_running_versions_surface(
+    client, db, wiring
+) -> None:
+    """Nothing is written, so the owner reconfirms what runs: the stored
+    config's surface, even where this compiler would build it differently."""
+    body = load_bundle(ORDER_HOLDS_DIR)
+    _as_current(db, body, version=3, label=None)
+    stored = db.get_config.return_value["config"]
+    stored["tools"] = [*stored["tools"], {"name": "older_builtin"}]
+    wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
+
+    result = client.post("/manifests:apply", json=body).json()
+
+    assert result["action"] == "unchanged"
+    assert wiring.bindings.surfaces == [definition_surface(stored)]
+    assert wiring.bindings.surfaces != [_surface(body)]
+
+
+def test_a_surface_change_under_anothers_binding_unbinds_it(client, db, wiring) -> None:
+    """eve bound both slots to v3; adam's apply adds a tool she never saw."""
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
+    wiring.bindings.surface = _surface(load_bundle(ORDER_HOLDS_DIR))
+    for connection_id in wiring.bindings.bound.values():
+        wiring.connections.owners[connection_id] = "eve"
+    body = load_bundle(ORDER_HOLDS_DIR)
+    body["files"]["tools/holds.yaml"] += _LINE_ITEMS
+
+    result = client.post("/manifests:apply", json=body).json()
+
+    assert result["unbound"] == ["inspect", "release"]
+    inspect = wiring.bindings.bound["inspect"]
+    assert result["warnings"][0] == (
+        f"profile 'inspect': eve's connection conn-{inspect} was bound to other "
+        "tools; eve must bind it again"
+    )
+    assert wiring.checked == []
+
+
+def test_checks_run_only_through_the_callers_own_connections(
+    client, db, wiring, caller
+) -> None:
+    """A check runs as the connection's user: its answer is that profile's
+    authority, which only its owner (or an admin) may probe."""
+    wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
+    body = load_bundle(ORDER_HOLDS_DIR)
+    wiring.bindings.surface = _surface(body)
+    inspect = wiring.bindings.bound["inspect"]
+    wiring.connections.owners[inspect] = "eve"
+
+    result = client.post("/manifests:diff", json=body).json()
+
+    assert result["unbound"] == []
+    assert {
+        "tool": None,
+        "slot": "inspect",
+        "level": "note",
+        "message": f"checks skipped: conn-{inspect} belongs to eve",
+    } in result["checks"]
+    assert [slot for slot, _ in wiring.checked] == ["release"]
+
+    wiring.checked.clear()
+    caller.principal = Principal(id=uuid4(), name="root", role="admin")
+    client.post("/manifests:diff", json=body)
+    assert [slot for slot, _ in wiring.checked] == ["inspect", "release"]
+
+
 def test_model_warning_is_reported(client) -> None:
     body = load_bundle(ORDER_HOLDS_FILE)
     body["manifest"]["model"] = "openai:gpt-4o"
@@ -494,7 +605,7 @@ def test_versions_of_an_unknown_agent_404(client, db) -> None:
     }
 
 
-def test_rollback_moves_current_and_the_row_identity(client, db) -> None:
+def test_rollback_moves_current_and_the_row_identity(client, db, wiring) -> None:
     db.get_component.return_value = {"current_version": 4}
     db.set_current_version.return_value = True
     db.get_config.return_value = {
@@ -517,6 +628,8 @@ def test_rollback_moves_current_and_the_row_identity(client, db) -> None:
         description="",
         metadata={"a": 1},
     )
+    # The caller chose version 3: their own bindings cover it.
+    assert wiring.bindings.reconfirmed == [("adam", "order-holds")]
 
 
 def test_rollback_refusals(client, db) -> None:

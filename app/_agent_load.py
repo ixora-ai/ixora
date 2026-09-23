@@ -1,4 +1,4 @@
-"""Finish DB-backed agents when agno loads them: platform skills and the model.
+"""Finish DB-backed agents when agno loads them: skills, model, and surface.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
 it through a late module-attribute lookup, so one rebinding covers every load
@@ -19,8 +19,14 @@ original builds the agent:
   manifest's preference when the catalog holds it, else the instance default
   (:func:`runtime.models.stored_model_id`) — not the one frozen into its
   config at apply time.
+- **Surface.** ``dependencies[runtime.agents.SURFACE_KEY]`` is set to the
+  surface of the config the agent was built from, replacing any value the
+  config carries. A tool call runs on a binding only when this matches the
+  surface the binding's owner consented to (:mod:`runtime.resolve`).
+  ``dependencies`` survives agno's ``deep_copy``; the caller's run
+  ``dependencies`` never reach the agent object.
 
-A failure in either step is logged and never breaks the load.
+A failure in the skills or model step is logged and never breaks the load.
 """
 
 from __future__ import annotations
@@ -66,9 +72,16 @@ def _install() -> None:
     original = storage.from_dict
 
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        from runtime.agents import SURFACE_KEY, definition_surface
+
+        surface = definition_surface(data or {})
         agent = original(cls, data, *args, **kwargs)
         _attach_skills(agent, data)
         _wire_model(agent, data)
+        dependencies = (
+            agent.dependencies if isinstance(agent.dependencies, dict) else {}
+        )
+        agent.dependencies = {**dependencies, SURFACE_KEY: surface}
         return agent
 
     storage.from_dict = _patched  # type: ignore[assignment]

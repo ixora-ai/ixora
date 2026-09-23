@@ -27,7 +27,7 @@ from sqlalchemy.engine import Engine
 from auth.principals import Principal
 from db.engine import get_engine
 from db.tables import agent_wiring
-from runtime.agents import code_components, ixora_metadata
+from runtime.agents import code_components, is_manifest_managed, ixora_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -199,14 +199,15 @@ def stored_model_id(config: Mapping[str, Any]) -> str | None:
     """
     from app.manifest.compile import DEFINITION_KEY
 
-    ixora = ixora_metadata(dict(config))
     definition = config.get(DEFINITION_KEY)
-    if ixora.get("managed_by") != "manifest" or not isinstance(definition, dict):
+    if not is_manifest_managed(config.get("metadata")) or not isinstance(
+        definition, dict
+    ):
         return None
     agent_id = definition.get("id")
     if not agent_id:
         return None
-    hint = ixora.get("model_hint")
+    hint = ixora_metadata(config).get("model_hint")
     model_id, _ = get_model_wiring().resolve(
         str(agent_id), hint if isinstance(hint, str) else None
     )

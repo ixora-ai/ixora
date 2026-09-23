@@ -14,6 +14,7 @@ import hashlib
 import ipaddress
 import json
 import socket
+import time
 import ssl
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -149,8 +150,7 @@ def _server(daemon: Daemon, pin: str | None, **kwargs: Any) -> DaemonServer:
 async def test_fetch_certificate_returns_what_the_daemon_presents(
     tls_daemon: Daemon, self_signed: SelfSigned
 ) -> None:
-    # Blocking, as in production (a request worker thread): off the daemon's loop.
-    der = await asyncio.to_thread(fetch_certificate, "127.0.0.1", tls_daemon.port)
+    der = await fetch_certificate("127.0.0.1", tls_daemon.port)
 
     assert der == self_signed.der
     assert certificate_fingerprint(der) == self_signed.pin
@@ -263,17 +263,46 @@ def test_an_ipv6_literal_is_bracketed_in_the_uri() -> None:
     assert DaemonServer(host="h", user="u", password="p").uri == "wss://h:8076/db/"
 
 
-def test_fetch_certificate_from_a_closed_port_is_a_connection_error() -> None:
+async def test_fetch_certificate_from_a_closed_port_is_a_connection_error() -> None:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
 
     with pytest.raises(MapepireConnectionError, match=f"127.0.0.1:{port}"):
-        fetch_certificate("127.0.0.1", port, timeout=2.0)
+        await fetch_certificate("127.0.0.1", port, timeout=2.0)
 
 
 async def test_fetch_certificate_from_a_plain_socket_is_a_connection_error(
     plain_daemon: Daemon,
 ) -> None:
     with pytest.raises(MapepireConnectionError):
-        await asyncio.to_thread(fetch_certificate, "127.0.0.1", plain_daemon.port)
+        await fetch_certificate("127.0.0.1", plain_daemon.port)
+
+
+async def test_a_peer_that_trickles_bytes_cannot_hold_the_probe_open() -> None:
+    """The deadline covers the whole handshake, not each read: a peer sending
+    a byte at a time used to keep a request worker thread for good."""
+    stop = asyncio.Event()
+
+    async def trickle(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        # A handshake record header announcing 16 KiB, then its body a byte
+        # every 50 ms: the record never completes.
+        writer.write(b"\x16\x03\x03\x40\x00")
+        while not stop.is_set():
+            writer.write(b"\x00")
+            await writer.drain()
+            await asyncio.sleep(0.05)
+        writer.close()
+
+    server = await asyncio.start_server(trickle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    started = time.monotonic()
+    try:
+        with pytest.raises(MapepireConnectionError, match="timed out"):
+            await fetch_certificate("127.0.0.1", port, timeout=0.5)
+    finally:
+        stop.set()
+        server.close()
+    assert time.monotonic() - started < 2.0

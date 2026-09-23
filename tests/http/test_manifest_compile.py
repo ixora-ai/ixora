@@ -80,8 +80,8 @@ def test_folder_agent_compiles_with_two_slots() -> None:
     assert "ibmi_default_profile" not in deps
     assert deps["ibmi_toolsets"] == []
     assert deps["ibmi_extra_tools"] == list(deps["ibmi_tool_profiles"])
-    assert set(deps["ibmi_profiles"]) == {"inspect", "release"}
-    release = deps["ibmi_profiles"]["release"]
+    assert [p["name"] for p in deps["ibmi_profiles"]] == ["inspect", "release"]
+    release = deps["ibmi_profiles"][1]
     assert release["requires"]["sql_privileges"] == [
         {"privilege": "EXECUTE", "on": "PROCEDURE ORDLIB.RELEASE_HOLD"}
     ]
@@ -105,6 +105,17 @@ def test_folder_agent_compiles_with_two_slots() -> None:
     assert compiled.warnings == []
 
 
+def test_slots_keep_the_manifest_order() -> None:
+    """``definition`` sorts its keys; the slots and ``ibmi_profiles`` do not."""
+    bundle = load_bundle(ORDER_HOLDS_DIR)
+    profiles = bundle["manifest"]["profiles"]
+    bundle["manifest"]["profiles"] = {"release": profiles["release"], **profiles}
+    compiled = compile_(bundle)
+    assert compiled.slots == ["release", "inspect"]
+    deps = compiled.config["dependencies"]
+    assert [p["name"] for p in deps["ibmi_profiles"]] == ["release", "inspect"]
+
+
 def test_single_file_agent_runs_every_tool_under_its_only_slot() -> None:
     compiled = compile_(load_bundle(ORDER_HOLDS_FILE))
     deps = compiled.config["dependencies"]
@@ -117,8 +128,9 @@ def test_single_file_agent_runs_every_tool_under_its_only_slot() -> None:
 def test_no_profiles_means_one_implicit_default_slot() -> None:
     compiled = compile_manifest(tools={"ibmi": {"rows": _TOOL}})
     deps = compiled.config["dependencies"]
-    assert deps["ibmi_profiles"] == {
-        "default": {
+    assert deps["ibmi_profiles"] == [
+        {
+            "name": "default",
             "description": None,
             "requires": {
                 "objects": [],
@@ -127,7 +139,7 @@ def test_no_profiles_means_one_implicit_default_slot() -> None:
                 "function_usage": [],
             },
         }
-    }
+    ]
     assert deps["ibmi_default_profile"] == "default"
     assert deps["ibmi_tool_profiles"] == {"rows": "default"}
 

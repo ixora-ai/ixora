@@ -146,3 +146,26 @@ def test_certificate_info_of_a_ca_issued_certificate() -> None:
 def test_unreadable_certificate_is_a_sign_on_failure() -> None:
     with pytest.raises(SignOnFailed):
         certificate_info(b"not a certificate")
+
+
+async def test_a_failed_probe_says_nothing_about_why(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refused, timed out, and not-TLS read the same: the probe is not a
+    scanner for the network the API sits in."""
+    import connections.service as service_mod
+    from connections.service import ConnectionsService
+    from mapepire import MapepireConnectionError
+
+    async def refused(host: str, port: int) -> bytes:
+        raise MapepireConnectionError(
+            f"TLS connect to {host}:{port} failed: [Errno 61]"
+        )
+
+    monkeypatch.setattr(service_mod, "fetch_certificate", refused)
+    with pytest.raises(SignOnFailed) as info:
+        await ConnectionsService().probe_certificate("agentos-db", 5432)
+    assert str(info.value) == (
+        "Could not read a TLS certificate from agentos-db:5432: the host is "
+        "unreachable or does not speak TLS on that port"
+    )

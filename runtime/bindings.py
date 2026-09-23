@@ -1,33 +1,43 @@
 """Profile-slot bindings: which connection fills each slot of an agent.
 
-The slots of an agent:
+The slots of an agent, in the order its definition declares them:
 
 - a stored agent (manifest or Studio): its current config's
-  ``dependencies.ibmi_profiles`` (``{slot: {description, requires}}``); one
+  ``dependencies.ibmi_profiles`` (``[{name, description, requires}]``); one
   that declares none but carries the IBM i toolkit has the single implicit
   slot ``default``;
 - a code-defined agent or team carrying the IBM i toolkit: one slot
   ``default``;
 - anything else: no slots. It is not an IBM i agent, and bind refuses it.
 
-A binding names its connection by id, so renaming the connection keeps it, and
-it persists across every apply. Only a connection's owner may bind it — admins
-included, for their own connections only (DECISIONS #12).
+A binding names its connection by id, so renaming the connection keeps it.
+Only a connection's owner may bind it — admins included, for their own
+connections only (DECISIONS #12) — and a slot another principal's connection
+fills is theirs to rebind (or an admin's).
+
+A binding is its owner's consent to run the stored agent's current *surface*
+(:func:`runtime.agents.definition_surface`: its tools, statements, toolsets,
+and which slot each runs under). It covers later versions with the same
+surface, and those its owner applies or rolls back to (:meth:`reconfirm`).
+When anyone else changes the surface — an apply, a rollback, a Studio edit —
+or a run loads another version, the binding no longer covers the definition
+that runs: the slot reads as unbound until its owner binds it again. Code
+components have no stored surface; their bindings record none.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import cache
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import Connection as DbConnection
 from sqlalchemy.engine import Engine
-from starlette.concurrency import run_in_threadpool
 
 from auth.principals import Principal
 from connections.service import (
@@ -37,9 +47,8 @@ from connections.service import (
     get_connections_service,
 )
 from db.engine import get_engine
-from db.tables import agent_bindings, agent_wiring
+from db.tables import agent_bindings, agent_wiring, connections
 from runtime.agents import StoredAgent, code_components, stored_agent
-from runtime.authority import Finding, check_requires
 from vault.errors import VaultError
 
 logger = logging.getLogger(__name__)
@@ -63,6 +72,18 @@ class NotConnectionOwner(PermissionError):
     """Only a connection's owner may bind it (HTTP 403)."""
 
 
+class SlotHeld(PermissionError):
+    """Another principal's connection fills the slot (HTTP 409)."""
+
+    def __init__(self, agent_id: str, slot: str, connection: Connection) -> None:
+        self.owner = connection.owner
+        super().__init__(
+            f"{agent_id}: profile '{slot}' is bound to {connection.owner}'s "
+            f"connection {connection.name}; only {connection.owner} or an admin "
+            "may bind it to another connection"
+        )
+
+
 @dataclass(frozen=True)
 class Slot:
     name: str
@@ -71,11 +92,31 @@ class Slot:
 
 
 @dataclass(frozen=True)
-class BindResult:
-    """Every slot's connection after a bind, and authority findings for it."""
+class Binding:
+    """A binding row: its connection and the surface its owner consented to
+    (``None`` for a code component)."""
 
+    connection_id: UUID
+    surface: str | None
+
+
+@dataclass(frozen=True)
+class BindResult:
+    """The agent's slots, each slot's connection after the bind, and the
+    slots this bind assigned."""
+
+    slots: list[Slot]
     bindings: dict[str, Connection | None]
-    findings: list[Finding] = field(default_factory=list)
+    assigned: list[str]
+
+
+@dataclass(frozen=True)
+class _Definition:
+    """What bindings are checked against: the slots, and the stored surface
+    (``None`` for a code component)."""
+
+    slots: list[Slot]
+    surface: str | None
 
 
 def bind_command(agent_id: str, slots: Sequence[str], unbound: Sequence[str]) -> str:
@@ -89,18 +130,24 @@ def bind_command(agent_id: str, slots: Sequence[str], unbound: Sequence[str]) ->
     return f"ixora agents bind {agent_id} {assignments}"
 
 
+def unbound_slots(bindings: Mapping[str, Connection | None]) -> list[str]:
+    """The slots of :meth:`BindingsService.bindings` with no connection."""
+    return [slot for slot, connection in bindings.items() if connection is None]
+
+
 def stored_slots(agent: StoredAgent) -> list[Slot]:
-    """The slots a stored agent's current config declares."""
+    """The slots a stored agent's current config declares, in its order."""
     dependencies = agent.config.get("dependencies") or {}
     profiles = dependencies.get("ibmi_profiles")
-    if isinstance(profiles, dict) and profiles:
+    if isinstance(profiles, list) and profiles:
         return [
             Slot(
-                name=str(name),
-                description=(spec or {}).get("description"),
-                requires=dict((spec or {}).get("requires") or {}),
+                name=str(profile["name"]),
+                description=profile.get("description"),
+                requires=dict(profile.get("requires") or {}),
             )
-            for name, spec in profiles.items()
+            for profile in profiles
+            if isinstance(profile, dict) and profile.get("name")
         ]
     return [Slot(DEFAULT_SLOT, None, {})] if agent.carries_ibmi else []
 
@@ -112,8 +159,8 @@ class BindingsService:
     def _db(self) -> Engine:
         return self._engine or get_engine()
 
-    def slots(self, agent_id: str) -> list[Slot] | None:
-        """The agent's profile slots; ``None`` when no agent has this id.
+    def _definition(self, agent_id: str) -> _Definition | None:
+        """The agent's slots and surface; ``None`` when no agent has this id.
 
         A code-defined agent wins over a stored one with the same id, as
         AgentOS resolves them.
@@ -121,20 +168,51 @@ class BindingsService:
         code = code_components(agent_id)
         if code:
             carries = any(component.carries_ibmi for component in code)
-            return [Slot(DEFAULT_SLOT, None, {})] if carries else []
+            return _Definition([Slot(DEFAULT_SLOT, None, {})] if carries else [], None)
         stored = stored_agent(agent_id)
-        return None if stored is None else stored_slots(stored)
+        if stored is None:
+            return None
+        return _Definition(stored_slots(stored), stored.surface)
+
+    def slots(self, agent_id: str) -> list[Slot] | None:
+        """The agent's profile slots; ``None`` when no agent has this id."""
+        definition = self._definition(agent_id)
+        return None if definition is None else definition.slots
+
+    def rows(self, agent_id: str) -> dict[str, Binding]:
+        """Every binding row of the agent, current or not, by slot."""
+        query = select(
+            agent_bindings.c.slot,
+            agent_bindings.c.connection_id,
+            agent_bindings.c.surface,
+        ).where(agent_bindings.c.agent_id == agent_id)
+        with self._db().connect() as db:
+            return {
+                slot: Binding(connection_id, surface)
+                for slot, connection_id, surface in db.execute(query)
+            }
+
+    def binding(self, agent_id: str, slot: str) -> Binding | None:
+        return self.rows(agent_id).get(slot)
 
     def bindings(self, agent_id: str) -> dict[str, Connection | None]:
-        """Each declared slot and the connection bound to it (``None`` if unbound)."""
-        query = select(agent_bindings.c.slot, agent_bindings.c.connection_id).where(
-            agent_bindings.c.agent_id == agent_id
-        )
-        with self._db().connect() as db:
-            rows = db.execute(query).all()
+        """Each declared slot and the connection bound to it, in declaration
+        order; ``None`` when unbound or its binding no longer covers the
+        agent's surface."""
+        definition = self._definition(agent_id)
+        if definition is None:
+            return {}
+        rows = self.rows(agent_id)
         connections = get_connections_service()
-        bound = {slot: connections.by_id(connection_id) for slot, connection_id in rows}
-        return {slot.name: bound.get(slot.name) for slot in self.slots(agent_id) or []}
+        return {
+            slot.name: (
+                connections.by_id(row.connection_id)
+                if (row := rows.get(slot.name)) is not None
+                and row.surface == definition.surface
+                else None
+            )
+            for slot in definition.slots
+        }
 
     def bind(
         self,
@@ -145,13 +223,15 @@ class BindingsService:
         """Bind each assigned slot to a connection ``principal`` owns.
 
         A key of ``None`` (or ``""``) names the only slot of a single-slot
-        agent. Bindings of slots the agent no longer declares are dropped.
-        Authority findings are :meth:`check_authority`'s job (it is async).
+        agent. A slot another principal's connection fills is refused unless
+        ``principal`` is an admin. Bindings of slots the agent no longer
+        declares are dropped. Authority findings are
+        :func:`runtime.authority.check_slots`' job (it is async).
         """
-        slots = self.slots(agent_id)
-        if slots is None:
+        definition = self._definition(agent_id)
+        if definition is None:
             raise AgentNotFound(f"Agent '{agent_id}' not found")
-        names = [slot.name for slot in slots]
+        names = [slot.name for slot in definition.slots]
         if not names:
             raise NotAnIbmiAgent(
                 f"{agent_id} carries no IBM i tools, so it has no profiles to bind"
@@ -163,6 +243,7 @@ class BindingsService:
 
         chosen: dict[str, Connection] = {}
         service = get_connections_service()
+        rows = self.rows(agent_id)
         for key, ref in assignments.items():
             slot = key or (names[0] if len(names) == 1 else None)
             if slot is None:
@@ -183,6 +264,11 @@ class BindingsService:
                     f"Connection '{ref}' belongs to {connection.owner}; only its "
                     "owner may bind it"
                 )
+            held = rows.get(slot)
+            if held is not None and not principal.is_admin:
+                current = service.by_id(held.connection_id)
+                if current.owner != principal.name:
+                    raise SlotHeld(agent_id, slot, current)
             chosen[slot] = connection
 
         with self._db().begin() as db:
@@ -197,6 +283,7 @@ class BindingsService:
                     agent_id=agent_id,
                     slot=slot,
                     connection_id=connection.id,
+                    surface=definition.surface,
                     bound_by=principal.id,
                 )
                 db.execute(
@@ -207,64 +294,115 @@ class BindingsService:
                         ],
                         set_={
                             "connection_id": upsert.excluded.connection_id,
+                            "surface": upsert.excluded.surface,
                             "bound_by": upsert.excluded.bound_by,
                             "bound_at": func.now(),
                         },
                     )
                 )
-        return BindResult(bindings=self.bindings(agent_id))
+        return BindResult(
+            slots=definition.slots,
+            bindings=self.bindings(agent_id),
+            assigned=list(chosen),
+        )
 
-    async def check_authority(
-        self, agent_id: str, requires: Mapping[str, Mapping[str, Any]]
-    ) -> list[Finding]:
-        """Check each slot's ``requires`` as the user of the connection bound to it.
-
-        ``requires`` maps slot → requirements: the stored definition's after a
-        bind, the incoming manifest's on apply and diff. Warn-only: an unbound
-        slot is skipped, and a connection that cannot be opened (vault key
-        missing, row edited) is logged and yields no findings; the run reports it.
-        """
-        findings: list[Finding] = []
-        for slot, needs in requires.items():
-            if not any(needs.values()):
-                continue
-            target = await run_in_threadpool(self._target, agent_id, slot)
-            if target is not None:
-                findings += await check_requires(target, slot, needs)
-        return findings
-
-    def _target(self, agent_id: str, slot: str) -> ConnectionTarget | None:
-        connection_id = self.connection_id(agent_id, slot)
-        if connection_id is None:
-            return None
-        try:
-            return get_connections_service().target(connection_id, agent_id=agent_id)
-        except (ConnectionsError, VaultError) as exc:
-            logger.warning("authority check skipped for %s/%s: %s", agent_id, slot, exc)
-            return None
-
-    def unbound(self, agent_id: str) -> list[str]:
-        """Declared slots with no connection bound (``[]`` for unknown agents)."""
-        return [slot for slot, conn in self.bindings(agent_id).items() if conn is None]
-
-    def connection_id(self, agent_id: str, slot: str) -> UUID | None:
-        with self._db().connect() as db:
-            return db.execute(
-                select(agent_bindings.c.connection_id).where(
+    def reconfirm(self, principal: Principal, agent_id: str, surface: str) -> None:
+        """Extend the bindings of connections ``principal`` owns to ``surface``:
+        the owner applied (or rolled back to) that definition themselves."""
+        owned = select(connections.c.id).where(connections.c.owner_id == principal.id)
+        with self._db().begin() as db:
+            db.execute(
+                update(agent_bindings)
+                .where(
                     agent_bindings.c.agent_id == agent_id,
-                    agent_bindings.c.slot == slot,
+                    agent_bindings.c.connection_id.in_(owned),
                 )
-            ).scalar_one_or_none()
+                .values(surface=surface)
+            )
+
+    def targets(
+        self, agent_id: str, slots: Iterable[str]
+    ) -> tuple[dict[str, ConnectionTarget], dict[str, str]]:
+        """Connection targets of the bound ``slots``, and why each one that
+        cannot be opened (vault key missing, row edited) could not.
+
+        Unbound slots are in neither map. Opening a target reveals the stored
+        password (audited): callers pass only slots whose connection the
+        caller owns, or any when the caller is an admin.
+        """
+        rows = self.rows(agent_id)
+        opened: dict[str, ConnectionTarget] = {}
+        unusable: dict[str, str] = {}
+        for slot in slots:
+            row = rows.get(slot)
+            if row is None:
+                continue
+            try:
+                opened[slot] = get_connections_service().target(
+                    row.connection_id, agent_id=agent_id
+                )
+            except (ConnectionsError, VaultError) as exc:
+                logger.warning(
+                    "connection of %s/%s is unusable: %s", agent_id, slot, exc
+                )
+                unusable[slot] = str(exc)
+        return opened, unusable
+
+    def _connection_rows(
+        self, connection_id: UUID
+    ) -> list[tuple[str, str, str | None]]:
+        query = (
+            select(
+                agent_bindings.c.agent_id,
+                agent_bindings.c.slot,
+                agent_bindings.c.surface,
+            )
+            .where(agent_bindings.c.connection_id == connection_id)
+            .order_by(agent_bindings.c.agent_id, agent_bindings.c.slot)
+        )
+        with self._db().connect() as db:
+            return [(row.agent_id, row.slot, row.surface) for row in db.execute(query)]
+
+    def _in_force(self, connection_id: UUID) -> tuple[list[str], list[tuple[str, str]]]:
+        """``(agents the connection runs, (agent, slot) rows that run nothing)``.
+
+        A row runs nothing when its agent no longer exists (archived, or its
+        pack left the deployment), no longer declares the slot, or has
+        changed surface since its owner bound it.
+        """
+        definitions: dict[str, _Definition | None] = {}
+        agents: list[str] = []
+        idle: list[tuple[str, str]] = []
+        for agent_id, slot, surface in self._connection_rows(connection_id):
+            if agent_id not in definitions:
+                definitions[agent_id] = self._definition(agent_id)
+            definition = definitions[agent_id]
+            if (
+                definition is not None
+                and surface == definition.surface
+                and any(s.name == slot for s in definition.slots)
+            ):
+                if agent_id not in agents:
+                    agents.append(agent_id)
+            else:
+                idle.append((agent_id, slot))
+        return agents, idle
 
     def agents_bound_to(self, connection_id: UUID) -> list[str]:
-        with self._db().connect() as db:
-            rows = db.execute(
-                select(agent_bindings.c.agent_id)
-                .where(agent_bindings.c.connection_id == connection_id)
-                .distinct()
-                .order_by(agent_bindings.c.agent_id)
+        """The agents whose slots the connection fills and that run on it."""
+        return self._in_force(connection_id)[0]
+
+    def release_idle(self, connection_id: UUID, db: DbConnection) -> None:
+        """Delete the connection's bindings that run nothing, in ``db``'s
+        transaction, so a connection they alone hold can be removed."""
+        _, idle = self._in_force(connection_id)
+        if idle:
+            db.execute(
+                delete(agent_bindings).where(
+                    agent_bindings.c.connection_id == connection_id,
+                    tuple_(agent_bindings.c.agent_id, agent_bindings.c.slot).in_(idle),
+                )
             )
-            return list(rows.scalars())
 
     def forget_agent(self, agent_id: str) -> None:
         """Drop a deleted agent's wiring: its bindings and its model override."""

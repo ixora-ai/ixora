@@ -383,7 +383,8 @@ def _build_dependencies(
     When ``ibmi_tools_yaml`` (a validated, canonical YAML string) is given, the
     custom tools travel **in the config** under ``ibmi_tools`` — version-
     snapshotted and portable across hosts — and the Mapepire backend parses
-    them from ``run_context.dependencies`` at call time. The scope extras
+    them from the calling agent's own ``dependencies`` at call time (never the
+    run's, which a caller can override; DECISIONS #13). The scope extras
     (``ibmi_extra_tools`` / ``ibmi_extra_inventory``) are derived from that
     string. With no custom tools, only the curated toolsets are scoped.
     """

@@ -10,13 +10,22 @@ from uuid import UUID, uuid4
 import pytest
 
 import runtime.resolve as resolve_mod
-from runtime.resolve import NoProfile, UnboundProfile, resolve_target, tool_slot
+from runtime.agents import SURFACE_KEY
+from runtime.bindings import Binding, Slot
+from runtime.resolve import (
+    NoProfile,
+    ShadowedAgent,
+    UnboundProfile,
+    resolve_target,
+    tool_slot,
+)
 
 AGENT = SimpleNamespace(
     id="order-holds",
     dependencies={
         "ibmi_tool_profiles": {"release_hold": "release", "list_holds": "inspect"},
         "ibmi_default_profile": "inspect",
+        SURFACE_KEY: "s1",  # stamped by agno's load (app._agent_load)
     },
 )
 
@@ -24,7 +33,7 @@ AGENT = SimpleNamespace(
 TWO_SLOTS = SimpleNamespace(
     id="order-holds",
     dependencies={
-        "ibmi_profiles": {"inspect": {}, "release": {}},
+        "ibmi_profiles": [{"name": "inspect"}, {"name": "release"}],
         "ibmi_tool_profiles": {"release_hold": "release"},
     },
 )
@@ -55,11 +64,14 @@ def test_tool_slot(agent: Any, tool: str | None, slot: str | None) -> None:
 
 
 class _Bindings:
-    def __init__(self, bound: dict[tuple[str, str], UUID]) -> None:
+    def __init__(self, bound: dict[tuple[str, str], Binding]) -> None:
         self.bound = bound
 
-    def connection_id(self, agent_id: str, slot: str) -> UUID | None:
+    def binding(self, agent_id: str, slot: str) -> Binding | None:
         return self.bound.get((agent_id, slot))
+
+    def slots(self, agent_id: str) -> list[Slot]:
+        return [Slot("inspect", None, {}), Slot("release", None, {})]
 
 
 class _Connections:
@@ -93,8 +105,9 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> tuple[UUID, _Connections, _Engine]
     release = uuid4()
     connections = _Connections()
     engine = _Engine()
-    bindings = _Bindings({("order-holds", "release"): release})
+    bindings = _Bindings({("order-holds", "release"): Binding(release, "s1")})
     monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: bindings)
+    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [])
     monkeypatch.setattr(resolve_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(resolve_mod, "get_engine", lambda: engine)
     monkeypatch.setattr(resolve_mod, "_last_touched", {})
@@ -120,6 +133,32 @@ def test_an_unbound_slot_names_the_bind_command(
         "order-holds: profile 'inspect' is not bound. "
         "Run: ixora agents bind order-holds inspect=<connection>"
     )
+    assert wired[1].calls == []
+
+
+def test_a_binding_covers_only_the_surface_it_was_bound_to(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    """Another version, or an object agno did not load, runs on no binding."""
+    other = SimpleNamespace(
+        id="order-holds", dependencies={**AGENT.dependencies, SURFACE_KEY: "s2"}
+    )
+    unstamped = SimpleNamespace(
+        id="order-holds", dependencies={"ibmi_default_profile": "release"}
+    )
+    for agent in (other, unstamped):
+        with pytest.raises(UnboundProfile, match="bound to another definition"):
+            resolve_target(agent, "release_hold")
+    assert wired[1].calls == []
+
+
+def test_a_stored_component_shadowing_a_code_id_is_refused(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
+    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: True)
+    with pytest.raises(ShadowedAgent, match="code-defined agent"):
+        resolve_target(AGENT, "release_hold")
     assert wired[1].calls == []
 
 

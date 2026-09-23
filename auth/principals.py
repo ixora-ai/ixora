@@ -37,6 +37,7 @@ Role = Literal["admin", "member"]
 TOKEN_PREFIX = "ixp_"
 DEFAULT_EXPIRY_DAYS = 90
 BOOTSTRAP_ADMIN = "admin"
+BOOTSTRAP_LABEL = "bootstrap"
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -331,31 +332,58 @@ class PrincipalService:
 
     def ensure_bootstrap_admin(self, token_sha256: str) -> None:
         """Register a token by its SHA-256 for principal ``admin``, unless a
-        token with that hash already exists (a revoked one stays revoked).
+        token with that hash already exists (a revoked one stays revoked), and
+        revoke the admin's other active bootstrap tokens.
 
         The token was generated outside the container; only its hash is known,
-        so its display prefix is just ``ixp_``. It never expires.
+        so its display prefix is just ``ixp_``. It never expires. Only the
+        configured hash is the bootstrap token: one an earlier install
+        registered would otherwise stay valid for good.
         """
         with self._engine.begin() as tx:
-            if tx.execute(
+            registered = tx.execute(
                 select(access_tokens.c.id).where(
                     access_tokens.c.token_hash == token_sha256
                 )
-            ).first():
-                return
-            admin = _ensure_principal(tx, BOOTSTRAP_ADMIN, "admin")
-            tx.execute(
-                insert(access_tokens)
-                .values(
-                    id=uuid4(),
-                    principal_id=admin.id,
-                    label="bootstrap",
-                    prefix=TOKEN_PREFIX,
-                    token_hash=token_sha256,
+            ).first()
+            if not registered:
+                admin = _ensure_principal(tx, BOOTSTRAP_ADMIN, "admin")
+                tx.execute(
+                    insert(access_tokens)
+                    .values(
+                        id=uuid4(),
+                        principal_id=admin.id,
+                        label=BOOTSTRAP_LABEL,
+                        prefix=TOKEN_PREFIX,
+                        token_hash=token_sha256,
+                    )
+                    .on_conflict_do_nothing(index_elements=[access_tokens.c.token_hash])
                 )
-                .on_conflict_do_nothing(index_elements=[access_tokens.c.token_hash])
+            admin_id = (
+                select(principals.c.id)
+                .where(principals.c.name == BOOTSTRAP_ADMIN)
+                .scalar_subquery()
             )
-        logger.info("Registered the bootstrap admin token for %s", BOOTSTRAP_ADMIN)
+            revoked = tx.execute(
+                update(access_tokens)
+                .where(
+                    access_tokens.c.principal_id == admin_id,
+                    access_tokens.c.label == BOOTSTRAP_LABEL,
+                    access_tokens.c.token_hash != token_sha256,
+                    access_tokens.c.revoked_at.is_(None),
+                )
+                .values(revoked_at=func.now())
+                .returning(access_tokens.c.id)
+            ).all()
+        if not registered:
+            logger.info("Registered the bootstrap admin token for %s", BOOTSTRAP_ADMIN)
+        if revoked:
+            logger.warning(
+                "Revoked %d earlier bootstrap token(s) of %s: IXORA_ADMIN_TOKEN_SHA256 "
+                "names a different token",
+                len(revoked),
+                BOOTSTRAP_ADMIN,
+            )
 
 
 def get_principal_service() -> PrincipalService:

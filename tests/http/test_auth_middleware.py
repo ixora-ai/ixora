@@ -75,6 +75,10 @@ def _routes(app: FastAPI) -> None:
     def _status() -> dict[str, str]:
         return {"status": "sealed"}
 
+    @app.delete("/agents/{agent_id}")
+    def _delete(agent_id: str) -> dict[str, str]:
+        return {"deleted": agent_id}
+
     @app.websocket("/workflows/ws")
     async def _ws(websocket: WebSocket) -> None:
         await websocket.accept()
@@ -99,7 +103,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakePrincipals:
 
 @pytest.fixture
 def app(build_app: Callable[..., FastAPI], fake: FakePrincipals) -> FastAPI:
-    return build_app(extra_routes=_routes)
+    return build_app(extra_routes=_routes, mount_paths=("/full",))
 
 
 @pytest.fixture
@@ -156,6 +160,16 @@ def test_none_mode_client_user_id_is_not_overridden(
 @pytest.mark.parametrize("path", ["/health", "/full/health", "/docs", "/openapi.json"])
 def test_exempt_paths_need_no_token(client: TestClient, path: str) -> None:
     assert client.get(path).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("DELETE", "/agents/health"), ("GET", "/elsewhere/health"), ("GET", "/x/healthz")],
+)
+def test_only_liveness_paths_are_exempt_not_every_health_suffix(
+    client: TestClient, method: str, path: str
+) -> None:
+    assert client.request(method, path).status_code == 401
 
 
 def test_options_needs_no_token(client: TestClient) -> None:

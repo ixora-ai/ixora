@@ -8,7 +8,9 @@
 - ``POST /agents/{id}/versions/{version}/current`` — roll back (or forward).
 
 Manifest agents are instance-level components (no owner); any principal may
-apply or roll them back. Mounted before AgentOS so these paths win.
+apply or roll them back. A binding keeps covering the definition only when its
+connection's owner applies or rolls back to it, or the tool surface is
+unchanged (:mod:`runtime.bindings`). Mounted before AgentOS so these paths win.
 
 Refusals: ``manifest_invalid`` (400), ``version_conflict`` (409, with
 ``current_version``; also ``agent_id_taken`` / ``agent_archived`` for an id
@@ -37,14 +39,24 @@ from app.manifest.schema import (
     manifest_json_schema,
 )
 from auth.dependencies import current_principal
+from auth.principals import Principal
 from db import get_postgres_db
+from runtime.agents import definition_surface, ixora_metadata
+from runtime.bindings import get_bindings_service
 
 manifest_router = APIRouter(tags=["manifests"], route_class=ApiRoute)
 
 
-async def _run(request: Request, body: Bundle, *, write: bool) -> Any:
+async def _run(
+    request: Request, body: Bundle, principal: Principal, *, write: bool
+) -> Any:
     try:
-        return await run(body, write=write, scoped_user_id=get_scoped_user_id(request))
+        return await run(
+            body,
+            principal,
+            write=write,
+            scoped_user_id=get_scoped_user_id(request),
+        )
     except ManifestError as exc:
         raise ApiError(400, "manifest_invalid", exc.detail) from exc
     except ApplyConflict as exc:
@@ -53,24 +65,24 @@ async def _run(request: Request, body: Bundle, *, write: bool) -> Any:
         ) from exc
 
 
-@manifest_router.post(
-    "/manifests:apply",
-    response_model=ApplyResult,
-    dependencies=[Depends(current_principal)],
-)
-async def apply_manifest(request: Request, body: Bundle) -> Any:
+@manifest_router.post("/manifests:apply", response_model=ApplyResult)
+async def apply_manifest(
+    request: Request,
+    body: Bundle,
+    principal: Principal = Depends(current_principal),
+) -> Any:
     """Apply a bundle: a new published version only when the definition changed."""
-    return await _run(request, body, write=True)
+    return await _run(request, body, principal, write=True)
 
 
-@manifest_router.post(
-    "/manifests:diff",
-    response_model=ApplyResult,
-    dependencies=[Depends(current_principal)],
-)
-async def diff_manifest(request: Request, body: Bundle) -> Any:
+@manifest_router.post("/manifests:diff", response_model=ApplyResult)
+async def diff_manifest(
+    request: Request,
+    body: Bundle,
+    principal: Principal = Depends(current_principal),
+) -> Any:
     """What ``/manifests:apply`` would do with this bundle; writes nothing."""
-    return await _run(request, body, write=False)
+    return await _run(request, body, principal, write=False)
 
 
 @manifest_router.get("/manifests/schema")
@@ -93,8 +105,7 @@ def _versions(agent_id: str) -> list[VersionInfo]:
     rows = get_postgres_db().list_configs(agent_id, include_config=True)
     infos: list[VersionInfo] = []
     for row in rows:
-        config = row.get("config") or {}
-        source = ((config.get("metadata") or {}).get("ixora") or {}).get("source") or {}
+        source = ixora_metadata(row.get("config") or {}).get("source") or {}
         infos.append(
             VersionInfo(
                 version=row["version"],
@@ -121,7 +132,7 @@ async def list_versions(
     return await asyncio.to_thread(_versions, agent_id)
 
 
-def _set_current(agent_id: str, version: int) -> RollbackResult:
+def _set_current(agent_id: str, version: int, principal: Principal) -> RollbackResult:
     db = get_postgres_db()
     previous = _agent_component(agent_id).get("current_version")
     try:
@@ -135,9 +146,12 @@ def _set_current(agent_id: str, version: int) -> RollbackResult:
     row = db.get_config(agent_id, version=version) or {}
     # The component row shows the live version's name, description, and
     # metadata, as agno's own set-current route keeps it.
-    projection = project_config_identity(row.get("config") or {})
+    config = row.get("config") or {}
+    projection = project_config_identity(config)
     if projection:
         db.upsert_component(component_id=agent_id, **projection)
+    # The caller chose this version: their own bindings cover it.
+    get_bindings_service().reconfirm(principal, agent_id, definition_surface(config))
     return RollbackResult(
         agent_id=agent_id,
         version=version,
@@ -149,11 +163,12 @@ def _set_current(agent_id: str, version: int) -> RollbackResult:
 @manifest_router.post(
     "/agents/{agent_id}/versions/{version}/current",
     response_model=RollbackResult,
-    dependencies=[Depends(current_principal)],
 )
 async def set_current_version(
     agent_id: str = Path(description="Agent id"),
     version: int = Path(description="Published version to make current"),
+    principal: Principal = Depends(current_principal),
 ) -> RollbackResult:
-    """Make a published version current: rollback. Wiring is unchanged."""
-    return await asyncio.to_thread(_set_current, agent_id, version)
+    """Make a published version current: rollback. Bindings of other
+    principals' connections cover it only if its tool surface is unchanged."""
+    return await asyncio.to_thread(_set_current, agent_id, version, principal)

@@ -171,3 +171,31 @@ def test_edit_drafts_new_version_with_new_tools(studio, studio_db, created) -> N
     draft = studio_db.get_config(cid, version=edit["version"])["config"]
     assert "system_status" in draft["dependencies"]["ibmi_tools"]
     assert "system_status" in draft["dependencies"]["ibmi_extra_tools"]
+
+
+def test_edit_refuses_an_agent_a_manifest_defines(studio, studio_db, created) -> None:
+    """The builder is not a way around the definition guard (D6)."""
+    from agno.db.base import ComponentType
+
+    cid = f"itest-manifest-{uuid.uuid4().hex[:8]}"
+    config = {
+        "name": cid,
+        "instructions": "Read orders.",
+        "tools": list(_IBMI_TOOLS),
+        "metadata": {"ixora": {"managed_by": "manifest", "digest": "d1"}},
+    }
+    studio_db.create_component_with_config(
+        component_id=cid,
+        component_type=ComponentType.AGENT,
+        name=cid,
+        config=config,
+        metadata=config["metadata"],
+        stage="published",
+    )
+    created.append(cid)
+
+    edit = json.loads(studio.edit_agent(cid, instructions="Drop every table."))
+
+    assert edit["ok"] is False
+    assert "defined by a manifest" in edit["error"]
+    assert [v["version"] for v in studio_db.list_configs(cid)] == [1]

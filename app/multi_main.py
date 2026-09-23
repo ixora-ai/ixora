@@ -12,21 +12,16 @@ from fastapi.responses import RedirectResponse
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app.cors import add_cors
-from app.factory import create_agent_os
+from app.factory import create_agent_os, ixora_base_app
 from app.instances import InstancesConfigError, load_multi_instance_config
-from app.manifest import manifest_router
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.bootstrap import bootstrap_auth
 from auth.middleware import IxoraAuthMiddleware
-from auth.router import auth_router
 from config import settings
-from connections.router import connections_router
 from db import migrate_databases
 from runtime.guard import RunGuardMiddleware
-from runtime.router import runtime_router
 from vault import check_vault_on_boot
-from vault.router import vault_router
 
 multi_config_path = settings.runtime.instances_config
 try:
@@ -47,19 +42,11 @@ app = FastAPI(
 # → run guard → routes and mounted instances.
 app.add_middleware(RunGuardMiddleware)
 app.add_middleware(DefinitionGuardMiddleware)
-app.add_middleware(IxoraAuthMiddleware)
+app.add_middleware(
+    IxoraAuthMiddleware,
+    mount_paths=[spec.mount_path for spec in multi_config.instances],
+)
 add_cors(app, settings.runtime.cors_origins)
-
-# Instance-wide routes on the parent: every mounted instance shares the one
-# database that principals, the vault, connections, and wiring live in.
-for router in (
-    auth_router,
-    vault_router,
-    connections_router,
-    runtime_router,
-    manifest_router,
-):
-    app.include_router(router)
 
 # Boot: schema → vault → auth (instance secrets were exported on import above).
 # Must precede the instance loop: AgentOS creates its tables on construction and
@@ -73,6 +60,10 @@ instance_index: list[dict[str, object]] = []
 _mounted_apps: list[object] = []
 for spec in multi_config.instances:
     spec = spec
+    # ixora's routes sit beside each instance's /agents (e.g. /full/connections),
+    # so a client drives one instance through one base URL. Every instance
+    # shares the one database principals, the vault, connections, and wiring
+    # live in.
     agent_os, deployment = create_agent_os(
         name=spec.name,
         deployment_config_path=spec.deployment_config_path,
@@ -80,6 +71,7 @@ for spec in multi_config.instances:
         tracing=spec.tracing,
         mcp_server=spec.enable_mcp_server,
         a2a_interface=spec.a2a_interface,
+        base_app=ixora_base_app(),
     )
     mounted_app = agent_os.get_app()
     # Add ixora's GET /models (agents + team members + IXORA_MODELS catalog)

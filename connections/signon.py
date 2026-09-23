@@ -8,11 +8,12 @@ effectively (its own or through a group). Verified on IBM i 7.4.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, get_args
 
 from mapepire import DaemonServer, MapepireConnection
 
-SPECIAL_AUTHORITIES = (
+# The special authorities sign-on reports, and the ones a manifest may require.
+SpecialAuthority = Literal[
     "*ALLOBJ",
     "*SECADM",
     "*JOBCTL",
@@ -21,7 +22,8 @@ SPECIAL_AUTHORITIES = (
     "*SERVICE",
     "*AUDIT",
     "*IOSYSCFG",
-)
+]
+SPECIAL_AUTHORITIES: tuple[str, ...] = get_args(SpecialAuthority)
 
 # USER_INFO_BASIC lists only the profiles the user may see; a user that cannot
 # see its own profile gets NULL, not an error.

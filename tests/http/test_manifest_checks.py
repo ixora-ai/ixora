@@ -13,8 +13,10 @@ from typing import Any
 import pytest
 
 import app.manifest.checks as checks_mod
+import runtime.authority as authority_mod
 from app.manifest import Bundle, compile_bundle
 from app.manifest.checks import PARSE_STATEMENT, static_checks, to_markers
+from runtime.authority import SYSTEM_TABLE_NAMES
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle, stub_platform
 
 
@@ -35,6 +37,7 @@ _PARSED: dict[str, list[dict[str, Any]]] = {
     "FROM ORDLIB.HOLDLOG": [_row("TABLE", "ORDLIB", "HOLDLOG")],
     "CALL ORDLIB.RELEASE_HOLD": [_row("PROC", "ORDLIB", "RELEASE_HOLD")],
     "FROM ORDLIB.ORDDTL": [_row("TABLE", "ORDLIB", "ORDDTL")],
+    "FROM ORDLIB.ORDER_LINES": [_row("TABLE", "ORDLIB", "ORDER_LINES")],
     "FROM ORDHDR": [_row("TABLE", None, "ORDHDR")],
     "ACTIVE_JOB_INFO": [_row("FUNCTION", "QSYS2", "ACTIVE_JOB_INFO")],
     "QCMDEXC": [_row("PROC", "QSYS2", "QCMDEXC")],
@@ -45,8 +48,22 @@ _PARSED: dict[str, list[dict[str, Any]]] = {
 class _FakeConnections:
     def __init__(self) -> None:
         self.parsed: list[tuple[str, str]] = []
+        # QSYS2.SYSTABLES rows: (schema, SQL name, system schema, system name)
+        self.tables: list[tuple[str, str, str, str]] = []
 
     async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
+        if sql == SYSTEM_TABLE_NAMES:
+            schema, name = params[:2]
+            return [
+                {
+                    "TABLE_SCHEMA": t[0],
+                    "TABLE_NAME": t[1],
+                    "SYSTEM_TABLE_SCHEMA": t[2],
+                    "SYSTEM_TABLE_NAME": t[3],
+                }
+                for t in self.tables
+                if (schema, name) in ((t[0], t[1]), (t[2], t[3]))
+            ]
         assert sql == PARSE_STATEMENT
         (statement,) = params
         self.parsed.append((target.name, statement))
@@ -64,6 +81,7 @@ def platform(monkeypatch) -> None:
 def connections(monkeypatch) -> _FakeConnections:
     fake = _FakeConnections()
     monkeypatch.setattr(checks_mod, "get_connections_service", lambda: fake)
+    monkeypatch.setattr(authority_mod, "get_connections_service", lambda: fake)
     return fake
 
 
@@ -271,3 +289,25 @@ async def test_nothing_bound_needs_no_connection(monkeypatch) -> None:
     # A bound slot whose connection could not be resolved is neither checked
     # nor called unbound (apply reports why it was skipped).
     assert await static_checks(definition(load_bundle(ORDER_HOLDS_DIR)), {}, []) == []
+
+
+async def test_a_table_matches_under_either_of_its_names(connections) -> None:
+    """A statement names ORDER_LINES (SQL); requires names ORDDTL (system):
+    one file, so neither side is reported."""
+    connections.tables = [("ORDLIB", "ORDER_LINES", "ORDLIB", "ORDDTL")]
+    body = load_bundle(ORDER_HOLDS_DIR)
+    body["manifest"]["profiles"]["inspect"]["requires"]["objects"].append(
+        {"object": "ORDLIB/ORDDTL", "type": "*FILE", "authority": "*USE"}
+    )
+    _add_tool(body, "lines", "SELECT * FROM ORDLIB.ORDER_LINES", "inspect")
+
+    assert await static_checks(definition(body), BOTH, []) == []
+
+    # Declared by its SQL name, used by its system name: the same.
+    body = load_bundle(ORDER_HOLDS_DIR)
+    body["manifest"]["profiles"]["inspect"]["requires"]["objects"].append(
+        {"object": "ORDLIB/ORDER_LINES", "type": "*FILE", "authority": "*USE"}
+    )
+    _add_tool(body, "lines", "SELECT * FROM ORDLIB.ORDDTL", "inspect")
+
+    assert await static_checks(definition(body), BOTH, []) == []

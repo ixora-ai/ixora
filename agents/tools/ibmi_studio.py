@@ -11,7 +11,9 @@ The overrides build the component ``config`` through the same
 ``agents.tools.ibmi_studio_shared`` helpers the manifest compiler
 (``app.manifest.compile``) uses. Studio agents declare no profiles: their IBM
 i tools run on the connection bound to the implicit ``default`` slot
-(``ixora agents bind <id> <connection>``).
+(``ixora agents bind <id> <connection>``). An agent a manifest defines is not
+edited here: it changes only through ``ixora agents apply``, as the HTTP
+definition guard (``app.manifest.guard``) keeps it.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from agents.tools.ibmi_studio_shared import (
     _render_schema_props,
     _resolve_model_dict,
 )
+from runtime.agents import is_manifest_managed
 
 logger = logging.getLogger(__name__)
 
@@ -283,6 +286,14 @@ class IBMiStudioTools(StudioTools):
                     {"ok": False, "error": f"Agent not found: {agent_id}"}
                 )
             cfg: dict[str, Any] = dict(current.get("config") or {})
+            if is_manifest_managed(cfg.get("metadata")):
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": f"{agent_id} is defined by a manifest; change "
+                        "it with `ixora agents apply`.",
+                    }
+                )
             changed: list[str] = []
 
             learning_err = self._check_learning_name(learning_name)

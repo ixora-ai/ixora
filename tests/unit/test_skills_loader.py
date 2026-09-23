@@ -143,9 +143,9 @@ def test_from_dict_patch_attaches_skills(monkeypatch, tmp_path):
     )
     assert agent.skills is not None
     assert agent.skills.get_skill_names() == ["ops-runbook"]
-    assert agent.dependencies == {
-        "skills": [{"id": "a", "name": "ops-runbook", "version": 2}]
-    }
+    assert agent.dependencies["skills"] == [
+        {"id": "a", "name": "ops-runbook", "version": 2}
+    ]
 
     # A broken store never breaks the load.
     monkeypatch.setattr(

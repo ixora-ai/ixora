@@ -49,7 +49,7 @@ from mapepire import (
     MapepireTimeoutError,
     QueryResult,
 )
-from runtime.resolve import NoProfile, UnboundProfile
+from runtime.resolve import NoProfile, ShadowedAgent, UnboundProfile
 from vault.errors import VaultUnavailable
 
 AGENT = SimpleNamespace(id="order-holds", dependencies=None)
@@ -372,7 +372,11 @@ async def test_disabled_inline_yaml_tool_is_not_found(pool: _FakePool) -> None:
 async def test_unbound_profile_is_refused_before_any_round_trip(
     pool: _FakePool, resolver: _Resolver
 ) -> None:
-    resolver.raises = UnboundProfile("order-holds", "inspect")
+    resolver.raises = UnboundProfile(
+        "order-holds",
+        "inspect",
+        "ixora agents bind order-holds inspect=<connection>",
+    )
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
     assert env.error_code == RUNTIME_PROFILE_UNBOUND
     assert env["ixora"]["source"] == "runtime"
@@ -380,6 +384,16 @@ async def test_unbound_profile_is_refused_before_any_round_trip(
         "ixora agents bind order-holds inspect=<connection>"
         in (env["error"]["message"])
     )
+    assert pool.calls == []
+
+
+async def test_a_shadowed_code_id_is_refused_before_any_round_trip(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    resolver.raises = ShadowedAgent("sysadmin-member")
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_PROFILE_UNBOUND
+    assert "code-defined agent" in env["error"]["message"]
     assert pool.calls == []
 
 

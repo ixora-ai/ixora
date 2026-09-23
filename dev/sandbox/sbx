@@ -61,20 +61,18 @@ default_cli_dir() {
   echo "$(dirname "$ix")/ixora-cli"
 }
 
-# Generated once per sandbox, 0600, never printed.
+# Python from the sandbox's own ixora source, in the api image.
+api_python() {
+  podman run --rm --entrypoint python -v "$SBX_IXORA_DIR:/app:ro" "$SBX_API_IMAGE" "$@"
+}
+
+# Generated once per sandbox by the API's own code (so they always match what
+# it accepts), 0600, never printed.
 ensure_secrets() {
-  # One base64url key per line, the format `python -m vault generate-key` prints.
-  [[ -f $STATE/vault.key ]] ||
-    node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url") + "\n")' > "$STATE/vault.key"
-  # ixp_ + base62(32 random bytes) + base62(CRC32 of that body), 6 chars.
+  [[ -f $STATE/vault.key ]] || api_python -m vault generate-key > "$STATE/vault.key"
   [[ -f $STATE/admin-token ]] ||
-    node -e '
-      const { randomBytes } = require("crypto"), { crc32 } = require("zlib");
-      const A = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-      const b62 = (n, width) => { let s = ""; for (; n > 0n; n /= 62n) s = A[Number(n % 62n)] + s; return s.padStart(width, "0"); };
-      const body = b62(BigInt("0x" + randomBytes(32).toString("hex")), 43);
-      process.stdout.write("ixp_" + body + b62(BigInt(crc32(body)), 6));
-    ' > "$STATE/admin-token"
+    api_python -c 'from auth.principals import generate_token; print(generate_token(), end="")' \
+      > "$STATE/admin-token"
 }
 
 write_env() {
@@ -148,10 +146,10 @@ cmd_up() {
   SBX_API_IMAGE=${IXORA_SANDBOX_IMAGE:-localhost/ixora-sandbox-api:$NAME}
   : "${SBX_API_PORT:=28000}" "${SBX_DB_PORT:=25432}" "${SBX_UI_PORT:=23000}"
 
+  [[ -n ${IXORA_SANDBOX_IMAGE:-} ]] || build_image
   ensure_secrets
   write_env
   ln -sfn ".state/$NAME/sandbox.env" "$SBX_DIR/.env"
-  [[ -n ${IXORA_SANDBOX_IMAGE:-} ]] || build_image
 
   compose ${profile[@]+"${profile[@]}"} up -d
   wait_healthy api 300

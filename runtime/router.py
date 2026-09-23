@@ -6,7 +6,8 @@ connection's owner may bind it (:mod:`runtime.bindings`).
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``connection_not_owned`` (403), ``unknown_slot`` / ``not_an_ibmi_agent`` /
-``model_not_in_catalog`` / ``model_unavailable`` (400), and
+``model_not_in_catalog`` / ``model_unavailable`` (400), ``profile_bound``
+(409, with ``owner``) for a slot another principal's connection fills, and
 ``model_not_overridable`` (409) for a Studio agent.
 """
 
@@ -24,14 +25,17 @@ from auth.principals import Principal
 from connections.service import Connection, ConnectionNotFound
 from db.session import get_postgres_db
 from runtime.agents import CodeComponent, StoredAgent, code_components, stored_agent
-from runtime.authority import Finding
+from runtime.authority import Finding, check_slots
 from runtime.bindings import (
     AgentNotFound,
     InvalidBinding,
     NotAnIbmiAgent,
     NotConnectionOwner,
     Slot,
+    SlotHeld,
+    bind_command,
     get_bindings_service,
+    unbound_slots,
 )
 from runtime.models import (
     ModelNotInCatalog,
@@ -70,6 +74,9 @@ class BindRequest(BaseModel):
 class BindResponse(BaseModel):
     bindings: list[BindingRow]
     findings: list[Finding]
+    bind_command: str | None = Field(
+        description="The `ixora agents bind` line for the slots still unbound."
+    )
 
 
 class ModelRequest(BaseModel):
@@ -106,6 +113,7 @@ class RuntimeView(BaseModel):
     dirty: bool | None
     profiles: list[BindingRow]
     unbound: list[str]
+    bind_command: str | None
     model: ModelInfo
     schedules: list[ScheduleInfo]
 
@@ -138,8 +146,7 @@ def _refuse_studio_agent(
         )
 
 
-def _rows(agent_id: str, slots: list[Slot]) -> list[BindingRow]:
-    bound = get_bindings_service().bindings(agent_id)
+def _rows(slots: list[Slot], bound: dict[str, Connection | None]) -> list[BindingRow]:
     return [
         BindingRow(
             slot=slot.name,
@@ -149,6 +156,11 @@ def _rows(agent_id: str, slots: list[Slot]) -> list[BindingRow]:
         )
         for slot in slots
     ]
+
+
+def _bind_command(agent_id: str, bound: dict[str, Connection | None]) -> str | None:
+    unbound = unbound_slots(bound)
+    return bind_command(agent_id, list(bound), unbound) if unbound else None
 
 
 def _model(
@@ -193,10 +205,11 @@ def _schedules(agent_id: str) -> list[ScheduleInfo]:
 @runtime_router.get("/agents/{agent_id}/bindings", response_model=list[BindingRow])
 def get_bindings(agent_id: str) -> list[BindingRow]:
     """Each profile slot of the agent and the connection bound to it."""
-    slots = get_bindings_service().slots(agent_id)
+    service = get_bindings_service()
+    slots = service.slots(agent_id)
     if slots is None:
         raise _agent_not_found(agent_id)
-    return _rows(agent_id, slots)
+    return _rows(slots, service.bindings(agent_id))
 
 
 @runtime_router.put("/agents/{agent_id}/bindings", response_model=BindResponse)
@@ -211,25 +224,29 @@ async def put_bindings(
         slot or None: ref for slot, ref in body.bindings.items()
     }
     try:
-        await run_in_threadpool(service.bind, principal, agent_id, assignments)
+        result = await run_in_threadpool(service.bind, principal, agent_id, assignments)
     except AgentNotFound as exc:
         raise ApiError(404, "agent_not_found", str(exc)) from None
     except ConnectionNotFound as exc:
         raise ApiError(404, "connection_not_found", str(exc)) from None
     except NotConnectionOwner as exc:
         raise ApiError(403, "connection_not_owned", str(exc)) from None
+    except SlotHeld as exc:
+        raise ApiError(409, "profile_bound", str(exc), owner=exc.owner) from None
     except NotAnIbmiAgent as exc:
         raise ApiError(400, "not_an_ibmi_agent", str(exc)) from None
     except InvalidBinding as exc:
         raise ApiError(400, "unknown_slot", str(exc)) from None
-    slots = await run_in_threadpool(service.slots, agent_id) or []
-    # A "" key was accepted only for a single-slot agent.
-    assigned = {slot or slots[0].name for slot in body.bindings}
-    findings = await service.check_authority(
-        agent_id, {slot.name: slot.requires for slot in slots if slot.name in assigned}
+    targets, _ = await run_in_threadpool(service.targets, agent_id, result.assigned)
+    findings = await check_slots(
+        targets,
+        {slot.name: slot.requires for slot in result.slots if slot.name in targets},
     )
-    rows = await run_in_threadpool(_rows, agent_id, slots)
-    return BindResponse(bindings=rows, findings=findings)
+    return BindResponse(
+        bindings=_rows(result.slots, result.bindings),
+        findings=findings,
+        bind_command=_bind_command(agent_id, result.bindings),
+    )
 
 
 @runtime_router.put("/agents/{agent_id}/model", response_model=ModelResponse)
@@ -263,7 +280,9 @@ def delete_model(agent_id: str) -> ModelResponse:
 def get_runtime(agent_id: str) -> RuntimeView:
     """The agent's version, bindings, resolved model, and schedules (J5)."""
     definition = _definition(agent_id)
-    rows = _rows(agent_id, get_bindings_service().slots(agent_id) or [])
+    service = get_bindings_service()
+    bound = service.bindings(agent_id)
+    rows = _rows(service.slots(agent_id) or [], bound)
     model, rule = _model(agent_id, definition)
     if isinstance(definition, StoredAgent):
         stored, name = definition, definition.name
@@ -284,7 +303,8 @@ def get_runtime(agent_id: str) -> RuntimeView:
         source_commit=origin.get("commit"),
         dirty=origin.get("dirty"),
         profiles=rows,
-        unbound=[row.slot for row in rows if row.connection is None],
+        unbound=unbound_slots(bound),
+        bind_command=_bind_command(agent_id, bound),
         model=ModelInfo(id=model, rule=rule),
         schedules=_schedules(agent_id),
     )

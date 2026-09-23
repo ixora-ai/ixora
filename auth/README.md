@@ -14,9 +14,10 @@ One setting, `IXORA_AUTH`:
 | `token` (default) | Every request needs `Authorization: Bearer ixp_…`, WebSocket handshakes included. The token's principal is the caller. |
 | `none` | Local development only. Every request runs as the built-in admin `local`, with no token. The name `local` is reserved for this. |
 
-Exempt from authentication: `/health`, `/healthz` (also under a mount prefix
-such as `/full/health`), `/docs`, `/redoc`, `/openapi.json`, `/favicon.ico`, and
-`OPTIONS` requests.
+Exempt from authentication: `/health`, `/healthz` (also under each mount
+prefix `app.multi_main` configures, such as `/full/health`), `/docs`, `/redoc`,
+`/openapi.json`, `/favicon.ico`, and `OPTIONS` requests. Only these exact
+paths: `/agents/health` is an agent id, not a liveness probe.
 
 ## Access tokens
 
@@ -42,7 +43,9 @@ without a database lookup.
   At boot, if no token with that hash exists yet, the server creates the
   principal `admin` and registers the hash (label `bootstrap`, no expiry). A
   restart with the same hash changes nothing, and a revoked bootstrap token
-  stays revoked.
+  stays revoked. Only the configured hash is a bootstrap token: `admin`'s
+  other active `bootstrap` tokens (an earlier install's) are revoked at boot,
+  and the log says how many.
 - **Operators without the CLI** run this inside the API container:
 
   ```bash

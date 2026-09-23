@@ -300,6 +300,33 @@ def test_a_revoked_bootstrap_token_stays_revoked(service: PrincipalService) -> N
     assert service.authenticate(token) is None
 
 
+def test_a_new_bootstrap_hash_revokes_the_earlier_bootstrap_token(
+    service: PrincipalService, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A reinstall generates a new admin token; the old one must stop working."""
+    old, new = generate_token(), generate_token()
+    service.ensure_bootstrap_admin(hash_token(old))
+    minted = service.issue_token(
+        "admin", role="admin", label="mint-admin", expires_in_days=None
+    )
+
+    with caplog.at_level("WARNING", logger="auth.principals"):
+        service.ensure_bootstrap_admin(hash_token(new))
+
+    assert service.authenticate(old) is None
+    assert service.authenticate(new) is not None
+    # Only bootstrap tokens are replaced: a minted admin token stays.
+    assert service.authenticate(minted.token) is not None
+    assert "Revoked 1 earlier bootstrap token(s) of admin" in caplog.text
+
+    # Booting again with the same hash revokes nothing more.
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="auth.principals"):
+        service.ensure_bootstrap_admin(hash_token(new))
+    assert "Revoked" not in caplog.text
+    assert service.authenticate(new) is not None
+
+
 def test_bootstrap_admin_refuses_a_member_named_admin(
     service: PrincipalService,
 ) -> None:

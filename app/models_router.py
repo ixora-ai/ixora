@@ -20,11 +20,10 @@ across restarts. An agent's model override is wiring that persists:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
-from agno.os.auth import get_authentication_dependency
 from agno.os.schema import Model as ModelSchema
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 from starlette.routing import Mount
 
@@ -138,17 +137,9 @@ def _resolve_model(model_id: str) -> Any:
 def build_models_router(agent_os: AgentOS) -> APIRouter:
     """Routes closed over one AgentOS instance (multi_main mounts several).
 
-    Carries the same route-level auth dependency as Agno's core router, so
-    these routes are gated exactly like the built-in ones (``OS_SECURITY_KEY``
-    is enforced independently of ixora's own middleware).
+    Authenticated by ``IxoraAuthMiddleware`` like every other route.
     """
-    # agno's dependency treats falsy settings as auth-disabled; cast keeps the
-    # duck-typed access (test fakes carry no settings) past the strict hint.
-    settings = cast(Any, getattr(agent_os, "settings", None))
-    router = APIRouter(
-        tags=["Core"],
-        dependencies=[Depends(get_authentication_dependency(settings))],
-    )
+    router = APIRouter(tags=["Core"])
 
     @router.get(
         "/models",

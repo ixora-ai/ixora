@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from agno.agent import Agent
@@ -14,6 +15,8 @@ from agents.tools.ibmi import IBMiToolkit
 from runtime.agents import (
     StoredAgent,
     code_components,
+    definition_surface,
+    is_manifest_managed,
     ixora_metadata,
     register_code_components,
 )
@@ -84,16 +87,48 @@ def _stored(config: dict, ixora: dict | None = None) -> StoredAgent:
     return StoredAgent("a", "A", 1, None, config, ixora or {})
 
 
-def test_stored_slots_come_from_the_declared_profiles() -> None:
-    profiles = {
-        "inspect": {"description": "Read orders", "requires": {"objects": [1]}},
-        "release": {"description": None, "requires": {}},
-    }
+def test_stored_slots_come_from_the_declared_profiles_in_order() -> None:
+    profiles = [
+        {"name": "release", "description": None, "requires": {}},
+        {"name": "inspect", "description": "Read orders", "requires": {"objects": [1]}},
+    ]
     agent = _stored({"dependencies": {"ibmi_profiles": profiles}})
     assert stored_slots(agent) == [
-        Slot("inspect", "Read orders", {"objects": [1]}),
         Slot("release", None, {}),
+        Slot("inspect", "Read orders", {"objects": [1]}),
     ]
+
+
+def test_the_surface_covers_what_runs_not_what_is_said() -> None:
+    config = {
+        "instructions": "Read orders.",
+        "tools": [{"name": "run_tool", "toolkit": "ibmi", "description": "x"}],
+        "dependencies": {
+            "ibmi_tools": "tools: {}",
+            "ibmi_tool_profiles": {"list_holds": "inspect"},
+            "ibmi_profiles": [{"name": "inspect", "requires": {}}],
+            "skills": [],
+        },
+    }
+    surface = definition_surface(config)
+
+    def changed(**changes: Any) -> str:
+        return definition_surface({**config, **changes})
+
+    deps = config["dependencies"]
+    assert changed(instructions="Drop tables.") == surface
+    assert changed(model={"id": "other"}) == surface
+    assert changed(dependencies={**deps, "ibmi_profiles": []}) == surface
+    assert changed(tools=[{"name": "run_tool", "description": "y"}]) == surface
+    assert changed(dependencies={**deps, "ibmi_tools": "tools: {x: {}}"}) != surface
+    assert changed(dependencies={**deps, "ibmi_default_profile": "w"}) != surface
+    assert changed(tools=[*config["tools"], {"name": "run_cl"}]) != surface
+
+
+def test_is_manifest_managed_reads_the_stamp() -> None:
+    assert is_manifest_managed({"ixora": {"managed_by": "manifest"}})
+    assert not is_manifest_managed({"ixora": {"managed_by": "studio"}})
+    assert not is_manifest_managed(None)
 
 
 def test_a_stored_ibmi_agent_without_profiles_has_the_default_slot() -> None:

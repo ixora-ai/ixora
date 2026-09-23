@@ -101,6 +101,40 @@ def configure_logging(level: str | None = None) -> None:
 configure_logging()
 
 
+def ixora_base_app() -> FastAPI:
+    """A FastAPI app with ixora's own routes and error handlers, to pass to
+    :func:`create_agent_os` as ``base_app``.
+
+    AgentOS merges its routes in after these, so ixora's win on an exact match,
+    and they sit beside ``/agents`` under whatever prefix the app is mounted at
+    (``app.multi_main`` mounts one per instance): a client uses one base URL
+    for both. AgentOS installs its error-body handlers only on an app it built
+    itself, so they are installed here.
+    """
+    from app.agents_builder_router import agents_builder_router
+    from app.errors import install_error_handlers
+    from app.manifest import manifest_router
+    from auth.router import auth_router
+    from connections.router import connections_router
+    from runtime.router import runtime_router
+    from skills import skills_router
+    from vault.router import vault_router
+
+    base_app = FastAPI()
+    install_error_handlers(base_app)
+    for router in (
+        auth_router,
+        vault_router,
+        connections_router,
+        runtime_router,
+        manifest_router,
+        skills_router,
+        agents_builder_router,
+    ):
+        base_app.include_router(router)
+    return base_app
+
+
 def create_agent_os(
     *,
     name: str,

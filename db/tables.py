@@ -161,9 +161,16 @@ agent_bindings = Table(
     Column("slot", Text, nullable=False),
     Column(
         "connection_id",
-        ForeignKey(connections.c.id, ondelete="RESTRICT"),
+        ForeignKey(
+            connections.c.id,
+            ondelete="RESTRICT",
+            name="agent_bindings_connection_id_fkey",
+        ),
         nullable=False,
     ),
+    # The stored agent's definition surface the binding's owner consented to
+    # (runtime.agents.definition_surface); null for a code component.
+    Column("surface", Text),
     Column("bound_by", ForeignKey(principals.c.id)),
     Column(
         "bound_at", DateTime(timezone=True), nullable=False, server_default=func.now()

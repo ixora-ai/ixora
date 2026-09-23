@@ -34,22 +34,12 @@ from pydantic import (
     model_validator,
 )
 
+from connections.signon import SpecialAuthority
 from runtime.authority import Finding
 
 API_VERSION: Literal["ixora/v2"] = "ixora/v2"
-DEFAULT_SLOT = "default"
 
 SlotName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
-SpecialAuthority = Literal[
-    "*ALLOBJ",
-    "*SECADM",
-    "*JOBCTL",
-    "*SPLCTL",
-    "*SAVSYS",
-    "*SERVICE",
-    "*AUDIT",
-    "*IOSYSCFG",
-]
 
 
 class ManifestError(ValueError):

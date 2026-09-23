@@ -15,6 +15,14 @@ Both run one pipeline; diff stops before the write:
    for bound slots whose authority changed, and on the first apply —
    authority findings from the connection's user profile.
 
+A binding covers the definition its owner consented to (:mod:`runtime.bindings`).
+An apply by a connection's owner extends that owner's bindings to what it
+writes; an apply that changes the tool surface under another principal's
+binding leaves that slot unbound until its owner binds it again. Checks run
+only through connections the caller owns (or any, for an admin): a check runs
+as the connection's user profile, and its answer tells what that profile may
+do.
+
 Nothing here blocks on authority: ``requires`` is guidance (warn only).
 """
 
@@ -27,24 +35,20 @@ from typing import Any, Literal
 from agno.db.base import ComponentType
 
 from app.manifest.checks import static_checks
-from app.manifest.compile import (
-    DEFINITION_KEY,
-    Compiled,
-    compile_bundle,
-    is_manifest_managed,
-)
+from app.manifest.compile import DEFINITION_KEY, Compiled, compile_bundle
 from app.manifest.diff import authority_slots, classify
 from app.manifest.schema import ApplyResult, Bundle, Change, StaticCheck
-from connections.service import (
-    ConnectionsError,
-    ConnectionTarget,
-    get_connections_service,
-)
+from auth.principals import Principal
+from connections.service import ConnectionTarget, get_connections_service
 from db import get_postgres_db
-from runtime.agents import code_components
-from runtime.authority import Finding
+from runtime.agents import (
+    code_components,
+    definition_surface,
+    is_manifest_managed,
+    ixora_metadata,
+)
+from runtime.authority import check_slots
 from runtime.bindings import bind_command, get_bindings_service
-from vault import VaultError
 
 Action = Literal["created", "updated", "unchanged"]
 
@@ -78,6 +82,8 @@ class _Current:
     digest: str | None = None
     definition: dict[str, Any] | None = None
     labels: frozenset[str] = frozenset()
+    # The surface of the version that runs now.
+    surface: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +95,8 @@ class _Outcome:
     previous_label: str | None
     changes: list[Change]
     authority_slots: set[str]
+    # The surface of the version current after the apply (or a diff's would-be).
+    surface: str
 
 
 def _load_current(db: Any, agent_id: str) -> _Current:
@@ -121,7 +129,7 @@ def _load_current(db: Any, agent_id: str) -> _Current:
         )
     row = db.get_config(agent_id, version=version) if version is not None else None
     config: dict[str, Any] = (row or {}).get("config") or {}
-    stamp = (config.get("metadata") or {}).get("ixora") or {}
+    stamp = ixora_metadata(config)
     labels = frozenset(c["label"] for c in db.list_configs(agent_id) if c.get("label"))
     return _Current(
         exists=True,
@@ -130,6 +138,7 @@ def _load_current(db: Any, agent_id: str) -> _Current:
         digest=stamp.get("digest"),
         definition=config.get(DEFINITION_KEY),
         labels=labels,
+        surface=definition_surface(config),
     )
 
 
@@ -190,14 +199,18 @@ def _decide(compiled: Compiled, bundle: Bundle, write: bool) -> _Outcome:
             current.label,
             [],
             set(),
+            current.surface or definition_surface(compiled.config),
         )
     ref = bundle.source.ref
     label = ref if ref and ref not in current.labels else None
     version = (
         _write(db, compiled, current, label, bundle.source.commit) if write else None
     )
+    surface = definition_surface(compiled.config)
     if not current.exists:
-        return _Outcome("created", version, None, label, None, [], set(compiled.slots))
+        return _Outcome(
+            "created", version, None, label, None, [], set(compiled.slots), surface
+        )
     previous = current.definition or {}
     return _Outcome(
         "updated",
@@ -207,6 +220,7 @@ def _decide(compiled: Compiled, bundle: Bundle, write: bool) -> _Outcome:
         current.label,
         classify(previous, compiled.definition),
         authority_slots(previous, compiled.definition),
+        surface,
     )
 
 
@@ -215,42 +229,66 @@ class _Wiring:
     unbound: list[str]
     targets: dict[str, ConnectionTarget]
     notes: list[StaticCheck]
+    warnings: list[str]
 
 
-def _wiring(agent_id: str, slots: list[str], *, resolve: bool) -> _Wiring:
-    """Which slots are bound and, when ``resolve``, their connection targets."""
-    bindings = get_bindings_service()
+def _note(slot: str, message: str) -> StaticCheck:
+    return StaticCheck(tool=None, slot=slot, level="note", message=message)
+
+
+def _wiring(
+    principal: Principal, compiled: Compiled, surface: str, *, resolve: bool
+) -> _Wiring:
+    """Which slots stay bound once ``principal`` applies ``compiled`` and, when
+    ``resolve``, the targets of those the caller may run checks through."""
+    service = get_bindings_service()
+    rows = service.rows(compiled.agent_id)
+    connections = get_connections_service()
     unbound: list[str] = []
-    bound: dict[str, Any] = {}
-    for slot in slots:
-        connection_id = bindings.connection_id(agent_id, slot)
-        if connection_id is None:
-            unbound.append(slot)
-        else:
-            bound[slot] = connection_id
-    targets: dict[str, ConnectionTarget] = {}
+    checkable: list[str] = []
     notes: list[StaticCheck] = []
-    if resolve and bound:
-        connections = get_connections_service()
-        for slot, connection_id in bound.items():
-            try:
-                targets[slot] = connections.target(connection_id, agent_id=agent_id)
-            except (ConnectionsError, VaultError) as exc:
-                notes.append(
-                    StaticCheck(
-                        tool=None,
-                        slot=slot,
-                        level="note",
-                        message=f"checks skipped: the bound connection is unusable: {exc}",
-                    )
+    warnings: list[str] = []
+    for slot in compiled.slots:
+        row = rows.get(slot)
+        if row is None:
+            unbound.append(slot)
+            continue
+        connection = connections.by_id(row.connection_id)
+        mine = connection.owner == principal.name
+        if row.surface != surface and not mine:
+            unbound.append(slot)
+            warnings.append(
+                f"profile '{slot}': {connection.owner}'s connection "
+                f"{connection.name} was bound to other tools; {connection.owner} "
+                "must bind it again"
+            )
+        elif mine or principal.is_admin:
+            checkable.append(slot)
+        elif resolve:
+            notes.append(
+                _note(
+                    slot,
+                    f"checks skipped: {connection.name} belongs to {connection.owner}",
                 )
-    return _Wiring(unbound, targets, notes)
+            )
+    targets: dict[str, ConnectionTarget] = {}
+    if resolve and checkable:
+        targets, unusable = service.targets(compiled.agent_id, checkable)
+        notes += [
+            _note(slot, f"checks skipped: the bound connection is unusable: {reason}")
+            for slot, reason in unusable.items()
+        ]
+    return _Wiring(unbound, targets, notes, warnings)
 
 
 async def run(
-    bundle: Bundle, *, write: bool, scoped_user_id: str | None = None
+    bundle: Bundle,
+    principal: Principal,
+    *,
+    write: bool,
+    scoped_user_id: str | None = None,
 ) -> ApplyResult:
-    """Apply (``write=True``) or diff a bundle.
+    """Apply (``write=True``) or diff a bundle as ``principal``.
 
     Raises :class:`~app.manifest.schema.ManifestError` for an invalid bundle
     and :class:`ApplyConflict` when the agent cannot take this apply.
@@ -261,20 +299,28 @@ async def run(
     outcome = await asyncio.to_thread(_decide, compiled, bundle, write)
     changed = outcome.action != "unchanged"
     wiring = await asyncio.to_thread(
-        _wiring, compiled.agent_id, compiled.slots, resolve=changed
+        _wiring, principal, compiled, outcome.surface, resolve=changed
     )
+    if write:
+        await asyncio.to_thread(
+            get_bindings_service().reconfirm,
+            principal,
+            compiled.agent_id,
+            outcome.surface,
+        )
     checks = list(wiring.notes)
-    findings: list[Finding] = []
+    findings = []
     if changed:
         checks += await static_checks(
             compiled.definition, wiring.targets, wiring.unbound
         )
         profiles = compiled.definition["profiles"]
-        findings = await get_bindings_service().check_authority(
-            compiled.agent_id,
+        findings = await check_slots(
+            wiring.targets,
             {
                 slot: profiles[slot]["requires"]
-                for slot in sorted(outcome.authority_slots)
+                for slot in compiled.slots
+                if slot in outcome.authority_slots
             },
         )
     return ApplyResult(
@@ -285,7 +331,7 @@ async def run(
         label=outcome.label,
         previous_label=outcome.previous_label,
         changes=outcome.changes,
-        warnings=compiled.warnings,
+        warnings=[*compiled.warnings, *wiring.warnings],
         unbound=wiring.unbound,
         bind_command=(
             bind_command(compiled.agent_id, compiled.slots, wiring.unbound)

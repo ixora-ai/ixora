@@ -74,7 +74,7 @@ class FakeService:
         if self.error is not None:
             raise self.error
 
-    def probe_certificate(self, host: str, port: int = 8076) -> CertificateInfo:
+    async def probe_certificate(self, host: str, port: int = 8076) -> CertificateInfo:
         self._record("probe_certificate", host, port)
         return CertificateInfo(PIN, "CN=acmedev", "CN=acmedev", NOW, True)
 

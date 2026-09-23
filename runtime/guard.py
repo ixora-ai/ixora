@@ -3,9 +3,11 @@
 ``apply`` succeeds for an unbound agent and prints the bind command; ``run``
 refuses it with 409 ``{"detail", "error_id": "profile_unbound", "unbound",
 "bind_command"}`` (D5), before
-agno loads the agent. The path may carry a mount prefix (``multi_main`` mounts
-each AgentOS under its own path). Continuing a paused run is not a new run and
-passes.
+agno loads the agent. A slot whose binding no longer covers the agent's
+current surface counts as unbound. The path may carry a mount prefix
+(``multi_main`` mounts each AgentOS under its own path). Continuing a paused
+run is not a new run and passes. Whatever passes here, each tool call still
+checks its own binding (:mod:`runtime.resolve`).
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.errors import ApiError
-from runtime.bindings import bind_command, get_bindings_service
+from runtime.bindings import bind_command, get_bindings_service, unbound_slots
 
 _AGENT_RUNS = re.compile(r"/agents/([^/]+)/runs/?$")
 
@@ -34,7 +36,7 @@ class RunGuardMiddleware:
                 bindings = await run_in_threadpool(
                     get_bindings_service().bindings, agent_id
                 )
-                unbound = [slot for slot, conn in bindings.items() if conn is None]
+                unbound = unbound_slots(bindings)
                 if unbound:
                     refusal = _refusal(agent_id, list(bindings), unbound)
                     await refusal(scope, receive, send)

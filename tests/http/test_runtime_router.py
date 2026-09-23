@@ -7,6 +7,7 @@ in ``tests/integration/test_bindings.py``.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +31,7 @@ from runtime.bindings import (
     NotAnIbmiAgent,
     NotConnectionOwner,
     Slot,
+    SlotHeld,
 )
 from runtime.guard import RunGuardMiddleware
 from runtime.models import ModelNotInCatalog, ModelUnavailable
@@ -105,13 +107,20 @@ class _Bindings:
         if self.bind_error is not None:
             raise self.bind_error
         slots = self.slots(agent_id) or []
-        for key in assignments:
-            self.bound.setdefault(agent_id, {})[key or slots[0].name] = INSPECT
-        return BindResult(bindings=self.bindings(agent_id))
+        assigned = [key or slots[0].name for key in assignments]
+        for slot in assigned:
+            self.bound.setdefault(agent_id, {})[slot] = INSPECT
+        return BindResult(slots, self.bindings(agent_id), assigned)
 
-    async def check_authority(
-        self, agent_id: str, requires: Mapping[str, Mapping[str, Any]]
+    def targets(
+        self, agent_id: str, slots: list[str]
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        return {slot: SimpleNamespace(agent_id=agent_id) for slot in slots}, {}
+
+    async def check_slots(
+        self, targets: Mapping[str, Any], requires: Mapping[str, Mapping[str, Any]]
     ) -> list[Finding]:
+        agent_id = next(iter(targets.values())).agent_id
         self.checked.append((agent_id, list(requires)))
         self.checked_requires = dict(requires)
         return [FINDING]
@@ -164,6 +173,7 @@ class _As:
 def bindings(monkeypatch: pytest.MonkeyPatch) -> _Bindings:
     fake = _Bindings()
     monkeypatch.setattr(router_mod, "get_bindings_service", lambda: fake)
+    monkeypatch.setattr(router_mod, "check_slots", fake.check_slots)
     monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: fake)
     return fake
 
@@ -267,6 +277,9 @@ def test_put_bindings_binds_and_reports_findings(
         ("inspect", True),
         ("release", False),
     ]
+    assert body["bind_command"] == (
+        "ixora agents bind order-holds release=<connection>"
+    )
 
 
 def test_an_empty_key_names_the_only_slot(
@@ -305,6 +318,24 @@ def test_bind_errors_map_to_http(
     assert resp.status_code == status
     assert resp.json() == {"detail": str(error), "error_id": error_id}
     assert bindings.checked == []
+
+
+def test_a_slot_another_principal_holds_is_409(
+    client: TestClient, bindings: _Bindings
+) -> None:
+    bindings.bind_error = SlotHeld(
+        "order-holds", "inspect", replace(INSPECT, owner="eve")
+    )
+    resp = client.put(
+        "/agents/order-holds/bindings", json={"bindings": {"inspect": "mine"}}
+    )
+    assert resp.status_code == 409
+    assert resp.json() == {
+        "detail": "order-holds: profile 'inspect' is bound to eve's connection "
+        "ohinspect@acmedev; only eve or an admin may bind it to another connection",
+        "error_id": "profile_bound",
+        "owner": "eve",
+    }
 
 
 @pytest.mark.parametrize("body", [{"bindings": {}}, {"bindings": {"a": "b"}, "x": 1}])
@@ -428,6 +459,7 @@ def test_runtime_view_of_a_manifest_agent(
     )
     assert [p["slot"] for p in view["profiles"]] == ["inspect", "release"]
     assert view["unbound"] == ["release"]
+    assert view["bind_command"] == "ixora agents bind order-holds release=<connection>"
     assert view["model"] == {"id": "anthropic:claude-x", "rule": "manifest"}
     assert view["schedules"] == [
         {
@@ -457,6 +489,7 @@ def test_runtime_view_of_a_code_agent(
     assert (view["source"], view["version"], view["label"]) == ("code", None, None)
     assert view["name"] == "IBM i Agent"
     assert view["unbound"] == ["default"]
+    assert view["bind_command"] == "ixora agents bind ibmi-agent <connection>"
     assert view["model"] == {"id": "openai:gpt-x", "rule": "override"}
 
 

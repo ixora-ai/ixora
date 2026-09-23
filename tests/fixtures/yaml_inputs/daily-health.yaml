@@ -3,17 +3,8 @@
 # Complements performance.yaml (system_status, active_job_info, memory_pools)
 # Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
 
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   joblog_info:
-    source: ibmi-system
     description: |
       Troubleshoot job errors by retrieving job log messages. Returns
       message ID, type, severity, text, second-level text, and the
@@ -53,7 +44,6 @@ tools:
       category: "daily_health"
 
   system_value_lookup:
-    source: ibmi-system
     description: |
       Find system configuration values by name pattern using LIKE
       syntax (use % as wildcard). Returns both numeric and character

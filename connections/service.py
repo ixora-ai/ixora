@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import logging
 import re
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
@@ -59,6 +60,8 @@ ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
 DEFAULT_ACCESS: Access = "read call"
 DEFAULT_PORT = 8076
 PASSWORD_KIND = "connection.password"
+
+logger = logging.getLogger(__name__)
 
 _NAME = re.compile(r"[A-Za-z0-9_$#@][A-Za-z0-9_$#@.-]{0,63}")
 _USER = re.compile(r"[A-Z$#@][A-Z0-9$#@_]{0,9}")
@@ -435,13 +438,24 @@ class ConnectionsService:
 
     # -- public API ----------------------------------------------------------
 
-    def probe_certificate(self, host: str, port: int = DEFAULT_PORT) -> CertificateInfo:
-        """The certificate the Mapepire daemon at ``host:port`` presents, unverified."""
+    async def probe_certificate(
+        self, host: str, port: int = DEFAULT_PORT
+    ) -> CertificateInfo:
+        """The certificate the Mapepire daemon at ``host:port`` presents, unverified.
+
+        Any principal may probe any host, so a failure says only that no
+        certificate could be read, never why (refused, timed out, not TLS):
+        the answer is not a map of the network the API sits in.
+        """
         host, port = normalize_host(host), normalize_port(port)
         try:
-            der = fetch_certificate(host, port)
+            der = await fetch_certificate(host, port)
         except MapepireError as exc:
-            raise SignOnFailed(str(exc)) from None
+            logger.info("certificate probe of %s:%s failed: %s", host, port, exc)
+            raise SignOnFailed(
+                f"Could not read a TLS certificate from {host}:{port}: the host "
+                "is unreachable or does not speak TLS on that port"
+            ) from None
         return certificate_info(der)
 
     def add(
@@ -610,17 +624,32 @@ class ConnectionsService:
         return self.by_id(row.id)
 
     def remove(self, owner: Principal, ref: str) -> None:
-        """Delete the connection and its stored password; refused while bound."""
+        """Delete the connection and its stored password; refused while an
+        agent runs on it.
+
+        Bindings that run nothing — of an agent that no longer exists, or one
+        whose tools changed since it was bound — are deleted with it.
+        """
         from runtime.bindings import get_bindings_service
 
         row = self._find(owner, ref)
-        agents = get_bindings_service().agents_bound_to(row.id)
+        bindings = get_bindings_service()
+        agents = bindings.agents_bound_to(row.id)
         if agents:
             raise ConnectionInUse(agents)
-        with self._db().begin() as tx:
-            # The row references the secret: it goes first.
-            tx.execute(delete(connections).where(connections.c.id == row.id))
-            self._secrets().delete(row.password_secret_id, actor=owner.name, conn=tx)
+        try:
+            with self._db().begin() as tx:
+                bindings.release_idle(row.id, tx)
+                # The row references the secret: it goes first.
+                tx.execute(delete(connections).where(connections.c.id == row.id))
+                self._secrets().delete(
+                    row.password_secret_id, actor=owner.name, conn=tx
+                )
+        except IntegrityError as exc:
+            # A bind landed after the check above.
+            if _violates(exc, "agent_bindings_connection_id_fkey"):
+                raise ConnectionInUse(bindings.agents_bound_to(row.id)) from None
+            raise
         self._retire(row.id, row.credential_version)
 
     def target(

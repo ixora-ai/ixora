@@ -10,6 +10,11 @@ compared with the slot's ``requires``:
 - warning: an unqualified table or routine name (the library list decides it);
 - warning: a declared object, library, or routine no tool references.
 
+A table is the same object under its SQL name and its system name: both
+sides are looked up in ``QSYS2.SYSTABLES`` through the slot's connection and
+compared by system name, so ``ORDLIB/ORDER_HEADERS`` in ``requires`` matches
+``ORDLIB.ORDHDR`` in a statement when they name one file.
+
 IBM-supplied schemas are not compared, in either direction: a declared
 ``QSYS2/SYS_STATUS`` is never reported unused. A call to an IBM service, CL
 through ``QCMDEXC``, and a free-form statement (the whole statement is a
@@ -27,6 +32,7 @@ from typing import Any
 
 from app.manifest.schema import CheckLevel, StaticCheck
 from connections.service import ConnectionTarget, get_connections_service
+from runtime.authority import table_names
 
 PARSE_STATEMENT = (
     "SELECT NAME_TYPE, SCHEMA, NAME FROM TABLE(QSYS2.PARSE_STATEMENT("
@@ -58,12 +64,28 @@ def _privilege_target(on: str) -> tuple[str, str]:
 
 
 @dataclass
-class _Slot:
-    """What a slot declares, and what its tools were found to use."""
+class _Names:
+    """A slot connection's view of table names: either form → system form."""
 
-    objects: set[str]
-    libraries: set[str]
+    objects: dict[str, str] = field(default_factory=dict)
+    libraries: dict[str, str] = field(default_factory=dict)
+
+    def object(self, name: str) -> str:
+        return self.objects.get(name, name)
+
+    def library(self, name: str) -> str:
+        return self.libraries.get(name, name)
+
+
+@dataclass
+class _Slot:
+    """What a slot declares (system form → as declared), and what its tools
+    were found to use (system form)."""
+
+    objects: dict[str, str]
+    libraries: dict[str, str]
     routines: set[str]
+    names: _Names
     used_objects: set[str] = field(default_factory=set)
     used_libraries: set[str] = field(default_factory=set)
     used_routines: set[str] = field(default_factory=set)
@@ -71,23 +93,67 @@ class _Slot:
     complete: bool = True
 
     @classmethod
-    def declared(cls, requires: Mapping[str, Any]) -> _Slot:
-        objects: set[str] = set()
-        libraries: set[str] = set()
+    def declared(cls, requires: Mapping[str, Any], names: _Names) -> _Slot:
+        objects: dict[str, str] = {}
+        libraries: dict[str, str] = {}
         routines: set[str] = set()
+        for name in _declared_objects(requires):
+            objects[names.object(name)] = name
         for obj in requires["objects"]:
-            name = obj["object"].upper()
             if obj["type"].upper() == "*LIB":
-                libraries.add(name.removeprefix("QSYS/"))
-            else:
-                objects.add(name)
+                library = obj["object"].upper().removeprefix("QSYS/")
+                libraries[names.library(library)] = library
         for privilege in requires["sql_privileges"]:
             kind, name = _privilege_target(privilege["on"])
-            if kind == "TABLE":
-                objects.add(name.replace(".", "/"))
-            else:
+            if kind != "TABLE":
                 routines.add(f"{kind} {name}")
-        return cls(objects, libraries, routines)
+        return cls(objects, libraries, routines, names)
+
+
+def _declared_objects(requires: Mapping[str, Any]) -> list[str]:
+    """``LIB/NAME`` of each declared object and table privilege."""
+    objects = [
+        obj["object"].upper()
+        for obj in requires["objects"]
+        if obj["type"].upper() != "*LIB"
+    ]
+    for privilege in requires["sql_privileges"]:
+        kind, name = _privilege_target(privilege["on"])
+        if kind == "TABLE":
+            objects.append(name.replace(".", "/"))
+    return objects
+
+
+def _tables_used(rows: list[dict[str, Any]]) -> list[str]:
+    """``LIB/NAME`` of the qualified tables a parsed statement uses."""
+    return [
+        f"{row['SCHEMA']}/{row['NAME']}"
+        for row in rows
+        if row["SCHEMA"] is not None and row["NAME_TYPE"] not in _ROUTINE_KINDS
+    ]
+
+
+async def _names(target: ConnectionTarget, objects: set[str]) -> _Names:
+    """Both names of each non-IBM ``LIB/NAME`` in ``objects`` the connection
+    can see."""
+    qualified = sorted(
+        (library, name)
+        for library, _, name in (obj.partition("/") for obj in objects)
+        if name and library not in IBM_SCHEMAS
+    )
+    found = await asyncio.gather(
+        *(table_names(target, library, name) for library, name in qualified)
+    )
+    names = _Names()
+    for table in found:
+        if table is None:
+            continue
+        system = f"{table.system_schema}/{table.system_name}"
+        names.objects[f"{table.schema}/{table.name}"] = system
+        names.objects[system] = system
+        names.libraries[table.schema] = table.system_schema
+        names.libraries[table.system_schema] = table.system_schema
+    return names
 
 
 class _Report:
@@ -134,8 +200,8 @@ def _compare(
                     "authorities or function usage it needs",
                 )
             continue
-        slot.used_libraries.add(schema)
-        if schema not in slot.libraries:
+        slot.used_libraries.add(slot.names.library(schema))
+        if slot.names.library(schema) not in slot.libraries:
             report.add(
                 "warning",
                 slot_name,
@@ -155,8 +221,8 @@ def _compare(
                 )
         else:
             obj = f"{schema}/{name}"
-            slot.used_objects.add(obj)
-            if obj not in slot.objects:
+            slot.used_objects.add(slot.names.object(obj))
+            if slot.names.object(obj) not in slot.objects:
                 report.add(
                     "warning",
                     slot_name,
@@ -172,8 +238,8 @@ def _library(entry: str) -> str:
 
 def _unused(report: _Report, slot_name: str, slot: _Slot) -> None:
     unused = [
-        *sorted(slot.libraries - slot.used_libraries),
-        *sorted(slot.objects - slot.used_objects),
+        *sorted(v for k, v in slot.libraries.items() if k not in slot.used_libraries),
+        *sorted(v for k, v in slot.objects.items() if k not in slot.used_objects),
         *sorted(slot.routines - slot.used_routines),
     ]
     for entry in (e for e in unused if _library(e) not in IBM_SCHEMAS):
@@ -194,11 +260,7 @@ async def static_checks(
     ``unbound`` that has tools."""
     report = _Report()
     tools: dict[str, dict[str, Any]] = definition["tools"]["ibmi"]
-    slots = {
-        name: _Slot.declared(profile["requires"])
-        for name, profile in definition["profiles"].items()
-        if name in targets
-    }
+    profiles: dict[str, dict[str, Any]] = definition["profiles"]
     for slot_name in sorted(
         {tool["profile"] for tool in tools.values()} & set(unbound)
     ):
@@ -229,6 +291,21 @@ async def static_checks(
             ),
             return_exceptions=True,
         )
+    # Every table each checked slot declares or uses, under both its names.
+    checked = [name for name in profiles if name in targets]
+    tables = {
+        name: set(_declared_objects(profiles[name]["requires"])) for name in checked
+    }
+    for name, result in zip(parsed, results, strict=True):
+        if not isinstance(result, BaseException):
+            tables[tools[name]["profile"]].update(_tables_used(result))
+    views = await asyncio.gather(
+        *(_names(targets[name], tables[name]) for name in checked)
+    )
+    slots = {
+        name: _Slot.declared(profiles[name]["requires"], view)
+        for name, view in zip(checked, views, strict=True)
+    }
     for name in sorted(free_form):
         slot_name = tools[name]["profile"]
         slots[slot_name].complete = False

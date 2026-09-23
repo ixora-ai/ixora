@@ -37,6 +37,8 @@ def build_app() -> Callable[..., FastAPI]:
 
     def _factory(
         extra_routes: Callable[[FastAPI], None] | None = None,
+        *,
+        mount_paths: tuple[str, ...] = (),
     ) -> FastAPI:
         from auth.middleware import IxoraAuthMiddleware
 
@@ -44,7 +46,7 @@ def build_app() -> Callable[..., FastAPI]:
         _default_routes(app)
         if extra_routes is not None:
             extra_routes(app)
-        app.add_middleware(IxoraAuthMiddleware)
+        app.add_middleware(IxoraAuthMiddleware, mount_paths=mount_paths)
         return app
 
     return _factory

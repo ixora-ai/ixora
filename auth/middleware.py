@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 from uuid import UUID
@@ -52,12 +53,11 @@ SCHEDULER_PRINCIPAL = Principal(
     id=UUID(int=0), name=INTERNAL_SCHEDULER_USER_ID, role="member"
 )
 
+LIVENESS_PATHS = ("/health", "/healthz")
 EXEMPT_PATHS = frozenset(
-    {"/health", "/healthz", "/openapi.json", "/docs", "/redoc", "/favicon.ico"}
+    {*LIVENESS_PATHS, "/openapi.json", "/docs", "/redoc", "/favicon.ico"}
 )
 EXEMPT_PREFIXES = ("/docs/", "/redoc/")
-# app.multi_main mounts each AgentOS instance under a prefix (/full/health).
-EXEMPT_SUFFIXES = ("/health", "/healthz")
 
 
 @dataclass(frozen=True)
@@ -75,13 +75,12 @@ class _Refusal:
     headers: dict[str, str] = field(default_factory=dict)
 
 
-def _exempt(scope: Scope) -> bool:
+def _exempt(scope: Scope, exempt_paths: frozenset[str]) -> bool:
     path = scope["path"].rstrip("/")
     return (
         scope.get("method") == "OPTIONS"
-        or path in EXEMPT_PATHS
+        or path in exempt_paths
         or path.startswith(EXEMPT_PREFIXES)
-        or path.endswith(EXEMPT_SUFFIXES)
     )
 
 
@@ -90,10 +89,20 @@ def _unauthorized(error_id: str, detail: str) -> _Refusal:
 
 
 class IxoraAuthMiddleware:
-    """Authenticate each HTTP request and WebSocket handshake (see module docs)."""
+    """Authenticate each HTTP request and WebSocket handshake (see module docs).
 
-    def __init__(self, app: ASGIApp) -> None:
+    ``mount_paths`` are the prefixes ``app.multi_main`` mounts AgentOS
+    instances under: each instance's own liveness path (``/full/health``) is
+    exempt too. Nothing else that ends in ``/health`` is.
+    """
+
+    def __init__(self, app: ASGIApp, *, mount_paths: Iterable[str] = ()) -> None:
         self.app = app
+        self._exempt_paths = EXEMPT_PATHS | {
+            f"{mount.rstrip('/')}{path}"
+            for mount in mount_paths
+            for path in LIVENESS_PATHS
+        }
         self._mode = settings.auth.mode
         self._principals = get_principal_service()
         self._rate_limiter = RateLimiter()
@@ -104,7 +113,7 @@ class IxoraAuthMiddleware:
             return
         if self._mode == "none":
             caller: _Caller | _Refusal = _Caller(LOCAL_PRINCIPAL, [ADMIN_SCOPE], None)
-        elif _exempt(scope):
+        elif _exempt(scope, self._exempt_paths):
             await self.app(scope, receive, send)
             return
         else:

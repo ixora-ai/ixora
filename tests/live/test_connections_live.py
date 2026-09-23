@@ -9,6 +9,7 @@ of the service is covered by ``tests/integration/test_connections_service.py``.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from uuid import uuid4
 
@@ -34,14 +35,16 @@ def _pinned(server: DaemonServer, pin: str) -> DaemonServer:
 @pytest.fixture(scope="module")
 def pin(live_server: DaemonServer) -> str:
     return certificate_fingerprint(
-        fetch_certificate(live_server.host, live_server.port)
+        asyncio.run(fetch_certificate(live_server.host, live_server.port))
     )
 
 
-def test_probe_reads_the_daemon_certificate(
+async def test_probe_reads_the_daemon_certificate(
     live_server: DaemonServer, pin: str
 ) -> None:
-    info = ConnectionsService().probe_certificate(live_server.host, live_server.port)
+    info = await ConnectionsService().probe_certificate(
+        live_server.host, live_server.port
+    )
 
     assert info.fingerprint == pin
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", pin)

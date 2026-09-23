@@ -8,7 +8,8 @@ the manifest against its own profile slots and the platform catalogs
   published component version, assembled by the helpers the Studio agent uses
   (``agents.tools.ibmi_studio_shared``). ``dependencies`` carries the IBM i
   scope plus the slot wiring the toolkit reads at call time
-  (``ibmi_profiles``, ``ibmi_tool_profiles``, ``ibmi_default_profile``), and
+  (``ibmi_profiles`` — a list, so slots keep the manifest's order through
+  JSONB — ``ibmi_tool_profiles``, ``ibmi_default_profile``), and
   ``metadata.ixora`` stamps the version (manifest, digest, git source, model
   preference). agno projects that metadata onto the component row, which is
   where the definition guard reads ``managed_by``.
@@ -42,7 +43,6 @@ from agents.tools.ibmi_studio_shared import (
 from app.manifest.bundle import resolve_instructions, resolve_tools
 from app.manifest.schema import (
     API_VERSION,
-    DEFAULT_SLOT,
     AgentManifest,
     Bundle,
     ManifestError,
@@ -50,9 +50,10 @@ from app.manifest.schema import (
     SkillRef,
 )
 from db import get_postgres_db
+from runtime.agents import MANAGED_BY
+from runtime.bindings import DEFAULT_SLOT
 from runtime.models import catalog_model_ids
 
-MANAGED_BY = "manifest"
 DEFINITION_KEY = "ixora_definition"
 
 # agno Agent knobs the shared builder takes as named parameters; every other
@@ -89,17 +90,9 @@ class Compiled:
     config: dict[str, Any]
     definition: dict[str, Any]
     digest: str
+    # Profile slots in the manifest's order (``definition`` sorts its keys).
+    slots: list[str]
     warnings: list[str] = field(default_factory=list)
-
-    @property
-    def slots(self) -> list[str]:
-        return list(self.definition["profiles"])
-
-
-def is_manifest_managed(metadata: Any) -> bool:
-    """Whether a component's metadata says a manifest defines it."""
-    stamp = metadata.get("ixora") if isinstance(metadata, dict) else None
-    return isinstance(stamp, dict) and stamp.get("managed_by") == MANAGED_BY
 
 
 def canonical_json(value: Any) -> str:
@@ -343,7 +336,9 @@ def compile_bundle(bundle: Bundle, *, scoped_user_id: str | None = None) -> Comp
         "ibmi_toolsets": toolsets,
         "ibmi_extra_tools": extra_tools,
         "ibmi_extra_inventory": extra_inventory,
-        "ibmi_profiles": definition["profiles"],
+        "ibmi_profiles": [
+            {"name": slot, **definition["profiles"][slot]} for slot in profiles
+        ],
         "ibmi_tool_profiles": {name: tool["profile"] for name, tool in tools.items()},
     }
     if ibmi_yaml:
@@ -388,5 +383,6 @@ def compile_bundle(bundle: Bundle, *, scoped_user_id: str | None = None) -> Comp
         config=config,
         definition=definition,
         digest=digest,
+        slots=list(profiles),
         warnings=warnings,
     )

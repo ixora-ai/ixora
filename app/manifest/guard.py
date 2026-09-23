@@ -27,8 +27,8 @@ import re
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.errors import ApiError
-from app.manifest.compile import is_manifest_managed
 from db import get_postgres_db
+from runtime.agents import code_components, is_manifest_managed
 from runtime.bindings import get_bindings_service
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,13 @@ _COMPONENT_PATH = re.compile(
 
 def forget_bindings(agent_id: str) -> None:
     """Drop a deleted agent's bindings. The delete has already committed, so a
-    failure here is logged rather than raised."""
+    failure here is logged rather than raised.
+
+    A code-defined agent keeps its wiring: the component deleted was a stored
+    one that shared its id, not the agent the bindings serve.
+    """
+    if code_components(agent_id):
+        return
     try:
         get_bindings_service().forget_agent(agent_id)
     except Exception:

@@ -19,7 +19,7 @@ learning/factory.py ──► get_learning()  (named "ixora") ┘
 
 ### `registry/__init__.py`
 
-- **`create_registry()`** — Assembly point. Returns a plain Agno `Registry` holding the shared Mapepire-backed `IBMiToolkit` (named `ibmi`, registered unconditionally — `IXORA_ENABLE_BUILDER` only controls whether the builder agent is loaded), Slack tools (when `SLACK_TOKEN` is set), the model / db / vector-db / knowledge entries from the sub-factories, and the shared learning machine (`learning=[get_learning()]`) so a stored `learning: {"name": "ixora"}` reference resolves to the live `IxoraLearningMachine` — see [learning.md](learning.md).
+- **`create_registry()`** — Assembly point. Returns a plain Agno `Registry` holding the shared Mapepire-backed `IBMiToolkit` (named `ibmi`, registered unconditionally — `IXORA_ENABLE_BUILDER` only controls whether the builder agent is loaded), Slack tools (when `SLACK_TOKEN` is set), the model / db / vector-db / knowledge entries from the sub-factories, and the shared learning machine (`learning=[get_learning()]`) so a stored `learning: {"name": "ixora"}` reference resolves to the live `LearningMachine` — see [learning.md](learning.md).
 
 ### `registry/models.py`
 

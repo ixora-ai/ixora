@@ -8,6 +8,8 @@ be checked. Each check runs as the connection's user profile:
   ``QSYS2.QCMDEXC``, which returns 1 when the user holds the authority (its
   own, a group's, ``*PUBLIC``'s, or through ``*ALLOBJ``) and -1 when it does
   not or the object does not exist. A library is the object ``QSYS/<lib>``.
+  A ``*FILE`` named by its SQL name (``QSYS2/SYSDISKSTAT``) is checked under
+  its system name (``QSYS2/SYSDISKS``), looked up in ``QSYS2.SYSTABLES``.
 - ``special_authorities`` — ``QSYS2.SQL_CHECK_SPECIAL_AUTHORITY`` (own or
   through a group profile).
 - ``function_usage`` — ``QSYS2.SQL_CHECK_FUNCTION_USAGE``.
@@ -75,6 +77,68 @@ _ROUTINE_PROGRAMS = (
     "SELECT EXTERNAL_NAME FROM QSYS2.SYSROUTINES "
     "WHERE ROUTINE_SCHEMA = ? AND ROUTINE_NAME = ? AND ROUTINE_TYPE = ?"
 )
+# A table, view, or alias by its SQL or its system name.
+SYSTEM_TABLE_NAMES = (
+    "SELECT TABLE_SCHEMA, TABLE_NAME, SYSTEM_TABLE_SCHEMA, SYSTEM_TABLE_NAME "
+    "FROM QSYS2.SYSTABLES WHERE (TABLE_SCHEMA = ? AND TABLE_NAME = ?) "
+    "OR (SYSTEM_TABLE_SCHEMA = ? AND SYSTEM_TABLE_NAME = ?)"
+)
+
+
+@dataclass(frozen=True)
+class TableNames:
+    """Both names of a table, view, or alias: SQL and system (10 characters)."""
+
+    schema: str
+    name: str
+    system_schema: str
+    system_name: str
+
+
+async def table_names(
+    target: ConnectionTarget, schema: str, name: str
+) -> TableNames | None:
+    """Both names of the table ``schema``/``name`` names in either form, as the
+    connection's user sees it; ``None`` when it is not visible to that user,
+    or the lookup fails."""
+    try:
+        rows = await get_connections_service().query(
+            target, SYSTEM_TABLE_NAMES, [schema, name, schema, name]
+        )
+    except Exception as exc:  # warn-only: the caller compares names as written
+        logger.info("table name lookup could not run on %s: %s", target.name, exc)
+        return None
+    if not rows:
+        return None
+    row = rows[0]
+    names = TableNames(
+        *(
+            str(row.get(column) or "").strip()
+            for column in (
+                "TABLE_SCHEMA",
+                "TABLE_NAME",
+                "SYSTEM_TABLE_SCHEMA",
+                "SYSTEM_TABLE_NAME",
+            )
+        )
+    )
+    system = (names.system_schema, names.system_name)
+    return names if all(_SYSTEM_NAME.fullmatch(part) for part in system) else None
+
+
+async def check_slots(
+    targets: Mapping[str, ConnectionTarget],
+    requires: Mapping[str, Mapping[str, Any]],
+) -> list[Finding]:
+    """:func:`check_requires` for each slot in ``requires`` that has a target:
+    after a bind, the stored slots' requirements; on apply and diff, the
+    incoming manifest's."""
+    findings: list[Finding] = []
+    for slot, needs in requires.items():
+        target = targets.get(slot)
+        if target is not None and any(needs.values()):
+            findings += await check_requires(target, slot, needs)
+    return findings
 
 
 async def check_requires(
@@ -127,12 +191,18 @@ async def _check_object(
         slot, "object", f"{raw} ({object_type})", authority, "unknown", None
     )
     if not (
-        _SYSTEM_NAME.fullmatch(library)
-        and _SYSTEM_NAME.fullmatch(name)
+        library
         and _OBJECT_TYPE.fullmatch(object_type)
         and _AUTHORITIES.fullmatch(authority)
     ):
-        return finding  # unqualified or not a system name: cannot be checked
+        return finding  # unqualified, or not a type and authority CL accepts
+    if not (_SYSTEM_NAME.fullmatch(library) and _SYSTEM_NAME.fullmatch(name)):
+        names = (
+            await table_names(target, library, name) if object_type == "*FILE" else None
+        )
+        if names is None:
+            return finding  # an SQL name with no system name to check it under
+        library, name = names.system_schema, names.system_name
     held = await _holds(
         target, _CHECK_OBJECT, _chkobj(library, name, object_type, authority)
     )

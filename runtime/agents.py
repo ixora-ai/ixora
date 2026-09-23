@@ -6,11 +6,19 @@ model the code built them with and whether they carry the IBM i toolkit. Team
 members and the agents behind workflow steps are registered too: each runs its
 own tools, so each has its own profile slot. Stored agents (manifest or Studio)
 are agno components; :func:`stored_agent` reads the version that runs.
+
+A stored agent's *surface* (:func:`definition_surface`) fingerprints what it can
+run on IBM i. A binding records the surface its connection's owner consented
+to, and agno stamps every agent it loads from the store with the surface of
+the config it was built from (``app._agent_load``), so a tool call can tell
+whether the object running is the definition the binding covers.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+import hashlib
+import json
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,6 +28,13 @@ from agno.team import Team
 from agno.utils.string import generate_id_from_name
 
 from db.session import get_postgres_db
+
+# ``metadata.ixora.managed_by`` of a component that a manifest defines.
+MANAGED_BY = "manifest"
+# The ``dependencies`` key agno-loaded agents carry their surface under.
+SURFACE_KEY = "ixora_surface"
+# Slot declarations: what a slot needs is guidance, not what runs.
+_NOT_SURFACE = frozenset({"ibmi_profiles"})
 
 
 @dataclass(frozen=True)
@@ -100,7 +115,7 @@ class StoredAgent:
 
     @property
     def from_manifest(self) -> bool:
-        return self.ixora.get("managed_by") == "manifest"
+        return self.ixora.get("managed_by") == MANAGED_BY
 
     @property
     def carries_ibmi(self) -> bool:
@@ -110,6 +125,10 @@ class StoredAgent:
             isinstance(tool, dict) and tool.get("toolkit") == IBMI_TOOLKIT_NAME
             for tool in self.config.get("tools") or []
         )
+
+    @property
+    def surface(self) -> str:
+        return definition_surface(self.config)
 
 
 def stored_agent(agent_id: str) -> StoredAgent | None:
@@ -132,7 +151,7 @@ def stored_agent(agent_id: str) -> StoredAgent | None:
 
 
 def ixora_metadata(
-    config: dict[str, Any], component_metadata: Any = None
+    config: Mapping[str, Any], component_metadata: Any = None
 ) -> dict[str, Any]:
     """A stored agent's ``metadata.ixora``: its config version's, else the
     component row's; ``{}`` when neither carries one."""
@@ -141,3 +160,46 @@ def ixora_metadata(
         if isinstance(ixora, dict):
             return ixora
     return {}
+
+
+def is_manifest_managed(metadata: Any) -> bool:
+    """Whether a component's (or config's) ``metadata`` says a manifest defines it."""
+    return ixora_metadata({"metadata": metadata}).get("managed_by") == MANAGED_BY
+
+
+def stored_component_exists(component_id: str) -> bool:
+    """Whether a live (not archived) stored component of any type has this id."""
+    return get_postgres_db().get_component(component_id) is not None
+
+
+def definition_surface(config: Mapping[str, Any]) -> str:
+    """Fingerprint of what a stored agent config can run on IBM i.
+
+    Its tool names and its ``ibmi_*`` dependencies — the YAML tools with their
+    statements, the toolsets, and the slot each tool runs under — but not the
+    slot declarations, instructions, or model: changing those does not change
+    what SQL can run on a bound connection.
+    """
+    tools = config.get("tools")
+    dependencies = config.get("dependencies")
+    deps = dependencies if isinstance(dependencies, dict) else {}
+    surface = {
+        "tools": sorted(
+            str(tool.get("name") if isinstance(tool, dict) else tool)
+            for tool in (tools if isinstance(tools, list) else [])
+        ),
+        "ibmi": {
+            key: value
+            for key, value in deps.items()
+            if key.startswith("ibmi_") and key not in _NOT_SURFACE
+        },
+    }
+    canonical = json.dumps(surface, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def loaded_surface(agent: Any) -> str | None:
+    """The surface stamped on an agent agno loaded from the store, else ``None``."""
+    dependencies = getattr(agent, "dependencies", None)
+    surface = dependencies.get(SURFACE_KEY) if isinstance(dependencies, dict) else None
+    return surface if isinstance(surface, str) else None

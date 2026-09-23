@@ -21,6 +21,8 @@ class _IBMi:
     def __init__(self, answers: dict[str, Any], routines: list[dict[str, Any]]) -> None:
         self.answers = answers
         self.routines = routines
+        # (schema, name) in either form → its QSYS2.SYSTABLES row
+        self.tables: dict[tuple[str, str], dict[str, str]] = {}
         self.statements: list[tuple[str, list[Any]]] = []
 
     async def query(
@@ -30,6 +32,9 @@ class _IBMi:
         self.statements.append((sql, list(params)))
         if "SYSROUTINES" in sql:
             return self.routines
+        if sql == authority_mod.SYSTEM_TABLE_NAMES:
+            row = self.tables.get((params[0], params[1]))
+            return [row] if row else []
         answer = self.answers[params[0]]
         if isinstance(answer, Exception):
             raise answer
@@ -101,7 +106,58 @@ async def test_objects_that_are_not_system_names_are_unknown(
 ) -> None:
     [finding] = await check_requires(TARGET, "inspect", {"objects": [entry]})
     assert (finding.status, finding.fix) == ("unknown", None)
-    assert ibmi.statements == []
+    # At most a name lookup, its values bound: nothing reaches CL.
+    assert all(sql == authority_mod.SYSTEM_TABLE_NAMES for sql, _ in ibmi.statements)
+
+
+def _table(schema: str, name: str, system_schema: str, system_name: str) -> dict:
+    return {
+        "TABLE_SCHEMA": schema,
+        "TABLE_NAME": name,
+        "SYSTEM_TABLE_SCHEMA": system_schema,
+        "SYSTEM_TABLE_NAME": system_name,
+    }
+
+
+async def test_a_file_named_by_its_sql_name_is_checked_under_its_system_name(
+    ibmi: _IBMi,
+) -> None:
+    ibmi.tables[("QSYS2", "SYSDISKSTAT")] = _table(
+        "QSYS2", "SYSDISKSTAT", "QSYS2", "SYSDISKS  "
+    )
+    ibmi.answers["CHKOBJ OBJ(QSYS2/SYSDISKS) OBJTYPE(*FILE) AUT(*USE)"] = -1
+    [finding] = await check_requires(
+        TARGET,
+        "inspect",
+        {"objects": [{"object": "QSYS2/SYSDISKSTAT", "type": "*FILE"}]},
+    )
+    assert finding == Finding(
+        "inspect",
+        "object",
+        "QSYS2/SYSDISKSTAT (*FILE)",
+        "*USE",
+        "missing",
+        "GRTOBJAUT OBJ(QSYS2/SYSDISKS) OBJTYPE(*FILE) USER(OHINSPECT) AUT(*USE)",
+    )
+    assert ibmi.statements[0] == (
+        authority_mod.SYSTEM_TABLE_NAMES,
+        ["QSYS2", "SYSDISKSTAT", "QSYS2", "SYSDISKSTAT"],
+    )
+
+
+async def test_a_system_name_the_catalog_returns_must_be_a_system_name(
+    ibmi: _IBMi,
+) -> None:
+    ibmi.tables[("ORDLIB", "ORDER_HEADERS")] = _table(
+        "ORDLIB", "ORDER_HEADERS", "ORDLIB", "X) AUT(*ALL"
+    )
+    [finding] = await check_requires(
+        TARGET,
+        "inspect",
+        {"objects": [{"object": "ORDLIB/ORDER_HEADERS", "type": "*FILE"}]},
+    )
+    assert finding.status == "unknown"
+    assert len(ibmi.statements) == 1  # the lookup; no CHKOBJ
 
 
 async def test_special_authorities_and_function_usage(ibmi: _IBMi) -> None:

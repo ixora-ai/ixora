@@ -27,7 +27,7 @@ from app.manifest import manifest_router
 from app.manifest.guard import DefinitionGuardMiddleware
 from auth.dependencies import current_principal
 from auth.principals import Principal
-from runtime.bindings import BindingsService
+from runtime.bindings import Binding, BindingsService
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle
 
 AGENT = "order-holds"
@@ -40,8 +40,8 @@ class _Unbound(BindingsService):
         super().__init__()
         self.forgotten: list[str] = []
 
-    def connection_id(self, agent_id: str, slot: str) -> None:
-        return None
+    def rows(self, agent_id: str) -> dict[str, Binding]:
+        return {}
 
     def forget_agent(self, agent_id: str) -> None:
         self.forgotten.append(agent_id)
@@ -229,7 +229,7 @@ def test_the_stored_agent_loads_with_its_slot_wiring(client, agno_db) -> None:
     assert str(agent.instructions).startswith("You manage order holds")
     deps = agent.dependencies or {}
     assert deps["ibmi_tool_profiles"]["release_hold"] == "release"
-    assert set(deps["ibmi_profiles"]) == {"inspect", "release"}
+    assert [p["name"] for p in deps["ibmi_profiles"]] == ["inspect", "release"]
     assert "release_hold:" in deps["ibmi_tools"]
     # release_hold writes, so it runs through run_write_tool, which confirms.
     tools = {getattr(tool, "name", None): tool for tool in agent.tools or []}
@@ -239,3 +239,18 @@ def test_the_stored_agent_loads_with_its_slot_wiring(client, agno_db) -> None:
     stamp = (agent.metadata or {})["ixora"]
     assert stamp["source"]["ref"] == "v1.0.0"
     assert set(stamp) == {"manifest", "managed_by", "digest", "source", "model_hint"}
+
+
+def test_unbound_slots_follow_the_manifest_order(client, agno_db) -> None:
+    body = load_bundle(ORDER_HOLDS_DIR)
+    profiles = body["manifest"]["profiles"]
+    body["manifest"]["profiles"] = {"release": profiles["release"], **profiles}
+
+    created = apply(client, body)
+
+    assert created["unbound"] == ["release", "inspect"]
+    assert created["bind_command"] == (
+        "ixora agents bind order-holds release=<connection> inspect=<connection>"
+    )
+    deps = agno_db.get_config(AGENT)["config"]["dependencies"]
+    assert [p["name"] for p in deps["ibmi_profiles"]] == ["release", "inspect"]

@@ -30,7 +30,6 @@ import hashlib
 import itertools
 import json
 import logging
-import socket
 import ssl
 import time
 from typing import Any
@@ -180,26 +179,31 @@ def certificate_fingerprint(der: bytes) -> str:
     return "sha256:" + hashlib.sha256(der).hexdigest()
 
 
-def fetch_certificate(host: str, port: int = 8076, *, timeout: float = 10.0) -> bytes:
+async def fetch_certificate(
+    host: str, port: int = 8076, *, timeout: float = 10.0
+) -> bytes:
     """The DER certificate the daemon at ``host:port`` presents, unverified.
 
     For trust on first use: the caller shows the certificate to a person, who
     decides whether to pin its fingerprint. Nothing is sent after the TLS
-    handshake.
+    handshake. ``timeout`` bounds the connect and the handshake together, so a
+    peer that answers a byte at a time cannot hold the probe open.
     """
     ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     try:
-        with (
-            socket.create_connection((host, port), timeout=timeout) as sock,
-            ctx.wrap_socket(sock, server_hostname=host) as tls,
-        ):
-            der = tls.getpeercert(binary_form=True)
-    except OSError as exc:  # also ssl.SSLError and socket timeouts
+        async with asyncio.timeout(timeout):
+            _, writer = await asyncio.open_connection(
+                host, port, ssl=ctx, server_hostname=host
+            )
+    except (OSError, TimeoutError) as exc:  # also ssl.SSLError
         raise MapepireConnectionError(
-            f"TLS connect to {host}:{port} failed: {exc}"
+            f"TLS connect to {host}:{port} failed: {str(exc) or 'timed out'}"
         ) from exc
+    tls = writer.get_extra_info("ssl_object")
+    der = tls.getpeercert(binary_form=True) if tls is not None else None
+    writer.transport.abort()  # nothing to say: no close_notify to wait for
     if not der:
         raise MapepireConnectionError(f"{host}:{port} presented no TLS certificate")
     return der

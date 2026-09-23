@@ -36,7 +36,13 @@ from connections.service import (
     SignOnFailed,
 )
 from connections.signon import SignOn
-from db.tables import connections, principals, vault_audit, vault_secrets
+from db.tables import (
+    agent_bindings,
+    connections,
+    principals,
+    vault_audit,
+    vault_secrets,
+)
 from mapepire import (
     DaemonServer,
     MapepireAuthError,
@@ -78,6 +84,9 @@ class FakeBindings:
 
     def agents_bound_to(self, connection_id: UUID) -> list[str]:
         return self.bound.get(connection_id, [])
+
+    def release_idle(self, connection_id: UUID, db: Any) -> None:
+        pass
 
 
 @pytest.fixture
@@ -471,6 +480,58 @@ def test_remove_deletes_the_row_and_the_secret_and_closes_the_pool(
     with bound_engine.connect() as db:
         assert db.execute(select(func.count()).select_from(vault_secrets)).scalar() == 0
     assert closed_pools == [f"conn:{conn.id}:v1"]
+
+
+def _bind_row(engine: Engine, agent_id: str, connection_id: UUID) -> None:
+    with engine.begin() as db:
+        db.execute(
+            insert(agent_bindings).values(
+                agent_id=agent_id, slot="default", connection_id=connection_id
+            )
+        )
+
+
+def test_remove_releases_bindings_of_agents_that_no_longer_exist(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An archived agent, or a code agent whose pack left the deployment,
+    cannot be unbound through its id any more; its binding must not hold the
+    connection for good."""
+    real = runtime.bindings.BindingsService(engine=bound_engine)
+    monkeypatch.setattr(runtime.bindings, "get_bindings_service", lambda: real)
+    monkeypatch.setattr(runtime.bindings, "stored_agent", lambda agent_id: None)
+    conn = add()
+    _bind_row(bound_engine, "pack-removed", conn.id)
+    assert real.agents_bound_to(conn.id) == []
+
+    service.remove(people["adam"], conn.name)
+
+    with bound_engine.connect() as db:
+        assert db.execute(select(agent_bindings)).all() == []
+
+
+def test_a_bind_that_lands_during_remove_is_connection_in_use(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    bindings: FakeBindings,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    conn = add()
+    # The check saw no binding; the bind committed before the delete ran.
+    _bind_row(bound_engine, "order-holds", conn.id)
+    seen = iter([[], ["order-holds"]])
+    bindings.agents_bound_to = lambda connection_id: next(seen)  # type: ignore[method-assign]
+
+    with pytest.raises(ConnectionInUse) as info:
+        service.remove(people["adam"], conn.name)
+
+    assert info.value.agent_ids == ["order-holds"]
+    assert service.get(people["adam"], conn.name).id == conn.id
 
 
 # ---------------------------------------------------------------------------

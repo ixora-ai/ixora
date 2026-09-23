@@ -132,27 +132,6 @@ def test_routes_land_before_a_root_mount() -> None:
     assert patch.status_code == 200
 
 
-def test_routes_enforce_os_security_key() -> None:
-    """Parity with agno's core router: OS_SECURITY_KEY must gate ixora's
-    routes even when its own auth middleware is off."""
-    agent_os = _os(teams=[_team("t1", _model("m1"), [])])
-    agent_os.settings = SimpleNamespace(
-        os_security_key="sekrit", authorization_enabled=False
-    )
-    client = _client(agent_os)
-
-    assert client.get("/models").status_code == 401
-    assert (
-        client.patch(
-            "/teams/t1/model", json={"model": "anthropic:claude-haiku-4-5"}
-        ).status_code
-        == 401
-    )
-    ok = client.get("/models", headers={"Authorization": "Bearer sekrit"})
-    assert ok.status_code == 200
-    assert _ids(ok) == {("m1", "Anthropic")}
-
-
 def test_set_team_model_resyncs_memory_manager() -> None:
     """Agno pins manager models at startup; the switch must re-sync them."""
     manager = SimpleNamespace(model=_model("claude-sonnet-4-6"))
