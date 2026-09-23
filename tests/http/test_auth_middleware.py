@@ -139,6 +139,21 @@ def test_none_mode_runs_every_request_as_the_local_admin(
     assert fake.asked == []
 
 
+def test_none_mode_still_knows_the_scheduler_loopback(
+    monkeypatch: pytest.MonkeyPatch, app: FastAPI, fake: FakePrincipals
+) -> None:
+    """A scheduled run is never the local user's run: it uses bindings only."""
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    app.state.internal_service_token = INTERNAL
+    client = TestClient(app)
+
+    body = client.get("/whoami", headers=_bearer(INTERNAL)).json()
+    assert (body["name"], body["user_id"]) == ("__scheduler__", None)
+    assert "admin" not in body["scopes"]
+    assert client.get("/whoami", headers=_bearer("other")).json()["name"] == "local"
+    assert fake.asked == []
+
+
 def test_none_mode_client_user_id_is_not_overridden(
     monkeypatch: pytest.MonkeyPatch, build_app: Callable[..., FastAPI]
 ) -> None:

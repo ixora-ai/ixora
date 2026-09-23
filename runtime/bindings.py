@@ -23,6 +23,11 @@ When anyone else changes the surface — an apply, a rollback, a Studio edit —
 or a run loads another version, the binding no longer covers the definition
 that runs: the slot reads as unbound until its owner binds it again. Code
 components have no stored surface; their bindings record none.
+
+A slot no binding fills runs on the *caller's* default connection when the
+agent is covered for them (:func:`runtime.agents.covered`): code-defined, or
+applied by them. :meth:`BindingsService.for_caller` shows an agent's slots as
+one caller would run them. Scheduled runs use bindings only.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, tuple_, update
@@ -48,12 +53,15 @@ from connections.service import (
 )
 from db.engine import get_engine
 from db.tables import agent_bindings, agent_wiring, connections
-from runtime.agents import StoredAgent, code_components, stored_agent
+from runtime.agents import StoredAgent, code_components, covered, stored_agent
 from vault.errors import VaultError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SLOT = "default"
+
+# What a slot's connection came from: its binding, or the caller's default.
+Via = Literal["binding", "default"]
 
 
 class AgentNotFound(LookupError):
@@ -102,21 +110,57 @@ class Binding:
 
 @dataclass(frozen=True)
 class BindResult:
-    """The agent's slots, each slot's connection after the bind, and the
-    slots this bind assigned."""
+    """The agent's slots, and the slots this bind assigned."""
 
     slots: list[Slot]
-    bindings: dict[str, Connection | None]
     assigned: list[str]
 
 
 @dataclass(frozen=True)
+class Effective:
+    """The connection a slot runs on for one caller, and why."""
+
+    connection: Connection
+    via: Via
+
+
+@dataclass(frozen=True)
+class CallerWiring:
+    """An agent's slots as one caller would run them."""
+
+    slots: list[Slot]
+    # The connection bound to each slot, ``None`` when no binding is in force.
+    bound: dict[str, Connection | None]
+    # What each slot runs on for the caller, ``None`` when nothing.
+    effective: dict[str, Effective | None]
+    # The caller's default may fill unbound slots: code agent, or theirs.
+    covered: bool
+    default: Connection | None
+
+    @property
+    def unbound(self) -> list[str]:
+        return unbound_slots(self.bound)
+
+    @property
+    def runnable(self) -> bool:
+        """Every slot runs on something for this caller."""
+        return all(self.effective.values())
+
+    @property
+    def schedulable(self) -> bool:
+        """Every slot has a binding: scheduled runs use bindings only."""
+        return not self.unbound
+
+
+@dataclass(frozen=True)
 class _Definition:
-    """What bindings are checked against: the slots, and the stored surface
-    (``None`` for a code component)."""
+    """What bindings are checked against: the slots, the stored surface
+    (``None`` for a code component), and who applied the current version."""
 
     slots: list[Slot]
     surface: str | None
+    code: bool
+    applied_by: str | None
 
 
 def bind_command(agent_id: str, slots: Sequence[str], unbound: Sequence[str]) -> str:
@@ -133,6 +177,28 @@ def bind_command(agent_id: str, slots: Sequence[str], unbound: Sequence[str]) ->
 def unbound_slots(bindings: Mapping[str, Connection | None]) -> list[str]:
     """The slots of :meth:`BindingsService.bindings` with no connection."""
     return [slot for slot, connection in bindings.items() if connection is None]
+
+
+def profiles_phrase(slots: Sequence[str]) -> str:
+    """``1 profile unbound (inspect)`` / ``2 profiles unbound (inspect, jobs)``."""
+    noun = "profile" if len(slots) == 1 else "profiles"
+    return f"{len(slots)} {noun} unbound ({', '.join(slots)})"
+
+
+def bind_fix(command: str, *, covered: bool, has_default: bool) -> str:
+    """How a refusal tells the caller to fill unbound slots: the bind command,
+    which binds them for every user of the instance, and — when their default
+    connection would run the agent but they have none — setting one. When
+    they have one that does not cover the agent, the refusal says why."""
+    fix = f"Run: {command} (a binding applies to every user of this instance)"
+    if covered and not has_default:
+        fix += " or set your default: ixora connections default <name>"
+    elif has_default and not covered:
+        fix = (
+            "Your default connection runs only the agents you applied and those "
+            f"shipped with the instance. {fix}"
+        )
+    return fix
 
 
 def stored_slots(agent: StoredAgent) -> list[Slot]:
@@ -168,11 +234,17 @@ class BindingsService:
         code = code_components(agent_id)
         if code:
             carries = any(component.carries_ibmi for component in code)
-            return _Definition([Slot(DEFAULT_SLOT, None, {})] if carries else [], None)
+            slots = [Slot(DEFAULT_SLOT, None, {})] if carries else []
+            return _Definition(slots, None, code=True, applied_by=None)
         stored = stored_agent(agent_id)
         if stored is None:
             return None
-        return _Definition(stored_slots(stored), stored.surface)
+        return _Definition(
+            stored_slots(stored),
+            stored.surface,
+            code=False,
+            applied_by=stored.applied_by,
+        )
 
     def slots(self, agent_id: str) -> list[Slot] | None:
         """The agent's profile slots; ``None`` when no agent has this id."""
@@ -195,13 +267,9 @@ class BindingsService:
     def binding(self, agent_id: str, slot: str) -> Binding | None:
         return self.rows(agent_id).get(slot)
 
-    def bindings(self, agent_id: str) -> dict[str, Connection | None]:
-        """Each declared slot and the connection bound to it, in declaration
-        order; ``None`` when unbound or its binding no longer covers the
-        agent's surface."""
-        definition = self._definition(agent_id)
-        if definition is None:
-            return {}
+    def _bound(
+        self, agent_id: str, definition: _Definition
+    ) -> dict[str, Connection | None]:
         rows = self.rows(agent_id)
         connections = get_connections_service()
         return {
@@ -213,6 +281,50 @@ class BindingsService:
             )
             for slot in definition.slots
         }
+
+    def bindings(self, agent_id: str) -> dict[str, Connection | None]:
+        """Each declared slot and the connection bound to it, in declaration
+        order; ``None`` when unbound or its binding no longer covers the
+        agent's surface."""
+        definition = self._definition(agent_id)
+        return {} if definition is None else self._bound(agent_id, definition)
+
+    def for_caller(
+        self, agent_id: str, caller: Principal | None
+    ) -> CallerWiring | None:
+        """The agent's slots as ``caller`` would run its current version:
+        each bound slot on its binding, each unbound one on the caller's
+        default connection when the agent is covered for them. ``caller`` is
+        ``None`` for a scheduled run, which uses bindings only. ``None`` when
+        no agent has this id."""
+        definition = self._definition(agent_id)
+        if definition is None:
+            return None
+        bound = self._bound(agent_id, definition)
+        default = None if caller is None else get_connections_service().default(caller)
+        is_covered = covered(
+            definition.code,
+            definition.applied_by,
+            None if caller is None else caller.name,
+        )
+        fallback = (
+            Effective(default, "default")
+            if default is not None and is_covered
+            else None
+        )
+        effective: dict[str, Effective | None] = {
+            slot: Effective(connection, "binding")
+            if connection is not None
+            else fallback
+            for slot, connection in bound.items()
+        }
+        return CallerWiring(
+            slots=definition.slots,
+            bound=bound,
+            effective=effective,
+            covered=is_covered,
+            default=default,
+        )
 
     def bind(
         self,
@@ -300,11 +412,7 @@ class BindingsService:
                         },
                     )
                 )
-        return BindResult(
-            slots=definition.slots,
-            bindings=self.bindings(agent_id),
-            assigned=list(chosen),
-        )
+        return BindResult(slots=definition.slots, assigned=list(chosen))
 
     def reconfirm(self, principal: Principal, agent_id: str, surface: str) -> None:
         """Extend the bindings of connections ``principal`` owns to ``surface``:

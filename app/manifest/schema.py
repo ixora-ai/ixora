@@ -267,6 +267,23 @@ class ApplyResult(BaseModel):
     changes: list[Change]
     warnings: list[str]
     unbound: list[str]
+    default_connection: str | None = Field(
+        description="The applier's default connection, if they have one."
+    )
+    defaulted: list[str] = Field(
+        description=(
+            "Unbound slots the applier's default connection runs for them; "
+            "other users and schedules need the bind command."
+        )
+    )
+    covered: bool = Field(
+        description=(
+            "Whether the applier's default connection may run the unbound slots "
+            "of the version that runs: they applied it. False after an "
+            "unchanged re-apply of a version someone else applied, or one that "
+            "records no author: setting a default does not make it runnable."
+        )
+    )
     bind_command: str | None
     findings: list[Finding]
     checks: list[StaticCheck]

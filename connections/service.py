@@ -13,6 +13,11 @@ revealed with the connection row's own copy of them: an edit to the row that
 redirects the password to another system, or swaps the pin for an attacker's
 certificate, makes it fail to decrypt.
 
+Each owner has at most one *default* connection. It runs the owner's own
+agents, and the code-defined ones, on profile slots no binding fills
+(:mod:`runtime.resolve`); it is never shared. The first connection an owner
+adds while they have none becomes it.
+
 Synchronous methods that sign on or close pools run the Mapepire coroutines on
 the application's event loop (where the pools live) when called from a request
 worker thread, and on a fresh loop otherwise. Do not call them from a coroutine.
@@ -36,6 +41,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from pydantic import SecretStr
 from sqlalchemy import ColumnElement, Row, delete, func, insert, select, update
+from sqlalchemy.engine import Connection as DbConnection
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -100,6 +106,10 @@ class SignOnFailed(ConnectionsError):
     ``signon_failed``). The message is the daemon's, never the password."""
 
 
+class ConnectionNotOwned(ConnectionsError):
+    """A default connection must be the caller's own (HTTP 403)."""
+
+
 class CertificateMismatch(ConnectionsError):
     """The daemon's certificate is not the pinned one (HTTP 400)."""
 
@@ -144,6 +154,8 @@ class Connection:
     updated_at: datetime
     last_checked_at: datetime | None
     last_used_at: datetime | None
+    # Whether this is its owner's default connection.
+    is_default: bool
 
     @property
     def access(self) -> str:
@@ -346,12 +358,20 @@ def _to_connection(row: Row[Any]) -> Connection:
         updated_at=row.updated_at,
         last_checked_at=row.last_checked_at,
         last_used_at=row.last_used_at,
+        is_default=row.is_default,
     )
 
 
 _ROWS = select(connections, principals.c.name.label("owner")).join(
     principals, connections.c.owner_id == principals.c.id
 )
+
+
+def _lock_owner(tx: DbConnection, owner_id: UUID) -> None:
+    """Serialize changes to one owner's default connection until ``tx`` ends."""
+    tx.execute(
+        select(principals.c.id).where(principals.c.id == owner_id).with_for_update()
+    )
 
 
 def _matching(owner: Principal, ref: str) -> ColumnElement[bool]:
@@ -473,6 +493,7 @@ class ConnectionsService:
         """Sign on through the pinned certificate, then store the connection.
 
         The default name is ``<user>@<system>``, as the IBM i reports its name.
+        While the owner has no default connection, this one becomes it.
         """
         host, port = normalize_host(host), normalize_port(port)
         user = normalize_user(user)
@@ -490,6 +511,8 @@ class ConnectionsService:
         connection_id = uuid4()
         try:
             with self._db().begin() as tx:
+                _lock_owner(tx, owner.id)
+                first = self._default_row(tx, owner.id) is None
                 secret = vault.put(
                     owner_id=owner.id,
                     kind=PASSWORD_KIND,
@@ -512,6 +535,7 @@ class ConnectionsService:
                         options=jdbc_options,
                         tls_fingerprint=pin,
                         password_secret_id=secret.id,
+                        is_default=first,
                         **_profile(info),
                     )
                 )
@@ -542,6 +566,57 @@ class ConnectionsService:
         """The connection with this id, whoever owns it: for wiring that holds
         the id (bindings), never for a caller's reference."""
         return _to_connection(self._by_id(connection_id))
+
+    @staticmethod
+    def _default_row(db: DbConnection, owner_id: UUID) -> Row[Any] | None:
+        return db.execute(
+            _ROWS.where(connections.c.owner_id == owner_id, connections.c.is_default)
+        ).one_or_none()
+
+    def default(self, owner: Principal) -> Connection | None:
+        """The owner's default connection, if they have one."""
+        with self._db().connect() as db:
+            row = self._default_row(db, owner.id)
+        return None if row is None else _to_connection(row)
+
+    def set_default(self, owner: Principal, ref: str) -> Connection:
+        """Make one of the owner's own connections their default.
+
+        ``ref`` resolves as for :meth:`get`; an admin who names another
+        owner's connection is refused: a default is never shared.
+        """
+        row = self._find(owner, ref)
+        if row.owner_id != owner.id:
+            raise ConnectionNotOwned(
+                f"Connection '{ref}' belongs to {row.owner}; your default "
+                "connection must be one of your own"
+            )
+        with self._db().begin() as tx:
+            _lock_owner(tx, owner.id)
+            # The owner's preference, not a change to the sign-on: keep updated_at.
+            tx.execute(
+                update(connections)
+                .where(connections.c.owner_id == owner.id, connections.c.is_default)
+                .values(is_default=False, updated_at=connections.c.updated_at)
+            )
+            chosen = tx.execute(
+                update(connections)
+                .where(connections.c.id == row.id)
+                .values(is_default=True, updated_at=connections.c.updated_at)
+            )
+            if chosen.rowcount != 1:
+                # Removed since it was found: keep the current default.
+                raise ConnectionNotFound(f"Connection '{ref}' not found")
+        return self.by_id(row.id)
+
+    def clear_default(self, owner: Principal) -> None:
+        """The owner has no default connection afterwards (idempotent)."""
+        with self._db().begin() as tx:
+            tx.execute(
+                update(connections)
+                .where(connections.c.owner_id == owner.id, connections.c.is_default)
+                .values(is_default=False, updated_at=connections.c.updated_at)
+            )
 
     def check(self, owner: Principal, ref: str) -> Connection:
         """Sign on again with the stored password; refresh what the IBM i reports."""
@@ -628,7 +703,8 @@ class ConnectionsService:
         agent runs on it.
 
         Bindings that run nothing — of an agent that no longer exists, or one
-        whose tools changed since it was bound — are deleted with it.
+        whose tools changed since it was bound — are deleted with it. Removing
+        the owner's default leaves them without one.
         """
         from runtime.bindings import get_bindings_service
 

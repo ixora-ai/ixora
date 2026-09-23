@@ -8,12 +8,22 @@ Both run one pipeline; diff stops before the write:
 3. ``expected_version`` given and not current → 409;
 4. same digest as the current version → ``unchanged``;
 5. apply writes a new published version through agno's component store, with
-   the git ref as its label (unless another version holds it) and the commit
-   as its notes;
+   the git ref as its label (unless another version holds it), the commit as
+   its notes, and the applier's name in its stamp (``metadata.ixora.
+   applied_by``: not part of the digest, so an identical re-apply by someone
+   else is ``unchanged`` and keeps the author);
 6. classify the changes against the current definition;
-7. report the unbound slots, static checks of the bound slots' tools, and —
-   for bound slots whose authority changed, and on the first apply —
-   authority findings from the connection's user profile.
+7. report the unbound slots, static checks of the slots' tools, and — for
+   slots whose authority changed, and on the first apply — authority findings
+   from the connection's user profile.
+
+The applier authors what they apply, so their default connection runs its
+unbound slots for them (:func:`runtime.agents.covered`): those slots are
+reported as ``defaulted``, and checked through that connection — it is the
+applier's own. Other users and schedules still need the bind command. An
+unchanged apply writes nothing, so the running version keeps its author; when
+that is someone else (or no one), ``covered`` is false and a warning says the
+applier's default does not run it.
 
 A binding covers the definition its owner consented to (:mod:`runtime.bindings`).
 An apply by a connection's owner extends that owner's bindings to what it
@@ -39,7 +49,12 @@ from app.manifest.compile import DEFINITION_KEY, Compiled, compile_bundle
 from app.manifest.diff import authority_slots, classify
 from app.manifest.schema import ApplyResult, Bundle, Change, StaticCheck
 from auth.principals import Principal
-from connections.service import ConnectionTarget, get_connections_service
+from connections.service import (
+    Connection,
+    ConnectionsError,
+    ConnectionTarget,
+    get_connections_service,
+)
 from db import get_postgres_db
 from runtime.agents import (
     code_components,
@@ -49,6 +64,7 @@ from runtime.agents import (
 )
 from runtime.authority import check_slots
 from runtime.bindings import bind_command, get_bindings_service
+from vault.errors import VaultError
 
 Action = Literal["created", "updated", "unchanged"]
 
@@ -82,8 +98,9 @@ class _Current:
     digest: str | None = None
     definition: dict[str, Any] | None = None
     labels: frozenset[str] = frozenset()
-    # The surface of the version that runs now.
+    # The surface of the version that runs now, and who applied it.
     surface: str | None = None
+    applied_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -95,8 +112,10 @@ class _Outcome:
     previous_label: str | None
     changes: list[Change]
     authority_slots: set[str]
-    # The surface of the version current after the apply (or a diff's would-be).
+    # The surface of the version current after the apply (or a diff's would-be),
+    # and who applied that version.
     surface: str
+    applied_by: str | None
 
 
 def _load_current(db: Any, agent_id: str) -> _Current:
@@ -139,13 +158,21 @@ def _load_current(db: Any, agent_id: str) -> _Current:
         definition=config.get(DEFINITION_KEY),
         labels=labels,
         surface=definition_surface(config),
+        applied_by=stamp.get("applied_by"),
     )
 
 
 def _write(
-    db: Any, compiled: Compiled, current: _Current, label: str | None, notes: str | None
+    db: Any,
+    compiled: Compiled,
+    current: _Current,
+    label: str | None,
+    notes: str | None,
+    applied_by: str,
 ) -> int:
-    config = compiled.config
+    metadata = compiled.config["metadata"]
+    stamp = {**metadata["ixora"], "applied_by": applied_by}
+    config = {**compiled.config, "metadata": {**metadata, "ixora": stamp}}
     try:
         if not current.exists:
             _, row = db.create_component_with_config(
@@ -175,7 +202,9 @@ def _write(
     return int(row["version"])
 
 
-def _decide(compiled: Compiled, bundle: Bundle, write: bool) -> _Outcome:
+def _decide(
+    compiled: Compiled, bundle: Bundle, principal: Principal, write: bool
+) -> _Outcome:
     db = get_postgres_db()
     current = _load_current(db, compiled.agent_id)
     expected = bundle.expected_version
@@ -200,16 +229,27 @@ def _decide(compiled: Compiled, bundle: Bundle, write: bool) -> _Outcome:
             [],
             set(),
             current.surface or definition_surface(compiled.config),
+            current.applied_by,
         )
     ref = bundle.source.ref
     label = ref if ref and ref not in current.labels else None
     version = (
-        _write(db, compiled, current, label, bundle.source.commit) if write else None
+        _write(db, compiled, current, label, bundle.source.commit, principal.name)
+        if write
+        else None
     )
     surface = definition_surface(compiled.config)
     if not current.exists:
         return _Outcome(
-            "created", version, None, label, None, [], set(compiled.slots), surface
+            "created",
+            version,
+            None,
+            label,
+            None,
+            [],
+            set(compiled.slots),
+            surface,
+            principal.name,
         )
     previous = current.definition or {}
     return _Outcome(
@@ -221,12 +261,18 @@ def _decide(compiled: Compiled, bundle: Bundle, write: bool) -> _Outcome:
         classify(previous, compiled.definition),
         authority_slots(previous, compiled.definition),
         surface,
+        principal.name,
     )
 
 
 @dataclass(frozen=True)
 class _Wiring:
     unbound: list[str]
+    # The applier's default connection, and the unbound slots it runs for them.
+    default: Connection | None
+    defaulted: list[str]
+    # The applier authors the version that runs: a default of theirs runs it.
+    covered: bool
     targets: dict[str, ConnectionTarget]
     notes: list[StaticCheck]
     warnings: list[str]
@@ -237,13 +283,16 @@ def _note(slot: str, message: str) -> StaticCheck:
 
 
 def _wiring(
-    principal: Principal, compiled: Compiled, surface: str, *, resolve: bool
+    principal: Principal, compiled: Compiled, outcome: _Outcome, *, resolve: bool
 ) -> _Wiring:
-    """Which slots stay bound once ``principal`` applies ``compiled`` and, when
-    ``resolve``, the targets of those the caller may run checks through."""
+    """Which slots stay bound once ``principal`` applies ``compiled``, which
+    unbound ones their default connection runs, and, when ``resolve``, the
+    targets of the slots the caller may run checks through."""
+    surface = outcome.surface
     service = get_bindings_service()
     rows = service.rows(compiled.agent_id)
     connections = get_connections_service()
+    default = connections.default(principal)
     unbound: list[str] = []
     checkable: list[str] = []
     notes: list[StaticCheck] = []
@@ -271,6 +320,19 @@ def _wiring(
                     f"checks skipped: {connection.name} belongs to {connection.owner}",
                 )
             )
+    # An unchanged apply writes nothing: the running version keeps its author.
+    authored = outcome.applied_by == principal.name
+    defaulted = list(unbound) if default is not None and authored else []
+    if unbound and not authored:
+        author = (
+            f"was applied by {outcome.applied_by}"
+            if outcome.applied_by
+            else "records no author"
+        )
+        warnings.append(
+            f"the running version {author}, so your default connection does "
+            "not run its unbound profiles"
+        )
     targets: dict[str, ConnectionTarget] = {}
     if resolve and checkable:
         targets, unusable = service.targets(compiled.agent_id, checkable)
@@ -278,7 +340,29 @@ def _wiring(
             _note(slot, f"checks skipped: the bound connection is unusable: {reason}")
             for slot, reason in unusable.items()
         ]
-    return _Wiring(unbound, targets, notes, warnings)
+    if resolve and default is not None and defaulted:
+        try:
+            target = connections.target(default.id, agent_id=compiled.agent_id)
+        except (ConnectionsError, VaultError) as exc:
+            notes += [
+                _note(
+                    slot,
+                    f"checks skipped: your default connection {default.name} "
+                    f"is unusable: {exc}",
+                )
+                for slot in defaulted
+            ]
+        else:
+            targets |= dict.fromkeys(defaulted, target)
+            notes += [
+                _note(
+                    slot,
+                    f"profile '{slot}' is not bound: checked through your "
+                    f"default connection {default.name}",
+                )
+                for slot in defaulted
+            ]
+    return _Wiring(unbound, default, defaulted, authored, targets, notes, warnings)
 
 
 async def run(
@@ -296,10 +380,10 @@ async def run(
     compiled = await asyncio.to_thread(
         compile_bundle, bundle, scoped_user_id=scoped_user_id
     )
-    outcome = await asyncio.to_thread(_decide, compiled, bundle, write)
+    outcome = await asyncio.to_thread(_decide, compiled, bundle, principal, write)
     changed = outcome.action != "unchanged"
     wiring = await asyncio.to_thread(
-        _wiring, principal, compiled, outcome.surface, resolve=changed
+        _wiring, principal, compiled, outcome, resolve=changed
     )
     if write:
         await asyncio.to_thread(
@@ -312,7 +396,9 @@ async def run(
     findings = []
     if changed:
         checks += await static_checks(
-            compiled.definition, wiring.targets, wiring.unbound
+            compiled.definition,
+            wiring.targets,
+            [slot for slot in wiring.unbound if slot not in wiring.defaulted],
         )
         profiles = compiled.definition["profiles"]
         findings = await check_slots(
@@ -333,6 +419,9 @@ async def run(
         changes=outcome.changes,
         warnings=[*compiled.warnings, *wiring.warnings],
         unbound=wiring.unbound,
+        default_connection=None if wiring.default is None else wiring.default.name,
+        defaulted=wiring.defaulted,
+        covered=wiring.covered,
         bind_command=(
             bind_command(compiled.agent_id, compiled.slots, wiring.unbound)
             if wiring.unbound

@@ -28,6 +28,7 @@ from connections.service import (
     ConnectionInUse,
     ConnectionNameTaken,
     ConnectionNotFound,
+    ConnectionNotOwned,
     InvalidConnection,
     SignOnFailed,
 )
@@ -58,6 +59,7 @@ def _connection(name: str = "ohinspect@acmedev", owner: str = "adam") -> Connect
         updated_at=NOW,
         last_checked_at=NOW,
         last_used_at=None,
+        is_default=True,
     )
 
 
@@ -68,6 +70,7 @@ class FakeService:
     )
     error: Exception | None = None
     connections: list[Connection] = field(default_factory=lambda: [_connection()])
+    has_default: bool = True
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
         self.calls.append((method, args, kwargs))
@@ -100,6 +103,17 @@ class FakeService:
 
     def remove(self, owner: Principal, ref: str) -> None:
         self._record("remove", owner, ref)
+
+    def default(self, owner: Principal) -> Connection | None:
+        self._record("default", owner)
+        return self.connections[0] if self.has_default else None
+
+    def set_default(self, owner: Principal, ref: str) -> Connection:
+        self._record("set_default", owner, ref)
+        return self.connections[0]
+
+    def clear_default(self, owner: Principal) -> None:
+        self._record("clear_default", owner)
 
 
 class _As:
@@ -176,6 +190,7 @@ def test_add_passes_the_password_as_a_secret_and_never_returns_it(
     assert response.status_code == 201
     body = response.json()
     assert body["name"] == "ohinspect@acmedev"
+    assert body["is_default"] is True  # the first connection became the default
     assert "bound_agents" not in body
     assert "hunter2" not in response.text
     [(method, (owner,), kwargs)] = fake.calls
@@ -267,6 +282,7 @@ def test_list_adds_bound_agents(client: TestClient, fake: FakeService) -> None:
     [row] = response.json()
     assert row["bound_agents"] == ["order-holds"]
     assert row["special_authorities"] == ["*JOBCTL"]
+    assert row["is_default"] is True
     assert fake.calls == [("list", (ADAM,), {"all_owners": False})]
 
 
@@ -378,4 +394,77 @@ def test_every_route_needs_a_principal(
     assert response.json()["error_id"] == "authentication_required"
     assert anonymous.post("/connections/probe", json={"host": "h"}).status_code == 401
     assert anonymous.delete("/connections/x").status_code == 401
+    assert fake.calls == []
+
+
+# --------------------------------------------------------------------------
+# /connections:default
+# --------------------------------------------------------------------------
+
+
+def test_default_is_read_set_and_cleared(client: TestClient, fake: FakeService) -> None:
+    got = client.get("/connections:default")
+    assert got.status_code == 200
+    assert (got.json()["name"], got.json()["is_default"]) == ("ohinspect@acmedev", True)
+
+    put = client.put("/connections:default", json={"connection": "ohinspect@acmedev"})
+    assert put.status_code == 200
+    assert put.json()["name"] == "ohinspect@acmedev"
+
+    cleared = client.delete("/connections:default")
+    assert cleared.status_code == 204
+    assert fake.calls == [
+        ("default", (ADAM,), {}),
+        ("set_default", (ADAM, "ohinspect@acmedev"), {}),
+        ("clear_default", (ADAM,), {}),
+    ]
+
+
+def test_no_default_is_404(client: TestClient, fake: FakeService) -> None:
+    fake.has_default = False
+    response = client.get("/connections:default")
+    assert response.status_code == 404
+    assert response.json() == {
+        "detail": "You have no default connection. Set one: "
+        "ixora connections default <name>",
+        "error_id": "no_default_connection",
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "error_id"),
+    [
+        (ConnectionNotOwned("belongs to eve"), 403, "connection_not_owned"),
+        (ConnectionNotFound("Connection 'x' not found"), 404, "connection_not_found"),
+    ],
+)
+def test_set_default_refusals(
+    client: TestClient, fake: FakeService, error: Exception, status: int, error_id: str
+) -> None:
+    fake.error = error
+    response = client.put("/connections:default", json={"connection": "eve/x"})
+    assert response.status_code == status
+    assert response.json() == {"detail": str(error), "error_id": error_id}
+
+
+@pytest.mark.parametrize("body", [{}, {"connection": ""}, {"connection": "x", "y": 1}])
+def test_set_default_validates_the_body(
+    client: TestClient, fake: FakeService, body: dict[str, Any]
+) -> None:
+    response = client.put("/connections:default", json=body)
+    assert response.status_code == 422
+    assert response.json()["error_id"] == "invalid_request"
+    assert fake.calls == []
+
+
+def test_default_routes_need_a_principal(
+    client_as: Callable[[Principal | None], TestClient], fake: FakeService
+) -> None:
+    anonymous = client_as(None)
+    assert anonymous.get("/connections:default").status_code == 401
+    assert (
+        anonymous.put("/connections:default", json={"connection": "x"}).status_code
+        == 401
+    )
+    assert anonymous.delete("/connections:default").status_code == 401
     assert fake.calls == []

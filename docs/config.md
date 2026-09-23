@@ -215,5 +215,5 @@ These are written to `~/.ixora/.env` by `ixora stack install` and are **not** us
 6. Document it in this file.
 
 ### Which IBM i user runs a tool call?
-- The user profile of the connection bound to the calling agent's profile slot. Each principal adds its own connections (`ixora connections add`) and binds them (`ixora agents bind`); only a connection's owner may bind it. An agent with an unbound slot refuses to run (`409 profile_unbound`). See [`agent-runtime/`](agent-runtime/).
+- The user profile of the connection bound to the calling agent's profile slot. Each principal adds its own connections (`ixora connections add`) and binds them (`ixora agents bind`); only a connection's owner may bind it. A principal's default connection runs their own and code-defined agents on slots no binding fills; any other unbound slot refuses to run (`409 profile_unbound`). See [`agent-runtime/`](agent-runtime/).
 - **ixora-cli multi-system**: one api container per stack instance, each with its own database, vault key, and admin token.

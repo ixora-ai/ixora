@@ -8,8 +8,9 @@ Every failure path produces the same nested shape:
 ``{ok: False, command, error: {code, message, details?}, meta?, ixora}``.
 ``ixora.source`` is one of the :class:`Source` members. Once a call has
 resolved the connection it runs on, its envelope — success or failure —
-carries ``meta.ran_as`` (``USER@SYSTEM``) and ``meta.connection`` (the
-connection's name).
+carries ``meta.ran_as`` (``USER@SYSTEM``), ``meta.connection`` (the
+connection's name), and ``meta.via`` (``binding`` or ``default``: the slot's
+binding, or the caller's default connection).
 """
 
 from __future__ import annotations

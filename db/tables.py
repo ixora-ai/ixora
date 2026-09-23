@@ -6,7 +6,8 @@ bindings and model overrides). UUID primary keys are generated in Python so a
 row's id is known before its INSERT: the vault binds each ciphertext to its
 row id.
 
-:func:`ensure_ixora_tables` creates the schema and every table; it runs at boot
+:func:`ensure_ixora_tables` creates the schema and every table, and adds the
+columns later releases introduced to an existing database; it runs at boot
 from :func:`db.migrate.migrate_databases`.
 """
 
@@ -16,11 +17,13 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     LargeBinary,
     MetaData,
@@ -28,12 +31,13 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.engine import Engine
-from sqlalchemy.schema import CreateSchema
+from sqlalchemy.schema import CreateColumn, CreateIndex, CreateSchema
 
 SCHEMA = "ixora"
 
@@ -151,7 +155,17 @@ connections = Table(
     _updated_at(),
     Column("last_checked_at", DateTime(timezone=True)),
     Column("last_used_at", DateTime(timezone=True)),
+    # The owner's default connection: it runs the owner's own agents (and
+    # code agents) on slots no binding fills. One per owner.
+    Column("is_default", Boolean, nullable=False, server_default=false()),
     UniqueConstraint("owner_id", "name", name="connections_owner_name_key"),
+)
+
+connections_owner_default = Index(
+    "connections_owner_default_key",
+    connections.c.owner_id,
+    unique=True,
+    postgresql_where=connections.c.is_default,
 )
 
 agent_bindings = Table(
@@ -188,8 +202,27 @@ agent_wiring = Table(
 )
 
 
+# Added to a table after its first release, oldest first. ``create_all``
+# creates missing tables but never alters one that exists, so each is added in
+# place (idempotent): an existing database keeps its rows.
+_LATE_COLUMNS = (agent_bindings.c.surface, connections.c.is_default)
+_LATE_INDEXES = (connections_owner_default,)
+
+
 def ensure_ixora_tables(engine: Engine) -> None:
-    """Create the ``ixora`` schema and any of its tables that do not exist."""
+    """Create the ``ixora`` schema and any of its tables that do not exist,
+    then add the late columns and indexes an older database lacks."""
     with engine.begin() as conn:
         conn.execute(CreateSchema(SCHEMA, if_not_exists=True))
         ixora_metadata.create_all(conn)
+        preparer = conn.dialect.identifier_preparer
+        for column in _LATE_COLUMNS:
+            spec = CreateColumn(column).compile(dialect=conn.dialect)
+            conn.execute(
+                text(
+                    f"ALTER TABLE {preparer.format_table(column.table)} "
+                    f"ADD COLUMN IF NOT EXISTS {spec}"
+                )
+            )
+        for index in _LATE_INDEXES:
+            conn.execute(CreateIndex(index, if_not_exists=True))

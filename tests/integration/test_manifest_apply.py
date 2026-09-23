@@ -3,14 +3,15 @@
 Drives what ``ixora agents apply | diff | versions | rollback`` do over HTTP
 and checks what lands in agno's component store: a published version per
 changed definition, labels from git refs, compare-and-set, rollback, the
-definition guard on agno's own edit routes, and the stored agent loading with
-its slot wiring. Bindings are another unit's; they are faked as "nothing
+definition guard on agno's own edit routes, who applied each version, and the
+stored agent loading with its slot wiring. Bindings are another unit's; they are faked as "nothing
 bound" here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -21,12 +22,14 @@ from agno.os.routers.components import get_components_router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import app._agent_load  # noqa: F401  — installs the from_dict patch
 import app.manifest.apply as apply_mod
 import app.manifest.guard as guard_mod
 from app.manifest import manifest_router
 from app.manifest.guard import DefinitionGuardMiddleware
 from auth.dependencies import current_principal
 from auth.principals import Principal
+from runtime.agents import AUTHOR_KEY, ixora_metadata
 from runtime.bindings import Binding, BindingsService
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle
 
@@ -66,16 +69,20 @@ def bindings(monkeypatch) -> _Unbound:
 
 
 @pytest.fixture
-def client(agno_db, bindings) -> Iterator[TestClient]:  # type: ignore[no-untyped-def]
+def caller() -> SimpleNamespace:
+    """Who applies; tests may swap the principal."""
+    return SimpleNamespace(principal=Principal(id=uuid4(), name="adam", role="member"))
+
+
+@pytest.fixture
+def client(agno_db, bindings, caller) -> Iterator[TestClient]:  # type: ignore[no-untyped-def]
     from registry import create_registry
 
     app = FastAPI()
     app.include_router(manifest_router)
     app.include_router(get_components_router(os_db=agno_db, registry=create_registry()))
     app.add_middleware(DefinitionGuardMiddleware)
-    app.dependency_overrides[current_principal] = lambda: Principal(
-        id=uuid4(), name="adam", role="member"
-    )
+    app.dependency_overrides[current_principal] = lambda: caller.principal
     with TestClient(app) as test_client:
         yield test_client
 
@@ -238,7 +245,76 @@ def test_the_stored_agent_loads_with_its_slot_wiring(client, agno_db) -> None:
     # stays in the stored config only.
     stamp = (agent.metadata or {})["ixora"]
     assert stamp["source"]["ref"] == "v1.0.0"
-    assert set(stamp) == {"manifest", "managed_by", "digest", "source", "model_hint"}
+    assert set(stamp) == {
+        "manifest",
+        "managed_by",
+        "digest",
+        "source",
+        "model_hint",
+        "applied_by",
+    }
+    # Coverage reads who applied it from what the load stamped.
+    assert deps[AUTHOR_KEY] == "adam"
+
+
+def _author(agno_db: Any, version: int | None = None) -> Any:
+    config = agno_db.get_config(AGENT, version=version)["config"]
+    return ixora_metadata(config).get("applied_by")
+
+
+def test_each_version_names_who_applied_it(client, agno_db, caller) -> None:
+    apply(client, load_bundle(ORDER_HOLDS_DIR))
+    assert _author(agno_db) == "adam"
+    assert agno_db.get_component(AGENT)["metadata"]["ixora"]["applied_by"] == "adam"
+
+    # An identical apply by eve writes nothing: v1 stays adam's.
+    caller.principal = Principal(id=uuid4(), name="eve", role="member")
+    same = apply(client, load_bundle(ORDER_HOLDS_DIR, ref="main", commit="beef"))
+    assert (same["action"], same["version"]) == ("unchanged", 1)
+    assert _author(agno_db) == "adam"
+
+    changed = apply(client, edited("main", "c0ffee"))
+    assert (changed["action"], changed["version"]) == ("updated", 2)
+    assert (_author(agno_db), _author(agno_db, 1)) == ("eve", "adam")
+
+
+def test_only_manifest_apply_writes_the_stamp(client, agno_db) -> None:
+    """The stamp decides whose default connection runs an agent: agno's own
+    component routes refuse to write it."""
+    stamp = {"ixora": {"managed_by": "manifest", "applied_by": "adam"}}
+    config = {"name": "Forged", "instructions": "x", "metadata": stamp}
+    forged = client.post(
+        "/components",
+        json={
+            "name": "Forged",
+            "component_id": AGENT,
+            "component_type": "agent",
+            "config": config,
+            "stage": "published",
+        },
+    )
+    assert (forged.status_code, forged.json()["error_id"]) == (400, "metadata_reserved")
+    assert agno_db.get_component(AGENT) is None
+
+    created = client.post(
+        "/components",
+        json={
+            "name": "Studio-made",
+            "component_id": AGENT,
+            "component_type": "agent",
+            "config": {"name": "Studio-made", "instructions": "x"},
+            "stage": "published",
+        },
+    )
+    assert created.status_code == 201, created.text
+    restamped = client.post(
+        f"/components/{AGENT}/configs", json={"config": config, "stage": "published"}
+    )
+    assert (restamped.status_code, restamped.json()["error_id"]) == (
+        400,
+        "metadata_reserved",
+    )
+    assert _author(agno_db) is None
 
 
 def test_unbound_slots_follow_the_manifest_order(client, agno_db) -> None:

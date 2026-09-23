@@ -4,12 +4,17 @@ Every route needs a principal. Members see and change their own connections;
 admins also reach others' as ``<owner>/<name>`` and list everyone's with
 ``?all=true``. Passwords go in and never come out.
 
+``/connections:default`` reads (``GET``), sets (``PUT {"connection": ref}``),
+and clears (``DELETE``) the caller's own default connection; the first
+connection a principal adds while they have none becomes it.
+
 Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use) or
 ``expected``/``actual`` (certificate mismatch); listing everyone's
 connections without the admin role is ``admin_required`` (403). A stored
 password that no longer decrypts (its row was edited outside ixora, or its key
 left the keyring) is ``credential_unreadable`` (409): remove the connection and
-add it again.
+add it again. No default is ``no_default_connection`` (404); another owner's
+connection as the default is ``connection_not_owned`` (403).
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from connections.service import (
     ConnectionInUse,
     ConnectionNameTaken,
     ConnectionNotFound,
+    ConnectionNotOwned,
     InvalidConnection,
     SignOnFailed,
     get_connections_service,
@@ -42,6 +48,7 @@ from vault import VaultError, VaultUnavailable
 _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     InvalidConnection: (422, "invalid_connection"),
     ConnectionNotFound: (404, "connection_not_found"),
+    ConnectionNotOwned: (403, "connection_not_owned"),
     ConnectionNameTaken: (409, "connection_name_taken"),
     ConnectionInUse: (409, "connection_in_use"),
     SignOnFailed: (400, "signon_failed"),
@@ -106,6 +113,12 @@ class AddBody(BaseModel):
     options: dict[str, str] | None = None
 
 
+class DefaultBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    connection: str = Field(min_length=1, description="Connection name or id.")
+
+
 class UpdateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -138,7 +151,8 @@ async def probe_certificate(body: ProbeBody) -> CertificateInfo:
 def add_connection(
     body: AddBody, principal: Principal = Depends(current_principal)
 ) -> Connection:
-    """Sign on through the pinned certificate and store the connection."""
+    """Sign on through the pinned certificate and store the connection; it
+    becomes the caller's default when they have none (``is_default``)."""
     return get_connections_service().add(
         principal,
         host=body.host,
@@ -166,6 +180,38 @@ def list_connections(
     return [
         _with_agents(conn) for conn in service.list(principal, all_owners=all_owners)
     ]
+
+
+@connections_router.get(":default", response_model=Connection)
+def get_default_connection(
+    principal: Principal = Depends(current_principal),
+) -> Connection:
+    """The caller's default connection."""
+    default = get_connections_service().default(principal)
+    if default is None:
+        raise ApiError(
+            404,
+            "no_default_connection",
+            "You have no default connection. Set one: ixora connections default <name>",
+        )
+    return default
+
+
+@connections_router.put(":default", response_model=Connection)
+def set_default_connection(
+    body: DefaultBody, principal: Principal = Depends(current_principal)
+) -> Connection:
+    """Make one of the caller's own connections their default."""
+    return get_connections_service().set_default(principal, body.connection)
+
+
+@connections_router.delete(":default", status_code=204)
+def clear_default_connection(
+    principal: Principal = Depends(current_principal),
+) -> Response:
+    """Leave the caller without a default connection (idempotent)."""
+    get_connections_service().clear_default(principal)
+    return Response(status_code=204)
 
 
 @connections_router.post("/{ref:path}/check", response_model=Connection)

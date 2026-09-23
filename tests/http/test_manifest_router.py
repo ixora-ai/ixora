@@ -72,11 +72,19 @@ class _Bindings(BindingsService):
 
 
 class _Connections:
-    """``by_id`` / ``target`` for the wiring and ``query`` for PARSE_STATEMENT."""
+    """``by_id`` / ``target`` / ``default`` for the wiring and ``query`` for
+    PARSE_STATEMENT."""
 
     def __init__(self) -> None:
         self.broken: set[UUID] = set()
         self.owners: dict[UUID, str] = {}
+        self.defaults: dict[str, UUID] = {}
+
+    def default(self, owner: Principal) -> Any:
+        connection_id = self.defaults.get(owner.name)
+        if connection_id is None:
+            return None
+        return SimpleNamespace(id=connection_id, name=f"{owner.name}@acmedev")
 
     def by_id(self, connection_id: UUID) -> Any:
         return SimpleNamespace(
@@ -196,6 +204,9 @@ def test_apply_creates_the_folder_agent(client, db) -> None:
         "changes": [],
         "warnings": [],
         "unbound": ["inspect", "release"],
+        "default_connection": None,
+        "defaulted": [],
+        "covered": True,
         "bind_command": (
             "ixora agents bind order-holds inspect=<connection> release=<connection>"
         ),
@@ -223,6 +234,12 @@ def test_apply_creates_the_folder_agent(client, db) -> None:
     assert kwargs["notes"] == "3f9c2e1"
     assert kwargs["metadata"]["ixora"]["managed_by"] == "manifest"
     assert kwargs["config"]["ixora_definition"]["id"] == "order-holds"
+    # Who applied it is stamped on the version, outside the digest.
+    assert kwargs["config"]["metadata"]["ixora"]["applied_by"] == "adam"
+    assert kwargs["metadata"]["ixora"]["applied_by"] == "adam"
+    compiled = compile_bundle(Bundle.model_validate(body))
+    assert kwargs["config"]["metadata"]["ixora"]["digest"] == compiled.digest
+    assert "applied_by" not in compiled.config["metadata"]["ixora"]
 
 
 def test_diff_answers_like_apply_without_writing(client, db) -> None:
@@ -425,6 +442,137 @@ def test_checks_run_only_through_the_callers_own_connections(
     caller.principal = Principal(id=uuid4(), name="root", role="admin")
     client.post("/manifests:diff", json=body)
     assert [slot for slot, _ in wiring.checked] == ["inspect", "release"]
+
+
+# --------------------------------------------------------------------------
+# the applier's default connection
+# --------------------------------------------------------------------------
+
+
+def _note(slot: str, message: str) -> dict[str, Any]:
+    return {"tool": None, "slot": slot, "level": "note", "message": message}
+
+
+@pytest.mark.parametrize("path", ["/manifests:apply", "/manifests:diff"])
+def test_the_appliers_default_runs_and_checks_unbound_slots(
+    client, db, wiring, path
+) -> None:
+    """J1 with a default: runnable for adam at once; others need the bind."""
+    wiring.connections.defaults["adam"] = uuid4()
+
+    result = client.post(path, json=load_bundle(ORDER_HOLDS_DIR)).json()
+
+    assert result["unbound"] == ["inspect", "release"]
+    assert result["bind_command"] == (
+        "ixora agents bind order-holds inspect=<connection> release=<connection>"
+    )
+    assert result["default_connection"] == "adam@acmedev"
+    assert result["defaulted"] == ["inspect", "release"]
+    # Checked through adam's own default: static checks and authority.
+    assert result["checks"][:2] == [
+        _note(
+            "inspect",
+            "profile 'inspect' is not bound: checked through your default "
+            "connection adam@acmedev",
+        ),
+        _note(
+            "release",
+            "profile 'release' is not bound: checked through your default "
+            "connection adam@acmedev",
+        ),
+    ]
+    assert not any(
+        "its tools were not checked" in c["message"] for c in result["checks"]
+    )
+    assert [slot for slot, _ in wiring.checked] == ["inspect", "release"]
+    assert [f["slot"] for f in result["findings"]] == ["inspect", "release"]
+
+
+def test_a_bound_slot_keeps_its_binding_beside_the_default(client, wiring) -> None:
+    wiring.connections.defaults["adam"] = uuid4()
+    wiring.bindings.bound = {"inspect": uuid4()}
+    result = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_DIR)).json()
+    assert (result["unbound"], result["defaulted"]) == (["release"], ["release"])
+
+
+def test_an_unusable_default_skips_the_checks(client, wiring) -> None:
+    default = wiring.connections.defaults["adam"] = uuid4()
+    wiring.connections.broken.add(default)
+
+    result = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_DIR)).json()
+
+    assert result["defaulted"] == ["inspect", "release"]
+    assert result["checks"] == [
+        _note(
+            slot,
+            "checks skipped: your default connection adam@acmedev is unusable: "
+            f"connection {default} not found",
+        )
+        for slot in ("inspect", "release")
+    ]
+    assert wiring.checked == []
+
+
+def test_an_unchanged_apply_keeps_the_author(client, db, wiring) -> None:
+    """eve applied the running version; adam's identical re-apply writes
+    nothing, so it stays eve's and adam's default does not run it."""
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    db.get_config.return_value["config"]["metadata"]["ixora"]["applied_by"] = "eve"
+    wiring.connections.defaults["adam"] = uuid4()
+
+    result = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR)).json()
+
+    assert result["action"] == "unchanged"
+    assert (result["default_connection"], result["defaulted"]) == (
+        "adam@acmedev",
+        [],
+    )
+    assert result["covered"] is False
+    assert result["unbound"] == ["inspect", "release"]
+    assert result["warnings"] == [
+        "the running version was applied by eve, so your default connection "
+        "does not run its unbound profiles"
+    ]
+    db.upsert_config.assert_not_called()
+
+    # Its author's re-apply is unchanged too, and her default runs it.
+    wiring.connections.defaults["eve"] = uuid4()
+    eve = Principal(id=uuid4(), name="eve", role="member")
+    client.app.dependency_overrides[current_principal] = lambda: eve
+    result = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR)).json()
+    assert (result["action"], result["defaulted"]) == (
+        "unchanged",
+        ["inspect", "release"],
+    )
+    assert result["covered"] is True
+    assert result["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    ("author", "warning"),
+    [
+        (None, "the running version records no author"),
+        ("eve", "the running version was applied by eve"),
+    ],
+)
+def test_without_a_default_an_unchanged_apply_says_a_default_would_not_help(
+    client, db, author: str | None, warning: str
+) -> None:
+    """adam has no default: setting one does not make a version he did not
+    apply runnable for him, so the result must not point him at it."""
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    stamp = db.get_config.return_value["config"]["metadata"]["ixora"]
+    stamp.pop("applied_by", None)
+    if author is not None:
+        stamp["applied_by"] = author
+
+    result = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR)).json()
+
+    assert (result["action"], result["default_connection"]) == ("unchanged", None)
+    assert result["covered"] is False
+    assert result["warnings"] == [
+        f"{warning}, so your default connection does not run its unbound profiles"
+    ]
 
 
 def test_model_warning_is_reported(client) -> None:

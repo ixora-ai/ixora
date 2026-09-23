@@ -15,12 +15,13 @@ What this module owns:
    YAML tools (``run_tool`` / ``run_write_tool``) validated against their
    ``parameters`` spec (:func:`validate_tool_parameters`) and bound from their
    ``statement`` with ``:name`` markers converted to positional ``?`` binds.
-2. **Target** — the stored connection bound to the calling agent's profile
-   slot (:func:`runtime.resolve.resolve_target`): its pinned server, JDBC
+2. **Target** — the stored connection the calling agent's profile slot
+   resolves to for the run's caller (:func:`runtime.resolve.resolve_target`):
+   its binding, else the caller's default connection. Its pinned server, JDBC
    options, and ``access`` mode, which sets the lexical read-only gate.
 3. **QueryResult → Envelope** — success/failure normalized to the shared
    shape, stamped with the connection that ran it (``meta.ran_as``,
-   ``meta.connection``).
+   ``meta.connection``) and how it was chosen (``meta.via``).
 
 SECURITY: no value is ever interpolated into SQL here — every caller-supplied
 value travels as a bind parameter. The only string assembly is of fixed SQL
@@ -53,6 +54,7 @@ from mapepire import (
     QueryResult,
     get_pool,
 )
+from runtime.bindings import Via
 from runtime.resolve import NoProfile, ShadowedAgent, UnboundProfile, resolve_target
 from vault.errors import VaultError
 
@@ -542,11 +544,12 @@ class MapepireBackend(IBMiBackend):
         sql, binds = built
         try:
             # Database reads and, on a cache miss, a vault reveal: off the loop.
-            target = await asyncio.to_thread(
+            resolved = await asyncio.to_thread(
                 resolve_target,
                 agent,
                 server_tool if label in _YAML_TOOL_LABELS else None,
                 run_id=getattr(run_context, "run_id", None),
+                user_id=getattr(run_context, "user_id", None),
             )
         except NoProfile as exc:
             return _error_envelope(
@@ -560,6 +563,7 @@ class MapepireBackend(IBMiBackend):
             return _error_envelope(
                 label, RUNTIME_CONNECTION_UNAVAILABLE, str(exc), source=Source.RUNTIME
             )
+        target = resolved.target
         # Read-only floor on the SQL that will actually run (the raw statement
         # for ``run_sql``, the bound YAML statement for the YAML tools — an
         # agent's inline YAML is not curated), unless the connection's JDBC
@@ -567,9 +571,9 @@ class MapepireBackend(IBMiBackend):
         if label in _GATED_LABELS and target.access != "all":
             err = require_read_only_sql(sql, allow_call=target.access == "read call")
             if err is not None:
-                return _stamp_connection(err.to_envelope(label), target)
+                return _stamp_connection(err.to_envelope(label), target, resolved.via)
         envelope = await self._execute(server_tool, params, label, sql, binds, target)
-        return _stamp_connection(envelope, target)
+        return _stamp_connection(envelope, target, resolved.via)
 
     async def _execute(
         self,
@@ -654,11 +658,15 @@ class MapepireBackend(IBMiBackend):
         )
 
 
-def _stamp_connection(envelope: Envelope, target: ConnectionTarget) -> Envelope:
-    """Record which user profile, on which system, through which connection, ran it."""
+def _stamp_connection(
+    envelope: Envelope, target: ConnectionTarget, via: Via
+) -> Envelope:
+    """Record which user profile, on which system, through which connection
+    (the slot's binding, or the caller's default), ran it."""
     meta = envelope.setdefault("meta", {})
     meta["ran_as"] = f"{target.user}@{target.system_name or target.server.host}"
     meta["connection"] = target.name
+    meta["via"] = via
     return envelope
 
 

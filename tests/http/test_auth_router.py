@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -17,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import auth.middleware as middleware
+import auth.router as router_mod
 from auth.principals import (
     IssuedToken,
     Principal,
@@ -86,8 +88,26 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakePrincipals:
     return principals
 
 
+class FakeConnections:
+    """``default`` by owner name: the name of each owner's default connection."""
+
+    def __init__(self) -> None:
+        self.defaults: dict[str, str] = {}
+
+    def default(self, owner: Principal) -> Any:
+        name = self.defaults.get(owner.name)
+        return None if name is None else SimpleNamespace(name=name)
+
+
 @pytest.fixture
-def client(fake: FakePrincipals) -> Iterator[TestClient]:
+def connections(monkeypatch: pytest.MonkeyPatch) -> FakeConnections:
+    fake = FakeConnections()
+    monkeypatch.setattr(router_mod, "get_connections_service", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def client(fake: FakePrincipals, connections: FakeConnections) -> Iterator[TestClient]:
     app = FastAPI()
     app.include_router(auth_router)
     app.add_middleware(middleware.IxoraAuthMiddleware)
@@ -130,7 +150,16 @@ def test_me_shows_the_presented_token(
             "prefix": info.prefix,
             "expires_at": _iso(NOW + timedelta(days=90)),
         },
+        "default_connection": None,
     }
+
+
+def test_me_names_the_callers_default_connection(
+    client: TestClient, connections: FakeConnections, member: dict[str, str]
+) -> None:
+    connections.defaults["bob"] = "bob@acmedev"
+    response = client.get("/auth/me", headers=member)
+    assert response.json()["default_connection"] == "bob@acmedev"
 
 
 def test_me_in_none_mode_is_the_local_admin(
@@ -140,7 +169,12 @@ def test_me_in_none_mode_is_the_local_admin(
 
     response = client.get("/auth/me")
 
-    assert response.json() == {"name": "local", "role": "admin", "token": None}
+    assert response.json() == {
+        "name": "local",
+        "role": "admin",
+        "token": None,
+        "default_connection": None,
+    }
 
 
 def test_me_needs_a_token(client: TestClient) -> None:

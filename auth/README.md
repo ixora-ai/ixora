@@ -68,7 +68,7 @@ ixora tokens create --user alice [--role member|admin] [--expires-in-days N | --
 
 | Route | Who | Result |
 |---|---|---|
-| `GET /auth/me` | anyone | `{name, role, token: {id, label, prefix, expires_at} \| null}` |
+| `GET /auth/me` | anyone | `{name, role, token: {id, label, prefix, expires_at} \| null, default_connection: name \| null}` |
 | `POST /auth/tokens` `{user, role?, label?, expires_in_days?}` | admin | `201 {token, id, user, role, prefix, expires_at}`. Creates the user (role `member` by default) if it does not exist. A role different from an existing user's, or a disabled user, is `409 principal_conflict`. `expires_in_days: null` never expires. |
 | `GET /auth/tokens?user=` | admin | Token metadata, never tokens or hashes. |
 | `DELETE /auth/tokens/{id}` | admin, or the token's own principal | `204`. `404 token_not_found` for a token the caller may not see. |
@@ -101,7 +101,8 @@ the app at startup. The middleware admits that call as the synthetic principal
 scopes. The run is attributed to the schedule's owner, taken from the
 `X-Schedule-Owner` header. The owner must still be an active principal;
 otherwise the run is refused with `401`. An unowned schedule runs
-unattributed.
+unattributed. Under `IXORA_AUTH=none` the loopback is `__scheduler__` too,
+not `local`: a scheduled run uses bindings only, never a default connection.
 
 ## Module layout
 

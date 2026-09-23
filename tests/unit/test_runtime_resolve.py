@@ -1,31 +1,45 @@
-"""Which slot a tool call runs under, and the connection that resolves to."""
+"""Which slot a tool call runs under, and the connection that resolves to:
+the slot's binding, else the caller's default connection when the agent is
+covered for them, else a refusal naming the fixes."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from agno.agent import Agent
+from agno.team import Team
 
 import runtime.resolve as resolve_mod
-from runtime.agents import SURFACE_KEY
+from auth.context import current_principal
+from auth.middleware import SCHEDULER_PRINCIPAL
+from auth.principals import LOCAL_PRINCIPAL, Principal
+from runtime.agents import AUTHOR_KEY, SURFACE_KEY
 from runtime.bindings import Binding, Slot
 from runtime.resolve import (
     NoProfile,
     ShadowedAgent,
     UnboundProfile,
     resolve_target,
+    run_caller,
     tool_slot,
 )
 
-AGENT = SimpleNamespace(
+ADAM = Principal(id=uuid4(), name="adam", role="member")
+EVE = Principal(id=uuid4(), name="eve", role="member")
+
+AGENT = Agent(
     id="order-holds",
     dependencies={
         "ibmi_tool_profiles": {"release_hold": "release", "list_holds": "inspect"},
         "ibmi_default_profile": "inspect",
-        SURFACE_KEY: "s1",  # stamped by agno's load (app._agent_load)
+        # Stamped by agno's load (app._agent_load).
+        SURFACE_KEY: "s1",
+        AUTHOR_KEY: "adam",
     },
 )
 
@@ -77,6 +91,13 @@ class _Bindings:
 class _Connections:
     def __init__(self) -> None:
         self.calls: list[tuple[UUID, str | None, str | None]] = []
+        self.defaults: dict[str, UUID] = {}
+        self.asked: list[str] = []
+
+    def default(self, owner: Principal) -> Any:
+        self.asked.append(owner.name)
+        connection_id = self.defaults.get(owner.name)
+        return None if connection_id is None else SimpleNamespace(id=connection_id)
 
     def target(
         self,
@@ -100,6 +121,24 @@ class _Engine:
         yield SimpleNamespace(execute=self.statements.append)
 
 
+class _Principals:
+    def __init__(self, *principals: Principal) -> None:
+        self.by_name = {p.name: p for p in principals}
+
+    def get(self, name: str) -> Principal | None:
+        return self.by_name.get(name)
+
+
+@contextmanager
+def _as(principal: Principal) -> Iterator[None]:
+    """Run inside a request the auth middleware resolved to ``principal``."""
+    token = current_principal.set(principal)
+    try:
+        yield
+    finally:
+        current_principal.reset(token)
+
+
 @pytest.fixture
 def wired(monkeypatch: pytest.MonkeyPatch) -> tuple[UUID, _Connections, _Engine]:
     release = uuid4()
@@ -109,6 +148,9 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> tuple[UUID, _Connections, _Engine]
     monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: bindings)
     monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [])
     monkeypatch.setattr(resolve_mod, "get_connections_service", lambda: connections)
+    monkeypatch.setattr(
+        resolve_mod, "get_principal_service", lambda: _Principals(ADAM, EVE)
+    )
     monkeypatch.setattr(resolve_mod, "get_engine", lambda: engine)
     monkeypatch.setattr(resolve_mod, "_last_touched", {})
     return release, connections, engine
@@ -118,29 +160,164 @@ def test_resolves_the_connection_bound_to_the_tools_slot(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
     release, connections, _ = wired
-    target = resolve_target(AGENT, "release_hold", run_id="run-1")
-    assert target.connection_id == release
+    connections.defaults["adam"] = uuid4()
+    resolved = resolve_target(AGENT, "release_hold", run_id="run-1", user_id="adam")
+    assert resolved.target.connection_id == release
+    assert resolved.via == "binding"
     assert connections.calls == [(release, "order-holds", "run-1")]
+    assert connections.asked == []  # a binding wins; no default is looked up
 
 
-def test_an_unbound_slot_names_the_bind_command(
+def test_an_unbound_slot_runs_on_the_authors_default(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    _, connections, _ = wired
+    mine = connections.defaults["adam"] = uuid4()
+    resolved = resolve_target(AGENT, "list_holds", run_id="run-1", user_id="adam")
+    assert (resolved.target.connection_id, resolved.via) == (mine, "default")
+    assert connections.calls == [(mine, "order-holds", "run-1")]
+
+
+def test_a_code_agent_runs_on_any_callers_default(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, connections, _ = wired
+    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
+    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
+    eves = connections.defaults["eve"] = uuid4()
+    code_agent = SimpleNamespace(id="ibmi-agent", dependencies=None)
+    with _as(EVE):
+        resolved = resolve_target(code_agent, None, user_id="eve")
+    assert (resolved.target.connection_id, resolved.via) == (eves, "default")
+
+
+def test_a_stale_binding_falls_back_to_the_authors_default(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    """The binding covers another surface: not in force, so the default runs."""
+    _, connections, _ = wired
+    mine = connections.defaults["adam"] = uuid4()
+    newer = Agent(
+        id="order-holds", dependencies={**AGENT.dependencies, SURFACE_KEY: "s2"}
+    )
+    resolved = resolve_target(newer, "release_hold", user_id="adam")
+    assert (resolved.target.connection_id, resolved.via) == (mine, "default")
+
+
+def test_someone_elses_agent_never_runs_on_your_default(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    _, connections, _ = wired
+    connections.defaults["eve"] = uuid4()
+    with pytest.raises(UnboundProfile) as info:
+        resolve_target(AGENT, "list_holds", user_id="eve")
+    assert str(info.value) == (
+        "order-holds: profile 'inspect' is not bound. Your default connection "
+        "runs only the agents you applied and those shipped with the instance. "
+        "Run: ixora agents bind order-holds inspect=<connection> (a binding "
+        "applies to every user of this instance)"
+    )
+    assert connections.calls == []
+
+
+def test_an_unstamped_agent_is_nobodys(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    """A Studio agent (or an object agno did not load) names no author."""
+    _, connections, _ = wired
+    connections.defaults["adam"] = uuid4()
+    studio = SimpleNamespace(id="studio", dependencies={SURFACE_KEY: "s1"})
+    with pytest.raises(UnboundProfile, match="runs only the agents you applied"):
+        resolve_target(studio, None, user_id="adam")
+
+
+def test_a_stored_team_cannot_claim_an_author(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    """A team leader's tools run with the team as the caller. Its config
+    dependencies are whatever its writer set: claiming adam as author (and a
+    bound surface) runs on neither adam's default nor the binding."""
+    _, connections, _ = wired
+    connections.defaults["adam"] = uuid4()
+    team = Team.from_dict(
+        {"name": "t", "members": [], "dependencies": dict(AGENT.dependencies)}
+    )
+    team.id = "order-holds"
+    for tool in ("list_holds", "release_hold"):
+        with pytest.raises(UnboundProfile):
+            resolve_target(team, tool, user_id="adam")
+    assert connections.calls == []
+
+
+def test_an_unbound_slot_names_both_fixes_when_you_have_no_default(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
     with pytest.raises(UnboundProfile) as info:
-        resolve_target(AGENT, "list_holds")
+        resolve_target(AGENT, "list_holds", user_id="adam")
     assert (info.value.agent_id, info.value.slot) == ("order-holds", "inspect")
     assert str(info.value) == (
         "order-holds: profile 'inspect' is not bound. "
-        "Run: ixora agents bind order-holds inspect=<connection>"
+        "Run: ixora agents bind order-holds inspect=<connection> (a binding "
+        "applies to every user of this instance) or set your default: "
+        "ixora connections default <name>"
     )
     assert wired[1].calls == []
+
+
+def test_scheduled_runs_never_use_a_default(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    """The schedule's owner is the run's user_id; the loopback is the caller."""
+    _, connections, _ = wired
+    connections.defaults["adam"] = uuid4()
+    with _as(SCHEDULER_PRINCIPAL), pytest.raises(UnboundProfile) as info:
+        resolve_target(AGENT, "list_holds", user_id="adam")
+    assert str(info.value) == (
+        "order-holds: profile 'inspect' is not bound. Scheduled runs use "
+        "bindings only. Run: ixora agents bind order-holds inspect=<connection>"
+    )
+    assert connections.asked == [] and connections.calls == []
+
+
+def test_the_caller_is_the_principal_the_runs_user_id_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups: list[str] = []
+
+    class _Lookup(_Principals):
+        def get(self, name: str) -> Principal | None:
+            lookups.append(name)
+            return super().get(name)
+
+    monkeypatch.setattr(resolve_mod, "get_principal_service", lambda: _Lookup(EVE))
+    with _as(ADAM):
+        assert run_caller("adam") is ADAM  # the request's own principal
+        assert lookups == []
+        assert run_caller("eve") == EVE
+        assert run_caller("ghost") is None  # unknown or disabled
+        assert run_caller(None) is None
+    assert run_caller("eve") == EVE  # no request context: looked up
+    with _as(SCHEDULER_PRINCIPAL):
+        assert run_caller("adam") is None
+
+
+def test_the_caller_is_always_local_without_auth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IXORA_AUTH=none: the client controls user_id, so it never picks a caller."""
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    with _as(LOCAL_PRINCIPAL):
+        assert run_caller("eve") == LOCAL_PRINCIPAL
+        assert run_caller(None) == LOCAL_PRINCIPAL
+    with _as(SCHEDULER_PRINCIPAL):
+        assert run_caller("local") is None
 
 
 def test_a_binding_covers_only_the_surface_it_was_bound_to(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
     """Another version, or an object agno did not load, runs on no binding."""
-    other = SimpleNamespace(
+    other = Agent(
         id="order-holds", dependencies={**AGENT.dependencies, SURFACE_KEY: "s2"}
     )
     unstamped = SimpleNamespace(
@@ -150,6 +327,7 @@ def test_a_binding_covers_only_the_surface_it_was_bound_to(
         with pytest.raises(UnboundProfile, match="bound to another definition"):
             resolve_target(agent, "release_hold")
     assert wired[1].calls == []
+    assert wired[1].asked == []  # no user_id: no caller, so no default
 
 
 def test_a_stored_component_shadowing_a_code_id_is_refused(

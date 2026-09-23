@@ -1,4 +1,5 @@
-"""Bindings and model overrides on real Postgres: the wiring that persists.
+"""Bindings and model overrides on real Postgres: the wiring that persists,
+and what each slot runs on for a caller (their default connection).
 
 Principals, stored passwords, and connections are inserted as rows (the
 connections service owns creating them for real); agents are real agno
@@ -24,7 +25,7 @@ import runtime.models as models_mod
 import runtime.resolve as resolve_mod
 from agents.tools.ibmi import IBMiToolkit
 from auth.principals import Principal
-from connections.service import ConnectionNotFound
+from connections.service import ConnectionNotFound, ConnectionsService
 from db.tables import (
     agent_bindings,
     agent_wiring,
@@ -33,6 +34,7 @@ from db.tables import (
     vault_secrets,
 )
 from runtime.agents import (
+    AUTHOR_KEY,
     SURFACE_KEY,
     definition_surface,
     register_code_components,
@@ -186,7 +188,8 @@ def test_bind_persists_by_connection_id(
 
     result = service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
 
-    inspect = result.bindings["inspect"]
+    bound = service.bindings("order-holds")
+    inspect = bound["inspect"]
     assert inspect is not None
     assert (inspect.id, inspect.owner, inspect.user) == (
         world.inspect,
@@ -194,7 +197,7 @@ def test_bind_persists_by_connection_id(
         "OHINSPECT",
     )
     assert inspect.special_authorities == ["*JOBCTL"]
-    assert result.bindings["release"] is None
+    assert bound["release"] is None
     assert result.assigned == ["inspect"]
     assert _unbound(service, "order-holds") == ["release"]
     assert service.rows("order-holds")["inspect"].connection_id == world.inspect
@@ -397,7 +400,7 @@ def test_resolving_a_call_touches_last_used_but_not_updated(
         ).scalar_one()
 
     agent = _loaded(world.manifest_config, "order-holds")
-    assert resolve_target(agent, None) is target
+    assert resolve_target(agent, None).target is target
 
     with bound_engine.connect() as db:
         row = db.execute(
@@ -414,7 +417,7 @@ def test_resolving_a_call_touches_last_used_but_not_updated(
 # ---------------------------------------------------------------------------
 
 
-def _loaded(config: dict[str, Any], agent_id: str) -> SimpleNamespace:
+def _loaded(config: dict[str, Any], agent_id: str) -> Agent:
     """A stand-in for the agent agno loads from ``config``: its dependencies
     carry the surface the load hook stamps (``app._agent_load``)."""
     dependencies = {
@@ -422,7 +425,7 @@ def _loaded(config: dict[str, Any], agent_id: str) -> SimpleNamespace:
         **(config.get("dependencies") or {}),
         SURFACE_KEY: definition_surface(config),
     }
-    return SimpleNamespace(id=agent_id, dependencies=dependencies)
+    return Agent(id=agent_id, dependencies=dependencies)
 
 
 @pytest.fixture
@@ -467,7 +470,7 @@ def test_a_surface_change_by_another_unbinds_the_owners_slot(
     service = world.service
     service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
     bound = _loaded(world.manifest_config, "order-holds")
-    assert resolve_target(bound, None) is resolving
+    assert resolve_target(bound, None).target is resolving
 
     # Instructions are content: the binding still covers the definition.
     _publish(agno_db, {**world.manifest_config, "instructions": "Be terse."})
@@ -492,7 +495,7 @@ def test_a_surface_change_by_another_unbinds_the_owners_slot(
     # The owner applying it reconfirms: their binding covers it again.
     service.reconfirm(world.adam, "order-holds", definition_surface(widened))
     assert _unbound(service, "order-holds") == ["release"]
-    assert resolve_target(_loaded(widened, "order-holds"), None) is resolving
+    assert resolve_target(_loaded(widened, "order-holds"), None).target is resolving
 
 
 def test_another_version_does_not_run_on_the_binding(
@@ -531,6 +534,21 @@ def test_the_load_hook_stamps_the_loaded_surface(world: SimpleNamespace) -> None
     assert agent.deep_copy().dependencies[SURFACE_KEY] == definition_surface(forged)
 
 
+def test_the_load_hook_stamps_who_applied_the_loaded_version(
+    world: SimpleNamespace,
+) -> None:
+    agent = Agent.from_dict(_applied_by(world.manifest_config, "adam"))
+    assert agent.dependencies[AUTHOR_KEY] == "adam"
+    assert agent.deep_copy().dependencies[AUTHOR_KEY] == "adam"
+
+    # A config cannot name its author through dependencies: only the stamp.
+    forged = {
+        **world.manifest_config,
+        "dependencies": {"ibmi_profiles": PROFILES, AUTHOR_KEY: "adam"},
+    }
+    assert AUTHOR_KEY not in Agent.from_dict(forged).dependencies
+
+
 def test_a_stored_component_cannot_run_on_a_code_components_binding(
     world: SimpleNamespace, components: Any, resolving: Any
 ) -> None:
@@ -538,7 +556,7 @@ def test_a_stored_component_cannot_run_on_a_code_components_binding(
     register_code_components([], [SimpleNamespace(members=[member])], [])
     world.service.bind(world.adam, "sysadmin-member", {None: "ohinspect@acmedev"})
     code_call = SimpleNamespace(id="sysadmin-member", dependencies=None)
-    assert resolve_target(code_call, None) is resolving
+    assert resolve_target(code_call, None).target is resolving
 
     shadow = {"model": MODEL, "tools": IBMI_TOOLS}
     components("sysadmin-member", shadow)
@@ -573,3 +591,126 @@ def test_a_slot_held_by_another_principal_is_theirs_to_rebind(
     root = _connection(bound_engine, world.admin, "root@acmedev", "QSECOFR")
     service.bind(world.admin, "order-holds", {"inspect": "root@acmedev"})
     assert service.agents_bound_to(root) == ["order-holds"]
+
+
+# ---------------------------------------------------------------------------
+# Defaults: what a slot runs on for one caller
+# ---------------------------------------------------------------------------
+
+
+def _applied_by(config: dict[str, Any], name: str) -> dict[str, Any]:
+    """``config`` as manifest apply writes it for ``name``."""
+    stamp = {**config["metadata"]["ixora"], "applied_by": name}
+    return {**config, "metadata": {**config["metadata"], "ixora": stamp}}
+
+
+def _make_default(db: Engine, connection_id: UUID) -> None:
+    with db.begin() as tx:
+        tx.execute(
+            update(connections)
+            .where(connections.c.id == connection_id)
+            .values(is_default=True)
+        )
+
+
+def _effective(view: Any) -> dict[str, tuple[str, str] | None]:
+    return {
+        slot: None if e is None else (e.connection.name, e.via)
+        for slot, e in view.effective.items()
+    }
+
+
+def test_the_callers_default_fills_the_slots_of_agents_they_applied(
+    world: SimpleNamespace, agno_db: Any, bound_engine: Engine
+) -> None:
+    service = world.service
+    service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    # adam applies an instructions change: same surface, his stamp.
+    _publish(agno_db, _applied_by(world.manifest_config, "adam"))
+    _make_default(bound_engine, world.release)
+    _make_default(bound_engine, world.eves)
+
+    mine = service.for_caller("order-holds", world.adam)
+    assert mine is not None
+    assert _effective(mine) == {
+        "inspect": ("ohinspect@acmedev", "binding"),
+        "release": ("ohrelease@acmedev", "default"),
+    }
+    assert (mine.covered, mine.runnable, mine.schedulable) == (True, True, False)
+    assert mine.unbound == ["release"]
+
+    # eve has a default too, but did not apply order-holds.
+    eves = service.for_caller("order-holds", world.eve)
+    assert eves is not None and eves.default is not None
+    assert (eves.default.name, eves.covered, eves.runnable) == (
+        "eve@acmedev",
+        False,
+        False,
+    )
+    assert _effective(eves)["release"] is None
+
+    # A scheduled run has no caller: bindings only.
+    scheduled = service.for_caller("order-holds", None)
+    assert scheduled is not None and _effective(scheduled)["release"] is None
+    assert service.for_caller("nope", world.adam) is None
+
+
+def test_a_studio_agent_is_nobodys_and_a_code_agent_everyones(
+    world: SimpleNamespace, bound_engine: Engine
+) -> None:
+    _make_default(bound_engine, world.eves)
+    studio = world.service.for_caller("studio-agent", world.eve)
+    assert studio is not None and _effective(studio) == {"default": None}
+
+    member = Agent(id="sysadmin-member", name="Member", tools=[IBMiToolkit()])
+    register_code_components([member], [], [])
+    code = world.service.for_caller("sysadmin-member", world.eve)
+    assert code is not None
+    assert _effective(code) == {"default": ("eve@acmedev", "default")}
+    assert (code.runnable, code.schedulable) == (True, False)
+
+
+def test_a_call_runs_on_its_callers_default_end_to_end(
+    world: SimpleNamespace,
+    agno_db: Any,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loaded agent's author stamp, the run's user_id, and the caller's
+    default row decide the connection; no binding is involved."""
+    real = ConnectionsService(engine=bound_engine)
+    opened: list[UUID] = []
+
+    def target(connection_id: UUID, **_: Any) -> Any:
+        opened.append(connection_id)
+        return SimpleNamespace(connection_id=connection_id)
+
+    monkeypatch.setattr(
+        resolve_mod,
+        "get_connections_service",
+        lambda: SimpleNamespace(default=real.default, target=target),
+    )
+    monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: world.service)
+    monkeypatch.setattr(resolve_mod, "_touch_last_used", lambda connection_id: None)
+    config = _applied_by(
+        {
+            **world.manifest_config,
+            "dependencies": {
+                "ibmi_profiles": PROFILES,
+                "ibmi_default_profile": "release",
+            },
+        },
+        "adam",
+    )
+    _publish(agno_db, config)
+    _make_default(bound_engine, world.inspect)
+    _make_default(bound_engine, world.eves)
+    agent = Agent.from_dict(config)
+    agent.id = "order-holds"  # agno sets the id after from_dict returns
+
+    resolved = resolve_target(agent, None, user_id="adam")
+    assert (resolved.target.connection_id, resolved.via) == (world.inspect, "default")
+
+    with pytest.raises(UnboundProfile, match="runs only the agents you applied"):
+        resolve_target(agent, None, user_id="eve")
+    assert opened == [world.inspect]

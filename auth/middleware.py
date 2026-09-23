@@ -11,6 +11,8 @@ agno's scheduler fires a schedule by calling this server's own run endpoint over
 loopback with the internal service token agno stamps on the app at startup. That
 call runs as the synthetic ``__scheduler__`` principal and is attributed to the
 schedule's owner (``X-Schedule-Owner``), who must still be an active principal.
+Under ``none`` it runs as ``__scheduler__`` too, with ``user_id`` left to agno:
+a scheduled run is never a person's run (it uses bindings only).
 
 For agno, the middleware sets ``request.state.authenticated``, ``user_id`` (the
 principal's name, which owns sessions and memories), ``scopes``, and
@@ -88,6 +90,24 @@ def _unauthorized(error_id: str, detail: str) -> _Refusal:
     return _Refusal(401, error_id, detail, {"WWW-Authenticate": "Bearer"})
 
 
+def _bearer(headers: Headers) -> str | None:
+    """The bearer token of the request, if it carries one."""
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    token = token.strip()
+    return token if scheme.lower() == "bearer" and token else None
+
+
+def _internal(scope: Scope, token: str | None) -> bool:
+    """Whether ``token`` is the internal service token agno's scheduler sends."""
+    app = scope.get("app")
+    internal = getattr(getattr(app, "state", None), "internal_service_token", None)
+    return (
+        token is not None
+        and bool(internal)
+        and hmac.compare_digest(token.encode(), str(internal).encode())
+    )
+
+
 class IxoraAuthMiddleware:
     """Authenticate each HTTP request and WebSocket handshake (see module docs).
 
@@ -112,7 +132,11 @@ class IxoraAuthMiddleware:
             await self.app(scope, receive, send)
             return
         if self._mode == "none":
-            caller: _Caller | _Refusal = _Caller(LOCAL_PRINCIPAL, [ADMIN_SCOPE], None)
+            caller: _Caller | _Refusal = (
+                _Caller(SCHEDULER_PRINCIPAL, list(INTERNAL_SERVICE_SCOPES), None)
+                if _internal(scope, _bearer(Headers(scope=scope)))
+                else _Caller(LOCAL_PRINCIPAL, [ADMIN_SCOPE], None)
+            )
         elif _exempt(scope, self._exempt_paths):
             await self.app(scope, receive, send)
             return
@@ -137,9 +161,8 @@ class IxoraAuthMiddleware:
 
     async def _authenticate(self, scope: Scope) -> _Caller | _Refusal:
         headers = Headers(scope=scope)
-        scheme, _, token = headers.get("authorization", "").partition(" ")
-        token = token.strip()
-        if scheme.lower() != "bearer" or not token:
+        token = _bearer(headers)
+        if token is None:
             return _unauthorized(
                 "authentication_required",
                 "Authorization: Bearer <access token> required",
@@ -151,9 +174,7 @@ class IxoraAuthMiddleware:
         if refusal := self._rate_limited(f"ip:{ip}", where):
             return refusal
 
-        app = scope.get("app")
-        internal = getattr(getattr(app, "state", None), "internal_service_token", None)
-        if internal and hmac.compare_digest(token.encode(), str(internal).encode()):
+        if _internal(scope, token):
             return await self._scheduler(headers, where)
 
         principal = await run_in_threadpool(self._principals.authenticate, token)

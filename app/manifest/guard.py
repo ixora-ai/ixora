@@ -14,6 +14,13 @@ Rollback (``…/set-current``) and delete stay allowed. After a successful
 ``DELETE /agents/{id}`` does (``app.agents_builder_router``), so the
 connections they held can be removed.
 
+``metadata.ixora`` — the stamp that says a manifest defines a component and
+who applied each version, which decides whose default connection may run it
+(:func:`runtime.agents.covered`) — is written only by ``POST
+/manifests:apply``. Those routes and ``POST /components`` are refused with 400
+``metadata_reserved`` when the body carries it, in the component's
+``metadata`` or its config's.
+
 Paths match with any mount prefix (``app.multi_main`` mounts AgentOS
 instances under their own paths).
 """
@@ -26,6 +33,7 @@ import re
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.asgi import buffered, json_object
 from app.errors import ApiError
 from db import get_postgres_db
 from runtime.agents import code_components, is_manifest_managed
@@ -33,6 +41,7 @@ from runtime.bindings import get_bindings_service
 
 logger = logging.getLogger(__name__)
 
+_COMPONENTS = re.compile(r"/components/?$")
 _COMPONENT_PATH = re.compile(
     r"/components/(?P<id>[^/]+)(?P<rest>/configs(?:/[^/]+)?)?/?$"
 )
@@ -53,6 +62,19 @@ def forget_bindings(agent_id: str) -> None:
         logger.exception("Could not forget the bindings of deleted agent %r", agent_id)
 
 
+def _stamps(body: bytes) -> bool:
+    """Whether a component or config write body sets ``metadata.ixora``."""
+    request = json_object(body)
+    if request is None:
+        return False
+    return any(
+        isinstance(part, dict)
+        and isinstance(metadata := part.get("metadata"), dict)
+        and "ixora" in metadata
+        for part in (request, request.get("config"))
+    )
+
+
 def _managed(component_id: str) -> bool:
     component = get_postgres_db().get_component(component_id)
     return component is not None and is_manifest_managed(component.get("metadata"))
@@ -63,23 +85,45 @@ class DefinitionGuardMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        match = (
-            _COMPONENT_PATH.search(scope["path"]) if scope["type"] == "http" else None
-        )
-        if match is None:
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        component_id, rest, method = match["id"], match["rest"], scope["method"]
+        path, method = scope["path"], scope["method"]
+        match = _COMPONENT_PATH.search(path)
+        if match is None:
+            if method == "POST" and _COMPONENTS.search(path):
+                await self._write(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+            return
+        component_id, rest = match["id"], match["rest"]
         if method == "DELETE" and rest is None:
             await self._delete(component_id, scope, receive, send)
             return
         edits = method == "PATCH" or (method == "POST" and rest == "/configs")
-        if edits and await asyncio.to_thread(_managed, component_id):
+        if not edits:
+            await self.app(scope, receive, send)
+            return
+        if await asyncio.to_thread(_managed, component_id):
             response = ApiError(
                 409,
                 "definition_managed",
                 f"'{component_id}' is defined by a manifest; "
                 "change it with ixora agents apply.",
+            ).response()
+            await response(scope, receive, send)
+            return
+        await self._write(scope, receive, send)
+
+    async def _write(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass a component or config write on, unless it sets the stamp."""
+        body, receive = await buffered(receive)
+        if _stamps(body):
+            response = ApiError(
+                400,
+                "metadata_reserved",
+                "metadata.ixora is written only by ixora agents apply; "
+                "remove it from the request.",
             ).response()
             await response(scope, receive, send)
             return

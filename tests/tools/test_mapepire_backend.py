@@ -1,7 +1,8 @@
 """Tests for the Mapepire execution backend (agents/tools/ibmi/backends/mapepire.py).
 
 No socket is opened: ``resolve_target`` is monkeypatched to return a canned
-:class:`ConnectionTarget` (recording the agent and tool it was asked about),
+:class:`ConnectionTarget` (recording the agent, tool, run, and user it was
+asked about),
 and ``get_pool`` with a recorder that captures the ``(sql, binds)`` the
 backend produced and replays a canned ``QueryResult`` (or raises). The toolkit
 prologue is exercised through ``IBMiToolkit()`` so gate → backend → Envelope
@@ -49,7 +50,8 @@ from mapepire import (
     MapepireTimeoutError,
     QueryResult,
 )
-from runtime.resolve import NoProfile, ShadowedAgent, UnboundProfile
+from runtime.bindings import Via
+from runtime.resolve import NoProfile, Resolved, ShadowedAgent, UnboundProfile
 from vault.errors import VaultUnavailable
 
 AGENT = SimpleNamespace(id="order-holds", dependencies=None)
@@ -115,16 +117,22 @@ class _Resolver:
 
     def __init__(self) -> None:
         self.target = TARGET
+        self.via: Via = "binding"
         self.raises: Exception | None = None
-        self.calls: list[tuple[Any, str | None, str | None]] = []
+        self.calls: list[tuple[Any, str | None, str | None, str | None]] = []
 
     def __call__(
-        self, agent: Any, tool_name: str | None, *, run_id: str | None = None
-    ) -> ConnectionTarget:
-        self.calls.append((agent, tool_name, run_id))
+        self,
+        agent: Any,
+        tool_name: str | None,
+        *,
+        run_id: str | None = None,
+        user_id: str | None = None,
+    ) -> Resolved:
+        self.calls.append((agent, tool_name, run_id, user_id))
         if self.raises is not None:
             raise self.raises
-        return self.target
+        return Resolved(self.target, self.via)
 
 
 @pytest.fixture
@@ -433,9 +441,12 @@ async def test_builtins_resolve_the_default_slot_yaml_tools_their_own(
 ) -> None:
     await _toolkit().list_schemas()
     await _toolkit(toolsets=["application_services"]).run_tool(
-        "list_commands", {}, run_context=SimpleNamespace(run_id="r-1")
+        "list_commands", {}, run_context=SimpleNamespace(run_id="r-1", user_id="adam")
     )
-    assert resolver.calls == [(AGENT, None, None), (AGENT, "list_commands", "r-1")]
+    assert resolver.calls == [
+        (AGENT, None, None, None),
+        (AGENT, "list_commands", "r-1", "adam"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -459,7 +470,11 @@ async def test_client_errors_map_to_envelopes(
     assert not env.ok
     assert env.error_code == code
     assert env["ixora"]["source"] == source
-    assert env["meta"] == {"ran_as": "OHINSPECT@ACMEDEV", "connection": TARGET.name}
+    assert env["meta"] == {
+        "ran_as": "OHINSPECT@ACMEDEV",
+        "connection": TARGET.name,
+        "via": "binding",
+    }
     if code == "SQL_ERROR":
         assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}
     if code == RUNTIME_MAPEPIRE_AUTH_FAILED:
@@ -484,6 +499,16 @@ async def test_success_meta_records_who_ran_it(pool: _FakePool) -> None:
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
     assert env["meta"]["ran_as"] == "OHINSPECT@ACMEDEV"
     assert env["meta"]["connection"] == "ohinspect@acmedev"
+    assert env["meta"]["via"] == "binding"
+
+
+async def test_meta_records_a_call_run_on_the_callers_default(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    resolver.via = "default"
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.ok
+    assert env["meta"]["via"] == "default"
 
 
 async def test_ran_as_falls_back_to_the_host(

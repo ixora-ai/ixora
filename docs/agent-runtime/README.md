@@ -12,7 +12,8 @@ ixora CLI ──Bearer ixp_…──▶ API
                              ├─ connections (sign-on, TLS pin)  connections/
                              ├─ bindings, model wiring, guards  runtime/
                              ├─ manifest v2 apply/diff          app/manifest/
-                             └─ IBMiToolkit ─▶ connection bound to the tool's slot ─▶ IBM i
+                             └─ IBMiToolkit ─▶ the tool slot's connection ─▶ IBM i
+                                               (its binding, else the caller's default)
 ```
 
 ## Model
@@ -22,10 +23,11 @@ ixora CLI ──Bearer ixp_…──▶ API
 | principal | A named user of the instance, `admin` or `member` | `ixora.principals` |
 | access token | `ixp_…`, shown once, stored as SHA-256 | `ixora.access_tokens` |
 | connection | One IBM i system + user profile + stored password + JDBC options + pinned certificate, owned by a principal | `ixora.connections`, password in `ixora.vault_secrets` |
+| default connection | At most one per principal, never shared: it runs that principal's own agents (the versions they applied) and code-defined agents on slots no binding fills. The first connection a principal adds becomes it | `ixora.connections.is_default` |
 | profile (slot) | The authority a set of an agent's tools needs, declared in the manifest with `requires` (guidance) | manifest → component config |
-| binding | Slot → connection, and the tool surface (tools, statements, slot of each) its owner agreed to run. Only the connection's owner can bind it or replace it (or an admin, with their own connection) | `ixora.agent_bindings` |
+| binding | Slot → connection for every user and every schedule, and the tool surface (tools, statements, slot of each) its owner agreed to run. Only the connection's owner can bind it or replace it (or an admin, with their own connection) | `ixora.agent_bindings` |
 | wiring | Bindings and the model override: instance state that survives applies. A binding survives an apply by its owner and any apply that keeps the tool surface; after anyone else changes the tools, the slot reads unbound until the owner binds it again | `ixora.agent_bindings`, `ixora.agent_wiring` |
-| version | An agno component version; apply creates one only when the definition changed | agno `component_configs` |
+| version | An agno component version; apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
 
 ## One tool call
 
@@ -33,27 +35,49 @@ ixora CLI ──Bearer ixp_…──▶ API
 2. The tool's slot comes from the stored definition on that agent
    (`ibmi_tool_profiles`, else `tools.profile`, else the single slot). Caller-supplied
    run `dependencies` cannot change it.
-3. The slot's binding names a connection, and must cover the object that calls: a
-   stored agent must run the surface the binding's owner bound (not another version),
-   and a code agent's id must not also name a stored component. The connections service returns a cached
-   target: pinned TLS server, JDBC options, pool key `conn:<id>:v<credential_version>`.
-   A cache miss decrypts the password and writes an audit row naming the principal,
-   agent, and run.
+3. The slot runs on its binding when one covers the object that calls: a stored
+   agent must run the surface the binding's owner bound (not another version), and
+   a code agent's id must not also name a stored component. Otherwise it runs on
+   the caller's default connection when the agent is covered for them: code-defined,
+   or its running version was applied by them. The caller is the principal the
+   run's `user_id` names (`local` under `IXORA_AUTH=none`). Otherwise the call is
+   refused, naming `ixora agents bind …` and, when their default would cover the
+   agent, `ixora connections default <name>`. A scheduled run never uses a
+   default. The connections service returns a cached target: pinned TLS server,
+   JDBC options, pool key `conn:<id>:v<credential_version>`. A cache miss decrypts
+   the password and writes an audit row naming the principal, agent, and run.
 4. The statement gate follows the connection's `access`: `read only` (SELECT/WITH/VALUES),
    `read call` (plus CALL), `all` (no lexical gate).
-5. The envelope records `ran_as: USER@SYSTEM` and the connection name. The run
-   records who asked.
+5. The envelope records `ran_as: USER@SYSTEM`, the connection name, and `via`
+   (`binding` or `default`). The run records who asked.
 
 Tools declared `security.readOnly: false` run only through `run_write_tool`, which
 pauses the run for approval (`ixora agents pending`, `ixora agents continue <run> --confirm`).
+
+## Runs and schedules
+
+`POST /agents/{id}/runs` is refused before the agent loads when a slot neither a
+binding nor the caller's default fills (`409 profile_unbound`); a run pinned to a
+version is left to its tool calls, which judge that version. A single user needs
+no bind for the agents they apply and those shipped with the instance: their first
+connection is their default. Bind for other users, for a service profile, and for
+schedules. Scheduled runs use
+bindings only: creating a schedule (`POST /schedules`, or a `PATCH` of its
+endpoint or method) for an agent with a slot no binding fills is refused (`409
+bindings_required`), and so is the scheduler's own run of it. A code-defined team
+or workflow is checked through every IBM i agent it runs; a stored one's members
+are known only when it runs, so its unbound slots are refused by each tool call.
+`ixora agents get` shows each slot's effective connection for you and whether the
+agent is schedulable.
 
 ## Commands
 
 | Command | Job |
 |---|---|
 | `ixora connections add \| list \| get \| check \| update \| remove` | Stored sign-ons (add shows the certificate and asks to trust it) |
+| `ixora connections default [<name> \| --clear]` | Show, set, or clear your default connection |
 | `ixora agents apply \| diff <manifest \| dir>` | Send the definition; new version only if changed; change classes; authority findings |
-| `ixora agents bind <agent> [slot=]<connection>…` | Fill profile slots |
+| `ixora agents bind <agent> [slot=]<connection>…` | Fill profile slots for every user and schedule |
 | `ixora agents get \| versions \| rollback \| set-model` | Operate: bindings, resolved model, history |
 | `ixora tokens create \| list \| revoke`, `ixora whoami` | Principals and access tokens (admin) |
 | `ixora secrets set \| list \| remove` | Instance secrets such as provider API keys (admin; applied at restart) |

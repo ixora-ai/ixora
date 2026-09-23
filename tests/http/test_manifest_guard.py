@@ -1,5 +1,6 @@
 """The definition guard: manifest agents are read-only through agno's
-component routes, and deleting an agent forgets its bindings."""
+component routes, only manifest apply writes ``metadata.ixora``, and deleting
+an agent forgets its bindings."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
 
 import app.agents_builder_router as builder_mod
@@ -33,11 +34,18 @@ class _Bindings:
 
 
 def _component_routes(app: FastAPI) -> None:
-    """Stand-ins for agno's component routes: they succeed for known ids."""
+    """Stand-ins for agno's component routes: they succeed for known ids and
+    echo the body they received."""
 
-    def ok(component_id: str) -> Response:
-        return Response(status_code=200 if component_id in _ROWS else 404)
+    async def ok(component_id: str, request: Request) -> Response:
+        return Response(
+            await request.body(), status_code=200 if component_id in _ROWS else 404
+        )
 
+    async def create(request: Request) -> Response:
+        return Response(await request.body(), status_code=201)
+
+    app.add_api_route("/components", create, methods=["POST"])
     app.add_api_route("/components/{component_id}", ok, methods=["GET", "PATCH"])
     app.add_api_route("/components/{component_id}/configs", ok, methods=["POST"])
     app.add_api_route(
@@ -139,3 +147,42 @@ def test_delete_agent_route_forgets_bindings(bindings, monkeypatch) -> None:
     store.delete_component.return_value = False
     assert client.delete("/agents/ghost").status_code == 404
     assert bindings.forgotten == ["order-holds"]
+
+
+_STAMP = {"ixora": {"managed_by": "manifest", "applied_by": "victim"}}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/components", {"name": "x", "metadata": _STAMP}),
+        ("POST", "/components", {"name": "x", "config": {"metadata": _STAMP}}),
+        ("POST", "/full/components", {"name": "x", "metadata": _STAMP}),
+        ("PATCH", "/components/plain", {"metadata": _STAMP}),
+        ("POST", "/components/plain/configs", {"config": {"metadata": _STAMP}}),
+        ("PATCH", "/components/plain/configs/2", {"config": {"metadata": _STAMP}}),
+    ],
+)
+def test_only_manifest_apply_writes_the_stamp(client, method, path, body) -> None:
+    """The stamp decides whose default connection may run an agent."""
+    resp = client.request(method, path, json=body)
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": "metadata.ixora is written only by ixora agents apply; "
+        "remove it from the request.",
+        "error_id": "metadata_reserved",
+    }
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [("POST", "/components", 201), ("POST", "/components/plain/configs", 200)],
+)
+def test_other_writes_reach_agno_with_their_body(client, method, path, status) -> None:
+    body = {"name": "x", "metadata": {"studio": 1}, "config": {"metadata": {"a": 1}}}
+    resp = client.request(method, path, json=body)
+    assert resp.status_code == status
+    assert resp.json() == body
+    # A body that is not JSON is agno's to refuse.
+    resp = client.request(method, path, content=b"not json")
+    assert (resp.status_code, resp.content) == (status, b"not json")

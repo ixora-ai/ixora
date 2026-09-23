@@ -12,6 +12,12 @@ run on IBM i. A binding records the surface its connection's owner consented
 to, and agno stamps every agent it loads from the store with the surface of
 the config it was built from (``app._agent_load``), so a tool call can tell
 whether the object running is the definition the binding covers.
+
+The load also stamps the principal who applied the loaded version
+(``metadata.ixora.applied_by``, written by manifest apply). An agent is
+*covered* for a principal — its unbound slots may run on that principal's
+default connection — when it is code-defined, or when that principal applied
+the definition that runs (:func:`covered`).
 """
 
 from __future__ import annotations
@@ -31,8 +37,10 @@ from db.session import get_postgres_db
 
 # ``metadata.ixora.managed_by`` of a component that a manifest defines.
 MANAGED_BY = "manifest"
-# The ``dependencies`` key agno-loaded agents carry their surface under.
+# The ``dependencies`` keys agno-loaded agents carry their surface, and the
+# principal who applied the loaded version, under.
 SURFACE_KEY = "ixora_surface"
+AUTHOR_KEY = "ixora_applied_by"
 # Slot declarations: what a slot needs is guidance, not what runs.
 _NOT_SURFACE = frozenset({"ibmi_profiles"})
 
@@ -48,31 +56,47 @@ class CodeComponent:
 
 
 _code_components: dict[str, list[CodeComponent]] = {}
+_code_workflows: dict[str, list[Any]] = {}
+
+
+def _component_id(obj: Any) -> str | None:
+    """The id AgentOS serves a code-defined agent, team, or workflow under."""
+    name = getattr(obj, "name", None)
+    return obj.id or (generate_id_from_name(name) if name else None)
+
+
+def _carries_ibmi(obj: Agent | Team) -> bool:
+    from agents.tools.ibmi import IBMiToolkit
+
+    tools = obj.tools if isinstance(obj.tools, list) else []
+    return any(isinstance(t, IBMiToolkit) for t in tools)
 
 
 def register_code_components(
     agents: Iterable[Any], teams: Iterable[Any], workflows: Iterable[Any]
 ) -> None:
-    """Record every agent and team a deployment runs, keyed by id.
+    """Record every agent and team a deployment runs, keyed by id, and each
+    workflow, so the agents it runs can be found.
 
     Idempotent per object: ``multi_main`` builds one AgentOS per instance from
     the same module-level components.
     """
-    from agents.tools.ibmi import IBMiToolkit
-
+    for workflow in workflows:
+        workflow_id = _component_id(workflow)
+        if workflow_id:
+            registered = _code_workflows.setdefault(workflow_id, [])
+            if not any(entry is workflow for entry in registered):
+                registered.append(workflow)
     for obj in _walk([*agents, *teams, *workflows], set()):
-        component_id = obj.id or (generate_id_from_name(obj.name) if obj.name else None)
+        component_id = _component_id(obj)
         if not component_id:
             continue
-        registered = _code_components.setdefault(component_id, [])
-        if any(entry.obj is obj for entry in registered):
+        components = _code_components.setdefault(component_id, [])
+        if any(entry.obj is obj for entry in components):
             continue
-        tools = obj.tools if isinstance(obj.tools, list) else []
-        registered.append(
+        components.append(
             CodeComponent(
-                obj=obj,
-                default_model=obj.model,
-                carries_ibmi=any(isinstance(t, IBMiToolkit) for t in tools),
+                obj=obj, default_model=obj.model, carries_ibmi=_carries_ibmi(obj)
             )
         )
 
@@ -80,6 +104,32 @@ def register_code_components(
 def code_components(agent_id: str) -> list[CodeComponent]:
     """The live code-defined components with this id (empty when none)."""
     return list(_code_components.get(agent_id, ()))
+
+
+def code_ibmi_runners(kind: str, component_id: str) -> list[str] | None:
+    """The ids of the agents and teams carrying the IBM i toolkit that a
+    code-defined team (``kind="teams"``, itself included: a team leader's own
+    tools run on the team's slot) or workflow (``kind="workflows"``) runs.
+
+    ``None`` when no code-defined component of that kind has the id: a stored
+    team or workflow names its members by reference, resolved only when it runs.
+    """
+    if kind == "teams":
+        roots: list[Any] = [
+            c.obj for c in code_components(component_id) if isinstance(c.obj, Team)
+        ]
+    elif kind == "workflows":
+        roots = list(_code_workflows.get(component_id, ()))
+    else:
+        return None
+    if not roots:
+        return None
+    ids: list[str] = []
+    for obj in _walk(roots, set()):
+        runner = _component_id(obj)
+        if runner and _carries_ibmi(obj) and runner not in ids:
+            ids.append(runner)
+    return ids
 
 
 def _walk(nodes: Iterable[Any], seen: set[int]) -> Iterator[Agent | Team]:
@@ -129,6 +179,13 @@ class StoredAgent:
     @property
     def surface(self) -> str:
         return definition_surface(self.config)
+
+    @property
+    def applied_by(self) -> str | None:
+        """Who applied the version that runs: its config's own stamp only —
+        agno projects a component row's metadata, never the other way."""
+        author = ixora_metadata(self.config).get("applied_by")
+        return author if isinstance(author, str) else None
 
 
 def stored_agent(agent_id: str) -> StoredAgent | None:
@@ -198,8 +255,31 @@ def definition_surface(config: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _stamped(agent: Any, key: str) -> str | None:
+    """A load stamp: only an agent carries one. The load hook finishes agent
+    loads only, so a stored team's ``dependencies`` are its config's, as
+    whoever wrote the config set them."""
+    if not isinstance(agent, Agent):
+        return None
+    dependencies = getattr(agent, "dependencies", None)
+    value = dependencies.get(key) if isinstance(dependencies, dict) else None
+    return value if isinstance(value, str) else None
+
+
 def loaded_surface(agent: Any) -> str | None:
     """The surface stamped on an agent agno loaded from the store, else ``None``."""
-    dependencies = getattr(agent, "dependencies", None)
-    surface = dependencies.get(SURFACE_KEY) if isinstance(dependencies, dict) else None
-    return surface if isinstance(surface, str) else None
+    return _stamped(agent, SURFACE_KEY)
+
+
+def loaded_author(agent: Any) -> str | None:
+    """Who applied the version an agent agno loaded from the store was built
+    from, else ``None`` (a Studio agent, or an object agno did not load)."""
+    return _stamped(agent, AUTHOR_KEY)
+
+
+def covered(code: bool, author: str | None, principal_name: str | None) -> bool:
+    """Whether a principal's default connection may run the agent's unbound
+    slots: a code-defined agent (shipped with the instance), or a definition
+    that principal applied. Running someone else's definition under your own
+    password takes an explicit binding."""
+    return principal_name is not None and (code or author == principal_name)

@@ -13,8 +13,10 @@ stable no matter how many YAML toolsets exist (the whole point of progressive
 disclosure). There is no connection to open: pools are created lazily on the
 first call and owned by the process.
 
-Every call runs as the **connection bound to the calling agent's profile slot**
-(`runtime.resolve.resolve_target`, see `docs/agent-runtime/`). Each method takes
+Every call runs as the **connection bound to the calling agent's profile slot**,
+or, when no binding fills it, the run's caller's default connection if the agent
+is theirs or code-defined (`runtime.resolve.resolve_target`, see
+`docs/agent-runtime/`). Each method takes
 the framework-injected `agent` (and `team`, for a team leader's own tools):
 that object — never the run's `run_context.dependencies`, which a caller can
 override — decides the slot, the tool scope, and the agent's own YAML tools.
@@ -105,13 +107,14 @@ Every tool — successful or failed — returns the same nested shape:
   "ok": false,
   "command": "run_sql",
   "error": {"code": "PREFLIGHT_READ_ONLY_VIOLATION", "message": "...", "details": {}},
-  "meta": {"ran_as": "OHINSPECT@ACMEDEV", "connection": "ohinspect@acmedev"},
+  "meta": {"ran_as": "OHINSPECT@ACMEDEV", "connection": "ohinspect@acmedev", "via": "binding"},
   "ixora": {"tool": "run_sql", "elapsed_ms": 12.34, "source": "preflight"}
 }
 ```
 
 Once a call has resolved its connection, `meta` records which user profile ran
-it on which system (`ran_as`) and through which connection; who asked is the
+it on which system (`ran_as`), through which connection, and whether the slot's
+binding or the caller's default connection chose it (`via`); who asked is the
 run's `user_id`.
 
 `ixora.source` (a `Source` member) is one of:
@@ -269,15 +272,16 @@ method(args, agent=…, team=…)
   → MapepireBackend.dispatch(server_tool, params, agent=caller)
        build_builtin_call() or find_yaml_tool() + validate_tool_parameters()
                             + bind_named_parameters()
-       resolve_target(caller, yaml tool name | None)   (worker thread)
+       resolve_target(caller, yaml tool name | None, user_id)   (worker thread)
            slot: dependencies.ibmi_tool_profiles[tool]
                  → ibmi_default_profile → "default" (no ibmi_profiles)
                  → none: PREFLIGHT_TOOL_NOT_IN_SCOPE, names tools.profile
-           → the bound connection's ConnectionTarget (pinned server, options)
+           → the bound connection's ConnectionTarget (pinned server, options),
+             else the run user's default connection when the agent is theirs
        lexical read-only gate unless target.access == "all"
        pool[target.pool_key].execute(sql, params, max_rows=IBMI_MAX_ROWS,
                                      deadline=MCP_TOOL_TIMEOUT_SECONDS)
-  → QueryResult → Envelope + meta.ran_as / meta.connection  (source: "mapepire")
+  → QueryResult → Envelope + meta.ran_as / connection / via  (source: "mapepire")
        | on transport/auth/timeout failure → error envelope   (source: "runtime")
   → structured log line
   → return Envelope

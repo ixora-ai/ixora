@@ -4,6 +4,12 @@ Wiring routes: they change which connection fills an agent's profile slots and
 which model it runs, never its definition. Any principal may call them; only a
 connection's owner may bind it (:mod:`runtime.bindings`).
 
+Each profile row shows its binding (``connection``) and what the slot runs on
+for the caller (``effective``: the binding, else the caller's default
+connection when the agent is theirs or code-defined). The runtime view adds
+``runnable`` (for the caller) and ``schedulable`` (every slot bound:
+scheduled runs use bindings only).
+
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``connection_not_owned`` (403), ``unknown_slot`` / ``not_an_ibmi_agent`` /
 ``model_not_in_catalog`` / ``model_unavailable`` (400), ``profile_bound``
@@ -28,14 +34,14 @@ from runtime.agents import CodeComponent, StoredAgent, code_components, stored_a
 from runtime.authority import Finding, check_slots
 from runtime.bindings import (
     AgentNotFound,
+    CallerWiring,
     InvalidBinding,
     NotAnIbmiAgent,
     NotConnectionOwner,
-    Slot,
     SlotHeld,
+    Via,
     bind_command,
     get_bindings_service,
-    unbound_slots,
 )
 from runtime.models import (
     ModelNotInCatalog,
@@ -52,11 +58,24 @@ runtime_router = APIRouter(
 _SCHEDULE_PAGE = 100
 
 
+class EffectiveConnection(BaseModel):
+    connection: Connection
+    via: Via
+
+
 class BindingRow(BaseModel):
     slot: str
     description: str | None
     requires: dict[str, Any]
-    connection: Connection | None
+    connection: Connection | None = Field(
+        description="The connection bound to the slot, if a binding is in force."
+    )
+    effective: EffectiveConnection | None = Field(
+        description=(
+            "What the slot runs on for the caller: its binding, else their "
+            "default connection when the agent is theirs or code-defined."
+        )
+    )
 
 
 class BindRequest(BaseModel):
@@ -114,6 +133,10 @@ class RuntimeView(BaseModel):
     profiles: list[BindingRow]
     unbound: list[str]
     bind_command: str | None
+    runnable: bool = Field(description="Every slot runs on something for the caller.")
+    schedulable: bool = Field(
+        description="Every slot is bound: scheduled runs use bindings only."
+    )
     model: ModelInfo
     schedules: list[ScheduleInfo]
 
@@ -146,21 +169,35 @@ def _refuse_studio_agent(
         )
 
 
-def _rows(slots: list[Slot], bound: dict[str, Connection | None]) -> list[BindingRow]:
+def _for_caller(agent_id: str, principal: Principal) -> CallerWiring:
+    view = get_bindings_service().for_caller(agent_id, principal)
+    if view is None:
+        raise _agent_not_found(agent_id)
+    return view
+
+
+def _rows(view: CallerWiring) -> list[BindingRow]:
     return [
         BindingRow(
             slot=slot.name,
             description=slot.description,
             requires=slot.requires,
-            connection=bound.get(slot.name),
+            connection=view.bound.get(slot.name),
+            effective=(
+                None
+                if (effective := view.effective.get(slot.name)) is None
+                else EffectiveConnection(
+                    connection=effective.connection, via=effective.via
+                )
+            ),
         )
-        for slot in slots
+        for slot in view.slots
     ]
 
 
-def _bind_command(agent_id: str, bound: dict[str, Connection | None]) -> str | None:
-    unbound = unbound_slots(bound)
-    return bind_command(agent_id, list(bound), unbound) if unbound else None
+def _bind_command(agent_id: str, view: CallerWiring) -> str | None:
+    unbound = view.unbound
+    return bind_command(agent_id, list(view.bound), unbound) if unbound else None
 
 
 def _model(
@@ -203,13 +240,12 @@ def _schedules(agent_id: str) -> list[ScheduleInfo]:
 
 
 @runtime_router.get("/agents/{agent_id}/bindings", response_model=list[BindingRow])
-def get_bindings(agent_id: str) -> list[BindingRow]:
-    """Each profile slot of the agent and the connection bound to it."""
-    service = get_bindings_service()
-    slots = service.slots(agent_id)
-    if slots is None:
-        raise _agent_not_found(agent_id)
-    return _rows(slots, service.bindings(agent_id))
+def get_bindings(
+    agent_id: str, principal: Principal = Depends(current_principal)
+) -> list[BindingRow]:
+    """Each profile slot of the agent, the connection bound to it, and what it
+    runs on for the caller."""
+    return _rows(_for_caller(agent_id, principal))
 
 
 @runtime_router.put("/agents/{agent_id}/bindings", response_model=BindResponse)
@@ -242,10 +278,11 @@ async def put_bindings(
         targets,
         {slot.name: slot.requires for slot in result.slots if slot.name in targets},
     )
+    view = await run_in_threadpool(_for_caller, agent_id, principal)
     return BindResponse(
-        bindings=_rows(result.slots, result.bindings),
+        bindings=_rows(view),
         findings=findings,
-        bind_command=_bind_command(agent_id, result.bindings),
+        bind_command=_bind_command(agent_id, view),
     )
 
 
@@ -277,12 +314,13 @@ def delete_model(agent_id: str) -> ModelResponse:
 
 
 @runtime_router.get("/agents/{agent_id}/runtime", response_model=RuntimeView)
-def get_runtime(agent_id: str) -> RuntimeView:
-    """The agent's version, bindings, resolved model, and schedules (J5)."""
+def get_runtime(
+    agent_id: str, principal: Principal = Depends(current_principal)
+) -> RuntimeView:
+    """The agent's version, bindings (and what each slot runs on for the
+    caller), resolved model, and schedules (J5)."""
     definition = _definition(agent_id)
-    service = get_bindings_service()
-    bound = service.bindings(agent_id)
-    rows = _rows(service.slots(agent_id) or [], bound)
+    view = _for_caller(agent_id, principal)
     model, rule = _model(agent_id, definition)
     if isinstance(definition, StoredAgent):
         stored, name = definition, definition.name
@@ -302,9 +340,11 @@ def get_runtime(agent_id: str) -> RuntimeView:
         source_ref=origin.get("ref"),
         source_commit=origin.get("commit"),
         dirty=origin.get("dirty"),
-        profiles=rows,
-        unbound=unbound_slots(bound),
-        bind_command=_bind_command(agent_id, bound),
+        profiles=_rows(view),
+        unbound=view.unbound,
+        bind_command=_bind_command(agent_id, view),
+        runnable=view.runnable,
+        schedulable=view.schedulable,
         model=ModelInfo(id=model, rule=rule),
         schedules=_schedules(agent_id),
     )

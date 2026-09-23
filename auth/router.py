@@ -27,6 +27,7 @@ from auth.principals import (
     get_principal_service,
     validate_principal_name,
 )
+from connections.service import get_connections_service
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"], route_class=ApiRoute)
 
@@ -43,6 +44,8 @@ class Me(BaseModel):
     role: Role
     # None when the caller holds no token (IXORA_AUTH=none, the scheduler).
     token: CurrentToken | None
+    # The name of the caller's default connection, if they have one.
+    default_connection: str | None
 
 
 class CreateToken(BaseModel):
@@ -82,7 +85,13 @@ def me(
                 prefix=info.prefix,
                 expires_at=info.expires_at,
             )
-    return Me(name=principal.name, role=principal.role, token=token)
+    default = get_connections_service().default(principal)
+    return Me(
+        name=principal.name,
+        role=principal.role,
+        token=token,
+        default_connection=None if default is None else default.name,
+    )
 
 
 @auth_router.post("/tokens", response_model=IssuedToken, status_code=201)

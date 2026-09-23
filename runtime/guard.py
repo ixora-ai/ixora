@@ -1,27 +1,61 @@
-"""Refuse ``POST /agents/{id}/runs`` for an agent with unbound profile slots.
+"""Refuse runs that cannot run, and schedules that could not.
 
-``apply`` succeeds for an unbound agent and prints the bind command; ``run``
-refuses it with 409 ``{"detail", "error_id": "profile_unbound", "unbound",
-"bind_command"}`` (D5), before
-agno loads the agent. A slot whose binding no longer covers the agent's
-current surface counts as unbound. The path may carry a mount prefix
+Runs, before agno loads the component (``POST /{agents|teams|workflows}/{id}/runs``):
+
+- from the scheduler loopback (:data:`auth.middleware.SCHEDULER_PRINCIPAL`):
+  scheduled runs never use a default connection, so every profile slot needs
+  a binding in force — of the agent, or of every IBM i agent a code-defined
+  team or workflow runs — else 409 ``bindings_required``;
+- from anyone else, for an agent: every slot no binding fills must be filled
+  by the caller's default connection (the agent is code-defined, or they
+  applied its current version), else 409 ``profile_unbound``. A run that pins
+  a version (agno's ``version`` form field) passes: that version's own author
+  and surface decide, at each tool call. The body is read, and replayed to
+  agno, only for a run this would refuse.
+
+Schedules: ``POST /schedules``, and ``PATCH /schedules/{id}`` that sets the
+endpoint or method, are refused with 409 ``bindings_required`` when the
+schedule then POSTs to the run endpoint of an agent, or a code-defined team or
+workflow, with a slot no binding fills. The endpoint is percent-decoded first,
+as the server decodes the path the schedule fires at. The request body is read
+here and replayed to agno. A stored team or workflow names its members by
+reference, resolved only when it runs: its unbound slots are refused at fire
+time, by each tool call.
+
+Refusals carry ``unbound`` (slots; ``<agent>/<slot>`` for a team or workflow)
+and ``bind_command``. A slot whose binding no longer covers the agent's
+current surface counts as unbound. Paths may carry a mount prefix
 (``multi_main`` mounts each AgentOS under its own path). Continuing a paused
 run is not a new run and passes. Whatever passes here, each tool call still
-checks its own binding (:mod:`runtime.resolve`).
+resolves its own connection (:mod:`runtime.resolve`), against the version
+that actually runs.
 """
 
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
+from agno.db.schemas.scheduler import RUN_ENDPOINT_RE
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.asgi import buffered, form_field, json_object
 from app.errors import ApiError
-from runtime.bindings import bind_command, get_bindings_service, unbound_slots
+from auth.middleware import SCHEDULER_PRINCIPAL
+from auth.principals import Principal
+from db.session import get_postgres_db
+from runtime.agents import code_ibmi_runners
+from runtime.bindings import (
+    bind_command,
+    bind_fix,
+    get_bindings_service,
+    profiles_phrase,
+    unbound_slots,
+)
 
-_AGENT_RUNS = re.compile(r"/agents/([^/]+)/runs/?$")
+_RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
+_SCHEDULES = re.compile(r"/schedules(?:/(?P<id>[^/]+))?/?$")
 
 
 class RunGuardMiddleware:
@@ -29,29 +63,120 @@ class RunGuardMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["method"] == "POST":
-            match = _AGENT_RUNS.search(scope["path"])
-            if match is not None:
-                agent_id = match.group(1)
-                bindings = await run_in_threadpool(
-                    get_bindings_service().bindings, agent_id
+        refusal: ApiError | None = None
+        if scope["type"] == "http":
+            method, path = scope["method"], scope["path"]
+            runs = _RUNS.search(path) if method == "POST" else None
+            schedules = _SCHEDULES.search(path)
+            if runs is not None:
+                kind, component_id = runs.groups()
+                principal = _principal(scope)
+                refusal = await run_in_threadpool(
+                    _run_refusal, kind, component_id, principal
                 )
-                unbound = unbound_slots(bindings)
-                if unbound:
-                    refusal = _refusal(agent_id, list(bindings), unbound)
-                    await refusal(scope, receive, send)
-                    return
+                if refusal is not None and principal != SCHEDULER_PRINCIPAL:
+                    body, receive = await buffered(receive)
+                    if await form_field(scope, body, "version"):
+                        refusal = None
+            elif schedules is not None and (
+                (method == "POST" and schedules["id"] is None)
+                or (method == "PATCH" and schedules["id"] is not None)
+            ):
+                body, receive = await buffered(receive)
+                refusal = await run_in_threadpool(
+                    _schedule_refusal, body, schedules["id"]
+                )
+        if refusal is not None:
+            await refusal.response()(scope, receive, send)
+            return
         await self.app(scope, receive, send)
 
 
-def _refusal(agent_id: str, slots: list[str], unbound: list[str]) -> JSONResponse:
-    command = bind_command(agent_id, slots, unbound)
-    profiles = "profile" if len(unbound) == 1 else "profiles"
+def _principal(scope: Scope) -> Principal | None:
+    principal = scope.get("state", {}).get("principal")
+    return principal if isinstance(principal, Principal) else None
+
+
+def _run_refusal(
+    kind: str, component_id: str, principal: Principal | None
+) -> ApiError | None:
+    if principal == SCHEDULER_PRINCIPAL:
+        return _bindings_required(kind, component_id, "Scheduled run refused")
+    if kind != "agents":
+        return None
+    view = get_bindings_service().for_caller(component_id, principal)
+    if view is None or view.runnable:  # agno answers an unknown agent
+        return None
+    unbound = view.unbound
+    command = bind_command(component_id, [s.name for s in view.slots], unbound)
+    fix = bind_fix(command, covered=view.covered, has_default=view.default is not None)
     return ApiError(
         409,
         "profile_unbound",
-        f"{agent_id} is not runnable: {len(unbound)} {profiles} unbound "
-        f"({', '.join(unbound)}). Run: {command}",
+        f"{component_id} is not runnable: {profiles_phrase(unbound)}. {fix}",
         unbound=unbound,
         bind_command=command,
-    ).response()
+    )
+
+
+def _schedule_refusal(body: bytes, schedule_id: str | None) -> ApiError | None:
+    """The refusal of a schedule create (``schedule_id`` ``None``) or update
+    body, if the schedule it leaves runs something with a slot no binding
+    fills."""
+    schedule = json_object(body)
+    if schedule is None:
+        return None
+    if schedule_id is not None:
+        # An update runs the stored endpoint and method unless it sets them.
+        changes = {
+            key: schedule[key] for key in ("endpoint", "method") if key in schedule
+        }
+        if not changes:
+            return None
+        stored = get_postgres_db().get_schedule(schedule_id)
+        if stored is None:  # agno answers
+            return None
+        current = {"endpoint": stored.get("endpoint"), "method": stored.get("method")}
+        schedule = {**current, **changes}
+    endpoint = schedule.get("endpoint")
+    # Only a POST runs anything.
+    if (
+        not isinstance(endpoint, str)
+        or str(schedule.get("method") or "POST").upper() != "POST"
+    ):
+        return None
+    # The path the run guard sees when the schedule fires: percent-decoded.
+    match = RUN_ENDPOINT_RE.match(unquote(endpoint))
+    if match is None:
+        return None
+    kind, component_id = match.groups()
+    return _bindings_required(kind, component_id, "Cannot schedule")
+
+
+def _bindings_required(kind: str, component_id: str, lead: str) -> ApiError | None:
+    """409 ``bindings_required`` when running ``/{kind}/{component_id}/runs``
+    on a schedule would reach a slot no binding fills; ``None`` otherwise, and
+    for a stored team or workflow (its members are known only when it runs)."""
+    runners = (
+        [component_id] if kind == "agents" else code_ibmi_runners(kind, component_id)
+    )
+    service = get_bindings_service()
+    unbound: list[str] = []
+    commands: list[str] = []
+    for agent_id in runners or ():
+        bound = service.bindings(agent_id)
+        slots = unbound_slots(bound)
+        if slots:
+            unbound += slots if kind == "agents" else [f"{agent_id}/{s}" for s in slots]
+            commands.append(bind_command(agent_id, list(bound), slots))
+    if not unbound:
+        return None
+    command = " && ".join(commands)
+    return ApiError(
+        409,
+        "bindings_required",
+        f"{lead}: {component_id} has {profiles_phrase(unbound)}, and scheduled "
+        f"runs use bindings only, never a default connection. Run: {command}",
+        unbound=unbound,
+        bind_command=command,
+    )

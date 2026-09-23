@@ -1,4 +1,4 @@
-"""Finish DB-backed agents when agno loads them: skills, model, and surface.
+"""Finish DB-backed agents when agno loads them: skills, model, surface, author.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
 it through a late module-attribute lookup, so one rebinding covers every load
@@ -25,6 +25,11 @@ original builds the agent:
   surface the binding's owner consented to (:mod:`runtime.resolve`).
   ``dependencies`` survives agno's ``deep_copy``; the caller's run
   ``dependencies`` never reach the agent object.
+- **Author.** ``dependencies[runtime.agents.AUTHOR_KEY]`` is set to the
+  config's ``metadata.ixora.applied_by`` (the principal who applied that
+  version), or removed when it has none. Coverage (whose default connection
+  may run the agent) reads it here, not from ``agent.metadata``: agno merges
+  the session's metadata into that on every run.
 
 A failure in the skills or model step is logged and never breaks the load.
 """
@@ -72,16 +77,29 @@ def _install() -> None:
     original = storage.from_dict
 
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
-        from runtime.agents import SURFACE_KEY, definition_surface
+        from runtime.agents import (
+            AUTHOR_KEY,
+            SURFACE_KEY,
+            definition_surface,
+            ixora_metadata,
+        )
 
         surface = definition_surface(data or {})
+        author = ixora_metadata(data or {}).get("applied_by")
         agent = original(cls, data, *args, **kwargs)
         _attach_skills(agent, data)
         _wire_model(agent, data)
-        dependencies = (
-            agent.dependencies if isinstance(agent.dependencies, dict) else {}
-        )
-        agent.dependencies = {**dependencies, SURFACE_KEY: surface}
+        dependencies = {
+            key: value
+            for key, value in (
+                agent.dependencies if isinstance(agent.dependencies, dict) else {}
+            ).items()
+            if key != AUTHOR_KEY
+        }
+        dependencies[SURFACE_KEY] = surface
+        if isinstance(author, str):
+            dependencies[AUTHOR_KEY] = author
+        agent.dependencies = dependencies
         return agent
 
     storage.from_dict = _patched  # type: ignore[assignment]

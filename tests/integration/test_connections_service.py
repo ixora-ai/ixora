@@ -5,7 +5,8 @@ closes and bindings are recorded fakes. What is pinned here: the password is
 sealed in the vault bound to the connection's host, port, user, and pinned
 certificate and never stored in the clear; references resolve per owner; changes sign on before they
 are stored, bump the credential version, and close the old pool; ``target`` is
-cached per version and audited on every reveal.
+cached per version and audited on every reveal; each owner has at most one
+default connection, their own.
 """
 
 from __future__ import annotations
@@ -20,8 +21,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 import connections.router as router_mod
 import connections.service as service_mod
@@ -32,6 +34,7 @@ from connections.service import (
     ConnectionInUse,
     ConnectionNameTaken,
     ConnectionNotFound,
+    ConnectionNotOwned,
     ConnectionsService,
     SignOnFailed,
 )
@@ -651,6 +654,7 @@ def test_routes_drive_the_service_end_to_end(
     )
     assert added.status_code == 201, added.text
     conn_id = UUID(added.json()["id"])
+    default = client.get("/connections:default")
     bindings.bound[conn_id] = ["order-holds"]
 
     listed = client.get("/connections")
@@ -662,9 +666,126 @@ def test_routes_drive_the_service_end_to_end(
     removed = client.delete(f"/connections/{conn_id}")
 
     assert [c["bound_agents"] for c in listed.json()] == [["order-holds"]]
+    assert added.json()["is_default"] is True
+    assert default.json()["id"] == str(conn_id)
+    assert client.get("/connections:default").json()["error_id"] == (
+        "no_default_connection"
+    )
     assert updated.json()["credential_version"] == 2
     assert (in_use.status_code, in_use.json()["agents"]) == (409, ["order-holds"])
     assert removed.status_code == 204
     assert closed_pools == [f"conn:{conn_id}:v1", f"conn:{conn_id}:v2"]
     for response in (added, listed, updated, in_use):
         assert PASSWORD not in response.text and "n3w" not in response.text
+
+
+# ---------------------------------------------------------------------------
+# default connection
+# ---------------------------------------------------------------------------
+
+
+def test_the_first_connection_becomes_the_owners_default(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+) -> None:
+    first = add()
+    second = add(name="second")
+    bobs = add(owner="bob")  # per owner
+
+    assert (first.is_default, second.is_default, bobs.is_default) == (
+        True,
+        False,
+        True,
+    )
+    assert service.default(people["adam"]) == first
+    assert [c.is_default for c in service.list(people["adam"])] == [True, False]
+
+
+def test_set_default_moves_it_and_keeps_updated_at(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+) -> None:
+    first = add()
+    second = add(name="second")
+
+    moved = service.set_default(people["adam"], "second")
+
+    assert moved.is_default and moved.updated_at == second.updated_at
+    assert service.get(people["adam"], str(first.id)).is_default is False
+    assert service.get(people["adam"], str(first.id)).updated_at == first.updated_at
+    assert service.default(people["adam"]) == moved
+    assert service.set_default(people["adam"], "second") == moved  # idempotent
+
+
+def test_a_default_is_always_the_callers_own(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+) -> None:
+    bobs = add(owner="bob")
+    # A member cannot even see bob's connection.
+    with pytest.raises(ConnectionNotFound):
+        service.set_default(people["adam"], "bob/ohinspect@acmedev")
+    # An admin can reach it, but not make it theirs.
+    with pytest.raises(ConnectionNotOwned, match="belongs to bob"):
+        service.set_default(people["root"], str(bobs.id))
+    assert service.default(people["root"]) is None
+
+
+def test_a_default_removed_while_it_is_set_keeps_the_current_one(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connection is found, then removed before the default moves: the
+    owner keeps their default and the caller is told it is gone."""
+    first = add()
+    add(name="second")
+    find = service._find
+
+    def find_then_remove(owner: Principal, ref: str) -> Any:
+        row = find(owner, ref)
+        with bound_engine.begin() as db:
+            db.execute(delete(connections).where(connections.c.id == row.id))
+        return row
+
+    monkeypatch.setattr(service, "_find", find_then_remove)
+    with pytest.raises(ConnectionNotFound):
+        service.set_default(people["adam"], "second")
+    assert service.default(people["adam"]) == first
+
+
+def test_clear_and_remove_leave_the_owner_without_a_default(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bindings: FakeBindings,
+) -> None:
+    add()
+    service.clear_default(people["adam"])
+    service.clear_default(people["adam"])  # idempotent
+    assert service.default(people["adam"]) is None
+    # With no default, the next connection added becomes it.
+    second = add(name="second")
+    assert second.is_default
+    # Removing it drops the default; no other connection is promoted.
+    service.remove(people["adam"], "second")
+    assert service.default(people["adam"]) is None
+
+
+def test_one_default_per_owner_is_enforced_by_the_database(
+    add: Callable[..., service_mod.Connection], bound_engine: Engine
+) -> None:
+    add()
+    second = add(name="second")
+    with pytest.raises(IntegrityError, match="connections_owner_default_key"):
+        with bound_engine.begin() as db:
+            db.execute(
+                update(connections)
+                .where(connections.c.id == second.id)
+                .values(is_default=True)
+            )

@@ -13,11 +13,17 @@ from agno.workflow import Condition, Step, Workflow
 import runtime.agents as agents_mod
 from agents.tools.ibmi import IBMiToolkit
 from runtime.agents import (
+    AUTHOR_KEY,
+    SURFACE_KEY,
     StoredAgent,
     code_components,
+    code_ibmi_runners,
+    covered,
     definition_surface,
     is_manifest_managed,
     ixora_metadata,
+    loaded_author,
+    loaded_surface,
     register_code_components,
 )
 from runtime.bindings import DEFAULT_SLOT, Slot, bind_command, stored_slots
@@ -26,6 +32,7 @@ from runtime.bindings import DEFAULT_SLOT, Slot, bind_command, stored_slots
 @pytest.fixture(autouse=True)
 def _empty_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(agents_mod, "_code_components", {})
+    monkeypatch.setattr(agents_mod, "_code_workflows", {})
     yield
 
 
@@ -150,3 +157,66 @@ def test_bind_command_names_slots_only_when_there_are_several() -> None:
     assert bind_command("order-holds", ["inspect", "release"], ["release"]) == (
         "ixora agents bind order-holds release=<connection>"
     )
+
+
+def test_the_ibmi_agents_a_code_team_or_workflow_runs() -> None:
+    """A scheduled team or workflow needs each of these bound."""
+    member = _agent("member", ibmi=True)
+    web = _agent("web")
+    leader = Team(id="team", name="Team", members=[member, web], tools=[IBMiToolkit()])
+    plain_team = Team(id="plain-team", name="Plain", members=[web])
+    scanner = _agent(None, ibmi=True, name="Security Researcher")
+    workflow = Workflow(
+        id="flow",
+        name="Flow",
+        steps=[Step(name="scan", agent=scanner), Step(name="team", team=leader)],
+    )
+    register_code_components([member, web], [leader, plain_team], [workflow])
+
+    # A team leader's own IBM i tools run on the team's slot.
+    assert code_ibmi_runners("teams", "team") == ["team", "member"]
+    assert code_ibmi_runners("workflows", "flow") == [
+        "security-researcher",
+        "team",
+        "member",
+    ]
+    assert code_ibmi_runners("teams", "plain-team") == []
+    # Stored teams and workflows are resolved only when they run.
+    assert code_ibmi_runners("teams", "stored") is None
+    assert code_ibmi_runners("workflows", "team") is None
+    assert code_ibmi_runners("teams", "member") is None  # an agent, not a team
+    assert code_ibmi_runners("agents", "member") is None
+
+
+def test_coverage_is_code_or_the_principal_who_applied_it() -> None:
+    assert covered(True, None, "eve")
+    assert covered(False, "adam", "adam")
+    assert not covered(False, "adam", "eve")
+    assert not covered(False, None, "adam")  # Studio, or applied before stamps
+    assert not covered(True, None, None)  # no caller: a scheduled run
+
+
+def test_the_author_comes_from_the_stamp_the_load_set() -> None:
+    assert loaded_author(Agent(id="a", dependencies={AUTHOR_KEY: "adam"})) == "adam"
+    assert loaded_author(Agent(id="a", dependencies={AUTHOR_KEY: 1})) is None
+    assert loaded_author(Agent(id="a")) is None
+    # agno merges session metadata into agent.metadata: never read there.
+    assert loaded_author(Agent(id="a", metadata={"ixora": {"applied_by": "x"}})) is None
+
+
+def test_a_stored_team_carries_no_stamp() -> None:
+    """The load hook finishes agents only: a team's config dependencies reach
+    it as whoever wrote the config set them, so they claim nothing."""
+    stamps = {AUTHOR_KEY: "bob", SURFACE_KEY: "s1"}
+    team = Team.from_dict({"name": "t", "members": [], "dependencies": stamps})
+    assert team.dependencies == stamps  # agno copies them as they are
+    assert loaded_author(team) is None
+    assert loaded_surface(team) is None
+
+
+def test_applied_by_reads_the_running_configs_own_stamp() -> None:
+    stamped = {"metadata": {"ixora": {"managed_by": "manifest", "applied_by": "adam"}}}
+    assert StoredAgent("a", None, 1, None, stamped, {}).applied_by == "adam"
+    # The component row's metadata never names the author.
+    row = {"managed_by": "manifest", "applied_by": "eve"}
+    assert StoredAgent("a", None, 1, None, {}, row).applied_by is None
