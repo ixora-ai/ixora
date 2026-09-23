@@ -2,15 +2,16 @@
 
 Drives what ``ixora agents apply | diff | versions | rollback`` do over HTTP
 and checks what lands in agno's component store: a published version per
-changed definition, labels from git refs, compare-and-set, rollback, the
-definition guard on agno's own edit routes, who applied each version, and the
-stored agent loading with its slot wiring. Bindings are another unit's; they are faked as "nothing
-bound" here.
+changed definition, its git source, compare-and-set, rollback, the definition
+guard on agno's own edit routes, who applied each version, the stored agent
+loading with its slot wiring, and the requires a diff derives. Bindings are
+another unit's; they are faked as "nothing bound" here, and the IBM i behind
+the applier's default connection is faked where a test needs one.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -24,12 +25,16 @@ from fastapi.testclient import TestClient
 
 import app._agent_load  # noqa: F401  — installs the from_dict patch
 import app.manifest.apply as apply_mod
+import app.manifest.checks as checks_mod
 import app.manifest.guard as guard_mod
+import runtime.authority as authority_mod
 from app.manifest import manifest_router
 from app.manifest.guard import DefinitionGuardMiddleware
 from auth.dependencies import current_principal
 from auth.principals import Principal
+from app.manifest.checks import PARSE_STATEMENT
 from runtime.agents import AUTHOR_KEY, ixora_metadata
+from runtime.authority import SYSTEM_TABLE_NAMES
 from runtime.bindings import Binding, BindingsService
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle
 
@@ -99,15 +104,19 @@ def edited(ref: str, commit: str) -> dict[str, Any]:
     return body
 
 
+V1 = {"ref": "v1.0.0", "commit": "aaa1111", "dirty": False}
+
+
 def test_apply_diff_versions_and_rollback(client, agno_db) -> None:
     created = apply(
         client, load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0", commit="aaa1111")
     )
-    assert (created["action"], created["version"], created["label"]) == (
+    assert (created["action"], created["version"], created["source"]) == (
         "created",
         1,
-        "v1.0.0",
+        V1,
     )
+    assert created["previous_source"] is None
     assert created["unbound"] == ["inspect", "release"]
 
     row = agno_db.get_component(AGENT)
@@ -116,19 +125,21 @@ def test_apply_diff_versions_and_rollback(client, agno_db) -> None:
     assert row["user_id"] is None  # an instance-level agent
     assert row["metadata"]["ixora"]["managed_by"] == "manifest"
     stored = agno_db.get_config(AGENT, version=1)
+    # No agno label: the git source lives in the version's stamp.
     assert (stored["stage"], stored["label"], stored["notes"]) == (
         "published",
-        "v1.0.0",
+        None,
         "aaa1111",
     )
     assert stored["config"]["ixora_definition"]["id"] == AGENT
 
-    # Same definition from another commit: nothing to write.
+    # Same definition from another commit: nothing to write; the running
+    # version keeps its source.
     again = apply(client, load_bundle(ORDER_HOLDS_DIR, ref="main", commit="bbb2222"))
-    assert (again["action"], again["version"], again["label"]) == (
+    assert (again["action"], again["version"], again["source"]) == (
         "unchanged",
         1,
-        "v1.0.0",
+        V1,
     )
 
     # diff shows the change and writes nothing.
@@ -143,14 +154,14 @@ def test_apply_diff_versions_and_rollback(client, agno_db) -> None:
     ]
     assert agno_db.get_component(AGENT)["current_version"] == 1
 
-    # apply writes version 2; the tag is taken by version 1, so no label.
+    # apply writes version 2 from the same ref: each version names its commit.
     updated = apply(client, edited("v1.0.0", "ccc3333"))
-    assert (updated["action"], updated["version"], updated["label"]) == (
+    assert (updated["action"], updated["version"], updated["source"]) == (
         "updated",
         2,
-        None,
+        {**V1, "commit": "ccc3333"},
     )
-    assert updated["previous_label"] == "v1.0.0"
+    assert updated["previous_source"] == V1
 
     # An apply that expected version 1 lost the race.
     stale = client.post(
@@ -161,18 +172,20 @@ def test_apply_diff_versions_and_rollback(client, agno_db) -> None:
 
     versions = client.get(f"/agents/{AGENT}/versions").json()
     assert [
-        (v["version"], v["label"], v["commit"], v["current"]) for v in versions
+        (v["version"], v["stage"], v["ref"], v["commit"], v["current"])
+        for v in versions
     ] == [
-        (2, None, "ccc3333", True),
-        (1, "v1.0.0", "aaa1111", False),
+        (2, "published", "v1.0.0", "ccc3333", True),
+        (1, "published", "v1.0.0", "aaa1111", False),
     ]
+    assert all("label" not in v for v in versions)
 
     rolled = client.post(f"/agents/{AGENT}/versions/1/current").json()
     assert rolled == {
         "agent_id": AGENT,
         "version": 1,
         "previous_version": 2,
-        "label": "v1.0.0",
+        "source": V1,
     }
     assert agno_db.get_component(AGENT)["current_version"] == 1
 
@@ -330,3 +343,102 @@ def test_unbound_slots_follow_the_manifest_order(client, agno_db) -> None:
     )
     deps = agno_db.get_config(AGENT)["config"]["dependencies"]
     assert [p["name"] for p in deps["ibmi_profiles"]] == ["release", "inspect"]
+
+
+class _Default:
+    """adam's default connection, and the IBM i behind it: statements parse
+    to their first table (or the procedure they call), and ADAM holds every
+    authority a check asks about."""
+
+    def __init__(self, special_authorities: list[str]) -> None:
+        self.connection = SimpleNamespace(
+            id=uuid4(),
+            name="adam@acmedev",
+            user="ADAM",
+            special_authorities=special_authorities,
+        )
+
+    def default(self, owner: Principal) -> Any:
+        return self.connection if owner.name == "adam" else None
+
+    def target(self, connection_id: Any, *, agent_id: str | None = None) -> Any:
+        return SimpleNamespace(name="adam@acmedev", user="ADAM")
+
+    async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
+        if sql == PARSE_STATEMENT:
+            words = params[0].split()
+            call = words[0] == "CALL"
+            name = words[1].split("(")[0] if call else words[words.index("FROM") + 1]
+            schema, _, obj = name.partition(".")
+            kind, usage = ("PROC", "TARGET PROCEDURE") if call else ("TABLE", "QUERY")
+            return [
+                {"NAME_TYPE": kind, "SCHEMA": schema, "NAME": obj, "USAGE_TYPE": usage}
+            ]
+        if sql == SYSTEM_TABLE_NAMES:
+            return []
+        if "SYSROUTINES" in sql:
+            return [{"EXTERNAL_NAME": "ORDLIB/RELEASE"}]
+        return [{"RC": 1}]
+
+
+@pytest.fixture
+def default(monkeypatch) -> Callable[..., _Default]:
+    def install(*special_authorities: str) -> _Default:
+        fake = _Default(list(special_authorities))
+        for module in (apply_mod, checks_mod, authority_mod):
+            monkeypatch.setattr(module, "get_connections_service", lambda: fake)
+        return fake
+
+    return install
+
+
+def _allobj(result: dict[str, Any]) -> list[str]:
+    return [c["slot"] for c in result["checks"] if "*ALLOBJ" in c["message"]]
+
+
+def test_a_diff_derives_requires_even_when_nothing_changed(
+    client, agno_db, default
+) -> None:
+    default("*ALLOBJ", "*JOBCTL")
+
+    created = apply(client, load_bundle(ORDER_HOLDS_DIR))
+    # The first apply checks both slots through adam's default, which has
+    # *ALLOBJ: every finding is ok, and a note says that proves nothing.
+    assert {(f["slot"], f["status"]) for f in created["findings"]} == {
+        ("inspect", "ok"),
+        ("release", "ok"),
+    }
+    assert _allobj(created) == ["inspect", "release"]
+    assert set(created["suggested_requires"]) == {"inspect", "release"}
+
+    # An unchanged apply writes nothing and checks nothing.
+    again = apply(client, load_bundle(ORDER_HOLDS_DIR))
+    assert again["action"] == "unchanged"
+    assert (again["references"], again["suggested_requires"], again["checks"]) == (
+        [],
+        {},
+        [],
+    )
+
+    # An unchanged diff still derives what the tools need; no authority
+    # changed, so there are no findings and no *ALLOBJ note.
+    preview = apply(client, load_bundle(ORDER_HOLDS_DIR), dry_run=True)
+    assert preview["action"] == "unchanged"
+    assert [(r["tool"], r["object"]) for r in preview["references"]] == [
+        ("customer_credit", "ORDLIB.CUSTMAS"),
+        ("list_holds", "ORDLIB.ORDHDR"),
+        ("order_history", "ORDLIB.HOLDLOG"),
+        ("release_hold", "ORDLIB.RELEASE_HOLD"),
+    ]
+    assert preview["suggested_requires"]["release"]["sql_privileges"] == [
+        {"privilege": "EXECUTE", "on": "PROCEDURE ORDLIB.RELEASE_HOLD"}
+    ]
+    assert preview["findings"] == [] and _allobj(preview) == []
+
+
+def test_findings_as_a_profile_without_allobj_carry_no_note(
+    client, agno_db, default
+) -> None:
+    default("*JOBCTL")
+    created = apply(client, load_bundle(ORDER_HOLDS_DIR))
+    assert created["findings"] and _allobj(created) == []

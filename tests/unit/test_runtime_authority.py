@@ -10,7 +10,7 @@ import pytest
 
 import runtime.authority as authority_mod
 from mapepire import MapepireQueryError
-from runtime.authority import Finding, check_requires
+from runtime.authority import Finding, allobj_note, check_requires
 
 TARGET = SimpleNamespace(name="ohinspect@acmedev", user="OHINSPECT")
 
@@ -242,3 +242,21 @@ async def test_privileges_that_cannot_be_checked_are_unknown(
 
 async def test_no_requirements_no_findings(ibmi: _IBMi) -> None:
     assert await check_requires(TARGET, "inspect", {}) == []
+
+
+def test_findings_checked_as_allobj_carry_a_note() -> None:
+    """CHKOBJ passes every object for *ALLOBJ, so its findings prove nothing."""
+    developer = SimpleNamespace(
+        user="ASHEDIVY",
+        name="ashedivy@common1",
+        special_authorities=["*ALLOBJ", "*JOBCTL"],
+    )
+    assert allobj_note("inspect", developer) == (  # type: ignore[arg-type]
+        "profile 'inspect' was checked as ASHEDIVY (ashedivy@common1), which has "
+        "*ALLOBJ: every object check passes, so these findings say nothing about "
+        "least privilege. Check it under a profile without *ALLOBJ."
+    )
+    service = SimpleNamespace(
+        user="MWJOBS", name="mwjobs@common1", special_authorities=["*JOBCTL"]
+    )
+    assert allobj_note("jobs", service) is None  # type: ignore[arg-type]

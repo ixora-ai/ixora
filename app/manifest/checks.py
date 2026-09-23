@@ -1,50 +1,105 @@
-"""Static checks: each tool's SQL against its slot's declared ``requires``.
+"""Static checks: each tool's SQL, the authority it needs, and its slot's ``requires``.
 
-Warn-only, because ``requires`` is guidance. For a bound slot, every tool
-statement is parsed by ``QSYS2.PARSE_STATEMENT`` through that slot's
-connection (parsing only: the objects need not exist) and the references are
-compared with the slot's ``requires``:
+Warn-only, because ``requires`` is optional guidance. For a slot whose
+connection is known, every tool statement is parsed by ``QSYS2.PARSE_STATEMENT``
+through that connection (parsing only: the objects need not exist). A slot's
+tools are its manifest tools and, on the ``tools.profile`` slot, the tools of
+the agent's toolsets.
+
+Each object a statement names becomes a :class:`Reference` carrying what the
+slot needs for it, and ``suggested`` merges them per slot, in CL system names:
+
+- a table or view: ``*USE`` on the file (``*CHANGE`` when the statement
+  changes it) and ``*EXECUTE`` on its library;
+- a user routine: ``EXECUTE`` on it and ``*EXECUTE`` on its library;
+- an IBM service: what :mod:`app.manifest.ibm_services` says, an alternative
+  it accepts when the slot declares one or another of its services suggests
+  one; a routine outside that map gets a note pointing at its documentation.
+
+A declared object a service's note names (the queue a parameter names) joins
+that service's reference with its declared library, but not ``suggested``:
+no statement derives it.
+
+Nothing ``*PUBLIC`` gives on a default IBM i is suggested: a private grant
+replaces ``*PUBLIC`` for that profile.
+
+When the slot declares ``requires``, the statements are compared with it:
 
 - warning: a qualified table, routine, or other object the slot does not
   declare, or whose library it does not declare;
-- warning: an unqualified table or routine name (the library list decides it);
-- warning: a declared object, library, or routine no tool references.
+- warning: an IBM service authority the slot neither declares nor satisfies
+  with an alternative IBM accepts;
+- warning: a declared object, library, or routine no tool references;
+- note: CL through ``QCMDEXC`` and a free-form statement (the whole statement
+  is a parameter) are "declared only": ``requires`` is taken as stated.
 
-A table is the same object under its SQL name and its system name: both
-sides are looked up in ``QSYS2.SYSTABLES`` through the slot's connection and
-compared by system name, so ``ORDLIB/ORDER_HEADERS`` in ``requires`` matches
-``ORDLIB.ORDHDR`` in a statement when they name one file.
+A slot that declares no ``requires`` gets one note pointing at the suggestion
+instead. Every slot gets a warning for an unqualified table or routine name
+(the library list decides it) and a note for a statement that did not parse;
+an unbound slot is skipped with one note.
 
-IBM-supplied schemas are not compared, in either direction: a declared
-``QSYS2/SYS_STATUS`` is never reported unused. A call to an IBM service, CL
-through ``QCMDEXC``, and a free-form statement (the whole statement is a
-parameter) are "declared only": the slot's ``requires`` is taken as stated,
-reported as a note. An unbound slot is skipped with one note.
+A table is the same object under its SQL name and its system name: both are
+looked up in ``QSYS2.SYSTABLES`` through the slot's connection, so
+``ORDLIB/ORDER_HEADERS`` in ``requires`` matches ``ORDLIB.ORDHDR`` in a
+statement when they name one file. IBM-supplied schemas are not compared, in
+either direction: a declared ``QSYS2/SYS_STATUS`` is never reported unused.
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.manifest.schema import CheckLevel, StaticCheck
+from app.manifest.ibm_services import SERVICES_DOC, ServiceAuthority, service_authority
+from app.manifest.schema import (
+    CheckLevel,
+    Reference,
+    ReferenceType,
+    ReferenceUsage,
+    Requires,
+    StaticCheck,
+)
 from connections.service import ConnectionTarget, get_connections_service
+from connections.signon import SPECIAL_AUTHORITIES
 from runtime.authority import table_names
 
 PARSE_STATEMENT = (
-    "SELECT NAME_TYPE, SCHEMA, NAME FROM TABLE(QSYS2.PARSE_STATEMENT("
+    "SELECT NAME_TYPE, SCHEMA, NAME, USAGE_TYPE FROM TABLE(QSYS2.PARSE_STATEMENT("
     "SQL_STATEMENT => ?, NAMING => '*SQL', DECIMAL_POINT => '*PERIOD', "
     "SQL_STRING_DELIMITER => '*APOSTSQL')) P WHERE NAME_TYPE <> 'COLUMN'"
+)
+# The system (10-character) name of a schema whose SQL name is longer.
+SYSTEM_SCHEMA_NAME = (
+    "SELECT SYSTEM_SCHEMA_NAME FROM QSYS2.SYSSCHEMAS WHERE SCHEMA_NAME = ?"
 )
 IBM_SCHEMAS = frozenset(
     {"QSYS", "QSYS2", "SYSIBM", "SYSIBMADM", "SYSPROC", "SYSTOOLS", "SYSFUN"}
 )
 # A string literal (kept as is) or a ``:name`` parameter (becomes ``?``).
 _LITERAL_OR_PARAM = re.compile(r"'(?:[^']|'')*'|(?<![:\w]):[A-Za-z_]\w*")
-_ROUTINE_KINDS = {"PROC": "PROCEDURE", "FUNCTION": "FUNCTION"}
+_ROUTINE_KINDS: dict[str, ReferenceType] = {
+    "PROC": "PROCEDURE",
+    "FUNCTION": "FUNCTION",
+}
+_TABLE_KINDS = frozenset({"TABLE", "ALIAS"})
+_SYSTEM_NAME = re.compile(r"[A-Z$#@][A-Z0-9$#@_]{0,9}")
+_ORDINARY = re.compile(r"[A-Z$#@][A-Z0-9$#@_]*")
+
+# One requirement: ("objects", (LIB/OBJ, *TYPE, authority)),
+# ("sql_privileges", (privilege, on)), or ("special_authorities" |
+# "function_usage", (name,)).
+_Item = tuple[str, tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    checks: list[StaticCheck]
+    references: list[Reference]
+    # What each checked slot's tools use, in ``requires`` form.
+    suggested: dict[str, Requires]
 
 
 def to_markers(statement: str) -> str:
@@ -53,6 +108,12 @@ def to_markers(statement: str) -> str:
         lambda m: m.group() if m.group().startswith("'") else "?", statement
     )
     return sql.strip().rstrip(";").rstrip()
+
+
+def declares(requires: Mapping[str, Any]) -> bool:
+    """Whether a compiled slot's ``requires`` declares anything: its four
+    lists are always present."""
+    return any(requires.values())
 
 
 def _privilege_target(on: str) -> tuple[str, str]:
@@ -86,6 +147,10 @@ class _Slot:
     libraries: dict[str, str]
     routines: set[str]
     names: _Names
+    items: list[_Item]
+    # What the IBM services its tools call suggest, and what its references derive.
+    offered: list[_Item] = field(default_factory=list)
+    derived: list[_Item] = field(default_factory=list)
     used_objects: set[str] = field(default_factory=set)
     used_libraries: set[str] = field(default_factory=set)
     used_routines: set[str] = field(default_factory=set)
@@ -107,7 +172,25 @@ class _Slot:
             kind, name = _privilege_target(privilege["on"])
             if kind != "TABLE":
                 routines.add(f"{kind} {name}")
-        return cls(objects, libraries, routines, names)
+        return cls(objects, libraries, routines, names, _items(requires))
+
+
+def _items(requires: Mapping[str, Any]) -> list[_Item]:
+    """A slot's declared ``requires`` as items, upper case."""
+    items: list[_Item] = [
+        (
+            "objects",
+            (o["object"].upper(), o["type"].upper(), str(o["authority"]).upper()),
+        )
+        for o in requires["objects"]
+    ]
+    items += [
+        ("sql_privileges", (p["privilege"].upper(), " ".join(p["on"].upper().split())))
+        for p in requires["sql_privileges"]
+    ]
+    items += [("special_authorities", (s,)) for s in requires["special_authorities"]]
+    items += [("function_usage", (f.upper(),)) for f in requires["function_usage"]]
+    return items
 
 
 def _declared_objects(requires: Mapping[str, Any]) -> list[str]:
@@ -156,6 +239,18 @@ async def _names(target: ConnectionTarget, objects: set[str]) -> _Names:
     return names
 
 
+async def _system_schema(target: ConnectionTarget, schema: str) -> str | None:
+    """The system name of a schema longer than 10 characters, else ``None``."""
+    try:
+        rows = await get_connections_service().query(
+            target, SYSTEM_SCHEMA_NAME, [schema]
+        )
+    except Exception:  # warn-only: the reference goes without its library
+        return None
+    name = str(rows[0].get("SYSTEM_SCHEMA_NAME") or "").strip() if rows else ""
+    return name if _SYSTEM_NAME.fullmatch(name) else None
+
+
 class _Report:
     def __init__(self) -> None:
         self.checks: list[StaticCheck] = []
@@ -167,20 +262,18 @@ class _Report:
 
 
 def _compare(
-    report: _Report, slot_name: str, slot: _Slot, tool: str, rows: list[dict[str, Any]]
+    report: _Report,
+    slot_name: str,
+    slot: _Slot,
+    tool: str,
+    rows: list[dict[str, Any]],
+    libraries: Mapping[str, str | None],
 ) -> None:
+    """Compare a statement's objects with what its slot declares; a long
+    schema's library by its system name from ``libraries``."""
     for row in rows:
         kind, schema, name = row["NAME_TYPE"], row["SCHEMA"], row["NAME"]
         if schema is None:
-            # Unqualified functions are built-ins (DAYS, UPPER) found on the SQL path.
-            if kind != "FUNCTION":
-                report.add(
-                    "warning",
-                    slot_name,
-                    tool,
-                    f"unqualified name {name}: qualify it with its library "
-                    "(the library list decides what it resolves to)",
-                )
             continue
         if schema in IBM_SCHEMAS:
             if name == "QCMDEXC":
@@ -191,17 +284,10 @@ def _compare(
                     tool,
                     "runs CL through QCMDEXC: declared only, requires taken as stated",
                 )
-            elif kind in _ROUTINE_KINDS:
-                report.add(
-                    "note",
-                    slot_name,
-                    tool,
-                    f"calls IBM service {schema}.{name}: declare the special "
-                    "authorities or function usage it needs",
-                )
             continue
-        slot.used_libraries.add(slot.names.library(schema))
-        if slot.names.library(schema) not in slot.libraries:
+        library = libraries.get(schema) or slot.names.library(schema)
+        slot.used_libraries.add(library)
+        if library not in slot.libraries:
             report.add(
                 "warning",
                 slot_name,
@@ -251,19 +337,322 @@ def _unused(report: _Report, slot_name: str, slot: _Slot) -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# What each reference needs
+# ---------------------------------------------------------------------------
+
+
+def _text(item: _Item) -> str:
+    kind, values = item
+    if kind == "objects":
+        obj, object_type, authority = values
+        return f"{authority} on {obj} ({object_type})"
+    return values[-1]
+
+
+def _suggestion(entry: ServiceAuthority) -> _Item | None:
+    """A map entry's one suggested item, if it has one."""
+    for special in entry.special_authorities:
+        return "special_authorities", (special,)
+    for function_id in entry.function_usage:
+        return "function_usage", (function_id,)
+    for obj in entry.objects:
+        return "objects", obj
+    return None
+
+
+def _holds(item: _Item, declared: list[_Item]) -> bool:
+    """Whether the slot declares ``item`` (an object at any authority)."""
+    if item[0] == "objects":
+        return any(d[0] == "objects" and d[1][:2] == item[1][:2] for d in declared)
+    return item in declared
+
+
+def _matching(key: str, declared: list[_Item]) -> list[_Item]:
+    """The declared items a map key names: a special authority, a ``QIBM_``
+    function usage id, an object ``LIB/OBJ``, or an object type ``*TYPE``."""
+    if key in SPECIAL_AUTHORITIES:
+        return [i for i in declared if i == ("special_authorities", (key,))]
+    if key.startswith("QIBM_"):
+        return [i for i in declared if i == ("function_usage", (key,))]
+    position = 0 if "/" in key else 1
+    return [i for i in declared if i[0] == "objects" and i[1][position] == key]
+
+
+@dataclass(frozen=True)
+class _Need:
+    items: list[_Item]
+    note: str | None = None
+    # The service authority the slot lacks, when it declares requires.
+    warning: str | None = None
+    # Declared entries the reference carries that no statement derives.
+    declared: list[_Item] = field(default_factory=list)
+
+
+def _alternative(accepts: Iterable[str], items: list[_Item]) -> list[_Item]:
+    """The items of ``items`` that the first alternative in ``accepts`` it
+    holds names."""
+    return next((m for key in accepts if (m := _matching(key, items))), [])
+
+
+def _service_need(
+    service: str,
+    entry: ServiceAuthority,
+    slot_name: str,
+    declared: list[_Item],
+    offered: list[_Item],
+) -> _Need:
+    """What a call to an IBM service in the map needs, given what the slot
+    declares and what its services suggest (``offered``): an accepted
+    alternative the slot declares, else one another service suggests, takes
+    the suggestion's place. A declared ``note_omitted_by`` key omits the note;
+    a declared object it names joins the reference with its declared library."""
+    items: list[_Item] = []
+    parts: list[str] = []
+    warning = None
+    suggestion = _suggestion(entry)
+    if suggestion is not None:
+        held = _holds(suggestion, declared)
+        alternative = [] if held else _alternative(entry.accepts, declared)
+        chosen = alternative or ([] if held else _alternative(entry.accepts, offered))
+        placed = chosen or [suggestion]
+        items += placed
+        needs = " and ".join(_text(item) for item in placed)
+        if entry.accepts and not chosen:
+            needs += f" (or {', '.join(entry.accepts)})"
+        parts.append(f"Needs {needs} to {entry.why}.")
+        if not held and not alternative:
+            where = (
+                f"add one to profiles.{slot_name}.requires"
+                if entry.accepts and not chosen
+                else f"add it to profiles.{slot_name}.requires.{placed[0][0]}"
+            )
+            warning = f"{service} needs {needs} to {entry.why}: {where}"
+    matched = [
+        item for key in entry.note_omitted_by for item in _matching(key, declared)
+    ]
+    joined = [item for item in matched if item[0] == "objects"]
+    libraries = {item[1][0].partition("/")[0] for item in joined}
+    joined += [
+        item
+        for item in declared
+        if item[0] == "objects"
+        and item[1][1] == "*LIB"
+        and item[1][0].removeprefix("QSYS/") in libraries
+    ]
+    if entry.note and not matched:
+        parts.append(entry.note)
+    return _Need(items, " ".join(parts) or None, warning, joined)
+
+
+def _table_need(schema: str, name: str, write: bool, names: _Names, user: str) -> _Need:
+    """``*USE`` (``*CHANGE``) on the file and ``*EXECUTE`` on its library,
+    under its system names."""
+    authority = "*CHANGE" if write else "*USE"
+    system = names.objects.get(f"{schema}/{name}")
+    if system is not None:
+        library = system.partition("/")[0]
+        return _Need(
+            [
+                ("objects", (library, "*LIB", "*EXECUTE")),
+                ("objects", (system, "*FILE", authority)),
+            ]
+        )
+    # A least-privilege profile sees only what it is authorized to.
+    items: list[_Item] = []
+    if _SYSTEM_NAME.fullmatch(schema):
+        items.append(("objects", (schema, "*LIB", "*EXECUTE")))
+        if _SYSTEM_NAME.fullmatch(name):
+            items.append(("objects", (f"{schema}/{name}", "*FILE", authority)))
+    return _Need(
+        items,
+        f"Not found in QSYS2.SYSTABLES, or not visible to {user}: check the "
+        f"name, and {user}'s authority to it.",
+    )
+
+
+def _requires(items: Iterable[_Item]) -> Requires:
+    """Items as ``requires``: duplicates removed, ``*CHANGE`` over ``*USE``,
+    libraries first, then by name."""
+    objects: dict[tuple[str, str], str] = {}
+    privileges: set[tuple[str, ...]] = set()
+    names: dict[str, set[str]] = {"special_authorities": set(), "function_usage": set()}
+    for kind, values in items:
+        if kind == "objects":
+            key = (values[0], values[1])
+            if key not in objects or values[2] == "*CHANGE":
+                objects[key] = values[2]
+        elif kind == "sql_privileges":
+            privileges.add(values)
+        else:
+            names[kind].add(values[0])
+    return Requires.model_validate(
+        {
+            "objects": [
+                {"object": obj, "type": object_type, "authority": authority}
+                for (obj, object_type), authority in sorted(
+                    objects.items(), key=lambda o: (o[0][1] != "*LIB", o[0][0])
+                )
+            ],
+            "sql_privileges": [
+                {"privilege": privilege, "on": on}
+                for privilege, on in sorted(privileges, key=lambda p: p[1])
+            ],
+            "special_authorities": sorted(names["special_authorities"]),
+            "function_usage": sorted(names["function_usage"]),
+        }
+    )
+
+
+def _sql_name(name: str) -> str:
+    """``name`` as SQL writes it: PARSE_STATEMENT returns a function's
+    delimited lower-case schema without its quotes, which it gets back."""
+    if name.startswith('"') or _ORDINARY.fullmatch(name):
+        return name
+    return '"' + name.replace('"', '""') + '"'
+
+
+@dataclass(frozen=True)
+class _Ref:
+    type: ReferenceType
+    usage: ReferenceUsage
+    need: _Need
+
+
+def _reference(
+    row: Mapping[str, Any],
+    slot_name: str,
+    slot: _Slot,
+    user: str,
+    libraries: Mapping[str, str | None],
+) -> _Ref | None:
+    """What one parsed object needs; ``None`` for what no grant is derived for:
+    CL through QCMDEXC, other object types, and IBM tables outside the map."""
+    kind, schema, name = row["NAME_TYPE"], row["SCHEMA"], row["NAME"]
+    obj = f"{schema}.{name}"
+    routine = _ROUTINE_KINDS.get(kind)
+    usage: ReferenceUsage = "execute" if kind == "PROC" else "read"
+    if schema in IBM_SCHEMAS:
+        if name == "QCMDEXC" or (routine is None and kind not in _TABLE_KINDS):
+            return None
+        entry = service_authority(schema, name)
+        if entry is not None:
+            need = _service_need(obj, entry, slot_name, slot.items, slot.offered)
+            return _Ref(routine or "TABLE", usage, need)
+        if routine is None:
+            return None
+        note = (
+            f"{obj} is not in ixora's IBM service authority map. The Authorization "
+            f"section of its page under {SERVICES_DOC} says what it needs."
+        )
+        return _Ref(routine, usage, _Need([], note))
+    if kind in _TABLE_KINDS:
+        write = row["USAGE_TYPE"] == "TARGET TABLE"
+        need = _table_need(schema, name, write, slot.names, user)
+        return _Ref("TABLE", "write" if write else "read", need)
+    if routine is None:
+        return None
+    on = f"{routine} {_sql_name(schema)}.{_sql_name(name)}"
+    items: list[_Item] = [("sql_privileges", ("EXECUTE", on))]
+    library = schema if _SYSTEM_NAME.fullmatch(schema) else libraries.get(schema)
+    if library is None:
+        note = (
+            f"No plain system name found for library {schema} as {user}: "
+            "*EXECUTE on it is left out. Grant it under its system name "
+            "(QSYS2.SYSSCHEMAS)."
+        )
+        return _Ref(routine, "execute", _Need(items, note))
+    items.insert(0, ("objects", (library, "*LIB", "*EXECUTE")))
+    return _Ref(routine, "execute", _Need(items))
+
+
+def _derive(
+    report: _Report | None,
+    slot_name: str,
+    slot: _Slot,
+    tool: str,
+    rows: list[dict[str, Any]],
+    user: str,
+    libraries: Mapping[str, str | None],
+) -> list[Reference]:
+    """One reference per object the statement names; a service warning to
+    ``report`` (a slot that declares ``requires``). What the references derive
+    joins ``slot.derived``, and every object they carry is used."""
+    found: dict[str, _Ref] = {}
+    for row in rows:
+        if row["SCHEMA"] is None:
+            continue
+        ref = _reference(row, slot_name, slot, user, libraries)
+        obj = f"{row['SCHEMA']}.{row['NAME']}"
+        # Named twice (an UPDATE reading its own target): the write wins.
+        if ref is not None and (obj not in found or ref.usage == "write"):
+            found[obj] = ref
+    references = []
+    for obj, ref in found.items():
+        if report is not None and ref.need.warning is not None:
+            report.add("warning", slot_name, tool, ref.need.warning)
+        slot.derived += ref.need.items
+        for kind, values in ref.need.items + ref.need.declared:
+            if kind != "objects":
+                continue
+            target, object_type, _ = values
+            if object_type == "*LIB":
+                slot.used_libraries.add(
+                    slot.names.library(target.removeprefix("QSYS/"))
+                )
+            else:
+                slot.used_objects.add(slot.names.object(target))
+                slot.used_libraries.add(slot.names.library(target.partition("/")[0]))
+        references.append(
+            Reference(
+                tool=tool,
+                slot=slot_name,
+                object=obj,
+                type=ref.type,
+                usage=ref.usage,
+                requires=_requires(ref.need.items + ref.need.declared),
+                note=ref.need.note,
+            )
+        )
+    return references
+
+
+# ---------------------------------------------------------------------------
+# The checks
+# ---------------------------------------------------------------------------
+
+
+def _slot_tools(definition: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
+    """Each tool's slot and statement: the manifest tools, then the toolsets'
+    tools on the ``tools.profile`` slot (a manifest tool of the same name wins)."""
+    from agents.tools.ibmi.backends.mapepire import find_yaml_tool
+    from agents.utils.tools import get_toolset_raw
+
+    manifest = definition["tools"]
+    tools = {
+        name: (str(tool["profile"]), str(tool["statement"]))
+        for name, tool in manifest["ibmi"].items()
+    }
+    slot = manifest["profile"]
+    for toolset in manifest["toolsets"] if slot is not None else []:
+        for name in get_toolset_raw(toolset)["tools"]:
+            spec = None if name in tools else find_yaml_tool(name, None)
+            if spec and spec.get("statement"):
+                tools[name] = (slot, str(spec["statement"]))
+    return tools
+
+
 async def static_checks(
     definition: Mapping[str, Any],
     targets: Mapping[str, ConnectionTarget],
     unbound: Collection[str],
-) -> list[StaticCheck]:
-    """Check the manifest tools of every slot in ``targets``; note each slot in
-    ``unbound`` that has tools."""
+) -> CheckResult:
+    """Check and derive the tools of every slot in ``targets``; note each slot
+    in ``unbound`` that has tools."""
     report = _Report()
-    tools: dict[str, dict[str, Any]] = definition["tools"]["ibmi"]
+    tools = _slot_tools(definition)
     profiles: dict[str, dict[str, Any]] = definition["profiles"]
-    for slot_name in sorted(
-        {tool["profile"] for tool in tools.values()} & set(unbound)
-    ):
+    for slot_name in sorted({slot for slot, _ in tools.values()} & set(unbound)):
         report.add(
             "note",
             slot_name,
@@ -272,9 +661,9 @@ async def static_checks(
         )
 
     statements = {
-        name: to_markers(str(tool["statement"]))
-        for name, tool in sorted(tools.items())
-        if tool["profile"] in targets
+        name: to_markers(sql)
+        for name, (slot, sql) in sorted(tools.items())
+        if slot in targets
     }
     free_form = {name for name, sql in statements.items() if sql == "?"}
     parsed = [name for name in statements if name not in free_form]
@@ -285,46 +674,119 @@ async def static_checks(
         results = await asyncio.gather(
             *(
                 service.query(
-                    targets[tools[name]["profile"]], PARSE_STATEMENT, [statements[name]]
+                    targets[tools[name][0]], PARSE_STATEMENT, [statements[name]]
                 )
                 for name in parsed
             ),
             return_exceptions=True,
         )
-    # Every table each checked slot declares or uses, under both its names.
+    rows = {
+        name: result
+        for name, result in zip(parsed, results, strict=True)
+        if not isinstance(result, BaseException)
+    }
+    # Every table each checked slot declares or uses, under both its names, and
+    # the system name of each long schema its routines live in.
     checked = [name for name in profiles if name in targets]
     tables = {
         name: set(_declared_objects(profiles[name]["requires"])) for name in checked
     }
-    for name, result in zip(parsed, results, strict=True):
-        if not isinstance(result, BaseException):
-            tables[tools[name]["profile"]].update(_tables_used(result))
+    long_schemas: set[tuple[str, str]] = set()
+    for name, result in rows.items():
+        slot_name = tools[name][0]
+        tables[slot_name].update(_tables_used(result))
+        long_schemas |= {
+            (slot_name, row["SCHEMA"])
+            for row in result
+            if row["NAME_TYPE"] in _ROUTINE_KINDS
+            and row["SCHEMA"] is not None
+            and row["SCHEMA"] not in IBM_SCHEMAS
+            and len(row["SCHEMA"]) > 10
+        }
     views = await asyncio.gather(
         *(_names(targets[name], tables[name]) for name in checked)
     )
+    ordered = sorted(long_schemas)
+    systems = await asyncio.gather(
+        *(_system_schema(targets[slot], schema) for slot, schema in ordered)
+    )
+    libraries: dict[str, dict[str, str | None]] = {name: {} for name in checked}
+    for (slot_name, schema), system in zip(ordered, systems, strict=True):
+        libraries[slot_name][schema] = system
     slots = {
         name: _Slot.declared(profiles[name]["requires"], view)
         for name, view in zip(checked, views, strict=True)
     }
+    declaring = {name for name in checked if declares(profiles[name]["requires"])}
+    for name, result in rows.items():
+        offered = slots[tools[name][0]].offered
+        for row in result:
+            entry = (
+                service_authority(row["SCHEMA"], row["NAME"])
+                if row["SCHEMA"] in IBM_SCHEMAS
+                else None
+            )
+            suggestion = _suggestion(entry) if entry is not None else None
+            if suggestion is not None and suggestion not in offered:
+                offered.append(suggestion)
+
     for name in sorted(free_form):
-        slot_name = tools[name]["profile"]
+        slot_name = tools[name][0]
         slots[slot_name].complete = False
-        report.add(
-            "note",
-            slot_name,
-            name,
-            "free-form statement: declared only, requires taken as stated",
-        )
+        if slot_name in declaring:
+            report.add(
+                "note",
+                slot_name,
+                name,
+                "free-form statement: declared only, requires taken as stated",
+            )
+    references: list[Reference] = []
     for name, result in zip(parsed, results, strict=True):
-        slot_name = tools[name]["profile"]
+        slot_name = tools[name][0]
+        slot = slots[slot_name]
         if isinstance(result, BaseException):
-            slots[slot_name].complete = False
+            slot.complete = False
             report.add(
                 "note", slot_name, name, f"could not parse the statement: {result}"
             )
-        else:
-            _compare(report, slot_name, slots[slot_name], name, result)
+            continue
+        for row in result:
+            if row["SCHEMA"] is None and row["NAME_TYPE"] != "FUNCTION":
+                # Unqualified functions are built-ins (DAYS, UPPER) on the SQL path.
+                report.add(
+                    "warning",
+                    slot_name,
+                    name,
+                    f"unqualified name {row['NAME']}: qualify it with its library "
+                    "(the library list decides what it resolves to)",
+                )
+        declared = slot_name in declaring
+        if declared:
+            _compare(report, slot_name, slot, name, result, libraries[slot_name])
+        references += _derive(
+            report if declared else None,
+            slot_name,
+            slot,
+            name,
+            result,
+            targets[slot_name].user,
+            libraries[slot_name],
+        )
     for slot_name, slot in sorted(slots.items()):
-        if slot.complete and any(t["profile"] == slot_name for t in tools.values()):
+        used = any(s == slot_name for s, _ in tools.values())
+        if slot_name in declaring and slot.complete and used:
             _unused(report, slot_name, slot)
-    return report.checks
+
+    suggested = {name: _requires(slots[name].derived) for name in checked}
+    for slot_name in sorted(set(checked) - declaring):
+        if declares(suggested[slot_name].model_dump()):
+            report.add(
+                "note",
+                slot_name,
+                None,
+                f"profile '{slot_name}' declares no requires (optional): "
+                "suggested_requires lists what its tools use (ixora agents diff "
+                "-o json)",
+            )
+    references.sort(key=lambda r: (r.slot, r.tool, r.object))
+    return CheckResult(report.checks, references, suggested)

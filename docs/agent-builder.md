@@ -146,19 +146,19 @@ Rules:
 
 ### Apply, diff, versions
 
-`POST /manifests:apply` and `POST /manifests:diff` (same body, no write) take `{manifest, files, source: {ref, commit, dirty}, expected_version?}` and answer `{agent_id, action: created|updated|unchanged, version, previous_version, label, previous_label, changes: [{class, summary}], warnings, unbound, bind_command, findings, checks}`:
+`POST /manifests:apply` and `POST /manifests:diff` (same body, no write) take `{manifest, files, source: {ref, commit, dirty}, expected_version?}` and answer `{agent_id, action: created|updated|unchanged, version, previous_version, source, previous_source, changes: [{class, summary}], warnings, unbound, bind_command, findings, checks, suggested_requires, references}`:
 
-- the same digest as the current version is `unchanged` and writes nothing; a new version takes the git ref as its label (unless another version holds it) and the commit as its notes;
+- the same digest as the current version is `unchanged` and writes nothing; a new version records its git source (`{ref, commit, dirty}`) in its stamp and the commit as its notes;
 - `expected_version` that is not current is `409 version_conflict` with `current_version`; an id held by a code-defined, archived, or non-manifest agent is `409 agent_id_taken` / `agent_archived`; an invalid bundle is `400 manifest_invalid`;
 - `changes` are classed `content`, `surface` (tools, parameters, `readOnly`, toolsets, slots of tools), or `authority` (profiles, `requires`);
-- for bound slots whose `requires` changed (and on the first apply), `findings` check the connection's user profile and carry the grant line; `checks` compare each tool's SQL (`QSYS2.PARSE_STATEMENT`) with its slot's `requires`. Both are warn-only.
+- for bound slots whose `requires` changed (and on the first apply), `findings` check the connection's user profile and carry the grant line; `checks` compare each tool's SQL (`QSYS2.PARSE_STATEMENT`) with its slot's `requires` when the slot declares it, and `suggested_requires` / `references` say what each slot's tools use (a diff returns them for an unchanged definition too). All are warn-only.
 
-`GET /agents/{id}/versions` lists versions with their git commit; `POST /agents/{id}/versions/{version}/current` rolls back (bindings are unchanged). agno's routes that edit a manifest agent's definition answer `409 definition_managed`.
+`GET /agents/{id}/versions` lists versions with their stage and git source; `POST /agents/{id}/versions/{version}/current` rolls back (bindings are unchanged). agno's routes that edit a manifest agent's definition answer `409 definition_managed`.
 
 ### CLI (`@ibm/ixora`)
 
 ```bash
-ixora agents init > agent.yaml                              # scaffold a v2 manifest
+ixora agents init ./order-holds                             # scaffold agent.yaml, instructions.md, tools/
 ixora agents apply ./order-holds/ [--dry-run] [--expect-version N]
 ixora agents diff ./order-holds/
 ixora agents bind order-holds inspect=<connection> release=<connection>

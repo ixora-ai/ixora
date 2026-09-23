@@ -31,7 +31,7 @@ from auth.principals import Principal
 from connections.service import Connection, ConnectionNotFound
 from db.session import get_postgres_db
 from runtime.agents import CodeComponent, StoredAgent, code_components, stored_agent
-from runtime.authority import Finding, check_slots
+from runtime.authority import Finding, allobj_note, check_slots
 from runtime.bindings import (
     AgentNotFound,
     CallerWiring,
@@ -93,6 +93,12 @@ class BindRequest(BaseModel):
 class BindResponse(BaseModel):
     bindings: list[BindingRow]
     findings: list[Finding]
+    notes: list[str] = Field(
+        description=(
+            "Notes on the findings: a slot checked as a profile with *ALLOBJ, "
+            "whose findings say nothing about least privilege."
+        )
+    )
     bind_command: str | None = Field(
         description="The `ixora agents bind` line for the slots still unbound."
     )
@@ -126,7 +132,6 @@ class RuntimeView(BaseModel):
     name: str | None
     source: Literal["manifest", "code", "stored"]
     version: int | None
-    label: str | None
     source_ref: str | None
     source_commit: str | None
     dirty: bool | None
@@ -279,9 +284,17 @@ async def put_bindings(
         {slot.name: slot.requires for slot in result.slots if slot.name in targets},
     )
     view = await run_in_threadpool(_for_caller, agent_id, principal)
+    notes = [
+        note
+        for slot in result.assigned
+        if any(f.slot == slot for f in findings)
+        and (connection := view.bound.get(slot)) is not None
+        and (note := allobj_note(slot, connection)) is not None
+    ]
     return BindResponse(
         bindings=_rows(view),
         findings=findings,
+        notes=notes,
         bind_command=_bind_command(agent_id, view),
     )
 
@@ -336,7 +349,6 @@ def get_runtime(
         name=name,
         source=source,
         version=stored.version if stored is not None else None,
-        label=stored.label if stored is not None else None,
         source_ref=origin.get("ref"),
         source_commit=origin.get("commit"),
         dirty=origin.get("dirty"),

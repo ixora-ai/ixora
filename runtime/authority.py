@@ -32,7 +32,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from connections.service import ConnectionTarget, get_connections_service
+from connections.service import Connection, ConnectionTarget, get_connections_service
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +124,20 @@ async def table_names(
     )
     system = (names.system_schema, names.system_name)
     return names if all(_SYSTEM_NAME.fullmatch(part) for part in system) else None
+
+
+def allobj_note(slot: str, connection: Connection) -> str | None:
+    """The note for findings checked as a profile with *ALLOBJ, else None:
+    CHKOBJ passes every object for it, so its findings prove no least
+    privilege. The special authorities are the connection row's, refreshed by
+    each sign-on."""
+    if "*ALLOBJ" not in connection.special_authorities:
+        return None
+    return (
+        f"profile '{slot}' was checked as {connection.user} ({connection.name}), "
+        "which has *ALLOBJ: every object check passes, so these findings say "
+        "nothing about least privilege. Check it under a profile without *ALLOBJ."
+    )
 
 
 async def check_slots(

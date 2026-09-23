@@ -4,7 +4,8 @@
   its definition changed (:mod:`app.manifest.apply`).
 - ``POST /manifests:diff`` — the same body and answer, without the write.
 - ``GET /manifests/schema`` — the v2 manifest JSON Schema.
-- ``GET /agents/{id}/versions`` — version history with git source.
+- ``GET /agents/{id}/versions`` — version history with git source
+  (``ref``, ``commit``, ``dirty``).
 - ``POST /agents/{id}/versions/{version}/current`` — roll back (or forward).
 
 Manifest agents are instance-level components (no owner); any principal may
@@ -29,7 +30,7 @@ from agno.os.middleware.user_scope import get_scoped_user_id
 from fastapi import APIRouter, Depends, Path, Request
 
 from app.errors import ApiError, ApiRoute
-from app.manifest.apply import ApplyConflict, run
+from app.manifest.apply import ApplyConflict, run, stamp_source
 from app.manifest.schema import (
     ApplyResult,
     Bundle,
@@ -109,11 +110,11 @@ def _versions(agent_id: str) -> list[VersionInfo]:
         infos.append(
             VersionInfo(
                 version=row["version"],
-                label=row.get("label"),
                 stage=row["stage"],
-                created_at=datetime.fromtimestamp(row["created_at"], tz=UTC),
+                ref=source.get("ref"),
                 commit=source.get("commit"),
                 dirty=source.get("dirty"),
+                created_at=datetime.fromtimestamp(row["created_at"], tz=UTC),
                 current=row["version"] == current,
             )
         )
@@ -128,7 +129,7 @@ def _versions(agent_id: str) -> list[VersionInfo]:
 async def list_versions(
     agent_id: str = Path(description="Agent id"),
 ) -> list[VersionInfo]:
-    """An agent's versions, newest first, with label, git commit, and dirty flag."""
+    """An agent's versions, newest first, with stage and git source."""
     return await asyncio.to_thread(_versions, agent_id)
 
 
@@ -156,7 +157,7 @@ def _set_current(agent_id: str, version: int, principal: Principal) -> RollbackR
         agent_id=agent_id,
         version=version,
         previous_version=previous,
-        label=row.get("label"),
+        source=stamp_source(config),
     )
 
 

@@ -81,7 +81,6 @@ MANIFEST_AGENT = StoredAgent(
     id="order-holds",
     name="Order Holds",
     version=4,
-    label="v1.1.0",
     config={"model": {"id": "claude-x", "provider": "Anthropic"}},
     ixora={
         "managed_by": "manifest",
@@ -102,6 +101,8 @@ class _Bindings:
         self.authors: dict[str, str] = {"order-holds": "adam"}
         self.code: set[str] = set()
         self.bind_error: Exception | None = None
+        # The connection bind puts in each assigned slot.
+        self.bind_to: Connection = INSPECT
         self.bind_calls: list[tuple[Principal, str, Mapping[str | None, str]]] = []
         self.checked: list[tuple[str, list[str]]] = []
         self.checked_requires: dict[str, Mapping[str, Any]] = {}
@@ -145,7 +146,7 @@ class _Bindings:
         slots = self.slots(agent_id) or []
         assigned = [key or slots[0].name for key in assignments]
         for slot in assigned:
-            self.bound.setdefault(agent_id, {})[slot] = INSPECT
+            self.bound.setdefault(agent_id, {})[slot] = self.bind_to
         return BindResult(slots, assigned)
 
     def targets(
@@ -396,6 +397,23 @@ def test_put_bindings_binds_and_reports_findings(
     assert body["bind_command"] == (
         "ixora agents bind order-holds release=<connection>"
     )
+    assert body["notes"] == []  # OHINSPECT has no *ALLOBJ
+
+
+def test_findings_checked_as_allobj_carry_a_note(
+    client: TestClient, bindings: _Bindings
+) -> None:
+    """Every object check passes for *ALLOBJ: its findings prove nothing."""
+    bindings.bind_to = replace(INSPECT, special_authorities=["*ALLOBJ", "*JOBCTL"])
+    body = client.put(
+        "/agents/order-holds/bindings",
+        json={"bindings": {"inspect": "ohinspect@acmedev"}},
+    ).json()
+    assert body["notes"] == [
+        "profile 'inspect' was checked as OHINSPECT (ohinspect@acmedev), which has "
+        "*ALLOBJ: every object check passes, so these findings say nothing about "
+        "least privilege. Check it under a profile without *ALLOBJ."
+    ]
 
 
 def test_an_empty_key_names_the_only_slot(
@@ -499,7 +517,7 @@ def test_model_of_an_unknown_agent_is_404(client: TestClient) -> None:
 def test_studio_agents_keep_their_model(
     client: TestClient, agents: dict[str, Any]
 ) -> None:
-    agents["studio"] = StoredAgent("studio", "S", 1, None, {}, {})
+    agents["studio"] = StoredAgent("studio", "S", 1, {}, {})
     resp = client.put("/agents/studio/model", json={"model": "openai:gpt-x"})
     assert resp.status_code == 409
     assert resp.json()["error_id"] == "model_not_overridable"
@@ -567,7 +585,8 @@ def test_runtime_view_of_a_manifest_agent(
 
     assert view["id"] == "order-holds"
     assert view["name"] == "Order Holds"
-    assert (view["source"], view["version"], view["label"]) == ("manifest", 4, "v1.1.0")
+    assert (view["source"], view["version"]) == ("manifest", 4)
+    assert "label" not in view
     assert (view["source_ref"], view["source_commit"], view["dirty"]) == (
         "v1.1.0",
         "3f9c2e1",
@@ -603,7 +622,7 @@ def test_runtime_view_of_a_code_agent(
 
     view = client.get("/agents/ibmi-agent/runtime").json()
 
-    assert (view["source"], view["version"], view["label"]) == ("code", None, None)
+    assert (view["source"], view["version"]) == ("code", None)
     assert view["name"] == "IBM i Agent"
     assert view["unbound"] == ["default"]
     assert view["bind_command"] == "ixora agents bind ibmi-agent <connection>"

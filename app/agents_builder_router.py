@@ -8,7 +8,8 @@ The two builder routes agno's native ``/components`` surface does not cover:
   schedule aimed at it in the same transaction) and forget its bindings, so
   the connections they held can be removed.
 - ``GET /toolsets`` / ``GET /toolsets/{name}`` — the curated IBM i toolset
-  catalog manifests validate against.
+  catalog manifests validate against; one toolset carries each tool's SQL
+  ``statement``, so choosing a toolset over a custom tool rests on the SQL.
 
 Creating and updating agents is ``POST /manifests:apply`` (``app/manifest``).
 
@@ -70,14 +71,22 @@ def _list_toolsets_sync() -> list[dict[str, Any]]:
 
 
 def _get_toolset_sync(name: str) -> dict[str, Any]:
+    from agents.tools.ibmi.backends.mapepire import find_yaml_tool
     from agents.utils.tools import get_toolset_raw
 
     try:
-        return get_toolset_raw(name)
+        raw = get_toolset_raw(name)
     except KeyError:
         raise HTTPException(
             status_code=404, detail=f"Toolset '{name}' not found"
         ) from None
+    # New dicts: the raw entry is a shallow copy of the process-wide catalog.
+    metadata: dict[str, Any] = {}
+    for tool, meta in (raw.get("tool_metadata") or {}).items():
+        spec = find_yaml_tool(tool, None)
+        statement = spec.get("statement") if spec else None
+        metadata[tool] = {**meta, "statement": statement} if statement else dict(meta)
+    return {**raw, "tool_metadata": metadata}
 
 
 @agents_builder_router.get("/toolsets")
@@ -90,5 +99,6 @@ async def list_toolsets_route() -> list[dict[str, Any]]:
 async def get_toolset_route(
     name: str = Path(description="Toolset name"),
 ) -> dict[str, Any]:
-    """Return one toolset's raw entry (tools, source, title, description, tool_metadata)."""
+    """Return one toolset's raw entry (tools, source, title, description,
+    tool_metadata), with each tool's SQL ``statement`` in its metadata."""
     return await asyncio.to_thread(_get_toolset_sync, name)

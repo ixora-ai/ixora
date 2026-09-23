@@ -158,7 +158,6 @@ class StoredAgent:
     id: str
     name: str | None
     version: int | None
-    label: str | None
     config: dict[str, Any]
     # ``metadata.ixora`` written by manifest apply ({} for Studio agents).
     ixora: dict[str, Any]
@@ -201,7 +200,6 @@ def stored_agent(agent_id: str) -> StoredAgent | None:
         id=agent_id,
         name=component.get("name") or config.get("name"),
         version=row.get("version"),
-        label=row.get("label"),
         config=config,
         ixora=ixora_metadata(config, component.get("metadata")),
     )

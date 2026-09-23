@@ -24,7 +24,7 @@ ixora CLI ──Bearer ixp_…──▶ API
 | access token | `ixp_…`, shown once, stored as SHA-256 | `ixora.access_tokens` |
 | connection | One IBM i system + user profile + stored password + JDBC options + pinned certificate, owned by a principal | `ixora.connections`, password in `ixora.vault_secrets` |
 | default connection | At most one per principal, never shared: it runs that principal's own agents (the versions they applied) and code-defined agents on slots no binding fills. The first connection a principal adds becomes it | `ixora.connections.is_default` |
-| profile (slot) | The authority a set of an agent's tools needs, declared in the manifest with `requires` (guidance) | manifest → component config |
+| profile (slot) | The authority a set of an agent's tools needs, declared in the manifest with `requires` (optional guidance) | manifest → component config |
 | binding | Slot → connection for every user and every schedule, and the tool surface (tools, statements, slot of each) its owner agreed to run. Only the connection's owner can bind it or replace it (or an admin, with their own connection) | `ixora.agent_bindings` |
 | wiring | Bindings and the model override: instance state that survives applies. A binding survives an apply by its owner and any apply that keeps the tool surface; after anyone else changes the tools, the slot reads unbound until the owner binds it again | `ixora.agent_bindings`, `ixora.agent_wiring` |
 | version | An agno component version; apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
@@ -107,6 +107,9 @@ agent is schedulable.
 - carbon-ui needs the token pasted into its settings in `token` mode.
 - Authority checks and static checks are warn-only and best effort. `unknown` means
   the check could not run, not that the authority is missing.
+- The IBM service authority map covers 40 services (`app/manifest/ibm_services.py`);
+  other IBM routines get a reference note that points at their documentation.
+  Findings checked as a profile with `*ALLOBJ` carry a note.
 - Learning memory uses one shared namespace.
 - `explore` schemas and tables list at most 100 rows (flagged `truncated`);
   validate only parses, with the connection's naming; describe needs `read call`

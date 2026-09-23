@@ -45,8 +45,9 @@ After editing `@CLI_DIR@/plugins/use-ixora/skills/`, re-run
 add `--agent cursor` and so on for others), or for the skills alone `bin/ixora skills update --yes --agent
 claude-code bob` (always name the agents). A re-run regenerates `bin/`, `start`, and `env.sh`,
 brings README.md, CLAUDE.md, and `.claude/settings.json` up to date unless you have edited
-them, and leaves `agents/` and git history alone. It names each edited one it keeps; delete it
-to get the template's version.
+them, and leaves `agents/` alone. It names each edited one it keeps; delete it to get the
+template's version. When it updates one of them that git tracked unchanged, it commits those
+files alone as `workbench: refresh`; your own changes, staged or not, stay as they are.
 
 ## The sandbox behind it
 

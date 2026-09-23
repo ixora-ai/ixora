@@ -79,22 +79,35 @@ class _Connections:
         self.broken: set[UUID] = set()
         self.owners: dict[UUID, str] = {}
         self.defaults: dict[str, UUID] = {}
+        # Connections whose user profile has *ALLOBJ.
+        self.allobj: set[UUID] = set()
+
+    def _special(self, connection_id: UUID) -> list[str]:
+        return ["*ALLOBJ"] if connection_id in self.allobj else []
 
     def default(self, owner: Principal) -> Any:
         connection_id = self.defaults.get(owner.name)
         if connection_id is None:
             return None
-        return SimpleNamespace(id=connection_id, name=f"{owner.name}@acmedev")
+        return SimpleNamespace(
+            id=connection_id,
+            name=f"{owner.name}@acmedev",
+            user=owner.name.upper(),
+            special_authorities=self._special(connection_id),
+        )
 
     def by_id(self, connection_id: UUID) -> Any:
         return SimpleNamespace(
-            owner=self.owners.get(connection_id, "adam"), name=f"conn-{connection_id}"
+            owner=self.owners.get(connection_id, "adam"),
+            name=f"conn-{connection_id}",
+            user="OHINSPECT",
+            special_authorities=self._special(connection_id),
         )
 
     def target(self, connection_id: UUID, *, agent_id: str | None = None) -> Any:
         if connection_id in self.broken:
             raise ConnectionNotFound(f"connection {connection_id} not found")
-        return SimpleNamespace(name=f"conn-{connection_id}")
+        return SimpleNamespace(name=f"conn-{connection_id}", user="OHINSPECT")
 
     async def query(self, target: Any, sql: str, params: Any = ()) -> list[dict]:
         if sql == authority_mod.SYSTEM_TABLE_NAMES:
@@ -106,7 +119,14 @@ class _Connections:
         if "." not in table:
             return []
         schema, name = table.split(".")
-        return [{"NAME_TYPE": "TABLE", "SCHEMA": schema, "NAME": name}]
+        return [
+            {
+                "NAME_TYPE": "TABLE",
+                "SCHEMA": schema,
+                "NAME": name,
+                "USAGE_TYPE": "QUERY",
+            }
+        ]
 
 
 @pytest.fixture
@@ -163,9 +183,7 @@ def client(monkeypatch, db, wiring, caller) -> TestClient:
     return TestClient(app)
 
 
-def _as_current(
-    db: MagicMock, body: dict[str, Any], *, version: int, label: str | None
-) -> None:
+def _as_current(db: MagicMock, body: dict[str, Any], *, version: int) -> None:
     """Make ``db`` answer as if ``body`` had been applied as ``version``."""
     compiled = compile_bundle(Bundle.model_validate(body))
     db.get_component.return_value = {
@@ -175,12 +193,8 @@ def _as_current(
         "deleted_at": None,
         "metadata": compiled.config["metadata"],
     }
-    db.get_config.return_value = {
-        "version": version,
-        "label": label,
-        "config": compiled.config,
-    }
-    db.list_configs.return_value = [{"version": version, "label": label}]
+    db.get_config.return_value = {"version": version, "config": compiled.config}
+    db.list_configs.return_value = [{"version": version}]
     db.upsert_config.return_value = {"version": version + 1}
 
 
@@ -199,8 +213,8 @@ def test_apply_creates_the_folder_agent(client, db) -> None:
         "action": "created",
         "version": 1,
         "previous_version": None,
-        "label": "main",
-        "previous_label": None,
+        "source": {"ref": "main", "commit": "3f9c2e1", "dirty": False},
+        "previous_source": None,
         "changes": [],
         "warnings": [],
         "unbound": ["inspect", "release"],
@@ -225,12 +239,20 @@ def test_apply_creates_the_folder_agent(client, db) -> None:
                 "message": "profile 'release' is not bound: its tools were not checked",
             },
         ],
+        "suggested_requires": {},
+        "references": [],
     }
     kwargs = db.create_component_with_config.call_args.kwargs
     assert kwargs["component_id"] == "order-holds"
     assert kwargs["component_type"] is ComponentType.AGENT
     assert kwargs["stage"] == "published"
-    assert kwargs["label"] == "main"
+    # The git source is the version's stamp; agno labels are not written.
+    assert "label" not in kwargs
+    assert kwargs["config"]["metadata"]["ixora"]["source"] == {
+        "ref": "main",
+        "commit": "3f9c2e1",
+        "dirty": False,
+    }
     assert kwargs["notes"] == "3f9c2e1"
     assert kwargs["metadata"]["ixora"]["managed_by"] == "manifest"
     assert kwargs["config"]["ixora_definition"]["id"] == "order-holds"
@@ -255,7 +277,7 @@ def test_diff_answers_like_apply_without_writing(client, db) -> None:
 
 def test_reapply_of_the_same_definition_is_unchanged(client, db, wiring) -> None:
     _as_current(
-        db, load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0"), version=3, label="v1.0.0"
+        db, load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0", commit="aaa1111"), version=3
     )
     wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
     resp = client.post(
@@ -268,19 +290,43 @@ def test_reapply_of_the_same_definition_is_unchanged(client, db, wiring) -> None
         3,
         3,
     )
-    assert (body["label"], body["unbound"], body["bind_command"]) == (
-        "v1.0.0",
-        [],
-        None,
-    )
-    assert body["checks"] == body["findings"] == []
+    # The source is the running version's, not this bundle's.
+    stamp = {"ref": "v1.0.0", "commit": "aaa1111", "dirty": False}
+    assert (body["source"], body["previous_source"]) == (stamp, stamp)
+    assert (body["unbound"], body["bind_command"]) == ([], None)
+    # An unchanged apply writes nothing, so it checks nothing.
+    assert body["checks"] == body["findings"] == body["references"] == []
+    assert body["suggested_requires"] == {}
     db.upsert_config.assert_not_called()
     assert wiring.checked == []
 
 
+def test_a_diff_of_an_unchanged_definition_still_derives_requires(
+    client, db, wiring
+) -> None:
+    """The profile step reads suggested_requires from an agent applied earlier."""
+    body = load_bundle(ORDER_HOLDS_DIR)
+    _as_current(db, body, version=3)
+    wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
+    wiring.bindings.surface = _surface(body)
+
+    result = client.post("/manifests:diff", json=body).json()
+
+    assert (result["action"], result["version"]) == ("unchanged", 3)
+    assert set(result["suggested_requires"]) == {"inspect", "release"}
+    # (The fake parser names each statement's first table only.)
+    assert [(r["tool"], r["object"]) for r in result["references"]] == [
+        ("customer_credit", "ORDLIB.CUSTMAS"),
+        ("list_holds", "ORDLIB.ORDHDR"),
+        ("order_history", "ORDLIB.HOLDLOG"),
+    ]
+    # No authority changed: no findings.
+    assert result["findings"] == [] and wiring.checked == []
+
+
 def test_authority_change_writes_a_version_with_findings(client, db, wiring) -> None:
     """J4: line_items reads ORDDTL; inspect is bound and lacks the grant."""
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label="v1.0.0")
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0"), version=3)
     wiring.bindings.bound = {"inspect": uuid4()}
     body = load_bundle(ORDER_HOLDS_DIR, ref="v1.1.0", commit="c0ffee")
     body["files"]["tools/holds.yaml"] += _LINE_ITEMS
@@ -292,7 +338,10 @@ def test_authority_change_writes_a_version_with_findings(client, db, wiring) -> 
     result = resp.json()
     assert result["action"] == "updated"
     assert (result["version"], result["previous_version"]) == (4, 3)
-    assert (result["label"], result["previous_label"]) == ("v1.1.0", "v1.0.0")
+    assert (result["source"], result["previous_source"]) == (
+        {"ref": "v1.1.0", "commit": "c0ffee", "dirty": False},
+        {"ref": "v1.0.0", "commit": None, "dirty": False},
+    )
     assert result["changes"] == [
         {"class": "surface", "summary": "+ line_items (inspect)"},
         {"class": "authority", "summary": "+ ORDLIB/ORDDTL *FILE *USE → inspect"},
@@ -317,25 +366,21 @@ def test_authority_change_writes_a_version_with_findings(client, db, wiring) -> 
     assert [c["slot"] for c in result["checks"]] == ["release"]  # inspect is clean
     kwargs = db.upsert_config.call_args.kwargs
     assert kwargs["expected_current_version"] == 3
-    assert (kwargs["label"], kwargs["notes"], kwargs["stage"]) == (
-        "v1.1.0",
-        "c0ffee",
-        "published",
-    )
+    assert "label" not in kwargs
+    assert (kwargs["notes"], kwargs["stage"]) == ("c0ffee", "published")
 
 
 def test_content_change_needs_no_authority_check(client, db, wiring) -> None:
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label="v1.0.0")
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0"), version=3)
     wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
-    body = load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0")  # the label is taken
+    body = load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0")  # the same ref again
     body["files"]["instructions.md"] += "- Be terse.\n"
     result = client.post("/manifests:apply", json=body).json()
     assert result["changes"] == [
         {"class": "content", "summary": "instructions ~1 line"}
     ]
-    assert result["label"] is None
+    assert result["source"]["ref"] == result["previous_source"]["ref"] == "v1.0.0"
     assert result["findings"] == [] and wiring.checked == []
-    assert db.upsert_config.call_args.kwargs["label"] is None
 
 
 def test_an_unusable_connection_is_reported_and_skipped(client, wiring) -> None:
@@ -363,7 +408,7 @@ def _surface(body: dict[str, Any]) -> str:
 
 
 def test_an_apply_by_the_owner_keeps_their_bindings(client, db, wiring) -> None:
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
     body = load_bundle(ORDER_HOLDS_DIR)
     body["files"]["tools/holds.yaml"] += _LINE_ITEMS
@@ -383,7 +428,7 @@ def test_an_unchanged_apply_keeps_the_running_versions_surface(
     """Nothing is written, so the owner reconfirms what runs: the stored
     config's surface, even where this compiler would build it differently."""
     body = load_bundle(ORDER_HOLDS_DIR)
-    _as_current(db, body, version=3, label=None)
+    _as_current(db, body, version=3)
     stored = db.get_config.return_value["config"]
     stored["tools"] = [*stored["tools"], {"name": "older_builtin"}]
     wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
@@ -397,7 +442,7 @@ def test_an_unchanged_apply_keeps_the_running_versions_surface(
 
 def test_a_surface_change_under_anothers_binding_unbinds_it(client, db, wiring) -> None:
     """eve bound both slots to v3; adam's apply adds a tool she never saw."""
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
     wiring.bindings.surface = _surface(load_bundle(ORDER_HOLDS_DIR))
     for connection_id in wiring.bindings.bound.values():
@@ -486,6 +531,22 @@ def test_the_appliers_default_runs_and_checks_unbound_slots(
     )
     assert [slot for slot, _ in wiring.checked] == ["inspect", "release"]
     assert [f["slot"] for f in result["findings"]] == ["inspect", "release"]
+    assert not any("*ALLOBJ" in c["message"] for c in result["checks"])
+
+
+def test_findings_checked_as_allobj_carry_a_note(client, wiring) -> None:
+    """adam's default has *ALLOBJ: every object check passes for it."""
+    default = wiring.connections.defaults["adam"] = uuid4()
+    wiring.connections.allobj.add(default)
+
+    result = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_DIR)).json()
+
+    assert [c["message"] for c in result["checks"] if "*ALLOBJ" in c["message"]] == [
+        f"profile '{slot}' was checked as ADAM (adam@acmedev), which has *ALLOBJ: "
+        "every object check passes, so these findings say nothing about least "
+        "privilege. Check it under a profile without *ALLOBJ."
+        for slot in ("inspect", "release")
+    ]
 
 
 def test_a_bound_slot_keeps_its_binding_beside_the_default(client, wiring) -> None:
@@ -516,7 +577,7 @@ def test_an_unusable_default_skips_the_checks(client, wiring) -> None:
 def test_an_unchanged_apply_keeps_the_author(client, db, wiring) -> None:
     """eve applied the running version; adam's identical re-apply writes
     nothing, so it stays eve's and adam's default does not run it."""
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     db.get_config.return_value["config"]["metadata"]["ixora"]["applied_by"] = "eve"
     wiring.connections.defaults["adam"] = uuid4()
 
@@ -560,7 +621,7 @@ def test_without_a_default_an_unchanged_apply_says_a_default_would_not_help(
 ) -> None:
     """adam has no default: setting one does not make a version he did not
     apply runnable for him, so the result must not point him at it."""
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     stamp = db.get_config.return_value["config"]["metadata"]["ixora"]
     stamp.pop("applied_by", None)
     if author is not None:
@@ -588,7 +649,7 @@ def test_model_warning_is_reported(client) -> None:
 
 
 def test_expected_version_must_be_current(client, db) -> None:
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     body = load_bundle(ORDER_HOLDS_DIR, expected_version=2)
     resp = client.post("/manifests:apply", json=body)
     assert resp.status_code == 409
@@ -608,7 +669,7 @@ def test_expected_version_must_be_current(client, db) -> None:
 
 
 def test_a_concurrent_write_is_a_conflict(client, db) -> None:
-    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, label=None)
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     db.upsert_config.side_effect = ComponentVersionConflictError(
         "Component order-holds current version is 4, expected 3"
     )
@@ -705,15 +766,20 @@ def test_versions_lists_history_with_git_source(client, db) -> None:
     db.get_component.return_value = {"current_version": 1}
     db.list_configs.return_value = [
         {
+            "version": 3,
+            "label": "main",  # an agno label an earlier apply wrote: not shown
+            "stage": "draft",
+            "created_at": 1790000200,
+            "config": _config("c3", False),
+        },
+        {
             "version": 2,
-            "label": None,
             "stage": "published",
             "created_at": 1790000100,
             "config": _config("b2", True),
         },
         {
             "version": 1,
-            "label": "v1.0.0",
             "stage": "published",
             "created_at": 1790000000,
             "config": {"name": "Studio-made"},
@@ -721,23 +787,33 @@ def test_versions_lists_history_with_git_source(client, db) -> None:
     ]
     resp = client.get("/agents/order-holds/versions")
     assert resp.status_code == 200, resp.text
+    # Every row, whatever its stage, with its git source.
     assert resp.json() == [
         {
+            "version": 3,
+            "stage": "draft",
+            "ref": "main",
+            "commit": "c3",
+            "dirty": False,
+            "created_at": "2026-09-21T14:16:40Z",
+            "current": False,
+        },
+        {
             "version": 2,
-            "label": None,
             "stage": "published",
-            "created_at": "2026-09-21T14:15:00Z",
+            "ref": "main",
             "commit": "b2",
             "dirty": True,
+            "created_at": "2026-09-21T14:15:00Z",
             "current": False,
         },
         {
             "version": 1,
-            "label": "v1.0.0",
             "stage": "published",
-            "created_at": "2026-09-21T14:13:20Z",
+            "ref": None,
             "commit": None,
             "dirty": None,
+            "created_at": "2026-09-21T14:13:20Z",
             "current": True,
         },
     ]
@@ -756,10 +832,11 @@ def test_versions_of_an_unknown_agent_404(client, db) -> None:
 def test_rollback_moves_current_and_the_row_identity(client, db, wiring) -> None:
     db.get_component.return_value = {"current_version": 4}
     db.set_current_version.return_value = True
+    source = {"ref": "v1.0.0", "commit": "aaa1111", "dirty": False}
+    metadata = {"a": 1, "ixora": {"source": source}}
     db.get_config.return_value = {
         "version": 3,
-        "label": "v1.0.0",
-        "config": {"name": "Order Holds", "description": "", "metadata": {"a": 1}},
+        "config": {"name": "Order Holds", "description": "", "metadata": metadata},
     }
     resp = client.post("/agents/order-holds/versions/3/current")
     assert resp.status_code == 200, resp.text
@@ -767,14 +844,14 @@ def test_rollback_moves_current_and_the_row_identity(client, db, wiring) -> None
         "agent_id": "order-holds",
         "version": 3,
         "previous_version": 4,
-        "label": "v1.0.0",
+        "source": source,
     }
     db.set_current_version.assert_called_once_with("order-holds", 3)
     db.upsert_component.assert_called_once_with(
         component_id="order-holds",
         name="Order Holds",
         description="",
-        metadata={"a": 1},
+        metadata=metadata,
     )
     # The caller chose version 3: their own bindings cover it.
     assert wiring.bindings.reconfirmed == [("adam", "order-holds")]

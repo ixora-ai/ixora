@@ -146,3 +146,35 @@ def test_get_toolset_unknown_404(client):
     detail = resp.json()["detail"]
     assert detail == "Toolset '__nope__' not found"
     assert "[" not in detail  # no Python list repr
+
+
+def test_get_toolset_shows_each_tools_sql(client):
+    """Choosing a toolset over a custom tool rests on its SQL."""
+    import yaml
+
+    from agents.config import PROJECT_TOOLS_DIR
+    from agents.utils.tools import CATALOG, list_toolsets
+
+    before = client.get("/toolsets").json()
+    body = client.get("/toolsets/performance").json()
+    source = yaml.safe_load((PROJECT_TOOLS_DIR / body["source"]).read_text())
+    for tool in body["tools"]:
+        assert (
+            body["tool_metadata"][tool]["statement"]
+            == (source["tools"][tool]["statement"])
+        )
+    # A tool the runtime cannot resolve keeps its metadata, without SQL:
+    # service_discovery lists list_service_categories, which only sys-admin.yaml
+    # defines, and the runtime looks it up in service-discovery.yaml.
+    discovery = client.get("/toolsets/service_discovery").json()
+    categories = discovery["tool_metadata"]["list_service_categories"]
+    assert "statement" not in categories and categories["description"]
+
+    # The shared catalog is never changed.
+    assert client.get("/toolsets/performance").json() == body
+    assert client.get("/toolsets").json() == before
+    assert len(before) == len(list_toolsets())
+    assert all(
+        "statement" not in meta
+        for meta in CATALOG.raw("performance")["tool_metadata"].values()
+    )

@@ -91,7 +91,7 @@ def test_ixora_metadata_prefers_the_config_version() -> None:
 
 
 def _stored(config: dict, ixora: dict | None = None) -> StoredAgent:
-    return StoredAgent("a", "A", 1, None, config, ixora or {})
+    return StoredAgent("a", "A", 1, config, ixora or {})
 
 
 def test_stored_slots_come_from_the_declared_profiles_in_order() -> None:
@@ -216,7 +216,7 @@ def test_a_stored_team_carries_no_stamp() -> None:
 
 def test_applied_by_reads_the_running_configs_own_stamp() -> None:
     stamped = {"metadata": {"ixora": {"managed_by": "manifest", "applied_by": "adam"}}}
-    assert StoredAgent("a", None, 1, None, stamped, {}).applied_by == "adam"
+    assert StoredAgent("a", None, 1, stamped, {}).applied_by == "adam"
     # The component row's metadata never names the author.
     row = {"managed_by": "manifest", "applied_by": "eve"}
-    assert StoredAgent("a", None, 1, None, {}, row).applied_by is None
+    assert StoredAgent("a", None, 1, {}, row).applied_by is None

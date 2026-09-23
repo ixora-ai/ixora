@@ -218,10 +218,12 @@ unedited() {
 # repo are disguised: a leading dot- becomes a dot and a trailing .in is dropped.
 # bin/ixora, start, env.sh, .envrc, and the skills are refreshed on every run;
 # README.md, CLAUDE.md, and .claude/settings.json while the user has not edited
-# them; the other files are created once, and agents/ and git history are left alone.
+# them; the other files are created once, and agents/ is left alone. A refresh
+# of those three that git tracked unchanged is committed as "workbench: refresh",
+# with those paths only: the user's own changes, staged or not, stay as they are.
 cmd_workspace() {
   local dir="" tpl="$SBX_DIR/workspace" ws f rel src s n c copies names=""
-  local agents=()
+  local agents=() refreshed=()
   while (($#)); do
     case $1 in
       --agent) agents+=("${2:?--agent needs a name, e.g. claude-code, bob, or cursor}"); shift 2 ;;
@@ -253,6 +255,13 @@ cmd_workspace() {
           render_template < "$f" | cmp -s - "$ws/$rel" ||
             echo "sbx: kept $rel, which you edited (delete it and re-run for the template's version)" >&2
           continue
+        fi
+        # Only the workbench's own repository: git -C would find an enclosing one.
+        if [[ -e $ws/$rel && -d $ws/.git ]] &&
+          git -C "$ws" ls-files --error-unmatch -- "$rel" > /dev/null 2>&1 &&
+          git -C "$ws" diff --quiet HEAD -- "$rel" 2> /dev/null &&
+          ! render_template < "$f" | cmp -s - "$ws/$rel"; then
+          refreshed+=("$rel")
         fi ;;
       *) [[ ! -e $ws/$rel ]] || continue ;;
     esac
@@ -266,6 +275,10 @@ cmd_workspace() {
     git -C "$ws" init -q -b main
     git -C "$ws" add -A
     git -C "$ws" commit -q -m "Ixora workbench for sandbox '$NAME'"
+  elif ((${#refreshed[@]})); then
+    git -C "$ws" commit -q -m "workbench: refresh" --only -- "${refreshed[@]}" ||
+      die "could not commit the refresh of ${refreshed[*]} in $ws"
+    echo "sbx: committed workbench: refresh (${refreshed[*]})" >&2
   fi
 
   # One install per assistant: with several at once the skills CLI keeps a single

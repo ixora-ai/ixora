@@ -255,6 +255,26 @@ class StaticCheck(BaseModel):
     message: str
 
 
+ReferenceType = Literal["TABLE", "FUNCTION", "PROCEDURE"]
+ReferenceUsage = Literal["read", "write", "execute"]
+
+
+class Reference(BaseModel):
+    """One object a tool's statement names, and the authority its slot needs for it."""
+
+    tool: str
+    slot: str
+    object: str = Field(
+        description="As the statement names it, qualified: ORDLIB.ORDER_HEADERS."
+    )
+    type: ReferenceType
+    usage: ReferenceUsage
+    requires: Requires = Field(
+        description="In CL system-name form; empty when *PUBLIC already gives it."
+    )
+    note: str | None = None
+
+
 class ApplyResult(BaseModel):
     agent_id: str
     action: Literal["created", "updated", "unchanged"]
@@ -262,8 +282,15 @@ class ApplyResult(BaseModel):
         description="The version written (apply) or current (unchanged)."
     )
     previous_version: int | None
-    label: str | None
-    previous_label: str | None
+    source: SourceInfo = Field(
+        description=(
+            "The git source of `version`: the bundle's for a write or a would-be "
+            "write, the current version's when unchanged."
+        )
+    )
+    previous_source: SourceInfo | None = Field(
+        description="The git source of `previous_version`, if there is one."
+    )
     changes: list[Change]
     warnings: list[str]
     unbound: list[str]
@@ -287,15 +314,24 @@ class ApplyResult(BaseModel):
     bind_command: str | None
     findings: list[Finding]
     checks: list[StaticCheck]
+    suggested_requires: dict[str, Requires] = Field(
+        description=(
+            "What each checked slot's tools use, in `requires` form; {} when "
+            "nothing was checked."
+        )
+    )
+    references: list[Reference] = Field(
+        description="Each object a checked tool references, and what it needs."
+    )
 
 
 class VersionInfo(BaseModel):
     version: int
-    label: str | None
     stage: str
-    created_at: datetime
+    ref: str | None
     commit: str | None
     dirty: bool | None
+    created_at: datetime
     current: bool
 
 
@@ -303,7 +339,7 @@ class RollbackResult(BaseModel):
     agent_id: str
     version: int
     previous_version: int | None
-    label: str | None
+    source: SourceInfo
 
 
 def manifest_json_schema() -> dict[str, Any]:

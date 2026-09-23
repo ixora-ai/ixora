@@ -8,14 +8,19 @@ Both run one pipeline; diff stops before the write:
 3. ``expected_version`` given and not current → 409;
 4. same digest as the current version → ``unchanged``;
 5. apply writes a new published version through agno's component store, with
-   the git ref as its label (unless another version holds it), the commit as
-   its notes, and the applier's name in its stamp (``metadata.ixora.
-   applied_by``: not part of the digest, so an identical re-apply by someone
-   else is ``unchanged`` and keeps the author);
+   the git source in its stamp (``metadata.ixora.source``), the commit as its
+   notes, and the applier's name in its stamp (``metadata.ixora.applied_by``:
+   not part of the digest, so an identical re-apply by someone else is
+   ``unchanged`` and keeps the author);
 6. classify the changes against the current definition;
-7. report the unbound slots, static checks of the slots' tools, and — for
-   slots whose authority changed, and on the first apply — authority findings
-   from the connection's user profile.
+7. report the unbound slots, static checks of the slots' tools with the
+   ``requires`` they suggest, and — for slots whose authority changed, and on
+   the first apply — authority findings from the connection's user profile,
+   with a note when that profile has ``*ALLOBJ``.
+
+Static checks run for every diff, the definition changed or not, so an agent
+applied earlier still gets its suggested ``requires``; an apply runs them only
+when it writes.
 
 The applier authors what they apply, so their default connection runs its
 unbound slots for them (:func:`runtime.agents.covered`): those slots are
@@ -33,21 +38,22 @@ only through connections the caller owns (or any, for an admin): a check runs
 as the connection's user profile, and its answer tells what that profile may
 do.
 
-Nothing here blocks on authority: ``requires`` is guidance (warn only).
+Nothing here blocks on authority: ``requires`` is optional guidance (warn only).
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from agno.db.base import ComponentType
 
-from app.manifest.checks import static_checks
+from app.manifest.checks import CheckResult, static_checks
 from app.manifest.compile import DEFINITION_KEY, Compiled, compile_bundle
 from app.manifest.diff import authority_slots, classify
-from app.manifest.schema import ApplyResult, Bundle, Change, StaticCheck
+from app.manifest.schema import ApplyResult, Bundle, Change, SourceInfo, StaticCheck
 from auth.principals import Principal
 from connections.service import (
     Connection,
@@ -62,7 +68,7 @@ from runtime.agents import (
     is_manifest_managed,
     ixora_metadata,
 )
-from runtime.authority import check_slots
+from runtime.authority import Finding, allobj_note, check_slots
 from runtime.bindings import bind_command, get_bindings_service
 from vault.errors import VaultError
 
@@ -90,14 +96,21 @@ class ApplyConflict(Exception):
         self.error_id = error_id
 
 
+def stamp_source(config: Mapping[str, Any]) -> SourceInfo:
+    """The git source a version's stamp records (empty for a Studio version)."""
+    source = ixora_metadata(config).get("source")
+    return (
+        SourceInfo.model_validate(source) if isinstance(source, dict) else SourceInfo()
+    )
+
+
 @dataclass(frozen=True)
 class _Current:
     exists: bool
     version: int | None = None
-    label: str | None = None
+    source: SourceInfo | None = None
     digest: str | None = None
     definition: dict[str, Any] | None = None
-    labels: frozenset[str] = frozenset()
     # The surface of the version that runs now, and who applied it.
     surface: str | None = None
     applied_by: str | None = None
@@ -108,8 +121,8 @@ class _Outcome:
     action: Action
     version: int | None
     previous_version: int | None
-    label: str | None
-    previous_label: str | None
+    source: SourceInfo
+    previous_source: SourceInfo | None
     changes: list[Change]
     authority_slots: set[str]
     # The surface of the version current after the apply (or a diff's would-be),
@@ -149,14 +162,12 @@ def _load_current(db: Any, agent_id: str) -> _Current:
     row = db.get_config(agent_id, version=version) if version is not None else None
     config: dict[str, Any] = (row or {}).get("config") or {}
     stamp = ixora_metadata(config)
-    labels = frozenset(c["label"] for c in db.list_configs(agent_id) if c.get("label"))
     return _Current(
         exists=True,
         version=version,
-        label=(row or {}).get("label"),
+        source=stamp_source(config),
         digest=stamp.get("digest"),
         definition=config.get(DEFINITION_KEY),
-        labels=labels,
         surface=definition_surface(config),
         applied_by=stamp.get("applied_by"),
     )
@@ -166,7 +177,6 @@ def _write(
     db: Any,
     compiled: Compiled,
     current: _Current,
-    label: str | None,
     notes: str | None,
     applied_by: str,
 ) -> int:
@@ -182,7 +192,6 @@ def _write(
                 config=config,
                 description=config.get("description"),
                 metadata=config["metadata"],
-                label=label,
                 stage="published",
                 notes=notes,
             )
@@ -190,13 +199,12 @@ def _write(
             row = db.upsert_config(
                 compiled.agent_id,
                 config=config,
-                label=label,
                 stage="published",
                 notes=notes,
                 expected_current_version=current.version,
             )
     except ValueError as exc:
-        # agno's conflicts (id taken, label taken, version moved, archived) are
+        # agno's conflicts (id taken, version moved, archived) are
         # ValueErrors; each means another write landed since the read.
         raise ApplyConflict(str(exc), current.version) from exc
     return int(row["version"])
@@ -224,17 +232,15 @@ def _decide(
             "unchanged",
             current.version,
             current.version,
-            current.label,
-            current.label,
+            current.source or SourceInfo(),
+            current.source,
             [],
             set(),
             current.surface or definition_surface(compiled.config),
             current.applied_by,
         )
-    ref = bundle.source.ref
-    label = ref if ref and ref not in current.labels else None
     version = (
-        _write(db, compiled, current, label, bundle.source.commit, principal.name)
+        _write(db, compiled, current, bundle.source.commit, principal.name)
         if write
         else None
     )
@@ -244,7 +250,7 @@ def _decide(
             "created",
             version,
             None,
-            label,
+            bundle.source,
             None,
             [],
             set(compiled.slots),
@@ -256,8 +262,8 @@ def _decide(
         "updated",
         version,
         current.version,
-        label,
-        current.label,
+        bundle.source,
+        current.source,
         classify(previous, compiled.definition),
         authority_slots(previous, compiled.definition),
         surface,
@@ -274,6 +280,8 @@ class _Wiring:
     # The applier authors the version that runs: a default of theirs runs it.
     covered: bool
     targets: dict[str, ConnectionTarget]
+    # The connection behind each target: its binding's, or the default.
+    connections: dict[str, Connection]
     notes: list[StaticCheck]
     warnings: list[str]
 
@@ -294,7 +302,7 @@ def _wiring(
     connections = get_connections_service()
     default = connections.default(principal)
     unbound: list[str] = []
-    checkable: list[str] = []
+    checkable: dict[str, Connection] = {}
     notes: list[StaticCheck] = []
     warnings: list[str] = []
     for slot in compiled.slots:
@@ -312,7 +320,7 @@ def _wiring(
                 "must bind it again"
             )
         elif mine or principal.is_admin:
-            checkable.append(slot)
+            checkable[slot] = connection
         elif resolve:
             notes.append(
                 _note(
@@ -335,7 +343,7 @@ def _wiring(
         )
     targets: dict[str, ConnectionTarget] = {}
     if resolve and checkable:
-        targets, unusable = service.targets(compiled.agent_id, checkable)
+        targets, unusable = service.targets(compiled.agent_id, list(checkable))
         notes += [
             _note(slot, f"checks skipped: the bound connection is unusable: {reason}")
             for slot, reason in unusable.items()
@@ -354,6 +362,7 @@ def _wiring(
             ]
         else:
             targets |= dict.fromkeys(defaulted, target)
+            checkable |= dict.fromkeys(defaulted, default)
             notes += [
                 _note(
                     slot,
@@ -362,7 +371,16 @@ def _wiring(
                 )
                 for slot in defaulted
             ]
-    return _Wiring(unbound, default, defaulted, authored, targets, notes, warnings)
+    return _Wiring(
+        unbound,
+        default,
+        defaulted,
+        authored,
+        targets,
+        {slot: checkable[slot] for slot in targets},
+        notes,
+        warnings,
+    )
 
 
 async def run(
@@ -381,9 +399,10 @@ async def run(
         compile_bundle, bundle, scoped_user_id=scoped_user_id
     )
     outcome = await asyncio.to_thread(_decide, compiled, bundle, principal, write)
-    changed = outcome.action != "unchanged"
+    # A diff checks an unchanged definition too: its suggested requires.
+    resolve = outcome.action != "unchanged" or not write
     wiring = await asyncio.to_thread(
-        _wiring, principal, compiled, outcome, resolve=changed
+        _wiring, principal, compiled, outcome, resolve=resolve
     )
     if write:
         await asyncio.to_thread(
@@ -393,13 +412,15 @@ async def run(
             outcome.surface,
         )
     checks = list(wiring.notes)
-    findings = []
-    if changed:
-        checks += await static_checks(
+    findings: list[Finding] = []
+    result = CheckResult([], [], {})
+    if resolve:
+        result = await static_checks(
             compiled.definition,
             wiring.targets,
             [slot for slot in wiring.unbound if slot not in wiring.defaulted],
         )
+        checks += result.checks
         profiles = compiled.definition["profiles"]
         findings = await check_slots(
             wiring.targets,
@@ -409,13 +430,19 @@ async def run(
                 if slot in outcome.authority_slots
             },
         )
+        checks += [
+            _note(slot, note)
+            for slot in compiled.slots
+            if any(f.slot == slot for f in findings)
+            and (note := allobj_note(slot, wiring.connections[slot])) is not None
+        ]
     return ApplyResult(
         agent_id=compiled.agent_id,
         action=outcome.action,
         version=outcome.version,
         previous_version=outcome.previous_version,
-        label=outcome.label,
-        previous_label=outcome.previous_label,
+        source=outcome.source,
+        previous_source=outcome.previous_source,
         changes=outcome.changes,
         warnings=[*compiled.warnings, *wiring.warnings],
         unbound=wiring.unbound,
@@ -429,4 +456,6 @@ async def run(
         ),
         findings=findings,
         checks=checks,
+        suggested_requires=result.suggested,
+        references=result.references,
     )

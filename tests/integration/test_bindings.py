@@ -171,7 +171,7 @@ def test_slots_follow_the_stored_definition(world: SimpleNamespace) -> None:
 def test_stored_agent_reads_the_running_version(world: SimpleNamespace) -> None:
     agent = stored_agent("order-holds")
     assert agent is not None
-    assert (agent.name, agent.version, agent.label) == ("Order-Holds", 1, "v1")
+    assert (agent.name, agent.version) == ("Order-Holds", 1)
     assert agent.from_manifest
     assert agent.ixora["source"] == {"ref": "v1"}
 
