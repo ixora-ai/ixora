@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   read_message_queue:
-    source: ibmi-system
     description: "Read messages from a message queue with message text, severity, sender, and timestamps. Defaults to the system operator message queue (QSYSOPR)."
     parameters:
       - name: queue_name
@@ -33,7 +24,6 @@ tools:
       FETCH FIRST :limit ROWS ONLY
 
   get_history_log:
-    source: ibmi-system
     description: "Retrieve system history log (QHST) entries filtered by minimum severity level."
     parameters:
       - name: severity_min
@@ -53,7 +43,6 @@ tools:
       FETCH FIRST :limit ROWS ONLY
 
   search_history_log:
-    source: ibmi-system
     description: "Search the system history log by message ID or message text content."
     parameters:
       - name: search_term

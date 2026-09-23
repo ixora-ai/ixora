@@ -2,17 +2,8 @@
 # SQL Services for investigating problems — locks, jobs, call stacks, SQL errors
 # Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
 
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   object_lock_info:
-    source: ibmi-system
     description: |
       Show which jobs hold locks on a specific object, and what
       kind of lock each holds. Returns schema, object name, type,
@@ -50,7 +41,6 @@ tools:
       category: "troubleshooting"
 
   job_info:
-    source: ibmi-system
     description: |
       Search for jobs by user profile and status using
       QSYS2.JOB_INFO. Returns job name, user, number, status,
@@ -94,7 +84,6 @@ tools:
       category: "troubleshooting"
 
   stack_info:
-    source: ibmi-system
     description: |
       Display the call stack for a job's initial thread via
       QSYS2.STACK_INFO. Returns ordinal position, program name
@@ -128,7 +117,6 @@ tools:
       category: "troubleshooting"
 
   sqlstate_info:
-    source: ibmi-system
     description: |
       Decode a 5-character SQLSTATE into its human-readable meaning
       and corresponding SQLCODE(s) from QSYS2.SQLSTATE_INFO. One
@@ -159,7 +147,6 @@ tools:
       category: "troubleshooting"
 
   sqlcode_info:
-    source: ibmi-system
     description: |
       Retrieve the full message text, cause, and recovery details
       for a specific SQLCODE via SYSTOOLS.SQLCODE_INFO. Returns

@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   list_output_queues:
-    source: ibmi-system
     description: "List output queues on the IBM i system with status, number of files, and writer information. Use this to find which output queues exist and their current state."
     parameters:
       - name: library_filter
@@ -36,7 +27,6 @@ tools:
       category: "output-queues"
 
   list_output_queue_entries:
-    source: ibmi-system
     description: "List spooled file entries in a specific output queue with detailed information including job name, status, pages, and size. Requires the output queue library and name."
     parameters:
       - name: output_queue_library
@@ -69,7 +59,6 @@ tools:
       category: "output-queue-entries"
 
   list_output_queue_entries_basic:
-    source: ibmi-system
     description: "List all spooled file entries system-wide from the basic output queue view. Lighter weight than the detailed TABLE FUNCTION variant — good for broad searches across all output queues."
     parameters:
       - name: status_filter
@@ -102,7 +91,6 @@ tools:
       category: "output-queue-entries"
 
   get_spooled_file_info:
-    source: ibmi-system
     description: "Get detailed information about spooled files for a specific job, including file attributes, page count, copies, and output queue placement. Use this for deep inspection of individual job spool output."
     parameters:
       - name: job_name
@@ -129,7 +117,6 @@ tools:
       category: "spooled-files"
 
   read_spooled_file_data:
-    source: ibmi-system
     description: "Read the actual content (data lines) of a spooled file. Returns the text data line by line. Useful for previewing report output or extracting data from spool files."
     parameters:
       - name: job_name
@@ -165,7 +152,6 @@ tools:
       category: "spooled-files"
 
   top_spool_consumers:
-    source: ibmi-system
     description: "Identify the top spool storage consumers by user. Shows total files, total pages, and total size per user across all output queues — useful for storage analysis and cleanup planning."
     parameters:
       - name: limit
@@ -189,7 +175,6 @@ tools:
       category: "analysis"
 
   get_printer_file_info:
-    source: ibmi-system
     description: "List printer file definitions on the system showing configuration like output queue, page size, and print attributes. Use this to understand how print output is configured."
     parameters:
       - name: library_filter

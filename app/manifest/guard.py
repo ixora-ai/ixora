@@ -1,0 +1,96 @@
+"""Keep manifest agents read-only on the instance, and drop the wiring of
+deleted agents.
+
+A component whose metadata says ``managed_by: manifest`` changes only through
+``POST /manifests:apply``. This middleware refuses, with 409, the agno routes
+that edit a definition:
+
+- ``PATCH /components/{id}``
+- ``POST /components/{id}/configs``
+- ``PATCH /components/{id}/configs/{version}``
+
+Rollback (``…/set-current``) and delete stay allowed. After a successful
+``DELETE /components/{id}`` the agent's bindings are forgotten, as
+``DELETE /agents/{id}`` does (``app.agents_builder_router``), so the
+connections they held can be removed.
+
+Paths match with any mount prefix (``app.multi_main`` mounts AgentOS
+instances under their own paths).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.manifest.compile import is_manifest_managed
+from db import get_postgres_db
+from runtime.bindings import get_bindings_service
+
+logger = logging.getLogger(__name__)
+
+_COMPONENT_PATH = re.compile(
+    r"/components/(?P<id>[^/]+)(?P<rest>/configs(?:/[^/]+)?)?/?$"
+)
+
+
+def forget_bindings(agent_id: str) -> None:
+    """Drop a deleted agent's bindings. The delete has already committed, so a
+    failure here is logged rather than raised."""
+    try:
+        get_bindings_service().forget_agent(agent_id)
+    except Exception:
+        logger.exception("Could not forget the bindings of deleted agent %r", agent_id)
+
+
+def _managed(component_id: str) -> bool:
+    component = get_postgres_db().get_component(component_id)
+    return component is not None and is_manifest_managed(component.get("metadata"))
+
+
+class DefinitionGuardMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        match = (
+            _COMPONENT_PATH.search(scope["path"]) if scope["type"] == "http" else None
+        )
+        if match is None:
+            await self.app(scope, receive, send)
+            return
+        component_id, rest, method = match["id"], match["rest"], scope["method"]
+        if method == "DELETE" and rest is None:
+            await self._delete(component_id, scope, receive, send)
+            return
+        edits = method == "PATCH" or (method == "POST" and rest == "/configs")
+        if edits and await asyncio.to_thread(_managed, component_id):
+            response = JSONResponse(
+                {
+                    "detail": f"'{component_id}' is defined by a manifest; "
+                    "change it with ixora agents apply."
+                },
+                status_code=409,
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+    async def _delete(
+        self, component_id: str, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        status = 0
+
+        async def send_status(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        await self.app(scope, receive, send_status)
+        if 200 <= status < 300:
+            await asyncio.to_thread(forget_bindings, component_id)

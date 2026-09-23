@@ -2,17 +2,8 @@
 # These tools provide access to employee data, department information, and project assignments
 # This file demonstrates various parameter types and validation constraints
 
-sources:
-  ibmi-sample:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_employee_details:
-    source: ibmi-sample
     description: Retrieve detailed information about an employee including department and manager
     statement: |
       SELECT 
@@ -50,7 +41,6 @@ tools:
       title: "Get Employee Details"
 
   find_employees_by_department:
-    source: ibmi-sample
     description: List employees in a specific department
     statement: |
       SELECT 
@@ -80,7 +70,6 @@ tools:
       title: "Find Employees by Department"
 
   find_employees_by_job:
-    source: ibmi-sample
     description: Find employees with a specific job title
     statement: |
       SELECT 
@@ -112,7 +101,6 @@ tools:
       title: "Find Employees by Job Title"
 
   get_employee_projects:
-    source: ibmi-sample
     description: List projects an employee is working on
     statement: |
       SELECT 
@@ -150,7 +138,6 @@ tools:
       title: "Get Employee Projects"
 
   get_department_salary_stats:
-    source: ibmi-sample
     description: Salary statistics by department with optional salary range filter
     statement: |
       SELECT 
@@ -196,7 +183,6 @@ tools:
 
   find_project_team_members:
     enabled: true
-    source: ibmi-sample
     description: Find all employees working on specific projects. Accepts a JSON array of project IDs.
     statement: |
       SELECT
@@ -234,7 +220,6 @@ tools:
       title: "Find Project Team Members"
 
   calculate_employee_bonus:
-    source: ibmi-sample
     description: Calculate potential bonus for an employee based on performance rating and salary
     statement: |
       SELECT 
@@ -268,7 +253,6 @@ tools:
       title: "Calculate Employee Bonus"
 
   search_employees:
-    source: ibmi-sample
     description: Search for employees by name with pagination
     statement: |
       SELECT 

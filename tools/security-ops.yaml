@@ -3,17 +3,8 @@
 # Based on SQL script by Scott Forstie
 # assessing user privileges, file permissions, and potential attack vectors on IBM i systems
 
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   users_with_limited_capabilities:
-    source: ibmi-system
     description: |
       List all user profiles that have LMTCPB(*YES), which restricts
       them to a limited command set and initial menu. Returns full
@@ -35,7 +26,6 @@ tools:
       category: "user-management"
 
   commands_allowed_for_users_with_limited_capabilities:
-    source: ibmi-system
     description: |
       List the SYSTEM-WIDE set of commands with ALWLMTUSR(*YES) -- this
       is the global allowed list, not per-user. Any command appearing
@@ -58,7 +48,6 @@ tools:
       category: "user-management"
 
   repopulate_special_authority_detail:
-    source: ibmi-system
     description: |
       WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART
       materialized query table with current special authority
@@ -78,7 +67,6 @@ tools:
       category: "audit"
 
   list_users_who_can_see_all_db2_data:
-    source: ibmi-system
     description: |
       List users with *ALLOBJ or *SAVSYS special authority, both of
       which grant unrestricted read access to all Db2 for i data.
@@ -100,7 +88,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_db_files_readable_by_any_user:
-    source: ibmi-system
     description: |
       Find physical files (PF) in *PUBLIC-accessible libraries where
       *PUBLIC has DATA_READ and OBJECT_OPERATIONAL authority. These
@@ -135,7 +122,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_db_files_writable_by_any_user:
-    source: ibmi-system
     description: |
       Find physical files where *PUBLIC has DATA_ADD authority, allowing
       any user to insert rows. Data integrity risk: unauthorized inserts
@@ -170,7 +156,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_db_files_deletable_by_any_user:
-    source: ibmi-system
     description: |
       Find physical files where *PUBLIC has DATA_DELETE authority,
       allowing any user to remove records. This is a high-severity data
@@ -203,7 +188,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_db_files_updatable_by_any_user:
-    source: ibmi-system
     description: |
       Find physical files where *PUBLIC has DATA_UPDATE authority,
       allowing any user to modify existing records. Enables data
@@ -236,7 +220,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_db_files_exposed_to_trigger_attack:
-    source: ibmi-system
     description: |
       Find physical files where *PUBLIC has DATA_READ +
       OBJECT_OPERATIONAL combined with OBJECT_ALTER or
@@ -273,7 +256,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_user_profiles_vulnerable_to_impersonation:
-    source: ibmi-system
     description: |
       Find user profiles where *PUBLIC authority is not *EXCLUDE. When
       a profile is not excluded, any user may be able to swap to that
@@ -299,7 +281,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_public_authority_on_attack_vector_commands:
-    source: ibmi-system
     description: |
       Check *PUBLIC authority on high-risk commands: ADDPFTRG (trigger
       attacks), CRTPGM/CRTSRVPGM (code injection), SAVOBJ/SAVLIB
@@ -324,7 +305,6 @@ tools:
       category: "vulnerability-assessment"
 
   check_command_audit_settings:
-    source: ibmi-system
     description: |
       Verify whether object auditing is enabled for specified commands
       in QSYS. Returns the OBJECT_AUDIT value for each command (*NONE,
@@ -350,7 +330,6 @@ tools:
       category: "audit"
 
   generate_impersonation_lockdown_commands:
-    source: ibmi-system
     description: |
       Generate GRTOBJAUT CL commands to set *PUBLIC authority to
       *EXCLUDE on all user profiles currently vulnerable to
@@ -377,7 +356,6 @@ tools:
       category: "remediation"
 
   execute_impersonation_lockdown:
-    source: ibmi-system
     description: |
       WRITE OPERATION: Execute GRTOBJAUT to set *PUBLIC authority to
       *EXCLUDE on all vulnerable user profiles via QCMDEXC. Not
@@ -408,7 +386,6 @@ tools:
       category: "remediation"
 
   list_files_exposed_to_rename_attack:
-    source: ibmi-system
     description: |
       Find physical files vulnerable to rename attacks. A rename attack
       requires *PUBLIC to have DATA_EXECUTE + DATA_UPDATE on the library
@@ -448,7 +425,6 @@ tools:
 
 
   list_system_libraries_allowing_table_creation:
-    source: ibmi-system
     description: |
       Find system/product libraries where *PUBLIC has enough authority
       to create tables (OBJECT_OPERATIONAL + DATA_READ + DATA_ADD +
@@ -481,7 +457,6 @@ tools:
       category: "vulnerability-assessment"
 
   list_adopted_authority_programs_with_public_access:
-    source: ibmi-system
     description: |
       Find programs with USRPRF(*OWNER) adopted authority where *PUBLIC
       is not *EXCLUDE or *AUTL. These programs run with the owner's

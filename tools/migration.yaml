@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_migration_manager_info:
-    source: ibmi-system
     description: "Get the current state of the IBM i Migrate While Active environment including source/copy node states, migration stage, phase, and job information. Use this first to understand the overall migration status."
     parameters:
       - name: limit
@@ -33,7 +24,6 @@ tools:
       category: "manager"
 
   list_library_migration:
-    source: ibmi-system
     description: "List library-based objects that are being tracked for migration to the copy node. Shows library name, object name, type, tracking state, size, and any failure information. Use this to monitor library migration progress."
     parameters:
       - name: tracking_state_filter
@@ -66,7 +56,6 @@ tools:
       category: "library-migration"
 
   list_ifs_migration:
-    source: ibmi-system
     description: "List IFS (Integrated File System) objects that are being tracked for migration to the copy node. Shows path, object type, tracking state, size, and any failure information."
     parameters:
       - name: tracking_state_filter
@@ -94,7 +83,6 @@ tools:
       category: "ifs-migration"
 
   list_migrated_libraries:
-    source: ibmi-system
     description: "List library-based objects that have successfully completed migration to the copy node. Shows migration start/end times, count of successful migrations, and object sizes. Useful for verifying migration completion."
     parameters:
       - name: library_filter
@@ -127,7 +115,6 @@ tools:
       category: "migrated-objects"
 
   list_migrated_ifs:
-    source: ibmi-system
     description: "List IFS objects that have successfully completed migration to the copy node. Shows migration timing, success count, and object sizes. Useful for verifying IFS migration completion."
     parameters:
       - name: hours_ago
@@ -155,7 +142,6 @@ tools:
       category: "migrated-objects"
 
   get_data_compression_factor:
-    source: ibmi-system
     description: "List the compression factors used for different types of compression in IBM i Migrate While Active. Shows compression type and factors for IFS, OS, and overall compression."
     parameters:
       - name: limit
@@ -177,7 +163,6 @@ tools:
       category: "compression"
 
   estimate_final_sync_time:
-    source: ibmi-system
     description: "Estimate the length of time required to complete final synchronization of objects to the copy node in a Migrate While Active environment. Critical for planning migration cutover windows."
     parameters:
       - name: limit
@@ -198,7 +183,6 @@ tools:
       category: "estimation"
 
   check_migration_network_bandwidth:
-    source: ibmi-system
     description: "Check the network bandwidth to the copy node in a Migrate While Active environment. Takes multiple measurements to calculate average, minimum, and maximum bandwidth values."
     parameters:
       - name: measurement_count

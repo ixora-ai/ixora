@@ -1,0 +1,169 @@
+"""Change classes between two definitions (spec D7 and journey J4)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.manifest import Bundle, compile_bundle
+from app.manifest.diff import authority_slots, classify
+from tests.fixtures.manifests import (
+    ORDER_HOLDS_DIR,
+    OTHER_MODEL,
+    load_bundle,
+    stub_platform,
+)
+
+_LINE_ITEMS = """
+  line_items:
+    profile: inspect
+    description: "Lines of one order."
+    parameters:
+      - { name: order_id, type: integer }
+    statement: SELECT * FROM ORDLIB.ORDDTL WHERE ORDNO = :order_id
+    security: { readOnly: true }
+"""
+_ORDDTL = {"object": "ORDLIB/ORDDTL", "type": "*FILE", "authority": "*USE"}
+
+
+@pytest.fixture(autouse=True)
+def platform(monkeypatch) -> None:
+    stub_platform(monkeypatch)
+
+
+def definition(body: dict[str, Any]) -> dict[str, Any]:
+    return compile_bundle(Bundle.model_validate(body)).definition
+
+
+def summaries(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(c.class_, c.summary) for c in classify(old, new)]
+
+
+@pytest.fixture
+def base() -> dict[str, Any]:
+    return load_bundle(ORDER_HOLDS_DIR)
+
+
+def test_same_definition_has_no_changes(base) -> None:
+    assert classify(definition(base), definition(base)) == []
+    assert authority_slots(definition(base), definition(base)) == set()
+
+
+def test_instructions_edit_is_content(base) -> None:
+    old = definition(base)
+    base["files"]["instructions.md"] = base["files"]["instructions.md"].replace(
+        "oldest first", "newest first"
+    )
+    assert summaries(old, definition(base)) == [("content", "instructions ~2 lines")]
+
+
+def test_new_tool_and_object_are_surface_and_authority(base) -> None:
+    """J4: a line_items tool that reads ORDDTL, declared in inspect's requires."""
+    old = definition(base)
+    base["files"]["tools/holds.yaml"] += _LINE_ITEMS
+    base["manifest"]["profiles"]["inspect"]["requires"]["objects"].append(_ORDDTL)
+    new = definition(base)
+    assert summaries(old, new) == [
+        ("surface", "+ line_items (inspect)"),
+        ("authority", "+ ORDLIB/ORDDTL *FILE *USE → inspect"),
+    ]
+    assert authority_slots(old, new) == {"inspect"}
+
+
+def test_tool_changes(base) -> None:
+    old = definition(base)
+    new = definition(base)
+    tools = new["tools"]["ibmi"]
+    tools["customer_credit"]["profile"] = "release"
+    tools["order_history"]["parameters"].append({"name": "x", "type": "string"})
+    tools["release_hold"]["security"] = {"readOnly": True, "maxQueryLength": 100}
+    tools["list_holds"]["statement"] += "  -- comment\n"
+    tools["list_holds"]["description"] = "Holds."
+    del tools["order_history"]["annotations"]
+    assert summaries(old, new) == [
+        ("content", "list_holds statement ~1 line"),
+        ("content", "list_holds description"),
+        ("content", "order_history annotations"),
+        ("content", "release_hold security"),
+        ("surface", "customer_credit moved inspect → release"),
+        ("surface", "order_history parameters"),
+        ("surface", "release_hold readOnly False → True"),
+    ]
+
+
+def test_toolsets_and_default_slot_are_surface(base) -> None:
+    old = definition(base)
+    base["manifest"]["tools"]["profile"] = "inspect"
+    base["manifest"]["tools"]["toolsets"] = ["daily_health"]
+    new = definition(base)
+    assert summaries(old, new) == [
+        ("surface", "tools.profile (none) → inspect"),
+        ("surface", "+ toolset daily_health"),
+    ]
+    assert summaries(new, old)[1] == ("surface", "− toolset daily_health")
+
+
+def test_removed_tool_is_surface(base) -> None:
+    old = definition(base)
+    base["manifest"]["tools"]["ibmi_files"] = ["tools/holds.yaml"]
+    base["manifest"]["profiles"].pop("release")
+    new = definition(base)
+    assert summaries(old, new) == [
+        ("surface", "tools.profile (none) → inspect"),  # now the only slot
+        ("surface", "− release_hold (release)"),
+        ("authority", "− profile release"),
+    ]
+    assert authority_slots(old, new) == set()
+
+
+def test_profile_changes_are_authority(base) -> None:
+    old = definition(base)
+    profiles = base["manifest"]["profiles"]
+    profiles["inspect"]["requires"]["objects"].pop()  # ORDLIB/ORDHDR
+    profiles["inspect"]["requires"]["special_authorities"] = ["*JOBCTL"]
+    profiles["inspect"]["description"] = "Read orders"
+    profiles["audit"] = {
+        "requires": {
+            "function_usage": ["QIBM_DB_SQLADM"],
+            "sql_privileges": [{"privilege": "EXECUTE", "on": "FUNCTION X.F"}],
+        }
+    }
+    new = definition(base)
+    assert summaries(old, new) == [
+        ("content", "profile inspect description"),
+        ("authority", "+ profile audit"),
+        ("authority", "+ EXECUTE ON FUNCTION X.F → audit"),
+        ("authority", "+ QIBM_DB_SQLADM → audit"),
+        ("authority", "+ *JOBCTL → inspect"),
+        ("authority", "− ORDLIB/ORDHDR *FILE *USE → inspect"),
+    ]
+    assert authority_slots(old, new) == {"inspect", "audit"}
+
+
+def test_other_content_fields(base) -> None:
+    old = definition(base)
+    new = definition(base)
+    new.update(
+        name="Holds",
+        description="Different.",
+        model=OTHER_MODEL,
+        knowledge="User Documents",
+        learning=True,
+        skills=[{"name": "ops-runbook", "version": 2}],
+        options={"markdown": True},
+        metadata={"team": "ops"},
+    )
+    assert summaries(old, new) == [
+        ("content", "name Order Holds → Holds"),
+        ("content", f"model (none) → {OTHER_MODEL}"),
+        ("content", "knowledge (none) → User Documents"),
+        ("content", "learning (none) → True"),
+        ("content", "description ~2 lines"),
+        ("content", "+ skill ops-runbook v2"),
+        ("content", "options markdown"),
+        ("content", "metadata team"),
+    ]
+    moved = dict(new, skills=[{"name": "ops-runbook", "version": 3}])
+    assert summaries(new, moved) == [("content", "skill ops-runbook v2 → v3")]
+    assert summaries(new, dict(new, skills=[])) == [("content", "− skill ops-runbook")]

@@ -1,14 +1,5 @@
-# sources:
-#   ibmi-system:
-#     host: ${DB2i_HOST}
-#     user: ${DB2i_USER}
-#     password: ${DB2i_PASS}
-#     port: 8076
-#     ignore-unauthorized: true
-
 tools:
   list_service_categories:
-    source: ibmi-system
     description: |
       Summarize all SQL Service categories with service counts.
       Starting point for exploring available IBM i services. Returns
@@ -26,7 +17,6 @@ tools:
       title: Service categories and counts
 
   list_services_by_category:
-    source: ibmi-system
     description: |
       Browse all services within a specific category (e.g., Work
       Management, Security, Performance). Returns schema, name,
@@ -57,7 +47,6 @@ tools:
       title: Services by category
 
   search_services_by_name:
-    source: ibmi-system
     description: |
       Find SQL Services by keyword in the service name. Uses
       case-insensitive LIKE '%keyword%' matching — partial names
@@ -86,7 +75,6 @@ tools:
       title: Search services by name
 
   list_services_by_schema:
-    source: ibmi-system
     description: |
       Explore all services provided by a specific schema (library).
       Returns category, name, SQL object type, and release info.
@@ -113,7 +101,6 @@ tools:
       title: Services by schema
 
   list_services_by_sql_object_type:
-    source: ibmi-system
     description: |
       Find services by SQL implementation type (VIEW, PROCEDURE,
       TABLE FUNCTION, SCALAR FUNCTION, TABLE). TABLE FUNCTIONs are
@@ -141,7 +128,6 @@ tools:
       title: Services by SQL object type
 
   get_service_example:
-    source: ibmi-system
     description: |
       Get the complete example SQL for a specific service. Unlike
       search_examples_for_keyword (which returns 300-char snippets),
@@ -171,7 +157,6 @@ tools:
       title: Get service example
 
   where_is_service:
-    source: ibmi-system
     description: |
       Locate a specific SQL Service by exact name and return its
       schema, category, SQL object type, and release info. Unlike
@@ -201,7 +186,6 @@ tools:
       title: Where is this service?
 
   search_examples_for_keyword:
-    source: ibmi-system
     description: |
       Find services whose example SQL contains a keyword or phrase.
       Case-insensitive search across all service examples. Returns
@@ -230,7 +214,6 @@ tools:
       title: Search examples for keyword
 
   count_services_by_schema:
-    source: ibmi-system
     description: |
       Count SQL Services by schema (library) to see which system
       libraries provide services. QSYS2 and SYSTOOLS are the primary
@@ -248,7 +231,6 @@ tools:
       title: Service counts by schema
 
   count_services_by_sql_object_type:
-    source: ibmi-system
     description: |
       Categorize services by SQL object type (VIEW, PROCEDURE,
       TABLE FUNCTION, SCALAR FUNCTION, TABLE). TABLE FUNCTIONs
@@ -268,7 +250,6 @@ tools:
       title: Service counts by SQL object type
 
   list_categories_for_schema:
-    source: ibmi-system
     description: |
       Show which service categories exist within a specific schema.
       Use to explore a single schema's capabilities (e.g., 'What

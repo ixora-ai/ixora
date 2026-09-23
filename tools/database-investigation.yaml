@@ -2,17 +2,8 @@
 # SQL Services for exploring objects, comparing files, and validating data
 # Based on Vern Hamberg's "Working with SQL Services" (WMCPA 2026)
 
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   object_statistics:
-    source: ibmi-system
     description: |
       Inventory objects in a library — returns name, type, owner,
       creation date, last-used timestamp, days-used count, size, and
@@ -59,7 +50,6 @@ tools:
       category: "database_investigation"
 
   find_unused_objects:
-    source: ibmi-system
     description: |
       Identify cleanup candidates — objects not used within a
       specified number of days. Objects with LAST_USED_TIMESTAMP

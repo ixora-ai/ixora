@@ -1,0 +1,10 @@
+tools:
+  release_hold:
+    profile: release
+    description: "Release the credit hold on one order. Refuses orders that do not qualify."
+    parameters:
+      - { name: order_id, type: integer }
+      - { name: reason, type: string, description: "One-line justification, recorded in HOLDLOG." }
+    statement: |
+      CALL ORDLIB.RELEASE_HOLD(:order_id, :reason)
+    security: { readOnly: false }

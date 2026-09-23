@@ -4,18 +4,16 @@ Agents Builder Router
 
 The two builder routes agno's native ``/components`` surface does not cover:
 
-- ``DELETE /agents/{id}`` — archive a DB-backed agent **and** disable every
-  schedule aimed at it in the same transaction (agno's own delete leaves the
-  schedules armed).
+- ``DELETE /agents/{id}`` — archive a DB-backed agent (agno disables every
+  schedule aimed at it in the same transaction) and forget its bindings, so
+  the connections they held can be removed.
 - ``GET /toolsets`` / ``GET /toolsets/{name}`` — the curated IBM i toolset
   catalog manifests validate against.
 
-Creating and updating agents is ``POST /components:compile`` (``app/manifest``)
-followed by agno's native ``POST /components`` / ``POST /components/{id}/configs``
-from the ``ixora`` CLI — see docs/agent-builder.md and ixora#275.
+Creating and updating agents is ``POST /manifests:apply`` (``app/manifest``).
 
-Auth: inherits the app-wide ``APIKeyAuthMiddleware`` exactly like agno's own
-routes; no route-level scope, so the unauthenticated local stack keeps working.
+Auth: inherits the app-wide ``IxoraAuthMiddleware`` exactly like agno's own
+routes; no route-level scope.
 """
 
 from __future__ import annotations
@@ -27,6 +25,7 @@ from typing import Any
 from agno.db.base import ComponentDependencyError
 from fastapi import APIRouter, HTTPException, Path
 
+from app.manifest.guard import forget_bindings
 from db import get_postgres_db
 
 logger = logging.getLogger(__name__)
@@ -52,13 +51,15 @@ def _delete_agent_sync(component_id: str) -> None:
     if not archived:
         raise HTTPException(status_code=404, detail=f"Agent '{component_id}' not found")
     logger.info("Archived agent '%s'", component_id)
+    forget_bindings(component_id)
 
 
 @agents_builder_router.delete("/agents/{component_id}", status_code=204)
 async def delete_agent(
     component_id: str = Path(description="Agent / component id"),
 ) -> None:
-    """Archive a DB-backed agent component (restore via ``POST /components/{id}/restore``)."""
+    """Archive a DB-backed agent and forget its bindings (restore via
+    ``POST /components/{id}/restore``, then bind again)."""
     await asyncio.to_thread(_delete_agent_sync, component_id)
 
 

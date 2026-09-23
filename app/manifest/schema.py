@@ -1,31 +1,64 @@
-"""Manifest v1 — the pydantic schema for ``*.agent.yaml``.
+"""Manifest v2 — the pydantic schema for an agent manifest (``agent.yaml``).
 
-The manifest is an **input format**, never a storage format: the compiler in
-:mod:`app.manifest.compile` turns it into the agno component config that
-``POST /components`` stores, and only that config is persisted. A schema change
-here is therefore a compiler change, never a data migration.
+The manifest is an input format. The CLI sends it with the files it references
+as one bundle (:class:`Bundle`); :mod:`app.manifest.compile` turns the bundle
+into an agno component config and :mod:`app.manifest.apply` stores that as a
+published component version. A schema change here is a compiler change, never
+a data migration.
 
-Conventions (see the tracking issue, ixora#275):
+Conventions:
 
-- ``apiVersion`` selects the schema; ``kind`` is the discriminator.
+- ``kind`` is required and ``apiVersion`` optional (``ixora/v2``).
 - Keys are snake_case. Fields that map one-to-one onto an agno ``Agent`` field
-  keep agno's name and travel under ``options`` so agno's docs stay the docs.
-  Only fields with Ixora semantics are top-level.
+  travel under ``options`` with agno's names; only fields with Ixora semantics
+  are top-level.
 - ``extra="forbid"`` on every model: a typo'd key is a 422, never a silently
   dropped field.
-- Client-side forms (``instructions: {file: …}``, ``tools.ibmi_files``) are part
-  of the schema so editors validate them, but the compiler refuses them
-  unresolved — the CLI reads the files and ships their contents.
+- A manifest names no host, user profile, credential, schedule, or model
+  binding. ``profiles`` declares slots and the authority each needs; which
+  connection fills a slot is instance wiring (``ixora agents bind``).
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from agno.utils.string import validate_component_id
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
-API_VERSION: Literal["ixora/v1"] = "ixora/v1"
-STAGES: tuple[str, ...] = ("published", "draft")
+from runtime.authority import Finding
+
+API_VERSION: Literal["ixora/v2"] = "ixora/v2"
+DEFAULT_SLOT = "default"
+
+SlotName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+SpecialAuthority = Literal[
+    "*ALLOBJ",
+    "*SECADM",
+    "*JOBCTL",
+    "*SPLCTL",
+    "*SAVSYS",
+    "*SERVICE",
+    "*AUDIT",
+    "*IOSYSCFG",
+]
+
+
+class ManifestError(ValueError):
+    """A manifest that validates structurally but not against the bundle or
+    the platform (HTTP 400)."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
 
 
 class _Strict(BaseModel):
@@ -33,20 +66,20 @@ class _Strict(BaseModel):
 
 
 class FileRef(_Strict):
-    """A client-side file reference; the CLI replaces it with the file's text."""
+    """A file in the bundle, relative to the manifest."""
 
     file: str = Field(description="Path relative to the manifest file.")
 
 
 class SkillRef(_Strict):
     """A platform skill by name (latest visible version unless pinned) or, on
-    the client only, by local folder path — the CLI pushes it first."""
+    the client only, by local folder path — the CLI pushes it and rewrites the
+    reference to ``{name, version}`` before sending the bundle."""
 
     name: str | None = Field(default=None, description="Skill name in the store.")
     version: int | None = Field(default=None, description="Pin a version.")
     path: str | None = Field(
-        default=None,
-        description="Local skill folder the CLI pushes before compiling.",
+        default=None, description="Local skill folder the CLI pushes first."
     )
 
     @model_validator(mode="after")
@@ -58,7 +91,56 @@ class SkillRef(_Strict):
         return self
 
 
+class RequiredObject(_Strict):
+    """Authority to one IBM i object, as ``GRTOBJAUT`` would grant it."""
+
+    object: str = Field(
+        pattern=r"^[^/\s]+(/[^/\s]+)?$",
+        description="LIBRARY for a *LIB, else LIBRARY/OBJECT (e.g. ORDLIB/ORDHDR).",
+    )
+    type: str = Field(
+        pattern=r"^\*[A-Z]+$", description='Object type, e.g. "*LIB", "*FILE".'
+    )
+    authority: str = Field(
+        min_length=1, description='Authority, e.g. "*USE", "*CHANGE", "*EXECUTE".'
+    )
+
+
+class SqlPrivilege(_Strict):
+    """An SQL privilege, as ``GRANT <privilege> ON <on>`` would grant it."""
+
+    privilege: str = Field(min_length=1, description="e.g. EXECUTE, SELECT.")
+    on: str = Field(
+        min_length=1, description="e.g. PROCEDURE ORDLIB.RELEASE_HOLD, TABLE X.Y."
+    )
+
+
+class Requires(_Strict):
+    """What a slot's user profile needs. Guidance: reported, never enforced."""
+
+    objects: list[RequiredObject] = Field(default_factory=list)
+    sql_privileges: list[SqlPrivilege] = Field(default_factory=list)
+    special_authorities: list[SpecialAuthority] = Field(default_factory=list)
+    function_usage: list[str] = Field(
+        default_factory=list, description="Function usage ids, e.g. QIBM_DB_SQLADM."
+    )
+
+
+class Profile(_Strict):
+    """A slot: the authority a set of the agent's tools needs."""
+
+    description: str | None = None
+    requires: Requires = Field(default_factory=Requires)
+
+
 class ManifestTools(_Strict):
+    profile: SlotName | None = Field(
+        default=None,
+        description=(
+            "Slot for the built-in IBM i tools, the toolsets, and tools without "
+            "their own `profile:`. Defaults to the only slot when there is one."
+        ),
+    )
     toolsets: list[str] = Field(
         default_factory=list,
         description="Curated IBM i toolset names (see GET /toolsets).",
@@ -66,115 +148,163 @@ class ManifestTools(_Strict):
     ibmi: dict[str, dict[str, Any]] = Field(
         default_factory=dict,
         description=(
-            "Custom Db2-for-i SQL tools keyed by tool name — the `tools:` block "
-            "of a sql-tools-config file. Stored in config.dependencies.ibmi_tools."
+            "SQL tools keyed by tool name — the `tools:` block of a "
+            "sql-tools-config file."
         ),
     )
     ibmi_files: list[str] = Field(
         default_factory=list,
         description=(
-            "sql-tools-config files whose `tools:` blocks the CLI merges into "
-            "`ibmi` before compiling. Paths are relative to the manifest."
+            "sql-tools-config files whose `tools:` blocks join `ibmi`. Paths "
+            "are relative to the manifest."
         ),
     )
 
 
 class AgentManifest(_Strict):
-    """``kind: Agent`` — an IBM i agent built on the CLI-backed IBMiToolkit."""
+    """``kind: Agent`` — an IBM i agent: instructions, skills, and SQL tools."""
 
-    apiVersion: Literal["ixora/v1"] = Field(
+    apiVersion: Literal["ixora/v2"] = Field(
         default=API_VERSION, description="Manifest schema version."
     )
-    kind: Literal["Agent"] = "Agent"
-    id: str | None = Field(
-        default=None,
-        description=(
-            "Stable component id. Omit to let AgentOS mint one from the name "
-            "(suffixed per user when the caller is scoped)."
-        ),
-    )
-    name: str | None = Field(default=None, description="Display name.")
+    kind: Literal["Agent"]
+    id: str = Field(description="Stable agent id (URL-safe, no whitespace).")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     description: str | None = None
-    model: str | None = Field(
-        default=None,
-        description="`provider:model-id`, e.g. anthropic:claude-sonnet-4-6.",
-    )
     instructions: str | FileRef | None = Field(
         default=None, description="System instructions, inline or `{file: path}`."
     )
-    tools: ManifestTools | None = None
-    skills: list[str | SkillRef] | None = Field(
+    model: str | None = Field(
         default=None,
         description=(
-            "Platform skills the agent may load: a name (latest visible "
-            "version), {name, version} to pin, or {path} for the CLI to push."
+            "Preferred `provider:model-id`, used only when the instance's "
+            "catalog has it; otherwise the instance default runs."
+        ),
+    )
+    profiles: dict[SlotName, Profile] = Field(
+        default_factory=dict,
+        description=(
+            "Profile slots. None declared means one implicit slot, `default`."
+        ),
+    )
+    tools: ManifestTools = Field(default_factory=ManifestTools)
+    skills: list[str | SkillRef] = Field(
+        default_factory=list,
+        description=(
+            "Platform skills: a name (latest visible version), {name, version} "
+            "to pin, or {path} for the CLI to push."
         ),
     )
     knowledge: str | None = Field(
         default=None, description="Knowledge base display name."
     )
-    learning: bool | str | None = Field(
-        default=None,
-        description=(
-            "`true` wires the shared learning machine, `false` detaches, a "
-            "string names a registered machine."
-        ),
+    learning: bool | None = Field(
+        default=None, description="`true` wires the shared learning machine."
     )
-    db: str | None = Field(default=None, description="Registry database id.")
-    stage: Literal["published", "draft"] | None = None
-    options: dict[str, Any] | None = Field(
-        default=None,
+    options: dict[str, Any] = Field(
+        default_factory=dict,
         description=(
             "Raw agno Agent fields under agno's own names (num_history_runs, "
-            "markdown, …). `tools`, `dependencies` and `db` are protected and "
-            "ignored with a warning."
+            "markdown, …). Keys with a top-level field of their own are refused."
         ),
     )
-    metadata: dict[str, Any] | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("id")
+    @classmethod
+    def _component_id(cls, value: str) -> str:
+        problem = validate_component_id(value)
+        if problem is not None:
+            raise ValueError(problem)
+        return value
 
 
-class CompileRequest(_Strict):
+class SourceInfo(_Strict):
+    """Where the bundle came from: git ref (tag or branch), commit, dirty flag."""
+
+    ref: str | None = None
+    commit: str | None = None
+    dirty: bool = False
+
+
+class Bundle(_Strict):
+    """``POST /manifests:apply`` / ``:diff`` body: a manifest and its files."""
+
     manifest: AgentManifest
-    base: dict[str, Any] | None = Field(
+    files: dict[str, str] = Field(
+        default_factory=dict,
+        description="Referenced files by path relative to the manifest, as text.",
+    )
+    source: SourceInfo = Field(default_factory=SourceInfo)
+    expected_version: int | None = Field(
         default=None,
-        description=(
-            "The component's current config for a sparse merge (update): only "
-            "the manifest fields present are applied onto it."
-        ),
+        ge=1,
+        description="The current version this apply replaces; 409 if another landed.",
     )
 
 
-class CompiledComponent(BaseModel):
-    """Exactly the body agno's ``POST /components`` (``ComponentCreate``) takes."""
+ChangeClass = Literal["content", "surface", "authority"]
 
-    component_id: str | None = None
-    component_type: Literal["agent"] = "agent"
-    name: str
-    description: str | None = None
-    metadata: dict[str, Any] | None = None
-    config: dict[str, Any]
+
+class Change(BaseModel):
+    """One classified difference between two definitions (``class`` on the wire)."""
+
+    class_: ChangeClass = Field(serialization_alias="class")
+    summary: str
+
+
+CheckLevel = Literal["warning", "note"]
+
+
+class StaticCheck(BaseModel):
+    """One observation from checking a tool's SQL against its slot's requires."""
+
+    tool: str | None
+    slot: str
+    level: CheckLevel
+    message: str
+
+
+class ApplyResult(BaseModel):
+    agent_id: str
+    action: Literal["created", "updated", "unchanged"]
+    version: int | None = Field(
+        description="The version written (apply) or current (unchanged)."
+    )
+    previous_version: int | None
+    label: str | None
+    previous_label: str | None
+    changes: list[Change]
+    warnings: list[str]
+    unbound: list[str]
+    bind_command: str | None
+    findings: list[Finding]
+    checks: list[StaticCheck]
+
+
+class VersionInfo(BaseModel):
+    version: int
+    label: str | None
     stage: str
+    created_at: datetime
+    commit: str | None
+    dirty: bool | None
+    current: bool
 
 
-class CompileResolved(BaseModel):
-    model: str | None = None
-    toolsets: list[str] = Field(default_factory=list)
-    ibmi_tools: int = 0
-    skills: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class CompileResponse(BaseModel):
-    component: CompiledComponent
-    warnings: list[str] = Field(default_factory=list)
-    resolved: CompileResolved
+class RollbackResult(BaseModel):
+    agent_id: str
+    version: int
+    previous_version: int | None
+    label: str | None
 
 
 def manifest_json_schema() -> dict[str, Any]:
-    """The editor-facing JSON Schema for a v1 manifest."""
+    """The editor-facing JSON Schema for a v2 manifest."""
     schema = AgentManifest.model_json_schema()
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
     schema["$id"] = (
-        "https://github.com/ibmi-agi/ixora/docs/schemas/agent-manifest.v1.schema.json"
+        "https://github.com/ibmi-agi/ixora/docs/schemas/agent-manifest.v2.schema.json"
     )
-    schema["title"] = "Ixora agent manifest (ixora/v1)"
+    schema["title"] = "Ixora agent manifest (ixora/v2)"
     return schema

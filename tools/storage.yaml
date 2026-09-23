@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_asp_info:
-    source: ibmi-system
     description: "Show Auxiliary Storage Pool (ASP) information for the partition including capacity, usage percentage, and storage type. Use this to understand overall disk allocation and ASP health."
     parameters:
       - name: asp_number_filter
@@ -38,7 +29,6 @@ tools:
       category: "asp"
 
   get_asp_job_info:
-    source: ibmi-system
     description: "Show jobs currently active on an Independent ASP (IASP). Useful for determining what workload is running against a specific IASP before vary-off or maintenance."
     parameters:
       - name: iasp_name
@@ -65,7 +55,6 @@ tools:
       category: "asp"
 
   get_asp_vary_info:
-    source: ibmi-system
     description: "Analyze vary-on and vary-off history for Independent ASPs. Shows operation timing, duration, and results — useful for tracking IASP availability and diagnosing slow vary operations."
     parameters:
       - name: iasp_name
@@ -94,7 +83,6 @@ tools:
       category: "asp"
 
   get_disk_status:
-    source: ibmi-system
     description: "Query storage device status from the SYSDISKSTAT view. Shows percent used, storage type (SSD vs DISK), capacity, and disk unit details. Good for a quick overview without resetting statistics."
     parameters:
       - name: asp_number_filter
@@ -123,7 +111,6 @@ tools:
       category: "disk"
 
   get_disk_status_detailed:
-    source: ibmi-system
     description: "Return detailed disk statistics using the SYSDISKSTAT table function. Provides I/O counters and performance metrics. Uses RESET_STATISTICS=>'NO' to avoid clearing counters."
     parameters:
       - name: limit
@@ -149,7 +136,6 @@ tools:
       category: "disk"
 
   get_temp_storage:
-    source: ibmi-system
     description: "Analyze temporary storage usage by active jobs. Shows current and peak bucket sizes per job — critical for diagnosing runaway temp storage consumption."
     parameters:
       - name: job_name_filter
@@ -177,7 +163,6 @@ tools:
       category: "temp-storage"
 
   get_user_storage:
-    source: ibmi-system
     description: "Review storage consumption by user profile. Shows storage used per user and ASP — useful for identifying top consumers and enforcing storage limits."
     parameters:
       - name: user_filter
@@ -205,7 +190,6 @@ tools:
       category: "user-storage"
 
   get_nvme_info:
-    source: ibmi-system
     description: "Return information about NVMe storage devices including firmware, capacity, temperature, and health status. Useful for hardware inventory and health monitoring."
     parameters:
       - name: limit
@@ -229,7 +213,6 @@ tools:
       category: "nvme"
 
   get_locking_policy_info:
-    source: ibmi-system
     description: "List NVMe device locking policy status. Shows whether devices support locking, are eligible for a policy, and whether a policy is currently in effect."
     parameters:
       - name: limit

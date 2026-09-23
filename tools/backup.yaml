@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_save_file_info:
-    source: ibmi-system
     description: "List save files with details including save timestamp, objects saved, library saved from, and save file size. Use this to audit backup history, find save files for a specific library, or verify backup completeness."
     parameters:
       - name: library_filter
@@ -41,7 +32,6 @@ tools:
       category: "save-files"
 
   get_save_file_objects_view:
-    source: ibmi-system
     description: "List objects contained in save files across the system. This VIEW variant scans all save files — useful for broad searches like finding where a specific object was saved. Can be long-running on systems with many save files."
     parameters:
       - name: object_name_filter
@@ -74,7 +64,6 @@ tools:
       category: "save-file-objects"
 
   get_save_file_objects_detail:
-    source: ibmi-system
     description: "List objects in a specific save file using the TABLE FUNCTION variant. Faster and more targeted than the VIEW — requires specifying the save file name and library. Supports filtering by object type and includes detailed info."
     parameters:
       - name: save_file
@@ -113,7 +102,6 @@ tools:
       category: "save-file-objects"
 
   get_media_library_info:
-    source: ibmi-system
     description: "Return media library (tape library) device information including device status, resource name, and configuration. Use this to check tape drive availability, find unavailable devices, or inventory media hardware."
     parameters:
       - name: status_filter
@@ -141,7 +129,6 @@ tools:
       category: "media"
 
   get_tape_cartridge_info:
-    source: ibmi-system
     description: "Return information about tape cartridges including status, volume ID, location, and usage. Use this to check cartridge availability, find cartridges by status, or audit tape inventory."
     parameters:
       - name: status_filter

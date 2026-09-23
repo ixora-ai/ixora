@@ -1,21 +1,11 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   get_system_status_detail:
-    source: ibmi-system
     description: "Get detailed system status including CPU utilization, memory, jobs, and I/O metrics with statistics reset."
     parameters: []
     statement: |
       SELECT * FROM TABLE(QSYS2.SYSTEM_STATUS(RESET_STATISTICS => 'YES', DETAILED_INFO => 'ALL')) X
 
   list_disk_units:
-    source: ibmi-system
     description: "List disk units with capacity, percent used, ASP assignment, disk type, and status."
     parameters: []
     statement: |
@@ -25,7 +15,6 @@ tools:
       ORDER BY ASP_NUMBER, UNIT_NUMBER
 
   list_asp_info:
-    source: ibmi-system
     description: "List Auxiliary Storage Pool (ASP) information including capacity, available space, and storage status."
     parameters: []
     statement: |
@@ -36,7 +25,6 @@ tools:
       ORDER BY ASP_NUMBER
 
   get_system_values_health:
-    source: ibmi-system
     description: "Retrieve key system values related to system health, security, and configuration."
     parameters: []
     statement: |
@@ -50,7 +38,6 @@ tools:
       ORDER BY SYSTEM_VALUE_NAME
 
   get_tcp_ip_info:
-    source: ibmi-system
     description: "List established TCP/IP connections with remote/local addresses, ports, and byte transfer counts."
     parameters: []
     statement: |

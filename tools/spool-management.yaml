@@ -5,17 +5,8 @@
 #
 # Toolset name: spool_basic (avoids collision with spool_management from spool.yaml)
 
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   output_queue_entries:
-    source: ibmi-system
     description: |
       List pending print output (spooled files) for a user or all
       users. Returns spool file name, job, creation timestamp, size,
@@ -56,7 +47,6 @@ tools:
       category: "spool_management"
 
   old_spool_files:
-    source: ibmi-system
     description: |
       Find aged spool files for cleanup planning. Returns spool files
       older than a specified number of days, ordered oldest first.

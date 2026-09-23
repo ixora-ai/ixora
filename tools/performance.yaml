@@ -1,14 +1,5 @@
-sources:
-  ibmi-system:
-    host: ${DB2i_HOST}
-    user: ${DB2i_USER}
-    password: ${DB2i_PASS}
-    port: 8076
-    ignore-unauthorized: true
-
 tools:
   system_status:
-    source: ibmi-system
     description: |
       First-call system health check. Returns CPU utilization (total,
       interactive, batch, database), main storage size and usage, system
@@ -21,7 +12,6 @@ tools:
       SELECT * FROM TABLE(QSYS2.SYSTEM_STATUS(RESET_STATISTICS=>'YES',DETAILED_INFO=>'ALL')) X
 
   system_activity:
-    source: ibmi-system
     description: |
       Real-time per-pool CPU utilization, database faulting, and active
       thread counts. Unlike system_status (which gives overall
@@ -33,7 +23,6 @@ tools:
       SELECT * FROM TABLE(QSYS2.SYSTEM_ACTIVITY_INFO())
 
   remote_connections:
-    source: ibmi-system
     description: |
       Count of established TCP connections from remote clients, excluding
       loopback (127.0.0.1 and ::1). Use to gauge how many external
@@ -49,7 +38,6 @@ tools:
       AND REMOTE_ADDRESS != '127.0.0.1'
 
   memory_pools:
-    source: ibmi-system
     description: |
       Memory pool sizing, thread utilization, and faulting rates for
       each pool (*MACHINE, *BASE, *INTERACT, *SPOOL, and user-defined
@@ -64,7 +52,6 @@ tools:
       FROM TABLE(QSYS2.MEMORY_POOL(RESET_STATISTICS=>'YES')) X
 
   temp_storage_buckets:
-    source: ibmi-system
     description: |
       Named temporary storage bucket usage (current and peak sizes).
       Temporary storage on IBM i is auxiliary storage used by jobs for
@@ -80,7 +67,6 @@ tools:
       WHERE GLOBAL_BUCKET_NAME IS NOT NULL
 
   unnamed_temp_storage:
-    source: ibmi-system
     description: |
       Aggregate current and peak size of unnamed temporary storage
       buckets. Unnamed buckets are internal system allocations not tied
@@ -95,7 +81,6 @@ tools:
       WHERE GLOBAL_BUCKET_NAME IS NULL
 
   http_server:
-    source: ibmi-system
     description: |
       Performance metrics for all HTTP server instances running on IBM i
       (Apache, IWS, etc.). Returns connections (normal and SSL),
@@ -112,7 +97,6 @@ tools:
       FROM QSYS2.HTTP_SERVER_INFO
 
   system_values:
-    source: ibmi-system
     description: |
       All system values (QSYS2.SYSTEM_VALUE_INFO) that have a numeric
       value, including performance-relevant settings like QMAXACTLVL
@@ -127,7 +111,6 @@ tools:
       WHERE CURRENT_NUMERIC_VALUE IS NOT NULL
 
   collection_services:
-    source: ibmi-system
     description: |
       Current configuration of IBM i Collection Services, the built-in
       performance data collection framework. Returns collection status,
@@ -140,7 +123,6 @@ tools:
       SELECT * FROM QSYS2.COLLECTION_SERVICES_INFO
 
   collection_categories:
-    source: ibmi-system
     description: |
       Per-category collection intervals for Collection Services. Shows
       which data categories (e.g., *SYSLVL, *JOBMI, *POOL, *DISK, *IOP)
@@ -157,7 +139,6 @@ tools:
                    cs_interval CLOB(1K) CCSID 1208 PATH 'lax $."interval"'))) a
 
   active_job_info:
-    source: ibmi-system
     description: |
       Rank active jobs by CPU consumption to find the heaviest consumers.
       Defaults to QUSRWRK and QSYSWRK subsystems (where most user work
@@ -176,7 +157,6 @@ tools:
       FETCH FIRST :limit ROWS ONLY
 
   # execute_sql:
-  #   source: ibmi-system
   #   description: "Execute arbitrary SQL statements against the IBM i database for data analysis and troubleshooting"
   #   readOnlyHint: true
   #   parameters:
