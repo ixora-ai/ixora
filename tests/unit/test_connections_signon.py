@@ -57,6 +57,12 @@ def test_one_statement_checks_every_special_authority() -> None:
         )
 
 
+def test_system_name_is_the_network_attribute_not_the_rdb_name() -> None:
+    # CURRENT SERVER is the *LOCAL RDB name (IHOST on a system named COMMON1).
+    assert "SYSTEM_STATUS_INFO_BASIC S) AS SYSTEM_NAME" in SIGN_ON_SQL
+    assert "CURRENT SERVER" not in SIGN_ON_SQL
+
+
 class _FakeConnection:
     opened: list[tuple[DaemonServer, dict[str, str] | None]] = []
 

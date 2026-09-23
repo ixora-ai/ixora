@@ -25,10 +25,12 @@ SpecialAuthority = Literal[
 ]
 SPECIAL_AUTHORITIES: tuple[str, ...] = get_args(SpecialAuthority)
 
-# USER_INFO_BASIC lists only the profiles the user may see; a user that cannot
-# see its own profile gets NULL, not an error.
+# The system name is the one set by CHGNETA (SYSTEM_STATUS_INFO_BASIC.HOST_NAME,
+# no authority needed), not CURRENT SERVER, which is the *LOCAL relational
+# database name and can differ. USER_INFO_BASIC lists only the profiles the user
+# may see; a user that cannot see its own profile gets NULL, not an error.
 SIGN_ON_SQL = """
-SELECT CURRENT SERVER AS SYSTEM_NAME,
+SELECT (SELECT S.HOST_NAME FROM QSYS2.SYSTEM_STATUS_INFO_BASIC S) AS SYSTEM_NAME,
        CURRENT USER AS USER_NAME,
        E.OS_VERSION CONCAT '.' CONCAT E.OS_RELEASE AS RELEASE,
        (SELECT U.GROUP_PROFILE_NAME
