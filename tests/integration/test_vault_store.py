@@ -20,7 +20,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 import vault.boot as boot
-from db.tables import principals, vault_audit, vault_secrets
+from db.tables import ensure_ixora_tables, principals, vault_audit, vault_secrets
 from vault.env import INSTANCE_ENV, inject_instance_secrets
 from vault.errors import SecretNotFound, VaultError, VaultUnavailable
 from vault.keyring import KEY_BYTES, Keyring, create_key_file
@@ -381,6 +381,27 @@ def test_instance_secrets_are_exported_at_boot(
     assert inject_instance_secrets() == ["M2_TEST_API_KEY"]
     assert os.environ["M2_TEST_API_KEY"] == "a"
     assert os.environ["M2_TEST_SET_KEY"] == "from-env"
+    assert ("reveal", "ok", "boot: export as environment variable") in _audit(
+        bound_engine
+    )
+
+
+def test_export_upgrades_an_older_audit_table_first(
+    vault: Vault, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The export runs before the boot migration and writes an audit row, so a
+    database from before ``vault_audit.via`` must not crash the boot."""
+    monkeypatch.setattr(boot, "_vault", vault)
+    monkeypatch.delenv("M2_TEST_OLD_KEY", raising=False)
+    vault.put(
+        owner_id=None, kind=INSTANCE_ENV, name="M2_TEST_OLD_KEY", value=SecretStr("a")
+    )
+    with bound_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE ixora.vault_audit DROP COLUMN via"))
+    try:
+        assert inject_instance_secrets() == ["M2_TEST_OLD_KEY"]
+    finally:
+        ensure_ixora_tables(bound_engine)  # never leave the shared schema short
     assert ("reveal", "ok", "boot: export as environment variable") in _audit(
         bound_engine
     )

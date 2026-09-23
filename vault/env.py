@@ -19,11 +19,9 @@ import logging
 import os
 import re
 
-from sqlalchemy import inspect
-
 import config
 from db.engine import get_engine
-from db.tables import SCHEMA, vault_secrets
+from db.tables import ensure_ixora_tables
 from vault.boot import get_vault
 from vault.errors import VaultError, VaultUnavailable
 
@@ -54,11 +52,13 @@ def validate_env_name(name: str) -> None:
 def inject_instance_secrets() -> list[str]:
     """Export stored instance secrets as unset env vars; returns the names set.
 
-    A first boot (no ``ixora`` tables yet) or a missing key file exports
-    nothing; :func:`vault.check_vault_on_boot` reports the key file later.
+    This is the boot's first use of the ``ixora`` tables, ahead of
+    :func:`db.migrate.migrate_databases`, so it brings them up to date first:
+    revealing a secret writes an audit row in the current shape. A first boot
+    finds no secrets, and a missing key file exports nothing;
+    :func:`vault.check_vault_on_boot` reports the key file later.
     """
-    if not inspect(get_engine()).has_table(vault_secrets.name, schema=SCHEMA):
-        return []
+    ensure_ixora_tables(get_engine())
     try:
         vault = get_vault()
     except VaultUnavailable:

@@ -15,14 +15,6 @@ from vault.errors import VaultError, VaultUnavailable
 from vault.service import SecretRef
 
 
-class _Inspector:
-    def __init__(self, exists: bool) -> None:
-        self.exists = exists
-
-    def has_table(self, name: str, schema: str) -> bool:
-        return self.exists and (schema, name) == ("ixora", "vault_secrets")
-
-
 class _FakeVault:
     def __init__(self, values: dict[str, str], broken: frozenset[str] = frozenset()):
         self.refs = {
@@ -50,7 +42,7 @@ Stored = Callable[..., "_FakeVault"]
 @pytest.fixture
 def stored(monkeypatch: pytest.MonkeyPatch) -> Stored:
     monkeypatch.setattr(env, "get_engine", lambda: None)
-    monkeypatch.setattr(env, "inspect", lambda engine: _Inspector(True))
+    monkeypatch.setattr(env, "ensure_ixora_tables", lambda engine: None)
 
     def _use(values: dict[str, str], **kwargs: Any) -> _FakeVault:
         fake = _FakeVault(values, **kwargs)
@@ -137,22 +129,27 @@ def test_reserved_and_undecryptable_secrets_are_skipped(
     assert "BROKEN_KEY" not in env.os.environ
 
 
-def test_first_boot_without_tables_exports_nothing(
+def test_the_tables_are_brought_up_to_date_before_the_vault_opens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    calls: list[str] = []
     monkeypatch.setattr(env, "get_engine", lambda: None)
-    monkeypatch.setattr(env, "inspect", lambda engine: _Inspector(False))
+    monkeypatch.setattr(
+        env, "ensure_ixora_tables", lambda engine: calls.append("tables")
+    )
 
-    def _no_vault() -> None:
-        raise AssertionError("the vault must not be opened before its tables exist")
+    def _vault() -> _FakeVault:
+        calls.append("vault")
+        return _FakeVault({})
 
-    monkeypatch.setattr(env, "get_vault", _no_vault)
+    monkeypatch.setattr(env, "get_vault", _vault)
     assert env.inject_instance_secrets() == []
+    assert calls == ["tables", "vault"]
 
 
 def test_missing_key_file_exports_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(env, "get_engine", lambda: None)
-    monkeypatch.setattr(env, "inspect", lambda engine: _Inspector(True))
+    monkeypatch.setattr(env, "ensure_ixora_tables", lambda engine: None)
 
     def _unavailable() -> None:
         raise VaultUnavailable("Vault key file /data/ixora-vault.key not found")
