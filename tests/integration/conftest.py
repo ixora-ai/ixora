@@ -23,7 +23,6 @@ import logging
 import os
 from collections.abc import Iterator
 from os import getenv
-from uuid import UUID
 
 import pytest
 from sqlalchemy import text
@@ -115,21 +114,6 @@ def _postgres_url() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Encryption key required by auth.connections (Fernet)
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _encryption_key(_postgres_url: str) -> Iterator[None]:
-    """Set a deterministic Fernet key for the test session."""
-    from cryptography.fernet import Fernet
-
-    if not os.environ.get("AUTH_ENCRYPTION_KEY"):
-        os.environ["AUTH_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
-    yield
-
-
-# ---------------------------------------------------------------------------
 # Session-scoped engine + DDL bootstrap
 # ---------------------------------------------------------------------------
 
@@ -161,9 +145,14 @@ def test_engine(_postgres_url: str) -> Iterator[Engine]:
 
 
 _TRUNCATE_TABLES = (
-    "system_connections",
-    "api_keys",
     "ixora_skills",
+    "ixora.principals",
+    "ixora.access_tokens",
+    "ixora.vault_secrets",
+    "ixora.vault_audit",
+    "ixora.connections",
+    "ixora.agent_bindings",
+    "ixora.agent_wiring",
 )
 
 
@@ -174,11 +163,10 @@ def _bootstrap_ddl(engine: Engine) -> None:
     from agno.db.migrations.manager import MigrationManager
     from agno.db.postgres import PostgresDb
 
-    from auth.service import AuthService
+    from db.tables import ensure_ixora_tables
     from skills.store import ensure_skills_table
 
-    # AuthService._ensure_table chains to ConnectionsService._ensure_table.
-    AuthService(engine=engine)
+    ensure_ixora_tables(engine)
     ensure_skills_table(engine)
 
     # Bring agno's own tables up to the running agno version. Bound to
@@ -228,21 +216,3 @@ def bound_engine(test_engine: Engine, db_conn: Connection) -> Engine:
     """
     _ = db_conn  # keep dependency on db_conn so TRUNCATE runs first
     return test_engine
-
-
-# ---------------------------------------------------------------------------
-# Helpers for inserting fixture rows
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def make_api_key(bound_engine: Engine):
-    """Return a callable that inserts an api_keys row and returns its UUID."""
-    from auth.service import AuthService
-
-    def _make(name: str = "test-key") -> UUID:
-        svc = AuthService(engine=bound_engine)
-        record = svc.create_key(name=name)
-        return UUID(str(record["id"]))
-
-    return _make

@@ -16,7 +16,7 @@ import pytest
 from agno.agent.agent import get_agent_by_id
 from agno.db.base import ComponentType
 
-import app._skills_attach  # noqa: F401  — installs the from_dict patch
+import app._agent_load  # noqa: F401  — installs the from_dict patch
 import skills.loader as loader_mod
 from app.manifest import AgentManifest, compile_manifest
 from skills.loader import clear_cache

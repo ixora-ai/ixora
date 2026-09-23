@@ -1,20 +1,20 @@
-"""Model catalog and live model-override routes.
+"""Model catalog and the live team model-override route.
 
 ``install_models_routes`` runs after ``AgentOS.get_app()`` (same pattern as
 ``app.cors.restore_wildcard_cors``): it adds ixora's ``GET /models`` and the
-``PATCH`` routes for switching an agent's or team member's model at runtime.
+``PATCH /teams/{id}/model`` route for switching a team leader's or member's
+model at runtime.
 
 Agno has no ``GET /models`` of its own; the nearest upstream equivalent is
 ``GET /config`` → ``available_models``, which covers only top-level agents and
 teams. ixora's ``GET /models`` walks agents, teams (nested members included),
 and the registry's configured model catalog (defaults + ``IXORA_MODELS``), so
 the endpoint reports every model the deployment can actually run — the CLI's
-``ixora models list`` / ``agents set-model`` depend on that fuller catalog.
+``ixora models list`` depends on that fuller catalog.
 
-The ``PATCH`` routes mutate the live component in place; they don't persist
-across restarts. Persistent defaults stay env-driven (``IXORA_AGENT_MODEL``,
-``agent_models.yaml``) — the routes exist so users can A/B models against a
-running instance without a restart cycle.
+The team route mutates the live component in place and does not persist
+across restarts. An agent's model override is wiring that persists:
+``PUT /agents/{id}/model`` in :mod:`runtime.router`.
 """
 
 from __future__ import annotations
@@ -28,6 +28,8 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 from starlette.routing import Mount
 
+from runtime.models import swap_model
+
 if TYPE_CHECKING:
     from agno.os import AgentOS
 
@@ -39,16 +41,10 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-class SetAgentModelRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    model: str  # "provider:model-id", e.g. "anthropic:claude-sonnet-4-6"
-
-
 class SetTeamModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    model: str
+    model: str  # "provider:model-id", e.g. "anthropic:claude-sonnet-4-6"
     # When set, retarget this member (by agent/team id) instead of the leader.
     member_id: str | None = None
 
@@ -139,19 +135,6 @@ def _resolve_model(model_id: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _set_model(target: Any, resolved: Any) -> None:
-    """Swap a live component's model, re-syncing manager sub-models.
-
-    Agno pins each manager's model at startup (``set_memory_manager`` only
-    assigns when ``manager.model is None``), so without the re-sync
-    agentic-memory LLM calls would keep using the pre-switch model.
-    """
-    target.model = resolved
-    manager = getattr(target, "memory_manager", None)
-    if manager is not None and getattr(manager, "model", None) is not None:
-        manager.model = resolved
-
-
 def build_models_router(agent_os: AgentOS) -> APIRouter:
     """Routes closed over one AgentOS instance (multi_main mounts several).
 
@@ -183,30 +166,6 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
         return _catalog(agent_os)
 
     @router.patch(
-        "/agents/{agent_id}/model",
-        response_model=SetModelResponse,
-        response_model_exclude_none=True,
-        operation_id="set_agent_model",
-        summary="Set Agent Model",
-        description=(
-            "Switch a code-defined agent's model at runtime. Takes effect on "
-            "the next run; does not persist across restarts."
-        ),
-    )
-    async def set_agent_model(
-        agent_id: str, body: SetAgentModelRequest
-    ) -> SetModelResponse:
-        agent = _find_component(agent_os.agents, agent_id)
-        if agent is None:
-            raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
-        _set_model(agent, _resolve_model(body.model))
-        logger.info("Agent %r model set to %r", agent_id, body.model)
-        return SetModelResponse(
-            component_id=agent_id,
-            model=ModelSchema(id=agent.model.id, provider=agent.model.provider),
-        )
-
-    @router.patch(
         "/teams/{team_id}/model",
         response_model=SetModelResponse,
         response_model_exclude_none=True,
@@ -232,7 +191,7 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
                     status_code=404,
                     detail=f"Member '{body.member_id}' not found in team '{team_id}'",
                 )
-        _set_model(target, _resolve_model(body.model))
+        swap_model(target, _resolve_model(body.model))
         logger.info(
             "Team %r%s model set to %r",
             team_id,
@@ -249,7 +208,7 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
 
 
 def install_models_routes(app: FastAPI, agent_os: AgentOS) -> None:
-    """Add ixora's ``GET /models`` and the model-override ``PATCH`` routes.
+    """Add ixora's ``GET /models`` and the team model-override ``PATCH`` route.
 
     Must run after ``AgentOS.get_app()``: that is what mounts the MCP server at
     the root, and AgentOS apps end with that root ``Mount``, which swallows

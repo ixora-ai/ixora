@@ -10,15 +10,23 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
+import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app.cors import add_cors
 from app.factory import create_agent_os
 from app.instances import InstancesConfigError, load_multi_instance_config
+from app.manifest import manifest_router
+from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
-from auth.context import MCP_AUTH_MODE
-from auth.middleware import APIKeyAuthMiddleware
+from auth.bootstrap import bootstrap_auth
+from auth.middleware import IxoraAuthMiddleware
 from auth.router import auth_router
 from config import settings
+from connections.router import connections_router
 from db import migrate_databases
+from runtime.guard import RunGuardMiddleware
+from runtime.router import runtime_router
+from vault import check_vault_on_boot
+from vault.router import vault_router
 
 multi_config_path = settings.runtime.instances_config
 try:
@@ -34,22 +42,32 @@ app = FastAPI(
     description="Parent app that mounts multiple AgentOS instances.",
 )
 
-# Starlette LIFO: last added runs first. CORS must wrap auth so 401s get headers.
-app.add_middleware(APIKeyAuthMiddleware)
-
+# Starlette LIFO: the last middleware added runs first. Outermost first:
+# CORS (so 401/403/409 answers carry CORS headers) → auth → definition guard
+# → run guard → routes and mounted instances.
+app.add_middleware(RunGuardMiddleware)
+app.add_middleware(DefinitionGuardMiddleware)
+app.add_middleware(IxoraAuthMiddleware)
 add_cors(app, settings.runtime.cors_origins)
-app.include_router(auth_router)
 
-# Only expose connection management endpoints when multi-user auth is enabled
-if MCP_AUTH_MODE == "ibmi":
-    from auth.connections_router import connections_router
+# Instance-wide routes on the parent: every mounted instance shares the one
+# database that principals, the vault, connections, and wiring live in.
+for router in (
+    auth_router,
+    vault_router,
+    connections_router,
+    runtime_router,
+    manifest_router,
+):
+    app.include_router(router)
 
-    app.include_router(connections_router)
-
+# Boot: schema → vault → auth (instance secrets were exported on import above).
 # Must precede the instance loop: AgentOS creates its tables on construction and
 # a 3.0 PostgresDb refuses to open a table still in the 2.x shape. Every instance
 # shares one database, so one call covers them all.
 migrate_databases()
+check_vault_on_boot()
+bootstrap_auth()
 
 instance_index: list[dict[str, object]] = []
 _mounted_apps: list[object] = []

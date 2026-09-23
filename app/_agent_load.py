@@ -1,0 +1,78 @@
+"""Finish DB-backed agents when agno loads them: platform skills and the model.
+
+This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
+it through a late module-attribute lookup, so one rebinding covers every load
+path (the agents router, team member rehydration, Studio, listings). After the
+original builds the agent:
+
+- **Skills.** agno 3.0's ``Agent.from_dict`` never restores ``skills`` (the
+  constructor call in ``agno/agent/_storage.py`` has no ``skills=``), so every
+  DB-backed agent rehydrates with ``skills=None``. The ``dependencies`` dict
+  does round-trip, and the manifest compiler stores the skills an agent
+  references there as ``dependencies.skills: [{id, name, version}]``; the
+  patch sets ``agent.skills`` to the cached ``PlatformSkills`` from
+  ``skills.loader``. agno reads ``agent.skills`` lazily on every run
+  (system-prompt snippet and the ``get_skill_*`` tools). Remove once agno
+  resolves ``skills`` in ``from_dict`` through the registry the way it
+  resolves ``learning`` (upstream follow-up in ixora#275).
+- **Model.** A manifest agent runs the model D8 resolves — override, else its
+  manifest's preference when the catalog holds it, else the instance default
+  (:func:`runtime.models.stored_model_id`) — not the one frozen into its
+  config at apply time.
+
+A failure in either step is logged and never breaks the load.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+def _attach_skills(agent: Any, data: dict[str, Any]) -> None:
+    refs = ((data or {}).get("dependencies") or {}).get("skills")
+    if not refs or getattr(agent, "skills", None) is not None:
+        return
+    from skills.loader import skills_for_refs
+
+    try:
+        agent.skills = skills_for_refs(refs)
+    except Exception:  # noqa: BLE001 — a bad skill must not break the load
+        logger.exception(
+            "Could not attach platform skills to agent %r", data.get("name")
+        )
+
+
+def _wire_model(agent: Any, data: dict[str, Any]) -> None:
+    from runtime.models import build_model, stored_model_id
+
+    try:
+        model_id = stored_model_id(data or {})
+        if model_id is not None:
+            agent.model = build_model(model_id)
+    except Exception:  # noqa: BLE001 — keep the stored model rather than fail
+        logger.exception("Could not resolve the model of agent %r", data.get("name"))
+
+
+def _install() -> None:
+    import agno.agent._storage as storage
+
+    sentinel = "_ixora_load_patched"
+    if getattr(storage, sentinel, False):
+        return
+
+    original = storage.from_dict
+
+    def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        agent = original(cls, data, *args, **kwargs)
+        _attach_skills(agent, data)
+        _wire_model(agent, data)
+        return agent
+
+    storage.from_dict = _patched  # type: ignore[assignment]
+    setattr(storage, sentinel, True)
+
+
+_install()

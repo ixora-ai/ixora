@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -22,6 +21,8 @@ from app.packs import Deployment, PackConfigError, load_deployment
 from config import settings
 from db import get_postgres_db
 from registry import create_registry
+from runtime.agents import register_code_components
+from runtime.models import get_model_wiring
 
 logger = logging.getLogger(__name__)
 
@@ -51,18 +52,12 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     backends = context_registry.backends()
     await context_registry.asetup_all()
     logger.info("context providers ready: %d", len(backends))
-    # One process-wide sweeper closes idle IBM i jobs; the stack connection's
-    # pool is warmed in the background so the first request does not pay the
-    # ~1 s TLS + JDBC job open; shutdown drains every pool the in-process
-    # Mapepire backend opened.
-    from agents.tools.ibmi.backends.mapepire import warm_default_pool
-
+    # One process-wide sweeper closes idle IBM i jobs; shutdown drains every
+    # pool (one per stored connection) the in-process Mapepire backend opened.
     sweeper = start_sweeper()
-    warmer = asyncio.create_task(warm_default_pool(), name="mapepire-warm")
     try:
         yield
     finally:
-        warmer.cancel()
         sweeper.cancel()
         closed = await close_all_pools()
         if closed:
@@ -144,6 +139,12 @@ def create_agent_os(
         len(deployment.knowledge),
     )
 
+    # Runtime wiring for the code-defined agents: which carry the IBM i toolkit
+    # (each then has one profile slot to bind), and their persisted model
+    # overrides.
+    register_code_components(deployment.agents, deployment.teams, deployment.workflows)
+    get_model_wiring().apply_overrides()
+
     config_path = (
         str(Path(app_config_path))
         if app_config_path
@@ -198,14 +199,12 @@ def create_agent_os(
     if base_app is not None:
         kwargs["base_app"] = base_app
 
-    if settings.auth.enabled:
-        # ixora owns auth (APIKeyAuthMiddleware, including its own
-        # OS_SECURITY_KEY legacy fallback). Suppress agno 2.8's
-        # OS_SECURITY_KEY-triggered AuthMiddleware, which ignores
-        # request.state.authenticated and would 401 every ixr_ key.
-        from agno.os.settings import AgnoAPISettings
+    # ixora owns auth (IxoraAuthMiddleware). Suppress agno's
+    # OS_SECURITY_KEY-triggered AuthMiddleware, which ignores
+    # request.state.authenticated and would 401 every ixp_ token.
+    from agno.os.settings import AgnoAPISettings
 
-        kwargs["settings"] = AgnoAPISettings(os_security_key=None)
+    kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
     if bind_async_tools is not None:

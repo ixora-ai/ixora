@@ -15,12 +15,11 @@ sends credentialed requests.
 
 from __future__ import annotations
 
-import os
-from unittest.mock import MagicMock, patch
-
 from agno.os.utils import update_cors_middleware
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.cors import add_cors, restore_wildcard_cors
 
@@ -128,6 +127,20 @@ def test_restore_wildcard_cors_leaves_explicit_origins_untouched() -> None:
     assert blocked.status_code == 400
 
 
+class _RejectUnauthenticated:
+    """Stands in for the auth middleware refusing a request without a token."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        response = JSONResponse({"detail": "Authentication required"}, 401)
+        await response(scope, receive, send)
+
+
 def test_wildcard_cors_headers_survive_auth_401() -> None:
     """CORS must wrap auth so 401s carry CORS headers (app.main's ordering).
 
@@ -136,11 +149,9 @@ def test_wildcard_cors_headers_survive_auth_401() -> None:
     origin renders in the browser as an opaque CORS failure instead of an
     auth error the UI can show.
     """
-    from auth.middleware import APIKeyAuthMiddleware
-
     app = FastAPI()
     # Same order as app.main: auth first, CORS second → CORS runs first.
-    app.add_middleware(APIKeyAuthMiddleware)
+    app.add_middleware(_RejectUnauthenticated)
     add_cors(app, ["*"])
 
     @app.get("/protected")
@@ -150,14 +161,8 @@ def test_wildcard_cors_headers_survive_auth_401() -> None:
     update_cors_middleware(app, AGNO_DEFAULT_ORIGINS)
     restore_wildcard_cors(app, ["*"])
 
-    rate_limiter = MagicMock()
-    rate_limiter.check.return_value = (True, {})
-    env = patch.dict(os.environ, {"AUTH_ENABLED": "true"}, clear=False)
-    svc = patch("auth.middleware.AuthService", return_value=MagicMock())
-    rl = patch("auth.middleware.RateLimiter", return_value=rate_limiter)
-    with env, svc, rl:
-        client = TestClient(app)
-        response = client.get("/protected", headers={"Origin": UI_ORIGIN})
+    client = TestClient(app)
+    response = client.get("/protected", headers={"Origin": UI_ORIGIN})
 
     assert response.status_code == 401
     assert response.headers["access-control-allow-origin"] == UI_ORIGIN

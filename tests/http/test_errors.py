@@ -66,7 +66,7 @@ def _routes(app: FastAPI) -> None:
 def client(
     build_app: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
 ) -> TestClient:
-    monkeypatch.setenv("AUTH_ENABLED", "false")
+    monkeypatch.setenv("IXORA_AUTH", "none")
     # The general handler answers *and* Starlette re-raises the exception so
     # the server can log it; the client must not turn that re-raise into a
     # test failure.

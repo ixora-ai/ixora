@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from agno.agent import Agent
 from agno.exceptions import ComponentRehydrationError
+from agno.learn import LearningMachine
 
 from agents.tools.ibmi import IBMiToolkit
 from agents.tools.ibmi.backends import MapepireBackend
@@ -29,7 +30,6 @@ from agents.tools.ibmi_studio_shared import (
     _IBMI_TOOLS,
 )
 from learning import LEARNING_MACHINE_NAME, get_learning
-from learning.factory import IxoraLearningMachine
 from registry import create_registry
 
 
@@ -145,7 +145,7 @@ def test_unknown_tool_is_refused(registry: Any) -> None:
 
 def test_registry_declares_the_shared_learning_machine(registry: Any) -> None:
     machine = registry.get_learning(LEARNING_MACHINE_NAME)
-    assert isinstance(machine, IxoraLearningMachine)
+    assert isinstance(machine, LearningMachine)
     # The very instance every core agent/team was built with.
     assert machine is get_learning()
     assert not registry.learning_name_is_ambiguous(LEARNING_MACHINE_NAME)
