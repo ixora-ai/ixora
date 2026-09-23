@@ -4,6 +4,7 @@ import React from 'react'
 import { Button, Tabs, TabList, Tab, TabPanels, TabPanel, Modal } from '@carbon/react'
 import { Close, TrashCan } from '@carbon/icons-react'
 import { useStore } from '@/store'
+import { useHasScope } from '@/hooks/useHasScope'
 import { useSessionDetail } from '@/hooks/useSessionDetail'
 import { deleteSessionAPI } from '@/api/os'
 import { DetailsTab } from './tabs/DetailsTab'
@@ -52,6 +53,7 @@ export function SessionDetailPanel({
   const setActiveSessionId = useStore((state) => state.setActiveSessionId)
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
+  const canDelete = useHasScope('sessions:delete')
 
   const agents = useStore((state) => state.agents)
   const teams = useStore((state) => state.teams)
@@ -144,15 +146,17 @@ export function SessionDetailPanel({
             {sessionName}
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
-            <Button
-              kind="danger--ghost"
-              renderIcon={TrashCan}
-              iconDescription="Delete session"
-              hasIconOnly
-              size="sm"
-              onClick={() => setDeleteModalOpen(true)}
-              disabled={!activeSessionId}
-            />
+            {canDelete && (
+              <Button
+                kind="danger--ghost"
+                renderIcon={TrashCan}
+                iconDescription="Delete session"
+                hasIconOnly
+                size="sm"
+                onClick={() => setDeleteModalOpen(true)}
+                disabled={!activeSessionId}
+              />
+            )}
             <Button
               kind="ghost"
               renderIcon={Close}

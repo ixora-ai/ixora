@@ -1,4 +1,11 @@
 export const APIRoutes = {
+  // Sign-in
+  Info: (agentOSUrl: string) => `${agentOSUrl}/info`,
+  AuthLogin: (agentOSUrl: string) => `${agentOSUrl}/auth/login`,
+  AuthToken: (agentOSUrl: string) => `${agentOSUrl}/auth/token`,
+  AuthLogout: (agentOSUrl: string) => `${agentOSUrl}/auth/logout`,
+  AuthMe: (agentOSUrl: string) => `${agentOSUrl}/auth/me`,
+
   GetAgents: (agentOSUrl: string) => `${agentOSUrl}/agents`,
   AgentRun: (agentOSUrl: string) => `${agentOSUrl}/agents/{agent_id}/runs`,
   Status: (agentOSUrl: string) => `${agentOSUrl}/health`,

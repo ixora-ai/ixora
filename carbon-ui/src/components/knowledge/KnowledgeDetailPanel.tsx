@@ -4,6 +4,7 @@ import React from 'react'
 import { Button, TextInput, TextArea, InlineNotification } from '@carbon/react'
 import { Close, TrashCan, Save } from '@carbon/icons-react'
 import { useStore } from '@/store'
+import { useHasScope } from '@/hooks/useHasScope'
 import {
   getKnowledgeContentAPI,
   updateKnowledgeContentAPI,
@@ -29,6 +30,8 @@ export function KnowledgeDetailPanel({
   const setActiveKnowledgeId = useStore((state) => state.setActiveKnowledgeId)
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
+  const canSave = useHasScope('knowledge:write')
+  const canDelete = useHasScope('knowledge:delete')
 
   const [content, setContent] = React.useState<KnowledgeContent | null>(null)
   const [editedName, setEditedName] = React.useState('')
@@ -203,7 +206,7 @@ export function KnowledgeDetailPanel({
       </div>
 
       {/* Footer actions */}
-      {content && (
+      {content && (canSave || canDelete) && (
         <div
           style={{
             display: 'flex',
@@ -213,24 +216,28 @@ export function KnowledgeDetailPanel({
             flexShrink: 0
           }}
         >
-          <Button
-            kind="primary"
-            renderIcon={Save}
-            size="sm"
-            onClick={handleSave}
-            disabled={isSaving}
-          >
-            {isSaving ? 'Saving...' : 'Save'}
-          </Button>
-          <Button
-            kind="danger--ghost"
-            renderIcon={TrashCan}
-            size="sm"
-            onClick={handleDelete}
-            disabled={isDeleting}
-          >
-            {isDeleting ? 'Deleting...' : 'Delete'}
-          </Button>
+          {canSave && (
+            <Button
+              kind="primary"
+              renderIcon={Save}
+              size="sm"
+              onClick={handleSave}
+              disabled={isSaving}
+            >
+              {isSaving ? 'Saving...' : 'Save'}
+            </Button>
+          )}
+          {canDelete && (
+            <Button
+              kind="danger--ghost"
+              renderIcon={TrashCan}
+              size="sm"
+              onClick={handleDelete}
+              disabled={isDeleting}
+            >
+              {isDeleting ? 'Deleting...' : 'Delete'}
+            </Button>
+          )}
         </div>
       )}
     </div>

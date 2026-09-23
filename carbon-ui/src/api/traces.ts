@@ -1,5 +1,6 @@
 import { toast } from 'sonner'
 
+import { authFetch } from './authFetch'
 import { APIRoutes } from './routes'
 
 import type { PaginatedResponse } from '@/types/os'
@@ -25,7 +26,7 @@ export const getOSConfigAPI = async (
   authToken?: string
 ): Promise<TracesConfig | null> => {
   try {
-    const response = await fetch(APIRoutes.GetConfig(endpoint), {
+    const response = await authFetch(APIRoutes.GetConfig(endpoint), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -59,7 +60,7 @@ export const getTraceSessionStatsAPI = async (
     if (params.start_time) url.searchParams.set('start_time', params.start_time)
     if (params.end_time) url.searchParams.set('end_time', params.end_time)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -87,7 +88,7 @@ export const getTracesAPI = async (
     url.searchParams.set('session_id', params.session_id)
     url.searchParams.set('db_id', params.db_id)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -116,7 +117,7 @@ export const getTraceDetailAPI = async (
     const url = new URL(APIRoutes.GetTraceDetail(endpoint, traceId))
     url.searchParams.set('db_id', params.db_id)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'GET',
       headers: createHeaders(authToken)
     })

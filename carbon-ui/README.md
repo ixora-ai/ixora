@@ -71,16 +71,6 @@ npm start
 
 ---
 
-## Environment Variables
-
-Create a `.env.local` file in `carbon-ui/` (not committed to git):
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `NEXT_PUBLIC_OS_SECURITY_KEY` | Auto-populates the AgentOS auth token. If set, users skip manual token entry. | `my-secret-key` |
-
----
-
 ## Architecture Overview
 
 ```
@@ -221,15 +211,16 @@ Powered by **Zustand** with `persist` middleware (stores to `localStorage` under
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `savedEndpoints` | `EndpointConfig[]` | All saved AgentOS endpoint configurations |
+| `savedEndpoints` | `EndpointConfig[]` | All saved AgentOS endpoint configurations, each with its `credential` (see [Auth](#auth)) |
 | `activeEndpointId` | `string \| null` | Currently selected endpoint |
-| `authToken` | `string` | Bearer token for the active endpoint |
 | `isEndpointActive` | `boolean` | Connection status indicator |
 
 ### Session State (in-memory)
 
 | Key | Description |
 |-----|-------------|
+| `authToken` | Bearer for the active endpoint, resolved from its credential |
+| `authMe` | The caller from `GET /auth/me`: name, role and scopes |
 | `messages` | Current chat messages array |
 | `isStreaming` | Whether an SSE stream is active |
 | `isPaused` | Whether the agent is paused waiting for HITL approval |
@@ -252,7 +243,14 @@ Resolved from `selectedEndpoint.url` via `constructEndpointUrl()` in `src/lib/co
 
 ### Auth
 
-Passed as `Authorization: Bearer <token>` header. Set via the endpoint selector panel in the header.
+`GET /info` tells the UI whether an endpoint requires sign-in (`auth_mode: "jwt"`) or not (`"none"`). Each saved endpoint stores one credential in `localStorage`:
+
+- A sign-in key (`ixp_…`) is exchanged at `POST /auth/token` for a 15-minute JWT, which is kept in memory only. The UI exchanges the key on load, 60 seconds before the JWT expires, and when an API call answers 401 (a role change, a revoked sign-in, an expired token); that call is then retried once with the new JWT (`src/api/authFetch.ts`). When the exchange answers 401, the UI clears the credential and opens `/login`.
+- Any other value, such as a service-account token (`agno_pat_…`), is sent as the bearer as-is.
+
+Requests carry `Authorization: Bearer <authToken>`. `/login` signs in with a name and password, with an invite or reset code and a new password, with a token or sign-in key the user already holds (stored once `GET /auth/me` accepts it), or with a login link from `ixora ui` (`/login#code=…&endpoint=…`). A login link is redeemed at once only for an endpoint the browser already uses and holds no sign-in for; any other link asks first, naming the endpoint. Password, code, and link sign-ins create a browser sign-in key that lasts 7 days, and each sign-in names the user it signed in as. The header shows the caller from `GET /auth/me`, and Sign out revokes the key at `POST /auth/logout`. The endpoint editor in the header accepts a credential by the same rule.
+
+Actions whose scope the caller lacks, such as adding knowledge content or deleting sessions, are hidden. The server enforces every route regardless.
 
 ### Key API Modules
 
@@ -420,7 +418,7 @@ color: #161616;
 
 Configure multiple AgentOS backend endpoints from the header. Endpoints are saved to `localStorage` and survive page refresh. Supports:
 - Add / Edit / Delete endpoints
-- Auth token per endpoint
+- A sign-in key or token per endpoint
 - Visual connection status indicator
 
 ### 2. Real-time Chat Streaming

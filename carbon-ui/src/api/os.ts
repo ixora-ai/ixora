@@ -1,5 +1,6 @@
 import { toast } from 'sonner'
 
+import { authFetch } from './authFetch'
 import { APIRoutes } from './routes'
 
 import {
@@ -30,7 +31,7 @@ export const getAgentsAPI = async (
 ): Promise<AgentDetails[]> => {
   const url = APIRoutes.GetAgents(endpoint)
   try {
-    const response = await fetch(url, {
+    const response = await authFetch(url, {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -53,7 +54,7 @@ export const getAgentConfigAPI = async (
 ): Promise<AgentFullConfig | null> => {
   const url = APIRoutes.GetAgent(endpoint, agentId)
   try {
-    const response = await fetch(url, {
+    const response = await authFetch(url, {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -78,7 +79,7 @@ export const getQuickPromptsAPI = async (
   authToken?: string
 ): Promise<Record<string, string[]> | null> => {
   try {
-    const response = await fetch(APIRoutes.GetConfig(endpoint), {
+    const response = await authFetch(APIRoutes.GetConfig(endpoint), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -96,7 +97,7 @@ export const getStatusAPI = async (
   base: string,
   authToken?: string
 ): Promise<number> => {
-  const response = await fetch(APIRoutes.Status(base), {
+  const response = await authFetch(APIRoutes.Status(base), {
     method: 'GET',
     headers: createHeaders(authToken)
   })
@@ -116,7 +117,7 @@ export const getAllSessionsAPI = async (
     url.searchParams.set('component_id', componentId)
     url.searchParams.set('db_id', dbId)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -144,7 +145,7 @@ export const getSessionAPI = async (
   const queryParams = new URLSearchParams({ type })
   if (dbId) queryParams.append('db_id', dbId)
 
-  const response = await fetch(
+  const response = await authFetch(
     `${APIRoutes.GetSession(base, sessionId)}?${queryParams.toString()}`,
     {
       method: 'GET',
@@ -167,7 +168,7 @@ export const deleteSessionAPI = async (
 ) => {
   const queryParams = new URLSearchParams()
   if (dbId) queryParams.append('db_id', dbId)
-  const response = await fetch(
+  const response = await authFetch(
     `${APIRoutes.DeleteSession(base, sessionId)}?${queryParams.toString()}`,
     {
       method: 'DELETE',
@@ -183,7 +184,7 @@ export const getTeamsAPI = async (
 ): Promise<TeamDetails[]> => {
   const url = APIRoutes.GetTeams(endpoint)
   try {
-    const response = await fetch(url, {
+    const response = await authFetch(url, {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -212,7 +213,7 @@ export const getTeamConfigAPI = async (
 ): Promise<AgentFullConfig | null> => {
   const url = APIRoutes.GetTeam(endpoint, teamId)
   try {
-    const response = await fetch(url, {
+    const response = await authFetch(url, {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -233,7 +234,7 @@ export const deleteTeamSessionAPI = async (
   sessionId: string,
   authToken?: string
 ) => {
-  const response = await fetch(
+  const response = await authFetch(
     APIRoutes.DeleteTeamSession(base, teamId, sessionId),
     {
       method: 'DELETE',
@@ -258,7 +259,7 @@ export const createSessionAPI = async (
   authToken?: string
 ): Promise<SessionEntry> => {
   try {
-    const response = await fetch(APIRoutes.CreateSession(base), {
+    const response = await authFetch(APIRoutes.CreateSession(base), {
       method: 'POST',
       headers: createHeaders(authToken),
       body: JSON.stringify(body)
@@ -283,7 +284,7 @@ export const renameSessionAPI = async (
   authToken?: string
 ): Promise<void> => {
   try {
-    const response = await fetch(APIRoutes.RenameSession(base, sessionId), {
+    const response = await authFetch(APIRoutes.RenameSession(base, sessionId), {
       method: 'PATCH',
       headers: createHeaders(authToken),
       body: JSON.stringify({ session_name: newName })
@@ -306,7 +307,7 @@ export const updateSessionMetadataAPI = async (
   authToken?: string
 ): Promise<void> => {
   try {
-    const response = await fetch(
+    const response = await authFetch(
       APIRoutes.UpdateSessionMetadata(base, sessionId),
       {
         method: 'PATCH',
@@ -336,7 +337,7 @@ export const bulkDeleteSessionsAPI = async (
   const queryParams = new URLSearchParams()
   if (dbId) queryParams.append('db_id', dbId)
 
-  const response = await fetch(
+  const response = await authFetch(
     `${APIRoutes.BulkDeleteSessions(base)}?${queryParams.toString()}`,
     {
       method: 'DELETE',
@@ -355,16 +356,24 @@ export const bulkDeleteSessionsAPI = async (
   return response
 }
 
+// A non-admin caller must name the run's session (agno user isolation).
+const withSessionId = (url: string, sessionId: string | null) =>
+  sessionId ? `${url}?session_id=${encodeURIComponent(sessionId)}` : url
+
 export const cancelAgentRunAPI = async (
   base: string,
   agentId: string,
   runId: string,
+  sessionId: string | null,
   authToken?: string
 ): Promise<Response> => {
-  const response = await fetch(APIRoutes.CancelAgentRun(base, agentId, runId), {
-    method: 'POST',
-    headers: createHeaders(authToken)
-  })
+  const response = await authFetch(
+    withSessionId(APIRoutes.CancelAgentRun(base, agentId, runId), sessionId),
+    {
+      method: 'POST',
+      headers: createHeaders(authToken)
+    }
+  )
 
   return response
 }
@@ -373,12 +382,16 @@ export const cancelTeamRunAPI = async (
   base: string,
   teamId: string,
   runId: string,
+  sessionId: string | null,
   authToken?: string
 ): Promise<Response> => {
-  const response = await fetch(APIRoutes.CancelTeamRun(base, teamId, runId), {
-    method: 'POST',
-    headers: createHeaders(authToken)
-  })
+  const response = await authFetch(
+    withSessionId(APIRoutes.CancelTeamRun(base, teamId, runId), sessionId),
+    {
+      method: 'POST',
+      headers: createHeaders(authToken)
+    }
+  )
 
   return response
 }

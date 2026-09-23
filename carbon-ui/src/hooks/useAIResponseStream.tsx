@@ -1,3 +1,4 @@
+import { authFetch } from '@/api/authFetch'
 import { RunResponseContent } from '@/types/os'
 import { useCallback } from 'react'
 
@@ -199,7 +200,7 @@ export default function useAIResponseStream() {
       let buffer = ''
 
       try {
-        const response = await fetch(apiUrl, {
+        const response = await authFetch(apiUrl, {
           method: 'POST',
           headers: {
             // Set content-type only for non-FormData requests.

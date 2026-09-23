@@ -22,6 +22,7 @@ import {
 } from '@carbon/react'
 import { TrashCan } from '@carbon/icons-react'
 import { useStore } from '@/store'
+import { useHasScope } from '@/hooks/useHasScope'
 import { bulkDeleteSessionsAPI } from '@/api/os'
 import type { SessionEntry, SessionType } from '@/types/os'
 
@@ -78,6 +79,7 @@ export function SessionsTable({
   const setSelectedSessionIds = useStore((state) => state.setSelectedSessionIds)
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
+  const canDelete = useHasScope('sessions:delete')
   const [isDeleting, setIsDeleting] = React.useState(false)
 
   const rows: SessionRow[] = sessions.map((session) => ({
@@ -175,18 +177,20 @@ export function SessionsTable({
           return (
             <TableContainer {...getTableContainerProps()}>
               <TableToolbar {...getToolbarProps()}>
-                <TableBatchActions {...batchProps}>
-                  <TableBatchAction
-                    renderIcon={TrashCan}
-                    iconDescription="Delete selected sessions"
-                    onClick={() =>
-                      handleBatchDelete(selectedRows as Array<{ id: string }>)
-                    }
-                    disabled={isDeleting}
-                  >
-                    {isDeleting ? 'Deleting...' : 'Delete'}
-                  </TableBatchAction>
-                </TableBatchActions>
+                {canDelete && (
+                  <TableBatchActions {...batchProps}>
+                    <TableBatchAction
+                      renderIcon={TrashCan}
+                      iconDescription="Delete selected sessions"
+                      onClick={() =>
+                        handleBatchDelete(selectedRows as Array<{ id: string }>)
+                      }
+                      disabled={isDeleting}
+                    >
+                      {isDeleting ? 'Deleting...' : 'Delete'}
+                    </TableBatchAction>
+                  </TableBatchActions>
+                )}
                 <TableToolbarContent>
                   <TableToolbarSearch
                     onChange={onInputChange}
@@ -198,7 +202,7 @@ export function SessionsTable({
               <Table {...getTableProps()} aria-label="Sessions table">
                 <TableHead>
                   <TableRow>
-                    <TableSelectAll {...getSelectionProps()} />
+                    {canDelete && <TableSelectAll {...getSelectionProps()} />}
                     {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                     {headers.map((header: any) => {
                       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -226,7 +230,7 @@ export function SessionsTable({
                   ).length === 0 ? (
                     <TableRow>
                       <TableCell
-                        colSpan={TABLE_HEADERS.length + 1}
+                        colSpan={TABLE_HEADERS.length + (canDelete ? 1 : 0)}
                         style={{
                           textAlign: 'center',
                           padding: '2rem',
@@ -255,7 +259,9 @@ export function SessionsTable({
                           onClick={() => handleRowClick(row.id)}
                           style={{ cursor: 'pointer' }}
                         >
-                        <TableSelectRow {...getSelectionProps({ row })} />
+                        {canDelete && (
+                          <TableSelectRow {...getSelectionProps({ row })} />
+                        )}
                         {row.cells.map((cell) => (
                           <TableCell key={cell.id}>
                             {cell.info.header === 'session_name' ? (
