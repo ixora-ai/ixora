@@ -256,6 +256,13 @@ def test_pool_identity_includes_the_pin() -> None:
     assert plain.key().split("#")[0] == pinned.key().split("#")[0] == "u@h:8076"
 
 
+def test_an_ipv6_literal_is_bracketed_in_the_uri() -> None:
+    assert (
+        DaemonServer(host="::1", user="u", password="p").uri == "wss://[::1]:8076/db/"
+    )
+    assert DaemonServer(host="h", user="u", password="p").uri == "wss://h:8076/db/"
+
+
 def test_fetch_certificate_from_a_closed_port_is_a_connection_error() -> None:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

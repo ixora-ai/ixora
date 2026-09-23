@@ -143,6 +143,8 @@ def test_last_used_is_touched_at_most_once_per_interval(
 def test_a_tool_without_a_slot_is_refused_before_any_lookup(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
-    with pytest.raises(NoProfile, match="the built-in IBM i tools run under none"):
+    with pytest.raises(NoProfile) as info:
         resolve_target(TWO_SLOTS, None)
+    assert "built-in IBM i tools are not available" in str(info.value)
+    assert "Set tools.profile in its manifest" in str(info.value)
     assert wired[1].calls == []

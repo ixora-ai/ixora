@@ -25,6 +25,7 @@ from vault.errors import VaultError, VaultUnavailable
 
 KEY_BYTES = 32
 NONCE_BYTES = 12
+TAG_BYTES = 16
 # Format version stored in ``vault_secrets.alg``: AES-256-GCM, nonce ‖ ct ‖ tag.
 ALG = "A256GCM.1"
 
@@ -115,12 +116,15 @@ class Keyring:
     def open(self, sealed: bytes, sealed_key_id: str, aad: bytes) -> bytes:
         """Decrypt ``sealed``; raises :class:`VaultError` on any mismatch.
 
-        A wrong key, a changed ciphertext, or associated data that differs from
-        what was sealed (a moved row, an edited bound field) all fail the tag.
+        A wrong key, a changed or truncated ciphertext, or associated data that
+        differs from what was sealed (a moved row, an edited bound field) all
+        fail.
         """
         key = next((k for k in self.keys if key_id(k) == sealed_key_id), None)
         if key is None:
             raise VaultError(f"Key {sealed_key_id} is not in the vault keyring")
+        if len(sealed) < NONCE_BYTES + TAG_BYTES:
+            raise VaultError("Ciphertext is truncated")
         try:
             return AESGCM(key).decrypt(sealed[:NONCE_BYTES], sealed[NONCE_BYTES:], aad)
         except InvalidTag:

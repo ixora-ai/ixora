@@ -24,6 +24,7 @@ Dockerfile*
 railway.json
 
 # --- Development & docs ---
+dev/
 docs/
 tests/
 _archive/

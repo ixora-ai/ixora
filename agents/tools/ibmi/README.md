@@ -271,7 +271,8 @@ method(args, agent=…, team=…)
                             + bind_named_parameters()
        resolve_target(caller, yaml tool name | None)   (worker thread)
            slot: dependencies.ibmi_tool_profiles[tool]
-                 → ibmi_default_profile → "default"
+                 → ibmi_default_profile → "default" (no ibmi_profiles)
+                 → none: PREFLIGHT_TOOL_NOT_IN_SCOPE, names tools.profile
            → the bound connection's ConnectionTarget (pinned server, options)
        lexical read-only gate unless target.access == "all"
        pool[target.pool_key].execute(sql, params, max_rows=IBMI_MAX_ROWS,

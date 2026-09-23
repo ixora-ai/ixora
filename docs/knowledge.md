@@ -93,7 +93,7 @@ ixora knowledge upload --name "Onboarding Guide" --knowledge-id <id> ./onboardin
 
 Knowledge files are **not auto-loaded** on application startup. The app creates empty PgVector tables on first access, but you must explicitly load the JSON content.
 
-> **Upgrading from an agno 2.x volume:** PgVector only declares agno 3.0's `user_id` column on a table it creates from scratch, and a search carrying a user id against a table without it raises `ValueError` instead of returning unscoped results — which is every knowledge search on an `AUTH_ENABLED=true` stack, and any `ixora agents run --user-id ...` with auth off. `db/migrate.py:migrate_databases()` adds the column and its index at boot (see [architecture.md](architecture.md#boot-migration)); existing rows keep `user_id IS NULL`, the shared bucket every scoped search matches. Reloading knowledge is *not* the fix — `--recreate` only rebuilds `security_knowledge`.
+> **Upgrading from an agno 2.x volume:** PgVector only declares agno 3.0's `user_id` column on a table it creates from scratch, and a search carrying a user id against a table without it raises `ValueError` instead of returning unscoped results — which is every knowledge search on an `IXORA_AUTH=token` stack, and any `ixora agents run --user-id ...` under `IXORA_AUTH=none`. `db/migrate.py:migrate_databases()` adds the column and its index at boot (see [architecture.md](architecture.md#boot-migration)); existing rows keep `user_id IS NULL`, the shared bucket every scoped search matches. Reloading knowledge is *not* the fix — `--recreate` only rebuilds `security_knowledge`.
 
 ### Local Development
 
@@ -200,4 +200,4 @@ The loader is generic. To add knowledge for a new domain:
 - [`docs/learning.md`](learning.md) — Dynamic learning system (agent-written knowledge)
 - [`docs/architecture.md`](architecture.md) — System architecture, storage, model config
 - [`docs/agents.md`](agents.md) — Agent pattern and how agents use knowledge
-- [`auth/README.md`](../auth/README.md) — Authentication (relevant for Railway deployments)
+- [`auth/README.md`](../auth/README.md) — Authentication

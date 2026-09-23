@@ -29,7 +29,7 @@ Ixora is a multi-agent AI platform for IBM i systems built on the [Agno AgentOS]
                                               +-----------+
 ```
 
-There is no separate MCP container: every IBM i tool call runs inside the API process over the Mapepire protocol, using the stack's `DB2i_*` credentials or, in multi-user mode, the caller's registered connection.
+There is no separate MCP container: every IBM i tool call runs inside the API process over the Mapepire protocol, on the stored connection bound to the calling agent's profile slot.
 
 ## Documentation
 
@@ -45,7 +45,8 @@ There is no separate MCP container: every IBM i tool call runs inside the API pr
 | [Docker Guide](docker-guide.md) | End-to-end local development with Docker/Podman: setup, profiles, auth, RAG, troubleshooting |
 | [Deployment](deployment.md) | Component registry and dependency-aware deployment configuration |
 | [Instances](instances.md) | Multi-instance AgentOS: config, routing, lifecycle |
-| [Authentication](../auth/README.md) | API key auth, multi-user IBM i auth, connection management |
+| [Authentication](../auth/README.md) | Principals, access tokens, auth modes |
+| [Agent runtime](agent-runtime/DECISIONS.md) | Connections, bindings, vault, manifest v2: decisions and threat model |
 | [Writing Instructions](writing-agent-instructions.md) | Guide for authoring agent instruction markdown files |
 
 ## Getting Started
@@ -53,7 +54,7 @@ There is no separate MCP container: every IBM i tool call runs inside the API pr
 ```bash
 # Setup
 ./scripts/venv_setup.sh && source .venv/bin/activate
-cp example.env .env  # Configure DB2i_*, DB_*, ANTHROPIC_API_KEY
+cp example.env .env  # Configure DB_*, ANTHROPIC_API_KEY
 
 # Start dependencies
 docker compose up -d agentos-db

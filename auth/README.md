@@ -51,6 +51,10 @@ without a database lookup.
 
   The token is printed once on stdout and does not expire.
 
+In `token` mode, a boot with no `IXORA_ADMIN_TOKEN_SHA256` and no admin holding
+an active token logs a warning naming `python -m auth mint-admin`: until then
+nobody can administer the instance.
+
 An admin then mints tokens for other people:
 
 ```bash
@@ -62,9 +66,14 @@ ixora tokens create --user alice [--role member|admin] [--expires-in-days N | --
 | Route | Who | Result |
 |---|---|---|
 | `GET /auth/me` | anyone | `{name, role, token: {id, label, prefix, expires_at} \| null}` |
-| `POST /auth/tokens` `{user, role?, label?, expires_in_days?}` | admin | `201 {token, id, user, role, prefix, expires_at}`. Creates the user (role `member` by default) if it does not exist. A role different from an existing user's is `409`. `expires_in_days: null` never expires. |
+| `POST /auth/tokens` `{user, role?, label?, expires_in_days?}` | admin | `201 {token, id, user, role, prefix, expires_at}`. Creates the user (role `member` by default) if it does not exist. A role different from an existing user's, or a disabled user, is `409 principal_conflict`. `expires_in_days: null` never expires. |
 | `GET /auth/tokens?user=` | admin | Token metadata, never tokens or hashes. |
-| `DELETE /auth/tokens/{id}` | admin, or the token's own principal | `204`. `404` for a token the caller may not see. |
+| `DELETE /auth/tokens/{id}` | admin, or the token's own principal | `204`. `404 token_not_found` for a token the caller may not see. |
+
+Refusals, here and in every ixora route, are `{"detail": "<message>",
+"error_id": "<code>"}`: `authentication_required` or `invalid_token` (401),
+`admin_required` (403), `rate_limited` (429), and `invalid_request` (422) for a
+body that fails validation.
 
 ## What agno and ixora see
 

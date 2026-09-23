@@ -1,10 +1,11 @@
 """HTTP-tier tests for the manifest routes: apply, diff, schema, versions,
 rollback.
 
-agno's component store is a ``MagicMock`` shaped like its rows; bindings,
-connections, and authority checks (other units) are faked at the names
-``app.manifest.apply`` and ``app.manifest.checks`` import. The real store is
-exercised in ``tests/integration/test_manifest_apply.py``.
+agno's component store is a ``MagicMock`` shaped like its rows; binding
+lookups, connections, and ``check_requires`` are faked at the names
+``app.manifest.apply``, ``app.manifest.checks``, and ``runtime.bindings``
+import, so the shared ``BindingsService.check_authority`` runs as is. The real
+store is exercised in ``tests/integration/test_manifest_apply.py``.
 """
 
 from __future__ import annotations
@@ -22,11 +23,13 @@ from fastapi.testclient import TestClient
 import app.manifest.apply as apply_mod
 import app.manifest.checks as checks_mod
 import app.manifest.router as router_mod
+import runtime.bindings as bindings_mod
 from app.manifest import Bundle, compile_bundle, manifest_router
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from connections.service import ConnectionNotFound
 from runtime.authority import Finding
+from runtime.bindings import BindingsService
 from tests.fixtures.manifests import (
     ORDER_HOLDS_DIR,
     ORDER_HOLDS_FILE,
@@ -46,8 +49,11 @@ _LINE_ITEMS = """
 """
 
 
-class _Bindings:
+class _Bindings(BindingsService):
+    """The real service over an in-memory slot → connection id map."""
+
     def __init__(self) -> None:
+        super().__init__()
         self.bound: dict[str, UUID] = {}
 
     def connection_id(self, agent_id: str, slot: str) -> UUID | None:
@@ -108,7 +114,8 @@ def wiring(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(apply_mod, "get_bindings_service", lambda: bindings)
     monkeypatch.setattr(apply_mod, "get_connections_service", lambda: connections)
     monkeypatch.setattr(checks_mod, "get_connections_service", lambda: connections)
-    monkeypatch.setattr(apply_mod, "check_requires", check_requires)
+    monkeypatch.setattr(bindings_mod, "get_connections_service", lambda: connections)
+    monkeypatch.setattr(bindings_mod, "check_requires", check_requires)
     return SimpleNamespace(bindings=bindings, connections=connections, checked=checked)
 
 
@@ -289,16 +296,10 @@ def test_content_change_needs_no_authority_check(client, db, wiring) -> None:
     assert db.upsert_config.call_args.kwargs["label"] is None
 
 
-def test_unusable_connection_and_failed_check_are_reported(
-    client, wiring, monkeypatch
-) -> None:
+def test_an_unusable_connection_is_reported_and_skipped(client, wiring) -> None:
     wiring.bindings.bound = {"inspect": uuid4(), "release": uuid4()}
     wiring.connections.broken.add(wiring.bindings.bound["release"])
 
-    async def failing(target, slot, requires):
-        raise RuntimeError("SQL0204 SQL_CHECK_AUTHORITY not found")
-
-    monkeypatch.setattr(apply_mod, "check_requires", failing)
     result = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR)).json()
     release_id = wiring.bindings.bound["release"]
     assert result["checks"] == [
@@ -310,10 +311,9 @@ def test_unusable_connection_and_failed_check_are_reported(
             f"connection {release_id} not found",
         }
     ]
-    assert result["warnings"] == [
-        "authority check for profile 'inspect' failed: "
-        "SQL0204 SQL_CHECK_AUTHORITY not found"
-    ]
+    # First apply: every slot with requires is checked; the unusable one is skipped.
+    assert [slot for slot, _ in wiring.checked] == ["inspect"]
+    assert result["warnings"] == []
 
 
 def test_model_warning_is_reported(client) -> None:
@@ -336,6 +336,7 @@ def test_expected_version_must_be_current(client, db) -> None:
     assert resp.json() == {
         "detail": "Expected version 2 of 'order-holds' to be current, but it is 3: "
         "another apply landed first.",
+        "error_id": "version_conflict",
         "current_version": 3,
     }
     db.upsert_config.assert_not_called()
@@ -356,6 +357,7 @@ def test_a_concurrent_write_is_a_conflict(client, db) -> None:
     body["files"]["instructions.md"] += "x\n"
     resp = client.post("/manifests:apply", json=body)
     assert resp.status_code == 409
+    assert resp.json()["error_id"] == "version_conflict"
     assert resp.json()["current_version"] == 3
     assert "expected 3" in resp.json()["detail"]
 
@@ -369,13 +371,24 @@ def test_ids_of_other_components_are_refused(client, db) -> None:
     }
     resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_FILE))
     assert resp.status_code == 409
+    assert resp.json()["error_id"] == "agent_id_taken"
     assert "was not defined by a manifest" in resp.json()["detail"]
 
     db.get_component.return_value = {"deleted_at": 1700000000, "metadata": {}}
     resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_FILE))
     assert resp.status_code == 409
+    assert resp.json()["error_id"] == "agent_archived"
     assert "is archived" in resp.json()["detail"]
     assert resp.json()["current_version"] is None
+
+
+def test_the_id_of_a_code_defined_agent_is_refused(client, db, monkeypatch) -> None:
+    monkeypatch.setattr(apply_mod, "code_components", lambda agent_id: [object()])
+    resp = client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_FILE))
+    assert resp.status_code == 409
+    assert resp.json()["error_id"] == "agent_id_taken"
+    assert "code-defined agent" in resp.json()["detail"]
+    db.get_component.assert_not_called()
 
 
 def test_invalid_bundles(client) -> None:
@@ -383,13 +396,19 @@ def test_invalid_bundles(client) -> None:
     del body["files"]["tools/release.yaml"]
     resp = client.post("/manifests:apply", json=body)
     assert resp.status_code == 400
-    assert resp.json()["detail"] == (
-        "tools.ibmi_files[tools/release.yaml]: 'tools/release.yaml' is not in "
-        "the bundle."
-    )
+    assert resp.json() == {
+        "detail": "tools.ibmi_files[tools/release.yaml]: 'tools/release.yaml' is "
+        "not in the bundle.",
+        "error_id": "manifest_invalid",
+    }
     body = load_bundle(ORDER_HOLDS_DIR)
     body["manifest"]["stage"] = "draft"
-    assert client.post("/manifests:apply", json=body).status_code == 422
+    resp = client.post("/manifests:apply", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["error_id"] == "invalid_request"
+    assert (
+        "body.manifest.stage: Extra inputs are not permitted" in (resp.json()["detail"])
+    )
 
 
 def test_routes_need_a_principal(db, wiring, monkeypatch) -> None:
@@ -397,10 +416,9 @@ def test_routes_need_a_principal(db, wiring, monkeypatch) -> None:
     app = FastAPI()
     app.include_router(manifest_router)
     bare = TestClient(app)
-    assert (
-        bare.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_FILE)).status_code
-        == 401
-    )
+    resp = bare.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_FILE))
+    assert resp.status_code == 401
+    assert resp.json()["error_id"] == "authentication_required"
     assert bare.get("/agents/order-holds/versions").status_code == 401
     assert bare.get("/manifests/schema").status_code == 200
 
@@ -468,7 +486,12 @@ def test_versions_lists_history_with_git_source(client, db) -> None:
 
 
 def test_versions_of_an_unknown_agent_404(client, db) -> None:
-    assert client.get("/agents/ghost/versions").status_code == 404
+    resp = client.get("/agents/ghost/versions")
+    assert resp.status_code == 404
+    assert resp.json() == {
+        "detail": "Agent 'ghost' not found",
+        "error_id": "agent_not_found",
+    }
 
 
 def test_rollback_moves_current_and_the_row_identity(client, db) -> None:
@@ -502,10 +525,14 @@ def test_rollback_refusals(client, db) -> None:
     db.set_current_version.return_value = False
     resp = client.post("/agents/order-holds/versions/9/current")
     assert resp.status_code == 404
-    assert resp.json()["detail"] == "Agent 'order-holds' has no version 9"
+    assert resp.json() == {
+        "detail": "Agent 'order-holds' has no version 9",
+        "error_id": "version_not_found",
+    }
     db.set_current_version.side_effect = ValueError(
         "Cannot set draft config as current"
     )
     resp = client.post("/agents/order-holds/versions/5/current")
     assert resp.status_code == 400
+    assert resp.json()["error_id"] == "invalid_version"
     assert "draft" in resp.json()["detail"]

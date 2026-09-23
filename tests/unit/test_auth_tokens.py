@@ -26,6 +26,33 @@ def test_generated_tokens_have_a_fixed_shape_and_a_valid_checksum() -> None:
         assert is_well_formed(token)
 
 
+@pytest.mark.parametrize(
+    ("raw", "token", "sha256"),
+    [
+        (
+            bytes(range(32)),
+            "ixp_003aUlTJC7tjlCTQj2uNU3MFagCXG9LRKRcwGkBIDlf1Yo7hP",
+            "aff129a8036ec62753f71d4e50bf11bcedfca19b4618d14adae8e67836ebe36c",
+        ),
+        (
+            bytes(32),
+            "ixp_00000000000000000000000000000000000000000002CZclj",
+            "a2d5df9c1e21b51689bf983879a37b20e84e00041c23f68ab7153955d08c4fb1",
+        ),
+    ],
+)
+def test_the_ixora_cli_generates_the_same_tokens(
+    monkeypatch: pytest.MonkeyPatch, raw: bytes, token: str, sha256: str
+) -> None:
+    """The CLI mints the bootstrap admin token and sends only its hash; these
+    vectors are shared with ixora-cli's stack-keys tests."""
+    monkeypatch.setattr("auth.principals.secrets.token_bytes", lambda n: raw)
+
+    assert generate_token() == token
+    assert is_well_formed(token)
+    assert hash_token(token) == sha256
+
+
 def test_every_single_character_typo_fails_the_checksum() -> None:
     token = generate_token()
     for i in range(len(TOKEN_PREFIX), len(token)):

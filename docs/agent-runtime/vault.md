@@ -11,7 +11,7 @@ database or the environment.
 | Threat | Control |
 |---|---|
 | A database dump or backup leaks | Rows are ciphertext. The key is not in the database. |
-| Someone with database write access (SQL injection, leaked DB credentials) points a stored password at their own host | Each ciphertext is sealed with associated data: the row id, owner, kind, name, and the fields that decide where the secret is sent (host, port, user). Editing any of them, or moving a ciphertext to another row, makes decryption fail. |
+| Someone with database write access (SQL injection, leaked DB credentials) points a stored password at their own host, or swaps the pinned certificate for one they control | Each ciphertext is sealed with associated data: the row id, owner, kind, name, and the fields that decide where the secret is sent (for a connection password: host, port, user, and the pinned TLS fingerprint). The connections service reveals with its own row's copy of those fields, so editing either copy, or moving a ciphertext to another row, makes decryption fail before anything is sent. |
 | A plaintext reaches a log line | Values are `SecretStr` in memory. Every value the vault stores or reveals (4 characters or longer) is masked (`********`) in every log record the process writes. |
 | Plaintext crosses into Postgres | Encryption happens in the API process, not with pgcrypto, so neither keys nor plaintext appear in SQL, `pg_stat_activity`, or database logs. |
 | Environment variables leak through `inspect` output, `/proc`, or child processes | The key is read from a mounted file, not an env var. |
@@ -58,15 +58,17 @@ python -m vault generate-key > ixora-vault.key && chmod 600 ixora-vault.key
 
 A database dump does not contain the key, and the key file does not contain the data.
 Back them up separately. Losing the key file loses every stored secret. Nothing can
-recover them, so connections have to be added again (`ixora connections update
-<name>` stores a new password) and instance secrets set again.
+recover them, so connections have to be removed and added again (`update` first
+decrypts the stored password, so it cannot replace a lost one) and instance
+secrets set again.
 
 ## Vault or plain config
 
 A value goes in the vault when disclosing it grants access: passwords, API keys,
 tokens, private keys. Everything else stays plain configuration: host, port, user
 profile, model id, URLs, JDBC options. Fields that decide where a secret is sent are
-plain columns and are also sealed into the secret's associated data.
+plain columns and are also sealed into the secret's associated data: changing a
+connection's pinned certificate stores its password again under the new pin.
 
 ## Instance secrets
 

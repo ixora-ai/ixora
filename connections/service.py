@@ -8,9 +8,10 @@ before anything is stored. Every job opened on a connection afterwards checks
 the same pin before sending the password.
 
 The password is sealed in the vault (kind ``connection.password``, named by the
-connection id) bound to the host, port, and user, and revealed with the
-connection row's own copy of them: an edit to the row that redirects the
-password to another system makes it fail to decrypt.
+connection id) bound to the host, port, user, and pinned certificate, and
+revealed with the connection row's own copy of them: an edit to the row that
+redirects the password to another system, or swaps the pin for an attacker's
+certificate, makes it fail to decrypt.
 
 Synchronous methods that sign on or close pools run the Mapepire coroutines on
 the application's event loop (where the pools live) when called from a request
@@ -287,9 +288,14 @@ def _pool_key(connection_id: UUID, version: int) -> str:
     return f"conn:{connection_id}:v{version}"
 
 
-def _bound(row: Row[Any]) -> dict[str, Any]:
-    """The fields the password is sealed to, from the connection row."""
-    return {"host": row.host, "port": row.port, "user": row.user_profile}
+def _bound(host: str, port: int, user: str, fingerprint: str) -> dict[str, Any]:
+    """The fields the password is sealed to: where it is sent, as whom, and the
+    certificate that host must present."""
+    return {"host": host, "port": port, "user": user, "tls_fingerprint": fingerprint}
+
+
+def _row_bound(row: Row[Any]) -> dict[str, Any]:
+    return _bound(row.host, row.port, row.user_profile, row.tls_fingerprint)
 
 
 def _server(row: Row[Any], password: SecretStr, fingerprint: str) -> DaemonServer:
@@ -410,7 +416,7 @@ class ConnectionsService:
             actor=actor,
             agent_id=agent_id,
             run_id=run_id,
-            bound=_bound(row),
+            bound=_row_bound(row),
         )
 
     @staticmethod
@@ -477,7 +483,7 @@ class ConnectionsService:
                     # ciphertext's associated data.
                     name=str(connection_id),
                     value=password,
-                    bound={"host": host, "port": port, "user": user},
+                    bound=_bound(host, port, user, pin),
                     actor=owner.name,
                     conn=tx,
                 )
@@ -501,7 +507,7 @@ class ConnectionsService:
                     f"You already have a connection named '{name}'"
                 ) from None
             raise
-        return _to_connection(self._by_id(connection_id))
+        return self.by_id(connection_id)
 
     def list(
         self, owner: Principal, *, all_owners: bool = False
@@ -518,6 +524,11 @@ class ConnectionsService:
         """``ref`` is a name or id of the owner's; admins may pass ``<owner>/<name>``."""
         return _to_connection(self._find(owner, ref))
 
+    def by_id(self, connection_id: UUID) -> Connection:
+        """The connection with this id, whoever owns it: for wiring that holds
+        the id (bindings), never for a caller's reference."""
+        return _to_connection(self._by_id(connection_id))
+
     def check(self, owner: Principal, ref: str) -> Connection:
         """Sign on again with the stored password; refresh what the IBM i reports."""
         row = self._find(owner, ref)
@@ -532,7 +543,9 @@ class ConnectionsService:
                 # A check changes nothing the owner set: keep updated_at.
                 .values(updated_at=connections.c.updated_at, **_profile(info))
             )
-        return _to_connection(self._by_id(row.id))
+        # A cached target carries the system name the check may have refreshed.
+        self._targets.pop(row.id, None)
+        return self.by_id(row.id)
 
     def update(
         self,
@@ -570,13 +583,14 @@ class ConnectionsService:
         info = self._sign_on(_server(row, password or current, pin), jdbc_options)
 
         with self._db().begin() as tx:
-            if password is not None:
+            # A new pin is sealed into the password's associated data too.
+            if password is not None or pin != row.tls_fingerprint:
                 self._secrets().put(
                     owner_id=row.owner_id,
                     kind=PASSWORD_KIND,
                     name=str(row.id),
-                    value=password,
-                    bound=_bound(row),
+                    value=password or current,
+                    bound=_bound(row.host, row.port, row.user_profile, pin),
                     secret_id=row.password_secret_id,
                     actor=owner.name,
                     conn=tx,
@@ -593,7 +607,7 @@ class ConnectionsService:
                 .returning(connections.c.credential_version)
             ).scalar_one()
         self._retire(row.id, version - 1)
-        return _to_connection(self._by_id(row.id))
+        return self.by_id(row.id)
 
     def remove(self, owner: Principal, ref: str) -> None:
         """Delete the connection and its stored password; refused while bound."""

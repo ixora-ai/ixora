@@ -2,8 +2,8 @@
 deleted agents.
 
 A component whose metadata says ``managed_by: manifest`` changes only through
-``POST /manifests:apply``. This middleware refuses, with 409, the agno routes
-that edit a definition:
+``POST /manifests:apply``. This middleware refuses, with 409
+``definition_managed``, the agno routes that edit a definition:
 
 - ``PATCH /components/{id}``
 - ``POST /components/{id}/configs``
@@ -24,9 +24,9 @@ import asyncio
 import logging
 import re
 
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.errors import ApiError
 from app.manifest.compile import is_manifest_managed
 from db import get_postgres_db
 from runtime.bindings import get_bindings_service
@@ -69,13 +69,12 @@ class DefinitionGuardMiddleware:
             return
         edits = method == "PATCH" or (method == "POST" and rest == "/configs")
         if edits and await asyncio.to_thread(_managed, component_id):
-            response = JSONResponse(
-                {
-                    "detail": f"'{component_id}' is defined by a manifest; "
-                    "change it with ixora agents apply."
-                },
-                status_code=409,
-            )
+            response = ApiError(
+                409,
+                "definition_managed",
+                f"'{component_id}' is defined by a manifest; "
+                "change it with ixora agents apply.",
+            ).response()
             await response(scope, receive, send)
             return
         await self.app(scope, receive, send)

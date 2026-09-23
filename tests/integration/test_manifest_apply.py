@@ -27,13 +27,17 @@ from app.manifest import manifest_router
 from app.manifest.guard import DefinitionGuardMiddleware
 from auth.dependencies import current_principal
 from auth.principals import Principal
+from runtime.bindings import BindingsService
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle
 
 AGENT = "order-holds"
 
 
-class _Unbound:
+class _Unbound(BindingsService):
+    """The real service with no slot bound; records forgotten agents."""
+
     def __init__(self) -> None:
+        super().__init__()
         self.forgotten: list[str] = []
 
     def connection_id(self, agent_id: str, slot: str) -> None:

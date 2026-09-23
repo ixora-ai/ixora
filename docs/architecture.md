@@ -8,15 +8,15 @@
 | `agentos-api` | 8000 | `python -m app.main` | FastAPI/AgentOS backend; runs every IBM i tool call in-process over Mapepire |
 | `carbon-ui` | 3000 | Next.js 16 (IBM Carbon Design) | Chat frontend |
 
-The IBM i itself is reached directly from `agentos-api` over the Mapepire WebSocket protocol (`DB2i_HOST`, port `DB2_PORT`, default 8076). There is no MCP container in the stack.
+The IBM i itself is reached directly from `agentos-api` over the Mapepire WebSocket protocol (port 8076 by default), on stored connections (`ixora connections add`). There is no MCP container in the stack.
 
 ### IBM i execution (Mapepire)
 
-`agents/tools/ibmi/backends/mapepire.py` (`MapepireBackend`) is the only execution backend. It resolves credentials per call (`resolve_server`): in `MCP_AUTH_MODE=ibmi` the caller's decrypted connection from the `mcp_ibmi_credentials` context variable, otherwise the stack's `DB2i_HOST` / `DB2i_USER` / `DB2i_PASS` env. The wire client lives in `mapepire/` (`connection.py`, `protocol.py`, `pool.py`).
+`agents/tools/ibmi/backends/mapepire.py` (`MapepireBackend`) is the only execution backend. Each call runs on the connection bound to the calling agent's profile slot (`runtime.resolve.resolve_target`): the slot comes from the stored agent definition, the connection from `ixora.agent_bindings`, and its password from the vault. An unbound slot is refused (`RUNTIME_PROFILE_UNBOUND`). Every job checks the connection's pinned TLS certificate before sending the password. The wire client lives in `mapepire/` (`connection.py`, `protocol.py`, `pool.py`). See [`agent-runtime/`](agent-runtime/).
 
-- **Pools**: one lazy pool per credential (keyed by connection id in `ibmi` mode), at most `MAPEPIRE_POOL_MAX_SIZE` jobs each. A background sweeper closes jobs idle longer than `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS`, keeping `MAPEPIRE_POOL_MIN_IDLE` (default 1) open; the stack connection's pool is warmed to that count in the background at boot; the registry holds at most `MAPEPIRE_MAX_POOLS` pools and evicts the least-recently-used idle one. The lifespan in `app/factory.py` starts the sweeper and drains every pool on shutdown. Pools live in process memory, so the API runs a single uvicorn worker.
+- **Pools**: one lazy pool per connection and credential version (`conn:<id>:v<n>`: a password, pin, or JDBC-option change opens a new pool), at most `MAPEPIRE_POOL_MAX_SIZE` jobs each. A background sweeper closes jobs idle longer than `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS`, keeping `MAPEPIRE_POOL_MIN_IDLE` (default 1) open; the registry holds at most `MAPEPIRE_MAX_POOLS` pools and evicts the least-recently-used idle one. The lifespan in `app/factory.py` starts the sweeper and drains every pool on shutdown. Pools live in process memory, so the API runs a single uvicorn worker.
 - **Deadlines**: `MCP_TOOL_TIMEOUT_SECONDS` (default 30) is the per-request Mapepire deadline.
-- **Read-only floor**: `DB2i_JDBC_OPTIONS` (default `access=read call`) is applied to every job, so the JDBC driver itself refuses writes (SQLSTATE 42505). On top of that, `require_read_only_sql` in `agents/tools/ibmi/preflight.py` lexically gates `run_sql` / `validate_and_run_sql` and bound YAML statements (first token SELECT/WITH/VALUES, single statement, no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference — the one write shape the driver classifies as a query — and at most 10 000 characters). `DB2i_JDBC_OPTIONS=access=all` opens writes and disables the lexical gate; HITL confirmation still applies.
+- **Read-only floor**: each connection's JDBC options (default `access=read call`) are applied to its jobs, so the JDBC driver itself refuses writes (SQLSTATE 42505). On top of that, `require_read_only_sql` in `agents/tools/ibmi/preflight.py` lexically gates `run_sql` / `validate_and_run_sql` and bound YAML statements (first token SELECT/WITH/VALUES — plus CALL on a `read call` connection — single statement, no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference — the one write shape the driver classifies as a query — and at most 10 000 characters). A connection with `access=all` opens writes and disables the lexical gate; HITL confirmation still applies, and YAML tools marked `readOnly: false` run only through the confirmation-gated `run_write_tool`.
 - **Row cap**: `IBMI_MAX_ROWS` (default 1000) truncates ad-hoc SQL and YAML tool results and flags it in `meta`.
 
 ## Model Configuration
@@ -99,7 +99,7 @@ IBMiToolkit (agno Toolkit)   # agents/tools/ibmi/toolkit.py — preflight, scope
 MapepireBackend            # agents/tools/ibmi/backends/mapepire.py — in-process, port 8076
 ```
 
-Tool YAML files define toolsets by domain (e.g., `performance`, `security_all`, `job_management`) in the `ibmi-mcp-server` YAML format (schema: `tools/sql-tools-config.schema.json`); the API binds and executes them in-process. `sources:` blocks and per-tool `source:` are ignored (credentials come from the stack or the caller's connection); `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`; arrays expand to `IN (?, ?, ?)`) are enforced before the statement is sent. Each agent includes only the toolsets it needs. Every agent also gets the toolkit's fixed surface: `validate_and_run_sql`, `validate_sql`, `run_cl`, `discover_services`, `list_schemas`, `list_tables`, `list_columns`, `list_related`, and `describe` (`run_sql` exists but is not registered; the LLM-facing SQL entry is the validated, confirmation-gated one). Module map and error codes: [`agents/tools/ibmi/README.md`](../agents/tools/ibmi/README.md).
+Tool YAML files define toolsets by domain (e.g., `performance`, `security_all`, `job_management`) in the `ibmi-mcp-server` YAML format (schema: `tools/sql-tools-config.schema.json`); the API binds and executes them in-process. A tool may name the manifest profile slot it runs under (`profile:`); `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`; arrays expand to `IN (?, ?, ?)`) are enforced before the statement is sent. Each agent includes only the toolsets it needs. Every agent also gets the toolkit's fixed surface: `validate_and_run_sql`, `validate_sql`, `run_cl`, `discover_services`, `list_schemas`, `list_tables`, `list_columns`, `list_related`, and `describe` (`run_sql` exists but is not registered; the LLM-facing SQL entry is the validated, confirmation-gated one). Module map and error codes: [`agents/tools/ibmi/README.md`](../agents/tools/ibmi/README.md).
 
 ## Storage
 
@@ -130,24 +130,11 @@ If boot fails with `ScheduleDuplicateNamesError`, 3.0's per-owner unique schedul
 
 ## Authentication
 
-Auth is off by default — no configuration needed for local development. Two independent layers:
+Every request carries `Authorization: Bearer ixp_…` (`IXORA_AUTH=token`, the default); the token's principal is the caller and agno's `user_id`. `IXORA_AUTH=none` (local development only) runs every request as the built-in `local` admin. Admins mint tokens (`ixora tokens create`); the laptop CLI registers the first admin token by its SHA-256 (`IXORA_ADMIN_TOKEN_SHA256`), and operators without the CLI run `python -m auth mint-admin` in the container.
 
-1. **API Key Auth** (`AUTH_ENABLED=true`) — Requires `Authorization: Bearer ixr_<token>` on every request. Keys are SHA-256 hashed in PostgreSQL.
-2. **Multi-User IBM i Auth** (`MCP_AUTH_MODE=ibmi`) — Each API key holder registers their own IBM i connections (credentials encrypted at rest with `AUTH_ENCRYPTION_KEY`). The middleware resolves the connection per request, decrypts its credentials, and sets the `mcp_ibmi_credentials` / `mcp_connection_id` context variables; the Mapepire backend opens (and pools) the caller's own IBM i job from them. No token exchange takes place.
+IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`); only a connection's owner may bind it. `POST /agents/{id}/runs` for an agent with an unbound slot is refused with `409 profile_unbound`.
 
-```
-Request --> APIKeyAuthMiddleware --> Resolve Connection --> contextvars --> Agent --> MapepireBackend
-              |                           |
-              +-- AUTH_ENABLED=false?      +-- MCP_AUTH_MODE=none?
-              |   pass through            |   use shared DB2i_* env creds
-              +-- validate key            +-- decrypt row, set mcp_ibmi_credentials
-```
-
-The response header `X-MCP-Auth-Status` reports `ok`, `no-connection`, `credential-error`, or `invalid-connection`. `POST /auth/connections/{id}/test` opens the row's IBM i job and runs `SELECT 1 FROM SYSIBM.SYSDUMMY1`.
-
-Key modules: `auth/middleware.py` (orchestration), `auth/context.py` (context variables), `auth/connections.py` (CRUD + encryption), `agents/tools/ibmi/backends/mapepire.py` (credential resolution).
-
-Full documentation: [`auth/README.md`](../auth/README.md)
+Refusals from ixora's routes are `{"detail": "<message>", "error_id": "<code>"}`. Full documentation: [`auth/README.md`](../auth/README.md), [`agent-runtime/`](agent-runtime/).
 
 ## Entry Points
 
@@ -161,7 +148,7 @@ Single source of truth for what deployable components exist — agents, teams, w
 
 ### `cli.py` — Interactive CLI
 
-Provides a REPL and one-shot mode for running any agent locally. IBM i calls use the same in-process Mapepire backend and the `DB2i_*` values from `.env`.
+Provides a REPL and one-shot mode for running any agent locally. IBM i calls use the same in-process Mapepire backend and the connection bound to the agent (`ixora agents bind`), read from the stack's database.
 
 ```bash
 uv run python cli.py --list              # List all agents/teams/workflows
@@ -227,7 +214,10 @@ ixora/
 │       └── deployments/
 │           └── full.yaml               # Deployed component selection
 ├── learning/                           # Learning infrastructure (factory, knowledge, schemas)
-├── auth/                               # API key + multi-user IBM i auth
+├── auth/                               # Principals, access tokens, auth middleware
+├── vault/                              # AES-256-GCM secrets, keyring file, audit
+├── connections/                        # Stored IBM i sign-ons (password in the vault)
+├── runtime/                            # Bindings, model wiring, target resolution, run guard
 ├── db/                                 # PostgreSQL connection management
 ├── _archive/                           # Experimental agents, teams, workflows
 ├── agent_models.yaml                   # Model configuration

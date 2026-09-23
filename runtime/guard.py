@@ -1,7 +1,8 @@
 """Refuse ``POST /agents/{id}/runs`` for an agent with unbound profile slots.
 
 ``apply`` succeeds for an unbound agent and prints the bind command; ``run``
-refuses it with 409 ``{"detail", "unbound", "bind_command"}`` (D5), before
+refuses it with 409 ``{"detail", "error_id": "profile_unbound", "unbound",
+"bind_command"}`` (D5), before
 agno loads the agent. The path may carry a mount prefix (``multi_main`` mounts
 each AgentOS under its own path). Continuing a paused run is not a new run and
 passes.
@@ -15,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.errors import ApiError
 from runtime.bindings import bind_command, get_bindings_service
 
 _AGENT_RUNS = re.compile(r"/agents/([^/]+)/runs/?$")
@@ -43,14 +45,11 @@ class RunGuardMiddleware:
 def _refusal(agent_id: str, slots: list[str], unbound: list[str]) -> JSONResponse:
     command = bind_command(agent_id, slots, unbound)
     profiles = "profile" if len(unbound) == 1 else "profiles"
-    return JSONResponse(
-        status_code=409,
-        content={
-            "detail": (
-                f"{agent_id} is not runnable: {len(unbound)} {profiles} unbound "
-                f"({', '.join(unbound)}). Run: {command}"
-            ),
-            "unbound": unbound,
-            "bind_command": command,
-        },
-    )
+    return ApiError(
+        409,
+        "profile_unbound",
+        f"{agent_id} is not runnable: {len(unbound)} {profiles} unbound "
+        f"({', '.join(unbound)}). Run: {command}",
+        unbound=unbound,
+        bind_command=command,
+    ).response()

@@ -14,7 +14,7 @@ Each IBM i system gets its own stack:
 :3000  →  ui (points to primary on :8000)
 ```
 
-- **Per-system AgentOS** — standard Ixora API with agents, teams, and workflows, carrying that system's `DB2i_*` credentials and opening its own Mapepire jobs in-process
+- **Per-system AgentOS** — standard Ixora API with agents, teams, and workflows, opening Mapepire jobs in-process on the connections stored and bound on that instance (`ixora connections add`, `ixora agents bind`)
 - **Shared database** — all instances share one PostgreSQL for sessions, memory, and knowledge
 - **Agent tagging** — each agent's ID and name include the system identifier (e.g., `ibmi-security-agent--default`, "IBM i Security Agent (common1.iinthecloud.com)")
 
@@ -80,19 +80,7 @@ Inline workflow agents (researcher, re-scanner, synthesizer) are workflow-intern
 
 ### Credential Storage
 
-System credentials are stored in `~/.ixora/.env` (chmod 600), never in config files:
-
-```
-# Primary system (from ixora install)
-DB2i_HOST='common1.iinthecloud.com'
-DB2i_USER='ashedivy'
-DB2i_PASS='...'
-
-# Additional systems (from ixora stack add)
-SYSTEM_OSS_HOST='OSSBUILD.rzkh.de'
-SYSTEM_OSS_USER='githubadm'
-SYSTEM_OSS_PASS='...'
-```
+The CLI stores no IBM i credentials. Each instance keeps its own sign-ons in its vault: add them after the instance starts with `ixora --instance <id> connections add --host <host> --user <USER>`. On the host, `~/.ixora/.env` (chmod 600) holds each instance's admin token (`SYSTEM_<ID>_AGENTOS_KEY`) and `~/.ixora/secrets/<id>.vault.key` its vault key.
 
 The `ixora-systems.yaml` config file contains only non-sensitive data (system IDs, display names, agent selections).
 
@@ -152,13 +140,13 @@ os.agno.com  →  :8000 Fleet Gateway
 | Fleet team members | Callable returning RemoteAgents | Members are built at invocation time from the registered instances |
 | Per-system isolation | Separate Docker containers | Clean credential isolation, no CORS issues |
 
-### Relationship to per-request connections
+### Relationship to bindings
 
 Two ways to reach several systems solve different problems:
 
 | Pattern | Scope | Mechanism |
 |---------|-------|-----------|
-| Per-request connection (`MCP_AUTH_MODE=ibmi`) | N systems through 1 instance | The `X-System-Connection` header selects a `system_connections` row; the toolkit runs on that connection's own Mapepire pool (`mcp_ibmi_credentials` contextvar) |
+| Bindings on one instance | N systems through 1 instance | Each agent's profile slots are bound to stored connections, which may be on different systems; the toolkit runs each call on the calling agent's bound connection |
 | Multi-System Deployment | N instances, 1 per system | Separate API containers, one per system |
 | Fleet Gateway (planned) | Unified access across N instances | RemoteAgent proxies + coordinator teams |
 

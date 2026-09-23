@@ -24,7 +24,6 @@ from .connection import (
     MapepireTimeoutError,
     certificate_fingerprint,
     fetch_certificate,
-    parse_jdbc_options,
 )
 from .pool import (
     MapepirePool,
@@ -55,7 +54,6 @@ __all__ = [
     "close_pool",
     "fetch_certificate",
     "get_pool",
-    "parse_jdbc_options",
     "pool_stats",
     "start_sweeper",
     "sweep_idle_pools",

@@ -47,7 +47,7 @@ The primary team. Routes requests to the right specialist based on domain.
 
 ### Fan-out across systems
 
-There is no longer a dedicated multi-system team in the tree (the former `multi_system_security.py` was never deployed and was removed with the MCP hop). To investigate several IBM i systems, either run one API instance per system (the ixora-cli stack model, see `docs/federation.md`) or, in `MCP_AUTH_MODE=ibmi`, select the connection per request with the `X-System-Connection` header — every `IBMiToolkit` call then runs on that connection's own Mapepire pool.
+There is no longer a dedicated multi-system team in the tree (the former `multi_system_security.py` was never deployed and was removed with the MCP hop). To investigate several IBM i systems, either run one API instance per system (the ixora-cli stack model, see `docs/federation.md`) or bind different agents to connections on different systems (`ixora agents bind`) — every `IBMiToolkit` call runs on the connection bound to the agent that makes it. Team members have their own `default` slot; a team leader's own IBM i tools run on the connection bound to the team's id.
 
 ## The `deep_copy` Pattern
 

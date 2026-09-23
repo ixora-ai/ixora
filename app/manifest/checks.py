@@ -10,10 +10,11 @@ compared with the slot's ``requires``:
 - warning: an unqualified table or routine name (the library list decides it);
 - warning: a declared object, library, or routine no tool references.
 
-IBM-supplied schemas are not compared. A call to an IBM service, CL through
-``QCMDEXC``, and a free-form statement (the whole statement is a parameter)
-are "declared only": the slot's ``requires`` is taken as stated, reported as a
-note. An unbound slot is skipped with one note.
+IBM-supplied schemas are not compared, in either direction: a declared
+``QSYS2/SYS_STATUS`` is never reported unused. A call to an IBM service, CL
+through ``QCMDEXC``, and a free-form statement (the whole statement is a
+parameter) are "declared only": the slot's ``requires`` is taken as stated,
+reported as a note. An unbound slot is skipped with one note.
 """
 
 from __future__ import annotations
@@ -164,13 +165,18 @@ def _compare(
                 )
 
 
+def _library(entry: str) -> str:
+    """The library of a declared ``LIB``, ``LIB/OBJ``, or ``KIND LIB.NAME``."""
+    return entry.split()[-1].replace(".", "/").split("/")[0]
+
+
 def _unused(report: _Report, slot_name: str, slot: _Slot) -> None:
     unused = [
         *sorted(slot.libraries - slot.used_libraries),
         *sorted(slot.objects - slot.used_objects),
         *sorted(slot.routines - slot.used_routines),
     ]
-    for entry in unused:
+    for entry in (e for e in unused if _library(e) not in IBM_SCHEMAS):
         report.add(
             "warning",
             slot_name,

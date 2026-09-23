@@ -3,15 +3,19 @@
 Instance secrets (``instance.env``) are write-only: listing returns names and
 timestamps, never values. They are exported as environment variables at the
 next restart (:mod:`vault.env`).
+
+Refusals: ``vault_unavailable`` (503), ``invalid_secret_name`` (422),
+``secret_not_found`` (404), ``rotation_failed`` (409).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field, SecretStr
 
+from app.errors import ApiError, ApiRoute
 from auth.dependencies import require_admin
 from auth.principals import Principal
 from vault.boot import get_vault
@@ -19,7 +23,9 @@ from vault.env import INSTANCE_ENV, validate_env_name
 from vault.errors import VaultError, VaultUnavailable
 from vault.service import SecretRef, Vault
 
-vault_router = APIRouter(tags=["vault"], dependencies=[Depends(require_admin)])
+vault_router = APIRouter(
+    tags=["vault"], route_class=ApiRoute, dependencies=[Depends(require_admin)]
+)
 
 
 class SecretInfo(BaseModel):
@@ -47,7 +53,7 @@ def _vault() -> Vault:
     try:
         return get_vault()
     except VaultUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+        raise ApiError(503, "vault_unavailable", str(exc)) from None
 
 
 def _instance_secret(vault: Vault, name: str) -> SecretRef | None:
@@ -77,7 +83,7 @@ def put_secret(
     try:
         validate_env_name(name)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise ApiError(422, "invalid_secret_name", str(exc)) from None
     vault.put(
         owner_id=None, kind=INSTANCE_ENV, name=name, value=body.value, actor=admin.name
     )
@@ -92,7 +98,7 @@ def delete_secret(
 ) -> Response:
     secret = _instance_secret(vault, name)
     if secret is None:
-        raise HTTPException(status_code=404, detail=f"No instance secret {name}")
+        raise ApiError(404, "secret_not_found", f"No instance secret {name}")
     vault.delete(secret.id, actor=admin.name)
     return Response(status_code=204)
 
@@ -116,4 +122,4 @@ def rotate_vault(
     try:
         return RotateResponse(rotated=vault.rotate(actor=admin.name))
     except VaultError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+        raise ApiError(409, "rotation_failed", str(exc)) from None

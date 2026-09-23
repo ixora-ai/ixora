@@ -3,16 +3,22 @@
 Wiring routes: they change which connection fills an agent's profile slots and
 which model it runs, never its definition. Any principal may call them; only a
 connection's owner may bind it (:mod:`runtime.bindings`).
+
+Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
+``connection_not_owned`` (403), ``unknown_slot`` / ``not_an_ibmi_agent`` /
+``model_not_in_catalog`` / ``model_unavailable`` (400), and
+``model_not_overridable`` (409) for a Studio agent.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from connections.service import Connection, ConnectionNotFound
@@ -27,9 +33,17 @@ from runtime.bindings import (
     Slot,
     get_bindings_service,
 )
-from runtime.models import ModelRule, ModelUnavailable, get_model_wiring, model_ref
+from runtime.models import (
+    ModelNotInCatalog,
+    ModelRule,
+    ModelUnavailable,
+    get_model_wiring,
+    model_ref,
+)
 
-runtime_router = APIRouter(tags=["runtime"], dependencies=[Depends(current_principal)])
+runtime_router = APIRouter(
+    tags=["runtime"], route_class=ApiRoute, dependencies=[Depends(current_principal)]
+)
 
 _SCHEDULE_PAGE = 100
 
@@ -96,6 +110,10 @@ class RuntimeView(BaseModel):
     schedules: list[ScheduleInfo]
 
 
+def _agent_not_found(agent_id: str) -> ApiError:
+    return ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
+
+
 def _definition(agent_id: str) -> list[CodeComponent] | StoredAgent:
     """The agent's code components (AgentOS prefers them), else its stored
     component; 404 when neither exists."""
@@ -104,7 +122,7 @@ def _definition(agent_id: str) -> list[CodeComponent] | StoredAgent:
         return code
     stored = stored_agent(agent_id)
     if stored is None:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+        raise _agent_not_found(agent_id)
     return stored
 
 
@@ -112,12 +130,11 @@ def _refuse_studio_agent(
     agent_id: str, definition: list[CodeComponent] | StoredAgent
 ) -> None:
     if isinstance(definition, StoredAgent) and not definition.from_manifest:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"{agent_id} was built in Studio: its model is part of its "
-                "definition. Model overrides apply to manifest and code agents."
-            ),
+        raise ApiError(
+            409,
+            "model_not_overridable",
+            f"{agent_id} was built in Studio: its model is part of its "
+            "definition. Model overrides apply to manifest and code agents.",
         )
 
 
@@ -178,7 +195,7 @@ def get_bindings(agent_id: str) -> list[BindingRow]:
     """Each profile slot of the agent and the connection bound to it."""
     slots = get_bindings_service().slots(agent_id)
     if slots is None:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+        raise _agent_not_found(agent_id)
     return _rows(agent_id, slots)
 
 
@@ -195,18 +212,22 @@ async def put_bindings(
     }
     try:
         await run_in_threadpool(service.bind, principal, agent_id, assignments)
-    except (AgentNotFound, ConnectionNotFound) as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except AgentNotFound as exc:
+        raise ApiError(404, "agent_not_found", str(exc)) from None
+    except ConnectionNotFound as exc:
+        raise ApiError(404, "connection_not_found", str(exc)) from None
     except NotConnectionOwner as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from None
+        raise ApiError(403, "connection_not_owned", str(exc)) from None
     except NotAnIbmiAgent as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+        raise ApiError(400, "not_an_ibmi_agent", str(exc)) from None
     except InvalidBinding as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise ApiError(400, "unknown_slot", str(exc)) from None
     slots = await run_in_threadpool(service.slots, agent_id) or []
     # A "" key was accepted only for a single-slot agent.
-    assigned = [slot or slots[0].name for slot in body.bindings]
-    findings = await service.check_authority(agent_id, assigned)
+    assigned = {slot or slots[0].name for slot in body.bindings}
+    findings = await service.check_authority(
+        agent_id, {slot.name: slot.requires for slot in slots if slot.name in assigned}
+    )
     rows = await run_in_threadpool(_rows, agent_id, slots)
     return BindResponse(bindings=rows, findings=findings)
 
@@ -221,8 +242,10 @@ def put_model(
     _refuse_studio_agent(agent_id, _definition(agent_id))
     try:
         get_model_wiring().set(principal, agent_id, body.model)
+    except ModelNotInCatalog as exc:
+        raise ApiError(400, "model_not_in_catalog", str(exc)) from None
     except ModelUnavailable as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise ApiError(400, "model_unavailable", str(exc)) from None
     return ModelResponse(model=body.model, rule="override")
 
 

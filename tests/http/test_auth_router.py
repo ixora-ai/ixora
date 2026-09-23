@@ -144,7 +144,10 @@ def test_me_in_none_mode_is_the_local_admin(
 
 
 def test_me_needs_a_token(client: TestClient) -> None:
-    assert client.get("/auth/me").status_code == 401
+    response = client.get("/auth/me")
+
+    assert response.status_code == 401
+    assert response.json()["error_id"] == "authentication_required"
 
 
 def test_admin_mints_a_token_shown_once(
@@ -191,6 +194,7 @@ def test_role_conflict_is_409(client: TestClient, admin: dict[str, str]) -> None
     )
 
     assert response.status_code == 409
+    assert response.json()["error_id"] == "principal_conflict"
     assert "exists with role admin" in response.json()["detail"]
 
 
@@ -209,7 +213,11 @@ def test_role_conflict_is_409(client: TestClient, admin: dict[str, str]) -> None
 def test_invalid_requests_are_422(
     client: TestClient, admin: dict[str, str], body: dict[str, Any]
 ) -> None:
-    assert client.post("/auth/tokens", json=body, headers=admin).status_code == 422
+    response = client.post("/auth/tokens", json=body, headers=admin)
+
+    assert response.status_code == 422
+    assert response.json()["error_id"] == "invalid_request"
+    assert isinstance(response.json()["detail"], str)
 
 
 def test_list_filters_by_user(
@@ -240,7 +248,12 @@ def test_members_cannot_mint_or_list(
         client.post("/auth/tokens", json={"user": "eve"}, headers=member).status_code
         == 403
     )
-    assert client.get("/auth/tokens", headers=member).status_code == 403
+    response = client.get("/auth/tokens", headers=member)
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Admin role required",
+        "error_id": "admin_required",
+    }
 
 
 def test_member_revokes_only_its_own_tokens(
@@ -264,4 +277,6 @@ def test_admin_revokes_any_token(
 
     assert client.delete(f"/auth/tokens/{other.id}", headers=admin).status_code == 204
     assert client.delete(f"/auth/tokens/{other.id}", headers=admin).status_code == 204
-    assert client.delete(f"/auth/tokens/{uuid4()}", headers=admin).status_code == 404
+    response = client.delete(f"/auth/tokens/{uuid4()}", headers=admin)
+    assert response.status_code == 404
+    assert response.json()["error_id"] == "token_not_found"

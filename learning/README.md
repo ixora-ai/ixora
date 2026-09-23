@@ -34,7 +34,7 @@ Four scale vectors, each with one extension point:
 | When you want to... | Edit | Agent code changes? |
 |---|---|---|
 | Add a custom schema (e.g. `IBMiUserProfile`) | `schemas/*.py` + one field on `DEFAULT_CONFIG` | No |
-| Change namespace strategy | `factory.py::resolve_namespace()` | No |
+| Change namespace strategy | `factory.py::LEARNING_NAMESPACE` | No |
 | Adjust per-store mode / instructions | Fields on `DEFAULT_CONFIG` | No |
 | Specialize one agent | `get_learning(config=custom)` | Only that agent |
 

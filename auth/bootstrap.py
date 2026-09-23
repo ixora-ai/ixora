@@ -15,7 +15,9 @@ def bootstrap_auth() -> None:
 
     ``IXORA_AUTH=none`` needs the ``local`` admin. ``IXORA_ADMIN_TOKEN_SHA256``
     registers an admin token, generated outside the container, for principal
-    ``admin``; restarting with the same hash changes nothing.
+    ``admin``; restarting with the same hash changes nothing. In token mode
+    without either, and with no admin able to sign in, the instance cannot be
+    administered: that is logged with the way out.
     """
     service = get_principal_service()
     if settings.auth.mode == "none":
@@ -26,3 +28,9 @@ def bootstrap_auth() -> None:
         )
     if settings.auth.admin_token_sha256:
         service.ensure_bootstrap_admin(settings.auth.admin_token_sha256)
+    elif settings.auth.mode == "token" and not service.has_active_admin_token():
+        logger.warning(
+            "No admin can sign in: no admin holds an active access token and "
+            "IXORA_ADMIN_TOKEN_SHA256 is unset. Mint an admin token inside the "
+            "API container with `python -m auth mint-admin`."
+        )

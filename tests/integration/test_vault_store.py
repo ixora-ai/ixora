@@ -162,6 +162,22 @@ def test_swapping_ciphertexts_between_rows_fails(
             vault.reveal(ref.id, purpose="sign-on")
 
 
+def test_a_truncated_ciphertext_fails_to_decrypt(
+    vault: Vault, owner: UUID, bound_engine: Engine
+) -> None:
+    ref = vault.put(owner_id=owner, kind=KIND, name="c", value=SecretStr("pw"))
+    with bound_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE ixora.vault_secrets SET ciphertext = substring(ciphertext, 1, 5)"
+            )
+        )
+
+    with pytest.raises(VaultError, match="failed to decrypt"):
+        vault.reveal(ref.id, purpose="sign-on")
+    assert _audit(bound_engine)[-1][:2] == ("reveal", "decrypt_failed")
+
+
 def test_put_replaces_by_name_and_keeps_the_id(
     vault: Vault, owner: UUID, bound_engine: Engine
 ) -> None:

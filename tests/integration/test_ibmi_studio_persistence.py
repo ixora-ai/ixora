@@ -4,8 +4,7 @@ Proves the keystone contract end-to-end: an agent built by ``create_agent``
 persists a DB-backed config (the fixed IBM i CLI toolkit + custom SQL tools in
 ``dependencies.ibmi_tools``, no on-disk path), rehydrates through
 ``Agent.from_dict(registry=..., strict=True)`` with HITL flags and the run_tool
-describe→run pre_hook intact, and stays byte-identical to the declarative
-manifest compiler path (``POST /components:compile``).
+describe→run pre_hook intact.
 
 Uses the tier's own agno DB (``agentos_test``); every component is hard-deleted
 on teardown, so no schema-level isolation is needed.
@@ -26,7 +25,6 @@ _MODEL_ID = "anthropic:claude-sonnet-4-6"
 
 _TOOL_YAML = """tools:
   active_jobs:
-    source: default
     description: List active jobs on the system
     statement: SELECT 1 FROM SYSIBM.SYSDUMMY1
     security:
@@ -173,44 +171,3 @@ def test_edit_drafts_new_version_with_new_tools(studio, studio_db, created) -> N
     draft = studio_db.get_config(cid, version=edit["version"])["config"]
     assert "system_status" in draft["dependencies"]["ibmi_tools"]
     assert "system_status" in draft["dependencies"]["ibmi_extra_tools"]
-
-
-def test_golden_config_matches_manifest_compiler(studio, studio_db, created) -> None:
-    """The LLM path and the manifest compiler produce identical configs."""
-    import yaml
-
-    from app.manifest import AgentManifest, compile_manifest
-
-    toolset = _toolset()
-    # Same display name on both paths — the config carries `name` (the component
-    # id, which differs, is not in the config).
-    name = f"itest-golden-{uuid.uuid4().hex[:8]}"
-    res = json.loads(
-        studio.create_agent(
-            name=name,
-            instructions="Test agent.",
-            model_id=_MODEL_ID,
-            toolsets=[toolset],
-            ibmi_tools_yaml=_TOOL_YAML,
-        )
-    )
-    cid = res["id"]
-    created.append(cid)
-    studio_cfg = studio_db.get_config(cid)["config"]
-
-    # Equivalent v1 manifest: the same tools as a `tools.ibmi` mapping.
-    manifest = AgentManifest.model_validate(
-        {
-            "name": name,
-            "instructions": "Test agent.",
-            "model": _MODEL_ID,
-            "tools": {
-                "toolsets": [toolset],
-                "ibmi": yaml.safe_load(_TOOL_YAML)["tools"],
-            },
-        }
-    )
-    compiled_cfg = compile_manifest(manifest).component.config
-
-    # Normalize through JSON (DB round-trip vs in-memory) before comparing.
-    assert json.loads(json.dumps(studio_cfg)) == json.loads(json.dumps(compiled_cfg))

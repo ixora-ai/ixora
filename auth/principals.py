@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, cast, get_args
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine
 
@@ -138,6 +138,15 @@ def validate_principal_name(name: str) -> str:
     return name
 
 
+def _usable(now: datetime) -> ColumnElement[bool]:
+    """A token that authenticates: not revoked, not expired, principal enabled."""
+    return and_(
+        access_tokens.c.revoked_at.is_(None),
+        or_(access_tokens.c.expires_at.is_(None), access_tokens.c.expires_at > now),
+        principals.c.disabled_at.is_(None),
+    )
+
+
 def _ensure_principal(tx: Connection, name: str, role: Role | None) -> Principal:
     """The principal ``name``, created with ``role`` (default member) if missing.
 
@@ -234,15 +243,7 @@ class PrincipalService:
                     principals.c.role,
                 )
                 .join(principals, principals.c.id == access_tokens.c.principal_id)
-                .where(
-                    access_tokens.c.token_hash == hash_token(token),
-                    access_tokens.c.revoked_at.is_(None),
-                    or_(
-                        access_tokens.c.expires_at.is_(None),
-                        access_tokens.c.expires_at > now,
-                    ),
-                    principals.c.disabled_at.is_(None),
-                )
+                .where(access_tokens.c.token_hash == hash_token(token), _usable(now))
             ).one_or_none()
             if row is None:
                 return None
@@ -256,6 +257,17 @@ class PrincipalService:
                     .values(last_used_at=now)
                 )
         return Principal(row.principal_id, row.name, row.role, token_id=row.id)
+
+    def has_active_admin_token(self) -> bool:
+        """Whether any admin holds a token that authenticates."""
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(access_tokens.c.id)
+                .join(principals, principals.c.id == access_tokens.c.principal_id)
+                .where(principals.c.role == "admin", _usable(datetime.now(UTC)))
+                .limit(1)
+            ).first()
+        return row is not None
 
     def list_tokens(self, *, principal_name: str | None = None) -> list[TokenInfo]:
         """Every token, or one principal's, oldest first — revoked ones included."""

@@ -24,11 +24,10 @@ git clone https://github.com/ibmi-agi/ixora.git && cd ixora
 # 2. Create .env from the template
 cp example.env .env
 
-# 3. Edit .env — set these three required values:
+# 3. Edit .env — set the model key, and for single-developer local work
+#    turn token auth off (otherwise mint an admin token, see Auth below):
 #    ANTHROPIC_API_KEY=sk-ant-...
-#    DB2i_HOST=your-ibmi-hostname
-#    DB2i_USER=YOUR_USER
-#    DB2i_PASS=YOUR_PASS
+#    IXORA_AUTH=none
 
 # 4. Start all core services
 docker compose up -d
@@ -41,6 +40,10 @@ curl http://localhost:8000/health
 
 # 7. Open the UI
 open http://localhost:3000
+
+# 8. Store an IBM i sign-on and bind it to an agent (ixora CLI)
+ixora connections add --host your-ibmi-hostname --user YOUR_USER
+ixora agents bind ibmi-agent your_user@yoursystem
 ```
 
 In the UI, click the endpoint selector in the top bar, press `+`, enter `localhost:8000`, and select it.
@@ -55,7 +58,7 @@ After `docker compose up -d`, three services start:
 | `agentos-api` | 8000 | FastAPI backend — hosts agents, teams, and workflows, and runs every IBM i tool call in-process over Mapepire (port 8076 on your IBM i) |
 | `carbon-ui` | 3000 | Browser UI — chat interface for interacting with agents |
 
-There is no separate MCP container: the API talks to your IBM i directly with the `DB2i_*` values from `.env`.
+There is no separate MCP container: the API talks to your IBM i directly, on the stored connection bound to each agent (`ixora connections add`, `ixora agents bind`). No IBM i credentials go in `.env`.
 
 ### Verify Everything Works
 
@@ -99,16 +102,14 @@ cp example.env .env
 | Variable | Description |
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude models |
-| `DB2i_HOST` | IBM i hostname or IP address |
-| `DB2i_USER` | IBM i user profile |
-| `DB2i_PASS` | IBM i password |
 
 ### Optional
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DB2_PORT` | `8076` | Mapepire port on the IBM i |
-| `DB2i_JDBC_OPTIONS` | `access=read call` | JDBC properties for every IBM i job; the default is the read-only floor. `access=all` opens writes (see [config.md](config.md#ibm-i-mapepire)). |
+| `IXORA_AUTH` | `token` | `token` needs `Authorization: Bearer ixp_…` on every request; `none` runs every request as the local admin (local development only) |
+| `IXORA_ADMIN_TOKEN_SHA256` | — | SHA-256 of an admin token generated outside the container, registered at boot |
+| `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | Vault key file; generated on first boot while the vault is empty. Back it up (see [vault.md](agent-runtime/vault.md)) |
 | `DB_USER` | `ai` | PostgreSQL user |
 | `DB_PASS` | `ai` | PostgreSQL password |
 | `DB_DATABASE` | `ai` | PostgreSQL database name |
@@ -132,7 +133,6 @@ The base `docker compose up -d` starts the three core services. Profiles add opt
 
 | Profile | Services Added | Ports | Use Case |
 |---------|---------------|-------|----------|
-| `auth` | system-ui | 3001 | Admin dashboard for API keys and IBM i connections |
 | `rag` | opensearch, opensearch-init, rag-api | 9200, 8003 | IBM i knowledge base retrieval |
 | `multi` | agentos-api-multi | 8100 | Multi-instance API server |
 
@@ -142,69 +142,29 @@ The base `docker compose up -d` starts the three core services. Profiles add opt
 # Knowledge base (RAG)
 docker compose --profile rag up -d
 
-# Admin dashboard (requires auth — see next section)
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
-
 # Combine profiles
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth --profile rag up -d
+docker compose --profile rag --profile multi up -d
 ```
 
 ---
 
-## Testing with Auth
+## Auth
 
-By default, all API requests pass through without credentials. To enable API key authentication and per-user IBM i connections, layer the auth compose file:
-
-### 1. Generate Auth Keys
+`IXORA_AUTH=token` (the default) needs `Authorization: Bearer ixp_…` on every request except `/health`. Mint the first admin token inside the API container; it is printed once:
 
 ```bash
-# Interactive setup — generates the Fernet encryption key and master API key
-uv run setup-auth
+docker compose exec agentos-api python -m auth mint-admin
 ```
-
-This writes `AUTH_ENCRYPTION_KEY` and `AUTH_MASTER_KEY` into your `.env`. No key files are created.
-
-### 2. Start with Auth Enabled
-
-```bash
-docker compose -f compose.yaml -f compose.auth.yaml up -d
-```
-
-### 3. Create a Dev API Key
-
-```bash
-uv run apikeys create --name "dev"
-# Save the ixr_... token from the output
-```
-
-### 4. Verify Auth Works
 
 ```bash
 # Authenticated request — should return 200
-curl -H "Authorization: Bearer ixr_YOUR_KEY" http://localhost:8000/health
+curl -H "Authorization: Bearer ixp_YOUR_TOKEN" http://localhost:8000/auth/me
 
 # Unauthenticated request — should return 401
-curl http://localhost:8000/health
+curl http://localhost:8000/auth/me
 ```
 
-### 5. (Optional) Admin Dashboard
-
-```bash
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
-```
-
-Open `http://localhost:3001` to manage API keys and IBM i connections through a web interface.
-
-### Auth Environment Variables
-
-These are set automatically by `uv run setup-auth`. You should not need to edit them manually.
-
-| Variable | Description |
-|----------|-------------|
-| `AUTH_ENABLED` | `true` when auth is active |
-| `AUTH_MASTER_KEY` | Admin API key (`ixr_...` format) |
-| `AUTH_ENCRYPTION_KEY` | Fernet key for encrypting stored credentials |
-| `MCP_AUTH_MODE` | `ibmi` for per-user connections (the API opens each caller's registered connection per request), `none` for the shared `DB2i_*` credentials |
+An admin mints tokens for others with `ixora tokens create --user <name>`. Each principal stores its own IBM i connections (`ixora connections add`); their passwords are encrypted in the vault. See [`auth/README.md`](../auth/README.md) and [`agent-runtime/vault.md`](agent-runtime/vault.md).
 
 ---
 
@@ -317,7 +277,7 @@ uv run python cli.py --agent text2sql --prompt "What tables are in QIWS?"
 uv run python cli.py --list
 ```
 
-The CLI uses the same in-process Mapepire backend as the API, reading `DB2i_*` from `.env`.
+The CLI uses the same in-process Mapepire backend as the API: IBM i calls run on the connection bound to the agent, read from the stack's database.
 
 ---
 
@@ -464,11 +424,12 @@ docker compose logs agentos-api | grep -i mapepire
 ```
 
 Common causes:
-- **IBM i unreachable** (`RUNTIME_MAPEPIRE_UNREACHABLE`) — verify `DB2i_HOST` / `DB2_PORT` are correct and the system is up
-- **Bad credentials** (`RUNTIME_MAPEPIRE_AUTH_FAILED`) — verify `DB2i_USER` and `DB2i_PASS` in `.env`, then `docker compose up -d agentos-api` to recreate the container with the new values
+- **Profile not bound** (`RUNTIME_PROFILE_UNBOUND`) — bind a connection: `ixora agents bind <agent> <connection>`
+- **IBM i unreachable** (`RUNTIME_MAPEPIRE_UNREACHABLE`) — `ixora connections check <name>`; a changed certificate needs `ixora connections update <name> --trust-new-certificate`
+- **Bad credentials** (`RUNTIME_MAPEPIRE_AUTH_FAILED`) — store the new password: `ixora connections update <name>`
 - **Mapepire not enabled** — ensure the Mapepire server is running on your IBM i (default port 8076)
 - **Slow query** (`RUNTIME_MAPEPIRE_TIMEOUT`) — raise `MCP_TOOL_TIMEOUT_SECONDS` (default 30)
-- **Write rejected** (SQLSTATE 42505 or `PREFLIGHT_READ_ONLY_VIOLATION`) — the default `DB2i_JDBC_OPTIONS=access=read call` is the read-only floor; set `access=all` only if the stack should be allowed to write
+- **Write rejected** (SQLSTATE 42505 or `PREFLIGHT_READ_ONLY_VIOLATION`) — a connection's default `access=read call` is the read-only floor; set `access=all` on it (`ixora connections update <name> --option access=all`) only if it should write
 
 ### Database Connection Issues
 
@@ -519,15 +480,12 @@ as above.
 ## Quick Reference
 
 ```bash
-# Core (no auth)
+# Core
 docker compose up -d
 docker compose down
 
-# With auth
-docker compose -f compose.yaml -f compose.auth.yaml up -d
-
-# With auth + admin dashboard
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
+# First admin token (IXORA_AUTH=token)
+docker compose exec agentos-api python -m auth mint-admin
 
 # With knowledge base (RAG)
 docker compose --profile rag up -d
@@ -536,7 +494,7 @@ docker compose --profile rag up -d
 docker compose --profile multi up -d
 
 # Combine profiles
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth --profile rag up -d
+docker compose --profile rag --profile multi up -d
 
 # Logs, status, restart
 docker compose ps

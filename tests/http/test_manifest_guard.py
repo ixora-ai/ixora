@@ -90,7 +90,8 @@ def test_definition_edits_of_manifest_agents_are_refused(client, method, path) -
     resp = client.request(method, path, json={})
     assert resp.status_code == 409
     assert resp.json() == {
-        "detail": "'managed' is defined by a manifest; change it with ixora agents apply."
+        "detail": "'managed' is defined by a manifest; change it with ixora agents apply.",
+        "error_id": "definition_managed",
     }
 
 

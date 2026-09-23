@@ -40,16 +40,29 @@ class UnboundProfile(Exception):
 
 
 class NoProfile(Exception):
-    """The agent's definition gives this tool no profile slot, so it cannot run."""
+    """The agent's definition gives this tool no profile slot, so it cannot run.
+
+    A manifest with several profiles and no ``tools.profile`` gives the
+    built-in tools none (least authority); there is no ``default`` to fall
+    back to.
+    """
 
     def __init__(self, agent_id: str, tool_name: str | None) -> None:
         self.agent_id = agent_id
         self.tool_name = tool_name
-        tools = f"tool '{tool_name}'" if tool_name else "the built-in IBM i tools"
-        super().__init__(
-            f"{agent_id}: {tools} run under none of this agent's profiles, so "
-            "this agent cannot use them."
-        )
+        if tool_name:
+            message = (
+                f"Tool '{tool_name}' is not available on {agent_id}: it runs "
+                "under none of the agent's profiles. Set its profile: (or "
+                "tools.profile) in the agent's manifest."
+            )
+        else:
+            message = (
+                f"The built-in IBM i tools are not available on {agent_id}: it "
+                "has several profiles and none is theirs. Set tools.profile in "
+                "its manifest to the profile they run under."
+            )
+        super().__init__(message)
 
 
 def tool_slot(agent: Any, tool_name: str | None) -> str | None:

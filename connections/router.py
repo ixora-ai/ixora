@@ -5,7 +5,11 @@ admins also reach others' as ``<owner>/<name>`` and list everyone's with
 ``?all=true``. Passwords go in and never come out.
 
 Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use) or
-``expected``/``actual`` (certificate mismatch).
+``expected``/``actual`` (certificate mismatch); listing everyone's
+connections without the admin role is ``admin_required`` (403). A stored
+password that no longer decrypts (its row was edited outside ixora, or its key
+left the keyring) is ``credential_unreadable`` (409): remove the connection and
+add it again.
 """
 
 from __future__ import annotations
@@ -14,11 +18,10 @@ from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from connections.service import (
@@ -34,7 +37,7 @@ from connections.service import (
     get_connections_service,
 )
 from runtime import bindings
-from vault import VaultUnavailable
+from vault import VaultError, VaultUnavailable
 
 _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     InvalidConnection: (422, "invalid_connection"),
@@ -44,21 +47,25 @@ _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     SignOnFailed: (400, "signon_failed"),
     CertificateMismatch: (400, "certificate_mismatch"),
     VaultUnavailable: (503, "vault_unavailable"),
+    VaultError: (409, "credential_unreadable"),
 }
 
 
-def _refusal(exc: Exception) -> JSONResponse:
-    status, error_id = _REFUSALS[type(exc)]
-    body: dict[str, Any] = {"detail": str(exc), "error_id": error_id}
+def _refusal(exc: Exception) -> ApiError:
+    # The most specific entry: VaultUnavailable is also a VaultError.
+    status, error_id = next(
+        _REFUSALS[cls] for cls in type(exc).__mro__ if cls in _REFUSALS
+    )
+    extra: dict[str, Any] = {}
     if isinstance(exc, ConnectionInUse):
-        body["agents"] = exc.agent_ids
+        extra["agents"] = exc.agent_ids
     elif isinstance(exc, CertificateMismatch):
-        body |= {"expected": exc.expected, "actual": exc.actual}
-    return JSONResponse(status_code=status, content=body)
+        extra |= {"expected": exc.expected, "actual": exc.actual}
+    return ApiError(status, error_id, str(exc), **extra)
 
 
-class _ConnectionsRoute(APIRoute):
-    """Answers the service's refusals with their status and body."""
+class _ConnectionsRoute(ApiRoute):
+    """Also answers the service's refusals with their status and body."""
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
@@ -67,7 +74,7 @@ class _ConnectionsRoute(APIRoute):
             try:
                 return await handler(request)
             except tuple(_REFUSALS) as exc:
-                return _refusal(exc)
+                return _refusal(exc).response()
 
         return route_handler
 
@@ -150,9 +157,10 @@ def list_connections(
     principal: Principal = Depends(current_principal),
 ) -> list[BoundConnection]:
     if all_owners and not principal.is_admin:
-        raise HTTPException(
-            status_code=403,
-            detail="Admin role required to list every owner's connections",
+        raise ApiError(
+            403,
+            "admin_required",
+            "Admin role required to list every owner's connections",
         )
     service = get_connections_service()
     return [

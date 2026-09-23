@@ -115,7 +115,12 @@ def test_put_list_delete_never_return_values(
     assert [value for _, value in fake.secrets.values()] == ["sk-2"]
 
     assert client.delete("/secrets/OPENAI_API_KEY").status_code == 204
-    assert client.delete("/secrets/OPENAI_API_KEY").status_code == 404
+    missing = client.delete("/secrets/OPENAI_API_KEY")
+    assert missing.status_code == 404
+    assert missing.json() == {
+        "detail": "No instance secret OPENAI_API_KEY",
+        "error_id": "secret_not_found",
+    }
     assert fake.actors == ["local", "local", "local"]
 
 
@@ -123,6 +128,7 @@ def test_put_list_delete_never_return_values(
 def test_put_refuses_invalid_and_reserved_names(client: TestClient, name: str) -> None:
     response = client.put(f"/secrets/{name}", json={"value": "x"})
     assert response.status_code == 422
+    assert response.json()["error_id"] == "invalid_secret_name"
 
 
 def test_put_refuses_an_empty_value(client: TestClient) -> None:
@@ -141,6 +147,7 @@ def test_status_and_rotate(client: TestClient, fake: _FakeVault) -> None:
     fake.rotate_error = VaultError("Rotation stopped: secret x failed to decrypt")
     response = client.post("/vault/rotate")
     assert response.status_code == 409
+    assert response.json()["error_id"] == "rotation_failed"
     assert "Rotation stopped" in response.json()["detail"]
 
 
@@ -153,7 +160,10 @@ def test_missing_key_file_is_503(
     monkeypatch.setattr(router_mod, "get_vault", _unavailable)
     response = client.get("/secrets")
     assert response.status_code == 503
-    assert "not found" in response.json()["detail"]
+    assert response.json() == {
+        "detail": "Vault key file /data/ixora-vault.key not found",
+        "error_id": "vault_unavailable",
+    }
 
 
 def test_members_are_refused(fake: _FakeVault, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -170,7 +180,9 @@ def test_members_are_refused(fake: _FakeVault, monkeypatch: pytest.MonkeyPatch) 
         ("GET", "/vault/status"),
         ("POST", "/vault/rotate"),
     ):
-        assert client.request(method, path, json={"value": "x"}).status_code == 403
+        response = client.request(method, path, json={"value": "x"})
+        assert response.status_code == 403
+        assert response.json()["error_id"] == "admin_required"
     assert fake.secrets == {}
 
 
@@ -179,4 +191,6 @@ def test_no_principal_is_401(fake: _FakeVault, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("IXORA_AUTH", "none")
     app = FastAPI()
     app.include_router(router_mod.vault_router)
-    assert TestClient(app).get("/secrets").status_code == 401
+    response = TestClient(app).get("/secrets")
+    assert response.status_code == 401
+    assert response.json()["error_id"] == "authentication_required"

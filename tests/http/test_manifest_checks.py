@@ -212,6 +212,22 @@ async def test_declared_only_tools_suppress_the_unused_check(connections) -> Non
     assert all(statement != "?" for _, statement in connections.parsed)
 
 
+async def test_declared_ibm_objects_are_never_reported_unused(connections) -> None:
+    """IBM schemas are not compared: PARSE_STATEMENT names QSYS2 services by
+    their SQL names, the manifest declares them in CL form."""
+    body = load_bundle(ORDER_HOLDS_DIR)
+    inspect = body["manifest"]["profiles"]["inspect"]["requires"]
+    inspect["objects"] += [
+        {"object": "QSYS2", "type": "*LIB", "authority": "*EXECUTE"},
+        {"object": "QSYS2/SYS_STATUS", "type": "*FILE", "authority": "*USE"},
+    ]
+    inspect["sql_privileges"] = [
+        {"privilege": "EXECUTE", "on": "FUNCTION QSYS2.ACTIVE_JOB_INFO"}
+    ]
+    checks = await static_checks(definition(body), BOTH, [])
+    assert [c for c in checks if "declared but" in c.message] == []
+
+
 async def test_parse_failure_is_a_note(connections) -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
     _add_tool(body, "broken", "SELECT BROKEN FROM", "release")

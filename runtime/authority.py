@@ -16,6 +16,10 @@ be checked. Each check runs as the connection's user profile:
   (``QSYS2.SYSROUTINES.EXTERNAL_NAME``); anything else is ``unknown``.
 
 Names are validated as IBM i system names before they reach a CL command.
+Every check is one ``SELECT`` with bound values, which a ``read only`` or
+``read call`` job accepts (the JDBC driver gates by statement type); a check
+that fails for any reason — an older release, a refused job — is ``unknown``,
+never an error. Verified live on IBM i 7.4.
 """
 
 from __future__ import annotations

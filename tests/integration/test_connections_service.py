@@ -2,8 +2,8 @@
 
 The IBM i side is a fake ``sign_on`` (the live tier covers the real one); pool
 closes and bindings are recorded fakes. What is pinned here: the password is
-sealed in the vault bound to the connection's host, port, and user and never
-stored in the clear; references resolve per owner; changes sign on before they
+sealed in the vault bound to the connection's host, port, user, and pinned
+certificate and never stored in the clear; references resolve per owner; changes sign on before they
 are stored, bump the credential version, and close the old pool; ``target`` is
 cached per version and audited on every reveal.
 """
@@ -227,6 +227,7 @@ def test_add_signs_on_through_the_pin_and_seals_the_password(
         "host": "acmedev.example.com",
         "port": 8076,
         "user": "OHINSPECT",
+        "tls_fingerprint": PIN,
     }
 
 
@@ -403,6 +404,8 @@ def test_options_and_pin_changes(
     assert options == {"access": "all", "libraries": "ORDLIB"}
     assert _reveals(bound_engine) == [("connection.update", "adam", None)]
     assert closed_pools == [f"conn:{conn.id}:v1"]
+    # The password is sealed again, to the new pin.
+    assert service.target(conn.id).server.fingerprint == NEW_PIN
 
     unchanged = service.update(adam, conn.name, options={"access": "all"})
 
@@ -527,6 +530,24 @@ def test_a_row_edited_to_another_host_fails_to_decrypt(
     with pytest.raises(VaultError):
         service.update(people["adam"], conn.name, password=SecretStr("n3w"))
     assert len(ibmi.calls) == 1  # only the add signed on
+
+
+def test_a_row_edited_to_another_pin_fails_to_decrypt(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    bound_engine: Engine,
+) -> None:
+    conn = add()
+    with bound_engine.begin() as db:
+        db.execute(
+            update(connections)
+            .where(connections.c.id == conn.id)
+            .values(tls_fingerprint=NEW_PIN)
+        )
+
+    # The attacker's certificate never receives the password.
+    with pytest.raises(VaultError, match="failed to decrypt"):
+        service.target(conn.id)
 
 
 def test_target_of_an_unknown_connection(service: ConnectionsService) -> None:

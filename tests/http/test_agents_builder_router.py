@@ -1,9 +1,9 @@
 """HTTP-tier tests for the agents builder router (``DELETE /agents/{id}`` and
 the ``/toolsets`` catalog).
 
-The agno ``db`` layer is mocked so these stay fast and deterministic. Creating
-and updating agents lives in ``POST /components:compile`` + agno's native
-``/components`` routes — see ``tests/http/test_manifest_router.py``.
+The agno ``db`` layer and the bindings service are mocked so these stay fast
+and deterministic. Creating and updating agents is ``POST /manifests:apply`` —
+see ``tests/http/test_manifest_router.py``.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 import agents.tools.ibmi_studio_shared as shared_mod
 import app.agents_builder_router as router_mod
+import app.manifest.guard as guard_mod
 
 
 @pytest.fixture
@@ -24,6 +25,14 @@ def tools_dir(tmp_path, monkeypatch):
     """Point the legacy on-disk USER_TOOLS_DIR at a temp dir."""
     monkeypatch.setattr(shared_mod, "USER_TOOLS_DIR", tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def bindings(monkeypatch) -> MagicMock:
+    """The bindings service ``DELETE /agents/{id}`` forgets the agent in."""
+    service = MagicMock()
+    monkeypatch.setattr(guard_mod, "get_bindings_service", lambda: service)
+    return service
 
 
 @pytest.fixture
@@ -52,16 +61,18 @@ def mock_db(
 # --------------------------------------------------------------------------
 
 
-def test_delete_existing_204(client, monkeypatch):
+def test_delete_existing_204(client, monkeypatch, bindings):
     db = mock_db(monkeypatch, existing={"component_id": "foo"}, deleted=True)
     resp = client.delete("/agents/foo")
     assert resp.status_code == 204
     # Archive (agno 3.0 semantics), never hard delete: the archived row is what
     # lets agno refuse to re-enable the schedules the cascade disabled (#254).
     db.delete_component.assert_called_once_with("foo")
+    # Its wiring goes, so the connections it held can be removed.
+    bindings.forget_agent.assert_called_once_with("foo")
 
 
-def test_delete_pinned_by_live_team_409(client, monkeypatch):
+def test_delete_pinned_by_live_team_409(client, monkeypatch, bindings):
     from agno.db.base import ComponentDependencyError
 
     db = mock_db(monkeypatch, existing={"component_id": "foo"})
@@ -71,6 +82,7 @@ def test_delete_pinned_by_live_team_409(client, monkeypatch):
     resp = client.delete("/agents/foo")
     assert resp.status_code == 409
     assert "referenced by ops-team" in resp.json()["detail"]
+    bindings.forget_agent.assert_not_called()
 
 
 def test_delete_absent_404(client, monkeypatch):

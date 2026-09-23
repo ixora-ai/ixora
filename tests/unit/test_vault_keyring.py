@@ -144,6 +144,15 @@ def test_tampered_ciphertext_fails() -> None:
         keyring.open(tampered, sealed_key_id, AAD)
 
 
+@pytest.mark.parametrize("length", [0, 5, NONCE_BYTES, NONCE_BYTES + 15])
+def test_truncated_ciphertext_fails_as_a_vault_error(length: int) -> None:
+    keyring = Keyring((_key(3),))
+    sealed, sealed_key_id = keyring.seal(b"s3cret", AAD)
+
+    with pytest.raises(VaultError, match="truncated"):
+        keyring.open(sealed[:length], sealed_key_id, AAD)
+
+
 def test_open_under_an_unknown_key_id_fails() -> None:
     sealed, sealed_key_id = Keyring((_key(3),)).seal(b"s3cret", AAD)
 

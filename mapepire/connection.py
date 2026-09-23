@@ -140,7 +140,9 @@ class DaemonServer(BaseModel):
     @property
     def uri(self) -> str:
         scheme = "wss" if self.tls else "ws"
-        return f"{scheme}://{self.host}:{self.port}/db/"
+        # An IPv6 literal is bracketed in a URI (RFC 3986).
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"{scheme}://{host}:{self.port}/db/"
 
     def auth_header(self) -> str:
         raw = f"{self.user}:{self.password.get_secret_value()}".encode()
@@ -218,23 +220,6 @@ def _pinned_connection(host: str, port: int, pin: str) -> type[ClientConnection]
             await super().handshake(*args, **kwargs)
 
     return PinnedConnection
-
-
-def parse_jdbc_options(raw: str | None) -> dict[str, str]:
-    """Parse ``key=value;key=value`` the way the server parses ``DB2i_JDBC_OPTIONS``.
-
-    ``;`` splits pairs, the first ``=`` splits key from value, both are
-    trimmed, and empty or ``=``-less segments are ignored.
-    """
-    options: dict[str, str] = {}
-    for segment in (raw or "").split(";"):
-        pair = segment.strip()
-        if not pair or "=" not in pair:
-            continue
-        key, value = pair.split("=", 1)
-        if key.strip():
-            options[key.strip()] = value.strip()
-    return options
 
 
 def jdbc_props(options: dict[str, Any] | None) -> str | None:

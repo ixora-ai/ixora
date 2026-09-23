@@ -62,7 +62,7 @@ test-live:
 test-cov:
 	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
 	uv run coverage report \
-		--include='vault/keyring.py,vault/redact.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
+		--include='vault/*.py,auth/*.py,connections/*.py,runtime/*.py,app/manifest/*.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
 		--fail-under=85 \
 		--show-missing
 

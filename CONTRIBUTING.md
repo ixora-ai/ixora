@@ -8,7 +8,7 @@ This guide is written for internal IBM team members and AI agents working on the
 
 Ixora is a multi-agent AI solution for IBM i systems built on the **Agno AgentOS** framework. It provides specialized agents for Db2/i database queries, system performance monitoring, security auditing, PTF management, and personal knowledge management. The stack is Python 3.12+ (FastAPI backend via AgentOS), a Next.js 16 frontend (IBM Carbon Design System), and PostgreSQL with pgvector for session storage and embeddings.
 
-Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the in-process `IBMiToolkit`, whose Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`) opens jobs on the target IBM i over the Mapepire WebSocket protocol (port 8076). The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval, and the **system-ui** admin dashboard for managing API keys and IBM i connections.
+Services connect in a linear pipeline: the browser-based **carbon-ui** sends requests to the **agentos-api** (FastAPI), which routes them to the appropriate agent. Agents call IBM i tools through the in-process `IBMiToolkit`, whose Mapepire backend (`agents/tools/ibmi/backends/mapepire.py`, wire client in `mapepire/`) opens jobs on the target IBM i over the Mapepire WebSocket protocol (port 8076). The **agentos-db** (PostgreSQL + pgvector) stores sessions, memory, and vector embeddings. Each call runs on the stored IBM i connection bound to the calling agent's profile slot (`runtime/`, `connections/`), with its password in the vault (`vault/`). Optional services include the **rag-api** and **opensearch** for knowledge-base retrieval.
 
 Each agent is identified by an `AGENT_ID` constant (e.g., `ibmi-system-health`), accesses IBM i tools via YAML toolsets, and composes its instructions from shared blocks (guardrails, formatting, learning protocols) using `build_instructions()`. Agents are declared in the pack-based component registry under `app/packs/`, which `app/factory.py` loads at startup to resolve dependencies and register components with AgentOS.
 
@@ -28,7 +28,6 @@ carbon-ui (3000) --> agentos-api (8000) --> IBM i (Mapepire, 8076)
 | `agentos-db` | 5432 | — | PostgreSQL + pgvector (sessions, memory, embeddings) |
 | `agentos-api` | 8000 | — | FastAPI/AgentOS backend; runs IBM i tool calls in-process over Mapepire |
 | `carbon-ui` | 3000 | — | Next.js 16 frontend (IBM Carbon Design) |
-| `system-ui` | 3001 | `auth` | Admin dashboard (connections, API keys) |
 | `opensearch` | 9200 | `rag` | Full-text + vector search engine |
 | `rag-api` | 8003 | `rag` | RAG retrieval API |
 
@@ -78,7 +77,7 @@ After editing any `tools/*.yaml` file, always run: `uv run python parse_mcp_tool
 
 - **Docker** (or Podman)
 - **Anthropic API key** (`ANTHROPIC_API_KEY`)
-- **IBM i system** with Mapepire enabled (`DB2i_HOST`, `DB2i_USER`, `DB2i_PASS`)
+- **IBM i system** with Mapepire enabled, and a user profile to sign on with
 
 ### Setup
 
@@ -86,9 +85,9 @@ After editing any `tools/*.yaml` file, always run: `uv run python parse_mcp_tool
 # 1. Clone and enter the repo
 git clone https://github.com/ibmi-agi/ixora.git && cd ixora
 
-# 2. Create .env from the example and fill in your credentials
+# 2. Create .env from the example
 cp example.env .env
-# Edit .env: set ANTHROPIC_API_KEY, DB2i_HOST, DB2i_USER, DB2i_PASS
+# Edit .env: set ANTHROPIC_API_KEY (and IXORA_AUTH=none for single-developer work)
 
 # 3. Start all core services
 docker compose up -d
@@ -123,9 +122,7 @@ UI origin you use, and it blocks UI access via other LAN IPs or remapped ports.
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `ANTHROPIC_API_KEY` | Yes | — | Anthropic API key for Claude models |
-| `DB2i_HOST` | Yes | — | IBM i hostname or IP |
-| `DB2i_USER` | Yes | — | IBM i user profile |
-| `DB2i_PASS` | Yes | — | IBM i password |
+| `IXORA_AUTH` | No | `token` | `token` needs a bearer access token; `none` runs every request as the local admin |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
 | `DB_USER` | No | `ai` | PostgreSQL user |
@@ -143,7 +140,6 @@ UI origin you use, and it blocks UI access via other LAN IPs or remapped ports.
 | Profile | Services Added | Use Case |
 |---------|----------------|----------|
 | *(default)* | agentos-db, agentos-api, carbon-ui | Core development and testing |
-| `auth` | + system-ui (3001) | Admin dashboard for connections and API keys |
 | `rag` | + opensearch (9200), rag-api (8003) | Knowledge base retrieval |
 | `multi` | + agentos-api-multi (8100) | Secondary API server instance |
 
@@ -154,7 +150,7 @@ docker compose --profile rag up -d
 
 Combine profiles:
 ```bash
-docker compose --profile rag --profile auth up -d
+docker compose --profile rag --profile multi up -d
 ```
 
 </details>
@@ -163,77 +159,22 @@ docker compose --profile rag --profile auth up -d
 
 ## Testing with Auth
 
-By default, ixora runs with **no authentication** — all API requests pass through without credentials, and agents use the shared IBM i connection from `.env`. To test with authentication (API keys and per-user IBM i connections), layer the auth compose file on top.
-
-### Enable Auth
+`IXORA_AUTH=token` (the default) needs `Authorization: Bearer ixp_…` on every request except `/health`. Set `IXORA_AUTH=none` in `.env` to run every request as the local admin during single-developer work.
 
 ```bash
-# 1. Generate the Fernet encryption key and master API key
-uv run setup-auth
+# 1. Mint the first admin token (printed once)
+docker compose exec agentos-api python -m auth mint-admin
 
-# 2. Start with auth enabled
-docker compose -f compose.yaml -f compose.auth.yaml up -d
+# 2. Test authenticated access (expect 200), then without a token (expect 401)
+curl -H "Authorization: Bearer ixp_XXX..." http://localhost:8000/auth/me
+curl http://localhost:8000/auth/me
 
-# 3. Create a dev API key
-uv run apikeys create --name "dev"
-# Save the ixr_... token from the output
-
-# 4. Test authenticated access
-curl -H "Authorization: Bearer ixr_XXX..." http://localhost:8000/health
-
-# 5. Verify unauthenticated requests are rejected (expect 401)
-curl http://localhost:8000/health
+# 3. Store an IBM i sign-on and bind it to an agent (ixora CLI)
+ixora connections add --host ibmi.example.com --user MYUSER
+ixora agents bind ibmi-agent myuser@mysystem
 ```
 
-<details>
-<summary>Multi-user connections, system-ui, auth env vars, comparison table</summary>
-
-### Multi-User IBM i Connections
-
-When `MCP_AUTH_MODE=ibmi`, each user can have their own IBM i connection. Credentials are encrypted at rest (Fernet, `AUTH_ENCRYPTION_KEY`); per request the middleware decrypts the selected connection and the in-process Mapepire backend opens that user's own IBM i job from it. No token exchange.
-
-```bash
-# Create a named connection
-uv run connections create --name "Production" --host ibmi.example.com --user MYUSER --default
-
-# Test connectivity
-uv run connections test <connection-id>
-```
-
-Per-request connection selection is done via the `X-System-Connection` header containing a connection ID.
-
-### System UI (Admin Dashboard)
-
-```bash
-docker compose -f compose.yaml -f compose.auth.yaml --profile auth up -d
-```
-
-Open `http://localhost:3001` to manage API keys and IBM i connections through a web interface.
-
-### Auth Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `AUTH_ENABLED` | `false` | Enable API key authentication |
-| `AUTH_MASTER_KEY` | — | Admin API key (required when auth enabled) |
-| `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials |
-| `MCP_AUTH_MODE` | `none` | `none` = shared creds from `.env`; `ibmi` = per-user connections |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
-
-### Auth Mode Comparison
-
-| | No Auth | API Key Only | Multi-User |
-|---|---------|-------------|------------|
-| **Setup** | `docker compose up -d` | `uv run setup-auth` + auth compose | + `uv run connections create` |
-| **Request header** | None | `Authorization: Bearer ixr_...` | + `X-System-Connection: <id>` |
-| **IBM i credentials** | Shared from `.env` | Shared from `.env` | Per-user encrypted connections |
-| **Use case** | Local dev, demos | Shared team server | Production multi-tenant |
-
-### Further Reading
-
-- [`auth/README.md`](auth/README.md) — full authentication documentation
-
-</details>
+Admins mint tokens for others with `ixora tokens create --user <name>`. Every principal stores its own connections; only a connection's owner may bind it. See [`auth/README.md`](auth/README.md) and [`docs/agent-runtime/`](docs/agent-runtime/).
 
 ---
 
@@ -534,7 +475,6 @@ All blocks are defined in `agents/utils/common.py`:
 | `scripts/format.sh` | ruff format + import sorting |
 | `scripts/validate.sh` | ruff check + mypy |
 | `scripts/generate_requirements.sh` | Compile `requirements.txt` from `pyproject.toml` (pass `upgrade` to update all) |
-| `scripts/setup_multi_auth.py` | Interactive auth setup (run via `uv run setup-auth`) |
 | `scripts/download-kb.sh` | Download knowledge base snapshot (~917 MB) |
 | `scripts/download-models.sh` | Download embedding model (~90 MB) |
 | `scripts/build_image.sh` | Build Docker image |
@@ -572,9 +512,6 @@ The frontend is a Next.js 16 app (IBM Carbon Design System) in the `carbon-ui/` 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ANTHROPIC_API_KEY` | — | Anthropic API key |
-| `DB2i_HOST` | — | IBM i hostname or IP address |
-| `DB2i_USER` | — | IBM i user profile |
-| `DB2i_PASS` | — | IBM i password |
 
 **Database:**
 
@@ -597,13 +534,12 @@ The frontend is a Next.js 16 app (IBM Carbon Design System) in the `carbon-ui/` 
 | `RUNTIME_ENV` | `prd` | Set to `dev` for auto-reload |
 | `DATA_DIR` | `/data` | Persistent data directory |
 
-**Authentication (only when auth enabled):**
+**Authentication and vault:**
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AUTH_ENABLED` | `false` | Enable API key authentication |
-| `AUTH_MASTER_KEY` | — | Bootstrap admin API key (`ixr_...` format) |
-| `AUTH_ENCRYPTION_KEY` | — | Fernet key for encrypting stored credentials |
-| `MCP_AUTH_MODE` | `none` | Set to `ibmi` for per-user IBM i connections |
+| `IXORA_AUTH` | `token` | `token`: `Authorization: Bearer ixp_…` on every request; `none`: local development only |
+| `IXORA_ADMIN_TOKEN_SHA256` | — | SHA-256 of an admin token generated outside the container, registered at boot |
+| `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | Vault key file (generated on first boot while the vault is empty) |
 
 </details>

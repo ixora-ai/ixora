@@ -2,6 +2,9 @@
 
 Minting and listing tokens is for admins. A principal may revoke its own tokens;
 an admin may revoke any. A new token is returned once and never again.
+
+Refusals: ``authentication_required`` (401), ``admin_required`` (403),
+``principal_conflict`` (409: another role, or disabled), ``token_not_found`` (404).
 """
 
 from __future__ import annotations
@@ -9,9 +12,10 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal, require_admin
 from auth.principals import (
     DEFAULT_EXPIRY_DAYS,
@@ -24,7 +28,7 @@ from auth.principals import (
     validate_principal_name,
 )
 
-auth_router = APIRouter(prefix="/auth", tags=["auth"])
+auth_router = APIRouter(prefix="/auth", tags=["auth"], route_class=ApiRoute)
 
 
 class CurrentToken(BaseModel):
@@ -97,7 +101,7 @@ def create_token(
             created_by=admin,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+        raise ApiError(409, "principal_conflict", str(exc)) from None
 
 
 @auth_router.get(
@@ -121,5 +125,5 @@ def revoke_token(
         t.id == token_id for t in service.list_tokens(principal_name=principal.name)
     )
     if not allowed or not service.revoke_token(token_id):
-        raise HTTPException(status_code=404, detail=f"No token {token_id}")
+        raise ApiError(404, "token_not_found", f"No token {token_id}")
     return Response(status_code=204)

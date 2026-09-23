@@ -17,7 +17,7 @@ Lean on Agno's own APIs and patterns before hand-rolling — the `agno-style` sk
 ## Local dev stack
 
 ```bash
-docker compose up -d                    # full stack; profiles: auth, rag, multi (see compose.yaml)
+docker compose up -d                    # full stack; profiles: rag, multi (see compose.yaml)
 docker compose restart agentos-api      # required after Python edits — no hot reload by default (UVICORN_RELOAD=1 opts in)
 ```
 
@@ -39,8 +39,8 @@ Not CI-checked, so regenerate by hand: `pyproject.toml` deps → `uv lock`, then
 ## Gotchas
 
 - Model IDs and defaults drift — never inline them from memory; the resolution order lives in `docs/config.md`.
-- `MCP_AUTH_MODE` keeps its historical name but only selects where IBM i credentials come from: `none` = the stack's `DB2i_*` env, `ibmi` = the caller's `system_connections` row, decrypted per request into the `mcp_ibmi_credentials` / `mcp_connection_id` contextvars. There is no token exchange — check which mode the deployment uses before debugging auth.
-- Mapepire pools live in process memory (one per credential, LRU-bounded, drained on shutdown) — the API runs a single uvicorn worker. `DB2i_JDBC_OPTIONS` (default `access=read call`) is the read-only floor for every IBM i job; `access=all` opens writes and disables the toolkit's statement gates.
+- Auth is `IXORA_AUTH=token` (default: every request carries `Bearer ixp_…`) or `none` (local dev: every request is the `local` admin). IBM i credentials never come from the environment: an agent's tool call runs on the stored connection bound to its profile slot (`runtime.resolve.resolve_target`), and an unbound slot is refused. The agent runtime model is in `docs/agent-runtime/`.
+- Mapepire pools live in process memory (one per connection and credential version, LRU-bounded, drained on shutdown) — the API runs a single uvicorn worker. Each connection's JDBC `access` option (default `read call`) is the read-only floor for its jobs; `access=all` opens writes and disables the toolkit's statement gates.
 - Knowledge inserts: path-based inserts silently leave metadata NULL — follow `knowledge/security/knowledge_base.py`.
 - Schema upgrades run at boot, not from a deploy script: `db/migrate.py:migrate_databases()` fires in `app/main.py` / `app/multi_main.py` before the first `create_agent_os()`, covering the main DB, each `*_contents` DB, and the `user_id` column pre-3.0 PgVector tables need for scoped search. Any new database or vector table gets added there — agno's own migrate route reaches neither. See `docs/architecture.md` → Boot migration.
 - Config is a frozen singleton (`config.settings`): read env once at startup; never instantiate or mutate config ad hoc.
@@ -60,4 +60,5 @@ Not CI-checked, so regenerate by hand: `pyproject.toml` deps → `uv lock`, then
 | `docs/config.md` | Env var reference |
 | `docs/docker-guide.md` | Docker/Podman setup, profiles |
 | `docs/knowledge.md` · `docs/learning.md` | Curated KB + agent learning |
-| `auth/README.md` | API keys, multi-user auth |
+| `auth/README.md` | Principals, access tokens, auth modes |
+| `docs/agent-runtime/` | Connections, bindings, vault: the decision log and threat model |

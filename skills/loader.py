@@ -12,7 +12,7 @@ things this module provides:
 
 :func:`skills_for_refs` turns the ``dependencies.skills`` marker a compiled
 config carries (``[{"id", "name", "version"}]``) into one cached
-``PlatformSkills`` per distinct id tuple; ``app/_skills_attach.py`` calls it
+``PlatformSkills`` per distinct id tuple; ``app/_agent_load.py`` calls it
 from the ``from_dict`` seam.
 """
 

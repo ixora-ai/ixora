@@ -43,6 +43,7 @@ from connections.service import ConnectionNotFound, ConnectionTarget
 from mapepire import (
     DaemonServer,
     MapepireAuthError,
+    MapepireCertificateError,
     MapepireConnectionError,
     MapepireQueryError,
     MapepireTimeoutError,
@@ -449,6 +450,20 @@ async def test_client_errors_map_to_envelopes(
         assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}
     if code == RUNTIME_MAPEPIRE_AUTH_FAILED:
         assert "user and password" in env["error"]["message"]
+
+
+async def test_a_changed_certificate_names_the_re_pin_command(
+    pool: _FakePool,
+) -> None:
+    pool.raises = MapepireCertificateError(
+        "acmedev.example.com", 8076, "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    )
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_MAPEPIRE_UNREACHABLE
+    assert (
+        f"ixora connections update {TARGET.name} --trust-new-certificate"
+        in env["error"]["message"]
+    )
 
 
 async def test_success_meta_records_who_ran_it(pool: _FakePool) -> None:

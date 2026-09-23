@@ -46,6 +46,7 @@ from config import settings
 from connections.service import ConnectionsError, ConnectionTarget
 from mapepire import (
     MapepireAuthError,
+    MapepireCertificateError,
     MapepireConnectionError,
     MapepireQueryError,
     MapepireTimeoutError,
@@ -628,6 +629,15 @@ class MapepireBackend(IBMiBackend):
                 label,
                 RUNTIME_MAPEPIRE_AUTH_FAILED,
                 f"{exc}. Check the connection's IBM i user and password.",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+            )
+        except MapepireCertificateError as exc:
+            return _error_envelope(
+                label,
+                RUNTIME_MAPEPIRE_UNREACHABLE,
+                f"{exc}. If the IBM i renewed its certificate, re-pin it: ixora "
+                f"connections update {target.name} --trust-new-certificate",
                 source=Source.RUNTIME,
                 elapsed_ms=elapsed_ms_since(start),
             )

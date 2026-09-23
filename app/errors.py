@@ -15,18 +15,82 @@ a bare ``{"detail": ...}`` — dropping the identity ``AgnoHTTPException`` carri
 it is a private helper of that module, and its output is the wire contract
 downstream clients (agentos-sdk, ixora-cli) consume. ``app.multi_main`` needs
 none of this — agno owns each mounted app there and installs its own.
+
+ixora's own routes (auth, vault, connections, runtime, manifests) refuse with
+:class:`ApiError` and run on :class:`ApiRoute`, which answers every refusal —
+and a request body that fails validation — as ``{"detail": "<message>",
+"error_id": "<code>", ...}`` whichever app mounts them.
 """
 
 from __future__ import annotations
 
 import logging
 import traceback
+from collections.abc import Callable, Coroutine, Mapping
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
 logger = logging.getLogger(__name__)
+
+
+class ApiError(HTTPException):
+    """A refusal answered as ``{"detail", "error_id", **extra}``.
+
+    ``extra`` holds the fields a client acts on (``agents``, ``current_version``,
+    ``unbound``, …). Outside an :class:`ApiRoute` the app's HTTPException
+    handler still sends ``detail`` and ``error_id``.
+    """
+
+    def __init__(
+        self,
+        status_code: int,
+        error_id: str,
+        detail: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        **extra: Any,
+    ) -> None:
+        super().__init__(status_code, detail, dict(headers) if headers else None)
+        self.error_id = error_id
+        self.extra = extra
+
+    def response(self) -> JSONResponse:
+        return JSONResponse(
+            {"detail": self.detail, "error_id": self.error_id, **self.extra},
+            status_code=self.status_code,
+            headers=self.headers,
+        )
+
+
+def _invalid_request(exc: RequestValidationError) -> ApiError:
+    """One readable line per validation error: ``body.port: Input should be…``."""
+    problems = [
+        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+        for error in exc.errors()
+    ]
+    return ApiError(422, "invalid_request", "; ".join(problems) or "Invalid request")
+
+
+class ApiRoute(APIRoute):
+    """Answers :class:`ApiError` (from the route or its dependencies) and request
+    validation failures in the ``{"detail", "error_id"}`` shape."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def route_handler(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except ApiError as exc:
+                return exc.response()
+            except RequestValidationError as exc:
+                return _invalid_request(exc).response()
+
+        return route_handler
 
 
 def _error_body(detail: str, exc: BaseException) -> dict[str, Any]:

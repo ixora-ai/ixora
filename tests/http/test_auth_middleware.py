@@ -189,6 +189,7 @@ def test_missing_bearer_is_401(
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
     assert "Bearer" in response.json()["detail"]
+    assert response.json()["error_id"] == "authentication_required"
     assert fake.asked == []
 
 
@@ -198,7 +199,10 @@ def test_unknown_token_is_401(client: TestClient, fake: FakePrincipals) -> None:
     response = client.get("/whoami", headers=_bearer(token))
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid, expired, or revoked access token"}
+    assert response.json() == {
+        "detail": "Invalid, expired, or revoked access token",
+        "error_id": "invalid_token",
+    }
     assert fake.asked == [token]
 
 
@@ -268,6 +272,7 @@ def test_rate_limit_per_client(
     limited = client.get("/whoami", headers=_bearer(token))
 
     assert limited.status_code == 429
+    assert limited.json()["error_id"] == "rate_limited"
     assert limited.headers["Retry-After"] == "60"
     assert client.get("/health").status_code == 200  # probes are never limited
 
@@ -320,6 +325,7 @@ def test_schedule_owner_must_be_an_active_principal(
     )
 
     assert response.status_code == 401
+    assert response.json()["error_id"] == "invalid_token"
     assert "not an active principal" in response.json()["detail"]
 
 

@@ -32,7 +32,7 @@ from runtime.bindings import (
     Slot,
 )
 from runtime.guard import RunGuardMiddleware
-from runtime.models import ModelUnavailable
+from runtime.models import ModelNotInCatalog, ModelUnavailable
 
 NOW = datetime(2026, 9, 23, tzinfo=UTC)
 ADAM = Principal(id=uuid4(), name="adam", role="member")
@@ -89,6 +89,7 @@ class _Bindings:
         self.bind_error: Exception | None = None
         self.bind_calls: list[tuple[Principal, str, Mapping[str | None, str]]] = []
         self.checked: list[tuple[str, list[str]]] = []
+        self.checked_requires: dict[str, Mapping[str, Any]] = {}
 
     def slots(self, agent_id: str) -> list[Slot] | None:
         return self.slots_by_agent.get(agent_id)
@@ -108,8 +109,11 @@ class _Bindings:
             self.bound.setdefault(agent_id, {})[key or slots[0].name] = INSPECT
         return BindResult(bindings=self.bindings(agent_id))
 
-    async def check_authority(self, agent_id: str, slots: list[str]) -> list[Finding]:
-        self.checked.append((agent_id, list(slots)))
+    async def check_authority(
+        self, agent_id: str, requires: Mapping[str, Mapping[str, Any]]
+    ) -> list[Finding]:
+        self.checked.append((agent_id, list(requires)))
+        self.checked_requires = dict(requires)
         return [FINDING]
 
 
@@ -226,7 +230,12 @@ def test_get_bindings_lists_every_slot(client: TestClient, bindings: _Bindings) 
 
 
 def test_get_bindings_of_an_unknown_agent_is_404(client: TestClient) -> None:
-    assert client.get("/agents/nope/bindings").status_code == 404
+    resp = client.get("/agents/nope/bindings")
+    assert resp.status_code == 404
+    assert resp.json() == {
+        "detail": "Agent 'nope' not found",
+        "error_id": "agent_not_found",
+    }
 
 
 def test_put_bindings_binds_and_reports_findings(
@@ -242,6 +251,8 @@ def test_put_bindings_binds_and_reports_findings(
         (ADAM, "order-holds", {"inspect": "ohinspect@acmedev"})
     ]
     assert bindings.checked == [("order-holds", ["inspect"])]
+    # The stored definition's requires are checked for the slots just bound.
+    assert bindings.checked_requires == {"inspect": SLOTS[0].requires}
     assert body["findings"] == [
         {
             "slot": "inspect",
@@ -271,30 +282,37 @@ def test_an_empty_key_names_the_only_slot(
 
 
 @pytest.mark.parametrize(
-    ("error", "status"),
+    ("error", "status", "error_id"),
     [
-        (AgentNotFound("Agent 'x' not found"), 404),
-        (ConnectionNotFound("Connection 'x' not found"), 404),
-        (NotConnectionOwner("belongs to eve"), 403),
-        (NotAnIbmiAgent("no IBM i tools"), 409),
-        (InvalidBinding("no profile 'x'"), 422),
+        (AgentNotFound("Agent 'x' not found"), 404, "agent_not_found"),
+        (ConnectionNotFound("Connection 'x' not found"), 404, "connection_not_found"),
+        (NotConnectionOwner("belongs to eve"), 403, "connection_not_owned"),
+        (NotAnIbmiAgent("no IBM i tools"), 400, "not_an_ibmi_agent"),
+        (InvalidBinding("no profile 'x'"), 400, "unknown_slot"),
     ],
 )
 def test_bind_errors_map_to_http(
-    client: TestClient, bindings: _Bindings, error: Exception, status: int
+    client: TestClient,
+    bindings: _Bindings,
+    error: Exception,
+    status: int,
+    error_id: str,
 ) -> None:
     bindings.bind_error = error
     resp = client.put(
         "/agents/order-holds/bindings", json={"bindings": {"inspect": "x"}}
     )
     assert resp.status_code == status
-    assert resp.json()["detail"] == str(error)
+    assert resp.json() == {"detail": str(error), "error_id": error_id}
     assert bindings.checked == []
 
 
 @pytest.mark.parametrize("body", [{"bindings": {}}, {"bindings": {"a": "b"}, "x": 1}])
 def test_put_bindings_validates_the_body(client: TestClient, body: dict) -> None:
-    assert client.put("/agents/order-holds/bindings", json=body).status_code == 422
+    resp = client.put("/agents/order-holds/bindings", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["error_id"] == "invalid_request"
+    assert isinstance(resp.json()["detail"], str)
 
 
 # ---------------------------------------------------------------------------
@@ -308,17 +326,26 @@ def test_put_model_sets_an_override(client: TestClient, wiring: _Wiring) -> None
     assert wiring.overrides == {"order-holds": "openai:gpt-x"}
 
 
-def test_put_model_outside_the_catalog_is_422(
-    client: TestClient, wiring: _Wiring
+@pytest.mark.parametrize(
+    ("error", "error_id"),
+    [
+        (ModelNotInCatalog("not in this instance's catalog"), "model_not_in_catalog"),
+        (ModelUnavailable("cannot be built: no key"), "model_unavailable"),
+    ],
+)
+def test_put_model_refusals_are_400(
+    client: TestClient, wiring: _Wiring, error: Exception, error_id: str
 ) -> None:
-    wiring.error = ModelUnavailable("not in this instance's catalog")
+    wiring.error = error
     resp = client.put("/agents/order-holds/model", json={"model": "x:y"})
-    assert resp.status_code == 422
-    assert "catalog" in resp.json()["detail"]
+    assert resp.status_code == 400
+    assert resp.json() == {"detail": str(error), "error_id": error_id}
 
 
 def test_model_of_an_unknown_agent_is_404(client: TestClient) -> None:
-    assert client.put("/agents/nope/model", json={"model": "a:b"}).status_code == 404
+    resp = client.put("/agents/nope/model", json={"model": "a:b"})
+    assert resp.status_code == 404
+    assert resp.json()["error_id"] == "agent_not_found"
     assert client.delete("/agents/nope/model").status_code == 404
 
 
@@ -328,6 +355,7 @@ def test_studio_agents_keep_their_model(
     agents["studio"] = StoredAgent("studio", "S", 1, None, {}, {})
     resp = client.put("/agents/studio/model", json={"model": "openai:gpt-x"})
     assert resp.status_code == 409
+    assert resp.json()["error_id"] == "model_not_overridable"
     assert client.delete("/agents/studio/model").status_code == 409
 
 
@@ -433,7 +461,22 @@ def test_runtime_view_of_a_code_agent(
 
 
 def test_runtime_view_of_an_unknown_agent_is_404(client: TestClient) -> None:
-    assert client.get("/agents/nope/runtime").status_code == 404
+    resp = client.get("/agents/nope/runtime")
+    assert resp.status_code == 404
+    assert resp.json()["error_id"] == "agent_not_found"
+
+
+def test_routes_need_a_principal(
+    bindings: _Bindings, wiring: _Wiring, agents: dict[str, Any]
+) -> None:
+    app = FastAPI()
+    app.include_router(router_mod.runtime_router)
+    resp = TestClient(app).get("/agents/order-holds/runtime")
+    assert resp.status_code == 401
+    assert resp.json() == {
+        "detail": "Authentication required",
+        "error_id": "authentication_required",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -450,6 +493,7 @@ def test_run_of_an_unbound_agent_is_refused(client: TestClient) -> None:
             "Run: ixora agents bind order-holds inspect=<connection> "
             "release=<connection>"
         ),
+        "error_id": "profile_unbound",
         "unbound": ["inspect", "release"],
         "bind_command": (
             "ixora agents bind order-holds inspect=<connection> release=<connection>"

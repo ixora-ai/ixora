@@ -3,14 +3,15 @@
 ``IBMiStudioTools`` subclasses agno's ``StudioTools`` to reuse its registry-backed
 component discovery, per-request rebuild, and draft/published versioning, while
 overriding ``create_agent`` / ``edit_agent`` so every built agent carries the IBM
-i CLI toolkit, its per-agent tool scope, and (optionally) custom Db2-for-i SQL
+i toolkit, its per-agent tool scope, and (optionally) custom Db2-for-i SQL
 tools authored as YAML and stored **in the component config** — version-
 snapshotted and portable across hosts.
 
 The overrides build the component ``config`` through the same
 ``agents.tools.ibmi_studio_shared`` helpers the manifest compiler
-(``POST /components:compile``) uses, so the LLM path and the manifest path
-produce byte-identical configs.
+(``app.manifest.compile``) uses. Studio agents declare no profiles: their IBM
+i tools run on the connection bound to the implicit ``default`` slot
+(``ixora agents bind <id> <connection>``).
 """
 
 from __future__ import annotations

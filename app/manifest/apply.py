@@ -3,8 +3,8 @@
 Both run one pipeline; diff stops before the write:
 
 1. compile the bundle;
-2. load the agent's current published version (409 when the id belongs to an
-   archived component or to one no manifest defined);
+2. load the agent's current published version (409 when the id belongs to a
+   code-defined agent, an archived component, or one no manifest defined);
 3. ``expected_version`` given and not current → 409;
 4. same digest as the current version → ``unchanged``;
 5. apply writes a new published version through agno's component store, with
@@ -21,7 +21,6 @@ Nothing here blocks on authority: ``requires`` is guidance (warn only).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -42,7 +41,8 @@ from connections.service import (
     get_connections_service,
 )
 from db import get_postgres_db
-from runtime.authority import Finding, check_requires
+from runtime.agents import code_components
+from runtime.authority import Finding
 from runtime.bindings import bind_command, get_bindings_service
 from vault import VaultError
 
@@ -50,12 +50,24 @@ Action = Literal["created", "updated", "unchanged"]
 
 
 class ApplyConflict(Exception):
-    """The apply cannot land on the agent as it is now (HTTP 409)."""
+    """The apply cannot land on the agent as it is now (HTTP 409).
 
-    def __init__(self, detail: str, current_version: int | None) -> None:
+    ``error_id`` is ``version_conflict`` when another version landed first,
+    ``agent_id_taken`` when the id belongs to an agent no manifest defines,
+    and ``agent_archived`` when it belongs to an archived one.
+    """
+
+    def __init__(
+        self,
+        detail: str,
+        current_version: int | None,
+        *,
+        error_id: str = "version_conflict",
+    ) -> None:
         super().__init__(detail)
         self.detail = detail
         self.current_version = current_version
+        self.error_id = error_id
 
 
 @dataclass(frozen=True)
@@ -80,6 +92,14 @@ class _Outcome:
 
 
 def _load_current(db: Any, agent_id: str) -> _Current:
+    if code_components(agent_id):
+        # AgentOS serves the code-defined agent; a stored one would never run.
+        raise ApplyConflict(
+            f"'{agent_id}' is a code-defined agent on this instance; choose "
+            "another id.",
+            None,
+            error_id="agent_id_taken",
+        )
     component = db.get_component(agent_id, include_deleted=True)
     if component is None:
         return _Current(exists=False)
@@ -88,6 +108,7 @@ def _load_current(db: Any, agent_id: str) -> _Current:
             f"'{agent_id}' is archived; restore it (POST /components/{agent_id}"
             "/restore) or choose another id.",
             None,
+            error_id="agent_archived",
         )
     version = component.get("current_version")
     if component.get("component_type") != ComponentType.AGENT.value or not (
@@ -96,6 +117,7 @@ def _load_current(db: Any, agent_id: str) -> _Current:
         raise ApplyConflict(
             f"'{agent_id}' exists and was not defined by a manifest; choose another id.",
             version,
+            error_id="agent_id_taken",
         )
     row = db.get_config(agent_id, version=version) if version is not None else None
     config: dict[str, Any] = (row or {}).get("config") or {}
@@ -225,31 +247,6 @@ def _wiring(agent_id: str, slots: list[str], *, resolve: bool) -> _Wiring:
     return _Wiring(unbound, targets, notes)
 
 
-async def _findings(
-    definition: Mapping[str, Any],
-    targets: Mapping[str, ConnectionTarget],
-    slots: set[str],
-) -> tuple[list[Finding], list[str]]:
-    checked = sorted(slots & targets.keys())
-    results = await asyncio.gather(
-        *(
-            check_requires(
-                targets[slot], slot, definition["profiles"][slot]["requires"]
-            )
-            for slot in checked
-        ),
-        return_exceptions=True,
-    )
-    findings: list[Finding] = []
-    warnings: list[str] = []
-    for slot, result in zip(checked, results, strict=True):
-        if isinstance(result, BaseException):
-            warnings.append(f"authority check for profile '{slot}' failed: {result}")
-        else:
-            findings.extend(result)
-    return findings, warnings
-
-
 async def run(
     bundle: Bundle, *, write: bool, scoped_user_id: str | None = None
 ) -> ApplyResult:
@@ -268,16 +265,18 @@ async def run(
     )
     checks = list(wiring.notes)
     findings: list[Finding] = []
-    warnings = list(compiled.warnings)
     if changed:
         checks += await static_checks(
             compiled.definition, wiring.targets, wiring.unbound
         )
-        found, failed = await _findings(
-            compiled.definition, wiring.targets, outcome.authority_slots
+        profiles = compiled.definition["profiles"]
+        findings = await get_bindings_service().check_authority(
+            compiled.agent_id,
+            {
+                slot: profiles[slot]["requires"]
+                for slot in sorted(outcome.authority_slots)
+            },
         )
-        findings += found
-        warnings += failed
     return ApplyResult(
         agent_id=compiled.agent_id,
         action=outcome.action,
@@ -286,7 +285,7 @@ async def run(
         label=outcome.label,
         previous_label=outcome.previous_label,
         changes=outcome.changes,
-        warnings=warnings,
+        warnings=compiled.warnings,
         unbound=wiring.unbound,
         bind_command=(
             bind_command(compiled.agent_id, compiled.slots, wiring.unbound)

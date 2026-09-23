@@ -122,7 +122,7 @@ Ixora ships **4 deployable reference agents**, each demonstrating a distinct arc
 
 Generalist IBM i agent. Talks to Db2 for i (SQL + describe + sample), runs CL commands, and pulls web context when needed. The everyday IBM i pair — the agent users reach for first when they don't already know which specialist they need.
 
-**Tools:** the progressive-disclosure `IBMiToolkit` surface, scoped to a curated toolset list — SQL (`validate_and_run_sql`, `validate_sql`), CL (`run_cl`), schema exploration (`list_schemas`, `list_tables`, `list_columns`, `describe`), and YAML-tool discovery/dispatch (`list_toolsets` → `list_tools` → `describe_tool` → `run_tool`) — plus `query_web` (WebContextProvider sub-agent). The toolkit registers only this fixed method surface; execution runs in-process over Mapepire (`agents/tools/ibmi/backends/mapepire.py`), using the stack's `DB2i_*` credentials or the caller's registered connection.
+**Tools:** the progressive-disclosure `IBMiToolkit` surface, scoped to a curated toolset list — SQL (`validate_and_run_sql`, `validate_sql`), CL (`run_cl`), schema exploration (`list_schemas`, `list_tables`, `list_columns`, `describe`), and YAML-tool discovery/dispatch (`list_toolsets` → `list_tools` → `describe_tool` → `run_tool` / `run_write_tool`) — plus `query_web` (WebContextProvider sub-agent). The toolkit registers only this fixed method surface; execution runs in-process over Mapepire (`agents/tools/ibmi/backends/mapepire.py`), on the connection bound to the agent's `default` profile slot (`ixora agents bind ibmi-agent <connection>`).
 
 **Skill:** [`ibmi`](../.skills/ibmi/) — single skill with progressive-disclosure reference files for IBM i procedural knowledge. SKILL.md teaches universal gotchas, the validate→describe→sample→execute discipline, and discovery patterns (`QSYS2.SERVICES_INFO` as the catalog of catalogs). References load on demand:
 
@@ -171,17 +171,14 @@ Answers IBM i questions from the User Documents knowledge base (user-uploaded do
 **Tools:** `IBMiToolkit` (runtime engine), `IBMiStudioTools` (StudioTools subclass — discovery, create/edit/archive/run/version, SQL-tool authoring), `UserFeedbackTools` + `UserControlFlowTools` (human-in-the-loop), web research. Create, edit, SQL-tool authoring, archive, and draft-version deletion are confirmation-gated.
 
 > **Declarative alternative:** agents can also be defined in a git-committable
-> `*.agent.yaml` manifest (v1) that `POST /components:compile` (`app/manifest/`)
-> turns into the body of agno's native `POST /components`; the `ixora` CLI does
-> the write. Byte-identical agno config contract to the Studio agent's
-> `create_agent`; see
-> [`agent-builder.md`](agent-builder.md#manifest-v1--post-componentscompile).
+> `agent.yaml` manifest (v2) that `ixora agents apply` sends to
+> `POST /manifests:apply` (`app/manifest/`), which writes a new agno component
+> version when the definition changed; see
+> [`agent-builder.md`](agent-builder.md#manifest-v2--post-manifestsapply).
 
-> **Attaching a knowledge base at create time:** an agent created or updated this
-> way can be given a knowledge base by its **display name** — CLI flag
-> `ixora agents create|apply|update --knowledge "<name>"` (quote names with spaces,
-> e.g. `--knowledge "User Documents"`), or the manifest key `knowledge: "<name>"`.
-> `POST /components:compile` validates the manifest's `knowledge` against the
+> **Attaching a knowledge base:** a manifest agent names its knowledge base by
+> **display name** with the key `knowledge: "<name>"`.
+> `POST /manifests:apply` validates the manifest's `knowledge` against the
 > available bases (400 with the available list on an unknown name) and stores it
 > in the agent config; agno resolves it at run time via `registry.get_knowledge(name)`.
 > Resolution is **by display name**, not the registry slug. Discover names with

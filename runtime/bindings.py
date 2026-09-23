@@ -18,7 +18,7 @@ included, for their own connections only (DECISIONS #12).
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Any
@@ -26,16 +26,18 @@ from uuid import UUID
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.engine import Engine, Row
+from sqlalchemy.engine import Engine
+from starlette.concurrency import run_in_threadpool
 
 from auth.principals import Principal
 from connections.service import (
     Connection,
     ConnectionsError,
+    ConnectionTarget,
     get_connections_service,
 )
 from db.engine import get_engine
-from db.tables import agent_bindings, agent_wiring, connections, principals
+from db.tables import agent_bindings, agent_wiring
 from runtime.agents import StoredAgent, code_components, stored_agent
 from runtime.authority import Finding, check_requires
 from vault.errors import VaultError
@@ -50,11 +52,11 @@ class AgentNotFound(LookupError):
 
 
 class NotAnIbmiAgent(ValueError):
-    """The agent carries no IBM i tools, so it has no slots to bind (HTTP 409)."""
+    """The agent carries no IBM i tools, so it has no slots to bind (HTTP 400)."""
 
 
 class InvalidBinding(ValueError):
-    """An assignment names no slot the agent declares, or is ambiguous (HTTP 422)."""
+    """An assignment names no slot the agent declares, or is ambiguous (HTTP 400)."""
 
 
 class NotConnectionOwner(PermissionError):
@@ -103,28 +105,6 @@ def stored_slots(agent: StoredAgent) -> list[Slot]:
     return [Slot(DEFAULT_SLOT, None, {})] if agent.carries_ibmi else []
 
 
-def _connection(row: Row[Any]) -> Connection:
-    return Connection(
-        id=row.id,
-        owner=row.owner,
-        name=row.name,
-        host=row.host,
-        port=row.port,
-        user=row.user_profile,
-        system_name=row.system_name,
-        release=row.release,
-        special_authorities=list(row.special_authorities),
-        group_profile=row.group_profile,
-        options=dict(row.options),
-        tls_fingerprint=row.tls_fingerprint,
-        credential_version=row.credential_version,
-        created_at=row.created_at,
-        updated_at=row.updated_at,
-        last_checked_at=row.last_checked_at,
-        last_used_at=row.last_used_at,
-    )
-
-
 class BindingsService:
     def __init__(self, engine: Engine | None = None) -> None:
         self._engine = engine
@@ -147,18 +127,13 @@ class BindingsService:
 
     def bindings(self, agent_id: str) -> dict[str, Connection | None]:
         """Each declared slot and the connection bound to it (``None`` if unbound)."""
-        query = (
-            select(
-                agent_bindings.c.slot,
-                connections,
-                principals.c.name.label("owner"),
-            )
-            .join(connections, connections.c.id == agent_bindings.c.connection_id)
-            .join(principals, principals.c.id == connections.c.owner_id)
-            .where(agent_bindings.c.agent_id == agent_id)
+        query = select(agent_bindings.c.slot, agent_bindings.c.connection_id).where(
+            agent_bindings.c.agent_id == agent_id
         )
         with self._db().connect() as db:
-            bound = {row.slot: _connection(row) for row in db.execute(query)}
+            rows = db.execute(query).all()
+        connections = get_connections_service()
+        bound = {slot: connections.by_id(connection_id) for slot, connection_id in rows}
         return {slot.name: bound.get(slot.name) for slot in self.slots(agent_id) or []}
 
     def bind(
@@ -240,33 +215,33 @@ class BindingsService:
         return BindResult(bindings=self.bindings(agent_id))
 
     async def check_authority(
-        self, agent_id: str, slots: Iterable[str]
+        self, agent_id: str, requires: Mapping[str, Mapping[str, Any]]
     ) -> list[Finding]:
-        """Check each bound slot's ``requires`` as its connection's user.
+        """Check each slot's ``requires`` as the user of the connection bound to it.
 
-        Warn-only: a connection that cannot be opened (vault key missing, row
-        edited) is logged and yields no findings; the run reports it.
+        ``requires`` maps slot → requirements: the stored definition's after a
+        bind, the incoming manifest's on apply and diff. Warn-only: an unbound
+        slot is skipped, and a connection that cannot be opened (vault key
+        missing, row edited) is logged and yields no findings; the run reports it.
         """
-        from starlette.concurrency import run_in_threadpool
-
-        declared = {slot.name: slot for slot in self.slots(agent_id) or []}
         findings: list[Finding] = []
-        for name in slots:
-            slot = declared.get(name)
-            connection_id = self.connection_id(agent_id, name)
-            if slot is None or connection_id is None or not slot.requires:
+        for slot, needs in requires.items():
+            if not any(needs.values()):
                 continue
-            try:
-                target = await run_in_threadpool(
-                    get_connections_service().target, connection_id, agent_id=agent_id
-                )
-            except (ConnectionsError, VaultError) as exc:
-                logger.warning(
-                    "authority check skipped for %s/%s: %s", agent_id, name, exc
-                )
-                continue
-            findings += await check_requires(target, name, slot.requires)
+            target = await run_in_threadpool(self._target, agent_id, slot)
+            if target is not None:
+                findings += await check_requires(target, slot, needs)
         return findings
+
+    def _target(self, agent_id: str, slot: str) -> ConnectionTarget | None:
+        connection_id = self.connection_id(agent_id, slot)
+        if connection_id is None:
+            return None
+        try:
+            return get_connections_service().target(connection_id, agent_id=agent_id)
+        except (ConnectionsError, VaultError) as exc:
+            logger.warning("authority check skipped for %s/%s: %s", agent_id, slot, exc)
+            return None
 
     def unbound(self, agent_id: str) -> list[str]:
         """Declared slots with no connection bound (``[]`` for unknown agents)."""

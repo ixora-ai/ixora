@@ -35,7 +35,11 @@ ModelRule = Literal["override", "manifest", "default"]
 
 
 class ModelUnavailable(ValueError):
-    """The model is not in this instance's catalog, or cannot be built (HTTP 422)."""
+    """The model cannot be built, e.g. its provider has no key (HTTP 400)."""
+
+
+class ModelNotInCatalog(ModelUnavailable):
+    """The model is not in this instance's catalog (HTTP 400)."""
 
 
 def catalog_model_ids() -> list[str]:
@@ -118,7 +122,7 @@ class ModelWiring:
         """Override the agent's model; the model must be in the catalog."""
         catalog = catalog_model_ids()
         if model not in catalog:
-            raise ModelUnavailable(
+            raise ModelNotInCatalog(
                 f"Model '{model}' is not in this instance's catalog. Add it with "
                 f"'ixora stack models add {model}', or choose one of: "
                 f"{', '.join(catalog)}"

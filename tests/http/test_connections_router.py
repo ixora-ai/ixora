@@ -31,7 +31,7 @@ from connections.service import (
     InvalidConnection,
     SignOnFailed,
 )
-from vault import VaultUnavailable
+from vault import VaultError, VaultUnavailable
 
 NOW = datetime(2026, 9, 23, tzinfo=UTC)
 PIN = "sha256:" + "ab" * 32
@@ -206,6 +206,8 @@ def test_add_rejects_unknown_fields(client: TestClient, fake: FakeService) -> No
     )
 
     assert response.status_code == 422
+    assert response.json()["error_id"] == "invalid_request"
+    assert "trust" in response.json()["detail"]
     assert fake.calls == []
 
 
@@ -244,6 +246,20 @@ def test_add_refusals_carry_status_error_id_and_details(
     assert {k: v for k, v in body.items() if k not in ("detail", "error_id")} == extra
 
 
+def test_a_password_that_no_longer_decrypts_is_a_refusal(
+    client: TestClient, fake: FakeService
+) -> None:
+    fake.error = VaultError("Secret x failed to decrypt: its row was changed")
+
+    response = client.post("/connections/ohinspect@acmedev/check")
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Secret x failed to decrypt: its row was changed",
+        "error_id": "credential_unreadable",
+    }
+
+
 def test_list_adds_bound_agents(client: TestClient, fake: FakeService) -> None:
     response = client.get("/connections")
 
@@ -257,7 +273,9 @@ def test_list_adds_bound_agents(client: TestClient, fake: FakeService) -> None:
 def test_list_all_is_for_admins(
     client_as: Callable[[Principal | None], TestClient], fake: FakeService
 ) -> None:
-    assert client_as(ADAM).get("/connections?all=true").status_code == 403
+    response = client_as(ADAM).get("/connections?all=true")
+    assert response.status_code == 403
+    assert response.json()["error_id"] == "admin_required"
     assert fake.calls == []
 
     assert client_as(ROOT).get("/connections?all=true").status_code == 200
@@ -355,7 +373,9 @@ def test_every_route_needs_a_principal(
 ) -> None:
     anonymous = client_as(None)
 
-    assert anonymous.get("/connections").status_code == 401
+    response = anonymous.get("/connections")
+    assert response.status_code == 401
+    assert response.json()["error_id"] == "authentication_required"
     assert anonymous.post("/connections/probe", json={"host": "h"}).status_code == 401
     assert anonymous.delete("/connections/x").status_code == 401
     assert fake.calls == []

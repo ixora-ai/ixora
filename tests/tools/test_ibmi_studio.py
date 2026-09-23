@@ -212,7 +212,7 @@ def test_canonicalize_valid_yaml_roundtrips() -> None:
 def test_canonicalize_invalid_yaml_returns_errors() -> None:
     canonical, errors = _canonicalize_tools_yaml("tools:\n  bad:\n    statement: x")
     assert canonical is None
-    assert errors  # missing required description/source
+    assert errors  # missing required description
 
 
 def test_build_dependencies_stores_yaml_string() -> None:

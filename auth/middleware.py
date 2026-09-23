@@ -30,11 +30,11 @@ from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID, SCHEDULE_OWNER
 from agno.os.auth import INTERNAL_SERVICE_SCOPES
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from starlette.responses import JSONResponse
 from starlette.status import WS_1008_POLICY_VIOLATION
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
+from app.errors import ApiError
 from auth.context import current_principal
 from auth.principals import LOCAL_PRINCIPAL, Principal, get_principal_service
 from auth.rate_limit import RateLimiter
@@ -70,6 +70,7 @@ class _Caller:
 @dataclass(frozen=True)
 class _Refusal:
     status: int
+    error_id: str
     detail: str
     headers: dict[str, str] = field(default_factory=dict)
 
@@ -84,8 +85,8 @@ def _exempt(scope: Scope) -> bool:
     )
 
 
-def _unauthorized(detail: str) -> _Refusal:
-    return _Refusal(401, detail, {"WWW-Authenticate": "Bearer"})
+def _unauthorized(error_id: str, detail: str) -> _Refusal:
+    return _Refusal(401, error_id, detail, {"WWW-Authenticate": "Bearer"})
 
 
 class IxoraAuthMiddleware:
@@ -130,7 +131,10 @@ class IxoraAuthMiddleware:
         scheme, _, token = headers.get("authorization", "").partition(" ")
         token = token.strip()
         if scheme.lower() != "bearer" or not token:
-            return _unauthorized("Authorization: Bearer <access token> required")
+            return _unauthorized(
+                "authentication_required",
+                "Authorization: Bearer <access token> required",
+            )
 
         client = scope.get("client")
         ip = client[0] if client else "unknown"
@@ -146,7 +150,9 @@ class IxoraAuthMiddleware:
         principal = await run_in_threadpool(self._principals.authenticate, token)
         if principal is None:
             logger.warning("auth_failure reason=invalid_token %s", where)
-            return _unauthorized("Invalid, expired, or revoked access token")
+            return _unauthorized(
+                "invalid_token", "Invalid, expired, or revoked access token"
+            )
         if refusal := self._rate_limited(f"token:{principal.token_id}", where):
             return refusal
         scopes = [ADMIN_SCOPE] if principal.is_admin else list(MEMBER_SCOPES)
@@ -162,7 +168,8 @@ class IxoraAuthMiddleware:
             if await run_in_threadpool(self._principals.get, owner) is None:
                 logger.warning("auth_failure reason=schedule_owner %s", where)
                 return _unauthorized(
-                    f"Schedule owner {owner!r} is not an active principal"
+                    "invalid_token",
+                    f"Schedule owner {owner!r} is not an active principal",
                 )
         return _Caller(SCHEDULER_PRINCIPAL, list(INTERNAL_SERVICE_SCOPES), owner)
 
@@ -171,7 +178,7 @@ class IxoraAuthMiddleware:
         if allowed:
             return None
         logger.warning("Rate limit exceeded: %s", where)
-        return _Refusal(429, "Rate limit exceeded", headers)
+        return _Refusal(429, "rate_limited", "Rate limit exceeded", headers)
 
     @staticmethod
     async def _refuse(
@@ -183,7 +190,7 @@ class IxoraAuthMiddleware:
                 scope, receive, send
             )
             return
-        response = JSONResponse(
-            {"detail": refusal.detail}, refusal.status, headers=refusal.headers
-        )
+        response = ApiError(
+            refusal.status, refusal.error_id, refusal.detail, headers=refusal.headers
+        ).response()
         await response(scope, receive, send)

@@ -9,6 +9,11 @@
 
 Manifest agents are instance-level components (no owner); any principal may
 apply or roll them back. Mounted before AgentOS so these paths win.
+
+Refusals: ``manifest_invalid`` (400), ``version_conflict`` (409, with
+``current_version``; also ``agent_id_taken`` / ``agent_archived`` for an id
+no manifest may take), ``agent_not_found`` / ``version_not_found`` (404),
+``invalid_version`` (400, a draft or a version pinning an archived member).
 """
 
 from __future__ import annotations
@@ -19,9 +24,9 @@ from typing import Any
 
 from agno.db.base import ComponentType, project_config_identity
 from agno.os.middleware.user_scope import get_scoped_user_id
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Path, Request
 
+from app.errors import ApiError, ApiRoute
 from app.manifest.apply import ApplyConflict, run
 from app.manifest.schema import (
     ApplyResult,
@@ -34,19 +39,18 @@ from app.manifest.schema import (
 from auth.dependencies import current_principal
 from db import get_postgres_db
 
-manifest_router = APIRouter(tags=["manifests"])
+manifest_router = APIRouter(tags=["manifests"], route_class=ApiRoute)
 
 
 async def _run(request: Request, body: Bundle, *, write: bool) -> Any:
     try:
         return await run(body, write=write, scoped_user_id=get_scoped_user_id(request))
     except ManifestError as exc:
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        raise ApiError(400, "manifest_invalid", exc.detail) from exc
     except ApplyConflict as exc:
-        return JSONResponse(
-            status_code=409,
-            content={"detail": exc.detail, "current_version": exc.current_version},
-        )
+        raise ApiError(
+            409, exc.error_id, exc.detail, current_version=exc.current_version
+        ) from exc
 
 
 @manifest_router.post(
@@ -80,7 +84,7 @@ def _agent_component(agent_id: str) -> dict[str, Any]:
         agent_id, component_type=ComponentType.AGENT
     )
     if component is None:
-        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+        raise ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
     return component
 
 
@@ -123,10 +127,10 @@ def _set_current(agent_id: str, version: int) -> RollbackResult:
     try:
         moved = db.set_current_version(agent_id, version)
     except ValueError as exc:  # a draft, or a version pinning an archived child
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError(400, "invalid_version", str(exc)) from exc
     if not moved:
-        raise HTTPException(
-            status_code=404, detail=f"Agent '{agent_id}' has no version {version}"
+        raise ApiError(
+            404, "version_not_found", f"Agent '{agent_id}' has no version {version}"
         )
     row = db.get_config(agent_id, version=version) or {}
     # The component row shows the live version's name, description, and

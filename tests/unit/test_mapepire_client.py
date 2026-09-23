@@ -33,7 +33,6 @@ from mapepire import (
     close_all_pools,
     close_pool,
     get_pool,
-    parse_jdbc_options,
     pool_stats,
     start_sweeper,
 )
@@ -397,14 +396,6 @@ def test_jdbc_props_rejects_delimiters() -> None:
     with pytest.raises(ValueError):
         jdbc_props({"access": "read;naming=system"})
     assert jdbc_props(None) is None
-
-
-def test_parse_jdbc_options_matches_the_server_parser() -> None:
-    assert parse_jdbc_options(" access = read call ;; naming=system; bogus ; =x") == {
-        "access": "read call",
-        "naming": "system",
-    }
-    assert parse_jdbc_options(None) == {}
 
 
 # ---------------------------------------------------------------------

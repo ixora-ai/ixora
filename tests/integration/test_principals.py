@@ -337,7 +337,9 @@ def test_bootstrap_auth(
 
 
 def test_bootstrap_auth_in_token_mode_without_a_hash_creates_nothing(
-    monkeypatch: pytest.MonkeyPatch, bound_engine: Engine
+    monkeypatch: pytest.MonkeyPatch,
+    bound_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv("IXORA_AUTH", "token")
     monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", "")
@@ -345,6 +347,38 @@ def test_bootstrap_auth_in_token_mode_without_a_hash_creates_nothing(
     bootstrap_auth()
 
     assert _count(bound_engine, principals) == 0
+    # Nobody could administer this instance: the log names the way out.
+    assert "python -m auth mint-admin" in caplog.text
+
+
+def test_bootstrap_auth_is_quiet_once_an_admin_can_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+    service: PrincipalService,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "token")
+    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", "")
+    service.issue_token("root", role="admin")
+
+    bootstrap_auth()
+
+    assert "mint-admin" not in caplog.text
+
+
+def test_has_active_admin_token(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    assert service.has_active_admin_token() is False
+    service.issue_token("bob")
+    assert service.has_active_admin_token() is False  # a member's token
+
+    issued = service.issue_token("root", role="admin", expires_in_days=1)
+    assert service.has_active_admin_token() is True
+
+    _set(bound_engine, issued.id, expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    assert service.has_active_admin_token() is False
+    _set(bound_engine, issued.id, expires_at=None, revoked_at=datetime.now(UTC))
+    assert service.has_active_admin_token() is False
 
 
 def test_mint_admin_prints_a_working_token_once(
