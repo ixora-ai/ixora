@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 import connections.router as router_mod
 import connections.service as service_mod
 import runtime.bindings
+from auth.context import current_principal
 from auth.principals import Principal
 from connections.service import (
     CertificateMismatch,
@@ -36,6 +37,7 @@ from connections.service import (
     ConnectionNotFound,
     ConnectionNotOwned,
     ConnectionsService,
+    OwnerDisabled,
     SignOnFailed,
 )
 from connections.signon import SignOn
@@ -121,9 +123,9 @@ def bindings(monkeypatch: pytest.MonkeyPatch) -> FakeBindings:
 @pytest.fixture
 def people(bound_engine: Engine) -> dict[str, Principal]:
     people = {
-        "adam": Principal(id=uuid4(), name="adam", role="member"),
-        "bob": Principal(id=uuid4(), name="bob", role="member"),
-        "root": Principal(id=uuid4(), name="root", role="admin"),
+        "adam": Principal(id=uuid4(), name="adam", role="member", is_admin=False),
+        "bob": Principal(id=uuid4(), name="bob", role="member", is_admin=False),
+        "root": Principal(id=uuid4(), name="root", role="admin", is_admin=True),
     }
     with bound_engine.begin() as conn:
         for p in people.values():
@@ -617,6 +619,87 @@ def test_a_row_edited_to_another_pin_fails_to_decrypt(
 def test_target_of_an_unknown_connection(service: ConnectionsService) -> None:
     with pytest.raises(ConnectionNotFound):
         service.target(uuid4())
+
+
+def _set_disabled(engine: Engine, owner: Principal, disabled: bool) -> None:
+    with engine.begin() as db:
+        db.execute(
+            update(principals)
+            .where(principals.c.id == owner.id)
+            .values(disabled_at=func.now() if disabled else None)
+        )
+
+
+def test_a_disabled_owners_connection_runs_nothing(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    """Even from the cache, and without revealing the password; the owner's
+    connection works again once they are enabled."""
+    conn = add()
+    first = service.target(conn.id)
+
+    _set_disabled(bound_engine, people["adam"], True)
+    with pytest.raises(OwnerDisabled) as info:
+        service.target(conn.id)
+    assert (info.value.owner, info.value.name) == ("adam", conn.name)
+    assert (
+        str(info.value) == f"Connection adam/{conn.name} is unusable: adam is disabled"
+    )
+    assert len(_reveals(bound_engine)) == 1
+
+    _set_disabled(bound_engine, people["adam"], False)
+    assert service.target(conn.id) is first
+
+
+def _attribution(engine: Engine) -> list[tuple[str, str | None, str | None]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                vault_audit.c.action, vault_audit.c.principal, vault_audit.c.via
+            ).order_by(vault_audit.c.id)
+        ).all()
+    return [tuple(row) for row in rows]
+
+
+def test_the_audit_names_the_person_and_what_acts_for_them(
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bindings: FakeBindings,
+    bound_engine: Engine,
+) -> None:
+    """adam's service account acts for adam: every vault operation it causes
+    is adam's, through ``sa:ci-nightly``."""
+    ci = replace(people["adam"], via="sa:ci-nightly")
+    conn = service.add(
+        ci,
+        host="acmedev.example.com",
+        user="ohinspect",
+        password=SecretStr(PASSWORD),
+        fingerprint=PIN,
+    )
+    service.check(ci, conn.name)
+    token = current_principal.set(ci)
+    try:
+        service.target(conn.id, agent_id="order-holds", run_id="run-1")
+    finally:
+        current_principal.reset(token)
+    service.explore_target(ci, conn.name)
+    service.update(ci, conn.name, password=SecretStr("n3w-password"))
+    service.remove(ci, conn.name)
+
+    by_ci = ("adam", "sa:ci-nightly")
+    assert _attribution(bound_engine) == [
+        ("create", *by_ci),
+        ("reveal", *by_ci),  # check
+        ("reveal", *by_ci),  # tool call
+        ("reveal", *by_ci),  # explore
+        ("reveal", *by_ci),  # update reads the current password first
+        ("update", *by_ci),
+        ("delete", *by_ci),
+    ]
 
 
 # ---------------------------------------------------------------------------

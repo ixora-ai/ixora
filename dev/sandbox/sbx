@@ -164,7 +164,7 @@ Sandbox '$NAME' is up (compose project ixora-sbx-$NAME)
   ixora   dev/sandbox/sbx${NAME_FLAG} ixora <command>   (host build, HOME=.state/$NAME/home)
   shell   dev/sandbox/sbx${NAME_FLAG} shell             (cli container, instance 'sandbox')
 EOF
-  ((${#profile[@]})) && echo "  ui      http://localhost:$SBX_UI_PORT  (endpoint http://localhost:$SBX_API_PORT, token: .state/$NAME/admin-token)"
+  ((${#profile[@]})) && echo "  ui      http://localhost:$SBX_UI_PORT  (open it signed in: dev/sandbox/sbx${NAME_FLAG} ixora ui --ui-url http://localhost:$SBX_UI_PORT)"
   return 0
 }
 

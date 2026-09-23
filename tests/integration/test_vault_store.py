@@ -114,6 +114,36 @@ def test_canary_plaintext_is_never_stored(
     )
 
 
+def test_every_audit_row_names_what_acted_for_the_principal(
+    vault: Vault, owner: UUID, bound_engine: Engine
+) -> None:
+    ref = vault.put(
+        owner_id=owner,
+        kind=KIND,
+        name="c",
+        value=SecretStr("pw"),
+        bound=BOUND,
+        actor="adam",
+        via="sa:ci-nightly",
+    )
+    vault.reveal(ref.id, purpose="tool.call", actor="adam", via="__scheduler__")
+    vault.reveal(ref.id, purpose="explore", actor="adam")
+    vault.delete(ref.id, actor="admin", via="sa:deploy-bot")
+
+    with bound_engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                vault_audit.c.action, vault_audit.c.principal, vault_audit.c.via
+            ).order_by(vault_audit.c.id)
+        ).all()
+    assert [tuple(row) for row in rows] == [
+        ("create", "adam", "sa:ci-nightly"),
+        ("reveal", "adam", "__scheduler__"),
+        ("reveal", "adam", None),
+        ("delete", "admin", "sa:deploy-bot"),
+    ]
+
+
 def test_editing_a_bound_field_in_the_database_fails_to_decrypt(
     vault: Vault, owner: UUID, bound_engine: Engine
 ) -> None:

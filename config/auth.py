@@ -1,8 +1,9 @@
 """API authentication settings.
 
-One switch, ``IXORA_AUTH``: ``token`` (default) requires ``Authorization: Bearer
-ixp_…`` on every non-exempt request; ``none`` (local development only) runs
-every request as the built-in ``local`` admin principal.
+One switch, ``IXORA_AUTH``: ``token`` (default) requires an access JWT or a
+service-account token on every non-public request (``auth/README.md``);
+``none`` (local development only) runs every request as the built-in ``local``
+admin principal.
 """
 
 from __future__ import annotations
@@ -22,9 +23,9 @@ class AuthSettings(BaseSettings):
     )
 
     mode: Literal["token", "none"] = Field(default="token", alias="IXORA_AUTH")
-    # SHA-256 (hex) of an admin token generated outside the container (by the
-    # ixora CLI). At boot the token is registered for principal ``admin``; the
-    # plaintext never reaches the container environment.
+    # SHA-256 (hex) of the admin's bootstrap sign-in key, generated outside the
+    # container (by the ixora CLI). At boot it is registered for principal
+    # ``admin``; the plaintext never reaches the container environment.
     admin_token_sha256: str | None = Field(
         default=None, alias="IXORA_ADMIN_TOKEN_SHA256", pattern=r"^[0-9a-f]{64}$"
     )
@@ -33,7 +34,7 @@ class AuthSettings(BaseSettings):
     @field_validator("admin_token_sha256", mode="before")
     @classmethod
     def _normalize_hash(cls, value: object) -> object:
-        # Compose passes an unset variable as "" — that means "no bootstrap token".
+        # Compose passes an unset variable as "" — that means "no bootstrap key".
         if isinstance(value, str):
             return value.strip().lower() or None
         return value

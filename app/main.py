@@ -17,7 +17,7 @@ from app.factory import create_agent_os, ixora_base_app
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.bootstrap import bootstrap_auth
-from auth.middleware import IxoraAuthMiddleware
+from auth.caller import CallerMiddleware
 from config import settings
 from db import migrate_databases
 from runtime.guard import RunGuardMiddleware
@@ -45,12 +45,14 @@ get_skills_store().seed_builtin(SKILLS_DIR)
 # ============================================================================
 base_app = ixora_base_app()
 
-# Starlette LIFO: the last middleware added runs first. Outermost first:
-# CORS (so 401/403/409 answers carry CORS headers) → auth → definition guard
-# → run guard → routes. The guards run after auth has resolved the caller.
+# Starlette LIFO: the last middleware added runs first. get_app() then adds
+# agno's own outside these, so the order, outermost first, is: MCP routing →
+# trailing slash → agno auth (credential, agno's route scopes) → CORS → caller
+# (principal, ixora's route scopes) → definition guard → run guard → routes.
+# With CORS_ORIGINS=* restore_wildcard_cors moves CORS outermost.
 base_app.add_middleware(RunGuardMiddleware)
 base_app.add_middleware(DefinitionGuardMiddleware)
-base_app.add_middleware(IxoraAuthMiddleware)
+base_app.add_middleware(CallerMiddleware)
 add_cors(base_app, settings.runtime.cors_origins)
 
 # ============================================================================

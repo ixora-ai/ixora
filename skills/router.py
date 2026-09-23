@@ -1,7 +1,7 @@
 """``/skills`` — upload, list, inspect and delete platform skills.
 
 Identity follows agno's components routes exactly: a create stamps
-``request.state.user_id`` (what ``IxoraAuthMiddleware`` sets; ``None`` under
+``request.state.user_id`` (what agno's ``AuthMiddleware`` sets; ``None`` under
 ``IXORA_AUTH=none``), and reads/writes are scoped through agno's
 ``get_scoped_user_id`` — ``None`` (isolation off, or admin) sees and may write
 everything. Ownership rules copy ``_require_write_ownership``: a scoped caller

@@ -16,9 +16,11 @@ def _add_wildcard_cors(app: FastAPI) -> None:
     ``CORS_ORIGINS=*`` must echo.
 
     Reflecting any origin with credentials enabled is safe here: ixora has
-    no cookie or session auth for a hostile page to ride — auth is
-    Authorization-header API keys, which browsers never attach cross-origin
-    — so this grants nothing beyond what a literal ``*`` already did.
+    no cookie or session auth for a hostile page to ride — every credential
+    (sign-in key, access JWT, service-account token) travels in the
+    Authorization header, which browsers never attach cross-origin — so this
+    grants nothing beyond what a literal ``*`` already did. Adding a cookie
+    credential would end that premise.
     Deployments that need origin lockdown set an explicit CORS_ORIGINS list.
     """
     app.add_middleware(

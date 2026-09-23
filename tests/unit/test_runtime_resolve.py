@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,11 +17,17 @@ from agno.team import Team
 
 import runtime.resolve as resolve_mod
 from auth.context import current_principal
-from auth.middleware import SCHEDULER_PRINCIPAL
-from auth.principals import LOCAL_PRINCIPAL, Principal
+from auth.principals import (
+    LOCAL_PRINCIPAL,
+    SCHEDULER_PRINCIPAL,
+    Principal,
+    PrincipalService,
+)
+from connections.service import OwnerDisabled
 from runtime.agents import AUTHOR_KEY, SURFACE_KEY
 from runtime.bindings import Binding, Slot
 from runtime.resolve import (
+    ConnectionOwnerDisabled,
     NoProfile,
     ShadowedAgent,
     UnboundProfile,
@@ -29,8 +36,11 @@ from runtime.resolve import (
     tool_slot,
 )
 
-ADAM = Principal(id=uuid4(), name="adam", role="member")
-EVE = Principal(id=uuid4(), name="eve", role="member")
+ADAM = Principal(id=uuid4(), name="adam", role="member", is_admin=False)
+EVE = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
+# adam's service account, and a schedule adam owns: each acts for adam.
+ADAM_SA = replace(ADAM, via="sa:ci-nightly")
+ADAM_SCHEDULED = replace(ADAM, via="__scheduler__")
 
 AGENT = Agent(
     id="order-holds",
@@ -93,6 +103,8 @@ class _Connections:
         self.calls: list[tuple[UUID, str | None, str | None]] = []
         self.defaults: dict[str, UUID] = {}
         self.asked: list[str] = []
+        # connection id → its disabled owner
+        self.disabled: dict[UUID, str] = {}
 
     def default(self, owner: Principal) -> Any:
         self.asked.append(owner.name)
@@ -106,6 +118,8 @@ class _Connections:
         agent_id: str | None = None,
         run_id: str | None = None,
     ) -> Any:
+        if connection_id in self.disabled:
+            raise OwnerDisabled(self.disabled[connection_id], "prod-ro")
         self.calls.append((connection_id, agent_id, run_id))
         return SimpleNamespace(connection_id=connection_id)
 
@@ -121,14 +135,6 @@ class _Engine:
         yield SimpleNamespace(execute=self.statements.append)
 
 
-class _Principals:
-    def __init__(self, *principals: Principal) -> None:
-        self.by_name = {p.name: p for p in principals}
-
-    def get(self, name: str) -> Principal | None:
-        return self.by_name.get(name)
-
-
 @contextmanager
 def _as(principal: Principal) -> Iterator[None]:
     """Run inside a request the auth middleware resolved to ``principal``."""
@@ -140,7 +146,11 @@ def _as(principal: Principal) -> Iterator[None]:
 
 
 @pytest.fixture
-def wired(monkeypatch: pytest.MonkeyPatch) -> tuple[UUID, _Connections, _Engine]:
+def wired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[UUID, _Connections, _Engine]]:
+    """The runtime's services as fakes, inside a request adam makes (a test
+    names another caller with ``_as``)."""
     release = uuid4()
     connections = _Connections()
     engine = _Engine()
@@ -148,12 +158,10 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> tuple[UUID, _Connections, _Engine]
     monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: bindings)
     monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [])
     monkeypatch.setattr(resolve_mod, "get_connections_service", lambda: connections)
-    monkeypatch.setattr(
-        resolve_mod, "get_principal_service", lambda: _Principals(ADAM, EVE)
-    )
     monkeypatch.setattr(resolve_mod, "get_engine", lambda: engine)
     monkeypatch.setattr(resolve_mod, "_last_touched", {})
-    return release, connections, engine
+    with _as(ADAM):
+        yield release, connections, engine
 
 
 def test_resolves_the_connection_bound_to_the_tools_slot(
@@ -209,7 +217,7 @@ def test_someone_elses_agent_never_runs_on_your_default(
 ) -> None:
     _, connections, _ = wired
     connections.defaults["eve"] = uuid4()
-    with pytest.raises(UnboundProfile) as info:
+    with _as(EVE), pytest.raises(UnboundProfile) as info:
         resolve_target(AGENT, "list_holds", user_id="eve")
     assert str(info.value) == (
         "order-holds: profile 'inspect' is not bound. Your default connection "
@@ -279,26 +287,97 @@ def test_scheduled_runs_never_use_a_default(
     assert connections.asked == [] and connections.calls == []
 
 
-def test_the_caller_is_the_principal_the_runs_user_id_names(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_scheduled_run_of_an_owned_schedule_never_uses_a_default(
+    wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
-    lookups: list[str] = []
+    """The caller is the schedule's owner, acting through the scheduler."""
+    _, connections, _ = wired
+    connections.defaults["adam"] = uuid4()
+    with _as(ADAM_SCHEDULED), pytest.raises(UnboundProfile, match="Scheduled runs"):
+        resolve_target(AGENT, "list_holds", user_id="adam")
+    assert connections.asked == [] and connections.calls == []
 
-    class _Lookup(_Principals):
-        def get(self, name: str) -> Principal | None:
-            lookups.append(name)
-            return super().get(name)
 
-    monkeypatch.setattr(resolve_mod, "get_principal_service", lambda: _Lookup(EVE))
+def test_a_service_account_runs_on_its_owners_default(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    """agno stamps the run with ``sa:<name>``; the account acts for adam, so
+    adam's default runs the agent adam applied."""
+    _, connections, _ = wired
+    mine = connections.defaults["adam"] = uuid4()
+    with _as(ADAM_SA):
+        resolved = resolve_target(AGENT, "list_holds", user_id="sa:ci-nightly")
+    assert (resolved.target.connection_id, resolved.via) == (mine, "default")
+    assert connections.asked == ["adam"]
+
+
+def test_a_binding_on_a_disabled_owners_connection_refuses(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    release, connections, _ = wired
+    connections.disabled[release] = "bob"
+    connections.defaults["adam"] = uuid4()
+    with pytest.raises(ConnectionOwnerDisabled) as info:
+        resolve_target(AGENT, "release_hold", user_id="adam")
+    # Surfaced like an unbound slot; the default does not step in.
+    assert isinstance(info.value, UnboundProfile)
+    assert (info.value.agent_id, info.value.slot, info.value.owner) == (
+        "order-holds",
+        "release",
+        "bob",
+    )
+    assert str(info.value) == (
+        "order-holds: profile 'release' is bound to bob's connection prod-ro, "
+        "and bob is disabled (connection_owner_disabled). Rebind it: "
+        "ixora agents bind order-holds release=<connection>"
+    )
+    assert connections.calls == []
+
+
+def test_the_caller_is_the_requests_principal_when_the_run_names_it() -> None:
     with _as(ADAM):
-        assert run_caller("adam") is ADAM  # the request's own principal
-        assert lookups == []
-        assert run_caller("eve") == EVE
-        assert run_caller("ghost") is None  # unknown or disabled
+        assert run_caller("adam") is ADAM
+        assert run_caller("eve") is None  # names someone else: no default is lent
         assert run_caller(None) is None
-    assert run_caller("eve") == EVE  # no request context: looked up
+    assert run_caller("eve") is None  # no request principal: a WebSocket run
     with _as(SCHEDULER_PRINCIPAL):
         assert run_caller("adam") is None
+    with _as(ADAM_SCHEDULED):
+        assert run_caller("adam") is None
+
+
+def test_a_service_accounts_run_is_its_owners() -> None:
+    """``sa:<name>`` names the request's caller through ``via``; outside that
+    request it names no one."""
+    with _as(ADAM_SA):
+        assert run_caller("sa:ci-nightly") is ADAM_SA
+        assert run_caller("adam") is ADAM_SA
+        assert run_caller("sa:other") is None
+    assert run_caller("sa:ci-nightly") is None
+
+
+@pytest.mark.parametrize("caller", [None, replace(ADAM, is_admin=True)])
+def test_a_run_naming_another_user_never_runs_on_their_default(
+    wired: tuple[UUID, _Connections, _Engine],
+    monkeypatch: pytest.MonkeyPatch,
+    caller: Principal | None,
+) -> None:
+    """An admin's workflow WebSocket may name any ``user_id``; the caller
+    middleware sets no principal there. Neither that nor an admin request
+    naming eve lends eve's default to a code agent, though eve exists."""
+    _, connections, _ = wired
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: EVE)
+    monkeypatch.setattr(resolve_mod, "code_components", lambda agent_id: [object()])
+    monkeypatch.setattr(resolve_mod, "stored_component_exists", lambda agent_id: False)
+    connections.defaults["eve"] = uuid4()
+    code_agent = SimpleNamespace(id="ibmi-agent", dependencies=None)
+    token = current_principal.set(caller)
+    try:
+        with pytest.raises(UnboundProfile):
+            resolve_target(code_agent, None, user_id="eve")
+    finally:
+        current_principal.reset(token)
+    assert connections.asked == [] and connections.calls == []
 
 
 def test_the_caller_is_always_local_without_auth(

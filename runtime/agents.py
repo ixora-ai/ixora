@@ -18,6 +18,12 @@ The load also stamps the principal who applied the loaded version
 *covered* for a principal — its unbound slots may run on that principal's
 default connection — when it is code-defined, or when that principal applied
 the definition that runs (:func:`covered`).
+
+An agent's *owner* is agno's ``components.user_id``: who created it (manifest
+apply stamps the creator). Changing a stored agent — apply, rollback, its
+default model — follows agno's rule (:func:`require_owner`): its owner or an
+admin. A code-defined agent, and a stored one with no owner, change only by
+an admin.
 """
 
 from __future__ import annotations
@@ -151,6 +157,31 @@ def _walk(nodes: Iterable[Any], seen: set[int]) -> Iterator[Agent | Team]:
                 yield from _walk([child], seen)
 
 
+class NotAgentOwner(PermissionError):
+    """Only the agent's owner or an admin may change it (HTTP 403 ``not_agent_owner``)."""
+
+
+def require_owner(agent_id: str, owner: str | None, scoped_user_id: str | None) -> None:
+    """Refuse a change to the agent unless the caller owns it: agno's
+    ``_require_write_ownership`` rule, answered as :class:`NotAgentOwner`.
+
+    ``scoped_user_id`` is agno's ``get_scoped_user_id(request)``: ``None`` for
+    an admin (or with user isolation off), who may change any agent; else the
+    caller's identity (``sa:<name>`` for a service account). An agent with no
+    owner — code-defined, or stored without one — is shared: admin-only.
+    """
+    if scoped_user_id is None:
+        return
+    if owner is None:
+        raise NotAgentOwner(
+            f"{agent_id} is shared (it has no owner): only an admin may change it"
+        )
+    if owner != scoped_user_id:
+        raise NotAgentOwner(
+            f"{agent_id} is owned by {owner}: only {owner} or an admin may change it"
+        )
+
+
 @dataclass(frozen=True)
 class StoredAgent:
     """A stored agent component and the config version that runs."""
@@ -162,6 +193,8 @@ class StoredAgent:
     config: dict[str, Any]
     # ``metadata.ixora`` written by manifest apply ({} for Studio agents).
     ixora: dict[str, Any]
+    # agno's ``components.user_id``: who created it; ``None`` when shared.
+    owner: str | None = None
 
     @property
     def from_manifest(self) -> bool:
@@ -204,6 +237,7 @@ def stored_agent(agent_id: str) -> StoredAgent | None:
         label=row.get("label"),
         config=config,
         ixora=ixora_metadata(config, component.get("metadata")),
+        owner=component.get("user_id"),
     )
 
 

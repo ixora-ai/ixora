@@ -16,6 +16,19 @@ and HITL continuation are NOT re-implemented here: agno 2.8's built-in
 ``cancel_run`` and ``continue_run`` tools cover both, and the kickoff
 payloads return the ``session_id`` + component id they require.
 
+agno gates only its built-in tools; a custom tool gets no scope or ownership
+check. These tools therefore apply the built-ins' gates themselves, through
+agno's own helpers, against the REST route each call stands for:
+
+- the kickoffs require the scopes of ``POST /{agents|teams}/{id}/runs``
+  (``agents:run`` / ``teams:run``, per-resource forms included), run a
+  per-request copy of the component, mint a ``session_id`` when none is
+  given, and refuse a session another user owns;
+- the polls require the scopes of ``GET /{agents|teams}/{id}/runs/{run_id}``
+  (the read scope, and the run scope agno's route also demands), and load
+  the run as the caller: a caller scoped by user isolation reads only their
+  own sessions.
+
 ``MCPServerConfig`` must be built before ``AgentOS`` is constructed, but the
 tools need the constructed instance to resolve agents and teams — so
 :func:`build_async_tools` returns closures over a holder plus a binder the
@@ -26,11 +39,18 @@ routing to the right OS.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from agno.agent import Agent
+from agno.db.base import SessionType
+from agno.os.mcp import (
+    _assert_session_writable_mcp,
+    _require_tool_scopes,
+    _resolve_run_component,
+    _scoped_caller_user_id,
+    _session_id_or_new,
+)
 from agno.os.mcp_results import trimmed_structured_content
-from agno.os.utils import get_agent_by_id, get_team_by_id
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
 from agno.team import Team
@@ -102,16 +122,7 @@ def build_async_tools() -> Tuple[List[Callable[..., Any]], Callable[["AgentOS"],
         or, if the run pauses for tool confirmation, the pending requirements to
         resolve via the continue_run tool. Designed for MCP clients whose
         per-call timeout is shorter than a typical agent run."""
-        agent = get_agent_by_id(agent_id, _os().agents)
-        if agent is None or not isinstance(agent, Agent):
-            raise ValueError(f"Agent {agent_id!r} not found")
-
-        run: RunOutput = await agent.arun(  # type: ignore[misc]
-            message,
-            user_id=user_id,
-            session_id=session_id,
-            background=True,
-        )
+        run = await _kickoff(_os(), "agent", agent_id, message, user_id, session_id)
         return {
             "run_id": run.run_id,
             "session_id": run.session_id,
@@ -131,16 +142,7 @@ def build_async_tools() -> Tuple[List[Callable[..., Any]], Callable[["AgentOS"],
         Use get_run_status to poll and get_run_result to fetch the final output
         (or the pending confirmation requirements when PAUSED). Teams coordinate
         multiple agents and typically run longer than single agents."""
-        team = get_team_by_id(team_id, _os().teams)
-        if team is None or not isinstance(team, Team):
-            raise ValueError(f"Team {team_id!r} not found")
-
-        run = await team.arun(  # type: ignore[misc]
-            message,
-            user_id=user_id,
-            session_id=session_id,
-            background=True,
-        )
+        run = await _kickoff(_os(), "team", team_id, message, user_id, session_id)
         return {
             "run_id": run.run_id,
             "session_id": run.session_id,
@@ -217,6 +219,49 @@ def build_async_tools() -> Tuple[List[Callable[..., Any]], Callable[["AgentOS"],
     return [run_agent_async, run_team_async, get_run_status, get_run_result], bind
 
 
+_Kind = Tuple[Literal["agents", "teams"], type[Agent] | type[Team], SessionType]
+_KINDS: Dict[str, _Kind] = {
+    "agent": ("agents", Agent, SessionType.AGENT),
+    "team": ("teams", Team, SessionType.TEAM),
+}
+
+
+def _kind(component_type: str) -> _Kind:
+    kind = _KINDS.get(component_type)
+    if kind is None:
+        raise ValueError(
+            f"component_type must be 'agent' or 'team', got {component_type!r}"
+        )
+    return kind
+
+
+async def _kickoff(
+    os: "AgentOS",
+    component_type: str,
+    component_id: str,
+    message: str,
+    user_id: Optional[str],
+    session_id: Optional[str],
+) -> RunOutput:
+    """Start a background run on a per-request copy, gated as agno's
+    ``run_agent`` / ``run_team`` tools gate theirs."""
+    route, cls, session_type = _kind(component_type)
+    _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
+    component = await _resolve_run_component(
+        os, route, component_id, user_id=user_id, session_id=session_id
+    )
+    if not isinstance(component, cls):
+        raise ValueError(
+            f"{component_type.capitalize()} {component_id!r} cannot run in the background"
+        )
+    session_id = _session_id_or_new(session_id)
+    await _assert_session_writable_mcp(os, component, session_id, user_id, session_type)
+    run = await component.arun(
+        message, user_id=user_id, session_id=session_id, background=True
+    )
+    return run  # type: ignore[return-value]
+
+
 async def _load_run(
     os: "AgentOS",
     run_id: str,
@@ -224,22 +269,26 @@ async def _load_run(
     component_type: str,
     component_id: str,
 ) -> RunOutput:
-    """Resolve the component, load its RunOutput by (run_id, session_id)."""
-    if component_type == "agent":
-        agent = get_agent_by_id(component_id, os.agents)
-        if agent is None or not isinstance(agent, Agent):
-            raise ValueError(f"Agent {component_id!r} not found")
-        run = await agent.aget_run_output(run_id=run_id, session_id=session_id)
-    elif component_type == "team":
-        team = get_team_by_id(component_id, os.teams)
-        if team is None or not isinstance(team, Team):
-            raise ValueError(f"Team {component_id!r} not found")
-        run = await team.aget_run_output(run_id=run_id, session_id=session_id)  # type: ignore[assignment]
-    else:
-        raise ValueError(
-            f"component_type must be 'agent' or 'team', got {component_type!r}"
-        )
-
+    """Load a run's RunOutput by (run_id, session_id), as the caller may see it."""
+    route, cls, _ = _kind(component_type)
+    # agno's REST poll needs both: the route map's read scope and the route's
+    # own run-scope dependency.
+    _require_tool_scopes("GET", f"/{route}/{component_id}/runs/{run_id}")
+    _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
+    component = await _resolve_run_component(
+        os,
+        route,
+        component_id,
+        user_id=None,
+        session_id=session_id,
+        strict=False,
+        published_only=False,
+    )
+    if not isinstance(component, cls):
+        raise ValueError(f"{component_type.capitalize()} {component_id!r} not found")
+    run = await component.aget_run_output(
+        run_id=run_id, session_id=session_id, user_id=_scoped_caller_user_id()
+    )
     if run is None:
         raise ValueError(
             f"Run {run_id!r} not found in session {session_id!r} for {component_type} {component_id!r}"

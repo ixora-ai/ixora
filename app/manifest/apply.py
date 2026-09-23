@@ -5,15 +5,20 @@ Both run one pipeline; diff stops before the write:
 1. compile the bundle;
 2. load the agent's current published version (409 when the id belongs to a
    code-defined agent, an archived component, or one no manifest defined);
-3. ``expected_version`` given and not current → 409;
-4. same digest as the current version → ``unchanged``;
-5. apply writes a new published version through agno's component store, with
+3. apply to an agent that exists: the caller must own it or be an admin, as
+   agno's own component routes require (403 ``not_agent_owner``;
+   :func:`runtime.agents.require_owner`);
+4. ``expected_version`` given and not current → 409;
+5. same digest as the current version → ``unchanged``;
+6. apply writes a new published version through agno's component store, with
    the git ref as its label (unless another version holds it), the commit as
    its notes, and the applier's name in its stamp (``metadata.ixora.
    applied_by``: not part of the digest, so an identical re-apply by someone
-   else is ``unchanged`` and keeps the author);
-6. classify the changes against the current definition;
-7. report the unbound slots, static checks of the slots' tools, and — for
+   else is ``unchanged`` and keeps the author). The first apply makes the
+   creator the component's owner (agno's ``user_id``): the person's name, or
+   ``sa:<name>`` for a service account;
+7. classify the changes against the current definition;
+8. report the unbound slots, static checks of the slots' tools, and — for
    slots whose authority changed, and on the first apply — authority findings
    from the connection's user profile.
 
@@ -61,6 +66,7 @@ from runtime.agents import (
     definition_surface,
     is_manifest_managed,
     ixora_metadata,
+    require_owner,
 )
 from runtime.authority import check_slots
 from runtime.bindings import bind_command, get_bindings_service
@@ -101,6 +107,8 @@ class _Current:
     # The surface of the version that runs now, and who applied it.
     surface: str | None = None
     applied_by: str | None = None
+    # agno's ``components.user_id``.
+    owner: str | None = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +167,7 @@ def _load_current(db: Any, agent_id: str) -> _Current:
         labels=labels,
         surface=definition_surface(config),
         applied_by=stamp.get("applied_by"),
+        owner=component.get("user_id"),
     )
 
 
@@ -169,6 +178,7 @@ def _write(
     label: str | None,
     notes: str | None,
     applied_by: str,
+    creator: str | None,
 ) -> int:
     metadata = compiled.config["metadata"]
     stamp = {**metadata["ixora"], "applied_by": applied_by}
@@ -185,6 +195,7 @@ def _write(
                 label=label,
                 stage="published",
                 notes=notes,
+                user_id=creator,
             )
         else:
             row = db.upsert_config(
@@ -203,10 +214,17 @@ def _write(
 
 
 def _decide(
-    compiled: Compiled, bundle: Bundle, principal: Principal, write: bool
+    compiled: Compiled,
+    bundle: Bundle,
+    principal: Principal,
+    write: bool,
+    scoped_user_id: str | None,
+    creator: str | None,
 ) -> _Outcome:
     db = get_postgres_db()
     current = _load_current(db, compiled.agent_id)
+    if write and current.exists:
+        require_owner(compiled.agent_id, current.owner, scoped_user_id)
     expected = bundle.expected_version
     if expected is not None and expected != current.version:
         actual = (
@@ -234,7 +252,9 @@ def _decide(
     ref = bundle.source.ref
     label = ref if ref and ref not in current.labels else None
     version = (
-        _write(db, compiled, current, label, bundle.source.commit, principal.name)
+        _write(
+            db, compiled, current, label, bundle.source.commit, principal.name, creator
+        )
         if write
         else None
     )
@@ -371,16 +391,24 @@ async def run(
     *,
     write: bool,
     scoped_user_id: str | None = None,
+    creator: str | None = None,
 ) -> ApplyResult:
     """Apply (``write=True``) or diff a bundle as ``principal``.
 
-    Raises :class:`~app.manifest.schema.ManifestError` for an invalid bundle
-    and :class:`ApplyConflict` when the agent cannot take this apply.
+    ``scoped_user_id`` is agno's ``get_scoped_user_id`` for the request
+    (``None`` for an admin); ``creator`` is who owns an agent this apply
+    creates, as agno computes it (the scoped id, else ``request.state.user_id``).
+
+    Raises :class:`~app.manifest.schema.ManifestError` for an invalid bundle,
+    :class:`ApplyConflict` when the agent cannot take this apply, and
+    :class:`~runtime.agents.NotAgentOwner` when the caller may not change it.
     """
     compiled = await asyncio.to_thread(
         compile_bundle, bundle, scoped_user_id=scoped_user_id
     )
-    outcome = await asyncio.to_thread(_decide, compiled, bundle, principal, write)
+    outcome = await asyncio.to_thread(
+        _decide, compiled, bundle, principal, write, scoped_user_id, creator
+    )
     changed = outcome.action != "unchanged"
     wiring = await asyncio.to_thread(
         _wiring, principal, compiled, outcome, resolve=changed

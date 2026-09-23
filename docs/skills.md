@@ -9,7 +9,7 @@ Two tiers, one table:
 | **Builtin** | the repo's `.skills/` tree, seeded at API boot as `builtin` shared rows (`user_id IS NULL`), re-versioned whenever a folder's content hash changes | everyone; names are **reserved** — a push with a builtin name is a 409 |
 | **Uploaded** | `POST /skills` bundles, versioned per `(name, owner)` | the owner, and everyone when the row is shared (`user_id IS NULL`) |
 
-Visibility copies agno's components rules: an unscoped caller (isolation off, or admin) sees and may write every row; a scoped caller sees `user_id IS NULL OR user_id = me`, may delete only owned rows (403 on a shared one) and never sees another owner's row (404). An owned row **shadows** a shared one of the same name. Creates stamp `request.state.user_id` — the caller's principal name, which `IxoraAuthMiddleware` sets (under `IXORA_AUTH=none`, whatever the client sends, often `None`) — exactly like `POST /components`.
+Visibility copies agno's components rules: an unscoped caller (isolation off, or admin) sees and may write every row; a scoped caller sees `user_id IS NULL OR user_id = me`, may delete only owned rows (403 on a shared one) and never sees another owner's row (404). An owned row **shadows** a shared one of the same name. Creates stamp `request.state.user_id` — agno's `user_id` for the caller (the person's name, or `sa:<name>` for a service account), which agno's `AuthMiddleware` sets (under `IXORA_AUTH=none`, whatever the client sends, often `None`) — exactly like `POST /components`.
 
 **Scripts are stored and readable, never executed** by the platform in v1: running uploaded code inside `agentos-api` is not acceptable for remote multi-user stacks, and agno's `get_skill_script(execute=True)` is a plain subprocess in the API process.
 

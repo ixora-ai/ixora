@@ -1,138 +1,461 @@
-"""``/auth`` routes: who am I, and access-token management.
+"""``/auth`` routes: signing in and out, who am I, the scope catalog, and users.
 
-Minting and listing tokens is for admins. A principal may revoke its own tokens;
-an admin may revoke any. A new token is returned once and never again.
+Public (no credential; rate limited per client IP by ``AUTH_RATE_LIMIT``):
+``POST /auth/login``, ``POST /auth/token``, ``POST /auth/logout``. Any caller:
+``GET /auth/me``, ``GET /auth/scopes``, ``POST /auth/login-links`` (people
+only). ``/auth/users*`` need ``users:read`` / ``users:write``, which only admins
+hold; the caller middleware enforces them (:mod:`auth.scopes`).
 
-Refusals: ``authentication_required`` (401), ``admin_required`` (403),
-``principal_conflict`` (409: another role, or disabled), ``token_not_found`` (404).
+Refusals are ``{"detail", "error_id", …}``; the ids are listed in
+``auth/README.md``.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError, ApiRoute
-from auth.dependencies import current_principal, require_admin
+from auth import issuer
+from auth.dependencies import current_principal
 from auth.principals import (
-    DEFAULT_EXPIRY_DAYS,
-    IssuedToken,
+    Binding,
+    Client,
+    KeyKind,
     Principal,
     PrincipalService,
+    Purpose,
     Role,
-    TokenInfo,
+    SignedIn,
+    User,
     get_principal_service,
     validate_principal_name,
 )
+from auth.rate_limit import RateLimiter
+from auth.scopes import catalog
 from connections.service import get_connections_service
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"], route_class=ApiRoute)
 
+# Per client IP on the public routes (AUTH_RATE_LIMIT), and failed password
+# sign-ins per user name. In memory: abuse prevention, not a guarantee.
+_client_limiter = RateLimiter()
+_password_failures = RateLimiter(max_requests=10, window_seconds=15 * 60)
 
-class CurrentToken(BaseModel):
+
+def _rate_limited(request: Request) -> None:
+    ip = request.client.host if request.client else "unknown"
+    allowed, headers = _client_limiter.check(f"ip:{ip}")
+    if not allowed:
+        raise ApiError(429, "rate_limited", "Rate limit exceeded", headers=headers)
+
+
+def _bearer(request: Request) -> str | None:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
+
+
+# --------------------------------------------------------------------------
+# Payloads
+# --------------------------------------------------------------------------
+
+
+class UserRef(BaseModel):
+    name: str
+    role: Role
+
+
+class LoginRequest(BaseModel):
+    """Either ``name`` + ``password``, or ``code`` (+ ``password`` for an invite
+    or reset code)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    password: str | None = None
+    code: str | None = None
+    client: Client = "cli"
+    # Shown in the user's sign-in keys; defaults to the client kind.
+    label: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def _one_way_in(self) -> LoginRequest:
+        if (self.name is None) == (self.code is None):
+            raise ValueError("send either name and password, or code")
+        if self.name is not None and self.password is None:
+            raise ValueError("password is required with name")
+        return self
+
+
+class AccessToken(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int = issuer.ACCESS_TTL_SECONDS
+    user: UserRef
+
+
+class SignInResponse(AccessToken):
+    sign_in_key: str
+    sign_in_key_id: UUID
+    sign_in_key_expires_at: datetime | None
+
+
+class ServiceAccountRef(BaseModel):
+    id: str
+    name: str
+    expires_at: datetime | None
+
+
+class SignInKeyRef(BaseModel):
     id: UUID
+    kind: KeyKind
     label: str
     prefix: str
     expires_at: datetime | None
 
 
 class Me(BaseModel):
+    # agno's user_id: the name, ``sa:<name>``, or ``__scheduler__``.
+    user_id: str
+    # The person: the account's owner for a service account.
     name: str
+    kind: Literal["user", "service_account", "scheduler"]
     role: Role
-    # None when the caller holds no token (IXORA_AUTH=none, the scheduler).
-    token: CurrentToken | None
-    # The name of the caller's default connection, if they have one.
+    scopes: list[str]
+    service_account: ServiceAccountRef | None
+    sign_in_key: SignInKeyRef | None
     default_connection: str | None
 
 
-class CreateToken(BaseModel):
+class ScopeCell(BaseModel):
+    scope: str
+    privileged: bool
+    held: bool
+
+
+class ScopeRow(BaseModel):
+    resource: str
+    actions: dict[str, ScopeCell]
+
+
+class ScopeCatalog(BaseModel):
+    resources: list[ScopeRow]
+
+
+class LoginLink(BaseModel):
+    code: str
+    expires_at: datetime
+
+
+class InviteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    user: str
-    role: Role | None = None
-    label: str = Field(default="cli", min_length=1, max_length=64)
-    # null: the token never expires.
-    expires_in_days: int | None = Field(default=DEFAULT_EXPIRY_DAYS, ge=1, le=3650)
+    name: str
+    role: Role
+    expires_in_hours: int = Field(default=72, ge=1, le=720)
 
-    @field_validator("user")
+    @field_validator("name")
     @classmethod
     def _valid_name(cls, value: str) -> str:
         return validate_principal_name(value)
 
 
+class Invited(BaseModel):
+    name: str
+    role: Role
+    status: Literal["invited"] = "invited"
+    code: str
+    expires_at: datetime
+
+
+class RoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role
+
+
+class RoleChanged(BaseModel):
+    user: User
+    revoked_service_accounts: list[str]
+
+
+class DisabledUser(BaseModel):
+    user: User
+    revoked_sign_in_keys: int
+    revoked_service_accounts: list[str]
+    bindings: list[Binding]
+    connections: list[str]
+    schedule_owners: list[str]
+
+
+class UserOnly(BaseModel):
+    user: User
+
+
+class ResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Default: 72 for a user who is still invited, 24 for an active one.
+    expires_in_hours: int | None = Field(default=None, ge=1, le=720)
+
+
+class CodeIssued(BaseModel):
+    name: str
+    purpose: Purpose
+    code: str
+    expires_at: datetime
+
+
+def _signed_in(signed: SignedIn) -> SignInResponse:
+    return SignInResponse(
+        access_token=issuer.issue(signed.name, signed.role, signed.key_id),
+        user=UserRef(name=signed.name, role=signed.role),
+        sign_in_key=signed.key,
+        sign_in_key_id=signed.key_id,
+        sign_in_key_expires_at=signed.key_expires_at,
+    )
+
+
+def _evict(request: Request, revoked: list[tuple[str, str]]) -> list[str]:
+    """Drop revoked service accounts from agno's verifier cache on this app, so
+    their tokens fail now rather than when the cache entry ages out."""
+    verifier = getattr(request.app.state, "service_account_verifier", None)
+    if verifier is not None:
+        for _, token_hash in revoked:
+            verifier.invalidate(token_hash)
+    return [name for name, _ in revoked]
+
+
+# --------------------------------------------------------------------------
+# Signing in and out (public)
+# --------------------------------------------------------------------------
+
+
+@auth_router.post(
+    "/login", response_model=SignInResponse, dependencies=[Depends(_rate_limited)]
+)
+def login(
+    body: LoginRequest, service: PrincipalService = Depends(get_principal_service)
+) -> SignInResponse:
+    """Sign in with a password or a one-time code; returns a sign-in key (shown
+    once) and a first access token."""
+    label = body.label or body.client
+    if body.code is not None:
+        return _signed_in(
+            service.redeem(body.code, body.password, client=body.client, label=label)
+        )
+    name, password = body.name or "", body.password or ""
+    if _password_failures.full(name):
+        raise ApiError(
+            429,
+            "rate_limited",
+            f"Too many failed sign-ins for {name!r}. Try again in 15 minutes.",
+        )
+    try:
+        signed = service.login(name, password, client=body.client, label=label)
+    except ApiError as exc:
+        if exc.error_id == "invalid_credentials":
+            _password_failures.check(name)
+        raise
+    return _signed_in(signed)
+
+
+@auth_router.post(
+    "/token", response_model=AccessToken, dependencies=[Depends(_rate_limited)]
+)
+def token(
+    request: Request, service: PrincipalService = Depends(get_principal_service)
+) -> AccessToken:
+    """Exchange a sign-in key (``Authorization: Bearer ixp_…``) for a 15-minute
+    access token carrying the user's current role and scopes."""
+    key = _bearer(request)
+    holder = None if key is None else service.exchange(key)
+    if holder is None:
+        raise ApiError(
+            401,
+            "invalid_credentials",
+            "The sign-in key is invalid, revoked, or expired. Sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return AccessToken(
+        access_token=issuer.issue(holder.name, holder.role, holder.key_id),
+        user=UserRef(name=holder.name, role=holder.role),
+    )
+
+
+@auth_router.post("/logout", status_code=204, dependencies=[Depends(_rate_limited)])
+def logout(
+    request: Request, service: PrincipalService = Depends(get_principal_service)
+) -> Response:
+    """Revoke the sign-in key sent as the bearer. Idempotent."""
+    key = _bearer(request)
+    if key is not None:
+        service.logout(key)
+    return Response(status_code=204)
+
+
+# --------------------------------------------------------------------------
+# Any caller
+# --------------------------------------------------------------------------
+
+
 @auth_router.get("/me", response_model=Me)
 def me(
+    request: Request,
     principal: Principal = Depends(current_principal),
     service: PrincipalService = Depends(get_principal_service),
 ) -> Me:
-    token = None
-    if principal.token_id is not None:
-        info = next(
-            (
-                t
-                for t in service.list_tokens(principal_name=principal.name)
-                if t.id == principal.token_id
-            ),
-            None,
+    via = principal.via or ""
+    account_name = via.removeprefix("sa:") if via.startswith("sa:") else None
+    kind: Literal["user", "service_account", "scheduler"] = (
+        "service_account"
+        if account_name is not None
+        else "scheduler"
+        if principal.via
+        else "user"
+    )
+    account = None
+    if account_name is not None:
+        row = service.service_account_owner(account_name)
+        expires = None if row is None else row.expires_at
+        account = ServiceAccountRef(
+            id=principal.credential_id or "",
+            name=account_name,
+            expires_at=None
+            if expires is None
+            else datetime.fromtimestamp(expires, UTC),
         )
+    key = None
+    if kind == "user" and principal.credential_id is not None:
+        info = service.sign_in_key(UUID(principal.credential_id))
         if info is not None:
-            token = CurrentToken(
+            key = SignInKeyRef(
                 id=info.id,
+                kind=info.kind,
                 label=info.label,
                 prefix=info.prefix,
                 expires_at=info.expires_at,
             )
     default = get_connections_service().default(principal)
     return Me(
+        user_id=getattr(request.state, "user_id", None) or principal.name,
         name=principal.name,
+        kind=kind,
         role=principal.role,
-        token=token,
+        scopes=list(getattr(request.state, "scopes", None) or []),
+        service_account=account,
+        sign_in_key=key,
         default_connection=None if default is None else default.name,
     )
 
 
-@auth_router.post("/tokens", response_model=IssuedToken, status_code=201)
-def create_token(
-    body: CreateToken,
-    admin: Principal = Depends(require_admin),
-    service: PrincipalService = Depends(get_principal_service),
-) -> IssuedToken:
-    """Mint a token for ``user``, creating the user (default role member) if new."""
-    try:
-        return service.issue_token(
-            body.user,
-            role=body.role,
-            label=body.label,
-            expires_in_days=body.expires_in_days,
-            created_by=admin,
-        )
-    except ValueError as exc:
-        raise ApiError(409, "principal_conflict", str(exc)) from None
+@auth_router.get("/scopes", response_model=ScopeCatalog)
+def scopes(request: Request) -> ScopeCatalog:
+    """The scope matrix, with the scopes the caller holds (and so may grant)."""
+    rows = catalog(list(getattr(request.state, "scopes", None) or []))
+    return ScopeCatalog.model_validate({"resources": rows})
 
 
-@auth_router.get(
-    "/tokens", response_model=list[TokenInfo], dependencies=[Depends(require_admin)]
-)
-def list_tokens(
-    user: str | None = None,
-    service: PrincipalService = Depends(get_principal_service),
-) -> list[TokenInfo]:
-    """Every token's metadata, or one user's; never a token or its hash."""
-    return service.list_tokens(principal_name=user)
-
-
-@auth_router.delete("/tokens/{token_id}", status_code=204)
-def revoke_token(
-    token_id: UUID,
+@auth_router.post("/login-links", response_model=LoginLink, status_code=201)
+def login_link(
     principal: Principal = Depends(current_principal),
     service: PrincipalService = Depends(get_principal_service),
-) -> Response:
-    allowed = principal.is_admin or any(
-        t.id == token_id for t in service.list_tokens(principal_name=principal.name)
+) -> LoginLink:
+    """A single-use browser sign-in code, valid for 60 seconds (``ixora ui``)."""
+    if principal.via is not None:
+        raise ApiError(403, "people_only", "Only people sign in to the UI")
+    issued = service.login_link(principal)
+    return LoginLink(code=issued.code, expires_at=issued.expires_at)
+
+
+# --------------------------------------------------------------------------
+# Users (users:read / users:write)
+# --------------------------------------------------------------------------
+
+
+@auth_router.get("/users", response_model=list[User])
+def list_users(
+    service: PrincipalService = Depends(get_principal_service),
+) -> list[User]:
+    return service.list_users()
+
+
+@auth_router.post("/users", response_model=Invited, status_code=201)
+def invite(
+    body: InviteRequest,
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
+) -> Invited:
+    """Create an invited user; their one-time code is shown once."""
+    issued = service.invite(
+        body.name, body.role, hours=body.expires_in_hours, created_by=principal.id
     )
-    if not allowed or not service.revoke_token(token_id):
-        raise ApiError(404, "token_not_found", f"No token {token_id}")
-    return Response(status_code=204)
+    return Invited(
+        name=issued.name,
+        role=issued.role,
+        code=issued.code,
+        expires_at=issued.expires_at,
+    )
+
+
+@auth_router.patch("/users/{name}", response_model=RoleChanged)
+def set_role(
+    name: str,
+    body: RoleRequest,
+    request: Request,
+    service: PrincipalService = Depends(get_principal_service),
+) -> RoleChanged:
+    change = service.set_role(name, body.role)
+    return RoleChanged(
+        user=change.user, revoked_service_accounts=_evict(request, change.revoked)
+    )
+
+
+@auth_router.post("/users/{name}:disable", response_model=DisabledUser)
+def disable(
+    name: str,
+    request: Request,
+    service: PrincipalService = Depends(get_principal_service),
+) -> DisabledUser:
+    done = service.disable(name)
+    return DisabledUser(
+        user=done.user,
+        revoked_sign_in_keys=done.revoked_sign_in_keys,
+        revoked_service_accounts=_evict(request, done.revoked),
+        bindings=done.bindings,
+        connections=done.connections,
+        schedule_owners=done.schedule_owners,
+    )
+
+
+@auth_router.post("/users/{name}:enable", response_model=UserOnly)
+def enable(
+    name: str, service: PrincipalService = Depends(get_principal_service)
+) -> UserOnly:
+    return UserOnly(user=service.enable(name))
+
+
+@auth_router.post("/users/{name}:reset", response_model=CodeIssued, status_code=201)
+def reset(
+    name: str,
+    body: ResetRequest | None = None,
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
+) -> CodeIssued:
+    """A new invite code (never activated) or reset code; earlier unused codes
+    stop working."""
+    issued = service.reset(
+        name,
+        hours=None if body is None else body.expires_in_hours,
+        created_by=principal.id,
+    )
+    return CodeIssued(
+        name=issued.name,
+        purpose=issued.purpose,
+        code=issued.code,
+        expires_at=issued.expires_at,
+    )

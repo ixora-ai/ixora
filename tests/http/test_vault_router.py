@@ -1,4 +1,9 @@
-"""``/secrets`` and ``/vault/*``: admin only, write-only values, 503 without a key."""
+"""``/secrets`` and ``/vault/*``: write-only values, 503 without a key, and
+the caller (and what acts for them) in the audit.
+
+Requests authenticate as in token mode (the ``callers`` fixture), so the
+caller middleware's scope map applies: ``vault:*``, held by admins and by
+service accounts granted it."""
 
 from __future__ import annotations
 
@@ -9,11 +14,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 import vault.router as router_mod
-from auth.middleware import IxoraAuthMiddleware
 from auth.principals import Principal
+from tests.http.conftest import Callers
 from vault.errors import VaultError, VaultUnavailable
 from vault.service import SecretRef, VaultStatus
 
@@ -23,7 +27,7 @@ NOW = datetime(2026, 9, 23, tzinfo=UTC)
 class _FakeVault:
     def __init__(self) -> None:
         self.secrets: dict[UUID, tuple[SecretRef, str]] = {}
-        self.actors: list[str | None] = []
+        self.actors: list[tuple[str | None, str | None]] = []
         self.rotate_error: VaultError | None = None
 
     def list(self, *, owner_id: UUID | None, kind: str | None = None) -> list:
@@ -41,6 +45,7 @@ class _FakeVault:
         name: str,
         value: SecretStr,
         actor: str | None = None,
+        via: str | None = None,
     ) -> SecretRef:
         existing = next(
             (r for r in self.list(owner_id=owner_id) if r.name == name), None
@@ -49,32 +54,23 @@ class _FakeVault:
             existing.id if existing else uuid4(), owner_id, kind, name, {}, NOW, NOW
         )
         self.secrets[ref.id] = (ref, value.get_secret_value())
-        self.actors.append(actor)
+        self.actors.append((actor, via))
         return ref
 
-    def delete(self, secret_id: UUID, *, actor: str | None = None) -> None:
+    def delete(
+        self, secret_id: UUID, *, actor: str | None = None, via: str | None = None
+    ) -> None:
         del self.secrets[secret_id]
-        self.actors.append(actor)
+        self.actors.append((actor, via))
 
     def status(self) -> VaultStatus:
         return VaultStatus("aaaa", ["aaaa", "bbbb"], {"bbbb": 1}, 1)
 
-    def rotate(self, *, actor: str | None = None) -> int:
+    def rotate(self, *, actor: str | None = None, via: str | None = None) -> int:
         if self.rotate_error:
             raise self.rotate_error
-        self.actors.append(actor)
+        self.actors.append((actor, via))
         return 1
-
-
-class _AsMember:
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        scope.setdefault("state", {})["principal"] = Principal(
-            id=uuid4(), name="bob", role="member"
-        )
-        await self.app(scope, receive, send)
 
 
 @pytest.fixture
@@ -82,14 +78,25 @@ def fake() -> _FakeVault:
     return _FakeVault()
 
 
-@pytest.fixture
-def client(fake: _FakeVault, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.setattr(router_mod, "get_vault", lambda: fake)
-    monkeypatch.setenv("IXORA_AUTH", "none")
+ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+BOB = Principal(uuid4(), "bob", "member", False, credential_id=str(uuid4()))
+VAULT_SCOPES = ["vault:read", "vault:write", "vault:delete"]
+
+
+def _client(
+    callers: Callers, principal: Principal, scopes: list[str] | None = None
+) -> TestClient:
     app = FastAPI()
     app.include_router(router_mod.vault_router)
-    app.add_middleware(IxoraAuthMiddleware)  # the local admin
-    return TestClient(app)
+    return callers.client(app, principal, scopes)
+
+
+@pytest.fixture
+def client(
+    fake: _FakeVault, monkeypatch: pytest.MonkeyPatch, callers: Callers
+) -> TestClient:
+    monkeypatch.setattr(router_mod, "get_vault", lambda: fake)
+    return _client(callers, ADMIN)
 
 
 def test_put_list_delete_never_return_values(
@@ -121,7 +128,7 @@ def test_put_list_delete_never_return_values(
         "detail": "No instance secret OPENAI_API_KEY",
         "error_id": "secret_not_found",
     }
-    assert fake.actors == ["local", "local", "local"]
+    assert fake.actors == [("admin", None)] * 3
 
 
 @pytest.mark.parametrize("name", ["lowercase", "IXORA_AUTH", "DB_PASS"])
@@ -143,6 +150,7 @@ def test_status_and_rotate(client: TestClient, fake: _FakeVault) -> None:
         "secrets": 1,
     }
     assert client.post("/vault/rotate").json() == {"rotated": 1}
+    assert fake.actors == [("admin", None)]
 
     fake.rotate_error = VaultError("Rotation stopped: secret x failed to decrypt")
     response = client.post("/vault/rotate")
@@ -166,29 +174,71 @@ def test_missing_key_file_is_503(
     }
 
 
-def test_members_are_refused(fake: _FakeVault, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_audit_names_the_person_and_what_acts_for_them(
+    fake: _FakeVault, monkeypatch: pytest.MonkeyPatch, callers: Callers
+) -> None:
+    """An admin's service account holding ``vault:*`` acts for the admin."""
     monkeypatch.setattr(router_mod, "get_vault", lambda: fake)
-    monkeypatch.setenv("IXORA_AUTH", "none")
-    app = FastAPI()
-    app.include_router(router_mod.vault_router)
-    app.add_middleware(_AsMember)
-    client = TestClient(app)
+    deploy_bot = Principal(
+        ADMIN.id,
+        "admin",
+        "admin",
+        False,
+        via="sa:deploy-bot",
+        credential_id=str(uuid4()),
+    )
+    client = _client(callers, deploy_bot, VAULT_SCOPES)
 
-    for method, path in (
+    assert client.put("/secrets/OPENAI_API_KEY", json={"value": "x"}).status_code == 204
+    assert client.post("/vault/rotate").json() == {"rotated": 1}
+    assert client.delete("/secrets/OPENAI_API_KEY").status_code == 204
+    assert fake.actors == [("admin", "sa:deploy-bot")] * 3
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes"),
+    [
+        (BOB, None),
+        # An admin's service account granted something other than vault:*.
+        (
+            Principal(
+                ADMIN.id,
+                "admin",
+                "admin",
+                False,
+                via="sa:reader",
+                credential_id=str(uuid4()),
+            ),
+            ["connections:read"],
+        ),
+    ],
+)
+def test_only_vault_scopes_reach_the_vault(
+    fake: _FakeVault,
+    monkeypatch: pytest.MonkeyPatch,
+    callers: Callers,
+    principal: Principal,
+    scopes: list[str] | None,
+) -> None:
+    monkeypatch.setattr(router_mod, "get_vault", lambda: fake)
+    client = _client(callers, principal, scopes)
+
+    for method, path in [
         ("GET", "/secrets"),
-        ("PUT", "/secrets/OPENAI_API_KEY"),
         ("GET", "/vault/status"),
+        ("PUT", "/secrets/OPENAI_API_KEY"),
         ("POST", "/vault/rotate"),
-    ):
+        ("DELETE", "/secrets/OPENAI_API_KEY"),
+    ]:
         response = client.request(method, path, json={"value": "x"})
-        assert response.status_code == 403
-        assert response.json()["error_id"] == "admin_required"
-    assert fake.secrets == {}
+        assert response.status_code == 403, (method, path)
+        assert response.json()["error_id"] == "insufficient_scope"
+    assert fake.actors == []
 
 
 def test_no_principal_is_401(fake: _FakeVault, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The handler alone, with no auth middleware in front of it."""
     monkeypatch.setattr(router_mod, "get_vault", lambda: fake)
-    monkeypatch.setenv("IXORA_AUTH", "none")
     app = FastAPI()
     app.include_router(router_mod.vault_router)
     response = TestClient(app).get("/secrets")

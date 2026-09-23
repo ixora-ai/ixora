@@ -4,7 +4,8 @@ Rate Limiter
 
 In-memory sliding-window rate limiter using cachetools.
 
-Keyed by client IP and by access token id (``auth.middleware``).
+Keyed by client IP on the public ``/auth`` routes, and by user name for failed
+password attempts (``auth.router``).
 Resets on container restart — this is abuse prevention, not a security guarantee.
 """
 
@@ -70,6 +71,13 @@ class RateLimiter:
             self._requests[key].append(now)
             headers["X-RateLimit-Remaining"] = str(remaining - 1)
             return True, headers
+
+    def full(self, key: str) -> bool:
+        """Whether ``key`` has used up its window, without counting a request."""
+        cutoff = time.monotonic() - self.window_seconds
+        with self._lock:
+            recent = [t for t in self._requests.get(key, ()) if t > cutoff]
+        return len(recent) >= self.max_requests
 
     def cleanup(self) -> None:
         """Remove expired entries. Call periodically if memory is a concern."""

@@ -76,7 +76,16 @@ def test_invalid_names(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["IXORA_AUTH", "IXORA_VAULT_KEY_FILE", "DB_PASS", "DATABASE_URL"]
+    "name",
+    [
+        "IXORA_AUTH",
+        "IXORA_VAULT_KEY_FILE",
+        "DB_PASS",
+        "DATABASE_URL",
+        "JWT_VERIFICATION_KEY",
+        "JWT_JWKS_FILE",
+        "OS_SECURITY_KEY",
+    ],
 )
 def test_names_that_configure_ixora_are_reserved(name: str) -> None:
     with pytest.raises(ValueError, match="configures ixora"):

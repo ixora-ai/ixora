@@ -130,7 +130,16 @@ If boot fails with `ScheduleDuplicateNamesError`, 3.0's per-owner unique schedul
 
 ## Authentication
 
-Every request carries `Authorization: Bearer ixp_…` (`IXORA_AUTH=token`, the default); the token's principal is the caller and agno's `user_id`. `IXORA_AUTH=none` (local development only) runs every request as the built-in `local` admin. Admins mint tokens (`ixora tokens create`); the laptop CLI registers the first admin token by its SHA-256 (`IXORA_ADMIN_TOKEN_SHA256`), and operators without the CLI run `python -m auth mint-admin` in the container.
+With `IXORA_AUTH=token` (the default), people sign in with a password or a one-time code and receive a sign-in key (`ixp_…`), which they exchange at `POST /auth/token` for a 15-minute HS256 access JWT. Machines use agno service accounts (`agno_pat_…`), minted by a person and acting for that person on IBM i. `AgentOS(authorization=True)` verifies both, with signing keys derived from the vault keyring, and enforces agno's route scopes with user isolation on. `IXORA_AUTH=none` (local development only) runs every request as the built-in `local` admin. The laptop CLI registers the admin's bootstrap sign-in key by its SHA-256 (`IXORA_ADMIN_TOKEN_SHA256`); operators without the CLI run `python -m auth invite <name> --role admin` in the container.
+
+Middleware, outermost first:
+
+```
+MCPRouting → TrailingSlash → agno AuthMiddleware → CORS → CallerMiddleware
+  → DefinitionGuard → RunGuard → routes
+```
+
+agno's `AuthMiddleware` verifies the credential and checks agno's route scopes. `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, and guards service-account minting. `restore_wildcard_cors` moves CORS outermost when `CORS_ORIGINS=*`. Under `app/multi_main.py`, the caller middleware and the guards sit on each mounted instance; the parent keeps CORS only.
 
 IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`); only a connection's owner may bind it. A principal's default connection (their first, or `ixora connections default <name>`) fills the unbound slots of the agents they applied and of code-defined agents, for them only. `POST /agents/{id}/runs` for an agent with a slot neither fills is refused with `409 profile_unbound`; scheduled runs use bindings only (`409 bindings_required`).
 
@@ -214,7 +223,7 @@ ixora/
 │       └── deployments/
 │           └── full.yaml               # Deployed component selection
 ├── learning/                           # Learning infrastructure (factory, knowledge, schemas)
-├── auth/                               # Principals, access tokens, auth middleware
+├── auth/                               # Principals, sign-in, access JWTs, caller middleware
 ├── vault/                              # AES-256-GCM secrets, keyring file, audit
 ├── connections/                        # Stored IBM i sign-ons (password in the vault)
 ├── runtime/                            # Bindings, model wiring, target resolution, run guard

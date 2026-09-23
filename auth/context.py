@@ -1,7 +1,7 @@
 """Per-request auth state for code that has no ``Request`` (tools, services).
 
-The auth middleware sets :data:`current_principal` for the life of each
-request; outside a request it is ``None``.
+The caller middleware (:mod:`auth.caller`) sets :data:`current_principal` for
+the life of each request; outside a request it is ``None``.
 """
 
 from __future__ import annotations

@@ -147,7 +147,8 @@ def test_engine(_postgres_url: str) -> Iterator[Engine]:
 _TRUNCATE_TABLES = (
     "ixora_skills",
     "ixora.principals",
-    "ixora.access_tokens",
+    "ixora.sign_in_keys",
+    "ixora.one_time_codes",
     "ixora.vault_secrets",
     "ixora.vault_audit",
     "ixora.connections",

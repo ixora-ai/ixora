@@ -1,4 +1,5 @@
-"""Finish DB-backed agents when agno loads them: skills, model, surface, author.
+"""Finish DB-backed agents when agno loads them: skills, model, surface, author;
+and give one agent run the model it picked.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
 it through a late module-attribute lookup, so one rebinding covers every load
@@ -32,6 +33,13 @@ original builds the agent:
   the session's metadata into that on every run.
 
 A failure in the skills or model step is logged and never breaks the load.
+
+**Per-run model.** A second patch wraps the ``resolve_agent`` the agents
+router calls. It returns a copy of the agent built for the request (a
+``deep_copy`` of a code-defined agent, or a fresh load of a stored one). When
+the run guard set :data:`runtime.models.run_model` for this agent, the copy
+runs that model. The shared and stored agents keep theirs; so does the copy's
+memory manager, which ``deep_copy`` shares with the shared agent.
 """
 
 from __future__ import annotations
@@ -106,4 +114,28 @@ def _install() -> None:
     setattr(storage, sentinel, True)
 
 
+def _install_run_model() -> None:
+    import agno.os.routers.agents.router as agents_router
+    from agno.agent import Agent
+
+    sentinel = "_ixora_run_model_patched"
+    if getattr(agents_router, sentinel, False):
+        return
+
+    original = agents_router.resolve_agent
+
+    async def _patched(agent_id: str, *args: Any, **kwargs: Any) -> Any:
+        from runtime.models import run_model
+
+        agent = await original(agent_id, *args, **kwargs)
+        chosen = run_model.get()
+        if chosen is not None and chosen[0] == agent_id and isinstance(agent, Agent):
+            agent.model = chosen[1]
+        return agent
+
+    agents_router.resolve_agent = _patched  # type: ignore[assignment]
+    setattr(agents_router, sentinel, True)
+
+
 _install()
+_install_run_model()

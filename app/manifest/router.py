@@ -7,15 +7,18 @@
 - ``GET /agents/{id}/versions`` — version history with git source.
 - ``POST /agents/{id}/versions/{version}/current`` — roll back (or forward).
 
-Manifest agents are instance-level components (no owner); any principal may
-apply or roll them back. A binding keeps covering the definition only when its
-connection's owner applies or rolls back to it, or the tool surface is
-unchanged (:mod:`runtime.bindings`). Mounted before AgentOS so these paths win.
+The first apply makes the caller the agent's owner (agno's ``components.
+user_id``); only its owner or an admin may apply to it or roll it back
+(:func:`runtime.agents.require_owner`), and an agent with no owner only an
+admin. A binding keeps covering the definition only when its connection's
+owner applies or rolls back to it, or the tool surface is unchanged
+(:mod:`runtime.bindings`). Mounted before AgentOS so these paths win.
 
-Refusals: ``manifest_invalid`` (400), ``version_conflict`` (409, with
-``current_version``; also ``agent_id_taken`` / ``agent_archived`` for an id
-no manifest may take), ``agent_not_found`` / ``version_not_found`` (404),
-``invalid_version`` (400, a draft or a version pinning an archived member).
+Refusals: ``manifest_invalid`` (400), ``not_agent_owner`` (403),
+``version_conflict`` (409, with ``current_version``; also ``agent_id_taken`` /
+``agent_archived`` for an id no manifest may take), ``agent_not_found`` /
+``version_not_found`` (404), ``invalid_version`` (400, a draft or a version
+pinning an archived member).
 """
 
 from __future__ import annotations
@@ -41,7 +44,12 @@ from app.manifest.schema import (
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from db import get_postgres_db
-from runtime.agents import definition_surface, ixora_metadata
+from runtime.agents import (
+    NotAgentOwner,
+    definition_surface,
+    ixora_metadata,
+    require_owner,
+)
 from runtime.bindings import get_bindings_service
 
 manifest_router = APIRouter(tags=["manifests"], route_class=ApiRoute)
@@ -50,13 +58,18 @@ manifest_router = APIRouter(tags=["manifests"], route_class=ApiRoute)
 async def _run(
     request: Request, body: Bundle, principal: Principal, *, write: bool
 ) -> Any:
+    scoped_user_id = get_scoped_user_id(request)
     try:
         return await run(
             body,
             principal,
             write=write,
-            scoped_user_id=get_scoped_user_id(request),
+            scoped_user_id=scoped_user_id,
+            # Who owns what the apply creates, as agno's create route stamps it.
+            creator=scoped_user_id or getattr(request.state, "user_id", None),
         )
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from exc
     except ManifestError as exc:
         raise ApiError(400, "manifest_invalid", exc.detail) from exc
     except ApplyConflict as exc:
@@ -132,9 +145,16 @@ async def list_versions(
     return await asyncio.to_thread(_versions, agent_id)
 
 
-def _set_current(agent_id: str, version: int, principal: Principal) -> RollbackResult:
+def _set_current(
+    agent_id: str, version: int, principal: Principal, scoped_user_id: str | None
+) -> RollbackResult:
     db = get_postgres_db()
-    previous = _agent_component(agent_id).get("current_version")
+    component = _agent_component(agent_id)
+    try:
+        require_owner(agent_id, component.get("user_id"), scoped_user_id)
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from exc
+    previous = component.get("current_version")
     try:
         moved = db.set_current_version(agent_id, version)
     except ValueError as exc:  # a draft, or a version pinning an archived child
@@ -165,10 +185,14 @@ def _set_current(agent_id: str, version: int, principal: Principal) -> RollbackR
     response_model=RollbackResult,
 )
 async def set_current_version(
+    request: Request,
     agent_id: str = Path(description="Agent id"),
     version: int = Path(description="Published version to make current"),
     principal: Principal = Depends(current_principal),
 ) -> RollbackResult:
-    """Make a published version current: rollback. Bindings of other
-    principals' connections cover it only if its tool surface is unchanged."""
-    return await asyncio.to_thread(_set_current, agent_id, version, principal)
+    """Make a published version current: rollback, by the agent's owner or an
+    admin. Bindings of other principals' connections cover it only if its
+    tool surface is unchanged."""
+    return await asyncio.to_thread(
+        _set_current, agent_id, version, principal, get_scoped_user_id(request)
+    )

@@ -2,7 +2,7 @@
 
 Runs, before agno loads the component (``POST /{agents|teams|workflows}/{id}/runs``):
 
-- from the scheduler loopback (:data:`auth.middleware.SCHEDULER_PRINCIPAL`):
+- from the scheduler loopback (a principal whose ``via`` is ``__scheduler__``):
   scheduled runs never use a default connection, so every profile slot needs
   a binding in force — of the agent, or of every IBM i agent a code-defined
   team or workflow runs — else 409 ``bindings_required``;
@@ -10,8 +10,15 @@ Runs, before agno loads the component (``POST /{agents|teams|workflows}/{id}/run
   by the caller's default connection (the agent is code-defined, or they
   applied its current version), else 409 ``profile_unbound``. A run that pins
   a version (agno's ``version`` form field) passes: that version's own author
-  and surface decide, at each tool call. The body is read, and replayed to
-  agno, only for a run this would refuse.
+  and surface decide, at each tool call.
+
+An agent run may pick its model (form field ``model``): a model not in the
+instance catalog, or one that cannot be built, is refused with 400
+``model_not_in_catalog`` / ``model_unavailable``. Otherwise the field is taken
+out of the body before agno reads it (agno would pass it on to the agent's
+``arun``), and :data:`runtime.models.run_model` carries the model for the
+request (``app._agent_load`` puts it on agno's per-request copy of the agent).
+An agent run's body is read, and replayed to agno.
 
 Schedules: ``POST /schedules``, and ``PATCH /schedules/{id}`` that sets the
 endpoint or method, are refused with 409 ``bindings_required`` when the
@@ -34,15 +41,15 @@ that actually runs.
 from __future__ import annotations
 
 import re
+from typing import Any
 from urllib.parse import unquote
 
-from agno.db.schemas.scheduler import RUN_ENDPOINT_RE
+from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID, RUN_ENDPOINT_RE
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.asgi import buffered, form_field, json_object
+from app.asgi import buffered, form_field, json_object, without_form_field
 from app.errors import ApiError
-from auth.middleware import SCHEDULER_PRINCIPAL
 from auth.principals import Principal
 from db.session import get_postgres_db
 from runtime.agents import code_ibmi_runners
@@ -52,6 +59,12 @@ from runtime.bindings import (
     get_bindings_service,
     profiles_phrase,
     unbound_slots,
+)
+from runtime.models import (
+    ModelNotInCatalog,
+    ModelUnavailable,
+    catalog_model,
+    run_model,
 )
 
 _RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
@@ -64,6 +77,7 @@ class RunGuardMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         refusal: ApiError | None = None
+        chosen: tuple[str, Any] | None = None
         if scope["type"] == "http":
             method, path = scope["method"], scope["path"]
             runs = _RUNS.search(path) if method == "POST" else None
@@ -74,10 +88,28 @@ class RunGuardMiddleware:
                 refusal = await run_in_threadpool(
                     _run_refusal, kind, component_id, principal
                 )
-                if refusal is not None and principal != SCHEDULER_PRINCIPAL:
+                if kind == "agents":
                     body, receive = await buffered(receive)
-                    if await form_field(scope, body, "version"):
+                    if (
+                        refusal is not None
+                        and not _scheduled(principal)
+                        and await form_field(scope, body, "version")
+                    ):
                         refusal = None
+                    model = await form_field(scope, body, "model")
+                    if model is not None:
+                        scope, receive = without_form_field(
+                            scope, body, "model", receive
+                        )
+                    if model:
+                        try:
+                            built = await run_in_threadpool(catalog_model, model)
+                        except ModelNotInCatalog as exc:
+                            refusal = ApiError(400, "model_not_in_catalog", str(exc))
+                        except ModelUnavailable as exc:
+                            refusal = ApiError(400, "model_unavailable", str(exc))
+                        else:
+                            chosen = (component_id, built)
             elif schedules is not None and (
                 (method == "POST" and schedules["id"] is None)
                 or (method == "PATCH" and schedules["id"] is not None)
@@ -89,7 +121,11 @@ class RunGuardMiddleware:
         if refusal is not None:
             await refusal.response()(scope, receive, send)
             return
-        await self.app(scope, receive, send)
+        reset = run_model.set(chosen)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            run_model.reset(reset)
 
 
 def _principal(scope: Scope) -> Principal | None:
@@ -97,10 +133,14 @@ def _principal(scope: Scope) -> Principal | None:
     return principal if isinstance(principal, Principal) else None
 
 
+def _scheduled(principal: Principal | None) -> bool:
+    return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
+
+
 def _run_refusal(
     kind: str, component_id: str, principal: Principal | None
 ) -> ApiError | None:
-    if principal == SCHEDULER_PRINCIPAL:
+    if _scheduled(principal):
         return _bindings_required(kind, component_id, "Scheduled run refused")
     if kind != "agents":
         return None

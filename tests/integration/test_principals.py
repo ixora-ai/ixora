@@ -1,36 +1,60 @@
-"""Principals and access tokens against real Postgres.
+"""Principals, sign-in keys, one-time codes and the users routes, on Postgres.
 
-The token is stored only as its SHA-256; revoked, expired, and disabled tokens
-do not authenticate (through the service and through the middleware);
-``last_used_at`` is written at most once per five minutes; the bootstrap admin
-and ``python -m auth mint-admin`` produce working admin tokens; the boot step
-is idempotent.
+The service: invites and their redemption, passwords, resets, login links, key
+exchange and logout, the users list, role changes and the disable cascade
+(against agno's real service-account and schedule tables), the bootstrap key,
+and the operator's ``python -m auth invite``. Then the whole stack end to end:
+the ``/auth`` routes and agno's service-account routes behind agno's
+AuthMiddleware and ixora's caller middleware.
 """
 
 from __future__ import annotations
 
-import hashlib
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI, Request
+from agno.db.postgres import PostgresDb
+from agno.db.schemas.scheduler import Schedule
+from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
+from agno.os.routers.service_accounts import get_service_accounts_router
+from agno.os.service_accounts import ServiceAccountVerifier
+from agno.os.settings import AgnoAPISettings
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Table, func, select, text, update
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.engine import Engine
 
 import auth.__main__ as auth_cli
+import auth.caller as caller
+import auth.router as router_mod
+import config
+from app.errors import ApiError
+from auth import issuer
 from auth.bootstrap import bootstrap_auth
-from auth.middleware import IxoraAuthMiddleware
 from auth.principals import (
     LOCAL_PRINCIPAL,
-    Principal,
     PrincipalService,
+    Role,
     generate_token,
     hash_token,
 )
-from db.tables import access_tokens, principals
+from auth.rate_limit import RateLimiter
+from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
+from db.tables import (
+    agent_bindings,
+    connections,
+    one_time_codes,
+    principals,
+    sign_in_keys,
+    vault_secrets,
+)
+
+PASSWORD = "correct horse battery"
 
 
 @pytest.fixture
@@ -38,302 +62,455 @@ def service(bound_engine: Engine) -> PrincipalService:
     return PrincipalService(bound_engine)
 
 
-def _token_row(engine: Engine, token_id: UUID) -> dict[str, Any]:
+@pytest.fixture
+def agno_db(bound_engine: Engine) -> Iterator[PostgresDb]:
+    db = PostgresDb(db_engine=bound_engine)
+    yield db
+    with bound_engine.begin() as conn:
+        for table in (db.service_accounts_table_name, db.schedules_table_name):
+            name = f"{db.db_schema}.{table}"
+            if conn.execute(
+                text("SELECT to_regclass(:t) IS NOT NULL"), {"t": name}
+            ).scalar_one():
+                conn.execute(text(f"DELETE FROM {name}"))
+
+
+def _active(service: PrincipalService, name: str, role: Role = "member") -> str:
+    """``name`` invited and signed in with a password; returns the sign-in key."""
+    code = service.recover(name, role, hours=1).code
+    return service.redeem(code, PASSWORD, client="cli", label="laptop").key
+
+
+def _refusal(call: Callable[[], Any]) -> tuple[int, str]:
+    with pytest.raises(ApiError) as exc:
+        call()
+    return exc.value.status_code, exc.value.error_id
+
+
+def _count(engine: Engine, table: Any, *where: Any) -> int:
     with engine.connect() as conn:
-        row = conn.execute(
-            select(access_tokens).where(access_tokens.c.id == token_id)
-        ).one()
-    return dict(row._mapping)
+        return conn.execute(
+            select(func.count()).select_from(table).where(*where)
+        ).scalar_one()
 
 
-def _count(engine: Engine, table: Table) -> int:
-    with engine.connect() as conn:
-        return conn.execute(select(func.count()).select_from(table)).scalar_one()
-
-
-def _set(engine: Engine, token_id: UUID, **values: Any) -> None:
+def _expire_codes(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(
-            update(access_tokens).where(access_tokens.c.id == token_id).values(**values)
+            update(one_time_codes).values(
+                expires_at=datetime.now(UTC) - timedelta(seconds=1)
+            )
         )
 
 
+def _mint(db: PostgresDb, name: str, owner: str, scopes: list[str]) -> str:
+    from agno.db.schemas.service_accounts import ServiceAccount
+    from agno.os.service_accounts import generate_token as agno_token
+
+    token, token_hash, prefix = agno_token()
+    db.create_service_account(
+        ServiceAccount(
+            id=str(uuid4()),
+            name=name,
+            token_hash=token_hash,
+            token_prefix=prefix,
+            scopes=scopes,
+            user_id=owner,
+            created_by=owner,
+        ).to_dict()
+    )
+    return token_hash
+
+
 # --------------------------------------------------------------------------
-# Issuing
+# Invites, passwords, codes
 # --------------------------------------------------------------------------
 
 
-def test_issue_creates_a_member_and_stores_only_the_hash(
+def test_an_invite_is_redeemed_once_with_a_password(
     service: PrincipalService, bound_engine: Engine
 ) -> None:
-    issued = service.issue_token("bob", label="laptop")
+    invited = service.invite("bob", "member", hours=72, created_by=None)
+    assert invited.code.startswith("ixc_") and invited.purpose == "invite"
+    assert service.list_users()[-1].status == "invited"
 
-    assert issued.user == "bob"
-    assert issued.role == "member"
-    assert issued.prefix == issued.token[:12]
-    row = _token_row(bound_engine, issued.id)
-    assert row["token_hash"] == hashlib.sha256(issued.token.encode()).hexdigest()
-    assert row["prefix"] == issued.prefix
-    assert row["label"] == "laptop"
-    assert issued.token not in str(row.values())
+    # Without a password the code is refused and stays usable.
+    status, error_id = _refusal(
+        lambda: service.redeem(invited.code, None, client="cli", label="x")
+    )
+    assert (status, error_id) == (400, "password_required")
+    assert _refusal(
+        lambda: service.redeem(invited.code, "short", client="cli", label="x")
+    ) == (400, "weak_password")
+
+    signed = service.redeem(invited.code, PASSWORD, client="cli", label="bob-thinkpad")
+
+    assert (signed.name, signed.role) == ("bob", "member")
+    assert signed.key.startswith("ixp_")
+    assert signed.key_expires_at is not None
+    assert (
+        timedelta(days=89)
+        < signed.key_expires_at - datetime.now(UTC)
+        <= timedelta(days=90)
+    )
+    [bob] = [u for u in service.list_users() if u.name == "bob"]
+    assert bob.status == "active" and bob.activated_at is not None
+    assert _refusal(
+        lambda: service.redeem(invited.code, PASSWORD, client="cli", label="x")
+    ) == (400, "invalid_code")
+    # Only hashes are stored.
     with bound_engine.connect() as conn:
-        dumped = conn.execute(
-            text("SELECT string_agg(t::text, ' ') FROM ixora.access_tokens t")
-        ).scalar_one()
-    assert issued.token not in dumped
+        dump = (
+            conn.execute(
+                text(
+                    "SELECT string_agg(k::text, ' ') FROM ixora.sign_in_keys k "
+                    "UNION ALL SELECT string_agg(c::text, ' ') FROM ixora.one_time_codes c"
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert signed.key not in " ".join(dump) and invited.code not in " ".join(dump)
 
 
-def test_expiry_defaults_to_90_days_and_none_never_expires(
+def test_invite_refusals(service: PrincipalService) -> None:
+    service.invite("bob", "member", hours=1, created_by=None)
+
+    assert _refusal(
+        lambda: service.invite("bob", "admin", hours=1, created_by=None)
+    ) == (
+        409,
+        "user_exists",
+    )
+    with pytest.raises(ValueError):
+        service.invite("local", "member", hours=1, created_by=None)
+
+
+def test_expired_and_malformed_codes_are_invalid(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    code = service.invite("bob", "member", hours=1, created_by=None).code
+    _expire_codes(bound_engine)
+
+    for candidate in (code, generate_token("ixc_"), "ixc_typo", generate_token("ixp_")):
+        assert _refusal(
+            lambda c=candidate: service.redeem(c, PASSWORD, client="cli", label="x")
+        ) == (400, "invalid_code")
+
+
+def test_password_login(service: PrincipalService) -> None:
+    _active(service, "bob")
+    service.invite("carol", "member", hours=1, created_by=None)
+
+    signed = service.login("bob", PASSWORD, client="browser", label="browser")
+
+    assert signed.key_expires_at is not None
+    assert signed.key_expires_at - datetime.now(UTC) <= timedelta(days=7)
+    for name, password in [
+        ("bob", "wrong password!"),
+        ("nobody", PASSWORD),
+        ("carol", PASSWORD),
+    ]:
+        assert _refusal(
+            lambda n=name, p=password: service.login(n, p, client="cli", label="x")
+        ) == (401, "invalid_credentials")
+
+
+def test_a_reset_replaces_the_password_and_every_sign_in_key(
     service: PrincipalService,
 ) -> None:
-    before = datetime.now(UTC)
-    default = service.issue_token("bob")
-    never = service.issue_token("bob", expires_in_days=None)
+    old_key = _active(service, "bob")
+    first = service.reset("bob", hours=None, created_by=None)
+    second = service.reset("bob", hours=2, created_by=None)
+    assert first.purpose == second.purpose == "reset"
+    assert second.expires_at - datetime.now(UTC) <= timedelta(hours=2)
 
-    assert default.expires_at is not None
+    # Issuing the second voided the first.
+    assert _refusal(
+        lambda: service.redeem(first.code, "a new password!", client="cli", label="x")
+    ) == (400, "invalid_code")
+    service.redeem(second.code, "a new password!", client="cli", label="x")
+
+    assert service.exchange(old_key) is None
+    assert _refusal(lambda: service.login("bob", PASSWORD, client="cli", label="x"))[
+        1
+    ] == ("invalid_credentials")
+    service.login("bob", "a new password!", client="cli", label="x")
+
+
+def test_a_reset_before_activation_is_an_invite(service: PrincipalService) -> None:
+    service.invite("bob", "member", hours=1, created_by=None)
+
+    again = service.reset("bob", hours=None, created_by=None)
+
+    assert again.purpose == "invite"
     assert (
-        timedelta(days=90)
-        <= default.expires_at - before
-        <= timedelta(days=90, minutes=1)
+        timedelta(hours=71)
+        < again.expires_at - datetime.now(UTC)
+        <= timedelta(hours=72)
     )
-    assert never.expires_at is None
+    assert _refusal(lambda: service.reset("nobody", hours=None, created_by=None)) == (
+        404,
+        "user_not_found",
+    )
 
 
-def test_roles(service: PrincipalService) -> None:
-    root = service.issue_token("root", role="admin")
-    again = service.issue_token("root")  # no role: keeps the existing one
-
-    assert root.role == again.role == "admin"
-    with pytest.raises(ValueError, match="exists with role admin"):
-        service.issue_token("root", role="member")
-    with pytest.raises(ValueError, match="Invalid role"):
-        service.issue_token("eve", role="owner")
-    with pytest.raises(ValueError, match="reserved"):
-        service.issue_token("local", role="admin")
-    with pytest.raises(ValueError, match="Invalid user name"):
-        service.issue_token("Eve")
-    assert service.get("eve") is None
-
-
-def test_created_by_is_recorded(
+def test_a_login_link_needs_no_password_and_lasts_a_minute(
     service: PrincipalService, bound_engine: Engine
 ) -> None:
-    root = service.issue_token("root", role="admin")
-    admin = service.authenticate(root.token)
+    _active(service, "bob")
+    bob = service.get("bob")
+    assert bob is not None
 
-    issued = service.issue_token("bob", created_by=admin)
+    link = service.login_link(bob)
+    assert link.expires_at - datetime.now(UTC) <= timedelta(seconds=60)
+    signed = service.redeem(link.code, None, client="browser", label="browser")
+    assert signed.name == "bob"
 
-    assert admin is not None
-    assert _token_row(bound_engine, issued.id)["created_by"] == admin.id
+    stale = service.login_link(bob)
+    _expire_codes(bound_engine)
+    assert _refusal(
+        lambda: service.redeem(stale.code, None, client="browser", label="x")
+    ) == (400, "invalid_code")
+
+
+def test_exchange_logout_and_session(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    key = _active(service, "bob")
+
+    holder = service.exchange(key)
+    assert holder is not None and (holder.name, holder.role) == ("bob", "member")
+    first = _last_used(bound_engine, holder.key_id)
+    service.exchange(key)
+    assert _last_used(bound_engine, holder.key_id) == first  # at most every 5 min
+    assert service.session("bob", str(holder.key_id)) is not None
+    assert service.session("carol", str(holder.key_id)) is None
+    assert service.session("bob", "not-a-uuid") is None
+
+    service.logout(key)
+    service.logout(key)
+    service.logout("ixp_unknown")
+
+    assert service.exchange(key) is None
+    assert service.session("bob", str(holder.key_id)) is None
+
+
+def _last_used(engine: Engine, key_id: UUID) -> datetime:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(sign_in_keys.c.last_used_at).where(sign_in_keys.c.id == key_id)
+        ).scalar_one()
 
 
 # --------------------------------------------------------------------------
-# Authenticating
+# Users: list, role, disable, enable
 # --------------------------------------------------------------------------
 
 
-def test_authenticate(service: PrincipalService) -> None:
-    issued = service.issue_token("bob")
+def test_the_users_list(service: PrincipalService, agno_db: PostgresDb) -> None:
+    service.ensure_local_principal()
+    _active(service, "admin", "admin")  # signing in counts as the key's use
+    admin_id = service.get("admin").id  # type: ignore[union-attr]
+    service.invite("bob", "member", hours=1, created_by=admin_id)
+    _mint(agno_db, "deploy", "admin", ["agents:run"])
 
-    principal = service.authenticate(issued.token)
+    users = {u.name: u for u in service.list_users()}
 
-    assert principal is not None
-    assert (principal.name, principal.role, principal.token_id) == (
-        "bob",
-        "member",
-        issued.id,
-    )
-    assert service.get("bob") == Principal(principal.id, "bob", "member")
-
-
-def test_unknown_and_mistyped_tokens(service: PrincipalService) -> None:
-    issued = service.issue_token("bob")
-    typo = issued.token[:-1] + ("0" if issued.token[-1] != "0" else "1")
-
-    assert service.authenticate(generate_token()) is None
-    assert service.authenticate(typo) is None
-    assert service.authenticate("") is None
+    assert set(users) == {"admin", "bob"}  # never the local principal
+    assert (users["admin"].status, users["admin"].service_accounts) == ("active", 1)
+    assert users["admin"].last_sign_in_at is not None
+    assert (users["bob"].status, users["bob"].invited_by) == ("invited", "admin")
 
 
-def test_revoked_token(service: PrincipalService, bound_engine: Engine) -> None:
-    issued = service.issue_token("bob")
+def test_a_demotion_revokes_only_the_accounts_beyond_the_member_role(
+    service: PrincipalService, agno_db: PostgresDb
+) -> None:
+    _active(service, "admin", "admin")
+    _active(service, "carol", "admin")
+    wide = _mint(agno_db, "deploy-bot", "carol", ["agents:write"])
+    _mint(agno_db, "reader", "carol", ["agents:read", "agents:order-status:run"])
 
-    assert service.revoke_token(issued.id) is True
-    first = _token_row(bound_engine, issued.id)["revoked_at"]
-    assert service.revoke_token(issued.id) is True  # idempotent
-    assert _token_row(bound_engine, issued.id)["revoked_at"] == first
-    assert service.authenticate(issued.token) is None
-    assert service.revoke_token(uuid4()) is False
+    change = service.set_role("carol", "member")
 
-
-def test_expired_token(service: PrincipalService, bound_engine: Engine) -> None:
-    issued = service.issue_token("bob", expires_in_days=1)
-    _set(bound_engine, issued.id, expires_at=datetime.now(UTC) - timedelta(seconds=1))
-
-    assert service.authenticate(issued.token) is None
+    assert change.user.role == "member"
+    assert change.revoked == [("deploy-bot", wide)]
+    assert _refusal(lambda: service.set_role("admin", "member")) == (409, "last_admin")
+    assert service.set_role("carol", "admin").revoked == []
 
 
-def test_disabled_principal(service: PrincipalService, bound_engine: Engine) -> None:
-    issued = service.issue_token("bob")
+def test_disable_cascades(
+    service: PrincipalService, bound_engine: Engine, agno_db: PostgresDb
+) -> None:
+    _active(service, "admin", "admin")
+    bob_key = _active(service, "bob")
+    service.login("bob", PASSWORD, client="browser", label="browser")
+    pending = service.reset("bob", hours=1, created_by=None)
+    token_hash = _mint(agno_db, "ci-nightly", "bob", ["agents:run"])
+    bob = service.get("bob")
+    assert bob is not None
+    connection_id = _connection(bound_engine, bob.id, "prod-ro")
+    _connection(bound_engine, bob.id, "dev")
     with bound_engine.begin() as conn:
         conn.execute(
-            update(principals)
-            .where(principals.c.name == "bob")
-            .values(disabled_at=func.now())
+            insert(agent_bindings).values(
+                agent_id="ibmi-sysadmin", slot="default", connection_id=connection_id
+            )
+        )
+    for owner in ("bob", "sa:ci-nightly", "carol"):
+        agno_db.create_schedule(
+            Schedule(
+                id=str(uuid4()),
+                name=f"s-{owner}",
+                cron_expr="0 2 * * *",
+                endpoint="/agents/ibmi-sysadmin/runs",
+                user_id=owner,
+            ).to_dict()
         )
 
-    assert service.authenticate(issued.token) is None
-    assert service.get("bob") is None
-    with pytest.raises(ValueError, match="disabled"):
-        service.issue_token("bob")
+    done = service.disable("bob")
 
-
-def test_last_used_is_written_at_most_every_five_minutes(
-    service: PrincipalService, bound_engine: Engine
-) -> None:
-    issued = service.issue_token("bob")
-    assert _token_row(bound_engine, issued.id)["last_used_at"] is None
-
-    service.authenticate(issued.token)
-    first = _token_row(bound_engine, issued.id)["last_used_at"]
-    service.authenticate(issued.token)
-
-    assert first is not None
-    assert _token_row(bound_engine, issued.id)["last_used_at"] == first
-
-    stale = datetime.now(UTC) - timedelta(minutes=5, seconds=1)
-    _set(bound_engine, issued.id, last_used_at=stale)
-    service.authenticate(issued.token)
-
-    assert _token_row(bound_engine, issued.id)["last_used_at"] > stale
-
-
-# --------------------------------------------------------------------------
-# Listing
-# --------------------------------------------------------------------------
-
-
-def test_list_tokens(service: PrincipalService) -> None:
-    root = service.issue_token("root", role="admin", label="a")
-    bob = service.issue_token("bob", label="b")
-    service.revoke_token(bob.id)
-
-    everyone = service.list_tokens()
-    only_bob = service.list_tokens(principal_name="bob")
-
-    assert [(t.id, t.user, t.role) for t in everyone] == [
-        (root.id, "root", "admin"),
-        (bob.id, "bob", "member"),
+    assert done.user.status == "disabled"
+    assert done.revoked_sign_in_keys == 2
+    assert done.revoked == [("ci-nightly", token_hash)]
+    assert [(b.agent_id, b.slot, b.connection) for b in done.bindings] == [
+        ("ibmi-sysadmin", "default", "prod-ro")
     ]
-    assert [t.id for t in only_bob] == [bob.id]
-    assert only_bob[0].revoked_at is not None
-    assert service.list_tokens(principal_name="nobody") == []
+    assert done.connections == ["dev", "prod-ro"]
+    assert done.schedule_owners == ["bob", "sa:ci-nightly"]
+    assert service.exchange(bob_key) is None
+    assert service.get("bob") is None
+    assert _refusal(
+        lambda: service.redeem(pending.code, "a new password!", client="cli", label="x")
+    ) == (400, "invalid_code")
+    assert _refusal(lambda: service.login("bob", PASSWORD, client="cli", label="x"))[
+        1
+    ] == ("invalid_credentials")
 
-
-# --------------------------------------------------------------------------
-# Through the middleware
-# --------------------------------------------------------------------------
-
-
-@pytest.fixture
-def client(bound_engine: Engine) -> TestClient:
-    app = FastAPI()
-
-    @app.get("/protected")
-    def _protected(request: Request) -> dict[str, Any]:
-        return {"user_id": request.state.user_id}
-
-    app.add_middleware(IxoraAuthMiddleware)
-    return TestClient(app)
-
-
-def test_middleware_refuses_revoked_and_expired_tokens(
-    client: TestClient, service: PrincipalService, bound_engine: Engine
-) -> None:
-    live = service.issue_token("bob")
-    revoked = service.issue_token("bob")
-    expired = service.issue_token("bob")
-    service.revoke_token(revoked.id)
-    _set(bound_engine, expired.id, expires_at=datetime.now(UTC) - timedelta(days=1))
-
-    ok = client.get("/protected", headers={"Authorization": f"Bearer {live.token}"})
-
-    assert ok.status_code == 200
-    assert ok.json()["user_id"] == "bob"
-    for token in (revoked.token, expired.token, generate_token()):
-        response = client.get(
-            "/protected", headers={"Authorization": f"Bearer {token}"}
-        )
-        assert response.status_code == 401
-
-
-# --------------------------------------------------------------------------
-# Boot and operator bootstrap
-# --------------------------------------------------------------------------
-
-
-def test_bootstrap_admin_is_idempotent(
-    service: PrincipalService, bound_engine: Engine
-) -> None:
-    token = generate_token()  # what the laptop CLI generates; only the hash is sent
-
-    service.ensure_bootstrap_admin(hash_token(token))
-    service.ensure_bootstrap_admin(hash_token(token))
-
-    principal = service.authenticate(token)
-    assert principal is not None
-    assert (principal.name, principal.role) == ("admin", "admin")
-    [info] = service.list_tokens(principal_name="admin")
-    assert (info.label, info.prefix, info.expires_at) == ("bootstrap", "ixp_", None)
-    assert _count(bound_engine, principals) == 1
-    assert _count(bound_engine, access_tokens) == 1
-
-
-def test_a_revoked_bootstrap_token_stays_revoked(service: PrincipalService) -> None:
-    token = generate_token()
-    service.ensure_bootstrap_admin(hash_token(token))
-    [info] = service.list_tokens(principal_name="admin")
-    service.revoke_token(info.id)
-
-    service.ensure_bootstrap_admin(hash_token(token))
-
-    assert service.authenticate(token) is None
-
-
-def test_a_new_bootstrap_hash_revokes_the_earlier_bootstrap_token(
-    service: PrincipalService, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A reinstall generates a new admin token; the old one must stop working."""
-    old, new = generate_token(), generate_token()
-    service.ensure_bootstrap_admin(hash_token(old))
-    minted = service.issue_token(
-        "admin", role="admin", label="mint-admin", expires_in_days=None
+    again = service.disable("bob")  # idempotent
+    assert (again.revoked_sign_in_keys, again.revoked) == (0, [])
+    assert _refusal(lambda: service.reset("bob", hours=None, created_by=None)) == (
+        409,
+        "user_disabled",
     )
 
+    # Enabling restores the account, not its credentials.
+    assert service.enable("bob").status == "active"
+    assert service.exchange(bob_key) is None
+    assert service.reset("bob", hours=None, created_by=None).purpose == "reset"
+
+
+def test_the_last_admin_cannot_be_disabled(service: PrincipalService) -> None:
+    _active(service, "admin", "admin")
+    service.invite("next", "admin", hours=1, created_by=None)  # not yet active
+
+    assert _refusal(lambda: service.disable("admin")) == (409, "last_admin")
+    assert _refusal(lambda: service.disable("nobody")) == (404, "user_not_found")
+
+
+def _connection(engine: Engine, owner_id: UUID, name: str) -> UUID:
+    secret_id, connection_id = uuid4(), uuid4()
+    with engine.begin() as tx:
+        tx.execute(
+            insert(vault_secrets).values(
+                id=secret_id,
+                owner_id=owner_id,
+                kind="connection.password",
+                name=str(connection_id),
+                ciphertext=b"sealed",
+                key_id="k1",
+            )
+        )
+        tx.execute(
+            insert(connections).values(
+                id=connection_id,
+                owner_id=owner_id,
+                name=name,
+                host="acmedev.example.com",
+                user_profile="DEVUSER",
+                options={"access": "read call"},
+                tls_fingerprint="sha256:" + "a" * 64,
+                password_secret_id=secret_id,
+            )
+        )
+    return connection_id
+
+
+# --------------------------------------------------------------------------
+# Boot and operator recovery
+# --------------------------------------------------------------------------
+
+
+def test_bootstrap_key_is_idempotent_and_replaces_an_earlier_one(
+    service: PrincipalService, bound_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    old, new = generate_token(), generate_token()
+
+    service.ensure_bootstrap_admin(hash_token(old))
+    service.ensure_bootstrap_admin(hash_token(old))
+    holder = service.exchange(old)
+    assert holder is not None and (holder.name, holder.role) == ("admin", "admin")
+    assert [u.status for u in service.list_users()] == ["active"]
+    assert service.sign_in_key(holder.key_id).prefix == "ixp_"  # type: ignore[union-attr]
+
     with caplog.at_level("WARNING", logger="auth.principals"):
         service.ensure_bootstrap_admin(hash_token(new))
+    assert service.exchange(old) is None
+    assert service.exchange(new) is not None
+    assert "Revoked 1 earlier bootstrap key(s) of admin" in caplog.text
+    assert _count(bound_engine, sign_in_keys) == 2
 
-    assert service.authenticate(old) is None
-    assert service.authenticate(new) is not None
-    # Only bootstrap tokens are replaced: a minted admin token stays.
-    assert service.authenticate(minted.token) is not None
-    assert "Revoked 1 earlier bootstrap token(s) of admin" in caplog.text
 
-    # Booting again with the same hash revokes nothing more.
-    caplog.clear()
+def test_a_revoked_bootstrap_key_stays_revoked(service: PrincipalService) -> None:
+    key = generate_token()
+    service.ensure_bootstrap_admin(hash_token(key))
+    service.logout(key)
+
+    service.ensure_bootstrap_admin(hash_token(key))
+
+    assert service.exchange(key) is None
+
+
+def test_a_signed_in_key_as_the_bootstrap_hash_changes_nothing(
+    service: PrincipalService, caplog: pytest.LogCaptureFixture
+) -> None:
+    # `ixora login` on a stack instance stores its key where the bootstrap key
+    # was, and the next `stack start` passes that key's hash.
+    bootstrap = generate_token()
+    service.ensure_bootstrap_admin(hash_token(bootstrap))
+    bob_key = _active(service, "bob")
+
     with caplog.at_level("WARNING", logger="auth.principals"):
-        service.ensure_bootstrap_admin(hash_token(new))
-    assert "Revoked" not in caplog.text
-    assert service.authenticate(new) is not None
+        service.ensure_bootstrap_admin(hash_token(bob_key))
+
+    admin, bob = service.exchange(bootstrap), service.exchange(bob_key)
+    assert admin is not None and admin.name == "admin"
+    assert bob is not None and (bob.name, bob.role) == ("bob", "member")
+    assert "names a cli sign-in key" in caplog.text
 
 
-def test_bootstrap_admin_refuses_a_member_named_admin(
+def test_the_bootstrap_key_refuses_a_member_named_admin(
     service: PrincipalService,
 ) -> None:
-    service.issue_token("admin")
+    service.invite("admin", "member", hours=1, created_by=None)
 
-    with pytest.raises(ValueError, match="exists with role member"):
+    with pytest.raises(ValueError, match="not an enabled admin"):
         service.ensure_bootstrap_admin(hash_token(generate_token()))
+
+
+def test_admin_can_sign_in(service: PrincipalService, bound_engine: Engine) -> None:
+    assert service.admin_can_sign_in() is False
+    service.ensure_local_principal()
+    service.invite("bob", "member", hours=1, created_by=None)
+    assert service.admin_can_sign_in() is False
+
+    service.invite("ops", "admin", hours=1, created_by=None)
+    assert service.admin_can_sign_in() is True  # an unused invite
+    _expire_codes(bound_engine)
+    assert service.admin_can_sign_in() is False
+
+    _active(service, "root", "admin")
+    assert service.admin_can_sign_in() is True  # a password
 
 
 def test_local_principal_is_idempotent(
@@ -347,94 +524,214 @@ def test_local_principal_is_idempotent(
 
 
 def test_bootstrap_auth(
-    monkeypatch: pytest.MonkeyPatch, service: PrincipalService, bound_engine: Engine
-) -> None:
-    token = generate_token()
-    monkeypatch.setenv("IXORA_AUTH", "none")
-    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", hash_token(token).upper())
-
-    bootstrap_auth()
-    bootstrap_auth()
-
-    assert service.get("local") == LOCAL_PRINCIPAL
-    admin = service.authenticate(token)
-    assert admin is not None and admin.is_admin
-    assert _count(bound_engine, principals) == 2
-    assert _count(bound_engine, access_tokens) == 1
-
-
-def test_bootstrap_auth_in_token_mode_without_a_hash_creates_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-    bound_engine: Engine,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    monkeypatch.setenv("IXORA_AUTH", "token")
-    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", "")
-
-    bootstrap_auth()
-
-    assert _count(bound_engine, principals) == 0
-    # Nobody could administer this instance: the log names the way out.
-    assert "python -m auth mint-admin" in caplog.text
-
-
-def test_bootstrap_auth_is_quiet_once_an_admin_can_sign_in(
     monkeypatch: pytest.MonkeyPatch,
     service: PrincipalService,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv("IXORA_AUTH", "token")
     monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", "")
-    service.issue_token("root", role="admin")
+
+    bootstrap_auth()
+    assert "python -m auth invite <name> --role admin" in caplog.text
+
+    key = generate_token()
+    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", hash_token(key).upper())
+    config.reload()
+    caplog.clear()
+    bootstrap_auth()
+    bootstrap_auth()
+    assert "No admin can sign in" not in caplog.text
+    assert service.exchange(key) is not None
+
+
+def test_bootstrap_auth_in_none_mode(
+    monkeypatch: pytest.MonkeyPatch, service: PrincipalService
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    monkeypatch.setenv("JWT_VERIFICATION_KEY", "only refused in token mode")
 
     bootstrap_auth()
 
-    assert "mint-admin" not in caplog.text
+    assert service.get("local") == LOCAL_PRINCIPAL
 
 
-def test_has_active_admin_token(
-    service: PrincipalService, bound_engine: Engine
-) -> None:
-    assert service.has_active_admin_token() is False
-    service.issue_token("bob")
-    assert service.has_active_admin_token() is False  # a member's token
-
-    issued = service.issue_token("root", role="admin", expires_in_days=1)
-    assert service.has_active_admin_token() is True
-
-    _set(bound_engine, issued.id, expires_at=datetime.now(UTC) - timedelta(seconds=1))
-    assert service.has_active_admin_token() is False
-    _set(bound_engine, issued.id, expires_at=None, revoked_at=datetime.now(UTC))
-    assert service.has_active_admin_token() is False
-
-
-def test_mint_admin_prints_a_working_token_once(
+def test_python_m_auth_invite(
     capsys: pytest.CaptureFixture[str], service: PrincipalService
 ) -> None:
-    assert auth_cli.main(["mint-admin"]) == 0
+    assert auth_cli.main(["invite", "ops", "--role", "admin"]) == 0
     out, err = capsys.readouterr()
+    code = out.strip()
+    assert out == f"{code}\n"  # stdout carries the code and nothing else
+    assert "Invited ops (admin)" in err and code not in err
+    service.redeem(code, PASSWORD, client="cli", label="x")
 
-    token = out.strip()
-    assert out == f"{token}\n"  # stdout carries the token and nothing else
-    assert token not in err
-    principal = service.authenticate(token)
-    assert principal is not None
-    assert (principal.name, principal.role) == ("admin", "admin")
-    [info] = service.list_tokens(principal_name="admin")
-    assert (info.label, info.expires_at) == ("mint-admin", None)
-
-
-def test_mint_admin_with_a_name_and_refusals(
-    capsys: pytest.CaptureFixture[str], service: PrincipalService
-) -> None:
-    assert auth_cli.main(["mint-admin", "--name", "ops"]) == 0
-    token = capsys.readouterr().out.strip()
-    principal = service.authenticate(token)
-    assert principal is not None
-    assert (principal.name, principal.role) == ("ops", "admin")
-
-    service.issue_token("bob")
-    assert auth_cli.main(["mint-admin", "--name", "bob"]) == 1
+    # Again, for the now active user: a reset code, the role set, re-enabled.
+    _active(service, "admin", "admin")
+    service.disable("ops")
+    assert (
+        auth_cli.main(["invite", "ops", "--role", "member", "--expires-in-hours", "2"])
+        == 0
+    )
     out, err = capsys.readouterr()
-    assert out == ""
-    assert "exists with role member" in err
+    assert "New reset code for ops (member)" in err
+    signed = service.redeem(out.strip(), "another password", client="cli", label="x")
+    assert (signed.name, signed.role) == ("ops", "member")
+
+    assert auth_cli.main(["invite", "Bad Name", "--role", "member"]) == 1
+    with pytest.raises(SystemExit):
+        auth_cli.main(["invite", "x", "--role", "member", "--expires-in-hours", "0"])
+
+
+# --------------------------------------------------------------------------
+# End to end: /auth and agno's /service-accounts behind both middlewares
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stack(
+    bound_engine: Engine,
+    agno_db: PostgresDb,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[SimpleNamespace]:
+    from app.factory import authorization_config
+    from vault.keyring import create_key_file
+
+    create_key_file(tmp_path / "vault.key")
+    monkeypatch.setenv("IXORA_VAULT_KEY_FILE", str(tmp_path / "vault.key"))
+    config.reload()
+    issuer.signing_keys.cache_clear()
+    service = PrincipalService(bound_engine)
+    monkeypatch.setattr(caller, "get_principal_service", lambda: service)
+    monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
+    monkeypatch.setattr(
+        router_mod,
+        "get_connections_service",
+        lambda: SimpleNamespace(default=lambda principal: None),
+    )
+
+    app = FastAPI()
+    app.include_router(router_mod.auth_router)
+    app.include_router(
+        get_service_accounts_router(
+            os_db=agno_db, settings=AgnoAPISettings(authorization_enabled=True)
+        )
+    )
+    verifier = ServiceAccountVerifier(agno_db)
+    app.state.service_account_verifier = verifier
+    app.dependency_overrides[router_mod.get_principal_service] = lambda: service
+    app.add_middleware(caller.CallerMiddleware)
+    app.add_middleware(
+        AuthMiddleware,
+        **build_jwt_middleware_kwargs(
+            authorization_config(),
+            authorization=True,
+            service_account_verifier=verifier,
+            excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
+        ),
+    )
+    key = generate_token()
+    service.ensure_bootstrap_admin(hash_token(key))
+    yield SimpleNamespace(client=TestClient(app), service=service, admin_key=key)
+    issuer.signing_keys.cache_clear()
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _access(client: TestClient, key: str) -> dict[str, str]:
+    response = client.post("/auth/token", headers=_bearer(key))
+    assert response.status_code == 200, response.text
+    return _bearer(response.json()["access_token"])
+
+
+def _join(client: TestClient, admin: dict[str, str], name: str) -> dict[str, str]:
+    code = client.post(
+        "/auth/users", json={"name": name, "role": "member"}, headers=admin
+    ).json()["code"]
+    signed = client.post("/auth/login", json={"code": code, "password": PASSWORD})
+    assert signed.status_code == 200, signed.text
+    return _bearer(signed.json()["access_token"])
+
+
+def _mint_via_api(
+    client: TestClient, headers: dict[str, str], name: str, scopes: list[str]
+) -> Any:
+    return client.post(
+        "/service-accounts",
+        json={
+            "name": name,
+            "scopes": [{"scope": s, "effect": "allow"} for s in scopes],
+        },
+        headers=headers,
+    )
+
+
+def test_end_to_end(stack: SimpleNamespace) -> None:
+    client: TestClient = stack.client
+    admin = _access(client, stack.admin_key)
+    assert client.get("/auth/me", headers=admin).json()["name"] == "admin"
+
+    bob = _join(client, admin, "bob")
+    carol = _join(client, admin, "carol")
+    me = client.get("/auth/me", headers=bob).json()
+    assert (me["name"], me["kind"], me["sign_in_key"]["kind"]) == ("bob", "user", "cli")
+
+    # Members mint within their role; agno applies its own rules.
+    minted = _mint_via_api(client, bob, "ci-nightly", ["agents:run", "sessions:read"])
+    assert minted.status_code == 201, minted.text
+    pat = _bearer(minted.json()["token"])
+    denied = _mint_via_api(client, bob, "ci-cfg", ["config:write"])
+    assert denied.status_code == 400  # privileged, needs allow_privileged_scopes
+
+    who = client.get("/auth/me", headers=pat).json()
+    assert (who["user_id"], who["name"], who["kind"]) == (
+        "sa:ci-nightly",
+        "bob",
+        "service_account",
+    )
+    assert client.get("/auth/users", headers=pat).status_code == 403
+
+    # Isolation: each person sees and revokes only their own accounts.
+    carols = _mint_via_api(client, carol, "carol-bot", ["agents:run"]).json()
+    bob_list = client.get("/service-accounts", headers=bob).json()["data"]
+    assert [a["name"] for a in bob_list] == ["ci-nightly"]
+    assert (
+        client.delete(f"/service-accounts/{carols['id']}", headers=bob).status_code
+        == 404
+    )
+    admin_list = client.get("/service-accounts", headers=admin).json()["data"]
+    assert {a["name"] for a in admin_list} == {"ci-nightly", "carol-bot"}
+
+    # A name stays with its first owner, revoked or not.
+    bob_account = bob_list[0]["id"]
+    assert (
+        client.delete(f"/service-accounts/{bob_account}", headers=bob).status_code
+        == 204
+    )
+    taken = _mint_via_api(client, carol, "ci-nightly", ["agents:run"])
+    assert (taken.status_code, taken.json()["error_id"]) == (
+        409,
+        "service_account_name_taken",
+    )
+    rotated = _mint_via_api(client, bob, "ci-nightly", ["agents:run"])
+    assert rotated.status_code == 201
+    pat = _bearer(rotated.json()["token"])
+
+    # Disabling bob ends his sign-in and his account at once.
+    disabled = client.post("/auth/users/bob:disable", headers=admin)
+    assert disabled.status_code == 200
+    assert disabled.json()["revoked_service_accounts"] == ["ci-nightly"]
+    assert client.get("/auth/me", headers=bob).json()["error_id"] == "session_revoked"
+    assert client.get("/auth/me", headers=pat).status_code == 401
+
+    # A role change makes a live access token stale.
+    assert (
+        client.patch(
+            "/auth/users/carol", json={"role": "admin"}, headers=admin
+        ).status_code
+        == 200
+    )
+    stale = client.get("/auth/me", headers=carol)
+    assert (stale.status_code, stale.json()["error_id"]) == (401, "session_stale")

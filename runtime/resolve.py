@@ -21,12 +21,22 @@ The slot then runs on, in order:
    that runs was applied by them;
 3. else nothing: the call is refused, naming the fixes that apply.
 
-The caller is the principal the run's ``user_id`` names (agno sets it from
-the auth middleware's ``request.state.user_id``); under ``IXORA_AUTH=none``,
-where the client controls ``user_id``, it is always ``local``. A scheduled run
-never uses a default: the scheduler loopback's principal is visible here
-through :data:`auth.context.current_principal`, and the run guard refuses a
-scheduled agent run with unbound slots before it starts.
+A binding on a connection whose owner is disabled refuses the call
+(:class:`ConnectionOwnerDisabled`) until the slot is bound again.
+
+The caller is the request's principal (:data:`auth.context.current_principal`,
+set by the caller middleware), and only when the run's ``user_id`` names it
+(agno sets ``user_id`` from ``request.state.user_id``). A service account's
+run carries ``sa:<name>`` and acts for its owner, so its caller is the owner:
+the owner's default connection runs the agents the owner applied. A run with
+no such principal has no caller and uses bindings only: a WebSocket run
+(agno authenticates it in-band, and an admin may name any ``user_id`` there),
+or a ``user_id`` that names someone other than the request's principal. Under
+``IXORA_AUTH=none``, where the client controls ``user_id``, the caller is
+always ``local``. A scheduled run never uses a default: the scheduler
+loopback's principal is visible here through
+:data:`auth.context.current_principal`, and the run guard refuses a scheduled
+agent run with unbound slots before it starts.
 """
 
 from __future__ import annotations
@@ -36,13 +46,17 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from sqlalchemy import func, update
 
 from auth.context import current_principal
-from auth.middleware import SCHEDULER_PRINCIPAL
-from auth.principals import LOCAL_PRINCIPAL, Principal, get_principal_service
+from auth.principals import LOCAL_PRINCIPAL, Principal
 from config import settings
-from connections.service import ConnectionTarget, get_connections_service
+from connections.service import (
+    ConnectionTarget,
+    OwnerDisabled,
+    get_connections_service,
+)
 from db.engine import get_engine
 from db.tables import connections
 from runtime.agents import (
@@ -103,6 +117,24 @@ class UnboundProfile(Exception):
         else:
             fix = bind_fix(command, covered=covered, has_default=has_default)
         super().__init__(f"{agent_id}: profile '{slot}' {why}. {fix}")
+
+
+class ConnectionOwnerDisabled(UnboundProfile):
+    """The slot's binding runs on a connection whose owner is disabled: the
+    call is refused, as for an unbound slot, until someone binds it again."""
+
+    def __init__(
+        self, agent_id: str, slot: str, owner: str, connection: str, command: str
+    ) -> None:
+        self.agent_id = agent_id
+        self.slot = slot
+        self.owner = owner
+        Exception.__init__(
+            self,
+            f"{agent_id}: profile '{slot}' is bound to {owner}'s connection "
+            f"{connection}, and {owner} is disabled (connection_owner_disabled). "
+            f"Rebind it: {command}",
+        )
 
 
 class ShadowedAgent(Exception):
@@ -167,23 +199,25 @@ def tool_slot(agent: Any, tool_name: str | None) -> str | None:
 
 def is_scheduled() -> bool:
     """Whether this call runs inside a request from the scheduler loopback."""
-    return current_principal.get() == SCHEDULER_PRINCIPAL
+    principal = current_principal.get()
+    return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
 
 
 def run_caller(user_id: str | None) -> Principal | None:
-    """The principal whose default connection a call may run on: the one the
-    run's ``user_id`` names (``local`` under ``IXORA_AUTH=none``); ``None``
-    for a scheduled run, or when no active principal has that name."""
+    """The principal whose default connection a call may run on: the
+    request's caller when the run's ``user_id`` names them or what acts for
+    them (``sa:<name>``); ``local`` under ``IXORA_AUTH=none``. ``None`` for a
+    scheduled run, and for a run with no request principal or one whose
+    ``user_id`` names someone else: a default is never lent to a run its
+    owner did not start."""
     if is_scheduled():
         return None
     if settings.auth.mode == "none":
         return LOCAL_PRINCIPAL
-    if not user_id:
-        return None
     principal = current_principal.get()
-    if principal is not None and principal.name == user_id:
+    if principal is not None and user_id and user_id in (principal.name, principal.via):
         return principal
-    return get_principal_service().get(user_id)
+    return None
 
 
 def resolve_target(
@@ -198,8 +232,10 @@ def resolve_target(
 
     Raises :class:`NoProfile` when the tool has no slot on the agent,
     :class:`ShadowedAgent` when a stored component shares a code component's
-    id, and :class:`UnboundProfile` when no binding covers ``agent`` and the
-    caller's default connection does not fill the slot.
+    id, :class:`UnboundProfile` when no binding covers ``agent`` and the
+    caller's default connection does not fill the slot, and
+    :class:`ConnectionOwnerDisabled` when the binding's connection belongs to
+    a disabled principal.
     """
     agent_id = str(agent.id)
     slot = tool_slot(agent, tool_name)
@@ -240,9 +276,16 @@ def resolve_target(
                 has_default=default is not None,
             )
         connection_id, via = default.id, "default"
-    target = get_connections_service().target(
-        connection_id, agent_id=agent_id, run_id=run_id
-    )
+    try:
+        target = get_connections_service().target(
+            connection_id, agent_id=agent_id, run_id=run_id
+        )
+    except OwnerDisabled as exc:
+        slots = bindings.slots(agent_id)
+        names = [s.name for s in slots] if slots else [slot]
+        raise ConnectionOwnerDisabled(
+            agent_id, slot, exc.owner, exc.name, bind_command(agent_id, names, [slot])
+        ) from None
     _touch_last_used(connection_id)
     return Resolved(target, via)
 

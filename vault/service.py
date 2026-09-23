@@ -7,7 +7,9 @@ connection password). A database write that moves a ciphertext to another row,
 or redirects a bound field, makes it fail to decrypt.
 
 Every create, update, reveal, delete, and rotation writes one ``vault_audit``
-row. Plaintext leaves this module only as a ``SecretStr``, and every value the
+row: the person who acted (``principal``) and what acted for them (``via``:
+``sa:<name>`` for a service account, ``__scheduler__`` for a scheduled run).
+Plaintext leaves this module only as a ``SecretStr``, and every value the
 vault handles is masked out of the process's logs (:mod:`vault.redact`).
 """
 
@@ -108,6 +110,7 @@ def _audit(
     *,
     outcome: str,
     principal: str | None = None,
+    via: str | None = None,
     agent_id: str | None = None,
     run_id: str | None = None,
     purpose: str | None = None,
@@ -117,6 +120,7 @@ def _audit(
             secret_id=secret_id,
             action=action,
             principal=principal,
+            via=via,
             agent_id=agent_id,
             run_id=run_id,
             purpose=purpose,
@@ -143,6 +147,7 @@ class Vault:
         bound: Mapping[str, Any] | None = None,
         secret_id: UUID | None = None,
         actor: str | None = None,
+        via: str | None = None,
         conn: Connection | None = None,
     ) -> SecretRef:
         """Store ``value``: insert, or replace the secret with ``secret_id`` —
@@ -194,6 +199,7 @@ class Vault:
                 row_id,
                 "create" if existing is None else "update",
                 principal=actor,
+                via=via,
                 outcome="ok",
             )
         redact.register(plaintext)
@@ -205,6 +211,7 @@ class Vault:
         *,
         purpose: str,
         actor: str | None = None,
+        via: str | None = None,
         agent_id: str | None = None,
         run_id: str | None = None,
         bound: Mapping[str, Any] | None = None,
@@ -238,6 +245,7 @@ class Vault:
                 secret_id,
                 "reveal",
                 principal=actor,
+                via=via,
                 agent_id=agent_id,
                 run_id=run_id,
                 purpose=purpose,
@@ -265,6 +273,7 @@ class Vault:
         secret_id: UUID,
         *,
         actor: str | None = None,
+        via: str | None = None,
         conn: Connection | None = None,
     ) -> None:
         """Delete one secret; raises :class:`SecretNotFound` when there is none."""
@@ -277,12 +286,13 @@ class Vault:
                 secret_id,
                 "delete",
                 principal=actor,
+                via=via,
                 outcome="ok" if deleted else "not_found",
             )
         if not deleted:
             raise SecretNotFound(f"Secret {secret_id} not found")
 
-    def rotate(self, *, actor: str | None = None) -> int:
+    def rotate(self, *, actor: str | None = None, via: str | None = None) -> int:
         """Re-encrypt under the active key every secret sealed with another key.
 
         All or nothing: a secret that fails to decrypt stops the rotation and
@@ -324,12 +334,20 @@ class Vault:
                         row.id,
                         "rotate",
                         principal=actor,
+                        via=via,
                         purpose=f"{row.key_id} -> {key_id}",
                         outcome="ok",
                     )
         except VaultError:
             with self._engine.begin() as tx:
-                _audit(tx, current, "rotate", principal=actor, outcome="decrypt_failed")
+                _audit(
+                    tx,
+                    current,
+                    "rotate",
+                    principal=actor,
+                    via=via,
+                    outcome="decrypt_failed",
+                )
             raise VaultError(
                 f"Rotation stopped: secret {current} failed to decrypt. Nothing was "
                 "re-encrypted."

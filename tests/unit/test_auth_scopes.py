@@ -1,0 +1,202 @@
+"""Role scopes, route policy, the grant rule and the scope catalog, against
+agno's scope vocabulary."""
+
+from __future__ import annotations
+
+import pytest
+from agno.os.routers.service_accounts.router import _caller_holds_scope
+from agno.os.scopes import AgentOSScope, get_required_scopes_for_route
+from agno.os.service_accounts import DEFAULT_SERVICE_ACCOUNT_SCOPES
+
+from auth.scopes import (
+    ADMIN_SCOPE,
+    CATALOG_RESOURCES,
+    IXORA_SCOPE_MAPPINGS,
+    ROLE_SCOPES,
+    Policy,
+    catalog,
+    holds,
+    missing_scopes,
+    route_policy,
+)
+
+
+def test_admin_scope_is_agnos() -> None:
+    assert ADMIN_SCOPE == AgentOSScope.ADMIN.value
+    assert ROLE_SCOPES["admin"] == [ADMIN_SCOPE]
+
+
+def test_member_bundle_holds_agnos_service_account_defaults() -> None:
+    """A member minting a service account with no ``--scope`` gets agno's
+    defaults, which agno grants only when the caller holds them."""
+    assert set(DEFAULT_SERVICE_ACCOUNT_SCOPES) <= set(ROLE_SCOPES["member"])
+
+
+# --------------------------------------------------------------------------
+# holds: agno's grant rule
+# --------------------------------------------------------------------------
+
+_CALLERS = [
+    [],
+    [ADMIN_SCOPE],
+    ROLE_SCOPES["member"],
+    ["agents:run"],
+    ["agents:*:run"],
+    ["agents:order-status:run"],
+    ["agents:order-status:read", "teams:read"],
+    ["system:read"],
+    ["connections:read"],
+]
+_SCOPES = [
+    ADMIN_SCOPE,
+    "agents:run",
+    "agents:read",
+    "agents:order-status:run",
+    "agents:other:run",
+    "agents:*:run",
+    "teams:ops:run",
+    "config:read",
+    "config:write",
+    "connections:read",
+    "connections:run",
+    "users:write",
+    "vault:read",
+    "service_accounts:write",
+    "nonsense",
+]
+
+
+@pytest.mark.parametrize("caller", _CALLERS)
+@pytest.mark.parametrize("scope", _SCOPES)
+def test_holds_agrees_with_agnos_grant_rule(caller: list[str], scope: str) -> None:
+    assert holds(caller, scope) == _caller_holds_scope(caller, scope, ADMIN_SCOPE)
+
+
+def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
+    member = ROLE_SCOPES["member"]
+    assert holds(member, "agents:order-status:run")
+    assert holds(member, "teams:*:run")
+    assert not holds(member, "agents:order-status:write")
+    assert not holds(["agents:order-status:run"], "agents:run")
+
+
+# --------------------------------------------------------------------------
+# Route policy
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kind", "scopes"),
+    [
+        ("GET", "/health", "public", ()),
+        ("GET", "/docs", "public", ()),
+        ("GET", "/mcp/server-card", "public", ()),
+        ("POST", "/auth/login", "public", ()),
+        ("POST", "/auth/token/", "public", ()),
+        ("GET", "/agents/health", "agno", ("agents:read",)),
+        ("GET", "/connections", "ixora", ("connections:read",)),
+        ("GET", "/connections:default", "ixora", ("connections:read",)),
+        ("PUT", "/connections:default", "ixora", ("connections:write",)),
+        ("POST", "/connections/probe", "ixora", ("connections:write",)),
+        ("POST", "/connections/bob/prod-ro/check", "ixora", ("connections:write",)),
+        ("POST", "/connections/bob/prod-ro/explore", "ixora", ("connections:run",)),
+        ("GET", "/connections/bob/prod-ro", "ixora", ("connections:read",)),
+        ("DELETE", "/connections/prod-ro", "ixora", ("connections:delete",)),
+        ("PUT", "/agents/a/bindings", "ixora", ("connections:write",)),
+        ("GET", "/agents/a/bindings", "agno", ("agents:read",)),
+        ("PUT", "/agents/a/model", "ixora", ("components:write",)),
+        ("DELETE", "/agents/a/model", "agno", ("agents:delete",)),
+        ("PATCH", "/teams/t/model", "agno", ("teams:write",)),
+        ("POST", "/agents/a/versions/3/current", "ixora", ("components:write",)),
+        ("POST", "/manifests:apply", "ixora", ("components:write",)),
+        ("GET", "/secrets", "ixora", ("vault:read",)),
+        ("POST", "/auth/users/bob:disable", "ixora", ("users:write",)),
+        ("POST", "/agents/a/runs/r/resume", "ixora", ("agents:run",)),
+        ("POST", "/knowledge/content/c/refresh", "ixora", ("knowledge:write",)),
+        ("GET", "/queue/jobs", "ixora", (ADMIN_SCOPE,)),
+        ("GET", "/models", "agno", ("config:read",)),
+        ("GET", "/auth/me", "any_caller", ()),
+        ("POST", "/auth/login-links", "any_caller", ()),
+        ("POST", "/mcp", "any_caller", ()),
+        ("GET", "/mcp/sse", "any_caller", ()),
+        ("GET", "/somewhere/new", "unmapped", ()),
+        ("POST", "/auth/me", "unmapped", ()),
+    ],
+)
+def test_route_policy(
+    method: str, path: str, kind: str, scopes: tuple[str, ...]
+) -> None:
+    assert route_policy(method, path) == Policy(kind, scopes)  # type: ignore[arg-type]
+
+
+def test_ixora_patterns_are_ordered_so_none_shadows_a_later_one() -> None:
+    """Every key is reached by its own path: no earlier pattern captures it."""
+    for key in IXORA_SCOPE_MAPPINGS:
+        method, pattern = key.split(" ", 1)
+        path = pattern.replace("*", "x")
+        assert (
+            get_required_scopes_for_route(IXORA_SCOPE_MAPPINGS, method, path)
+            == (IXORA_SCOPE_MAPPINGS[key])
+        ), key
+
+
+def test_missing_scopes_checks_the_paths_own_agent() -> None:
+    per_agent = ["agents:order-status:run"]
+    run = ("agents:run",)
+
+    assert missing_scopes(per_agent, run, "/agents/order-status/runs/r/resume") == []
+    assert missing_scopes(per_agent, run, "/agents/other/runs/r/resume") == [
+        "agents:run"
+    ]
+    # A scope over another family is checked as it is.
+    assert missing_scopes(per_agent, ("components:write",), "/agents/a/model") == [
+        "components:write"
+    ]
+
+
+# --------------------------------------------------------------------------
+# The scope catalog
+# --------------------------------------------------------------------------
+
+
+def _matrix(rows: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    return {str(row["resource"]): row["actions"] for row in rows}  # type: ignore[misc]
+
+
+def test_catalog_rows_follow_the_matrix() -> None:
+    rows = catalog(ROLE_SCOPES["member"])
+
+    assert [row["resource"] for row in rows] == list(CATALOG_RESOURCES)
+    actions = {name: sorted(cells) for name, cells in _matrix(rows).items()}
+    assert actions["agents"] == ["delete", "read", "run", "write"]
+    assert actions["config"] == ["read", "write"]
+    assert actions["registry"] == ["read"]
+    assert actions["traces"] == ["read"]
+    assert actions["service_accounts"] == ["delete", "read", "write"]
+    assert actions["connections"] == ["delete", "read", "run", "write"]
+    assert actions["users"] == ["read", "write"]
+    assert actions["vault"] == ["delete", "read", "write"]
+
+
+def test_catalog_marks_privileged_and_held_cells() -> None:
+    member = _matrix(catalog(ROLE_SCOPES["member"]))
+    admin = _matrix(catalog([ADMIN_SCOPE]))
+
+    assert member["agents"]["run"] == {
+        "scope": "agents:run",
+        "privileged": False,
+        "held": True,
+    }
+    assert member["agents"]["write"] == {
+        "scope": "agents:write",
+        "privileged": True,
+        "held": False,
+    }
+    assert member["service_accounts"]["read"]["privileged"] is True  # type: ignore[index]
+    assert member["connections"]["run"]["held"] is True  # type: ignore[index]
+    assert member["users"]["read"]["held"] is False  # type: ignore[index]
+    assert all(
+        cell["held"]  # type: ignore[index]
+        for cells in admin.values()
+        for cell in cells.values()  # type: ignore[attr-defined]
+    )

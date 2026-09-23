@@ -1,14 +1,26 @@
-"""Principals and their ``ixp_`` access tokens.
+"""Principals (people), their sign-in keys, and one-time codes.
 
-A principal is a named user with a role, ``admin`` or ``member``. It owns its
-access tokens, stored IBM i connections, and their secrets, so revoking a token
-never touches what the principal owns.
+A principal is a named person with a role, ``admin`` or ``member``. They own
+their sign-in keys, their stored IBM i connections and those connections'
+secrets, and the service accounts they mint (agno's table, ``user_id`` = the
+name). A principal's status is derived: ``disabled`` once ``disabled_at`` is
+set, else ``invited`` until the first credential exists (``activated_at``),
+else ``active``.
 
-A token is ``ixp_`` + 32 random bytes in base62 (43 characters) + a CRC32
-checksum of those characters in base62 (6 characters). The checksum lets a
-malformed or mistyped token be refused before any lookup. Only the token's
-SHA-256 is stored, with its first 12 characters kept for display. A 256-bit
-random token needs no slow hash, and a lookup by hash is timing-safe.
+Credentials:
+
+- **Sign-in key** ``ixp_…``: long-lived, exchanged at ``POST /auth/token`` for a
+  15-minute access JWT (:mod:`auth.issuer`). Kinds: ``bootstrap`` (the laptop
+  CLI's admin key, never expires), ``cli`` (90 days), ``browser`` (7 days).
+- **One-time code** ``ixc_…``: single use. ``invite`` (sets the first password,
+  72 h by default), ``reset`` (sets a new password and revokes every sign-in
+  key, 24 h), ``login`` (a 60-second browser sign-in link, no password).
+- **Password**: :mod:`auth.passwords`.
+
+Keys and codes are ``prefix`` + 32 random bytes in base62 (43 characters) + a
+CRC32 checksum of those characters in base62 (6 characters). The checksum lets a
+mistyped credential be refused before any lookup. Only the SHA-256 is stored; a
+256-bit random value needs no slow hash, and a lookup by hash is timing-safe.
 """
 
 from __future__ import annotations
@@ -20,78 +32,167 @@ import secrets
 import zlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal, cast, get_args
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
+from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, Row
 
+from app.errors import ApiError
+from auth import service_accounts as sa
+from auth.passwords import check_strength, hash_password, verify_password
+from auth.scopes import ROLE_SCOPES, holds
 from db.engine import get_engine
-from db.tables import access_tokens, principals
+from db.tables import (
+    agent_bindings,
+    connections,
+    one_time_codes,
+    principals,
+    sign_in_keys,
+)
 
 logger = logging.getLogger(__name__)
 
 Role = Literal["admin", "member"]
+Status = Literal["active", "invited", "disabled"]
+KeyKind = Literal["bootstrap", "cli", "browser"]
+Client = Literal["cli", "browser"]
+Purpose = Literal["invite", "reset", "login"]
 
-TOKEN_PREFIX = "ixp_"
-DEFAULT_EXPIRY_DAYS = 90
+SIGN_IN_PREFIX = "ixp_"
+CODE_PREFIX = "ixc_"
 BOOTSTRAP_ADMIN = "admin"
 BOOTSTRAP_LABEL = "bootstrap"
+KEY_LIFETIMES: dict[Client, timedelta] = {
+    "cli": timedelta(days=90),
+    "browser": timedelta(days=7),
+}
+LOGIN_LINK_LIFETIME = timedelta(seconds=60)
+INVITE_HOURS = 72
+RESET_HOURS = 24
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _BODY_LEN = 43  # 32 bytes: 62**43 > 2**256
 _CHECKSUM_LEN = 6  # CRC32: 62**6 > 2**32
-_TOKEN = re.compile(rf"{TOKEN_PREFIX}[0-9A-Za-z]{{{_BODY_LEN + _CHECKSUM_LEN}}}")
 _DISPLAY_LEN = 12
 _LAST_USED_INTERVAL = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
 class Principal:
-    """Who is calling: a named user with a role, and the token it presented."""
+    """Who is calling: the person, their role, and the credential presented.
+
+    ``is_admin`` comes from the request's scopes (they hold ``agent_os:admin``),
+    not from ``role``. ``via`` names what acts for the person: ``sa:<name>`` or
+    ``__scheduler__``. ``credential_id`` is the sign-in key id (the JWT's
+    ``sid``) or the service-account id.
+    """
 
     id: UUID
     name: str
     role: Role
-    token_id: UUID | None = None
-
-    @property
-    def is_admin(self) -> bool:
-        return self.role == "admin"
+    is_admin: bool
+    via: str | None = None
+    credential_id: str | None = None
 
 
 # The built-in principal of IXORA_AUTH=none. Its id is fixed and its name is
-# reserved, so the middleware needs no lookup to act as it.
-LOCAL_PRINCIPAL = Principal(id=UUID(int=1), name="local", role="admin")
+# reserved, so the caller middleware needs no lookup to act as it.
+LOCAL_PRINCIPAL = Principal(UUID(int=1), "local", "admin", is_admin=True)
+
+# The caller of an unowned schedule's run; no database row.
+SCHEDULER_PRINCIPAL = Principal(
+    UUID(int=0),
+    INTERNAL_SCHEDULER_USER_ID,
+    "member",
+    is_admin=False,
+    via=INTERNAL_SCHEDULER_USER_ID,
+)
 
 
 @dataclass(frozen=True)
-class IssuedToken:
-    """A newly minted token; ``token`` is shown once and never stored."""
+class User:
+    """A principal as the users list shows it."""
 
-    token: str
-    id: UUID
-    user: str
+    name: str
     role: Role
-    prefix: str
-    expires_at: datetime | None
+    status: Status
+    created_at: datetime
+    activated_at: datetime | None
+    last_sign_in_at: datetime | None
+    service_accounts: int
+    invited_by: str | None
 
 
 @dataclass(frozen=True)
-class TokenInfo:
-    """A stored token's metadata — never the token or its hash."""
+class IssuedCode:
+    """A new one-time code; ``code`` is shown once and never stored."""
+
+    name: str
+    role: Role
+    purpose: Purpose
+    code: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    """A new sign-in key; ``key`` is shown once and never stored."""
+
+    name: str
+    role: Role
+    key: str
+    key_id: UUID
+    key_expires_at: datetime | None
+
+
+@dataclass(frozen=True)
+class KeyHolder:
+    """Who a sign-in key belongs to, for an access JWT."""
+
+    name: str
+    role: Role
+    key_id: UUID
+
+
+@dataclass(frozen=True)
+class SignInKeyInfo:
+    """A stored sign-in key's metadata — never the key or its hash."""
 
     id: UUID
-    user: str
-    role: Role
+    kind: KeyKind
     label: str
     prefix: str
-    created_at: datetime
     expires_at: datetime | None
-    last_used_at: datetime | None
-    revoked_at: datetime | None
+
+
+@dataclass(frozen=True)
+class Binding:
+    agent_id: str
+    slot: str
+    connection: str
+
+
+@dataclass(frozen=True)
+class RoleChange:
+    user: User
+    # (name, token_hash) of each service account revoked: its scopes exceed
+    # the new role.
+    revoked: list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class Disabled:
+    user: User
+    revoked_sign_in_keys: int
+    # (name, token_hash) of each service account revoked.
+    revoked: list[tuple[str, str]]
+    bindings: list[Binding]
+    connections: list[str]
+    schedule_owners: list[str]
 
 
 def _base62(value: int, width: int) -> str:
@@ -106,22 +207,26 @@ def _checksum(body: str) -> str:
     return _base62(zlib.crc32(body.encode()), _CHECKSUM_LEN)
 
 
-def generate_token() -> str:
-    """A new ``ixp_`` access token."""
+def generate_token(prefix: str = SIGN_IN_PREFIX) -> str:
+    """A new credential: ``prefix`` + random body + checksum."""
     body = _base62(int.from_bytes(secrets.token_bytes(32)), _BODY_LEN)
-    return f"{TOKEN_PREFIX}{body}{_checksum(body)}"
+    return f"{prefix}{body}{_checksum(body)}"
 
 
-def is_well_formed(token: str) -> bool:
-    """Whether ``token`` has the ``ixp_`` shape and a matching checksum."""
-    if not _TOKEN.fullmatch(token):
-        return False
-    body = token[len(TOKEN_PREFIX) : -_CHECKSUM_LEN]
-    return token[-_CHECKSUM_LEN:] == _checksum(body)
+def is_well_formed(token: str, prefix: str = SIGN_IN_PREFIX) -> bool:
+    """Whether ``token`` has ``prefix``, the right length, and a matching checksum."""
+    body = token.removeprefix(prefix)
+    return (
+        token.startswith(prefix)
+        and len(body) == _BODY_LEN + _CHECKSUM_LEN
+        and body.isascii()
+        and body.isalnum()
+        and body[-_CHECKSUM_LEN:] == _checksum(body[:_BODY_LEN])
+    )
 
 
 def hash_token(token: str) -> str:
-    """SHA-256 hex of a token: the only form in which it is stored."""
+    """SHA-256 hex of a key or code: the only form in which it is stored."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -139,172 +244,139 @@ def validate_principal_name(name: str) -> str:
     return name
 
 
-def _usable(now: datetime) -> ColumnElement[bool]:
-    """A token that authenticates: not revoked, not expired, principal enabled."""
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _usable_key(now: datetime) -> ColumnElement[bool]:
+    """A sign-in key that authenticates: not revoked, not expired, its
+    principal enabled."""
     return and_(
-        access_tokens.c.revoked_at.is_(None),
-        or_(access_tokens.c.expires_at.is_(None), access_tokens.c.expires_at > now),
+        sign_in_keys.c.revoked_at.is_(None),
+        or_(sign_in_keys.c.expires_at.is_(None), sign_in_keys.c.expires_at > now),
         principals.c.disabled_at.is_(None),
     )
 
 
-def _ensure_principal(tx: Connection, name: str, role: Role | None) -> Principal:
-    """The principal ``name``, created with ``role`` (default member) if missing.
-
-    Raises ``ValueError`` when it exists with a different role than the one
-    asked for, or is disabled.
-    """
-    tx.execute(
-        insert(principals)
-        .values(id=uuid4(), name=name, role=role or "member")
-        .on_conflict_do_nothing(index_elements=[principals.c.name])
-    )
-    row = tx.execute(
-        select(principals.c.id, principals.c.role, principals.c.disabled_at).where(
-            principals.c.name == name
-        )
-    ).one()
-    if role is not None and row.role != role:
-        raise ValueError(f"User {name!r} exists with role {row.role}, not {role}")
+def _status(row: Row[Any]) -> Status:
+    """``row`` has ``disabled_at`` and ``activated_at``."""
     if row.disabled_at is not None:
-        raise ValueError(f"User {name!r} is disabled")
-    return Principal(row.id, name, row.role)
+        return "disabled"
+    return "invited" if row.activated_at is None else "active"
+
+
+def _not_found(name: str) -> ApiError:
+    return ApiError(404, "user_not_found", f"No user {name!r}")
+
+
+def _invalid_code() -> ApiError:
+    return ApiError(
+        400,
+        "invalid_code",
+        "The code is invalid, used, or expired. Ask an admin for a new one.",
+    )
+
+
+def _new_key(
+    tx: Connection,
+    principal_id: UUID,
+    kind: KeyKind,
+    label: str,
+    *,
+    lifetime: timedelta | None,
+) -> tuple[str, UUID, datetime | None]:
+    key = generate_token(SIGN_IN_PREFIX)
+    key_id = uuid4()
+    now = _now()
+    expires_at = None if lifetime is None else now + lifetime
+    tx.execute(
+        insert(sign_in_keys).values(
+            id=key_id,
+            principal_id=principal_id,
+            kind=kind,
+            label=label,
+            prefix=key[:_DISPLAY_LEN],
+            token_hash=hash_token(key),
+            expires_at=expires_at,
+            # Signing in is the key's first use: it comes with an access token.
+            last_used_at=now,
+        )
+    )
+    return key, key_id, expires_at
+
+
+def _new_code(
+    tx: Connection,
+    principal_id: UUID,
+    purpose: Purpose,
+    lifetime: timedelta,
+    created_by: UUID | None,
+) -> tuple[str, datetime]:
+    """Issue a code; an invite or reset code voids the principal's other unused
+    invite and reset codes."""
+    if purpose != "login":
+        tx.execute(
+            update(one_time_codes)
+            .where(
+                one_time_codes.c.principal_id == principal_id,
+                one_time_codes.c.used_at.is_(None),
+                one_time_codes.c.purpose.in_(("invite", "reset")),
+            )
+            .values(used_at=func.now())
+        )
+    code = generate_token(CODE_PREFIX)
+    expires_at = _now() + lifetime
+    tx.execute(
+        insert(one_time_codes).values(
+            id=uuid4(),
+            principal_id=principal_id,
+            purpose=purpose,
+            code_hash=hash_token(code),
+            created_by=created_by,
+            expires_at=expires_at,
+        )
+    )
+    return code, expires_at
+
+
+def _other_active_admins(tx: Connection, principal_id: UUID) -> int:
+    """Active admins other than ``principal_id``, locked until commit so two
+    concurrent demotions cannot both pass."""
+    rows = tx.execute(
+        select(principals.c.id)
+        .where(
+            principals.c.role == "admin",
+            principals.c.disabled_at.is_(None),
+            principals.c.activated_at.is_not(None),
+            principals.c.id != principal_id,
+        )
+        .with_for_update()
+    ).all()
+    return len(rows)
+
+
+def _refuse_last_admin(tx: Connection, row: Row[Any], name: str) -> None:
+    if (
+        row.role == "admin"
+        and _status(row) == "active"
+        and _other_active_admins(tx, row.id) == 0
+    ):
+        raise ApiError(
+            409,
+            "last_admin",
+            f"{name} is the last active admin. Promote another user first.",
+        )
 
 
 class PrincipalService:
-    """Principals and access tokens in ``ixora.principals`` / ``ixora.access_tokens``."""
+    """Principals, sign-in keys and one-time codes in the ``ixora`` schema."""
 
     def __init__(self, engine: Engine | None = None) -> None:
         self._engine = engine or get_engine()
 
-    def issue_token(
-        self,
-        name: str,
-        *,
-        role: str | None = None,
-        label: str = "cli",
-        expires_in_days: int | None = DEFAULT_EXPIRY_DAYS,
-        created_by: Principal | None = None,
-    ) -> IssuedToken:
-        """Mint a token for principal ``name``, creating the principal if missing.
-
-        ``role`` defaults to member for a new principal and to the current role
-        for an existing one; a role that differs from an existing principal's
-        raises ``ValueError``. ``expires_in_days=None`` never expires.
-        """
-        validate_principal_name(name)
-        if role is not None and role not in get_args(Role):
-            raise ValueError(f"Invalid role {role!r}: admin or member")
-        token = generate_token()
-        expires_at = (
-            None
-            if expires_in_days is None
-            else datetime.now(UTC) + timedelta(days=expires_in_days)
-        )
-        token_id = uuid4()
-        with self._engine.begin() as tx:
-            principal = _ensure_principal(tx, name, cast("Role | None", role))
-            tx.execute(
-                insert(access_tokens).values(
-                    id=token_id,
-                    principal_id=principal.id,
-                    label=label,
-                    prefix=token[:_DISPLAY_LEN],
-                    token_hash=hash_token(token),
-                    created_by=None if created_by is None else created_by.id,
-                    expires_at=expires_at,
-                )
-            )
-        logger.info("Issued token %s for %s", token[:_DISPLAY_LEN], name)
-        return IssuedToken(
-            token=token,
-            id=token_id,
-            user=name,
-            role=principal.role,
-            prefix=token[:_DISPLAY_LEN],
-            expires_at=expires_at,
-        )
-
-    def authenticate(self, token: str) -> Principal | None:
-        """The principal a token belongs to, or ``None`` when it is malformed,
-        unknown, revoked, expired, or its principal is disabled.
-
-        Records ``last_used_at`` at most once per five minutes per token.
-        """
-        if not is_well_formed(token):
-            return None
-        now = datetime.now(UTC)
-        with self._engine.begin() as tx:
-            row = tx.execute(
-                select(
-                    access_tokens.c.id,
-                    access_tokens.c.last_used_at,
-                    principals.c.id.label("principal_id"),
-                    principals.c.name,
-                    principals.c.role,
-                )
-                .join(principals, principals.c.id == access_tokens.c.principal_id)
-                .where(access_tokens.c.token_hash == hash_token(token), _usable(now))
-            ).one_or_none()
-            if row is None:
-                return None
-            if (
-                row.last_used_at is None
-                or now - row.last_used_at >= _LAST_USED_INTERVAL
-            ):
-                tx.execute(
-                    update(access_tokens)
-                    .where(access_tokens.c.id == row.id)
-                    .values(last_used_at=now)
-                )
-        return Principal(row.principal_id, row.name, row.role, token_id=row.id)
-
-    def has_active_admin_token(self) -> bool:
-        """Whether any admin holds a token that authenticates."""
-        with self._engine.connect() as conn:
-            row = conn.execute(
-                select(access_tokens.c.id)
-                .join(principals, principals.c.id == access_tokens.c.principal_id)
-                .where(principals.c.role == "admin", _usable(datetime.now(UTC)))
-                .limit(1)
-            ).first()
-        return row is not None
-
-    def list_tokens(self, *, principal_name: str | None = None) -> list[TokenInfo]:
-        """Every token, or one principal's, oldest first — revoked ones included."""
-        query = (
-            select(
-                access_tokens.c.id,
-                principals.c.name,
-                principals.c.role,
-                access_tokens.c.label,
-                access_tokens.c.prefix,
-                access_tokens.c.created_at,
-                access_tokens.c.expires_at,
-                access_tokens.c.last_used_at,
-                access_tokens.c.revoked_at,
-            )
-            .join(principals, principals.c.id == access_tokens.c.principal_id)
-            .order_by(access_tokens.c.created_at, access_tokens.c.id)
-        )
-        if principal_name is not None:
-            query = query.where(principals.c.name == principal_name)
-        with self._engine.connect() as conn:
-            return [TokenInfo(*row) for row in conn.execute(query)]
-
-    def revoke_token(self, token_id: UUID) -> bool:
-        """Revoke a token (a revoked one keeps its first ``revoked_at``);
-        ``False`` when there is no such token."""
-        with self._engine.begin() as tx:
-            row = tx.execute(
-                update(access_tokens)
-                .where(access_tokens.c.id == token_id)
-                .values(
-                    revoked_at=func.coalesce(access_tokens.c.revoked_at, func.now())
-                )
-                .returning(access_tokens.c.id)
-            ).first()
-        return row is not None
+    # ------------------------------------------------------------------
+    # Per request (the caller middleware)
+    # ------------------------------------------------------------------
 
     def get(self, name: str) -> Principal | None:
         """The active (not disabled) principal ``name``."""
@@ -314,7 +386,499 @@ class PrincipalService:
                     principals.c.name == name, principals.c.disabled_at.is_(None)
                 )
             ).one_or_none()
-        return None if row is None else Principal(row.id, name, row.role)
+        if row is None:
+            return None
+        return Principal(row.id, name, row.role, is_admin=row.role == "admin")
+
+    def session(self, name: str, sid: str) -> tuple[UUID, Role] | None:
+        """The id and current role of ``name`` when sign-in key ``sid`` is
+        theirs and still usable (the JWT's session); ``None`` otherwise."""
+        try:
+            key_id = UUID(sid)
+        except (TypeError, ValueError):
+            return None
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(principals.c.id, principals.c.role)
+                .join(sign_in_keys, sign_in_keys.c.principal_id == principals.c.id)
+                .where(
+                    principals.c.name == name,
+                    sign_in_keys.c.id == key_id,
+                    _usable_key(_now()),
+                )
+            ).one_or_none()
+        return None if row is None else (row.id, row.role)
+
+    def service_account_owner(self, name: str) -> sa.Owner | None:
+        """Service account ``name`` (unrevoked) and its owner."""
+        with self._engine.connect() as conn:
+            return sa.owner(conn, name)
+
+    def service_account_name_taken(self, name: str, owner_name: str) -> bool:
+        """Whether an account named ``name`` ever belonged to another owner."""
+        with self._engine.connect() as conn:
+            return sa.held_by_other(conn, name, owner_name)
+
+    def sign_in_key(self, key_id: UUID) -> SignInKeyInfo | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(
+                    sign_in_keys.c.id,
+                    sign_in_keys.c.kind,
+                    sign_in_keys.c.label,
+                    sign_in_keys.c.prefix,
+                    sign_in_keys.c.expires_at,
+                ).where(sign_in_keys.c.id == key_id)
+            ).one_or_none()
+        return None if row is None else SignInKeyInfo(*row)
+
+    # ------------------------------------------------------------------
+    # Signing in and out
+    # ------------------------------------------------------------------
+
+    def login(
+        self, name: str, password: str, *, client: Client, label: str
+    ) -> SignedIn:
+        """A new sign-in key for ``name`` after checking the password.
+
+        A wrong password, an unknown or disabled user, and a user with no
+        password yet are one refusal (``invalid_credentials``), and take the
+        same time.
+        """
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(
+                    principals.c.id,
+                    principals.c.role,
+                    principals.c.password_hash,
+                    principals.c.disabled_at,
+                ).where(principals.c.name == name)
+            ).one_or_none()
+        stored = None if row is None or row.disabled_at else row.password_hash
+        if not verify_password(password, stored) or row is None:
+            raise ApiError(401, "invalid_credentials", "Invalid user name or password")
+        with self._engine.begin() as tx:
+            key, key_id, expires_at = _new_key(
+                tx, row.id, client, label, lifetime=KEY_LIFETIMES[client]
+            )
+        logger.info("Signed in %s (%s key %s)", name, client, key[:_DISPLAY_LEN])
+        return SignedIn(name, row.role, key, key_id, expires_at)
+
+    def redeem(
+        self, code: str, password: str | None, *, client: Client, label: str
+    ) -> SignedIn:
+        """A new sign-in key for the owner of a one-time code, which is used up.
+
+        An invite or reset code needs ``password``, which becomes the user's
+        password (a reset also revokes their sign-in keys); without one the
+        refusal (``password_required``) leaves the code unused. A login code
+        needs no password.
+        """
+        if not is_well_formed(code, CODE_PREFIX):
+            raise _invalid_code()
+        now = _now()
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(
+                    one_time_codes.c.id,
+                    one_time_codes.c.purpose,
+                    one_time_codes.c.used_at,
+                    one_time_codes.c.expires_at,
+                    principals.c.id.label("principal_id"),
+                    principals.c.name,
+                    principals.c.role,
+                    principals.c.disabled_at,
+                )
+                .join(principals, principals.c.id == one_time_codes.c.principal_id)
+                .where(one_time_codes.c.code_hash == hash_token(code))
+            ).one_or_none()
+        if (
+            row is None
+            or row.used_at is not None
+            or row.expires_at <= now
+            or row.disabled_at is not None
+        ):
+            raise _invalid_code()
+        password_hash = None
+        if row.purpose != "login":
+            if password is None:
+                raise ApiError(
+                    400,
+                    "password_required",
+                    f"Choose a password for {row.name} to finish signing in",
+                    name=row.name,
+                    role=row.role,
+                    purpose=row.purpose,
+                )
+            if weak := check_strength(password):
+                raise ApiError(400, "weak_password", weak)
+            password_hash = hash_password(password)
+
+        with self._engine.begin() as tx:
+            used = tx.execute(
+                update(one_time_codes)
+                .where(
+                    one_time_codes.c.id == row.id,
+                    one_time_codes.c.used_at.is_(None),
+                    one_time_codes.c.expires_at > now,
+                )
+                .values(used_at=now)
+                .returning(one_time_codes.c.id)
+            ).first()
+            if used is None:  # redeemed or voided concurrently
+                raise _invalid_code()
+            if password_hash is not None:
+                tx.execute(
+                    update(principals)
+                    .where(principals.c.id == row.principal_id)
+                    .values(
+                        password_hash=password_hash,
+                        activated_at=func.coalesce(principals.c.activated_at, now),
+                    )
+                )
+            if row.purpose == "reset":
+                tx.execute(
+                    update(sign_in_keys)
+                    .where(
+                        sign_in_keys.c.principal_id == row.principal_id,
+                        sign_in_keys.c.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=now)
+                )
+            key, key_id, expires_at = _new_key(
+                tx, row.principal_id, client, label, lifetime=KEY_LIFETIMES[client]
+            )
+        logger.info("Redeemed a %s code for %s", row.purpose, row.name)
+        return SignedIn(row.name, row.role, key, key_id, expires_at)
+
+    def exchange(self, key: str) -> KeyHolder | None:
+        """Who sign-in key ``key`` belongs to, or ``None`` when it is malformed,
+        unknown, revoked, expired, or its user is disabled.
+
+        Records ``last_used_at`` at most once per five minutes per key.
+        """
+        if not is_well_formed(key, SIGN_IN_PREFIX):
+            return None
+        now = _now()
+        with self._engine.begin() as tx:
+            row = tx.execute(
+                select(
+                    sign_in_keys.c.id,
+                    sign_in_keys.c.last_used_at,
+                    principals.c.name,
+                    principals.c.role,
+                )
+                .join(principals, principals.c.id == sign_in_keys.c.principal_id)
+                .where(sign_in_keys.c.token_hash == hash_token(key), _usable_key(now))
+            ).one_or_none()
+            if row is None:
+                return None
+            if (
+                row.last_used_at is None
+                or now - row.last_used_at >= _LAST_USED_INTERVAL
+            ):
+                tx.execute(
+                    update(sign_in_keys)
+                    .where(sign_in_keys.c.id == row.id)
+                    .values(last_used_at=now)
+                )
+        return KeyHolder(row.name, row.role, row.id)
+
+    def logout(self, key: str) -> None:
+        """Revoke sign-in key ``key``; nothing happens for an unknown key."""
+        if not is_well_formed(key, SIGN_IN_PREFIX):
+            return
+        with self._engine.begin() as tx:
+            tx.execute(
+                update(sign_in_keys)
+                .where(sign_in_keys.c.token_hash == hash_token(key))
+                .values(revoked_at=func.coalesce(sign_in_keys.c.revoked_at, func.now()))
+            )
+
+    def login_link(self, principal: Principal) -> IssuedCode:
+        """A 60-second login code for ``principal`` (``ixora ui``)."""
+        with self._engine.begin() as tx:
+            code, expires_at = _new_code(
+                tx, principal.id, "login", LOGIN_LINK_LIFETIME, principal.id
+            )
+        return IssuedCode(principal.name, principal.role, "login", code, expires_at)
+
+    # ------------------------------------------------------------------
+    # Users (admins)
+    # ------------------------------------------------------------------
+
+    def _users(self, conn: Connection, name: str | None = None) -> list[User]:
+        inviter = principals.alias("inviter")
+        last_sign_in = (
+            select(func.max(sign_in_keys.c.last_used_at))
+            .where(sign_in_keys.c.principal_id == principals.c.id)
+            .scalar_subquery()
+        )
+        query = (
+            select(
+                principals.c.name,
+                principals.c.role,
+                principals.c.created_at,
+                principals.c.activated_at,
+                principals.c.disabled_at,
+                last_sign_in.label("last_sign_in_at"),
+                inviter.c.name.label("invited_by"),
+            )
+            .outerjoin(inviter, inviter.c.id == principals.c.created_by)
+            .where(principals.c.id != LOCAL_PRINCIPAL.id)
+            .order_by(principals.c.created_at, principals.c.name)
+        )
+        if name is not None:
+            query = query.where(principals.c.name == name)
+        counts = sa.active_counts(conn)
+        return [
+            User(
+                name=row.name,
+                role=row.role,
+                status=_status(row),
+                created_at=row.created_at,
+                activated_at=row.activated_at,
+                last_sign_in_at=row.last_sign_in_at,
+                service_accounts=counts.get(row.name, 0),
+                invited_by=row.invited_by,
+            )
+            for row in conn.execute(query)
+        ]
+
+    def list_users(self) -> list[User]:
+        with self._engine.connect() as conn:
+            return self._users(conn)
+
+    def _user(self, conn: Connection, name: str) -> User:
+        [user] = self._users(conn, name)
+        return user
+
+    @staticmethod
+    def _row(tx: Connection, name: str) -> Row[Any]:
+        """``name``'s id, role, activated_at and disabled_at, locked; 404
+        when there is no such user."""
+        row = tx.execute(
+            select(
+                principals.c.id,
+                principals.c.role,
+                principals.c.activated_at,
+                principals.c.disabled_at,
+            )
+            .where(principals.c.name == name, principals.c.id != LOCAL_PRINCIPAL.id)
+            .with_for_update()
+        ).one_or_none()
+        if row is None:
+            raise _not_found(name)
+        return row
+
+    def invite(
+        self, name: str, role: Role, *, hours: int, created_by: UUID | None
+    ) -> IssuedCode:
+        """Create the invited user ``name`` and their invite code."""
+        validate_principal_name(name)
+        with self._engine.begin() as tx:
+            principal_id = tx.execute(
+                insert(principals)
+                .values(id=uuid4(), name=name, role=role, created_by=created_by)
+                .on_conflict_do_nothing(index_elements=[principals.c.name])
+                .returning(principals.c.id)
+            ).scalar_one_or_none()
+            if principal_id is None:
+                raise ApiError(
+                    409,
+                    "user_exists",
+                    f"User {name!r} exists. Issue a new code with `ixora users reset "
+                    f"{name}`, or re-enable a disabled user with `ixora users enable "
+                    f"{name}`.",
+                )
+            code, expires_at = _new_code(
+                tx, principal_id, "invite", timedelta(hours=hours), created_by
+            )
+        logger.info("Invited %s (%s)", name, role)
+        return IssuedCode(name, role, "invite", code, expires_at)
+
+    def set_role(self, name: str, role: Role) -> RoleChange:
+        """Change ``name``'s role. A demotion to member revokes their service
+        accounts whose scopes the member role does not hold."""
+        with self._engine.begin() as tx:
+            row = self._row(tx, name)
+            if role != "admin":
+                _refuse_last_admin(tx, row, name)
+            tx.execute(
+                update(principals).where(principals.c.name == name).values(role=role)
+            )
+            revoked: list[tuple[str, str]] = []
+            if role != "admin":
+                exceeding = [
+                    account.id
+                    for account in sa.unrevoked(tx, name)
+                    if not all(holds(ROLE_SCOPES[role], s) for s in account.scopes)
+                ]
+                revoked = sa.revoke_owned(tx, name, ids=exceeding)
+            user = self._user(tx, name)
+        logger.info("Set %s's role to %s", name, role)
+        return RoleChange(user, revoked)
+
+    def disable(self, name: str) -> Disabled:
+        """Disable ``name``: void their codes and revoke their sign-in keys and
+        service accounts. What they own stays (connections, secrets); bindings
+        on their connections refuse at the next tool call. Idempotent."""
+        with self._engine.begin() as tx:
+            row = self._row(tx, name)
+            principal_id: UUID = row.id
+            _refuse_last_admin(tx, row, name)
+            tx.execute(
+                update(principals)
+                .where(principals.c.id == principal_id)
+                .values(disabled_at=func.coalesce(principals.c.disabled_at, func.now()))
+            )
+            tx.execute(
+                update(one_time_codes)
+                .where(
+                    one_time_codes.c.principal_id == principal_id,
+                    one_time_codes.c.used_at.is_(None),
+                )
+                .values(used_at=func.now())
+            )
+            keys = tx.execute(
+                update(sign_in_keys)
+                .where(
+                    sign_in_keys.c.principal_id == principal_id,
+                    sign_in_keys.c.revoked_at.is_(None),
+                )
+                .values(revoked_at=func.now())
+                .returning(sign_in_keys.c.id)
+            ).all()
+            revoked = sa.revoke_owned(tx, name)
+            owned = tx.execute(
+                select(connections.c.name)
+                .where(connections.c.owner_id == principal_id)
+                .order_by(connections.c.name)
+            ).scalars()
+            bindings = [
+                Binding(*b)
+                for b in tx.execute(
+                    select(
+                        agent_bindings.c.agent_id,
+                        agent_bindings.c.slot,
+                        connections.c.name,
+                    )
+                    .join(
+                        connections, connections.c.id == agent_bindings.c.connection_id
+                    )
+                    .where(connections.c.owner_id == principal_id)
+                    .order_by(agent_bindings.c.agent_id, agent_bindings.c.slot)
+                )
+            ]
+            result = Disabled(
+                user=self._user(tx, name),
+                revoked_sign_in_keys=len(keys),
+                revoked=revoked,
+                bindings=bindings,
+                connections=list(owned),
+                schedule_owners=sa.schedule_owners(tx, name),
+            )
+        logger.info(
+            "Disabled %s: %d sign-in key(s), %d service account(s) revoked",
+            name,
+            len(keys),
+            len(revoked),
+        )
+        return result
+
+    def enable(self, name: str) -> User:
+        """Clear ``disabled_at``; no credential comes back."""
+        with self._engine.begin() as tx:
+            self._row(tx, name)
+            tx.execute(
+                update(principals)
+                .where(principals.c.name == name)
+                .values(disabled_at=None)
+            )
+            return self._user(tx, name)
+
+    def reset(
+        self, name: str, *, hours: int | None, created_by: UUID | None
+    ) -> IssuedCode:
+        """A new code for ``name``: an invite code while they were never
+        activated (72 h by default), else a reset code (24 h)."""
+        with self._engine.begin() as tx:
+            row = self._row(tx, name)
+            if _status(row) == "disabled":
+                raise ApiError(
+                    409,
+                    "user_disabled",
+                    f"{name} is disabled. Enable them first: `ixora users enable {name}`.",
+                )
+            purpose: Purpose = "invite" if _status(row) == "invited" else "reset"
+            default = INVITE_HOURS if purpose == "invite" else RESET_HOURS
+            code, expires_at = _new_code(
+                tx,
+                row.id,
+                purpose,
+                timedelta(hours=hours or default),
+                created_by,
+            )
+        return IssuedCode(name, row.role, purpose, code, expires_at)
+
+    # ------------------------------------------------------------------
+    # Boot and operator recovery
+    # ------------------------------------------------------------------
+
+    def recover(self, name: str, role: Role, *, hours: int) -> IssuedCode:
+        """``python -m auth invite``: create ``name`` (invited) or, when it
+        exists, set its role, enable it, and issue a fresh code."""
+        validate_principal_name(name)
+        with self._engine.begin() as tx:
+            tx.execute(
+                insert(principals)
+                .values(id=uuid4(), name=name, role=role)
+                .on_conflict_do_nothing(index_elements=[principals.c.name])
+            )
+            row = tx.execute(
+                update(principals)
+                .where(principals.c.name == name)
+                .values(role=role, disabled_at=None)
+                .returning(principals.c.id, principals.c.activated_at)
+            ).one()
+            purpose: Purpose = "invite" if row.activated_at is None else "reset"
+            code, expires_at = _new_code(
+                tx, row.id, purpose, timedelta(hours=hours), None
+            )
+        logger.info("Issued an operator %s code for %s (%s)", purpose, name, role)
+        return IssuedCode(name, role, purpose, code, expires_at)
+
+    def admin_can_sign_in(self) -> bool:
+        """Whether an enabled admin has a password or a usable sign-in key, or
+        an unused invite or reset code."""
+        now = _now()
+        key = select(sign_in_keys.c.id).where(
+            sign_in_keys.c.principal_id == principals.c.id,
+            sign_in_keys.c.revoked_at.is_(None),
+            or_(sign_in_keys.c.expires_at.is_(None), sign_in_keys.c.expires_at > now),
+        )
+        code = select(one_time_codes.c.id).where(
+            one_time_codes.c.principal_id == principals.c.id,
+            one_time_codes.c.used_at.is_(None),
+            one_time_codes.c.expires_at > now,
+            one_time_codes.c.purpose.in_(("invite", "reset")),
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(principals.c.id)
+                .where(
+                    principals.c.role == "admin",
+                    principals.c.disabled_at.is_(None),
+                    principals.c.id != LOCAL_PRINCIPAL.id,
+                    or_(
+                        principals.c.password_hash.is_not(None),
+                        key.exists(),
+                        code.exists(),
+                    ),
+                )
+                .limit(1)
+            ).first()
+        return row is not None
 
     def ensure_local_principal(self) -> Principal:
         """Create the ``local`` admin that IXORA_AUTH=none runs every request as."""
@@ -330,57 +894,91 @@ class PrincipalService:
             )
         return LOCAL_PRINCIPAL
 
-    def ensure_bootstrap_admin(self, token_sha256: str) -> None:
-        """Register a token by its SHA-256 for principal ``admin``, unless a
-        token with that hash already exists (a revoked one stays revoked), and
-        revoke the admin's other active bootstrap tokens.
+    def ensure_bootstrap_admin(self, key_sha256: str) -> None:
+        """Register a sign-in key by its SHA-256 for principal ``admin``, unless a
+        key with that hash already exists (a revoked one stays revoked), and
+        revoke the admin's other bootstrap keys.
 
-        The token was generated outside the container; only its hash is known,
-        so its display prefix is just ``ixp_``. It never expires. Only the
-        configured hash is the bootstrap token: one an earlier install
+        The key was generated outside the container (by the ixora CLI); only its
+        hash is known, so its display prefix is just ``ixp_``. It never expires.
+        Only the configured hash is the bootstrap key: one an earlier install
         registered would otherwise stay valid for good.
+
+        A hash that names a key someone signed in for (``ixora login`` on a
+        stack instance stores that key where the bootstrap key was) changes
+        nothing: that key is not a bootstrap key, and the bootstrap key stays.
         """
         with self._engine.begin() as tx:
             registered = tx.execute(
-                select(access_tokens.c.id).where(
-                    access_tokens.c.token_hash == token_sha256
+                select(sign_in_keys.c.kind).where(
+                    sign_in_keys.c.token_hash == key_sha256
                 )
             ).first()
+            if registered is not None and registered.kind != "bootstrap":
+                logger.warning(
+                    "IXORA_ADMIN_TOKEN_SHA256 names a %s sign-in key, not a "
+                    "bootstrap key; the bootstrap key is unchanged",
+                    registered.kind,
+                )
+                return
             if not registered:
-                admin = _ensure_principal(tx, BOOTSTRAP_ADMIN, "admin")
                 tx.execute(
-                    insert(access_tokens)
+                    insert(principals)
+                    .values(id=uuid4(), name=BOOTSTRAP_ADMIN, role="admin")
+                    .on_conflict_do_nothing(index_elements=[principals.c.name])
+                )
+                admin = tx.execute(
+                    select(
+                        principals.c.id, principals.c.role, principals.c.disabled_at
+                    ).where(principals.c.name == BOOTSTRAP_ADMIN)
+                ).one()
+                if admin.role != "admin" or admin.disabled_at is not None:
+                    raise ValueError(
+                        f"User {BOOTSTRAP_ADMIN!r} is not an enabled admin; the "
+                        "bootstrap sign-in key cannot be registered for it"
+                    )
+                tx.execute(
+                    insert(sign_in_keys)
                     .values(
                         id=uuid4(),
                         principal_id=admin.id,
+                        kind="bootstrap",
                         label=BOOTSTRAP_LABEL,
-                        prefix=TOKEN_PREFIX,
-                        token_hash=token_sha256,
+                        prefix=SIGN_IN_PREFIX,
+                        token_hash=key_sha256,
                     )
-                    .on_conflict_do_nothing(index_elements=[access_tokens.c.token_hash])
+                    .on_conflict_do_nothing(index_elements=[sign_in_keys.c.token_hash])
                 )
+            tx.execute(
+                update(principals)
+                .where(
+                    principals.c.name == BOOTSTRAP_ADMIN,
+                    principals.c.activated_at.is_(None),
+                )
+                .values(activated_at=func.now())
+            )
             admin_id = (
                 select(principals.c.id)
                 .where(principals.c.name == BOOTSTRAP_ADMIN)
                 .scalar_subquery()
             )
             revoked = tx.execute(
-                update(access_tokens)
+                update(sign_in_keys)
                 .where(
-                    access_tokens.c.principal_id == admin_id,
-                    access_tokens.c.label == BOOTSTRAP_LABEL,
-                    access_tokens.c.token_hash != token_sha256,
-                    access_tokens.c.revoked_at.is_(None),
+                    sign_in_keys.c.principal_id == admin_id,
+                    sign_in_keys.c.kind == "bootstrap",
+                    sign_in_keys.c.token_hash != key_sha256,
+                    sign_in_keys.c.revoked_at.is_(None),
                 )
                 .values(revoked_at=func.now())
-                .returning(access_tokens.c.id)
+                .returning(sign_in_keys.c.id)
             ).all()
         if not registered:
-            logger.info("Registered the bootstrap admin token for %s", BOOTSTRAP_ADMIN)
+            logger.info("Registered the bootstrap sign-in key for %s", BOOTSTRAP_ADMIN)
         if revoked:
             logger.warning(
-                "Revoked %d earlier bootstrap token(s) of %s: IXORA_ADMIN_TOKEN_SHA256 "
-                "names a different token",
+                "Revoked %d earlier bootstrap key(s) of %s: IXORA_ADMIN_TOKEN_SHA256 "
+                "names a different key",
                 len(revoked),
                 BOOTSTRAP_ADMIN,
             )

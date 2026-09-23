@@ -380,7 +380,11 @@ class IBMiToolkit(Toolkit):
     # ------------------------------------------------------------------
 
     async def run_sql(
-        self, statement: str, agent: Any = None, team: Any = None
+        self,
+        statement: str,
+        agent: Any = None,
+        team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """Execute a SQL statement against the IBM i system (read-only).
 
@@ -401,11 +405,16 @@ class IBMiToolkit(Toolkit):
             "execute_sql",
             {"sql": statement},
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="run_sql",
         )
 
     async def validate_and_run_sql(
-        self, statement: str, agent: Any = None, team: Any = None
+        self,
+        statement: str,
+        agent: Any = None,
+        team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """Execute a read-only SQL statement (requires user confirmation).
 
@@ -429,11 +438,16 @@ class IBMiToolkit(Toolkit):
             "execute_sql",
             {"sql": statement},
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="run_sql",
         )
 
     async def validate_sql(
-        self, statement: str, agent: Any = None, team: Any = None
+        self,
+        statement: str,
+        agent: Any = None,
+        team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """Surface the objects a SQL statement references (syntactic parse).
 
@@ -458,6 +472,7 @@ class IBMiToolkit(Toolkit):
             "validate_query",
             {"sql_statement": statement},
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="validate_sql",
         )
         # Reframe the success payload so ok:true is unambiguous — it means
@@ -482,6 +497,7 @@ class IBMiToolkit(Toolkit):
         read_only: bool = True,
         agent: Any = None,
         team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """Execute an IBM i CL command via ``QSYS2.QCMDEXC``.
 
@@ -513,6 +529,7 @@ class IBMiToolkit(Toolkit):
             "execute_sql",
             {"sql": qcmdexc_wrap(command)},
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="run_cl",
         )
         if env.ok and _qcmdexc_failed(env.data):
@@ -529,7 +546,11 @@ class IBMiToolkit(Toolkit):
         return env
 
     async def discover_services(
-        self, service_name_filter: str = "", agent: Any = None, team: Any = None
+        self,
+        service_name_filter: str = "",
+        agent: Any = None,
+        team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """Enumerate IBM i SQL Services via ``QSYS2.SERVICES_INFO`` (pure read).
 
@@ -546,6 +567,7 @@ class IBMiToolkit(Toolkit):
             "execute_sql",
             {"sql": query},
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="discover_services",
         )
 
@@ -554,7 +576,11 @@ class IBMiToolkit(Toolkit):
     # ------------------------------------------------------------------
 
     async def list_schemas(
-        self, filter_pattern: str = "", agent: Any = None, team: Any = None
+        self,
+        filter_pattern: str = "",
+        agent: Any = None,
+        team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """List database schemas (optional SQL LIKE pattern).
 
@@ -570,10 +596,12 @@ class IBMiToolkit(Toolkit):
         params: dict[str, Any] = {"include_system": True}
         if filter_pattern:
             params["filter"] = filter_pattern
-        return await self._dispatch("list_schemas", params, caller=_caller(agent, team))
+        return await self._dispatch(
+            "list_schemas", params, caller=_caller(agent, team), run_context=run_context
+        )
 
     async def list_tables(
-        self, schema: str, agent: Any = None, team: Any = None
+        self, schema: str, agent: Any = None, team: Any = None, run_context: Any = None
     ) -> Envelope:
         """List tables in a database schema.
 
@@ -590,11 +618,17 @@ class IBMiToolkit(Toolkit):
             "list_tables_in_schema",
             {"schema_name": schema},
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="list_tables",
         )
 
     async def list_columns(
-        self, schema: str, table: str, agent: Any = None, team: Any = None
+        self,
+        schema: str,
+        table: str,
+        agent: Any = None,
+        team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """List columns for a table.
 
@@ -612,6 +646,7 @@ class IBMiToolkit(Toolkit):
             "get_table_columns",
             {"schema_name": schema, "table_name": table},
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="list_columns",
         )
 
@@ -622,6 +657,7 @@ class IBMiToolkit(Toolkit):
         object_type: str = "",
         agent: Any = None,
         team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """List objects that depend on a database file (indexes, views, triggers, ...).
 
@@ -651,6 +687,7 @@ class IBMiToolkit(Toolkit):
             "get_related_objects",
             params,
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="list_related",
         )
 
@@ -660,6 +697,7 @@ class IBMiToolkit(Toolkit):
         object_type: str = "TABLE",
         agent: Any = None,
         team: Any = None,
+        run_context: Any = None,
     ) -> Envelope:
         """Generate DDL for a database object.
 
@@ -688,6 +726,7 @@ class IBMiToolkit(Toolkit):
             "describe_sql_object",
             params,
             caller=_caller(agent, team),
+            run_context=run_context,
             envelope_tool="describe",
         )
 

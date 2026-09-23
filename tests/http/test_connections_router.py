@@ -1,7 +1,8 @@
 """``/connections`` routes: status codes, refusal bodies, and what reaches the service.
 
-The service and bindings are fakes; a tiny middleware stands in for auth and
-sets the caller the way ``IxoraAuthMiddleware`` does.
+The service and bindings are fakes. Each request authenticates as in token
+mode: an access JWT (or a service-account token) through agno's
+``AuthMiddleware`` and ixora's caller middleware (the ``callers`` fixture).
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 import connections.router as router_mod
 import runtime.bindings
@@ -32,12 +32,13 @@ from connections.service import (
     InvalidConnection,
     SignOnFailed,
 )
+from tests.http.conftest import Callers
 from vault import VaultError, VaultUnavailable
 
 NOW = datetime(2026, 9, 23, tzinfo=UTC)
 PIN = "sha256:" + "ab" * 32
-ADAM = Principal(id=uuid4(), name="adam", role="member")
-ROOT = Principal(id=uuid4(), name="root", role="admin")
+ADAM = Principal(uuid4(), "adam", "member", False, credential_id=str(uuid4()))
+ROOT = Principal(uuid4(), "root", "admin", True, credential_id=str(uuid4()))
 
 
 def _connection(name: str = "ohinspect@acmedev", owner: str = "adam") -> Connection:
@@ -116,19 +117,6 @@ class FakeService:
         self._record("clear_default", owner)
 
 
-class _As:
-    """Sets ``request.state.principal`` like the auth middleware."""
-
-    def __init__(self, app: ASGIApp, principal: Principal | None) -> None:
-        self.app = app
-        self.principal = principal
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if self.principal is not None:
-            scope.setdefault("state", {})["principal"] = self.principal
-        await self.app(scope, receive, send)
-
-
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeService:
     service = FakeService()
@@ -144,12 +132,17 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeService:
 
 
 @pytest.fixture
-def client_as(fake: FakeService) -> Callable[[Principal | None], TestClient]:
+def client_as(
+    fake: FakeService, callers: Callers
+) -> Callable[[Principal | None], TestClient]:
+    """A client calling as the principal; ``None`` sends no credential."""
+
     def _client(principal: Principal | None) -> TestClient:
         app = FastAPI()
         app.include_router(router_mod.connections_router)
-        app.add_middleware(_As, principal=principal)
-        return TestClient(app)
+        if principal is None:
+            return TestClient(callers.app(app))
+        return callers.client(app, principal)
 
     return _client
 
@@ -390,8 +383,7 @@ def test_every_route_needs_a_principal(
     anonymous = client_as(None)
 
     response = anonymous.get("/connections")
-    assert response.status_code == 401
-    assert response.json()["error_id"] == "authentication_required"
+    assert response.status_code == 401  # agno refuses a request with no credential
     assert anonymous.post("/connections/probe", json={"host": "h"}).status_code == 401
     assert anonymous.delete("/connections/x").status_code == 401
     assert fake.calls == []

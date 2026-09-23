@@ -6,8 +6,8 @@ environment. Spec: `.project/agent-runtime/checkpoint-2026-09-22.md`. Decisions:
 [DECISIONS.md](DECISIONS.md). Vault and threat model: [vault.md](vault.md).
 
 ```
-ixora CLI ──Bearer ixp_…──▶ API
-                             ├─ principals + access tokens      auth/
+ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
+                             ├─ principals, sign-in, callers    auth/
                              ├─ vault (AES-256-GCM, key file)   vault/
                              ├─ connections (sign-on, TLS pin)  connections/
                              ├─ bindings, model wiring, guards  runtime/
@@ -21,7 +21,9 @@ ixora CLI ──Bearer ixp_…──▶ API
 | Term | Meaning | Lives in |
 |---|---|---|
 | principal | A named user of the instance, `admin` or `member` | `ixora.principals` |
-| access token | `ixp_…`, shown once, stored as SHA-256 | `ixora.access_tokens` |
+| sign-in key | `ixp_…`, shown once, stored as SHA-256; exchanged at `POST /auth/token` for a 15-minute access JWT | `ixora.sign_in_keys` |
+| service account | An agno machine identity (`agno_pat_…`), minted by a principal with scopes that principal holds. It runs as `sa:<name>` (its own sessions and traces) and acts for its owner on IBM i | agno `agno_service_accounts` |
+| owner | The principal (or `sa:<name>`) that first applied a stored agent: agno's `components.user_id`. Only the owner or an admin changes the agent; code agents have no owner | agno `components` |
 | connection | One IBM i system + user profile + stored password + JDBC options + pinned certificate, owned by a principal | `ixora.connections`, password in `ixora.vault_secrets` |
 | default connection | At most one per principal, never shared: it runs that principal's own agents (the versions they applied) and code-defined agents on slots no binding fills. The first connection a principal adds becomes it | `ixora.connections.is_default` |
 | profile (slot) | The authority a set of an agent's tools needs, declared in the manifest with `requires` (guidance) | manifest → component config |
@@ -39,13 +41,19 @@ ixora CLI ──Bearer ixp_…──▶ API
    agent must run the surface the binding's owner bound (not another version), and
    a code agent's id must not also name a stored component. Otherwise it runs on
    the caller's default connection when the agent is covered for them: code-defined,
-   or its running version was applied by them. The caller is the principal the
-   run's `user_id` names (`local` under `IXORA_AUTH=none`). Otherwise the call is
+   or its running version was applied by them. The caller is the request's
+   principal when the run's `user_id` names it (`local` under `IXORA_AUTH=none`);
+   a run with no such principal, such as a WebSocket run, has no caller and uses
+   bindings only. Otherwise the call is
    refused, naming `ixora agents bind …` and, when their default would cover the
    agent, `ixora connections default <name>`. A scheduled run never uses a
-   default. The connections service returns a cached target: pinned TLS server,
+   default. A service account's run (`user_id` `sa:<name>`) has its owner as the
+   caller. A binding whose connection's owner is disabled refuses the call
+   (`RUNTIME_PROFILE_UNBOUND`, naming `connection_owner_disabled` and the rebind
+   command). The connections service returns a cached target: pinned TLS server,
    JDBC options, pool key `conn:<id>:v<credential_version>`. A cache miss decrypts
-   the password and writes an audit row naming the principal, agent, and run.
+   the password and writes an audit row naming the principal, what acted for them
+   (`via`: `sa:<name>` or `__scheduler__`), the agent, and the run.
 4. The statement gate follows the connection's `access`: `read only` (SELECT/WITH/VALUES),
    `read call` (plus CALL), `all` (no lexical gate).
 5. The envelope records `ran_as: USER@SYSTEM`, the connection name, and `via`
@@ -89,6 +97,22 @@ are known only when it runs, so its unbound slots are refused by each tool call.
 `ixora agents get` shows each slot's effective connection for you and whether the
 agent is schedulable.
 
+## Owners and models
+
+- `POST /manifests:apply` stamps the owner when it creates an agent: the caller's
+  name, or `sa:<name>` for a service account. Any later apply, and
+  `POST /agents/{id}/versions/{v}/current` (rollback), is refused to anyone but the
+  owner or an admin (`403 not_agent_owner`), as agno's own component routes do. An
+  unowned stored agent is admin-only to change. Every caller holding the route
+  scope still sees and runs the agent.
+- `PUT /agents/{id}/model` (`ixora agents set-model`) sets or, with
+  `{"model": null}`, clears the agent's default model. Only the owner or an admin
+  may; code agents are admin-only.
+- `POST /agents/{id}/runs` takes an optional form field `model`: a catalog model
+  for that one run (`ixora agents run <id> --model <provider:id>`). A model outside
+  the catalog is refused (`400 model_not_in_catalog`), and one that cannot be built
+  `400 model_unavailable`. It applies to the run's copy of the agent only.
+
 ## Commands
 
 | Command | Job |
@@ -98,13 +122,14 @@ agent is schedulable.
 | `ixora agents apply \| diff <manifest \| dir>` | Send the definition; new version only if changed; change classes; authority findings |
 | `ixora agents bind <agent> [slot=]<connection>…` | Fill profile slots for every user and schedule |
 | `ixora agents get \| versions \| rollback \| set-model` | Operate: bindings, resolved model, history |
-| `ixora tokens create \| list \| revoke`, `ixora whoami` | Principals and access tokens (admin) |
+| `ixora login \| logout \| whoami \| ui` | Sign in (password or one-time code), sign out, who you are, open the UI signed in |
+| `ixora users list \| invite \| role \| disable \| enable \| reset` | The people who sign in (admin) |
+| `ixora sa scopes \| create \| list \| revoke \| rotate` | Service accounts for CI and products (per-agent scopes: `agents:<id>:run`) |
 | `ixora secrets set \| list \| remove` | Instance secrets such as provider API keys (admin; applied at restart) |
 | `ixora explore -c <connection> schemas \| tables \| columns \| related \| describe \| validate \| sql \| services \| tool` | Read the IBM i as one of your connections, read-only, to build agents |
 
 ## Known limits (prototype)
 
-- carbon-ui needs the token pasted into its settings in `token` mode.
 - Authority checks and static checks are warn-only and best effort. `unknown` means
   the check could not run, not that the authority is missing.
 - Learning memory uses one shared namespace.

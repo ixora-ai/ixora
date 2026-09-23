@@ -50,7 +50,7 @@ services:
       WAIT_FOR_DB: "True"
       DATA_DIR: /data
       IXORA_AUTH: token
-      # Only the hash: the admin token itself stays in .state/<name>/admin-token.
+      # Only the hash: the admin's bootstrap sign-in key stays in .state/<name>/admin-token.
       IXORA_ADMIN_TOKEN_SHA256: ${IXORA_ADMIN_TOKEN_SHA256}
       IXORA_VAULT_KEY_FILE: /run/secrets/ixora-vault.key
     volumes:

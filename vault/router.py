@@ -1,4 +1,8 @@
-"""Admin routes for instance secrets and the vault keyring.
+"""Routes for instance secrets and the vault keyring.
+
+The caller middleware's scope map gates them (``vault:read``, ``vault:write``,
+``vault:delete``), which only admins hold by role; the vault audit records the
+caller and what acts for them (``via``).
 
 Instance secrets (``instance.env``) are write-only: listing returns names and
 timestamps, never values. They are exported as environment variables at the
@@ -16,7 +20,7 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from app.errors import ApiError, ApiRoute
-from auth.dependencies import require_admin
+from auth.dependencies import current_principal
 from auth.principals import Principal
 from vault.boot import get_vault
 from vault.env import INSTANCE_ENV, validate_env_name
@@ -24,7 +28,7 @@ from vault.errors import VaultError, VaultUnavailable
 from vault.service import SecretRef, Vault
 
 vault_router = APIRouter(
-    tags=["vault"], route_class=ApiRoute, dependencies=[Depends(require_admin)]
+    tags=["vault"], route_class=ApiRoute, dependencies=[Depends(current_principal)]
 )
 
 
@@ -77,7 +81,7 @@ def put_secret(
     name: str,
     body: SecretValue,
     vault: Vault = Depends(_vault),
-    admin: Principal = Depends(require_admin),
+    principal: Principal = Depends(current_principal),
 ) -> Response:
     """Store an instance secret; it is exported as ``$name`` from the next restart."""
     try:
@@ -85,7 +89,12 @@ def put_secret(
     except ValueError as exc:
         raise ApiError(422, "invalid_secret_name", str(exc)) from None
     vault.put(
-        owner_id=None, kind=INSTANCE_ENV, name=name, value=body.value, actor=admin.name
+        owner_id=None,
+        kind=INSTANCE_ENV,
+        name=name,
+        value=body.value,
+        actor=principal.name,
+        via=principal.via,
     )
     return Response(status_code=204)
 
@@ -94,12 +103,12 @@ def put_secret(
 def delete_secret(
     name: str,
     vault: Vault = Depends(_vault),
-    admin: Principal = Depends(require_admin),
+    principal: Principal = Depends(current_principal),
 ) -> Response:
     secret = _instance_secret(vault, name)
     if secret is None:
         raise ApiError(404, "secret_not_found", f"No instance secret {name}")
-    vault.delete(secret.id, actor=admin.name)
+    vault.delete(secret.id, actor=principal.name, via=principal.via)
     return Response(status_code=204)
 
 
@@ -116,10 +125,13 @@ def vault_status(vault: Vault = Depends(_vault)) -> VaultStatusResponse:
 
 @vault_router.post("/vault/rotate", response_model=RotateResponse)
 def rotate_vault(
-    vault: Vault = Depends(_vault), admin: Principal = Depends(require_admin)
+    vault: Vault = Depends(_vault),
+    principal: Principal = Depends(current_principal),
 ) -> RotateResponse:
     """Re-encrypt every secret under the active (first) key of the key file."""
     try:
-        return RotateResponse(rotated=vault.rotate(actor=admin.name))
+        return RotateResponse(
+            rotated=vault.rotate(actor=principal.name, via=principal.via)
+        )
     except VaultError as exc:
         raise ApiError(409, "rotation_failed", str(exc)) from None

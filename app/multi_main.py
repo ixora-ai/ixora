@@ -17,7 +17,7 @@ from app.instances import InstancesConfigError, load_multi_instance_config
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.bootstrap import bootstrap_auth
-from auth.middleware import IxoraAuthMiddleware
+from auth.caller import CallerMiddleware
 from config import settings
 from db import migrate_databases
 from runtime.guard import RunGuardMiddleware
@@ -37,15 +37,10 @@ app = FastAPI(
     description="Parent app that mounts multiple AgentOS instances.",
 )
 
-# Starlette LIFO: the last middleware added runs first. Outermost first:
-# CORS (so 401/403/409 answers carry CORS headers) → auth → definition guard
-# → run guard → routes and mounted instances.
-app.add_middleware(RunGuardMiddleware)
-app.add_middleware(DefinitionGuardMiddleware)
-app.add_middleware(
-    IxoraAuthMiddleware,
-    mount_paths=[spec.mount_path for spec in multi_config.instances],
-)
+# The parent app keeps only CORS: /healthz, /instances and / answer without a
+# credential. Auth lives on each mounted instance (below), inside its own agno
+# AuthMiddleware, so revoking a service account can take up to agno's 30 s
+# verifier cache to reach the other mounts.
 add_cors(app, settings.runtime.cors_origins)
 
 # Boot: schema → vault → auth (instance secrets were exported on import above).
@@ -64,6 +59,12 @@ for spec in multi_config.instances:
     # so a client drives one instance through one base URL. Every instance
     # shares the one database principals, the vault, connections, and wiring
     # live in.
+    # Starlette LIFO, as in app.main: caller → definition guard → run guard,
+    # inside the instance's agno AuthMiddleware.
+    base_app = ixora_base_app()
+    base_app.add_middleware(RunGuardMiddleware)
+    base_app.add_middleware(DefinitionGuardMiddleware)
+    base_app.add_middleware(CallerMiddleware)
     agent_os, deployment = create_agent_os(
         name=spec.name,
         deployment_config_path=spec.deployment_config_path,
@@ -71,7 +72,7 @@ for spec in multi_config.instances:
         tracing=spec.tracing,
         mcp_server=spec.enable_mcp_server,
         a2a_interface=spec.a2a_interface,
-        base_app=ixora_base_app(),
+        base_app=base_app,
     )
     mounted_app = agent_os.get_app()
     # Add ixora's GET /models (agents + team members + IXORA_MODELS catalog)
