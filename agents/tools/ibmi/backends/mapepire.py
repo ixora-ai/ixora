@@ -25,7 +25,11 @@ What this module owns:
 
 SECURITY: no value is ever interpolated into SQL here — every caller-supplied
 value travels as a bind parameter. The only string assembly is of fixed SQL
-fragments (the ``list_schemas`` WHERE clause).
+fragments (the ``list_schemas`` WHERE clause, ``PARSE_STATEMENT``'s naming).
+
+:class:`ExploreBackend` runs the same calls on one stored connection outside
+any agent run (``POST /connections/{ref}/explore``), read-only whatever the
+connection's access.
 """
 
 from __future__ import annotations
@@ -34,12 +38,12 @@ import asyncio
 import functools
 import json
 import logging
-import re
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import regex
 import yaml
 
 from agents.config import PROJECT_TOOLS_DIR
@@ -72,19 +76,23 @@ from ..envelope import (
     _error_envelope,
     elapsed_ms_since,
 )
-from ..preflight import require_read_only_sql
+from ..preflight import require_explore_sql, require_read_only_sql
 from ..scope import component_dependencies
 from .base import IBMiBackend
 
 logger = logging.getLogger(__name__)
 
-# Row ceilings. Catalog listings mirror the server tools' page size (in SQL);
-# ad-hoc SQL and YAML tools are capped by IBMI_MAX_ROWS so a runaway SELECT
-# cannot flood the model context; DDL generation returns one row per source
-# line, so it gets its own, wider cap.
+# Row ceilings. Each call fetches one row past its cap and reports truncation
+# only when that row exists. Catalog listings keep the server tools' page size
+# (their SQL fetches CATALOG_LIMIT + 1). Ad-hoc SQL and YAML tools are capped by
+# IBMI_MAX_ROWS so a runaway SELECT cannot flood the model context; DDL
+# generation returns one row per source line, so it gets its own, wider cap.
 CATALOG_LIMIT = 100
 DESCRIBE_MAX_ROWS = 20_000
 PAGE_SIZE = 1000
+# The ``pattern`` checks of one tool call stop matching after this many seconds,
+# in all (a caller may declare any number of parameters).
+PATTERN_TIMEOUT_SECONDS = 0.1
 
 # ---------------------------------------------------------------------------
 # Builtin server tools → SQL (same catalog queries ibmi-mcp-server runs)
@@ -128,9 +136,10 @@ _RELATED_OBJECTS = (
     "SELECT * FROM TABLE(SYSTOOLS.RELATED_OBJECTS(LIBRARY_NAME => ?, FILE_NAME => ?))"
 )
 
+# ``{naming}`` is ``*SYS`` or ``*SQL`` (:func:`build_builtin_call`), never caller text.
 _PARSE_STATEMENT = (
     "SELECT * FROM TABLE(QSYS2.PARSE_STATEMENT("
-    "SQL_STATEMENT => ?, NAMING => '*SQL', DECIMAL_POINT => '*PERIOD', "
+    "SQL_STATEMENT => ?, NAMING => '{naming}', DECIMAL_POINT => '*PERIOD', "
     "SQL_STRING_DELIMITER => '*APOSTSQL')) AS P"
 )
 
@@ -147,7 +156,11 @@ def build_builtin_call(
     if server_tool == "execute_sql":
         return _strip_terminator(str(params["sql"])), []
     if server_tool == "validate_query":
-        return _PARSE_STATEMENT, [_strip_terminator(str(params["sql_statement"]))]
+        # Parse as the connection names objects: ``LIB/FILE`` under naming=system.
+        naming = "*SYS" if params.get("naming", "").lower() == "system" else "*SQL"
+        return _PARSE_STATEMENT.format(naming=naming), [
+            _strip_terminator(str(params["sql_statement"]))
+        ]
     if server_tool == "list_schemas":
         conditions: list[str] = []
         binds: list[Any] = []
@@ -160,7 +173,7 @@ def build_builtin_call(
         return _LIST_SCHEMAS_SELECT + where + _LIST_SCHEMAS_TAIL, [
             *binds,
             0,
-            CATALOG_LIMIT,
+            CATALOG_LIMIT + 1,
         ]
     if server_tool == "list_tables_in_schema":
         table_filter = params.get("table_filter") or "*ALL"
@@ -169,7 +182,7 @@ def build_builtin_call(
             table_filter,
             table_filter,
             0,
-            CATALOG_LIMIT,
+            CATALOG_LIMIT + 1,
         ]
     if server_tool == "get_table_columns":
         return _TABLE_COLUMNS, [params["schema_name"], params["table_name"]]
@@ -231,8 +244,11 @@ def _coerce_scalar(value: Any, type_name: str | None, name: str) -> Any:
     return value
 
 
-def _check_scalar(value: Any, definition: dict[str, Any], name: str) -> None:
-    """Enforce ``enum`` / ``min`` / ``max`` / ``minLength`` / ``maxLength`` / ``pattern``."""
+def _check_scalar(
+    value: Any, definition: dict[str, Any], name: str, deadline: float
+) -> None:
+    """Enforce ``enum`` / ``min`` / ``max`` / ``minLength`` / ``maxLength`` /
+    ``pattern``; the pattern stops matching at ``deadline`` (``time.monotonic``)."""
     enum = definition.get("enum")
     if enum is not None and value not in enum:
         raise ValueError(
@@ -256,19 +272,35 @@ def _check_scalar(value: Any, definition: dict[str, Any], name: str) -> None:
             )
         pattern = definition.get("pattern")
         if pattern is not None:
+            # A caller-written pattern runs on the only worker's event loop:
+            # bounded, since ``re`` has no timeout and holds the GIL. The time
+            # left is never negative: ``regex`` reads that as no limit.
             try:
-                ok = re.search(pattern, value) is not None
-            except re.error as exc:
+                ok = (
+                    regex.search(
+                        pattern, value, timeout=max(deadline - time.monotonic(), 0.0)
+                    )
+                    is not None
+                )
+            except regex.error as exc:
                 raise ValueError(
                     f"parameter '{name}' has an invalid pattern in its YAML: {exc}"
                 ) from exc
+            except TimeoutError:
+                raise ValueError(
+                    f"parameter '{name}': its pattern {pattern!r} took too long to "
+                    f"match (a tool's patterns get {PATTERN_TIMEOUT_SECONDS} s in "
+                    "all); simplify the patterns in the tool's YAML"
+                ) from None
             if not ok:
                 raise ValueError(
                     f"parameter '{name}' must match pattern {pattern!r}; got {value!r}"
                 )
 
 
-def _coerce_array(value: Any, definition: dict[str, Any], name: str) -> list[Any]:
+def _coerce_array(
+    value: Any, definition: dict[str, Any], name: str, deadline: float
+) -> list[Any]:
     if not isinstance(value, list):
         raise ValueError(
             f"parameter '{name}' must be a JSON array; got {type(value).__name__}"
@@ -289,7 +321,7 @@ def _coerce_array(value: Any, definition: dict[str, Any], name: str) -> list[Any
     items: list[Any] = []
     for item in value:
         coerced = _coerce_scalar(item, item_type, name)
-        _check_scalar(coerced, item_def, name)
+        _check_scalar(coerced, item_def, name, deadline)
         items.append(coerced)
     return items
 
@@ -304,10 +336,12 @@ def validate_tool_parameters(
     missing *required* value is an error, a missing optional value with no
     default binds ``""``, scalars are coerced to their declared type
     (booleans to ``1``/``0``) and checked against ``enum`` / ``min`` /
-    ``max`` / ``minLength`` / ``maxLength`` / ``pattern``, and arrays are
-    validated item by item (``itemType``, count bounds, non-empty). Raises
-    :class:`ValueError` with a message the model can act on.
+    ``max`` / ``minLength`` / ``maxLength`` / ``pattern`` (all patterns within
+    :data:`PATTERN_TIMEOUT_SECONDS`), and arrays are validated item by item
+    (``itemType``, count bounds, non-empty). Raises :class:`ValueError` with a
+    message the model can act on.
     """
+    deadline = time.monotonic() + PATTERN_TIMEOUT_SECONDS
     declared = [d["name"] for d in definitions if d.get("name")]
     unknown = sorted(set(values) - set(declared))
     if unknown:
@@ -330,12 +364,12 @@ def validate_tool_parameters(
                 continue
         type_name = definition.get("type")
         if type_name == "array":
-            resolved[name] = _coerce_array(value, definition, name)
+            resolved[name] = _coerce_array(value, definition, name, deadline)
             continue
         if isinstance(value, list):
             raise ValueError(f"parameter '{name}' is a {type_name}, not an array")
         coerced = _coerce_scalar(value, type_name, name)
-        _check_scalar(coerced, definition, name)
+        _check_scalar(coerced, definition, name, deadline)
         resolved[name] = coerced
     return resolved
 
@@ -474,6 +508,8 @@ _YAML_TOOL_LABELS = ("run_tool", "run_write_tool")
 # Methods whose SQL comes from the model or a YAML statement: the lexical
 # read-only gate applies to them unless the connection's access is ``all``.
 _GATED_LABELS = ("run_sql", *_YAML_TOOL_LABELS)
+# Catalog listings capped at CATALOG_LIMIT rows (see build_builtin_call).
+_CATALOG_TOOLS = ("list_schemas", "list_tables_in_schema")
 
 
 class MapepireBackend(IBMiBackend):
@@ -484,9 +520,12 @@ class MapepireBackend(IBMiBackend):
         *,
         request_timeout: float = 30.0,
         max_rows: int | None = None,
+        pool_kwargs: Mapping[str, Any] | None = None,
     ) -> None:
         self._request_timeout = request_timeout
         self._max_rows = max_rows
+        # Applied when a connection's pool is created (``mapepire.get_pool``).
+        self._pool_kwargs = dict(pool_kwargs or {})
 
     def _build(
         self, server_tool: str, params: dict[str, Any], label: str, caller: Any
@@ -588,22 +627,28 @@ class MapepireBackend(IBMiBackend):
         # Keyed by connection and credential version, so a password or
         # certificate change opens a fresh pool.
         pool = get_pool(
-            target.server, jdbc_options=target.jdbc_options, key=target.pool_key
+            target.server,
+            jdbc_options=target.jdbc_options,
+            key=target.pool_key,
+            **self._pool_kwargs,
         )
+        if server_tool == "describe_sql_object":
+            cap = DESCRIBE_MAX_ROWS
+        elif server_tool in _CATALOG_TOOLS:
+            cap = CATALOG_LIMIT
+        else:
+            cap = self._max_rows or int(settings.tools.ibmi_max_rows)
         try:
-            max_rows = (
-                DESCRIBE_MAX_ROWS
-                if server_tool == "describe_sql_object"
-                else (self._max_rows or int(settings.tools.ibmi_max_rows))
-            )
-            # The deadline rides on the call, not the pool: a pool created by
-            # another toolkit instance still honours this toolkit's
+            # One row past the cap, so that a result of exactly ``cap`` rows
+            # reads as complete: Mapepire reports any exactly full page as not
+            # done. The deadline rides on the call, not the pool: a pool
+            # created by another toolkit instance still honours this toolkit's
             # request_timeout.
             result = await pool.execute(
                 sql,
                 binds or None,
-                max_rows=max_rows,
-                page_size=min(PAGE_SIZE, max_rows),
+                max_rows=cap + 1,
+                page_size=min(PAGE_SIZE, cap + 1),
                 timeout=self._request_timeout,
             )
         except MapepireQueryError as exc:
@@ -653,21 +698,113 @@ class MapepireBackend(IBMiBackend):
                 source=Source.RUNTIME,
                 elapsed_ms=elapsed_ms_since(start),
             )
+        # Fewer rows than asked for means the cursor ran out; the extra row
+        # means more exist, and it is dropped.
+        result.is_done = len(result.data) <= cap
+        result.data = result.data[:cap]
         return _success_envelope(
             label, server_tool, params, result, elapsed_ms_since(start)
         )
 
 
 def _stamp_connection(
-    envelope: Envelope, target: ConnectionTarget, via: Via
+    envelope: Envelope, target: ConnectionTarget, via: Via | Literal["explore"]
 ) -> Envelope:
     """Record which user profile, on which system, through which connection
-    (the slot's binding, or the caller's default), ran it."""
+    (the slot's binding, the caller's default, or ``explore``: the caller
+    exploring as one of their own connections), ran it."""
     meta = envelope.setdefault("meta", {})
     meta["ran_as"] = f"{target.user}@{target.system_name or target.server.host}"
     meta["connection"] = target.name
     meta["via"] = via
     return envelope
+
+
+# ---------------------------------------------------------------------------
+# Exploration
+# ---------------------------------------------------------------------------
+
+# Pool of an exploration job: separate from the connection's agent pool, two jobs
+# at most, none kept open idle, and a short wait for a free job so that the
+# server answers RUNTIME_MAPEPIRE_TIMEOUT before the CLI's 60 s client timeout.
+EXPLORE_POOL: Mapping[str, Any] = {
+    "max_size": 2,
+    "min_idle": 0,
+    "acquire_timeout": 10.0,
+}
+# The toolkit methods exploration may call; run_cl, run_write_tool, and anything
+# else are refused before any round trip.
+_EXPLORE_LABELS = frozenset(
+    {
+        "list_schemas",
+        "list_tables",
+        "list_columns",
+        "list_related",
+        "describe",
+        "validate_sql",
+        "run_sql",
+        "discover_services",
+        "run_tool",
+    }
+)
+
+
+class ExploreBackend(MapepireBackend):
+    """Runs toolkit calls on one connection outside any agent run (``ixora explore``).
+
+    The target comes from ``ConnectionsService.explore_target`` (JDBC access at most
+    ``read call``, its own pool key). No profile resolution: there is no agent. SQL
+    that comes from the caller (``run_sql``, the bound ``run_tool`` statement) passes
+    :func:`require_explore_sql` whatever the connection's access.
+    """
+
+    def __init__(
+        self,
+        target: ConnectionTarget,
+        *,
+        request_timeout: float,
+        max_rows: int | None = None,
+    ) -> None:
+        super().__init__(
+            request_timeout=request_timeout, max_rows=max_rows, pool_kwargs=EXPLORE_POOL
+        )
+        self._target = target
+
+    async def dispatch(
+        self,
+        server_tool: str,
+        params: dict[str, Any],
+        *,
+        label: str,
+        run_context: Any,
+        agent: Any = None,
+    ) -> Envelope:
+        if label not in _EXPLORE_LABELS:
+            return _error_envelope(
+                label,
+                PREFLIGHT_TOOL_NOT_IN_SCOPE,
+                f"{label} is not an exploration operation",
+                source=Source.PREFLIGHT,
+            )
+        if label == "validate_sql":
+            # Parse as the connection names objects (LIB/FILE under naming=system).
+            params = {
+                **params,
+                "naming": self._target.jdbc_options.get("naming", "sql"),
+            }
+        built = self._build(server_tool, params, label, agent)
+        if isinstance(built, Envelope):
+            return built
+        sql, binds = built
+        if label in _GATED_LABELS:
+            err = require_explore_sql(sql)
+            if err is not None:
+                return err.to_envelope(label)
+        return await self._execute(server_tool, params, label, sql, binds, self._target)
+
+    def stamp(self, envelope: Envelope) -> Envelope:
+        """Record the connection that explored (``meta.via = "explore"``)."""
+        return _stamp_connection(envelope, self._target, "explore")
 
 
 def _success_envelope(

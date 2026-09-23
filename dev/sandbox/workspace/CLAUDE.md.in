@@ -9,9 +9,10 @@ This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
   (instance `sandbox`). `command -v ixora` must print `@WORKBENCH@/bin/ixora`;
   if it prints anything else, call `bin/ixora` — any other `ixora` binary targets
   the user's real stack. Never pass `--instance`.
-- `ibmi` explores IBM i (schemas, tables, columns, `ibmi validate`) with its own
-  configured systems. Use it before writing custom SQL tools; `ixora connections
-  get <name>` shows the host and user an agent's connection signs on as.
+- `ixora explore -c <connection>` reads IBM i (schemas, tables, columns, DDL, a
+  statement, a manifest's SQL tool) through the sandbox as one of the user's
+  stored connections, read-only. Use it before and while writing custom SQL
+  tools. Do not use a host `ibmi` CLI to build: it signs on with its own credential.
 - Skills: `build-ibmi-agent` for building agents, `use-ixora` for the rest of the
   CLI. When a flag is unclear, run `ixora <command> --help` instead of guessing.
 

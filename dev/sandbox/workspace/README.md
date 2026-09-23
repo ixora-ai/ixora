@@ -32,19 +32,21 @@ model key and your IBM i sign-on once; type the secrets at the prompts:
 ## Build loop
 
 Ask for an agent ("build an agent that lists jobs waiting on messages"). The skill
-explores IBM i with `ibmi`, writes `agents/<id>/agent.yaml` (or `agents/<id>.yaml`),
-shows `ixora agents diff agents/<id>`, applies once you agree, and runs it with
-`ixora agents run <id> '<question>'`. Commit `agents/` before an apply so the version
-records `main@<commit>`; `ixora agents versions <id>` lists them.
+explores IBM i with `ixora explore -c <connection>`, writes `agents/<id>/agent.yaml`
+(or `agents/<id>.yaml`), shows `ixora agents diff agents/<id>`, applies once you
+agree, and runs it with `ixora agents run <id> '<question>'`. Commit `agents/`
+before an apply so the version records `main@<commit>`; `ixora agents versions <id>`
+lists them.
 
 ## Refresh the skills
 
 After editing `@CLI_DIR@/plugins/use-ixora/skills/`, re-run
 `'@SBX@' --name @NAME@ workspace '@WORKBENCH@'` (default assistants: `claude-code` and `bob`;
 add `--agent cursor` and so on for others), or for the skills alone `bin/ixora skills update --yes --agent
-claude-code bob` (always name the agents). A re-run regenerates `bin/`, `start`, and `env.sh`
-and leaves `agents/`, git history, and your edits to README.md, CLAUDE.md, and
-`.claude/settings.json` alone (delete one to get the template's version back).
+claude-code bob` (always name the agents). A re-run regenerates `bin/`, `start`, and `env.sh`,
+brings README.md, CLAUDE.md, and `.claude/settings.json` up to date unless you have edited
+them, and leaves `agents/` and git history alone. It names each edited one it keeps; delete it
+to get the template's version.
 
 ## The sandbox behind it
 

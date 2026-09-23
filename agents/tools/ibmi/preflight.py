@@ -91,25 +91,27 @@ _READ_ONLY_FIRST_TOKENS = ("SELECT", "WITH", "VALUES")
 # runs (verified live: rows landed in a QTEMP file on a read-call job). It is
 # the one write shape only this gate can stop.
 _DATA_CHANGE_TABLE_REF = re.compile(r"\b(FINAL|NEW|OLD)\s+TABLE\s*\(", re.IGNORECASE)
-_SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
-
-
-def _strip_sql_prologue(statement: str) -> str:
-    """Drop leading whitespace, ``--`` / ``/* */`` comments, and opening parens."""
-    s = statement.lstrip()
-    while s:
-        if s.startswith("--"):
-            _, _, s = s.partition("\n")
-        elif s.startswith("/*"):
-            _, sep, s = s.partition("*/")
-            if not sep:
-                return ""
-        elif s.startswith("("):
-            s = s[1:]
-        else:
-            break
-        s = s.lstrip()
-    return s
+# A delimited identifier in :func:`_executable_text` output (the only ``"`` left
+# there delimit identifiers; ``""`` inside one splits it into two matches).
+_DELIMITED_IDENTIFIER = re.compile(r'"[^"]*"')
+# Routines and expressions a query can use that act outside it: CL commands,
+# outbound HTTP and email, IFS writes, renames, and deletes, destructive data
+# queue and user index reads, MQ sends and receives, inquiry message replies,
+# and user profile and validation list changes (the functions among them are
+# listed in QSYS2.SERVICES_INFO on IBM i 7.4). Matched by name, whatever the
+# qualifier (``.`` or ``/``) or quoting. A guardrail for an exploring assistant,
+# not a complete list (EXPLORE decision 6).
+_SIDE_EFFECT_ROUTINE = re.compile(
+    r"(?<![A-Z0-9_$#@])(QCMDEXC|HTTP[A-Z0-9_]*|SEND_EMAIL|GENERATE_SPREADSHEET"
+    r"|GENERATE_PDF|IFS_RENAME|IFS_UNLINK|RECEIVE_DATA_QUEUE[A-Z0-9_]*"
+    r"|REMOVE_USER_INDEX_ENTRY|MQSEND|MQRECEIVE[A-Z0-9_]*|REPLY_INQUIRY_MESSAGES"
+    r"|CHANGE_USER_PROFILE|(?:ADD|CHANGE|REMOVE)_VALIDATION_LIST_ENTRY)\s*\("
+)
+# Consumes a sequence value (the security dossier's recommendation).
+_NEXT_VALUE = re.compile(r"(?<![A-Z0-9_$#@])NEXT\s+VALUE\s+FOR(?![A-Z0-9_$#@])")
+_UNICODE_IDENTIFIER = re.compile(r'(?<![A-Z0-9_$#@])U&"')
+# The statement's first keyword, after opening parens (comments are blank by then).
+_FIRST_TOKEN = re.compile(r"[\s(]*([A-Z_]+)")
 
 
 def require_read_only_sql(
@@ -132,9 +134,12 @@ def require_read_only_sql(
             details={"length": len(statement), "max": MAX_SQL_LENGTH},
         )
     allowed = _READ_ONLY_FIRST_TOKENS + (("CALL",) if allow_call else ())
-    body = _strip_sql_prologue(statement)
-    match = re.match(r"[A-Za-z_]+", body)
-    first = match.group(0).upper() if match else ""
+    # Keywords and ``;`` inside a literal, a comment, or a delimited identifier
+    # never execute, so they must neither pass for the first keyword, trip the
+    # checks below, nor hide what follows them.
+    text = _executable_text(statement)
+    match = _FIRST_TOKEN.match(text)
+    first = match.group(1) if match else ""
     if first not in allowed:
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
@@ -145,12 +150,13 @@ def require_read_only_sql(
             ),
             details={"first_token": first},
         )
-    if _has_second_statement(body):
+    text = _DELIMITED_IDENTIFIER.sub(" ", text)
+    if re.search(r";\s*\S", text):
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
             message="Read-only connection: one statement per call (found a second ';').",
         )
-    if _DATA_CHANGE_TABLE_REF.search(_blank_literals_and_comments(body)):
+    if _DATA_CHANGE_TABLE_REF.search(text):
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
             message=(
@@ -161,43 +167,116 @@ def require_read_only_sql(
     return None
 
 
-def _blank_literals_and_comments(body: str) -> str:
-    """The statement with comment text and quoted content replaced by spaces.
+def _executable_text(statement: str) -> str:
+    """``statement`` upper-cased with what Db2 never executes removed.
 
-    Keywords inside ``'...'`` / ``"..."`` or a comment never execute, so they
-    must neither trip a keyword check nor hide one that follows them.
+    One pass, tracking quote state so that comment markers inside literals and
+    quote marks inside comments are read as Db2 reads them:
+      - ``--`` to end of line and ``/* … */`` become one space; bracketed
+        comments nest, as in Db2 for i (``/* /* */ ' */`` is one comment, its
+        ``'`` is comment text), and an unterminated one runs to the end;
+      - ``'…'`` literals, quote marks included, become spaces (``''`` re-enters);
+      - ``"…"`` identifiers are kept, quote marks included (``""`` re-enters); the
+        deny-list drops the marks, the read-only gate blanks the whole identifier.
     """
     out: list[str] = []
-    quote: str | None = None
-    for ch in _SQL_COMMENT.sub(" ", body):
-        if quote:
-            if ch == quote:
-                quote = None
+    i, n = 0, len(statement)
+    while i < n:
+        ch = statement[i]
+        if statement.startswith("--", i):
+            end = statement.find("\n", i)
+            i = n if end < 0 else end
+            out.append(" ")
+        elif statement.startswith("/*", i):
+            i = _comment_end(statement, i)
             out.append(" ")
         elif ch in ("'", '"'):
-            quote = ch
-            out.append(" ")
+            end = _closing_quote(statement, i)
+            out.append(" " if ch == "'" else statement[i:end].upper())
+            i = end
         else:
-            out.append(ch)
+            out.append(ch.upper())
+            i += 1
     return "".join(out)
 
 
-def _has_second_statement(body: str) -> bool:
-    """True when a ``;`` outside a ``'...'`` / ``"..."`` literal has text after it.
+def _comment_end(statement: str, start: int) -> int:
+    """Index just past the bracketed comment opened at ``start``: the ``*/`` that
+    closes it, counting nested ``/*``; the end when it is unterminated. Quotes and
+    ``--`` inside it are comment text."""
+    depth, i, n = 0, start, len(statement)
+    while i < n:
+        if statement.startswith("/*", i):
+            depth += 1
+            i += 2
+        elif statement.startswith("*/", i):
+            depth -= 1
+            i += 2
+            if depth == 0:
+                return i
+        else:
+            i += 1
+    return n
 
-    Scans the whole statement tracking quote state, so a quoted ``;`` neither
-    trips the check nor hides a real statement separator later on.
-    """
-    quote: str | None = None
-    for i, ch in enumerate(body):
-        if quote:
-            if ch == quote:
-                quote = None
-        elif ch in ("'", '"'):
-            quote = ch
-        elif ch == ";" and body[i + 1 :].strip():
-            return True
-    return False
+
+def _closing_quote(statement: str, start: int) -> int:
+    """Index just past the literal or identifier opened at ``start``: its closing
+    quote, a doubled quote re-entering it; the end when it is unterminated."""
+    quote = statement[start]
+    i = start + 1
+    while True:
+        end = statement.find(quote, i)
+        if end < 0:
+            return len(statement)
+        if statement.startswith(quote * 2, end):
+            i = end + 2
+            continue
+        return end + 1
+
+
+def require_explore_sql(statement: str) -> PreflightError | None:
+    """Read-only rule of ``ixora explore`` (whatever the connection's access):
+    one SELECT / WITH / VALUES statement (no CALL, no data-change table
+    reference) that calls no routine acting outside the query."""
+    err = require_read_only_sql(statement, allow_call=False)
+    if err is not None and "first_token" in err.details:
+        got = err.details["first_token"] or "an empty statement"
+        return PreflightError(
+            code=err.code,
+            message=(
+                "Exploration is read-only: only SELECT / WITH / VALUES statements "
+                f"run, whatever the connection's access (got {got!r})."
+            ),
+            details=err.details,
+        )
+    if err is not None:
+        return err
+    text = _executable_text(statement)
+    if _UNICODE_IDENTIFIER.search(text):
+        return PreflightError(
+            code=PREFLIGHT_READ_ONLY_VIOLATION,
+            message='Exploration refuses U&"…" identifiers: they can spell a refused routine.',
+            details={"routine": 'U&"…"'},
+        )
+    unquoted = text.replace('"', "")
+    match = _SIDE_EFFECT_ROUTINE.search(unquoted)
+    if match:
+        return PreflightError(
+            code=PREFLIGHT_READ_ONLY_VIOLATION,
+            message=(
+                f"Exploration is read-only: {match.group(1)} acts outside the query "
+                "(a CL command, HTTP or email, a file, a queue or message, or a user "
+                "profile or validation list), so it is refused here."
+            ),
+            details={"routine": match.group(1)},
+        )
+    if _NEXT_VALUE.search(unquoted):
+        return PreflightError(
+            code=PREFLIGHT_READ_ONLY_VIOLATION,
+            message="Exploration is read-only: NEXT VALUE FOR consumes a sequence value.",
+            details={"routine": "NEXT VALUE FOR"},
+        )
+    return None
 
 
 def require_nonempty(value: Any, field: str) -> PreflightError | None:

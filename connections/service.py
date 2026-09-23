@@ -107,7 +107,7 @@ class SignOnFailed(ConnectionsError):
 
 
 class ConnectionNotOwned(ConnectionsError):
-    """A default connection must be the caller's own (HTTP 403)."""
+    """Only the owner may use a connection as their default or to explore (HTTP 403)."""
 
 
 class CertificateMismatch(ConnectionsError):
@@ -173,7 +173,7 @@ class ConnectionTarget:
     server: DaemonServer  # pinned; the password inside is a SecretStr
     jdbc_options: dict[str, str]  # always includes "access"
     access: Access
-    pool_key: str  # f"conn:{id}:v{credential_version}"
+    pool_key: str  # f"conn:{id}:v{credential_version}", ":explore" appended to explore
 
 
 # ---------------------------------------------------------------------------
@@ -303,6 +303,11 @@ def _pool_key(connection_id: UUID, version: int) -> str:
     return f"conn:{connection_id}:v{version}"
 
 
+def _explore_pool_key(connection_id: UUID, version: int) -> str:
+    """Exploration's own pool: its jobs never share state with agent runs."""
+    return f"{_pool_key(connection_id, version)}:explore"
+
+
 def _bound(host: str, port: int, user: str, fingerprint: str) -> dict[str, Any]:
     """The fields the password is sealed to: where it is sent, as whom, and the
     certificate that host must present."""
@@ -320,6 +325,21 @@ def _server(row: Row[Any], password: SecretStr, fingerprint: str) -> DaemonServe
         user=row.user_profile,
         password=password,
         fingerprint=fingerprint,
+    )
+
+
+def _target(
+    row: Row[Any], password: SecretStr, options: dict[str, str], pool_key: str
+) -> ConnectionTarget:
+    return ConnectionTarget(
+        connection_id=row.id,
+        name=row.name,
+        user=row.user_profile,
+        system_name=row.system_name,
+        server=_server(row, password, row.tls_fingerprint),
+        jdbc_options=options,
+        access=cast(Access, options["access"]),
+        pool_key=pool_key,
     )
 
 
@@ -452,9 +472,11 @@ class ConnectionsService:
             raise SignOnFailed(f"Sign-on failed: {exc}") from None
 
     def _retire(self, connection_id: UUID, version: int) -> None:
-        """Forget the target of ``version`` and close its pool."""
+        """Forget the target of ``version`` and close its pools (agent runs and
+        exploration)."""
         self._targets.pop(connection_id, None)
         _run(close_pool, _pool_key(connection_id, version))
+        _run(close_pool, _explore_pool_key(connection_id, version))
 
     # -- public API ----------------------------------------------------------
 
@@ -753,18 +775,31 @@ class ConnectionsService:
             agent_id=agent_id,
             run_id=run_id,
         )
-        target = ConnectionTarget(
-            connection_id=row.id,
-            name=row.name,
-            user=row.user_profile,
-            system_name=row.system_name,
-            server=_server(row, password, row.tls_fingerprint),
-            jdbc_options=dict(row.options),
-            access=cast(Access, row.options["access"]),
-            pool_key=pool_key,
-        )
+        target = _target(row, password, dict(row.options), pool_key)
         self._targets[row.id] = target
         return target
+
+    def explore_target(self, owner: Principal, ref: str) -> ConnectionTarget:
+        """How to explore as one of the owner's own connections.
+
+        ``ref`` resolves as for :meth:`get`; another owner's connection is refused,
+        admins included. The target keeps the connection's JDBC options except
+        ``access``, which is at most ``read call``, and has its own pool key. Every
+        call reveals the password (vault audit purpose ``explore``); nothing is cached.
+        """
+        row = self._find(owner, ref)
+        if row.owner_id != owner.id:
+            raise ConnectionNotOwned(
+                f"Connection '{ref}' belongs to {row.owner}; you explore only as "
+                "your own connections"
+            )
+        password = self._reveal(row, purpose="explore", actor=owner.name)
+        options = dict(row.options)
+        if options["access"] == "all":
+            options["access"] = "read call"
+        return _target(
+            row, password, options, _explore_pool_key(row.id, row.credential_version)
+        )
 
     async def query(
         self, target: ConnectionTarget, sql: str, params: Sequence[Any] = ()

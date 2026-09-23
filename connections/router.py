@@ -15,6 +15,11 @@ password that no longer decrypts (its row was edited outside ixora, or its key
 left the keyring) is ``credential_unreadable`` (409): remove the connection and
 add it again. No default is ``no_default_connection`` (404); another owner's
 connection as the default is ``connection_not_owned`` (403).
+
+``POST /{ref}/explore`` reads the IBM i as one of the caller's own connections,
+read-only (:mod:`connections.explore`); another owner's is
+``connection_not_owned`` (403), admins included, and a manifest SQL tool it
+cannot resolve is ``manifest_invalid`` (400) or ``unknown_tool`` (422).
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
+from connections.explore import ExploreRequest, explore
 from connections.service import (
     DEFAULT_PORT,
     CertificateInfo,
@@ -220,6 +226,16 @@ def check_connection(
 ) -> Connection:
     """Sign on again; refresh the release, special authorities, and group profile."""
     return get_connections_service().check(principal, ref)
+
+
+@connections_router.post("/{ref:path}/explore")
+async def explore_connection(
+    ref: str, body: ExploreRequest, principal: Principal = Depends(current_principal)
+) -> dict[str, Any]:
+    """Run one read-only exploration operation as one of the caller's own
+    connections: its profile, JDBC options (access at most ``read call``), and
+    library list. Statement outcomes are an Envelope (HTTP 200, ``ok`` true or false)."""
+    return await explore(principal, ref, body.root)
 
 
 @connections_router.get("/{ref:path}", response_model=BoundConnection)

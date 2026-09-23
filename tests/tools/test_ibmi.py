@@ -544,6 +544,17 @@ async def test_list_schemas_maps_to_list_schemas(toolkit: IBMiToolkit) -> None:
     assert env["ixora"]["source"] == "mapepire"
 
 
+async def test_a_backend_passed_at_construction_runs_the_calls() -> None:
+    backend = FakeBackend([_ok([])])
+    toolkit = IBMiToolkit(backend=backend)
+
+    env = await toolkit.list_schemas()
+
+    assert toolkit._backend is backend
+    assert backend.calls == [("list_schemas", {"include_system": True})]
+    assert env.ok
+
+
 async def test_list_schemas_omits_filter_when_empty(toolkit: IBMiToolkit) -> None:
     toolkit._backend = FakeBackend([_ok([])])
 

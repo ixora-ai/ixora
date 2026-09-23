@@ -11,12 +11,15 @@ is covered.
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
+import regex
+import yaml
 from pydantic import SecretStr
 
 import agents.tools.ibmi.backends.mapepire as mp_mod
@@ -27,8 +30,10 @@ from agents.tools.ibmi import (
 )
 from agents.tools.ibmi.backends import MapepireBackend
 from agents.tools.ibmi.backends.mapepire import (
+    ExploreBackend,
     bind_named_parameters,
     build_builtin_call,
+    validate_tool_parameters,
 )
 from agents.tools.ibmi.envelope import (
     PREFLIGHT_INVALID_INPUT as _PREFLIGHT_INVALID_INPUT,
@@ -196,14 +201,17 @@ async def test_list_schemas_binds_filter_and_page(pool: _FakePool) -> None:
     env = await _toolkit().list_schemas("QI%")
     sql, binds = pool.calls[0]
     assert "FROM QSYS2.SYSSCHEMAS WHERE SCHEMA_NAME LIKE UPPER(?)" in sql
-    assert binds == ["QI%", 0, mp_mod.CATALOG_LIMIT]
+    # One row more than it keeps: a 101st row reports truncation.
+    assert binds == ["QI%", 0, mp_mod.CATALOG_LIMIT + 1]
+    assert pool.execute_kwargs["max_rows"] == mp_mod.CATALOG_LIMIT + 1
     assert env.ok
 
 
 async def test_list_tables_and_columns(pool: _FakePool) -> None:
     tk = _toolkit()
     await tk.list_tables("QIWS")
-    assert pool.calls[-1][1] == ["QIWS", "*ALL", "*ALL", 0, mp_mod.CATALOG_LIMIT]
+    assert pool.calls[-1][1] == ["QIWS", "*ALL", "*ALL", 0, mp_mod.CATALOG_LIMIT + 1]
+    assert pool.execute_kwargs["max_rows"] == mp_mod.CATALOG_LIMIT + 1
     env = await tk.list_columns("QIWS", "QCUSTCDT")
     assert pool.calls[-1][1] == ["QIWS", "QCUSTCDT"]
     assert env["data"] == [{"A": 1}]  # nulls stripped, like the server tool
@@ -230,7 +238,31 @@ async def test_validate_sql_runs_parse_statement(pool: _FakePool) -> None:
     await _toolkit().validate_sql("SELECT * FROM QIWS.QCUSTCDT")
     sql, binds = pool.calls[0]
     assert sql.startswith("SELECT * FROM TABLE(QSYS2.PARSE_STATEMENT(")
+    # The agent path's target resolves after the statement is built: *SQL.
+    assert "NAMING => '*SQL'" in sql
     assert binds == ["SELECT * FROM QIWS.QCUSTCDT"]
+
+
+# Mapepire answers is_done=false for any exactly full page, so only the row
+# past the cap tells a complete listing from a truncated one.
+@pytest.mark.parametrize(
+    ("fetched", "truncated"),
+    [(mp_mod.CATALOG_LIMIT + 1, True), (mp_mod.CATALOG_LIMIT, False)],
+    ids=["more", "all"],
+)
+@pytest.mark.parametrize("method", ["list_schemas", "list_tables"])
+async def test_a_full_catalog_page_reports_truncation_only_when_more_exist(
+    pool: _FakePool, method: str, fetched: int, truncated: bool
+) -> None:
+    pool.rows = [{"NAME": f"N{i}"} for i in range(fetched)]
+    pool.is_done = False
+    tk = _toolkit()
+    env = await (
+        tk.list_tables("QSYS2") if method == "list_tables" else tk.list_schemas()
+    )
+    assert env["meta"]["rows"] == mp_mod.CATALOG_LIMIT
+    assert env["meta"].get("truncated", False) is truncated
+    assert ("note" in env["meta"]) is truncated
 
 
 async def test_run_cl_goes_through_qcmdexc(pool: _FakePool) -> None:
@@ -333,6 +365,79 @@ def test_bind_applies_defaults_types_and_required() -> None:
     assert binds == [100, 1, "42"]  # booleans bind as 1/0, like the server
     with pytest.raises(ValueError, match="required parameter 'who'"):
         bind_named_parameters("VALUES :who", {}, defs)
+
+
+# Exponential under ``re`` for a long run of ``a`` and a ``!`` (the event loop
+# would freeze). ``regex`` answers the nested quantifier at once and the
+# alternation only through its time limit.
+_NESTED = {"name": "v", "type": "string", "pattern": "^(a+)+$"}
+_ALTERNATION = {"name": "v", "type": "string", "pattern": "^(a|a)+$"}
+_EVIL = "a" * 40 + "!"
+
+
+@pytest.mark.parametrize("spec", [_NESTED, _ALTERNATION], ids=["nested", "alternation"])
+def test_a_backtracking_pattern_answers_within_its_time_limit(
+    spec: dict[str, Any],
+) -> None:
+    start = time.monotonic()
+    with pytest.raises(ValueError, match=regex.escape(repr(spec["pattern"]))):
+        validate_tool_parameters({"v": _EVIL}, [spec])
+    assert time.monotonic() - start < 2
+
+
+def test_a_pattern_past_its_time_limit_is_named() -> None:
+    with pytest.raises(ValueError, match="took too long to match"):
+        validate_tool_parameters({"v": _EVIL}, [_ALTERNATION])
+
+
+# Each match stays under the limit on its own (about 0.08 s); the parameters of
+# one call share the limit, so their number cannot stretch it.
+_NEAR_LIMIT = "^(?:(?:a|a)+!X|[a!]+)$"
+_MANY_NEAR_LIMIT = [
+    {"name": f"p{i}", "type": "string", "pattern": _NEAR_LIMIT} for i in range(200)
+]
+
+
+def test_the_parameters_of_one_call_share_the_pattern_time_limit() -> None:
+    start = time.monotonic()
+    with pytest.raises(ValueError, match="took too long to match"):
+        validate_tool_parameters(
+            {d["name"]: "a" * 20 + "!" for d in _MANY_NEAR_LIMIT}, _MANY_NEAR_LIMIT
+        )
+    assert time.monotonic() - start < 2
+
+
+def test_patterns_still_match_and_report_a_bad_pattern() -> None:
+    spec = {"name": "v", "type": "string", "pattern": "^[A-Z]{2}$"}
+    assert validate_tool_parameters({"v": "AB"}, [spec]) == {"v": "AB"}
+    with pytest.raises(ValueError, match="must match pattern"):
+        validate_tool_parameters({"v": "abc"}, [spec])
+    with pytest.raises(ValueError, match="invalid pattern in its YAML"):
+        validate_tool_parameters({"v": "a"}, [{**spec, "pattern": "("}])
+
+
+@pytest.mark.parametrize("spec", [_NESTED, _ALTERNATION], ids=["nested", "alternation"])
+async def test_run_tool_refuses_a_backtracking_pattern_before_any_round_trip(
+    pool: _FakePool, spec: dict[str, Any]
+) -> None:
+    inline = yaml.safe_dump(
+        {
+            "tools": {
+                "t": {
+                    "description": "x",
+                    "parameters": [spec],
+                    "statement": "SELECT * FROM T WHERE V = :v",
+                }
+            }
+        }
+    )
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": inline})
+    start = time.monotonic()
+    env = await _dispatch("t", {"v": _EVIL}, label="run_tool", agent=agent)
+    assert time.monotonic() - start < 2
+    assert env.error_code == PREFLIGHT_INVALID_INPUT
+    assert spec["pattern"] in env["error"]["message"]
+    assert pool.calls == []
 
 
 async def test_run_tool_expands_repo_array_parameter(pool: _FakePool) -> None:
@@ -672,7 +777,7 @@ async def test_describe_rejects_unknown_object_type(pool: _FakePool) -> None:
 async def test_describe_uses_wide_cap_and_reports_empty_ddl(pool: _FakePool) -> None:
     pool.rows = []
     env = await _toolkit().describe("QIWS.NOPE")
-    assert pool.execute_kwargs["max_rows"] == mp_mod.DESCRIBE_MAX_ROWS
+    assert pool.execute_kwargs["max_rows"] == mp_mod.DESCRIBE_MAX_ROWS + 1
     assert not env.ok
     assert env.error_code == "SQL_ERROR"
     assert "No DDL generated" in env["error"]["message"]
@@ -685,8 +790,171 @@ async def test_row_cap_comes_from_settings_and_truncation_is_explained(
     from config import settings
 
     monkeypatch.setattr(settings.tools, "ibmi_max_rows", 250)
+    pool.rows = [{"A": i} for i in range(251)]
     pool.is_done = False
     env = await _toolkit().run_sql("SELECT * FROM QIWS.QCUSTCDT")
-    assert pool.execute_kwargs == {"max_rows": 250, "page_size": 250, "timeout": 30.0}
+    assert pool.execute_kwargs == {"max_rows": 251, "page_size": 251, "timeout": 30.0}
+    assert env["meta"]["rows"] == 250
     assert env["meta"]["truncated"] is True
     assert "FETCH FIRST" in env["meta"]["note"]
+
+
+# ---------------------------------------------------------------------
+# §G  ExploreBackend: one connection, no agent, read-only whatever the access
+# ---------------------------------------------------------------------
+
+EXPLORE_TARGET = replace(TARGET, pool_key=TARGET.pool_key + ":explore")
+
+
+def _explorer(
+    target: ConnectionTarget = EXPLORE_TARGET, **kwargs: Any
+) -> tuple[IBMiToolkit, ExploreBackend]:
+    backend = ExploreBackend(
+        target, request_timeout=kwargs.pop("timeout", 30.0), **kwargs
+    )
+    return IBMiToolkit(backend=backend), backend
+
+
+async def test_explore_never_resolves_a_profile_and_uses_its_own_pool(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    resolver.raises = AssertionError("exploration has no agent to resolve")
+    toolkit, _ = _explorer()
+
+    env = await toolkit.list_schemas()
+
+    assert env.ok
+    assert resolver.calls == []
+    assert pool.pool_kwargs == {
+        "server": TARGET.server,
+        "jdbc_options": TARGET.jdbc_options,
+        "key": EXPLORE_TARGET.pool_key,
+        "max_size": 2,
+        "min_idle": 0,
+        "acquire_timeout": 10.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("options", "naming"),
+    [
+        ({"access": "read call", "naming": "system"}, "*SYS"),
+        ({"access": "read call"}, "*SQL"),
+    ],
+)
+async def test_explore_validates_with_the_connections_naming(
+    pool: _FakePool, options: dict[str, str], naming: str
+) -> None:
+    toolkit, _ = _explorer(replace(EXPLORE_TARGET, jdbc_options=options))
+
+    await toolkit.validate_sql("SELECT * FROM QIWS/QCUSTCDT")
+
+    sql, binds = pool.calls[0]
+    assert f"NAMING => '{naming}'" in sql
+    assert binds == ["SELECT * FROM QIWS/QCUSTCDT"]
+
+
+@pytest.mark.parametrize("access", ["read call", "all"])
+async def test_explore_refuses_a_call_whatever_the_access(
+    pool: _FakePool, access: str
+) -> None:
+    toolkit, _ = _explorer(replace(EXPLORE_TARGET, access=access))  # type: ignore[arg-type]
+
+    for method in (toolkit.run_sql, toolkit.validate_and_run_sql):
+        env = await method("CALL QSYS2.QCMDEXC('DSPLIBL')")
+        assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+        assert "Exploration is read-only" in env["error"]["message"]
+    assert pool.calls == []
+
+
+async def test_explore_refuses_what_is_not_an_exploration_operation(
+    pool: _FakePool,
+) -> None:
+    toolkit, backend = _explorer()
+
+    env = await toolkit.run_cl("DSPLIBL")
+    assert env.error_code == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    env = await backend.dispatch(
+        "release_hold", {}, label="run_write_tool", run_context=None, agent=AGENT
+    )
+    assert env.error_code == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    assert pool.calls == []
+
+
+def _inline(statement: str) -> SimpleNamespace:
+    tools = {
+        "t": {
+            "description": "x",
+            "parameters": [{"name": "n", "type": "integer", "required": True}],
+            "statement": statement,
+        }
+    }
+    return SimpleNamespace(
+        dependencies={"ibmi_tools": yaml.safe_dump({"tools": tools})}
+    )
+
+
+async def test_explore_runs_the_supplied_tool_with_its_parameters_bound(
+    pool: _FakePool,
+) -> None:
+    toolkit, _ = _explorer()
+
+    env = await toolkit.run_tool(
+        "t", {"n": "5"}, agent=_inline("SELECT * FROM T WHERE N = :n")
+    )
+
+    assert env.ok
+    assert pool.calls == [("SELECT * FROM T WHERE N = ?", [5])]
+
+
+async def test_explore_refuses_a_tool_statement_that_acts_outside_the_query(
+    pool: _FakePool,
+) -> None:
+    toolkit, _ = _explorer()
+
+    env = await toolkit.run_tool(
+        "t",
+        {"n": 1},
+        agent=_inline("SELECT QSYS2.QCMDEXC('DLTLIB X' || :n) FROM SYSIBM.SYSDUMMY1"),
+    )
+
+    assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+    assert env["error"]["details"] == {"routine": "QCMDEXC"}
+    assert pool.calls == []
+
+
+async def test_explore_caps_rows_and_carries_the_deadline(pool: _FakePool) -> None:
+    toolkit, _ = _explorer(max_rows=5, timeout=7.0)
+
+    await toolkit.run_sql("SELECT * FROM QIWS.QCUSTCDT")
+
+    assert pool.execute_kwargs == {"max_rows": 6, "page_size": 6, "timeout": 7.0}
+
+
+@pytest.mark.parametrize(("fetched", "truncated"), [(3, False), (4, True)])
+async def test_a_result_that_fills_the_limit_is_complete(
+    pool: _FakePool, fetched: int, truncated: bool
+) -> None:
+    toolkit, _ = _explorer(max_rows=3)
+    pool.rows = [{"A": i} for i in range(fetched)]
+    pool.is_done = False  # what Mapepire answers for a full page
+
+    env = await toolkit.run_sql("SELECT A FROM (VALUES 1, 2, 3) X(A)")
+
+    assert env["data"] == [{"A": 0}, {"A": 1}, {"A": 2}]
+    assert env["meta"].get("truncated", False) is truncated
+
+
+async def test_explore_stamps_the_connection_it_explored_as(pool: _FakePool) -> None:
+    toolkit, backend = _explorer()
+
+    env = await toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert "via" not in env["meta"]  # the route stamps each envelope once
+    backend.stamp(env)
+
+    meta = env["meta"]
+    assert (meta["ran_as"], meta["connection"], meta["via"]) == (
+        "OHINSPECT@ACMEDEV",
+        "ohinspect@acmedev",
+        "explore",
+    )

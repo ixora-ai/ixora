@@ -54,6 +54,25 @@ ixora CLI ──Bearer ixp_…──▶ API
 Tools declared `security.readOnly: false` run only through `run_write_tool`, which
 pauses the run for approval (`ixora agents pending`, `ixora agents continue <run> --confirm`).
 
+## Exploration
+
+`POST /connections/{ref}/explore` runs one toolkit operation (schemas, tables,
+columns, related, describe, validate, sql, services, or a manifest's SQL tool) as
+one of the caller's own connections, outside any agent run. It uses the
+connection's profile, JDBC options, and library list, with `access` capped at
+`read call`, on a pool of its own (`conn:<id>:v<n>:explore`, two jobs, a 10 s wait
+for a free one). Caller SQL runs only as one SELECT, WITH, or VALUES statement
+with no CALL, no data-change table reference, and none of the denied routines
+(QCMDEXC, HTTP functions, SEND_EMAIL, GENERATE_SPREADSHEET, GENERATE_PDF,
+IFS_RENAME, IFS_UNLINK, RECEIVE_DATA_QUEUE, REMOVE_USER_INDEX_ENTRY, MQSEND,
+MQRECEIVE*, REPLY_INQUIRY_MESSAGES, CHANGE_USER_PROFILE, the validation list
+entry functions, and NEXT VALUE FOR); that list is a guardrail and not
+complete. Each request that reaches the connection reveals the password with
+purpose `explore` (one audit row), and every request, refusals included, writes
+one `ibmi.explore` log line without statement text. Results are Envelopes with
+`meta.via: explore`. This read-only rule protects against the building
+assistant's mistakes; it is not a boundary against the connection's owner.
+
 ## Runs and schedules
 
 `POST /agents/{id}/runs` is refused before the agent loads when a slot neither a
@@ -81,6 +100,7 @@ agent is schedulable.
 | `ixora agents get \| versions \| rollback \| set-model` | Operate: bindings, resolved model, history |
 | `ixora tokens create \| list \| revoke`, `ixora whoami` | Principals and access tokens (admin) |
 | `ixora secrets set \| list \| remove` | Instance secrets such as provider API keys (admin; applied at restart) |
+| `ixora explore -c <connection> schemas \| tables \| columns \| related \| describe \| validate \| sql \| services \| tool` | Read the IBM i as one of your connections, read-only, to build agents |
 
 ## Known limits (prototype)
 
@@ -88,6 +108,9 @@ agent is schedulable.
 - Authority checks and static checks are warn-only and best effort. `unknown` means
   the check could not run, not that the authority is missing.
 - Learning memory uses one shared namespace.
+- `explore` schemas and tables list at most 100 rows (flagged `truncated`);
+  validate only parses, with the connection's naming; describe needs `read call`
+  or `all`; the deny-list is not a complete list of routines with side effects.
 - The CLI's `stack install|start` path was verified with generated files and tests.
   It was not run live, because its compose project name `ixora` collides with the
   real local stack. The sandbox (`dev/sandbox/`) is the tested path.

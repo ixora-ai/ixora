@@ -196,11 +196,29 @@ cmd_shell() {
   exec podman exec "${flags[@]}" -w /workspace/ixora-cli "ixora-sbx-$NAME-cli" "$@"
 }
 
+# A workspace/ template file rendered for the workbench $ws (stdin to stdout).
+render_template() {
+  sed -e "s|@SBX@|$SBX_DIR/sbx|g; s|@SBX_DIR@|$SBX_DIR|g; s|@CLI_DIR@|$SBX_CLI_DIR|g" \
+    -e "s|@NAME@|$NAME|g; s|@API_URL@|http://localhost:$SBX_API_PORT|g; s|@WORKBENCH@|$ws|g"
+}
+
+# True when workbench file $2 reads as a committed version of template $1
+# rendered it, that is, the user has not edited it.
+unedited() {
+  local commit
+  while IFS= read -r commit; do
+    git -C "$SBX_DIR" show "$commit:./${1#"$SBX_DIR"/}" 2>/dev/null | render_template |
+      cmp -s - "$2" && return 0
+  done < <(git -C "$SBX_DIR" log --format=%H -- "$1" 2>/dev/null)
+  return 1
+}
+
 # A workbench: a git workspace where a coding assistant builds agents against
 # this sandbox, rendered from workspace/, where names that would act on this
 # repo are disguised: a leading dot- becomes a dot and a trailing .in is dropped.
 # bin/ixora, start, env.sh, .envrc, and the skills are refreshed on every run;
-# the other files are created once, and agents/ and git history are left alone.
+# README.md, CLAUDE.md, and .claude/settings.json while the user has not edited
+# them; the other files are created once, and agents/ and git history are left alone.
 cmd_workspace() {
   local dir="" tpl="$SBX_DIR/workspace" ws f rel src s n c copies names=""
   local agents=()
@@ -230,12 +248,16 @@ cmd_workspace() {
     rel=${f#"$tpl"/}; rel=${rel%.in}; [[ $rel != dot-* ]] || rel=.${rel#dot-}
     case $rel in
       bin/ixora|start|env.sh|.envrc) ;;
+      README.md|CLAUDE.md|.claude/settings.json)
+        if [[ -e $ws/$rel ]] && ! unedited "$f" "$ws/$rel"; then
+          render_template < "$f" | cmp -s - "$ws/$rel" ||
+            echo "sbx: kept $rel, which you edited (delete it and re-run for the template's version)" >&2
+          continue
+        fi ;;
       *) [[ ! -e $ws/$rel ]] || continue ;;
     esac
     mkdir -p "$(dirname "$ws/$rel")"
-    sed -e "s|@SBX@|$SBX_DIR/sbx|g; s|@SBX_DIR@|$SBX_DIR|g; s|@CLI_DIR@|$SBX_CLI_DIR|g" \
-      -e "s|@NAME@|$NAME|g; s|@API_URL@|http://localhost:$SBX_API_PORT|g; s|@WORKBENCH@|$ws|g" \
-      "$f" > "$ws/$rel"
+    render_template < "$f" > "$ws/$rel"
     [[ ! -x $f ]] || chmod +x "$ws/$rel"
   done < <(find "$tpl" -type f ! -name .DS_Store)
   [[ -d $ws/agents ]] || { mkdir "$ws/agents"; : > "$ws/agents/.gitkeep"; }

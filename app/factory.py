@@ -78,9 +78,37 @@ _AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
     "ERROR": set_log_level_to_error,
 }
 
+# ixora's own log lines that nothing else prints: uvicorn configures only its
+# loggers, and the root logger has no handler, so INFO records are dropped.
+# They include ``ibmi.explore`` (every explore request, refusals included),
+# ``ibmi.invoke`` (every IBM i tool call), and the Mapepire jobs each pool
+# opens and closes.
+_IXORA_LOGGERS = ("connections", "agents.tools.ibmi", "mapepire")
+# A LogRecord's own attributes; any other attribute came from ``extra=``.
+_RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
+    "message",
+    "asctime",
+}
+
+
+class _ExtraFormatter(logging.Formatter):
+    """``LEVEL logger: message``, then each ``extra`` field as ``key=value``."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        extra = "".join(
+            f" {key}={value!r}"
+            for key, value in vars(record).items()
+            if key not in _RECORD_ATTRIBUTES
+        )
+        return super().format(record) + extra
+
+
+_IXORA_HANDLER = logging.StreamHandler()
+_IXORA_HANDLER.setFormatter(_ExtraFormatter("%(levelname)s %(name)s: %(message)s"))
+
 
 def configure_logging(level: str | None = None) -> None:
-    """Set Agno and third-party log levels.
+    """Set Agno, third-party, and ixora log levels, and print ixora's own lines.
 
     Args:
         level: Log level name (DEBUG/INFO/WARNING/ERROR).
@@ -95,6 +123,10 @@ def configure_logging(level: str | None = None) -> None:
     py_level = getattr(logging, lvl if lvl != "WARN" else "WARNING", logging.INFO)
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
         logging.getLogger(name).setLevel(py_level)
+    for name in _IXORA_LOGGERS:
+        ixora_logger = logging.getLogger(name)
+        ixora_logger.setLevel(py_level)
+        ixora_logger.addHandler(_IXORA_HANDLER)  # once: addHandler skips a repeat
 
 
 # Apply on import so logging is configured before agents load

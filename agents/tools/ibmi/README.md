@@ -257,7 +257,7 @@ Enforced structurally, not by convention:
    agent's stored definition; neither the LLM nor the run's caller can widen it.
 6. **Structured logs.** Every dispatch emits one `ibmi.invoke` log line with
    tool name, builtin name, param count, elapsed time, and error code — **never**
-   raw SQL or parameters.
+   raw SQL or parameters. `app/factory.py` prints it, fields included, to stderr.
 7. **Bind parameters only.** The backend never interpolates a caller value into
    SQL: YAML `:name` markers become positional `?` binds, and arrays expand to
    `IN (?, ?, ?)`. The only string assembly is of fixed catalog-SQL fragments.
@@ -293,7 +293,8 @@ each, idle jobs closed by a background sweeper after
 `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS`, at most `MAPEPIRE_MAX_POOLS` pools with
 LRU eviction of idle ones, all drained by the lifespan in `app/factory.py` on
 shutdown. Pools are per-process, so the API runs a single uvicorn worker.
-Results past `IBMI_MAX_ROWS` are truncated and flagged in `meta`.
+Results past `IBMI_MAX_ROWS` are truncated and flagged in `meta`: each call
+fetches one row past its cap, so a result that exactly fills it is not flagged.
 
 > **Shared-instance note.** The registry registers a single
 > `IBMiToolkit(name="ibmi")` that backs every DB-rehydrated (builder-created)
@@ -317,6 +318,20 @@ tools = IBMiToolkit(
 Credentials are never passed in: the backend resolves the connection bound to
 the calling agent's profile slot on every call (`ixora agents bind`), and the
 connections service reveals its stored password from the vault.
+
+`ExploreBackend` (the `backend=` argument, used by `POST /connections/{ref}/explore`
+for `ixora explore`) runs the same methods on one connection outside any agent
+run, with no profile resolution: the target is the caller's own connection from
+`ConnectionsService.explore_target`, its `access` capped at `read call`. SQL the
+caller supplies (`run_sql`, the bound `run_tool` statement) passes
+`require_explore_sql` whatever the access: one SELECT/WITH/VALUES statement and a
+deny-list of routines that act outside the query (QCMDEXC, HTTP and email, IFS
+writers, renames, and deletes, destructive queue and user index reads, MQ,
+inquiry replies, user profile and validation list changes, `NEXT VALUE FOR`), a
+guardrail rather than a complete list. Only the exploration methods dispatch (`run_cl` and `run_write_tool` are
+refused), on the connection's own explore pool (`EXPLORE_POOL`: two jobs, a 10 s
+wait); `validate_sql` parses with the connection's naming; `stamp()` records
+`meta.via = "explore"`.
 
 ## Related
 

@@ -43,6 +43,8 @@ dependencies = [
   "ollama>=0.6.1",
   "google-genai>=1.68.0",
   "a2a-sdk>=0.3.25",
+  # YAML tool parameter `pattern`s match with a timeout (`re` has none).
+  "regex>=2026.9.10",
 ]
 
 [project.optional-dependencies]
@@ -81,7 +83,7 @@ plugins = ["pydantic.mypy"]
 exclude = [".venv*", "tmp/", "tests/", "_archive/", "services/", ".agents/"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*", "setuptools.*", "agno.*", "yaml", "yaml.*", "slack_sdk.*", "cryptography.*", "optimum.*", "transformers.*", "opensearchpy.*"]
+module = ["pgvector.*", "setuptools.*", "agno.*", "yaml", "yaml.*", "regex", "slack_sdk.*", "cryptography.*", "optimum.*", "transformers.*", "opensearchpy.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

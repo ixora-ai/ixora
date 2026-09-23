@@ -3,12 +3,12 @@
     "allow": [
       "Bash(ixora:*)",
       "Bash(bin/ixora:*)",
-      "Bash(ibmi:*)",
       "Edit(./agents/**)",
       "Write(./agents/**)",
       "Glob",
       "Grep"
-    ]
+    ],
+    "deny": ["Bash(ibmi:*)"]
   },
   "hooks": {
     "SessionStart": [

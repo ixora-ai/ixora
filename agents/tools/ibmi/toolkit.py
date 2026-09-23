@@ -204,6 +204,7 @@ class IBMiToolkit(Toolkit):
         enable_yaml_tools: bool = True,
         name: str = "ibmi",
         request_timeout: float | None = None,
+        backend: IBMiBackend | None = None,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
@@ -232,7 +233,7 @@ class IBMiToolkit(Toolkit):
             if request_timeout is not None
             else float(settings.tools.ibmi_tool_timeout_seconds)
         )
-        self._backend: IBMiBackend = MapepireBackend(request_timeout=timeout)
+        self._backend: IBMiBackend = backend or MapepireBackend(request_timeout=timeout)
         self._register_own_methods()
 
     def _resolve_static_allowed(self) -> frozenset[str]:

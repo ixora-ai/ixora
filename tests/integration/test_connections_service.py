@@ -375,7 +375,7 @@ def test_a_new_password_signs_on_bumps_the_version_and_closes_the_old_pool(
 
     assert updated.credential_version == 2
     assert ibmi.calls[-1][0].password.get_secret_value() == "n3w"
-    assert closed_pools == [f"conn:{conn.id}:v1"]
+    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
     target = service.target(conn.id)
     assert target.server.password.get_secret_value() == "n3w"
     assert target.pool_key == f"conn:{conn.id}:v2"
@@ -415,7 +415,7 @@ def test_options_and_pin_changes(
     )
     assert options == {"access": "all", "libraries": "ORDLIB"}
     assert _reveals(bound_engine) == [("connection.update", "adam", None)]
-    assert closed_pools == [f"conn:{conn.id}:v1"]
+    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
     # The password is sealed again, to the new pin.
     assert service.target(conn.id).server.fingerprint == NEW_PIN
 
@@ -423,7 +423,7 @@ def test_options_and_pin_changes(
 
     assert unchanged.credential_version == 2
     assert len(ibmi.calls) == 2
-    assert closed_pools == [f"conn:{conn.id}:v1"]
+    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
 
 
 def test_an_update_that_fails_to_sign_on_changes_nothing(
@@ -482,7 +482,7 @@ def test_remove_deletes_the_row_and_the_secret_and_closes_the_pool(
         service.get(people["adam"], conn.name)
     with bound_engine.connect() as db:
         assert db.execute(select(func.count()).select_from(vault_secrets)).scalar() == 0
-    assert closed_pools == [f"conn:{conn.id}:v1"]
+    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
 
 
 def _bind_row(engine: Engine, agent_id: str, connection_id: UUID) -> None:
@@ -620,6 +620,120 @@ def test_target_of_an_unknown_connection(service: ConnectionsService) -> None:
 
 
 # ---------------------------------------------------------------------------
+# explore_target
+# ---------------------------------------------------------------------------
+
+
+def _audit(engine: Engine) -> list[tuple[str, str | None, str | None, str]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                vault_audit.c.action,
+                vault_audit.c.purpose,
+                vault_audit.c.principal,
+                vault_audit.c.outcome,
+            )
+            .where(vault_audit.c.action == "reveal")
+            .order_by(vault_audit.c.id)
+        ).all()
+    return [tuple(row) for row in rows]
+
+
+def test_explore_target_has_its_own_pool_and_keeps_the_options(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+) -> None:
+    conn = add(options={"naming": "system", "libraries": "ORDLIB"})
+
+    target = service.explore_target(people["adam"], conn.name)
+
+    assert target.pool_key == f"conn:{conn.id}:v1:explore"
+    assert target.jdbc_options == {
+        "access": "read call",
+        "naming": "system",
+        "libraries": "ORDLIB",
+    }
+    assert target.server.password.get_secret_value() == PASSWORD
+    assert (target.name, target.user, target.system_name) == (
+        conn.name,
+        "OHINSPECT",
+        "ACMEDEV",
+    )
+
+
+@pytest.mark.parametrize(
+    ("access", "explored"), [("all", "read call"), ("read only", "read only")]
+)
+def test_explore_target_caps_access_at_read_call(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    access: str,
+    explored: str,
+) -> None:
+    conn = add(options={"access": access})
+
+    target = service.explore_target(people["adam"], conn.name)
+
+    assert (target.access, target.jdbc_options["access"]) == (explored, explored)
+    assert service.get(people["adam"], conn.name).access == access
+
+
+def test_every_explore_target_reveals_and_audits_and_nothing_is_cached(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    conn = add()
+
+    service.explore_target(people["adam"], conn.name)
+    service.explore_target(people["adam"], str(conn.id))
+
+    assert _audit(bound_engine) == [("reveal", "explore", "adam", "ok")] * 2
+    assert service._targets == {}
+
+
+def test_only_the_owner_explores_as_a_connection(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    adams = add()
+    roots = add(owner="root", name="mine")
+
+    for ref in (f"adam/{adams.name}", str(adams.id)):
+        with pytest.raises(ConnectionNotOwned, match="you explore only as your own"):
+            service.explore_target(people["root"], ref)
+    with pytest.raises(ConnectionNotFound):
+        service.explore_target(people["bob"], str(adams.id))
+    assert _audit(bound_engine) == []
+
+    target = service.explore_target(people["root"], "root/mine")
+    assert target.connection_id == roots.id
+
+
+def test_an_options_change_retires_the_explore_pool_too(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    closed_pools: list[str],
+    people: dict[str, Principal],
+) -> None:
+    """Jobs apply JDBC options when they open: naming drift reaches exploration
+    through a fresh pool."""
+    conn = add()
+
+    service.update(people["adam"], conn.name, options={"naming": "system"})
+
+    assert closed_pools == [f"conn:{conn.id}:v1", f"conn:{conn.id}:v1:explore"]
+    target = service.explore_target(people["adam"], conn.name)
+    assert target.pool_key == f"conn:{conn.id}:v2:explore"
+    assert target.jdbc_options["naming"] == "system"
+
+
+# ---------------------------------------------------------------------------
 # routes → service → database, through FastAPI's worker threads
 # ---------------------------------------------------------------------------
 
@@ -674,7 +788,12 @@ def test_routes_drive_the_service_end_to_end(
     assert updated.json()["credential_version"] == 2
     assert (in_use.status_code, in_use.json()["agents"]) == (409, ["order-holds"])
     assert removed.status_code == 204
-    assert closed_pools == [f"conn:{conn_id}:v1", f"conn:{conn_id}:v2"]
+    assert closed_pools == [
+        f"conn:{conn_id}:v1",
+        f"conn:{conn_id}:v1:explore",
+        f"conn:{conn_id}:v2",
+        f"conn:{conn_id}:v2:explore",
+    ]
     for response in (added, listed, updated, in_use):
         assert PASSWORD not in response.text and "n3w" not in response.text
 
