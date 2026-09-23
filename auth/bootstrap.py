@@ -1,36 +1,49 @@
-"""Boot-time auth setup, run after the ``ixora`` tables exist."""
+"""Boot-time auth setup, run after the ``ixora`` tables exist and before
+``create_agent_os``."""
 
 from __future__ import annotations
 
 import logging
+import os
 
 from auth.principals import get_principal_service
 from config import settings
 
 logger = logging.getLogger(__name__)
 
+# agno trusts a key in either variable to verify access JWTs: a planted key
+# would let its holder sign in as anyone.
+_REFUSED_ENV = ("JWT_VERIFICATION_KEY", "JWT_JWKS_FILE")
+
 
 def bootstrap_auth() -> None:
-    """Create the principals and tokens the configured auth mode needs.
+    """Refuse agno's JWT key variables, then create the principals and keys the
+    configured auth mode needs.
 
     ``IXORA_AUTH=none`` needs the ``local`` admin. ``IXORA_ADMIN_TOKEN_SHA256``
-    registers an admin token, generated outside the container, for principal
-    ``admin``; restarting with the same hash changes nothing. In token mode
-    without either, and with no admin able to sign in, the instance cannot be
-    administered: that is logged with the way out.
+    registers the laptop CLI's bootstrap sign-in key for principal ``admin``;
+    restarting with the same hash changes nothing. In token mode, when no admin
+    can sign in, the log says how to invite one.
     """
+    if settings.auth.mode == "token":
+        planted = [name for name in _REFUSED_ENV if os.environ.get(name)]
+        if planted:
+            raise RuntimeError(
+                f"{' and '.join(planted)} set: ixora signs its own access tokens "
+                "with a key derived from the vault key, and refuses other JWT "
+                "keys. Unset them."
+            )
     service = get_principal_service()
     if settings.auth.mode == "none":
         service.ensure_local_principal()
         logger.warning(
             "IXORA_AUTH=none: every request runs as the local admin without a "
-            "token. Use it for local development only."
+            "credential. Use it for local development only."
         )
     if settings.auth.admin_token_sha256:
         service.ensure_bootstrap_admin(settings.auth.admin_token_sha256)
-    elif settings.auth.mode == "token" and not service.has_active_admin_token():
+    if settings.auth.mode == "token" and not service.admin_can_sign_in():
         logger.warning(
-            "No admin can sign in: no admin holds an active access token and "
-            "IXORA_ADMIN_TOKEN_SHA256 is unset. Mint an admin token inside the "
-            "API container with `python -m auth mint-admin`."
+            "No admin can sign in. Run `python -m auth invite <name> --role admin` "
+            "in the API container."
         )

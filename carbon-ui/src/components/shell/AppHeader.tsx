@@ -14,6 +14,7 @@ import AgentOSDropdown from './AgentOSDropdown'
 import ChatHeaderControls from './ChatHeaderControls'
 import StudioHeaderControls from './StudioHeaderControls'
 import AgentConfigModal from './AgentConfigModal'
+import UserMenu from './UserMenu'
 
 /** Props for AppHeader */
 interface AppHeaderProps {}
@@ -26,6 +27,7 @@ interface AppHeaderProps {}
  * - `HeaderMenuButton` — hamburger that drives `AppSideNav` expand state
  * - `HeaderName` — app title / logo area linking to "/"
  * - `EndpointDropdown` — manage AgentOS backend connections (Home page only)
+ * - `UserMenu` — the signed-in caller and sign out
  */
 export default function AppHeader({}: AppHeaderProps) {
   const pathname = usePathname()
@@ -61,6 +63,7 @@ export default function AppHeader({}: AppHeaderProps) {
               <AgentOSDropdown />
             </div>
           ) : null}
+          <UserMenu />
         </HeaderGlobalBar>
       </Header>
 

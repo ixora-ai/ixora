@@ -814,6 +814,7 @@ const useAIChatStreamHandler = () => {
             constructEndpointUrl(selectedEndpoint),
             agentIdValue,
             currentRunId,
+            sessionId,
             authToken
           )
         } else if (mode === 'team' && teamIdValue) {
@@ -821,6 +822,7 @@ const useAIChatStreamHandler = () => {
             constructEndpointUrl(selectedEndpoint),
             teamIdValue,
             currentRunId,
+            sessionId,
             authToken
           )
         }
@@ -852,6 +854,7 @@ const useAIChatStreamHandler = () => {
   }, [
     agentId,
     teamId,
+    sessionId,
     selectedEndpoint,
     authToken,
     setIsStreaming,

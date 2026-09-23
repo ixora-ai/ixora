@@ -37,7 +37,7 @@ export default function EndpointDropdown() {
   const [formData, setFormData] = useState({
     name: '',
     url: 'http://localhost:8000',
-    authToken: ''
+    credential: ''
   })
 
   const activeEndpoint = savedEndpoints.find((e) => e.id === activeEndpointId)
@@ -57,7 +57,7 @@ export default function EndpointDropdown() {
 
   function openAddModal() {
     setModalMode('add')
-    setFormData({ name: '', url: 'http://localhost:8000', authToken: '' })
+    setFormData({ name: '', url: 'http://localhost:8000', credential: '' })
     setEditingEndpoint(null)
     setModalOpen(true)
   }
@@ -67,7 +67,7 @@ export default function EndpointDropdown() {
     setFormData({
       name: endpoint.name,
       url: endpoint.url,
-      authToken: endpoint.authToken || ''
+      credential: endpoint.credential || ''
     })
     setEditingEndpoint(endpoint)
     setModalOpen(true)
@@ -81,7 +81,7 @@ export default function EndpointDropdown() {
         id: generateId(),
         name: formData.name,
         url: formData.url,
-        authToken: formData.authToken
+        credential: formData.credential || null
       }
       const updated = [...savedEndpoints, newEndpoint]
       setSavedEndpoints(updated)
@@ -89,7 +89,7 @@ export default function EndpointDropdown() {
     } else if (modalMode === 'edit' && editingEndpoint) {
       const updated = savedEndpoints.map((e) =>
         e.id === editingEndpoint.id
-          ? { ...e, name: formData.name, url: formData.url, authToken: formData.authToken }
+          ? { ...e, name: formData.name, url: formData.url, credential: formData.credential || null }
           : e
       )
       setSavedEndpoints(updated)
@@ -194,8 +194,8 @@ export default function EndpointDropdown() {
           <PasswordInput
             id="endpoint-token"
             labelText="Auth token (optional)"
-            value={formData.authToken}
-            onChange={(e) => setFormData((v) => ({ ...v, authToken: e.target.value }))}
+            value={formData.credential}
+            onChange={(e) => setFormData((v) => ({ ...v, credential: e.target.value }))}
           />
         </div>
       </Modal>

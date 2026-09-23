@@ -3,7 +3,8 @@
 Runs an ixora worktree (API) and an ixora-cli worktree (CLI) together on Podman,
 isolated from `~/.ixora` and the real `ixora` stack: compose project
 `ixora-sbx-<name>`, ports 28000 (api), 25432 (db), 23000 (ui) on 127.0.0.1,
-token auth, and its own vault key and admin token in `.state/<name>/` (0600, gitignored).
+token auth, and its own vault key and admin sign-in key in `.state/<name>/` (0600,
+gitignored).
 Needs `podman compose` (or podman-compose) and Node 22+ on the host.
 
 ## Quickstart
@@ -27,7 +28,7 @@ dev/sandbox/sbx ixora agents bind system-status <user>@<system>
 
 `sbx ixora …` runs the host build of the CLI worktree (rebuilt when `src/` changes)
 with `HOME=.state/<name>/home`, where instance `sandbox` points at the API with the
-admin token. `sbx shell` opens the `cli` container instead (`sbx shell ixora …` runs
+admin sign-in key. `sbx shell` opens the `cli` container instead (`sbx shell ixora …` runs
 one command there): the same CLI built on Linux, the example agents under `/workspace/examples`.
 The same container opens as a VS Code dev container from `dev/sandbox/.devcontainer/`.
 
@@ -58,8 +59,8 @@ folder in the Bob IDE. Its README covers the build loop.
 | API settings such as `IXORA_MODELS` in `.state/<name>/api.env` | `sbx up` |
 
 `sbx status` shows the wiring, `sbx logs -f api` follows the API, `sbx up --ui`
-adds the UI (`SBX_UI_IMAGE`, default `ghcr.io/ibmi-agi/ixora-ui:latest`; enter the
-API URL and the token from `.state/<name>/admin-token` in its settings).
+adds the UI (`SBX_UI_IMAGE`, default `ghcr.io/ibmi-agi/ixora-ui:latest`); open it
+signed in with `sbx ixora ui --ui-url http://localhost:23000`.
 
 ## Other worktrees
 

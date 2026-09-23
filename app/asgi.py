@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import unquote_plus
 
+from python_multipart.multipart import parse_options_header
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.types import Message, Receive, Scope
 
@@ -54,3 +57,55 @@ def json_object(body: bytes) -> dict[str, Any] | None:
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def _part_name(part: bytes) -> bytes | None:
+    """The ``name`` of one multipart part, from its ``Content-Disposition``."""
+    head = part.split(b"\r\n\r\n", 1)[0]
+    for line in head.split(b"\r\n"):
+        key, _, value = line.partition(b":")
+        if key.strip().lower() == b"content-disposition":
+            return parse_options_header(value)[1].get(b"name")
+    return None
+
+
+def without_form_field(
+    scope: Scope, body: bytes, name: str, replay: Receive
+) -> tuple[Scope, Receive]:
+    """The request with the form field ``name`` removed from its ``body``.
+
+    ``replay`` is :func:`buffered`'s. Returns a ``scope`` whose
+    ``content-length`` (when it has one) matches the new body, and a
+    ``receive`` that sends the new body, then what ``replay`` sends after the
+    original body (a disconnect). A body that is not a form is sent as is.
+    """
+    content_type, options = parse_options_header(
+        Headers(scope=scope).get("content-type")
+    )
+    if content_type == b"multipart/form-data" and b"boundary" in options:
+        delimiter = b"--" + options[b"boundary"]
+        head, *parts = body.split(delimiter)
+        kept = [part for part in parts if _part_name(part) != name.encode()]
+        body = delimiter.join([head, *kept])
+    elif content_type == b"application/x-www-form-urlencoded":
+        body = b"&".join(
+            pair
+            for pair in body.split(b"&")
+            if unquote_plus(pair.split(b"=", 1)[0].decode("latin-1")) != name
+        )
+    headers = [
+        (key, str(len(body)).encode() if key == b"content-length" else value)
+        for key, value in scope["headers"]
+    ]
+    sent = False
+
+    async def receive() -> Message:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        while (message := await replay())["type"] == "http.request":
+            pass  # the original body
+        return message
+
+    return {**scope, "headers": headers}, receive

@@ -25,7 +25,7 @@ git clone https://github.com/ibmi-agi/ixora.git && cd ixora
 cp example.env .env
 
 # 3. Edit .env — set the model key, and for single-developer local work
-#    turn token auth off (otherwise mint an admin token, see Auth below):
+#    turn token auth off (otherwise invite the first admin, see Auth below):
 #    ANTHROPIC_API_KEY=sk-ant-...
 #    IXORA_AUTH=none
 
@@ -107,8 +107,9 @@ cp example.env .env
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `IXORA_AUTH` | `token` | `token` needs `Authorization: Bearer ixp_…` on every request; `none` runs every request as the local admin (local development only) |
-| `IXORA_ADMIN_TOKEN_SHA256` | — | SHA-256 of an admin token generated outside the container, registered at boot |
+| `IXORA_AUTH` | `token` | `token` needs an access JWT or a service-account token on every request; `none` runs every request as the local admin (local development only) |
+| `IXORA_ADMIN_TOKEN_SHA256` | — | SHA-256 of the admin's bootstrap sign-in key, generated outside the container (by the ixora CLI) and registered at boot |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Trusted proxy addresses; set it behind a proxy or OpenShift route so the sign-in rate limit sees client IPs |
 | `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | Vault key file; generated on first boot while the vault is empty. Back it up (see [vault.md](agent-runtime/vault.md)) |
 | `DB_USER` | `ai` | PostgreSQL user |
 | `DB_PASS` | `ai` | PostgreSQL password |
@@ -150,21 +151,25 @@ docker compose --profile rag --profile multi up -d
 
 ## Auth
 
-`IXORA_AUTH=token` (the default) needs `Authorization: Bearer ixp_…` on every request except `/health`. Mint the first admin token inside the API container; it is printed once:
+`IXORA_AUTH=token` (the default) needs a credential on every request except the public paths (`/health`, `/auth/login`, `/auth/token`, …). People sign in with a password or a one-time code and receive a sign-in key, which the CLI and the UI exchange for 15-minute access JWTs. Machines use service-account tokens.
+
+A stack started by the ixora CLI already has its admin: the CLI generates the bootstrap sign-in key. On any other host, invite the first admin inside the API container; it prints a one-time code on stdout:
 
 ```bash
-docker compose exec agentos-api python -m auth mint-admin
+docker compose exec agentos-api python -m auth invite <name> --role admin
 ```
 
+Redeem the code from a workstation with the ixora CLI; it asks for a new password and stores the sign-in key:
+
 ```bash
-# Authenticated request — should return 200
-curl -H "Authorization: Bearer ixp_YOUR_TOKEN" http://localhost:8000/auth/me
+ixora instances add --id prod --agentos-url https://ixora-api.example.com --invite <code>
+ixora -i prod whoami
 
 # Unauthenticated request — should return 401
 curl http://localhost:8000/auth/me
 ```
 
-An admin mints tokens for others with `ixora tokens create --user <name>`. Each principal stores its own IBM i connections (`ixora connections add`); their passwords are encrypted in the vault. See [`auth/README.md`](../auth/README.md) and [`agent-runtime/vault.md`](agent-runtime/vault.md).
+The same command, run again for an existing user, is the lockout recovery: it issues a fresh code. An admin invites others with `ixora users invite <name>`, and anyone mints service accounts for CI with `ixora sa create`. Each principal stores its own IBM i connections (`ixora connections add`); their passwords are encrypted in the vault. See [`auth/README.md`](../auth/README.md) and [`agent-runtime/vault.md`](agent-runtime/vault.md).
 
 ---
 
@@ -484,8 +489,8 @@ as above.
 docker compose up -d
 docker compose down
 
-# First admin token (IXORA_AUTH=token)
-docker compose exec agentos-api python -m auth mint-admin
+# First admin (IXORA_AUTH=token): prints a one-time code for `ixora instances add --invite`
+docker compose exec agentos-api python -m auth invite <name> --role admin
 
 # With knowledge base (RAG)
 docker compose --profile rag up -d

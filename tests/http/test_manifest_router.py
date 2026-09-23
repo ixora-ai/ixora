@@ -7,10 +7,14 @@ rows, connections, and ``check_requires`` are faked at the names
 ``runtime.authority`` import, so ``BindingsService.targets`` and
 ``check_slots`` run as is. The real store is exercised in
 ``tests/integration/test_manifest_apply.py``.
+
+Requests authenticate as in token mode (the ``callers`` fixture): user
+isolation is on, so agno scopes every non-admin caller to their own identity.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -27,7 +31,6 @@ import app.manifest.router as router_mod
 import runtime.authority as authority_mod
 import runtime.bindings as bindings_mod
 from app.manifest import Bundle, compile_bundle, manifest_router
-from auth.dependencies import current_principal
 from auth.principals import Principal
 from connections.service import ConnectionNotFound
 from runtime.agents import definition_surface
@@ -39,6 +42,7 @@ from tests.fixtures.manifests import (
     load_bundle,
     stub_platform,
 )
+from tests.http.conftest import Callers
 
 _GRANT = "GRTOBJAUT OBJ(ORDLIB/ORDDTL) OBJTYPE(*FILE) USER(OHINSPECT) AUT(*USE)"
 _LINE_ITEMS = """
@@ -168,23 +172,38 @@ def wiring(monkeypatch) -> SimpleNamespace:
     return SimpleNamespace(bindings=bindings, connections=connections, checked=checked)
 
 
-@pytest.fixture
-def caller() -> SimpleNamespace:
-    """Who calls the routes; tests may swap the principal."""
-    return SimpleNamespace(principal=Principal(id=uuid4(), name="adam", role="member"))
+ADAM = Principal(uuid4(), "adam", "member", False, credential_id=str(uuid4()))
+EVE = Principal(uuid4(), "eve", "member", False, credential_id=str(uuid4()))
+ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+# adam's service account, acting for adam; its agno identity is sa:ci-nightly.
+ADAM_SA = Principal(
+    ADAM.id, "adam", "member", False, via="sa:ci-nightly", credential_id=str(uuid4())
+)
+SA_SCOPES = ["components:read", "components:write"]
 
 
 @pytest.fixture
-def client(monkeypatch, db, wiring, caller) -> TestClient:
+def client(monkeypatch, db, wiring, callers: Callers) -> TestClient:
+    """Calls as adam; ``_call_as`` switches the caller."""
     stub_platform(monkeypatch)
     app = FastAPI()
     app.include_router(manifest_router)
-    app.dependency_overrides[current_principal] = lambda: caller.principal
-    return TestClient(app)
+    return callers.client(app, ADAM)
 
 
-def _as_current(db: MagicMock, body: dict[str, Any], *, version: int) -> None:
-    """Make ``db`` answer as if ``body`` had been applied as ``version``."""
+def _call_as(client: TestClient, callers: Callers, principal: Principal) -> None:
+    scopes = SA_SCOPES if principal.via else None
+    client.headers.update(callers.headers(principal, scopes))
+
+
+def _as_current(
+    db: MagicMock,
+    body: dict[str, Any],
+    *,
+    version: int,
+    owner: str | None = "adam",
+) -> None:
+    """Make ``db`` answer as if ``owner`` had applied ``body`` as ``version``."""
     compiled = compile_bundle(Bundle.model_validate(body))
     db.get_component.return_value = {
         "component_id": compiled.agent_id,
@@ -192,6 +211,7 @@ def _as_current(db: MagicMock, body: dict[str, Any], *, version: int) -> None:
         "current_version": version,
         "deleted_at": None,
         "metadata": compiled.config["metadata"],
+        "user_id": owner,
     }
     db.get_config.return_value = {"version": version, "config": compiled.config}
     db.list_configs.return_value = [{"version": version}]
@@ -262,6 +282,78 @@ def test_apply_creates_the_folder_agent(client, db) -> None:
     compiled = compile_bundle(Bundle.model_validate(body))
     assert kwargs["config"]["metadata"]["ixora"]["digest"] == compiled.digest
     assert "applied_by" not in compiled.config["metadata"]["ixora"]
+    # The creator owns it.
+    assert kwargs["user_id"] == "adam"
+
+
+@pytest.mark.parametrize(
+    ("principal", "owner"),
+    [
+        (ADAM, "adam"),
+        (ADAM_SA, "sa:ci-nightly"),
+        # An admin is unscoped: agno falls back to the caller's user_id.
+        (ADMIN, "admin"),
+    ],
+)
+def test_the_first_apply_makes_the_creator_the_owner(
+    client, db, callers: Callers, principal: Principal, owner: str
+) -> None:
+    _call_as(client, callers, principal)
+    resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR))
+    assert resp.status_code == 200, resp.text
+    assert db.create_component_with_config.call_args.kwargs["user_id"] == owner
+
+
+@pytest.mark.parametrize(
+    ("owner", "principal", "allowed"),
+    [
+        ("adam", ADAM, True),
+        ("adam", EVE, False),
+        ("adam", ADAM_SA, False),
+        ("sa:ci-nightly", ADAM_SA, True),
+        ("adam", ADMIN, True),
+        (None, ADAM, False),  # shared: admin-only
+        (None, ADMIN, True),
+    ],
+)
+def test_only_the_owner_or_an_admin_applies_to_an_agent(
+    client,
+    db,
+    wiring,
+    callers: Callers,
+    owner: str | None,
+    principal: Principal,
+    allowed: bool,
+) -> None:
+    """Any apply to an agent that exists, changed or not, and rollback."""
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3, owner=owner)
+    db.set_current_version.return_value = True
+    _call_as(client, callers, principal)
+    requests = [
+        client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR)),
+        client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR, ref="x")),
+        client.post("/agents/order-holds/versions/2/current"),
+    ]
+    if allowed:
+        assert [r.status_code for r in requests] == [200, 200, 200]
+        return
+    assert [r.status_code for r in requests] == [403, 403, 403]
+    assert {r.json()["error_id"] for r in requests} == {"not_agent_owner"}
+    db.upsert_config.assert_not_called()
+    db.set_current_version.assert_not_called()
+    assert wiring.bindings.reconfirmed == []
+    # A diff writes nothing: anyone may preview.
+    assert client.post("/manifests:diff", json=load_bundle(ORDER_HOLDS_DIR)).is_success
+
+
+def test_a_refusal_names_the_owner(client, db, callers: Callers) -> None:
+    _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
+    _call_as(client, callers, EVE)
+    resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR))
+    assert resp.json() == {
+        "detail": "order-holds is owned by adam: only adam or an admin may change it",
+        "error_id": "not_agent_owner",
+    }
 
 
 def test_diff_answers_like_apply_without_writing(client, db) -> None:
@@ -462,7 +554,7 @@ def test_a_surface_change_under_anothers_binding_unbinds_it(client, db, wiring) 
 
 
 def test_checks_run_only_through_the_callers_own_connections(
-    client, db, wiring, caller
+    client, db, wiring, callers: Callers
 ) -> None:
     """A check runs as the connection's user: its answer is that profile's
     authority, which only its owner (or an admin) may probe."""
@@ -484,7 +576,7 @@ def test_checks_run_only_through_the_callers_own_connections(
     assert [slot for slot, _ in wiring.checked] == ["release"]
 
     wiring.checked.clear()
-    caller.principal = Principal(id=uuid4(), name="root", role="admin")
+    _call_as(client, callers, ADMIN)
     client.post("/manifests:diff", json=body)
     assert [slot for slot, _ in wiring.checked] == ["inspect", "release"]
 
@@ -574,9 +666,12 @@ def test_an_unusable_default_skips_the_checks(client, wiring) -> None:
     assert wiring.checked == []
 
 
-def test_an_unchanged_apply_keeps_the_author(client, db, wiring) -> None:
-    """eve applied the running version; adam's identical re-apply writes
-    nothing, so it stays eve's and adam's default does not run it."""
+def test_an_unchanged_apply_keeps_the_author(
+    client, db, wiring, callers: Callers
+) -> None:
+    """eve (an admin) applied the running version of adam's agent; adam's
+    identical re-apply writes nothing, so it stays eve's and adam's default
+    does not run it."""
     _as_current(db, load_bundle(ORDER_HOLDS_DIR), version=3)
     db.get_config.return_value["config"]["metadata"]["ixora"]["applied_by"] = "eve"
     wiring.connections.defaults["adam"] = uuid4()
@@ -598,8 +693,7 @@ def test_an_unchanged_apply_keeps_the_author(client, db, wiring) -> None:
 
     # Its author's re-apply is unchanged too, and her default runs it.
     wiring.connections.defaults["eve"] = uuid4()
-    eve = Principal(id=uuid4(), name="eve", role="member")
-    client.app.dependency_overrides[current_principal] = lambda: eve
+    _call_as(client, callers, replace(EVE, role="admin", is_admin=True))
     result = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR)).json()
     assert (result["action"], result["defaulted"]) == (
         "unchanged",
@@ -830,7 +924,7 @@ def test_versions_of_an_unknown_agent_404(client, db) -> None:
 
 
 def test_rollback_moves_current_and_the_row_identity(client, db, wiring) -> None:
-    db.get_component.return_value = {"current_version": 4}
+    db.get_component.return_value = {"current_version": 4, "user_id": "adam"}
     db.set_current_version.return_value = True
     source = {"ref": "v1.0.0", "commit": "aaa1111", "dirty": False}
     metadata = {"a": 1, "ixora": {"source": source}}
@@ -859,7 +953,7 @@ def test_rollback_moves_current_and_the_row_identity(client, db, wiring) -> None
 
 def test_rollback_refusals(client, db) -> None:
     assert client.post("/agents/ghost/versions/1/current").status_code == 404
-    db.get_component.return_value = {"current_version": 4}
+    db.get_component.return_value = {"current_version": 4, "user_id": "adam"}
     db.set_current_version.return_value = False
     resp = client.post("/agents/order-holds/versions/9/current")
     assert resp.status_code == 404

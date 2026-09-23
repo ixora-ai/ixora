@@ -1,8 +1,10 @@
 """``/agents/{id}/bindings``, ``/agents/{id}/model``, ``/agents/{id}/runtime``.
 
 Wiring routes: they change which connection fills an agent's profile slots and
-which model it runs, never its definition. Any principal may call them; only a
-connection's owner may bind it (:mod:`runtime.bindings`).
+which model it runs, never its definition. Only a connection's owner may bind
+it (:mod:`runtime.bindings`). Only the agent's owner or an admin may set or
+clear (``{"model": null}``) its default model (:func:`runtime.agents.
+require_owner`): a code-defined agent's is admin-only.
 
 Each profile row shows its binding (``connection``) and what the slot runs on
 for the caller (``effective``: the binding, else the caller's default
@@ -11,17 +13,18 @@ connection when the agent is theirs or code-defined). The runtime view adds
 scheduled runs use bindings only).
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
-``connection_not_owned`` (403), ``unknown_slot`` / ``not_an_ibmi_agent`` /
-``model_not_in_catalog`` / ``model_unavailable`` (400), ``profile_bound``
-(409, with ``owner``) for a slot another principal's connection fills, and
-``model_not_overridable`` (409) for a Studio agent.
+``connection_not_owned`` / ``not_agent_owner`` (403), ``unknown_slot`` /
+``not_an_ibmi_agent`` / ``model_not_in_catalog`` / ``model_unavailable``
+(400), ``profile_bound`` (409, with ``owner``) for a slot another principal's
+connection fills, and ``model_not_overridable`` (409) for a Studio agent.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from agno.os.middleware.user_scope import get_scoped_user_id
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -30,7 +33,14 @@ from auth.dependencies import current_principal
 from auth.principals import Principal
 from connections.service import Connection, ConnectionNotFound
 from db.session import get_postgres_db
-from runtime.agents import CodeComponent, StoredAgent, code_components, stored_agent
+from runtime.agents import (
+    CodeComponent,
+    NotAgentOwner,
+    StoredAgent,
+    code_components,
+    require_owner,
+    stored_agent,
+)
 from runtime.authority import Finding, allobj_note, check_slots
 from runtime.bindings import (
     AgentNotFound,
@@ -107,7 +117,10 @@ class BindResponse(BaseModel):
 class ModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    model: str = Field(min_length=1, description="`provider:model-id` in the catalog.")
+    model: str | None = Field(
+        min_length=1,
+        description="`provider:model-id` in the catalog; null clears the override.",
+    )
 
 
 class ModelResponse(BaseModel):
@@ -257,9 +270,19 @@ def get_bindings(
 async def put_bindings(
     agent_id: str,
     body: BindRequest,
+    request: Request,
     principal: Principal = Depends(current_principal),
 ) -> BindResponse:
-    """Bind slots to connections the caller owns; report their authority."""
+    """Bind slots to connections the caller owns; report their authority.
+
+    A binding is wiring every caller runs on, so, like the default model, only
+    the agent's owner or an admin sets it: code agents are admin-only."""
+    definition = await run_in_threadpool(_definition, agent_id)
+    owner = definition.owner if isinstance(definition, StoredAgent) else None
+    try:
+        require_owner(agent_id, owner, get_scoped_user_id(request))
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from None
     service = get_bindings_service()
     assignments: dict[str | None, str] = {
         slot or None: ref for slot, ref in body.bindings.items()
@@ -303,27 +326,30 @@ async def put_bindings(
 def put_model(
     agent_id: str,
     body: ModelRequest,
+    request: Request,
     principal: Principal = Depends(current_principal),
 ) -> ModelResponse:
-    """Override the agent's model (persists across applies and restarts)."""
-    _refuse_studio_agent(agent_id, _definition(agent_id))
+    """Set the agent's default model (persists across applies and restarts),
+    or clear it with ``null``; returns the model the agent now runs with."""
+    definition = _definition(agent_id)
+    owner = definition.owner if isinstance(definition, StoredAgent) else None
     try:
-        get_model_wiring().set(principal, agent_id, body.model)
+        require_owner(agent_id, owner, get_scoped_user_id(request))
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from None
+    _refuse_studio_agent(agent_id, definition)
+    wiring = get_model_wiring()
+    if body.model is None:
+        wiring.clear(agent_id)
+        model, rule = _model(agent_id, definition)
+        return ModelResponse(model=model, rule=rule)
+    try:
+        wiring.set(principal, agent_id, body.model)
     except ModelNotInCatalog as exc:
         raise ApiError(400, "model_not_in_catalog", str(exc)) from None
     except ModelUnavailable as exc:
         raise ApiError(400, "model_unavailable", str(exc)) from None
     return ModelResponse(model=body.model, rule="override")
-
-
-@runtime_router.delete("/agents/{agent_id}/model", response_model=ModelResponse)
-def delete_model(agent_id: str) -> ModelResponse:
-    """Drop the override; returns the model the agent now resolves to."""
-    definition = _definition(agent_id)
-    _refuse_studio_agent(agent_id, definition)
-    get_model_wiring().clear(agent_id)
-    model, rule = _model(agent_id, definition)
-    return ModelResponse(model=model, rule=rule)
 
 
 @runtime_router.get("/agents/{agent_id}/runtime", response_model=RuntimeView)

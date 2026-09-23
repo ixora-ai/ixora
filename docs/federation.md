@@ -80,7 +80,7 @@ Inline workflow agents (researcher, re-scanner, synthesizer) are workflow-intern
 
 ### Credential Storage
 
-The CLI stores no IBM i credentials. Each instance keeps its own sign-ons in its vault: add them after the instance starts with `ixora --instance <id> connections add --host <host> --user <USER>`. On the host, `~/.ixora/.env` (chmod 600) holds each instance's admin token (`SYSTEM_<ID>_AGENTOS_KEY`) and `~/.ixora/secrets/<id>.vault.key` its vault key.
+The CLI stores no IBM i credentials. Each instance keeps its own sign-ons in its vault: add them after the instance starts with `ixora --instance <id> connections add --host <host> --user <USER>`. On the host, `~/.ixora/.env` (chmod 600) holds each instance's bootstrap sign-in key (`SYSTEM_<ID>_AGENTOS_KEY`) and `~/.ixora/secrets/<id>.vault.key` its vault key.
 
 The `ixora-systems.yaml` config file contains only non-sensitive data (system IDs, display names, agent selections).
 

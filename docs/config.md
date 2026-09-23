@@ -89,9 +89,12 @@ See [`auth/README.md`](../auth/README.md).
 
 | Variable | Default | Contexts | Description | Example | Consumed by |
 |---|---|---|---|---|---|
-| `IXORA_AUTH` | `token` | local · cli | `token`: every request needs `Authorization: Bearer ixp_…`. `none`: local development only — every request runs as the built-in `local` admin. | `none` | `auth/middleware.py`, `auth/bootstrap.py` |
-| `IXORA_ADMIN_TOKEN_SHA256` | unset | local · cli | SHA-256 (hex) of an admin token generated outside the container; registered at boot for principal `admin`. The ixora CLI sets it. Without it, mint the first admin token with `python -m auth mint-admin`. | `aff129a8…` | `auth/bootstrap.py` |
-| `AUTH_RATE_LIMIT` | `100/60` | local · railway | In-memory sliding-window rate limit as `<requests>/<seconds>`, per client IP and per token. Resets on container restart — abuse prevention, not a security guarantee. | `100/60` | `auth/rate_limit.py` |
+| `IXORA_AUTH` | `token` | local · cli | `token`: every request needs an access JWT (people, exchanged from a sign-in key) or a service-account token (machines), except the public paths. `none`: local development only — every request runs as the built-in `local` admin. | `none` | `app/factory.py`, `auth/caller.py`, `auth/bootstrap.py` |
+| `IXORA_ADMIN_TOKEN_SHA256` | unset | local · cli | SHA-256 (hex) of the admin's bootstrap sign-in key, generated outside the container; registered at boot for principal `admin`. The ixora CLI sets it. Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container. | `aff129a8…` | `auth/bootstrap.py` |
+| `AUTH_RATE_LIMIT` | `100/60` | local · railway | In-memory sliding-window rate limit as `<requests>/<seconds>`, per client IP, on the public `/auth/login`, `/auth/token` and `/auth/logout` routes. Resets on container restart — abuse prevention, not a security guarantee. | `100/60` | `auth/router.py` |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | railway · OpenShift | uvicorn's trusted proxy addresses. Behind a proxy or route, set it so the server sees client IPs for the rate limit. | `*` | uvicorn |
+
+`JWT_VERIFICATION_KEY` and `JWT_JWKS_FILE` are refused in token mode (the boot fails): agno would trust any key they name. `OS_SECURITY_KEY` is ignored. The vault refuses all three as instance-secret names. The JWT signing keys are derived from the vault keyring.
 
 ### Vault
 
@@ -139,7 +142,7 @@ Then add an IBM i connection and bind it (`ixora connections add --host <host> -
 
 **Minimum required**:
 - `ANTHROPIC_API_KEY` (or another provider key)
-- An admin token: set `IXORA_ADMIN_TOKEN_SHA256`, run `python -m auth mint-admin` in the container, or use `IXORA_AUTH=none` for local development
+- A first admin: set `IXORA_ADMIN_TOKEN_SHA256` (the ixora CLI does), run `python -m auth invite <name> --role admin` in the container, or use `IXORA_AUTH=none` for local development
 
 **After editing**: `docker compose restart agentos-api` to pick up changes. See [`docker-guide.md`](docker-guide.md).
 
@@ -171,7 +174,7 @@ cp example.env.railway .env.railway
 - `~/.ixora/ixora-systems.yaml` — per-system metadata for multi-system deployments
 - `~/.ixora/docker-compose.yml` — generated compose file
 
-**Credential shape**: the CLI stores no IBM i credentials. For each stack instance it generates an admin token (kept as `SYSTEM_<ID>_AGENTOS_KEY`; the container gets only its SHA-256 as `IXORA_ADMIN_TOKEN_SHA256`) and a vault key file at `~/.ixora/secrets/<id>.vault.key`, mounted read-only. IBM i sign-ons are stored on the instance with `ixora connections add`.
+**Credential shape**: the CLI stores no IBM i credentials. For each stack instance it generates the admin's bootstrap sign-in key (kept as `SYSTEM_<ID>_AGENTOS_KEY`; the container gets only its SHA-256 as `IXORA_ADMIN_TOKEN_SHA256`) and a vault key file at `~/.ixora/secrets/<id>.vault.key`, mounted read-only. IBM i sign-ons are stored on the instance with `ixora connections add`.
 
 **How it runs**: `ixora.sh` invokes `docker compose --env-file ~/.ixora/.env -f ~/.ixora/docker-compose.yml up`. The compose template at `ixora-cli/src/lib/templates/multi-compose.ts` defines which env vars are passed through to the api container.
 
@@ -188,7 +191,7 @@ These are written to `~/.ixora/.env` by `ixora stack install` and are **not** us
 | `IXORA_PROFILE` | Deployment profile selected at install time (`single` or `multi`). | `multi` | `ixora.sh`, `ixora stack config` |
 | `IXORA_VERSION` | Pinned image tag for `ghcr.io/ibmi-agi/ixora-*` images. | `v0.4.5` | generated `docker-compose.yml` |
 | `IXORA_PREVIOUS_VERSION` | Rollback target. Updated on every `ixora stack upgrade`. | `v0.4.4` | `ixora stack upgrade` |
-| `SYSTEM_<ID>_AGENTOS_KEY` | Access token (`ixp_…`) the CLI sends to that instance. For a stack instance it is the generated admin token, whose SHA-256 the container receives as `IXORA_ADMIN_TOKEN_SHA256`. | `SYSTEM_DEFAULT_AGENTOS_KEY=ixp_...` | `ixora <runtime>` commands, multi-compose template |
+| `SYSTEM_<ID>_AGENTOS_KEY` | The credential the CLI uses for that instance: a sign-in key (`ixp_…`, exchanged for 15-minute JWTs cached in `~/.ixora/cache/jwt/`) or a service-account token (`agno_pat_…`). For a stack instance it starts as the generated bootstrap sign-in key, whose SHA-256 the container receives as `IXORA_ADMIN_TOKEN_SHA256`; `ixora login` replaces it. | `SYSTEM_DEFAULT_AGENTOS_KEY=ixp_...` | `ixora <runtime>` commands, multi-compose template |
 | `IXORA_SYSTEM_ID` | Set by the compose template per-api-container so the api knows which system it's serving. Managed by the CLI — not user-configured. | `default` | agentos-api |
 | `IXORA_SYSTEM_NAME` | Human-readable system name from `ixora-systems.yaml`. Also managed by the CLI. | `Production` | agentos-api |
 
@@ -202,7 +205,7 @@ These are written to `~/.ixora/.env` by `ixora stack install` and are **not** us
 - **Railway**: you edited `.env.railway` but didn't run `scripts/railway_env.sh` — Railway won't see the change until you sync.
 
 ### Where does ixora-cli write credentials?
-- The instance's admin token: `~/.ixora/.env` as `SYSTEM_<ID>_AGENTOS_KEY`; the vault key: `~/.ixora/secrets/<id>.vault.key`.
+- The instance's sign-in key: `~/.ixora/.env` as `SYSTEM_<ID>_AGENTOS_KEY` (its exchanged JWTs in `~/.ixora/cache/jwt/`, 0600); the vault key: `~/.ixora/secrets/<id>.vault.key`.
 - System metadata (name, id, profile): `~/.ixora/ixora-systems.yaml`.
 - IBM i passwords are never written on the host: `ixora connections add` stores them in the instance's vault.
 
@@ -216,4 +219,4 @@ These are written to `~/.ixora/.env` by `ixora stack install` and are **not** us
 
 ### Which IBM i user runs a tool call?
 - The user profile of the connection bound to the calling agent's profile slot. Each principal adds its own connections (`ixora connections add`) and binds them (`ixora agents bind`); only a connection's owner may bind it. A principal's default connection runs their own and code-defined agents on slots no binding fills; any other unbound slot refuses to run (`409 profile_unbound`). See [`agent-runtime/`](agent-runtime/).
-- **ixora-cli multi-system**: one api container per stack instance, each with its own database, vault key, and admin token.
+- **ixora-cli multi-system**: one api container per stack instance, each with its own database, vault key, and bootstrap sign-in key.

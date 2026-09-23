@@ -36,7 +36,7 @@ from connections.service import (
 from mapepire import DaemonServer, QueryResult
 from vault import VaultError, VaultUnavailable
 
-ADAM = Principal(id=UUID(int=1), name="adam", role="member")
+ADAM = Principal(id=UUID(int=1), name="adam", role="member", is_admin=False)
 CONN_ID = UUID(int=7)
 TARGET = ConnectionTarget(
     connection_id=CONN_ID,

@@ -1,5 +1,6 @@
 import { toast } from 'sonner'
 
+import { authFetch } from './authFetch'
 import { APIRoutes } from './routes'
 
 import type { PaginatedResponse } from '@/types/os'
@@ -31,7 +32,7 @@ export const getKnowledgeInstancesAPI = async (
   authToken?: string
 ): Promise<KnowledgeInstance[] | null> => {
   try {
-    const response = await fetch(APIRoutes.GetConfig(endpoint), {
+    const response = await authFetch(APIRoutes.GetConfig(endpoint), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -66,7 +67,7 @@ export const listKnowledgeContentAPI = async (
     if (params.sort_by) url.searchParams.set('sort_by', params.sort_by)
     if (params.sort_order) url.searchParams.set('sort_order', params.sort_order)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -91,7 +92,7 @@ export const getKnowledgeContentAPI = async (
     const url = new URL(APIRoutes.GetKnowledgeContent(endpoint, contentId))
     url.searchParams.set('knowledge_id', knowledgeId)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'GET',
       headers: createHeaders(authToken)
     })
@@ -116,7 +117,7 @@ export const uploadKnowledgeContentAPI = async (
     const url = new URL(APIRoutes.ListKnowledgeContent(endpoint))
     url.searchParams.set('knowledge_id', knowledgeId)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'POST',
       headers: createAuthHeaders(authToken),
       body: formData
@@ -147,7 +148,7 @@ export const updateKnowledgeContentAPI = async (
     const url = new URL(APIRoutes.GetKnowledgeContent(endpoint, contentId))
     url.searchParams.set('knowledge_id', knowledgeId)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'PATCH',
       headers: createHeaders(authToken),
       body: JSON.stringify(data)
@@ -173,7 +174,7 @@ export const deleteKnowledgeContentAPI = async (
     const url = new URL(APIRoutes.DeleteKnowledgeContent(endpoint, contentId))
     url.searchParams.set('knowledge_id', knowledgeId)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'DELETE',
       headers: createHeaders(authToken)
     })
@@ -198,7 +199,7 @@ export const bulkDeleteKnowledgeContentAPI = async (
     const url = new URL(APIRoutes.ListKnowledgeContent(endpoint))
     url.searchParams.set('knowledge_id', knowledgeId)
 
-    const response = await fetch(url.toString(), {
+    const response = await authFetch(url.toString(), {
       method: 'DELETE',
       headers: createHeaders(authToken),
       body: JSON.stringify({ content_ids: contentIds })

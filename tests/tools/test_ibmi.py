@@ -95,6 +95,7 @@ class FakeBackend(IBMiBackend):
         self._results = list(results) if results else []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.callers: list[Any] = []
+        self.run_contexts: list[Any] = []
 
     async def dispatch(
         self,
@@ -107,6 +108,7 @@ class FakeBackend(IBMiBackend):
     ) -> Envelope:
         self.calls.append((server_tool, params))
         self.callers.append(agent)
+        self.run_contexts.append(run_context)
         if self._results:
             return self._results.pop(0).to_envelope(label)
         return _FakeResult(structured={"success": True, "data": []}).to_envelope(label)
@@ -542,6 +544,37 @@ async def test_list_schemas_maps_to_list_schemas(toolkit: IBMiToolkit) -> None:
     ]
     assert env["ok"] is True
     assert env["ixora"]["source"] == "mapepire"
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("run_sql", ("SELECT 1 FROM SYSIBM.SYSDUMMY1",)),
+        ("validate_and_run_sql", ("SELECT 1 FROM SYSIBM.SYSDUMMY1",)),
+        ("validate_sql", ("SELECT 1 FROM SYSIBM.SYSDUMMY1",)),
+        ("run_cl", ("DSPLIBL",)),
+        ("discover_services", ()),
+        ("list_schemas", ()),
+        ("list_tables", ("QSYS2",)),
+        ("list_columns", ("QSYS2", "SYSTABLES")),
+        ("list_related", ("QSYS2", "SYSTABLES")),
+        ("describe", ("QSYS2.SYSTABLES",)),
+    ],
+)
+async def test_every_builtin_tool_passes_the_run_context(
+    toolkit: IBMiToolkit, tool: str, args: tuple[Any, ...]
+) -> None:
+    """The run's ``user_id`` (on the run context agno injects) picks the
+    caller whose default connection runs an unbound slot."""
+    from types import SimpleNamespace
+
+    backend = FakeBackend()
+    toolkit._backend = backend
+    ctx = SimpleNamespace(run_id="r-1", user_id="bob", session_state={})
+
+    await getattr(toolkit, tool)(*args, run_context=ctx)
+
+    assert backend.run_contexts == [ctx]
 
 
 async def test_a_backend_passed_at_construction_runs_the_calls() -> None:

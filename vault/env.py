@@ -8,7 +8,9 @@ change therefore applies on the next restart.
 
 Names that configure ixora itself or its database (``IXORA_*``, ``DB_*``,
 ``DATABASE_*``) are refused: a stored secret must not be able to switch off
-authentication or redirect the database on the next restart.
+authentication or redirect the database on the next restart. So are the names
+agno reads as authentication keys (``JWT_VERIFICATION_KEY``, ``JWT_JWKS_FILE``,
+``OS_SECURITY_KEY``): a planted key would let its holder sign in as anyone.
 """
 
 from __future__ import annotations
@@ -31,6 +33,9 @@ INSTANCE_ENV = "instance.env"
 
 _NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 _RESERVED_PREFIXES = ("IXORA_", "DB_", "DATABASE_")
+_RESERVED_NAMES = frozenset(
+    {"JWT_VERIFICATION_KEY", "JWT_JWKS_FILE", "OS_SECURITY_KEY"}
+)
 
 
 def validate_env_name(name: str) -> None:
@@ -40,7 +45,7 @@ def validate_env_name(name: str) -> None:
             f"Invalid secret name {name!r}: use an environment variable name "
             "(A-Z, 0-9, _; starting with a letter; 2-64 characters)"
         )
-    if name.startswith(_RESERVED_PREFIXES):
+    if name.startswith(_RESERVED_PREFIXES) or name in _RESERVED_NAMES:
         raise ValueError(
             f"{name} configures ixora itself and cannot be an instance secret"
         )

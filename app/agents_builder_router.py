@@ -13,8 +13,8 @@ The two builder routes agno's native ``/components`` surface does not cover:
 
 Creating and updating agents is ``POST /manifests:apply`` (``app/manifest``).
 
-Auth: inherits the app-wide ``IxoraAuthMiddleware`` exactly like agno's own
-routes; no route-level scope.
+Auth: agno's ``AuthMiddleware`` and ixora's ``CallerMiddleware`` apply the
+same route scopes as for agno's own routes (``auth/scopes.py``).
 """
 
 from __future__ import annotations

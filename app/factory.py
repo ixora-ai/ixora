@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from agno.os import AgentOS
+from agno.os.config import AuthorizationConfig, MCPConfig
+from agno.os.settings import AgnoAPISettings
 from agno.utils.log import (
     set_log_level_to_debug,
     set_log_level_to_error,
@@ -167,6 +169,24 @@ def ixora_base_app() -> FastAPI:
     return base_app
 
 
+def authorization_config() -> AuthorizationConfig:
+    """agno's JWT settings in token mode: HS256 keys derived from the vault
+    keyring, ixora's audience, agno's own admin scope, per-user isolation, and
+    ixora's public routes."""
+    from auth import issuer
+    from auth.scopes import ADMIN_SCOPE, PUBLIC_PATHS
+
+    return AuthorizationConfig(
+        verification_keys=issuer.signing_keys(),
+        algorithm=issuer.ALGORITHM,
+        verify_audience=True,
+        audience=issuer.audience(),
+        admin_scope=ADMIN_SCOPE,
+        user_isolation=True,
+        excluded_route_paths=list(PUBLIC_PATHS),
+    )
+
+
 def create_agent_os(
     *,
     name: str,
@@ -184,7 +204,8 @@ def create_agent_os(
     Args:
         base_app: Optional pre-built FastAPI app. When provided, AgentOS merges
                   its routes and middleware into this app instead of creating a new one.
-                  Used to inject auth middleware before AgentOS routes.
+                  Used to add ixora's routes and middleware (the caller middleware
+                  and the guards) inside agno's.
     """
     try:
         deployment = load_deployment(deployment_config_path)
@@ -217,21 +238,17 @@ def create_agent_os(
         else str(Path(__file__).parent / "config/app.yaml")
     )
 
-    # MCP server: agno 2.8's MCPServerConfig registers our custom async tools
-    # alongside the 8 built-ins (run/continue/cancel + read-only sessions) on
-    # the same /mcp mount, auth, and lifespan — the supported path, replacing
-    # the old post-get_app() splice onto the private fastmcp instance. The
-    # tools need the constructed AgentOS, so they're bound right after
-    # AgentOS(...) returns.
-    mcp_config: object = False
+    # MCP server: agno's MCPConfig registers our custom async tools alongside
+    # the 8 built-ins (run/continue/cancel + read-only sessions) on the same
+    # /mcp mount, auth, and lifespan. The tools need the constructed AgentOS,
+    # so they're bound right after AgentOS(...) returns.
+    mcp_config: MCPConfig | bool = False
     bind_async_tools = None
     if mcp_server:
-        from agno.os.config import MCPServerConfig
-
         from app.mcp_async import build_async_tools
 
         async_tools, bind_async_tools = build_async_tools()
-        mcp_config = MCPServerConfig(
+        mcp_config = MCPConfig(
             tools=async_tools,
             # Container-to-container MCP clients arrive with Host
             # "agentos-api:8000"; the open-server default is localhost-only
@@ -249,7 +266,7 @@ def create_agent_os(
         "workflows": deployment.workflows,
         "knowledge": deployment.knowledge,
         "config": config_path,
-        "mcp_server": mcp_config,
+        "mcp": mcp_config,
         "a2a_interface": a2a_interface,
         # Start the agno cron scheduler poller (off by default; only the
         # single-instance app.main entrypoint opts in). scheduler_base_url is
@@ -265,11 +282,13 @@ def create_agent_os(
     if base_app is not None:
         kwargs["base_app"] = base_app
 
-    # ixora owns auth (IxoraAuthMiddleware). Suppress agno's
-    # OS_SECURITY_KEY-triggered AuthMiddleware, which ignores
-    # request.state.authenticated and would 401 every ixp_ token.
-    from agno.os.settings import AgnoAPISettings
-
+    # Token mode: agno's AuthMiddleware verifies the access JWTs ixora issues
+    # (and service-account tokens), enforces agno's route scopes, and isolates
+    # each user's data; ixora's CallerMiddleware, inside it, does the rest
+    # (auth.caller). OS_SECURITY_KEY never applies.
+    if settings.auth.mode == "token":
+        kwargs["authorization"] = True
+        kwargs["authorization_config"] = authorization_config()
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]

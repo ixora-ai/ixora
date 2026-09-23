@@ -9,13 +9,25 @@ import {
   ToolCall,
   type ChatMessage
 } from '@/types/os'
+import type { AuthMe, AuthMode, AuthStatus } from '@/types/auth'
+import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 
 export interface EndpointConfig {
   id: string
   name: string
   url: string
-  authToken: string
+  /** A sign-in key (`ixp_`) or a bearer used as-is (`agno_pat_`); null when signed out */
+  credential: string | null
 }
+
+/** The active endpoint's sign-in state before the refresher has resolved it. */
+const UNRESOLVED_AUTH = {
+  authToken: '',
+  authTokenExpiresAt: null,
+  authMode: null,
+  authMe: null,
+  authStatus: 'pending'
+} as const
 
 interface Store {
   // Tool Call Panel State
@@ -67,8 +79,19 @@ interface Store {
   chatInputRef: React.RefObject<HTMLTextAreaElement | null>
   selectedEndpoint: string
   setSelectedEndpoint: (selectedEndpoint: string) => void
+  // Bearer for the active endpoint, resolved from its credential (not persisted)
   authToken: string
-  setAuthToken: (authToken: string) => void
+  authTokenExpiresAt: number | null
+  setAuthToken: (authToken: string, expiresAt: number | null) => void
+  authMode: AuthMode | null
+  setAuthMode: (mode: AuthMode) => void
+  authMe: AuthMe | null
+  setAuthMe: (me: AuthMe | null) => void
+  authStatus: AuthStatus
+  setAuthStatus: (status: AuthStatus) => void
+  setEndpointCredential: (id: string, credential: string | null) => void
+  /** Store a new credential for `url` (adding the endpoint if needed) and make it active */
+  signIn: (url: string, credential: string) => void
 
   // Named endpoints
   savedEndpoints: EndpointConfig[]
@@ -206,8 +229,42 @@ export const useStore = create<Store>()(
       selectedEndpoint: 'http://localhost:8000',
       setSelectedEndpoint: (selectedEndpoint) =>
         set(() => ({ selectedEndpoint })),
-      authToken: '',
-      setAuthToken: (authToken) => set(() => ({ authToken })),
+      ...UNRESOLVED_AUTH,
+      setAuthToken: (authToken, authTokenExpiresAt) =>
+        set({ authToken, authTokenExpiresAt }),
+      setAuthMode: (authMode) => set({ authMode }),
+      setAuthMe: (authMe) => set({ authMe }),
+      setAuthStatus: (authStatus) => set({ authStatus }),
+      setEndpointCredential: (id, credential) =>
+        set((state) => ({
+          savedEndpoints: state.savedEndpoints.map((e) =>
+            e.id === id ? { ...e, credential } : e
+          )
+        })),
+      signIn: (url, credential) =>
+        set((state) => {
+          const existing = state.savedEndpoints.find(
+            (e) => constructEndpointUrl(e.url).replace(/\/+$/, '') === url
+          )
+          const endpoint: EndpointConfig = existing
+            ? { ...existing, credential }
+            : {
+                id: Math.random().toString(36).slice(2, 9),
+                name: new URL(url).host,
+                url,
+                credential
+              }
+          return {
+            savedEndpoints: existing
+              ? state.savedEndpoints.map((e) =>
+                  e.id === endpoint.id ? endpoint : e
+                )
+              : [...state.savedEndpoints, endpoint],
+            activeEndpointId: endpoint.id,
+            selectedEndpoint: endpoint.url,
+            ...UNRESOLVED_AUTH
+          }
+        }),
 
       // Named endpoints
       savedEndpoints: [],
@@ -216,14 +273,12 @@ export const useStore = create<Store>()(
       setActiveEndpointId: (id) =>
         set((state) => {
           const endpoint = state.savedEndpoints.find((e) => e.id === id)
-          if (endpoint) {
-            return {
-              activeEndpointId: id,
-              selectedEndpoint: endpoint.url,
-              authToken: endpoint.authToken
-            }
+          return {
+            activeEndpointId: id,
+            ...(endpoint ? { selectedEndpoint: endpoint.url } : {}),
+            // A different endpoint: drop the old bearer before any page fetches with it
+            ...(id !== state.activeEndpointId ? UNRESOLVED_AUTH : {})
           }
-          return { activeEndpointId: id }
         }),
 
       // Chat sessions panel

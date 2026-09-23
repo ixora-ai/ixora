@@ -19,7 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from vault.errors import VaultError, VaultUnavailable
 
@@ -106,6 +108,20 @@ class Keyring:
     @property
     def key_ids(self) -> list[str]:
         return [key_id(key) for key in self.keys]
+
+    def derive(self, info: bytes) -> list[bytes]:
+        """One 32-byte HKDF-SHA256 key per keyring line for the purpose
+        ``info``, in keyring order (the active key's first).
+
+        A derived key reveals nothing about the vault key it came from, so a
+        purpose such as signing sign-in JWTs needs no secret of its own.
+        """
+        return [
+            HKDF(
+                algorithm=hashes.SHA256(), length=KEY_BYTES, salt=None, info=info
+            ).derive(key)
+            for key in self.keys
+        ]
 
     def seal(self, plaintext: bytes, aad: bytes) -> tuple[bytes, str]:
         """Encrypt under the active key: ``(nonce ‖ ciphertext ‖ tag, key id)``."""

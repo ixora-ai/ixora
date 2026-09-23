@@ -12,6 +12,8 @@
 | `shell/AppHeader.tsx` | Top nav bar with endpoint selector, panel toggles, theme toggle | `isSideNavExpanded`, `onClickSideNavExpand` |
 | `shell/AppSideNav.tsx` | Left rail navigation (Home, Chat, Studio, Knowledge, Memory, Sessions, Traces, Metrics) | `isSideNavExpanded`, `onSideNavBlur?` |
 | `shell/EndpointSelector.tsx` | AgentOS endpoint management panel (add/edit/delete/select) | None (Zustand) |
+| `shell/AuthGate.tsx` | Runs the sign-in refresher; renders the page once the bearer is resolved, or routes to `/login` | `children` |
+| `shell/UserMenu.tsx` | The caller's name and role from `/auth/me`, and Sign out | None (Zustand) |
 
 ---
 

@@ -158,3 +158,16 @@ def test_open_under_an_unknown_key_id_fails() -> None:
 
     with pytest.raises(VaultError, match="not in the vault keyring"):
         Keyring((_key(4),)).open(sealed, sealed_key_id, AAD)
+
+
+def test_derive_is_one_stable_key_per_line_and_differs_by_purpose() -> None:
+    keyring = Keyring((_key(3), _key(4)))
+
+    derived = keyring.derive(b"ixora-jwt-hs256-v1")
+
+    assert len(derived) == 2
+    assert all(len(key) == KEY_BYTES for key in derived)
+    assert derived[0] != derived[1]
+    assert derived[0] not in (_key(3), _key(4))
+    assert Keyring((_key(3),)).derive(b"ixora-jwt-hs256-v1") == derived[:1]
+    assert keyring.derive(b"another-purpose")[0] != derived[0]

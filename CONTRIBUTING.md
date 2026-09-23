@@ -159,14 +159,15 @@ docker compose --profile rag --profile multi up -d
 
 ## Testing with Auth
 
-`IXORA_AUTH=token` (the default) needs `Authorization: Bearer ixp_…` on every request except `/health`. Set `IXORA_AUTH=none` in `.env` to run every request as the local admin during single-developer work.
+`IXORA_AUTH=token` (the default) needs a credential on every request except the public paths (`/health`, `/auth/login`, `/auth/token`, …). People sign in for 15-minute access JWTs; machines use service-account tokens. Set `IXORA_AUTH=none` in `.env` to run every request as the local admin during single-developer work.
 
 ```bash
-# 1. Mint the first admin token (printed once)
-docker compose exec agentos-api python -m auth mint-admin
+# 1. Invite the first admin (prints a one-time code), then redeem it with a password
+docker compose exec agentos-api python -m auth invite admin --role admin
+ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
 
-# 2. Test authenticated access (expect 200), then without a token (expect 401)
-curl -H "Authorization: Bearer ixp_XXX..." http://localhost:8000/auth/me
+# 2. Test authenticated access (expect 200), then without a credential (expect 401)
+ixora -i local whoami
 curl http://localhost:8000/auth/me
 
 # 3. Store an IBM i sign-on and bind it to an agent (ixora CLI)
@@ -174,7 +175,7 @@ ixora connections add --host ibmi.example.com --user MYUSER
 ixora agents bind ibmi-agent myuser@mysystem
 ```
 
-Admins mint tokens for others with `ixora tokens create --user <name>`. Every principal stores its own connections; only a connection's owner may bind it. See [`auth/README.md`](auth/README.md) and [`docs/agent-runtime/`](docs/agent-runtime/).
+Admins invite others with `ixora users invite <name>`; anyone mints service accounts for CI with `ixora sa create`. Every principal stores its own connections; only a connection's owner may bind it. See [`auth/README.md`](auth/README.md) and [`docs/agent-runtime/`](docs/agent-runtime/).
 
 ---
 
@@ -537,8 +538,8 @@ The frontend is a Next.js 16 app (IBM Carbon Design System) in the `carbon-ui/` 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `IXORA_AUTH` | `token` | `token`: `Authorization: Bearer ixp_…` on every request; `none`: local development only |
-| `IXORA_ADMIN_TOKEN_SHA256` | — | SHA-256 of an admin token generated outside the container, registered at boot |
+| `IXORA_AUTH` | `token` | `token`: an access JWT or service-account token on every request; `none`: local development only |
+| `IXORA_ADMIN_TOKEN_SHA256` | — | SHA-256 of the admin's bootstrap sign-in key, generated outside the container (by the ixora CLI) and registered at boot |
 | `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | Vault key file (generated on first boot while the vault is empty) |
 
 </details>

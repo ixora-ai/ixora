@@ -7,14 +7,17 @@ from typing import Any
 
 import pytest
 from agno.agent import Agent
+from agno.os.routers.components.components import _require_write_ownership
 from agno.team import Team
 from agno.workflow import Condition, Step, Workflow
+from fastapi import HTTPException
 
 import runtime.agents as agents_mod
 from agents.tools.ibmi import IBMiToolkit
 from runtime.agents import (
     AUTHOR_KEY,
     SURFACE_KEY,
+    NotAgentOwner,
     StoredAgent,
     code_components,
     code_ibmi_runners,
@@ -25,6 +28,7 @@ from runtime.agents import (
     loaded_author,
     loaded_surface,
     register_code_components,
+    require_owner,
 )
 from runtime.bindings import DEFAULT_SLOT, Slot, bind_command, stored_slots
 
@@ -220,3 +224,40 @@ def test_applied_by_reads_the_running_configs_own_stamp() -> None:
     # The component row's metadata never names the author.
     row = {"managed_by": "manifest", "applied_by": "eve"}
     assert StoredAgent("a", None, 1, {}, row).applied_by is None
+
+
+@pytest.mark.parametrize("owner", [None, "adam", "sa:ci-nightly"])
+@pytest.mark.parametrize("scoped_user_id", [None, "adam", "eve", "sa:ci-nightly"])
+def test_ownership_follows_agnos_write_rule(
+    owner: str | None, scoped_user_id: str | None
+) -> None:
+    """``require_owner`` refuses exactly the writes agno's component routes
+    refuse (``_require_write_ownership``): unscoped (admin) callers pass,
+    others only on what they own, and a shared component is admin-only."""
+    try:
+        _require_write_ownership({"user_id": owner}, scoped_user_id)
+    except HTTPException as exc:
+        assert exc.status_code == 403
+        agno_allows = False
+    else:
+        agno_allows = True
+    try:
+        require_owner("order-holds", owner, scoped_user_id)
+    except NotAgentOwner:
+        ixora_allows = False
+    else:
+        ixora_allows = True
+    assert ixora_allows is agno_allows
+
+
+def test_stored_agents_carry_their_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Db:
+        def get_component(self, agent_id: str, component_type: Any = None) -> dict:
+            return {"component_id": agent_id, "user_id": "adam", "metadata": {}}
+
+        def get_config(self, agent_id: str) -> dict:
+            return {"version": 1, "config": {"name": "Order Holds"}}
+
+    monkeypatch.setattr(agents_mod, "get_postgres_db", _Db)
+    stored = agents_mod.stored_agent("order-holds")
+    assert stored is not None and stored.owner == "adam"

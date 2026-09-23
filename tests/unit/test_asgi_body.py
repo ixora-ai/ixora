@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from starlette.types import Message, Scope
 
-from app.asgi import buffered, form_field, json_object
+from app.asgi import buffered, form_field, json_object, without_form_field
 
 
 async def test_the_body_is_read_whole_and_replayed_then_receive_continues() -> None:
@@ -84,3 +84,70 @@ async def test_form_field(
     content_type: str, body: bytes, name: str, value: str | None
 ) -> None:
     assert await form_field(_scope(content_type), body, name) == value
+
+
+WITH_MODEL = (
+    b"--b\r\n"
+    b'Content-Disposition: form-data; name="message"\r\n\r\nhi\r\n'
+    b"--b\r\n"
+    b'Content-Disposition: form-data; name="model"\r\n\r\nopenai:gpt-x\r\n'
+    b"--b\r\n"
+    b'Content-Disposition: form-data; name="files"; filename="a.txt"\r\n'
+    b"Content-Type: text/plain\r\n\r\nx\r\n"
+    b"--b--\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body", "without"),
+    [
+        (
+            "application/x-www-form-urlencoded",
+            b"message=hi&model=openai%3Agpt-x&stream=false",
+            b"message=hi&stream=false",
+        ),
+        (  # the name as the form parser decodes it
+            "application/x-www-form-urlencoded",
+            b"mod%65l=x&message=hi",
+            b"message=hi",
+        ),
+        (
+            "multipart/form-data; boundary=b",
+            WITH_MODEL,
+            WITH_MODEL.replace(
+                b'--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n'
+                b"openai:gpt-x\r\n",
+                b"",
+            ),
+        ),
+        ("application/json", b'{"model": "x"}', b'{"model": "x"}'),  # not a form
+    ],
+)
+async def test_without_form_field(
+    content_type: str, body: bytes, without: bytes
+) -> None:
+    scope = _scope(content_type)
+    scope["headers"].append((b"content-length", str(len(body)).encode()))
+    sent: list[Message] = [
+        {"type": "http.request", "body": body[:5], "more_body": True},
+        {"type": "http.request", "body": body[5:], "more_body": False},
+        {"type": "http.disconnect"},
+    ]
+
+    async def receive() -> Message:
+        return sent.pop(0)
+
+    read, replay = await buffered(receive)
+    stripped, receive_stripped = without_form_field(scope, read, "model", replay)
+
+    assert await receive_stripped() == {
+        "type": "http.request",
+        "body": without,
+        "more_body": False,
+    }
+    assert await receive_stripped() == {"type": "http.disconnect"}
+    assert dict(stripped["headers"])[b"content-length"] == str(len(without)).encode()
+    assert await form_field(stripped, without, "model") is None
+    if content_type.startswith("multipart"):
+        assert await form_field(stripped, without, "message") == "hi"
+    assert scope["headers"][-1] == (b"content-length", str(len(body)).encode())

@@ -52,6 +52,15 @@ class TestRateLimiter:
         assert "Retry-After" in headers
         assert headers["Retry-After"] == "60"
 
+    def test_full_reports_a_used_window_without_counting(self) -> None:
+        rl = RateLimiter(max_requests=2, window_seconds=60)
+        assert rl.full("k") is False
+        rl.check("k")
+        assert rl.full("k") is False
+        assert rl.full("k") is False  # asking does not count
+        rl.check("k")
+        assert rl.full("k") is True
+
     def test_separate_keys_have_separate_limits(self) -> None:
         rl = RateLimiter(max_requests=2, window_seconds=60)
         rl.check("key-a")

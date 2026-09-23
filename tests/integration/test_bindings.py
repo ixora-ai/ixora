@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import pytest
 from agno.agent import Agent
 from agno.db.base import ComponentType
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.engine import Engine
 
 import app._agent_load  # noqa: F401  — installs the from_dict patch
@@ -24,6 +24,7 @@ import runtime.agents as agents_mod
 import runtime.models as models_mod
 import runtime.resolve as resolve_mod
 from agents.tools.ibmi import IBMiToolkit
+from auth.context import current_principal
 from auth.principals import Principal
 from connections.service import ConnectionNotFound, ConnectionsService
 from db.tables import (
@@ -51,7 +52,12 @@ from runtime.bindings import (
     unbound_slots,
 )
 from runtime.models import ModelWiring
-from runtime.resolve import ShadowedAgent, UnboundProfile, resolve_target
+from runtime.resolve import (
+    ConnectionOwnerDisabled,
+    ShadowedAgent,
+    UnboundProfile,
+    resolve_target,
+)
 
 MODEL = {"id": "claude-sonnet-4-6", "name": "Claude", "provider": "Anthropic"}
 IBMI_TOOLS = [{"name": "run_tool", "toolkit": "ibmi"}]
@@ -61,7 +67,12 @@ PROFILES = [INSPECT, RELEASE]
 
 
 def _principal(db: Engine, name: str, role: str = "member") -> Principal:
-    principal = Principal(id=uuid4(), name=name, role=role)  # type: ignore[arg-type]
+    principal = Principal(
+        id=uuid4(),
+        name=name,
+        role=role,  # type: ignore[arg-type]
+        is_admin=role == "admin",
+    )
     with db.begin() as tx:
         tx.execute(insert(principals).values(id=principal.id, name=name, role=role))
     return principal
@@ -428,6 +439,36 @@ def _loaded(config: dict[str, Any], agent_id: str) -> Agent:
     return Agent(id=agent_id, dependencies=dependencies)
 
 
+def test_a_disabled_owners_binding_refuses_the_call(
+    world: SimpleNamespace, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """adam is disabled: the slot he bound refuses every caller at the tool
+    call, before his password is revealed. His rows stay."""
+    world.service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: world.service)
+    monkeypatch.setattr(
+        resolve_mod,
+        "get_connections_service",
+        lambda: ConnectionsService(engine=bound_engine),
+    )
+    with bound_engine.begin() as tx:
+        tx.execute(
+            update(principals)
+            .where(principals.c.id == world.adam.id)
+            .values(disabled_at=func.now())
+        )
+
+    with pytest.raises(ConnectionOwnerDisabled) as info:
+        resolve_target(_loaded(world.manifest_config, "order-holds"), None)
+
+    assert str(info.value) == (
+        "order-holds: profile 'inspect' is bound to adam's connection "
+        "ohinspect@acmedev, and adam is disabled (connection_owner_disabled). "
+        "Rebind it: ixora agents bind order-holds inspect=<connection>"
+    )
+    assert world.service.bindings("order-holds")["inspect"] is not None
+
+
 @pytest.fixture
 def resolving(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Any:
     target = SimpleNamespace(connection_id=world.inspect)
@@ -676,7 +717,7 @@ def test_a_call_runs_on_its_callers_default_end_to_end(
     bound_engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The loaded agent's author stamp, the run's user_id, and the caller's
+    """The loaded agent's author stamp, the run's caller, and the caller's
     default row decide the connection; no binding is involved."""
     real = ConnectionsService(engine=bound_engine)
     opened: list[UUID] = []
@@ -708,9 +749,17 @@ def test_a_call_runs_on_its_callers_default_end_to_end(
     agent = Agent.from_dict(config)
     agent.id = "order-holds"  # agno sets the id after from_dict returns
 
-    resolved = resolve_target(agent, None, user_id="adam")
+    token = current_principal.set(world.adam)
+    try:
+        resolved = resolve_target(agent, None, user_id="adam")
+    finally:
+        current_principal.reset(token)
     assert (resolved.target.connection_id, resolved.via) == (world.inspect, "default")
 
-    with pytest.raises(UnboundProfile, match="runs only the agents you applied"):
-        resolve_target(agent, None, user_id="eve")
+    token = current_principal.set(world.eve)
+    try:
+        with pytest.raises(UnboundProfile, match="runs only the agents you applied"):
+            resolve_target(agent, None, user_id="eve")
+    finally:
+        current_principal.reset(token)
     assert opened == [world.inspect]

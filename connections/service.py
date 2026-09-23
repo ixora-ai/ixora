@@ -110,6 +110,16 @@ class ConnectionNotOwned(ConnectionsError):
     """Only the owner may use a connection as their default or to explore (HTTP 403)."""
 
 
+class OwnerDisabled(ConnectionsError):
+    """The connection's owner is disabled: nothing runs on it until the
+    owner is enabled again (a binding refuses at tool-call time)."""
+
+    def __init__(self, owner: str, name: str) -> None:
+        self.owner = owner
+        self.name = name
+        super().__init__(f"Connection {owner}/{name} is unusable: {owner} is disabled")
+
+
 class CertificateMismatch(ConnectionsError):
     """The daemon's certificate is not the pinned one (HTTP 400)."""
 
@@ -382,9 +392,11 @@ def _to_connection(row: Row[Any]) -> Connection:
     )
 
 
-_ROWS = select(connections, principals.c.name.label("owner")).join(
-    principals, connections.c.owner_id == principals.c.id
-)
+_ROWS = select(
+    connections,
+    principals.c.name.label("owner"),
+    principals.c.disabled_at.label("owner_disabled_at"),
+).join(principals, connections.c.owner_id == principals.c.id)
 
 
 def _lock_owner(tx: DbConnection, owner_id: UUID) -> None:
@@ -449,14 +461,15 @@ class ConnectionsService:
         row: Row[Any],
         *,
         purpose: str,
-        actor: str | None,
+        actor: Principal | None,
         agent_id: str | None = None,
         run_id: str | None = None,
     ) -> SecretStr:
         return self._secrets().reveal(
             row.password_secret_id,
             purpose=purpose,
-            actor=actor,
+            actor=None if actor is None else actor.name,
+            via=None if actor is None else actor.via,
             agent_id=agent_id,
             run_id=run_id,
             bound=_row_bound(row),
@@ -544,6 +557,7 @@ class ConnectionsService:
                     value=password,
                     bound=_bound(host, port, user, pin),
                     actor=owner.name,
+                    via=owner.via,
                     conn=tx,
                 )
                 tx.execute(
@@ -643,7 +657,7 @@ class ConnectionsService:
     def check(self, owner: Principal, ref: str) -> Connection:
         """Sign on again with the stored password; refresh what the IBM i reports."""
         row = self._find(owner, ref)
-        password = self._reveal(row, purpose="connection.check", actor=owner.name)
+        password = self._reveal(row, purpose="connection.check", actor=owner)
         info = self._sign_on(
             _server(row, password, row.tls_fingerprint), dict(row.options)
         )
@@ -690,7 +704,7 @@ class ConnectionsService:
             return _to_connection(row)
         # Also when a new password is given: a row edited outside ixora fails
         # here, before the new password is sent to where the row now points.
-        current = self._reveal(row, purpose="connection.update", actor=owner.name)
+        current = self._reveal(row, purpose="connection.update", actor=owner)
         info = self._sign_on(_server(row, password or current, pin), jdbc_options)
 
         with self._db().begin() as tx:
@@ -704,6 +718,7 @@ class ConnectionsService:
                     bound=_bound(row.host, row.port, row.user_profile, pin),
                     secret_id=row.password_secret_id,
                     actor=owner.name,
+                    via=owner.via,
                     conn=tx,
                 )
             version = tx.execute(
@@ -741,7 +756,7 @@ class ConnectionsService:
                 # The row references the secret: it goes first.
                 tx.execute(delete(connections).where(connections.c.id == row.id))
                 self._secrets().delete(
-                    row.password_secret_id, actor=owner.name, conn=tx
+                    row.password_secret_id, actor=owner.name, via=owner.via, conn=tx
                 )
         except IntegrityError as exc:
             # A bind landed after the check above.
@@ -760,18 +775,20 @@ class ConnectionsService:
         """How to run a call on the connection: pinned server, password, options.
 
         Cached per credential version; building one reveals the password, which
-        the vault audits with ``agent_id`` and ``run_id``.
+        the vault audits with ``agent_id`` and ``run_id``. Raises
+        :class:`OwnerDisabled` when the connection's owner is disabled.
         """
         row = self._by_id(connection_id)
+        if row.owner_disabled_at is not None:
+            raise OwnerDisabled(row.owner, row.name)
         pool_key = _pool_key(row.id, row.credential_version)
         cached = self._targets.get(row.id)
         if cached is not None and cached.pool_key == pool_key:
             return cached
-        principal = current_principal.get()
         password = self._reveal(
             row,
             purpose="tool.call",
-            actor=principal.name if principal else None,
+            actor=current_principal.get(),
             agent_id=agent_id,
             run_id=run_id,
         )
@@ -793,7 +810,7 @@ class ConnectionsService:
                 f"Connection '{ref}' belongs to {row.owner}; you explore only as "
                 "your own connections"
             )
-        password = self._reveal(row, purpose="explore", actor=owner.name)
+        password = self._reveal(row, purpose="explore", actor=owner)
         options = dict(row.options)
         if options["access"] == "all":
             options["access"] = "read call"

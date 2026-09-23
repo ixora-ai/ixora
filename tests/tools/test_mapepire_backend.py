@@ -56,7 +56,13 @@ from mapepire import (
     QueryResult,
 )
 from runtime.bindings import Via
-from runtime.resolve import NoProfile, Resolved, ShadowedAgent, UnboundProfile
+from runtime.resolve import (
+    ConnectionOwnerDisabled,
+    NoProfile,
+    Resolved,
+    ShadowedAgent,
+    UnboundProfile,
+)
 from vault.errors import VaultUnavailable
 
 AGENT = SimpleNamespace(id="order-holds", dependencies=None)
@@ -497,6 +503,25 @@ async def test_unbound_profile_is_refused_before_any_round_trip(
         "ixora agents bind order-holds inspect=<connection>"
         in (env["error"]["message"])
     )
+    assert pool.calls == []
+
+
+async def test_a_disabled_owners_binding_is_refused_like_an_unbound_one(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    resolver.raises = ConnectionOwnerDisabled(
+        "order-holds",
+        "inspect",
+        "bob",
+        "prod-ro",
+        "ixora agents bind order-holds inspect=<connection>",
+    )
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_PROFILE_UNBOUND
+    assert env["ixora"]["source"] == "runtime"
+    message = env["error"]["message"]
+    assert "bob is disabled (connection_owner_disabled)" in message
+    assert "Rebind it: ixora agents bind order-holds inspect=<connection>" in message
     assert pool.calls == []
 
 

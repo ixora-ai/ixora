@@ -4,6 +4,7 @@ import { useState, useCallback } from 'react'
 import { Content } from '@carbon/react'
 import AppHeader from '@/components/shell/AppHeader'
 import AppSideNav from '@/components/shell/AppSideNav'
+import AuthGate from '@/components/shell/AuthGate'
 
 export default function AppLayout({
   children
@@ -29,7 +30,7 @@ export default function AppLayout({
         onClose={handleSideNavClose}
       />
       <Content id="main-content">
-        {children}
+        <AuthGate>{children}</AuthGate>
       </Content>
     </>
   )

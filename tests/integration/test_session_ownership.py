@@ -7,10 +7,11 @@ check ignores the user-isolation flag, so it applies to every
 ``IXORA_AUTH=token`` deployment. agno 2.8.5 accepted the run and silently
 dropped the session write.
 
-Ixora's ``IxoraAuthMiddleware`` sets the caller's principal name as
-``request.state.user_id`` (``auth/middleware.py``). That is the owner string
-the guard compares, so the rule this file pins is: **a session accepts runs
-only from the principal that created it.**
+agno's ``AuthMiddleware`` sets ``request.state.user_id`` from the access JWT's
+``sub`` (the person's name), or to ``sa:<name>`` for a service-account token.
+That is the owner string the guard compares, so the rule this file pins is:
+**a session accepts runs only from the caller that created it**, and a service
+account is a caller of its own, not its owner.
 
 The guard runs before any model call, so these tests need no model — they drive
 agno's real ``assert_session_writable`` against real Postgres and the real
@@ -32,6 +33,8 @@ from agno.session.agent import AgentSession
 from fastapi import HTTPException
 from sqlalchemy.engine import Engine
 from starlette.requests import Request
+
+from auth.scopes import ADMIN_SCOPE
 
 
 @pytest.fixture
@@ -88,12 +91,20 @@ class TestSessionOwnership:
         assert await _writable(agno_db, session_id, key_b) is False
 
     async def test_admin_bypasses(self, agno_db: PostgresDb) -> None:
-        """The admin bypass is what #193's ``admin_scope`` stamp unlocks: without
-        it ``caller_is_admin`` is False for every ixora caller and no one can
-        recover another principal's session."""
+        """An admin (a caller holding ``agent_os:admin``) may run in anyone's
+        session."""
         key_a, key_b = str(uuid4()), str(uuid4())
         session_id = _make_session(agno_db, key_a)
         assert await _writable(agno_db, session_id, key_b, is_admin=True) is True
+
+    async def test_a_service_account_is_not_its_owner(
+        self, agno_db: PostgresDb
+    ) -> None:
+        session_id = _make_session(agno_db, "sa:ci-nightly")
+        assert await _writable(agno_db, session_id, "sa:ci-nightly") is True
+        assert await _writable(agno_db, session_id, "bob") is False
+        owned = _make_session(agno_db, "bob")
+        assert await _writable(agno_db, owned, "sa:ci-nightly") is False
 
     async def test_unowned_session_accepts_any_caller(
         self, agno_db: PostgresDb
@@ -111,7 +122,8 @@ class TestSessionOwnership:
 
 class TestAdminScopeCoupling:
     """``is_admin`` above is ``caller_is_admin(request)`` on the real routes, and
-    that reads the ``admin_scope`` stamp ``IxoraAuthMiddleware`` sets (#193)."""
+    that reads the ``admin_scope`` agno's AuthMiddleware stamps (the configured
+    ``AuthorizationConfig.admin_scope``) and the caller's scopes."""
 
     @staticmethod
     def _request(**state) -> Request:
@@ -121,17 +133,17 @@ class TestAdminScopeCoupling:
         return request
 
     def test_stamped_admin_key_is_admin(self) -> None:
-        # Exactly what auth/middleware.py stamps for an admin token.
-        request = self._request(scopes=["admin"], admin_scope="admin")
+        # What agno stamps for an admin's access JWT.
+        request = self._request(scopes=[ADMIN_SCOPE], admin_scope=ADMIN_SCOPE)
         assert caller_is_admin(request) is True
 
     def test_stamped_non_admin_key_is_not_admin(self) -> None:
         """The stamp names the admin scope; it does not grant it."""
-        request = self._request(scopes=["agents:run"], admin_scope="admin")
+        request = self._request(scopes=["agents:run"], admin_scope=ADMIN_SCOPE)
         assert caller_is_admin(request) is False
 
-    def test_without_the_stamp_no_ixora_key_is_admin(self) -> None:
-        """agno falls back to its own ``agent_os:admin``, which no ixora token
-        carries — the pre-#193 behaviour this guard would otherwise strand."""
-        request = self._request(scopes=["admin"])
-        assert caller_is_admin(request) is False
+    def test_without_the_stamp_the_admin_scope_is_agnos_default(self) -> None:
+        """ixora's admin scope is agno's own ``agent_os:admin``, which agno
+        falls back to when no stamp names another."""
+        request = self._request(scopes=[ADMIN_SCOPE])
+        assert caller_is_admin(request) is True

@@ -151,9 +151,10 @@ Rules:
 - the same digest as the current version is `unchanged` and writes nothing; a new version records its git source (`{ref, commit, dirty}`) in its stamp and the commit as its notes;
 - `expected_version` that is not current is `409 version_conflict` with `current_version`; an id held by a code-defined, archived, or non-manifest agent is `409 agent_id_taken` / `agent_archived`; an invalid bundle is `400 manifest_invalid`;
 - `changes` are classed `content`, `surface` (tools, parameters, `readOnly`, toolsets, slots of tools), or `authority` (profiles, `requires`);
-- for bound slots whose `requires` changed (and on the first apply), `findings` check the connection's user profile and carry the grant line; `checks` compare each tool's SQL (`QSYS2.PARSE_STATEMENT`) with its slot's `requires` when the slot declares it, and `suggested_requires` / `references` say what each slot's tools use (a diff returns them for an unchanged definition too). All are warn-only.
+- for bound slots whose `requires` changed (and on the first apply), `findings` check the connection's user profile and carry the grant line; `checks` compare each tool's SQL (`QSYS2.PARSE_STATEMENT`) with its slot's `requires` when the slot declares it, and `suggested_requires` / `references` say what each slot's tools use (a diff returns them for an unchanged definition too). All are warn-only;
+- the first apply records the caller as the agent's owner (agno's `components.user_id`: the person, or `sa:<name>` for a service account); a later apply by anyone but the owner or an admin is `403 not_agent_owner`, even when nothing changed.
 
-`GET /agents/{id}/versions` lists versions with their stage and git source; `POST /agents/{id}/versions/{version}/current` rolls back (bindings are unchanged). agno's routes that edit a manifest agent's definition answer `409 definition_managed`.
+`GET /agents/{id}/versions` lists versions with their stage and git source; `POST /agents/{id}/versions/{version}/current` rolls back (bindings are unchanged; owner or admin only). agno's routes that edit a manifest agent's definition answer `409 definition_managed`.
 
 ### CLI (`@ibm/ixora`)
 
@@ -164,7 +165,8 @@ ixora agents diff ./order-holds/
 ixora agents bind order-holds inspect=<connection> release=<connection>
 ixora agents versions order-holds
 ixora agents rollback order-holds 3
-ixora agents set-model order-holds <provider:model> | --clear
+ixora agents set-model order-holds <provider:model> | --clear   # owner or admin; --clear sends {"model": null}
+ixora agents run order-holds '…' --model <provider:model>  # one run, any catalog model
 ixora agents delete order-holds                             # DELETE /agents/{id}: archive, disable schedules, forget bindings
 ```
 

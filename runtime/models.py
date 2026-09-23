@@ -11,12 +11,18 @@ a new catalog or default applies without re-applying. A code-defined agent's
 default is the model its code built; an override is applied to the live object
 at startup (:meth:`ModelWiring.apply_overrides`) and on every set or clear.
 Studio agents keep the model stored in their definition.
+
+One run may pick another catalog model: ``POST /agents/{id}/runs`` with the
+form field ``model``. The run guard checks it and sets :data:`run_model` for
+the request; ``app._agent_load`` puts it on the copy of the agent agno builds
+for that request only, never on the shared or stored agent.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from contextvars import ContextVar
 from functools import cache
 from typing import Any, Literal
 
@@ -32,6 +38,9 @@ from runtime.agents import code_components, is_manifest_managed, ixora_metadata
 logger = logging.getLogger(__name__)
 
 ModelRule = Literal["override", "manifest", "default"]
+
+# The model one agent run picked: (agent id, live model), for the request only.
+run_model: ContextVar[tuple[str, Any] | None] = ContextVar("run_model", default=None)
 
 
 class ModelUnavailable(ValueError):
@@ -77,6 +86,21 @@ def build_model(model_id: str) -> Any:
     return get_model(model_id)
 
 
+def catalog_model(model: str) -> Any:
+    """A live model for ``model``, which must be in the catalog and build."""
+    catalog = catalog_model_ids()
+    if model not in catalog:
+        raise ModelNotInCatalog(
+            f"Model '{model}' is not in this instance's catalog. Add it with "
+            f"'ixora stack models add {model}', or choose one of: "
+            f"{', '.join(catalog)}"
+        )
+    try:
+        return build_model(model)
+    except Exception as exc:
+        raise ModelUnavailable(f"Model '{model}' cannot be built: {exc}") from exc
+
+
 def model_ref(model: Any) -> str | None:
     """``provider:model-id`` of a live model or a stored model dict, for display."""
     if isinstance(model, str):
@@ -120,17 +144,7 @@ class ModelWiring:
 
     def set(self, principal: Principal, agent_id: str, model: str) -> None:
         """Override the agent's model; the model must be in the catalog."""
-        catalog = catalog_model_ids()
-        if model not in catalog:
-            raise ModelNotInCatalog(
-                f"Model '{model}' is not in this instance's catalog. Add it with "
-                f"'ixora stack models add {model}', or choose one of: "
-                f"{', '.join(catalog)}"
-            )
-        try:
-            build_model(model)
-        except Exception as exc:
-            raise ModelUnavailable(f"Model '{model}' cannot be built: {exc}") from exc
+        catalog_model(model)
         upsert = insert(agent_wiring).values(
             agent_id=agent_id,
             model=model,

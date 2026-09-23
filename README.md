@@ -23,7 +23,7 @@ Under the hood, agents connect to your IBM i directly from the API process over 
 - **1 multi-step workflow** for comprehensive security assessments ([Workflow Design](docs/workflows.md))
 - **RAG-powered documentation search** across 118,000+ IBM i documentation chunks with 11 retrieval endpoints ([RAG Integration](docs/rag-integration.md))
 - **Two-tier learning system** — agents remember discoveries and build IBM i knowledge over time ([Learning & Memory](docs/learning.md))
-- **Token authentication and stored IBM i connections** — principals with access tokens; each agent runs on the IBM i connection bound to it, passwords encrypted in the vault ([Auth](auth/README.md), [Agent runtime](docs/agent-runtime/DECISIONS.md))
+- **Sign-in, service accounts, and stored IBM i connections** — people sign in for short-lived access tokens and mint service accounts for CI and products; each agent runs on the IBM i connection bound to it, passwords encrypted in the vault ([Auth](auth/README.md), [Agent runtime](docs/agent-runtime/DECISIONS.md))
 - **Flexible deployment** — Docker Compose profiles for RAG and multi-instance ([Deployment Config](docs/deployment.md))
 
 ## Documentation
@@ -80,7 +80,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer setup guide — ar
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `ANTHROPIC_API_KEY` | Yes | - | Anthropic API key |
-| `IXORA_AUTH` | No | `token` | `token` needs `Authorization: Bearer ixp_…`; `none` runs every request as the local admin (local development only) |
+| `IXORA_AUTH` | No | `token` | `token`: people sign in for short-lived access tokens and machines use service-account tokens (`auth/README.md`); `none` runs every request as the local admin (local development only) |
 | `IXORA_VAULT_KEY_FILE` | No | `/data/ixora-vault.key` | Vault key file for stored IBM i passwords and instance secrets |
 | `PARALLEL_API_KEY` | No | - | Parallel.ai API key — raises rate limit for the `query_web` sub-agent (keyless fallback when unset) |
 | `RAG_API_URL` | No | `http://rag-api:8000` | RAG API endpoint. Defaults to the in-Docker service address; override to `http://localhost:8003` for CLI/local dev. |

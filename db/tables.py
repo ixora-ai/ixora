@@ -1,8 +1,8 @@
 """Ixora-owned tables in the Postgres schema ``ixora`` (agno keeps its own).
 
-Principals and their access tokens, the vault (encrypted secrets and their
-audit trail), stored IBM i connections, and per-agent wiring (profile-slot
-bindings and model overrides). UUID primary keys are generated in Python so a
+Principals (people) with their sign-in keys and one-time codes, the vault
+(encrypted secrets and their audit trail), stored IBM i connections, and
+per-agent wiring (profile-slot bindings and model overrides). UUID primary keys are generated in Python so a
 row's id is known before its INSERT: the vault binds each ciphertext to its
 row id.
 
@@ -68,23 +68,50 @@ principals = Table(
     Column("role", Text, nullable=False),
     _created_at(),
     Column("disabled_at", DateTime(timezone=True)),
+    # pbkdf2_sha256$<iterations>$<salt b64>$<hash b64>; null until one is set.
+    Column("password_hash", Text),
+    # Set when the principal's first credential is created; null means invited.
+    Column("activated_at", DateTime(timezone=True)),
+    Column("created_by", ForeignKey("ixora.principals.id")),
     CheckConstraint("role IN ('admin', 'member')", name="principals_role_check"),
 )
 
-access_tokens = Table(
-    "access_tokens",
+sign_in_keys = Table(
+    "sign_in_keys",
     ixora_metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
     Column("principal_id", ForeignKey(principals.c.id), nullable=False),
+    Column("kind", Text, nullable=False),
     Column("label", Text, nullable=False),
+    # The key's first 12 characters, for display; ``ixp_`` for a bootstrap key.
     Column("prefix", Text, nullable=False),
-    # SHA-256 hex of the token; the token itself is never stored.
+    # SHA-256 hex of the key; the key itself is never stored.
     Column("token_hash", Text, nullable=False, unique=True),
     Column("created_by", ForeignKey(principals.c.id)),
     _created_at(),
     Column("expires_at", DateTime(timezone=True)),
     Column("last_used_at", DateTime(timezone=True)),
     Column("revoked_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "kind IN ('bootstrap', 'cli', 'browser')", name="sign_in_keys_kind_check"
+    ),
+)
+
+one_time_codes = Table(
+    "one_time_codes",
+    ixora_metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("principal_id", ForeignKey(principals.c.id), nullable=False),
+    Column("purpose", Text, nullable=False),
+    # SHA-256 hex of the code; the code itself is never stored.
+    Column("code_hash", Text, nullable=False, unique=True),
+    Column("created_by", ForeignKey(principals.c.id)),
+    _created_at(),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("used_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "purpose IN ('invite', 'reset', 'login')", name="one_time_codes_purpose_check"
+    ),
 )
 
 vault_secrets = Table(
@@ -126,6 +153,8 @@ vault_audit = Table(
     Column("run_id", Text),
     Column("purpose", Text),
     Column("outcome", Text, nullable=False),
+    # What acted for ``principal``: ``sa:<name>`` or ``__scheduler__``.
+    Column("via", Text),
 )
 
 connections = Table(
@@ -205,15 +234,27 @@ agent_wiring = Table(
 # Added to a table after its first release, oldest first. ``create_all``
 # creates missing tables but never alters one that exists, so each is added in
 # place (idempotent): an existing database keeps its rows.
-_LATE_COLUMNS = (agent_bindings.c.surface, connections.c.is_default)
+_LATE_COLUMNS = (
+    agent_bindings.c.surface,
+    connections.c.is_default,
+    principals.c.password_hash,
+    principals.c.activated_at,
+    principals.c.created_by,
+    vault_audit.c.via,
+)
 _LATE_INDEXES = (connections_owner_default,)
 
 
 def ensure_ixora_tables(engine: Engine) -> None:
     """Create the ``ixora`` schema and any of its tables that do not exist,
-    then add the late columns and indexes an older database lacks."""
+    then add the late columns and indexes an older database lacks.
+
+    ``access_tokens`` held the ``ixp_`` bearers that ``sign_in_keys`` replace;
+    it is dropped (the branch that created it never shipped).
+    """
     with engine.begin() as conn:
         conn.execute(CreateSchema(SCHEMA, if_not_exists=True))
+        conn.execute(text(f"DROP TABLE IF EXISTS {SCHEMA}.access_tokens"))
         ixora_metadata.create_all(conn)
         preparer = conn.dialect.identifier_preparer
         for column in _LATE_COLUMNS:

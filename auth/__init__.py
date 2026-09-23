@@ -2,8 +2,9 @@
 Auth
 ====
 
-Principals (named users with a role) and their ``ixp_`` access tokens, the
-request middleware that authenticates them, and the ``/auth`` routes.
-``IXORA_AUTH=token`` (default) requires a bearer token; ``none`` runs every
-request as the built-in ``local`` admin.
+Principals (people with a role), their sign-in keys, one-time codes and
+passwords; the access JWTs agno's ``AuthMiddleware`` verifies; the caller
+middleware that resolves each request's principal and applies ixora's route
+scopes; and the ``/auth`` routes. ``IXORA_AUTH=token`` (default) requires a
+credential; ``none`` runs every request as the built-in ``local`` admin.
 """

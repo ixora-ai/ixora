@@ -7,9 +7,10 @@
 #   docker compose --profile rag up -d         # With knowledge base
 #   docker compose down                        # Stop all
 #
-# Auth: IXORA_AUTH=token (default) needs an access token on every request.
-# Mint the first admin token inside the API container:
-#   docker compose exec agentos-api python -m auth mint-admin
+# Auth: IXORA_AUTH=token (default) needs a credential on every request.
+# Invite the first admin inside the API container:
+#   docker compose exec agentos-api python -m auth invite <name> --role admin
+# and redeem the printed code with `ixora instances add … --invite <code>`,
 # or set IXORA_AUTH=none in .env for single-developer local work.
 # The vault key is generated on first boot at /data/ixora-vault.key (the
 # agentos-data volume); back it up — stored passwords need it.

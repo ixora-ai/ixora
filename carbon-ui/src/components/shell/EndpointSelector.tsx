@@ -54,7 +54,7 @@ export default function EndpointSelector() {
   const [newEndpoint, setNewEndpoint] = useState<Omit<EndpointConfig, 'id'>>({
     name: '',
     url: 'http://localhost:8000',
-    authToken: ''
+    credential: ''
   })
   const [editValues, setEditValues] = useState<Partial<EndpointConfig>>({})
 
@@ -64,7 +64,7 @@ export default function EndpointSelector() {
     const updated = [...savedEndpoints, endpoint]
     setSavedEndpoints(updated)
     setActiveEndpointId(endpoint.id)
-    setNewEndpoint({ name: '', url: 'http://localhost:8001', authToken: '' })
+    setNewEndpoint({ name: '', url: 'http://localhost:8001', credential: '' })
     setShowAddForm(false)
   }
 
@@ -91,7 +91,7 @@ export default function EndpointSelector() {
 
   function startEdit(endpoint: EndpointConfig) {
     setEditingId(endpoint.id)
-    setEditValues({ name: endpoint.name, url: endpoint.url, authToken: endpoint.authToken })
+    setEditValues({ name: endpoint.name, url: endpoint.url, credential: endpoint.credential })
   }
 
   const activeEndpoint = savedEndpoints.find((e) => e.id === activeEndpointId)
@@ -192,8 +192,8 @@ export default function EndpointSelector() {
                         id={`ep-token-${ep.id}`}
                         labelText="Auth token"
                         size="sm"
-                        value={editValues.authToken ?? ''}
-                        onChange={(e) => setEditValues((v) => ({ ...v, authToken: e.target.value }))}
+                        value={editValues.credential ?? ''}
+                        onChange={(e) => setEditValues((v) => ({ ...v, credential: e.target.value || null }))}
                       />
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
                         <Button size="sm" onClick={() => handleSaveEdit(ep.id)}>Save</Button>
@@ -239,8 +239,8 @@ export default function EndpointSelector() {
                 id="new-ep-token"
                 labelText="Auth token (optional)"
                 size="sm"
-                value={newEndpoint.authToken}
-                onChange={(e) => setNewEndpoint((v) => ({ ...v, authToken: e.target.value }))}
+                value={newEndpoint.credential ?? ''}
+                onChange={(e) => setNewEndpoint((v) => ({ ...v, credential: e.target.value || null }))}
               />
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <Button size="sm" renderIcon={Add} onClick={handleAdd}>Add</Button>

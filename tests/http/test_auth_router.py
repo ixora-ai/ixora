@@ -1,316 +1,620 @@
-"""``/auth`` routes behind the real middleware, over an in-memory principal store.
+"""``/auth`` routes behind agno's AuthMiddleware and the caller middleware.
 
-Admin-only minting and listing, members revoking only their own tokens, the
-token shown once, and request validation.
+The principal service is an in-memory stand-in that records what the routes
+ask of it; ``tests/integration/test_principals.py`` runs the real service (codes,
+passwords, cascades) and the same routes against Postgres.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import replace
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 from uuid import UUID, uuid4
 
+import jwt
 import pytest
+from agno.db.schemas.service_accounts import ServiceAccount
+from agno.os.service_accounts import ServiceAccountVerification, VerificationStatus
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import auth.middleware as middleware
+import auth.caller as caller
+import config
 import auth.router as router_mod
+from app.errors import ApiError
+from auth import issuer
 from auth.principals import (
-    IssuedToken,
+    Binding,
+    Disabled,
+    IssuedCode,
+    KeyHolder,
     Principal,
     Role,
-    TokenInfo,
-    generate_token,
+    RoleChange,
+    SignedIn,
+    SignInKeyInfo,
+    User,
     get_principal_service,
 )
-from auth.router import auth_router
+from auth.rate_limit import RateLimiter
+from auth.scopes import ADMIN_SCOPE, ROLE_SCOPES
+from auth.service_accounts import Owner
 
-NOW = datetime(2026, 9, 23, tzinfo=UTC)
+NOW = datetime(2026, 9, 23, 14, 0, tzinfo=UTC)
+PASSWORD = "correct horse battery"
 
 
-class FakePrincipals:
+def _user(name: str, role: Role = "member", status: str = "active") -> User:
+    return User(name, role, status, NOW, NOW, None, 0, None)  # type: ignore[arg-type]
+
+
+class FakeService:
+    """The principal service, for the caller middleware and the routes."""
+
     def __init__(self) -> None:
-        self.roles: dict[str, Role] = {}
-        self.tokens: dict[str, TokenInfo] = {}  # plaintext -> info
-        self.issued_by: list[str | None] = []
+        self.people: dict[str, tuple[UUID, Role]] = {}
+        self.sessions: dict[str, str] = {}
+        self.keys: dict[str, KeyHolder] = {}  # sign-in key -> holder
+        self.accounts: dict[str, Owner] = {}
+        self.calls: list[tuple[str, Any]] = []
 
-    def issue_token(
-        self,
-        name: str,
-        *,
-        role: str | None = None,
-        label: str = "cli",
-        expires_in_days: int | None = 90,
-        created_by: Principal | None = None,
-    ) -> IssuedToken:
-        current = self.roles.setdefault(name, cast(Role, role or "member"))
-        if role is not None and role != current:
-            raise ValueError(f"User {name!r} exists with role {current}, not {role}")
-        token = generate_token()
-        expires_at = (
-            None if expires_in_days is None else NOW + timedelta(days=expires_in_days)
-        )
-        info = TokenInfo(
-            uuid4(), name, current, label, token[:12], NOW, expires_at, None, None
-        )
-        self.tokens[token] = info
-        self.issued_by.append(None if created_by is None else created_by.name)
-        return IssuedToken(token, info.id, name, info.role, info.prefix, expires_at)
+    def person(self, name: str, role: Role = "member") -> tuple[str, str]:
+        """``name`` with a sign-in key; returns (key, key id)."""
+        self.people[name] = (uuid4(), role)
+        key_id = uuid4()
+        key = f"ixp_{name}_{key_id.hex}"
+        self.sessions[str(key_id)] = name
+        self.keys[key] = KeyHolder(name, role, key_id)
+        return key, str(key_id)
 
-    def authenticate(self, token: str) -> Principal | None:
-        info = self.tokens.get(token)
-        if info is None or info.revoked_at is not None:
-            return None
-        return Principal(uuid4(), info.user, info.role, token_id=info.id)
+    # The caller middleware's questions
+    def session(self, name: str, sid: str) -> tuple[UUID, Role] | None:
+        return self.people.get(name) if self.sessions.get(sid) == name else None
 
     def get(self, name: str) -> Principal | None:
         return None
 
-    def list_tokens(self, *, principal_name: str | None = None) -> list[TokenInfo]:
-        return [t for t in self.tokens.values() if principal_name in (None, t.user)]
+    def service_account_owner(self, name: str) -> Owner | None:
+        return self.accounts.get(name)
 
-    def revoke_token(self, token_id: UUID) -> bool:
-        for token, info in self.tokens.items():
-            if info.id == token_id:
-                self.tokens[token] = replace(info, revoked_at=info.revoked_at or NOW)
-                return True
+    def service_account_name_taken(self, name: str, owner_name: str) -> bool:
         return False
 
+    # The routes'
+    def login(self, name: str, password: str, *, client: str, label: str) -> SignedIn:
+        self.calls.append(("login", (name, client, label)))
+        if name not in self.people or password != PASSWORD:
+            raise ApiError(401, "invalid_credentials", "Invalid user name or password")
+        return SignedIn(name, self.people[name][1], "ixp_new", uuid4(), NOW)
 
-@pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> FakePrincipals:
-    principals = FakePrincipals()
-    monkeypatch.setattr(middleware, "get_principal_service", lambda: principals)
-    return principals
+    def redeem(
+        self, code: str, password: str | None, *, client: str, label: str
+    ) -> SignedIn:
+        self.calls.append(("redeem", (code, password, client, label)))
+        if password is None:
+            raise ApiError(
+                400,
+                "password_required",
+                "Choose a password",
+                name="bob",
+                role="member",
+                purpose="invite",
+            )
+        return SignedIn("bob", "member", "ixp_new", uuid4(), None)
+
+    def exchange(self, key: str) -> KeyHolder | None:
+        return self.keys.get(key)
+
+    def logout(self, key: str) -> None:
+        self.calls.append(("logout", key))
+        self.keys.pop(key, None)
+
+    def sign_in_key(self, key_id: UUID) -> SignInKeyInfo | None:
+        return SignInKeyInfo(key_id, "cli", "bob-thinkpad", "ixp_2mWcAbCd", NOW)
+
+    def login_link(self, principal: Principal) -> IssuedCode:
+        return IssuedCode(principal.name, principal.role, "login", "ixc_link", NOW)
+
+    def list_users(self) -> list[User]:
+        return [_user("admin", "admin"), _user("bob")]
+
+    def invite(
+        self, name: str, role: Role, *, hours: int, created_by: UUID | None
+    ) -> IssuedCode:
+        self.calls.append(("invite", (name, role, hours, created_by)))
+        return IssuedCode(
+            name, role, "invite", "ixc_invite", NOW + timedelta(hours=hours)
+        )
+
+    def set_role(self, name: str, role: Role) -> RoleChange:
+        return RoleChange(_user(name, role), [("deploy-bot", "hash-deploy")])
+
+    def disable(self, name: str) -> Disabled:
+        return Disabled(
+            _user(name, status="disabled"),
+            2,
+            [("ci-nightly", "hash-ci")],
+            [Binding("ibmi-sysadmin", "default", "prod-ro")],
+            ["dev", "prod-ro"],
+            [name, "sa:ci-nightly"],
+        )
+
+    def enable(self, name: str) -> User:
+        return _user(name)
+
+    def reset(
+        self, name: str, *, hours: int | None, created_by: UUID | None
+    ) -> IssuedCode:
+        self.calls.append(("reset", (name, hours)))
+        return IssuedCode(name, "member", "reset", "ixc_reset", NOW)
 
 
-class FakeConnections:
-    """``default`` by owner name: the name of each owner's default connection."""
-
+class FakeVerifier:
     def __init__(self) -> None:
-        self.defaults: dict[str, str] = {}
+        self.invalidated: list[str] = []
 
-    def default(self, owner: Principal) -> Any:
-        name = self.defaults.get(owner.name)
-        return None if name is None else SimpleNamespace(name=name)
+    def invalidate(self, token_hash: str) -> None:
+        self.invalidated.append(token_hash)
 
 
 @pytest.fixture
-def connections(monkeypatch: pytest.MonkeyPatch) -> FakeConnections:
-    fake = FakeConnections()
-    monkeypatch.setattr(router_mod, "get_connections_service", lambda: fake)
+def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
+    fake = FakeService()
+    monkeypatch.setattr(caller, "get_principal_service", lambda: fake)
+    monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
+    monkeypatch.setattr(router_mod, "_password_failures", RateLimiter(10, 900))
+    monkeypatch.setattr(
+        router_mod,
+        "get_connections_service",
+        lambda: SimpleNamespace(
+            default=lambda p: (
+                SimpleNamespace(name="prod-ro") if p.name == "bob" else None
+            )
+        ),
+    )
     return fake
 
 
 @pytest.fixture
-def client(fake: FakePrincipals, connections: FakeConnections) -> Iterator[TestClient]:
+def verifier() -> FakeVerifier:
+    return FakeVerifier()
+
+
+@pytest.fixture
+def app(
+    add_auth: Callable[..., FastAPI], service: FakeService, verifier: FakeVerifier
+) -> FastAPI:
     app = FastAPI()
-    app.include_router(auth_router)
-    app.add_middleware(middleware.IxoraAuthMiddleware)
-    app.dependency_overrides[get_principal_service] = lambda: fake
+    app.include_router(router_mod.auth_router)
+    app.dependency_overrides[get_principal_service] = lambda: service
+    add_auth(app)
+    app.state.service_account_verifier = verifier
+    return app
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
     yield TestClient(app)
-
-
-@pytest.fixture
-def admin(fake: FakePrincipals) -> dict[str, str]:
-    return _bearer(fake.issue_token("root", role="admin").token)
-
-
-@pytest.fixture
-def member(fake: FakePrincipals) -> dict[str, str]:
-    return _bearer(fake.issue_token("bob").token)
 
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _iso(value: datetime) -> str:
-    return value.isoformat().replace("+00:00", "Z")
+def _signed_in(
+    service: FakeService, name: str, role: Role = "member"
+) -> dict[str, str]:
+    key, key_id = service.person(name, role)
+    return _bearer(issuer.issue(name, role, UUID(key_id)))
 
 
-def test_me_shows_the_presented_token(
-    client: TestClient, fake: FakePrincipals, member: dict[str, str]
-) -> None:
-    info = next(iter(fake.tokens.values()))
+def _claims(token: str) -> dict[str, Any]:
+    return jwt.decode(
+        token,
+        issuer.signing_keys()[0],
+        algorithms=["HS256"],
+        audience=issuer.audience(),
+    )
 
-    response = client.get("/auth/me", headers=member)
+
+# --------------------------------------------------------------------------
+# Signing in and out
+# --------------------------------------------------------------------------
+
+
+def test_login_with_a_password(client: TestClient, service: FakeService) -> None:
+    service.person("bob")
+
+    response = client.post(
+        "/auth/login",
+        json={"name": "bob", "password": PASSWORD, "label": "bob-thinkpad"},
+    )
 
     assert response.status_code == 200
+    body = response.json()
+    assert body["token_type"] == "bearer"
+    assert body["expires_in"] == 900
+    assert body["sign_in_key"] == "ixp_new"
+    assert body["user"] == {"name": "bob", "role": "member"}
+    assert _claims(body["access_token"])["sid"] == body["sign_in_key_id"]
+    assert service.calls[-1] == ("login", ("bob", "cli", "bob-thinkpad"))
+
+
+def test_login_with_a_code_and_the_browser_label_default(
+    client: TestClient, service: FakeService
+) -> None:
+    response = client.post(
+        "/auth/login",
+        json={"code": "ixc_x", "password": PASSWORD, "client": "browser"},
+    )
+
+    assert response.status_code == 200
+    assert service.calls[-1] == ("redeem", ("ixc_x", PASSWORD, "browser", "browser"))
+
+
+def test_a_code_without_a_password_says_what_it_needs(client: TestClient) -> None:
+    response = client.post("/auth/login", json={"code": "ixc_x"})
+
+    assert response.status_code == 400
     assert response.json() == {
+        "detail": "Choose a password",
+        "error_id": "password_required",
         "name": "bob",
         "role": "member",
-        "token": {
-            "id": str(info.id),
-            "label": "cli",
-            "prefix": info.prefix,
-            "expires_at": _iso(NOW + timedelta(days=90)),
-        },
-        "default_connection": None,
+        "purpose": "invite",
     }
-
-
-def test_me_names_the_callers_default_connection(
-    client: TestClient, connections: FakeConnections, member: dict[str, str]
-) -> None:
-    connections.defaults["bob"] = "bob@acmedev"
-    response = client.get("/auth/me", headers=member)
-    assert response.json()["default_connection"] == "bob@acmedev"
-
-
-def test_me_in_none_mode_is_the_local_admin(
-    monkeypatch: pytest.MonkeyPatch, client: TestClient
-) -> None:
-    monkeypatch.setenv("IXORA_AUTH", "none")
-
-    response = client.get("/auth/me")
-
-    assert response.json() == {
-        "name": "local",
-        "role": "admin",
-        "token": None,
-        "default_connection": None,
-    }
-
-
-def test_me_needs_a_token(client: TestClient) -> None:
-    response = client.get("/auth/me")
-
-    assert response.status_code == 401
-    assert response.json()["error_id"] == "authentication_required"
-
-
-def test_admin_mints_a_token_shown_once(
-    client: TestClient, fake: FakePrincipals, admin: dict[str, str]
-) -> None:
-    response = client.post(
-        "/auth/tokens",
-        json={"user": "ci-bot", "label": "github actions", "expires_in_days": 30},
-        headers=admin,
-    )
-
-    assert response.status_code == 201
-    body = response.json()
-    assert body["user"] == "ci-bot"
-    assert body["role"] == "member"
-    assert body["prefix"] == body["token"][:12]
-    assert body["expires_at"] == _iso(NOW + timedelta(days=30))
-    assert fake.issued_by[-1] == "root"
-
-    # The new token works, and no later response carries it again.
-    assert client.get("/auth/me", headers=_bearer(body["token"])).json()["name"] == (
-        "ci-bot"
-    )
-    listed = client.get("/auth/tokens", headers=admin)
-    assert body["token"] not in listed.text
-    assert "hash" not in listed.text
-
-
-def test_expiry_defaults_to_90_days_and_null_never_expires(
-    client: TestClient, admin: dict[str, str]
-) -> None:
-    default = client.post("/auth/tokens", json={"user": "a"}, headers=admin).json()
-    never = client.post(
-        "/auth/tokens", json={"user": "b", "expires_in_days": None}, headers=admin
-    ).json()
-
-    assert default["expires_at"] == _iso(NOW + timedelta(days=90))
-    assert never["expires_at"] is None
-
-
-def test_role_conflict_is_409(client: TestClient, admin: dict[str, str]) -> None:
-    response = client.post(
-        "/auth/tokens", json={"user": "root", "role": "member"}, headers=admin
-    )
-
-    assert response.status_code == 409
-    assert response.json()["error_id"] == "principal_conflict"
-    assert "exists with role admin" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(
     "body",
     [
-        {"user": "Bob"},
-        {"user": "local"},
-        {"user": "__scheduler__"},
-        {"user": "bob", "role": "owner"},
-        {"user": "bob", "expires_in_days": 0},
-        {"user": "bob", "label": ""},
-        {"user": "bob", "scopes": ["admin"]},
+        {},
+        {"name": "bob"},
+        {"name": "bob", "code": "ixc_x", "password": PASSWORD},
+        {"code": "ixc_x", "client": "phone"},
+        {"code": "ixc_x", "label": ""},
+        {"code": "ixc_x", "scopes": ["agent_os:admin"]},
     ],
 )
-def test_invalid_requests_are_422(
-    client: TestClient, admin: dict[str, str], body: dict[str, Any]
-) -> None:
-    response = client.post("/auth/tokens", json=body, headers=admin)
+def test_malformed_logins_are_422(client: TestClient, body: dict[str, Any]) -> None:
+    response = client.post("/auth/login", json=body)
 
     assert response.status_code == 422
     assert response.json()["error_id"] == "invalid_request"
-    assert isinstance(response.json()["detail"], str)
 
 
-def test_list_filters_by_user(
-    client: TestClient, admin: dict[str, str], member: dict[str, str]
+def test_ten_failed_passwords_lock_the_name(
+    client: TestClient, service: FakeService
 ) -> None:
-    everyone = client.get("/auth/tokens", headers=admin).json()
-    bob = client.get("/auth/tokens", params={"user": "bob"}, headers=admin).json()
+    service.person("bob")
+    for _ in range(10):
+        bad = client.post("/auth/login", json={"name": "bob", "password": "wrong" * 3})
+        assert bad.status_code == 401
+        assert bad.json()["error_id"] == "invalid_credentials"
 
-    assert {t["user"] for t in everyone} == {"root", "bob"}
-    assert [t["user"] for t in bob] == ["bob"]
-    assert set(bob[0]) == {
-        "id",
-        "user",
-        "role",
-        "label",
-        "prefix",
-        "created_at",
-        "expires_at",
-        "last_used_at",
-        "revoked_at",
-    }
+    locked = client.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+
+    assert (locked.status_code, locked.json()["error_id"]) == (429, "rate_limited")
+    other = client.post("/auth/login", json={"name": "carol", "password": PASSWORD})
+    assert other.status_code == 401  # another name is not locked
 
 
-def test_members_cannot_mint_or_list(
-    client: TestClient, member: dict[str, str]
+def test_public_routes_are_rate_limited_per_client(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert (
-        client.post("/auth/tokens", json={"user": "eve"}, headers=member).status_code
-        == 403
+    monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(2, 60))
+
+    codes = [client.post("/auth/logout").status_code for _ in range(3)]
+
+    assert codes == [204, 204, 429]
+
+
+def test_token_exchanges_a_sign_in_key(
+    client: TestClient, service: FakeService
+) -> None:
+    key, key_id = service.person("bob")
+
+    response = client.post("/auth/token", headers=_bearer(key))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"access_token", "token_type", "expires_in", "user"}
+    claims = _claims(body["access_token"])
+    assert (claims["sub"], claims["role"], claims["sid"]) == ("bob", "member", key_id)
+    # The access token works on the next call.
+    me = client.get("/auth/me", headers=_bearer(body["access_token"]))
+    assert me.json()["name"] == "bob"
+
+
+@pytest.mark.parametrize("headers", [{}, _bearer("ixp_unknown"), _bearer("x")])
+def test_token_refuses_anything_else(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    response = client.post("/auth/token", headers=headers)
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        401,
+        "invalid_credentials",
     )
-    response = client.get("/auth/tokens", headers=member)
-    assert response.status_code == 403
-    assert response.json() == {
-        "detail": "Admin role required",
-        "error_id": "admin_required",
+
+
+def test_logout_revokes_the_key_and_is_idempotent(
+    client: TestClient, service: FakeService
+) -> None:
+    key, _ = service.person("bob")
+
+    assert client.post("/auth/logout", headers=_bearer(key)).status_code == 204
+    assert client.post("/auth/logout", headers=_bearer(key)).status_code == 204
+    assert client.post("/auth/token", headers=_bearer(key)).status_code == 401
+
+
+# --------------------------------------------------------------------------
+# Any caller
+# --------------------------------------------------------------------------
+
+
+def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
+    key, key_id = service.person("bob")
+    headers = _bearer(issuer.issue("bob", "member", UUID(key_id)))
+
+    body = client.get("/auth/me", headers=headers).json()
+
+    assert body == {
+        "user_id": "bob",
+        "name": "bob",
+        "kind": "user",
+        "role": "member",
+        "scopes": ROLE_SCOPES["member"],
+        "service_account": None,
+        "sign_in_key": {
+            "id": key_id,
+            "kind": "cli",
+            "label": "bob-thinkpad",
+            "prefix": "ixp_2mWcAbCd",
+            "expires_at": "2026-09-23T14:00:00Z",
+        },
+        "default_connection": "prod-ro",
     }
 
 
-def test_member_revokes_only_its_own_tokens(
-    client: TestClient, fake: FakePrincipals, member: dict[str, str]
+def test_me_for_a_service_account(
+    add_auth: Callable[..., FastAPI], service: FakeService
 ) -> None:
-    other = fake.issue_token("carol")
-    own = fake.list_tokens(principal_name="bob")[0]
+    owner_id, _ = service.people.setdefault("bob", (uuid4(), "member"))
+    expires = NOW + timedelta(days=30)
+    account = ServiceAccount(
+        id="sa-1",
+        name="ci-nightly",
+        token_hash="h",
+        token_prefix="agno_pat_5vNq3Xk",
+        scopes=["agents:run", "sessions:read"],
+        user_id="bob",
+    )
+    service.accounts["ci-nightly"] = Owner(
+        "sa-1", int(expires.timestamp()), owner_id, "bob", "member", None
+    )
 
-    assert client.delete(f"/auth/tokens/{other.id}", headers=member).status_code == 404
-    assert fake.list_tokens(principal_name="carol")[0].revoked_at is None
+    class Verifier:
+        async def verify(
+            self, token: str, client_key: str | None = None
+        ) -> ServiceAccountVerification:
+            return ServiceAccountVerification(VerificationStatus.OK, account)
 
-    assert client.delete(f"/auth/tokens/{own.id}", headers=member).status_code == 204
-    # The revoked token no longer authenticates.
-    assert client.get("/auth/me", headers=member).status_code == 401
+    app = FastAPI()
+    app.include_router(router_mod.auth_router)
+    app.dependency_overrides[get_principal_service] = lambda: service
+    add_auth(app, verifier=Verifier())
+
+    body = TestClient(app).get("/auth/me", headers=_bearer("agno_pat_5vNq3Xk")).json()
+
+    assert body == {
+        "user_id": "sa:ci-nightly",
+        "name": "bob",
+        "kind": "service_account",
+        "role": "member",
+        "scopes": ["agents:run", "sessions:read"],
+        "service_account": {
+            "id": "sa-1",
+            "name": "ci-nightly",
+            "expires_at": "2026-10-23T14:00:00Z",
+        },
+        "sign_in_key": None,
+        "default_connection": "prod-ro",
+    }
 
 
-def test_admin_revokes_any_token(
-    client: TestClient, fake: FakePrincipals, admin: dict[str, str]
+def test_me_for_the_scheduler(app: FastAPI, client: TestClient) -> None:
+    app.state.internal_service_token = "internal"
+
+    body = client.get("/auth/me", headers=_bearer("internal")).json()
+
+    assert (body["user_id"], body["name"], body["kind"]) == (
+        "__scheduler__",
+        "__scheduler__",
+        "scheduler",
+    )
+
+
+def test_me_in_none_mode_is_the_local_admin(
+    monkeypatch: pytest.MonkeyPatch, service: FakeService
 ) -> None:
-    other = fake.issue_token("carol")
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    config.reload()  # the service fixture already read the settings
+    app = FastAPI()
+    app.include_router(router_mod.auth_router)
+    app.add_middleware(caller.CallerMiddleware)
 
-    assert client.delete(f"/auth/tokens/{other.id}", headers=admin).status_code == 204
-    assert client.delete(f"/auth/tokens/{other.id}", headers=admin).status_code == 204
-    response = client.delete(f"/auth/tokens/{uuid4()}", headers=admin)
-    assert response.status_code == 404
-    assert response.json()["error_id"] == "token_not_found"
+    body = TestClient(app).get("/auth/me").json()
+
+    assert body["user_id"] == "local"
+    assert (body["kind"], body["role"], body["scopes"]) == (
+        "user",
+        "admin",
+        [ADMIN_SCOPE],
+    )
+    assert body["sign_in_key"] is None
+
+
+def test_scopes_mark_what_the_caller_holds(
+    client: TestClient, service: FakeService
+) -> None:
+    rows = client.get("/auth/scopes", headers=_signed_in(service, "bob")).json()
+
+    agents = next(r for r in rows["resources"] if r["resource"] == "agents")
+    assert agents["actions"]["run"] == {
+        "scope": "agents:run",
+        "privileged": False,
+        "held": True,
+    }
+    assert agents["actions"]["write"]["held"] is False
+
+
+def test_login_links_are_for_people(client: TestClient, service: FakeService) -> None:
+    response = client.post("/auth/login-links", headers=_signed_in(service, "bob"))
+
+    assert response.status_code == 201
+    assert response.json() == {"code": "ixc_link", "expires_at": "2026-09-23T14:00:00Z"}
+
+
+# --------------------------------------------------------------------------
+# Users
+# --------------------------------------------------------------------------
+
+
+def test_members_cannot_manage_users(client: TestClient, service: FakeService) -> None:
+    headers = _signed_in(service, "bob")
+
+    listed = client.get("/auth/users", headers=headers)
+    invited = client.post(
+        "/auth/users", json={"name": "carol", "role": "member"}, headers=headers
+    )
+
+    assert listed.status_code == 403
+    assert listed.json()["detail"] == (
+        "Insufficient permissions. Required scope(s): users:read"
+    )
+    assert invited.status_code == 403
+
+
+def test_list_users(client: TestClient, service: FakeService) -> None:
+    body = client.get(
+        "/auth/users", headers=_signed_in(service, "admin", "admin")
+    ).json()
+
+    assert [u["name"] for u in body] == ["admin", "bob"]
+    assert set(body[0]) == {
+        "name",
+        "role",
+        "status",
+        "created_at",
+        "activated_at",
+        "last_sign_in_at",
+        "service_accounts",
+        "invited_by",
+    }
+
+
+def test_invite_returns_the_code_once(client: TestClient, service: FakeService) -> None:
+    headers = _signed_in(service, "admin", "admin")
+
+    response = client.post(
+        "/auth/users",
+        json={"name": "bob", "role": "member", "expires_in_hours": 24},
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "name": "bob",
+        "role": "member",
+        "status": "invited",
+        "code": "ixc_invite",
+        "expires_at": "2026-09-24T14:00:00Z",
+    }
+    assert service.calls[-1] == (
+        "invite",
+        ("bob", "member", 24, service.people["admin"][0]),
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "Bob", "role": "member"},
+        {"name": "local", "role": "member"},
+        {"name": "bob", "role": "owner"},
+        {"name": "bob", "role": "member", "expires_in_hours": 721},
+    ],
+)
+def test_invalid_invites_are_422(
+    client: TestClient, service: FakeService, body: dict[str, Any]
+) -> None:
+    headers = _signed_in(service, "admin", "admin")
+
+    response = client.post("/auth/users", json=body, headers=headers)
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        422,
+        "invalid_request",
+    )
+
+
+def test_demotion_names_and_evicts_the_revoked_accounts(
+    client: TestClient, service: FakeService, verifier: FakeVerifier
+) -> None:
+    headers = _signed_in(service, "admin", "admin")
+
+    response = client.patch(
+        "/auth/users/carol", json={"role": "member"}, headers=headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revoked_service_accounts"] == ["deploy-bot"]
+    assert response.json()["user"]["role"] == "member"
+    assert verifier.invalidated == ["hash-deploy"]
+
+
+def test_disable_reports_every_cascade(
+    client: TestClient, service: FakeService, verifier: FakeVerifier
+) -> None:
+    headers = _signed_in(service, "admin", "admin")
+
+    response = client.post("/auth/users/bob:disable", headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["user"]["status"] == "disabled"
+    assert {k: v for k, v in body.items() if k != "user"} == {
+        "revoked_sign_in_keys": 2,
+        "revoked_service_accounts": ["ci-nightly"],
+        "bindings": [
+            {"agent_id": "ibmi-sysadmin", "slot": "default", "connection": "prod-ro"}
+        ],
+        "connections": ["dev", "prod-ro"],
+        "schedule_owners": ["bob", "sa:ci-nightly"],
+    }
+    assert verifier.invalidated == ["hash-ci"]
+
+
+def test_enable_and_reset(client: TestClient, service: FakeService) -> None:
+    headers = _signed_in(service, "admin", "admin")
+
+    enabled = client.post("/auth/users/bob:enable", headers=headers)
+    default = client.post("/auth/users/bob:reset", headers=headers)
+    chosen = client.post(
+        "/auth/users/bob:reset", json={"expires_in_hours": 2}, headers=headers
+    )
+
+    assert enabled.json() == {"user": enabled.json()["user"]}
+    assert enabled.json()["user"]["status"] == "active"
+    assert default.status_code == 201
+    assert default.json() == {
+        "name": "bob",
+        "purpose": "reset",
+        "code": "ixc_reset",
+        "expires_at": "2026-09-23T14:00:00Z",
+    }
+    assert service.calls[-2:] == [("reset", ("bob", None)), ("reset", ("bob", 2))]
+    assert chosen.status_code == 201

@@ -3,10 +3,11 @@
 Drives what ``ixora agents apply | diff | versions | rollback`` do over HTTP
 and checks what lands in agno's component store: a published version per
 changed definition, its git source, compare-and-set, rollback, the definition
-guard on agno's own edit routes, who applied each version, the stored agent
-loading with its slot wiring, and the requires a diff derives. Bindings are
-another unit's; they are faked as "nothing bound" here, and the IBM i behind
-the applier's default connection is faked where a test needs one.
+guard on agno's own edit routes, who applied each version, who owns the agent
+(and may change it, as agno's own routes decide), the stored agent loading
+with its slot wiring, and the requires a diff derives. Bindings are another
+unit's; they are faked as "nothing bound" here, and the IBM i behind the
+applier's default connection is faked where a test needs one.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from agno.db.base import ComponentType
 from agno.os.routers.components import get_components_router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 import app._agent_load  # noqa: F401  — installs the from_dict patch
 import app.manifest.apply as apply_mod
@@ -33,6 +35,7 @@ from app.manifest.guard import DefinitionGuardMiddleware
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from app.manifest.checks import PARSE_STATEMENT
+from auth.scopes import ADMIN_SCOPE
 from runtime.agents import AUTHOR_KEY, ixora_metadata
 from runtime.authority import SYSTEM_TABLE_NAMES
 from runtime.bindings import Binding, BindingsService
@@ -75,8 +78,32 @@ def bindings(monkeypatch) -> _Unbound:
 
 @pytest.fixture
 def caller() -> SimpleNamespace:
-    """Who applies; tests may swap the principal."""
-    return SimpleNamespace(principal=Principal(id=uuid4(), name="adam", role="member"))
+    """Who applies; tests may swap the principal and set the ``request.state``
+    agno scopes callers by (none: user isolation off)."""
+    return SimpleNamespace(
+        principal=Principal(id=uuid4(), name="adam", role="member", is_admin=False),
+        state={},
+    )
+
+
+def _scoped(user_id: str, *, admin: bool = False) -> dict[str, Any]:
+    """``request.state`` of a caller under user isolation, as agno reads it."""
+    return {
+        "user_id": user_id,
+        "scopes": [ADMIN_SCOPE] if admin else ["components:write"],
+        "admin_scope": ADMIN_SCOPE,
+        "user_isolation_enabled": True,
+    }
+
+
+class _State:
+    def __init__(self, app: ASGIApp, caller: SimpleNamespace) -> None:
+        self.app = app
+        self.caller = caller
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        scope.setdefault("state", {}).update(self.caller.state)
+        await self.app(scope, receive, send)
 
 
 @pytest.fixture
@@ -87,6 +114,7 @@ def client(agno_db, bindings, caller) -> Iterator[TestClient]:  # type: ignore[n
     app.include_router(manifest_router)
     app.include_router(get_components_router(os_db=agno_db, registry=create_registry()))
     app.add_middleware(DefinitionGuardMiddleware)
+    app.add_middleware(_State, caller=caller)
     app.dependency_overrides[current_principal] = lambda: caller.principal
     with TestClient(app) as test_client:
         yield test_client
@@ -122,7 +150,7 @@ def test_apply_diff_versions_and_rollback(client, agno_db) -> None:
     row = agno_db.get_component(AGENT)
     assert row["current_version"] == 1
     assert row["name"] == "Order Holds"
-    assert row["user_id"] is None  # an instance-level agent
+    assert row["user_id"] is None  # no caller identity (isolation off): no owner
     assert row["metadata"]["ixora"]["managed_by"] == "manifest"
     stored = agno_db.get_config(AGENT, version=1)
     # No agno label: the git source lives in the version's stamp.
@@ -281,7 +309,7 @@ def test_each_version_names_who_applied_it(client, agno_db, caller) -> None:
     assert agno_db.get_component(AGENT)["metadata"]["ixora"]["applied_by"] == "adam"
 
     # An identical apply by eve writes nothing: v1 stays adam's.
-    caller.principal = Principal(id=uuid4(), name="eve", role="member")
+    caller.principal = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
     same = apply(client, load_bundle(ORDER_HOLDS_DIR, ref="main", commit="beef"))
     assert (same["action"], same["version"]) == ("unchanged", 1)
     assert _author(agno_db) == "adam"
@@ -289,6 +317,55 @@ def test_each_version_names_who_applied_it(client, agno_db, caller) -> None:
     changed = apply(client, edited("main", "c0ffee"))
     assert (changed["action"], changed["version"]) == ("updated", 2)
     assert (_author(agno_db), _author(agno_db, 1)) == ("eve", "adam")
+
+
+def test_the_creator_owns_the_agent_and_agnos_rule_decides_who_changes_it(
+    client, agno_db, caller
+) -> None:
+    caller.state = _scoped("adam")
+    apply(client, load_bundle(ORDER_HOLDS_DIR))
+    assert agno_db.get_component(AGENT)["user_id"] == "adam"
+
+    # eve may run and read it, not change it: ixora's routes and agno's own
+    # set-current route refuse her alike.
+    caller.principal = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
+    caller.state = _scoped("eve")
+    refused = [
+        client.post("/manifests:apply", json=edited("main", "c0ffee")),
+        client.post(f"/agents/{AGENT}/versions/1/current"),
+    ]
+    assert [(r.status_code, r.json()["error_id"]) for r in refused] == [
+        (403, "not_agent_owner")
+    ] * 2
+    agnos = client.post(f"/components/{AGENT}/configs/1/set-current")
+    assert agnos.status_code == 403
+    assert agnos.json()["detail"] == "Cannot modify component owned by another user"
+    assert [c["version"] for c in agno_db.list_configs(AGENT)] == [1]
+
+    # An admin may change it; the owner stays.
+    caller.principal = Principal(id=uuid4(), name="root", role="admin", is_admin=True)
+    caller.state = _scoped("root", admin=True)
+    assert apply(client, edited("main", "c0ffee"))["version"] == 2
+    assert agno_db.get_component(AGENT)["user_id"] == "adam"
+
+    # So may its owner.
+    caller.state = _scoped("adam")
+    assert client.post(f"/agents/{AGENT}/versions/1/current").status_code == 200
+
+
+def test_an_agent_a_service_account_applies_is_the_accounts(
+    client, agno_db, caller
+) -> None:
+    """Its agno identity owns it: not even the account's owner may change it."""
+    caller.state = _scoped("sa:ci-nightly")
+    apply(client, load_bundle(ORDER_HOLDS_DIR))
+    assert agno_db.get_component(AGENT)["user_id"] == "sa:ci-nightly"
+    # The person behind the account applied it: their default runs it.
+    assert _author(agno_db) == "adam"
+
+    caller.state = _scoped("adam")
+    refused = client.post("/manifests:apply", json=edited("main", "c0ffee"))
+    assert (refused.status_code, refused.json()["error_id"]) == (403, "not_agent_owner")
 
 
 def test_only_manifest_apply_writes_the_stamp(client, agno_db) -> None:
