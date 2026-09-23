@@ -53,8 +53,34 @@ connections, bindings, and a Postgres-backed vault. One line of rationale per de
 | RUNTIME | `run_write_tool` refuses read-only tools, and it passes the same lexical gate as `run_tool`. | A confirmed write still runs only what the connection's `access` permits. |
 | RUNTIME | A tool with no slot on an agent that declares profiles is refused as `PREFLIGHT_TOOL_NOT_IN_SCOPE`. This covers the built-in tools when there are several slots and no `tools.profile`. It is never reported as an unbound `default` slot. | Such an agent has no `default` slot to bind (MANIFEST's least-authority rule). |
 | INTEGRATION | Every ixora route (auth, vault, connections, runtime, manifests) and both guards refuse with `{"detail": "<message>", "error_id": "<code>", ...}` through `app.errors.ApiError` on `ApiRoute`; a body that fails validation is `422 invalid_request` with a one-line `detail`. | One shape the CLI branches on without parsing text, whichever app (main, multi_main parent, tests) mounts the router. |
-| INTEGRATION | `BindingsService.check_authority(agent_id, {slot: requires})` is the one authority check: bind passes the stored slots' `requires`, apply and diff pass the incoming manifest's. | A diff has not written the new definition yet, so it cannot read the slots back. |
+| INTEGRATION | `runtime.authority.check_slots(targets, {slot: requires})` is the one authority check: bind passes the stored slots' `requires`, apply and diff pass the incoming manifest's. | A diff has not written the new definition yet, so it cannot read the slots back. |
 | REVIEW | The CLI writes a stack instance's vault key file with mode 0644 inside the 0700 `~/.ixora/secrets` directory. Under `IXORA_DB_ISOLATION=shared` every instance mounts one `shared.vault.key`. | A bind mount keeps the host owner and mode, and the api image runs as uid 61000, so a 0600 file cannot be read on Linux Docker or rootless Podman. Instances that share a database share its vault, and an instance with a different key refuses to boot on the others' secrets. |
 | REVIEW | `ixora stack install` run again (reconfigure) keeps a stack instance's admin token. `stack start` replaces a stored value only when it is not a well-formed `ixp_` token. | The database survives a reinstall and never expires its bootstrap token, so a new token would leave the old one valid beside it. A malformed value can never authenticate. After `stack remove` and `stack add` of the same id the CLI still mints a new token: only the API can revoke the old one. |
 | REVIEW | The CLI prints the detail of any 4xx refusal that carries an `error_id` and that no typed branch handles (in practice the 409s) without the `API error (<status>):` prefix. The typed 401, 404, 400, 422 and 403 branches still word their own messages. | One rule replaces the per-command lists for 409s such as `credential_unreadable` and `connection_in_use`. The 401 and 404 branches carry token and list-command hints that the server's detail lacks. |
 | REVIEW | A binding records the tool surface its connection's owner bound: the stored agent's tool names and `ibmi_*` dependencies (statements, toolsets, the slot of each tool), not its slot declarations or instructions. agno stamps each agent it loads from the store with its config's surface, and a tool call runs on a binding only when the two match; a code component's id must not also name a stored component. An apply or rollback by the owner extends the owner's bindings; a surface change by anyone else leaves the slot unbound until the owner binds again, and only its owner or an admin may rebind a slot held by another principal's connection (`409 profile_bound`). Apply and diff check authority only through the caller's own connections (any, for an admin). | Otherwise anyone who can apply, roll back, pin a version, or edit a Studio agent could run SQL of their choosing as another principal's stored profile, which #12 forbids. One check at the tool call covers every path (pinned runs, teams pinning older members, Studio edits, runs started before an apply) instead of a guard per route. |
+
+## Verification (2026-09-23)
+
+- Gates: backend 1352 fast + 134 integration tests, ruff, mypy; CLI 1258 tests, tsc.
+- Live on the sandbox against IBM i 7.4 (common1): connections add with the
+  certificate prompt, the vault holding no plaintext (`pg_dump` scan), apply,
+  unbound run refused, bind, run, and per-slot routing (two connections, `ran_as`
+  and `connection` in each envelope). Also: diff/apply of a surface change, versions,
+  rollback, set-model, and member tokens (whoami, refused admin routes, cannot bind
+  another user's connection). Finally: binding consent after a member's redefinition,
+  run_write_tool pause and approve, token revoke, and the audit trail.
+- Not run live: `ixora stack install|start` (the fixed compose project `ixora` would
+  touch the real local stack), IBM i 7.5 authority checks, Linux rootless Podman.
+
+## Deferred
+
+- The API has no way to disable a principal (`disabled_at` is honoured but set in SQL).
+- Members see full connection records of other principals in bindings views (F6).
+- Railway scripts still set the removed variables (internal test only).
+- Studio tools other than `edit_agent` (publish, set-current, archive) do not check the
+  manifest stamp. Binding consent still protects connections.
+- Creating a stored component with a team member's id is refused only when it runs.
+- Per-principal limits on concurrent probes and sign-ons.
+- Existing databases need `ALTER TABLE ixora.agent_bindings ADD COLUMN surface text`
+  (`create_all` adds tables, not columns). A fresh database needs nothing.
+
