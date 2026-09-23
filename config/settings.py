@@ -19,6 +19,7 @@ from .models import ModelSettings
 from .runtime import RuntimeSettings
 from .system import SystemSettings
 from .tools import ToolSettings
+from .vault import VaultSettings
 
 
 class Settings(BaseSettings):
@@ -37,3 +38,4 @@ class Settings(BaseSettings):
     tools: ToolSettings = Field(default_factory=ToolSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     api_keys: ApiKeys = Field(default_factory=ApiKeys)
+    vault: VaultSettings = Field(default_factory=VaultSettings)

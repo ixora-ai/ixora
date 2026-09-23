@@ -27,10 +27,9 @@ def test_settings_instantiates_with_empty_env(monkeypatch: pytest.MonkeyPatch) -
         "DB_PORT",
         "DB_USER",
         "DB_PASS",
-        "MCP_AUTH_MODE",
-        "AUTH_ENABLED",
-        "AUTH_MASTER_KEY",
-        "AUTH_ENCRYPTION_KEY",
+        "IXORA_AUTH",
+        "IXORA_ADMIN_TOKEN_SHA256",
+        "IXORA_VAULT_KEY_FILE",
         "IXORA_AGENT_MODEL",
         "IXORA_TEAM_MODEL",
         "LOG_LEVEL",
@@ -42,7 +41,9 @@ def test_settings_instantiates_with_empty_env(monkeypatch: pytest.MonkeyPatch) -
     s = Settings()
     assert s.models.agent_model is None
     assert s.database.driver == "postgresql+psycopg"
-    assert s.auth.mcp_auth_mode == "none"
+    assert s.auth.mode == "token"
+    assert s.auth.admin_token_sha256 is None
+    assert str(s.vault.key_file) == "/data/ixora-vault.key"
     assert s.runtime.log_level == "INFO"
 
 
@@ -67,25 +68,24 @@ def test_database_url_normalizes_postgres_scheme(
     assert db.url == "postgresql+psycopg://u:p@host:5432/db"
 
 
-def test_auth_ibmi_mode_requires_encryption_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("MCP_AUTH_MODE", "ibmi")
-    monkeypatch.delenv("AUTH_ENCRYPTION_KEY", raising=False)
-    with pytest.raises(ValidationError, match="AUTH_ENCRYPTION_KEY"):
+def test_auth_mode_rejects_unknown_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    assert AuthSettings().mode == "none"
+    monkeypatch.setenv("IXORA_AUTH", "basic")
+    with pytest.raises(ValidationError, match="IXORA_AUTH"):
         AuthSettings()
 
 
-def test_auth_enabled_without_master_key_is_allowed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """AUTH_ENABLED without AUTH_MASTER_KEY is valid — bootstrap is optional."""
-    monkeypatch.setenv("AUTH_ENABLED", "true")
-    monkeypatch.delenv("AUTH_MASTER_KEY", raising=False)
-    monkeypatch.delenv("MCP_AUTH_MODE", raising=False)
-    a = AuthSettings()
-    assert a.enabled is True
-    assert a.master_key is None
+def test_admin_token_hash_is_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
+    digest = "AB" * 32
+    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", f" {digest} ")
+    assert AuthSettings().admin_token_sha256 == digest.lower()
+    # Compose passes an unset variable through as an empty string.
+    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", "")
+    assert AuthSettings().admin_token_sha256 is None
+    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", "not-a-sha256")
+    with pytest.raises(ValidationError, match="IXORA_ADMIN_TOKEN_SHA256"):
+        AuthSettings()
 
 
 def test_auth_rate_limit_parsed() -> None:

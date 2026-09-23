@@ -7,9 +7,8 @@ Import the ``settings`` singleton and access via dotted paths::
     log_level = settings.runtime.log_level
     db_url = settings.database.url
 
-Validation runs at first attribute access — invalid combinations (e.g.,
-``MCP_AUTH_MODE=ibmi`` without ``AUTH_ENCRYPTION_KEY``) raise then rather
-than failing silently downstream.
+Validation runs at first attribute access — an invalid value (e.g.
+``IXORA_AUTH=basic``) raises then rather than failing silently downstream.
 
 ``settings`` is a lazy proxy: the first attribute access constructs the
 underlying :class:`Settings` instance and caches it. Subsequent accesses

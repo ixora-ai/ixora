@@ -1,0 +1,84 @@
+"""Instance secrets: provider API keys and similar, exported as env vars at boot.
+
+An admin stores them through ``PUT /secrets/{name}`` (kind ``instance.env``,
+instance scope). :func:`inject_instance_secrets` runs first thing at boot,
+before settings are read, and sets ``os.environ[name]`` for each one whose
+variable is unset or empty — an explicit environment value always wins. A
+change therefore applies on the next restart.
+
+Names that configure ixora itself or its database (``IXORA_*``, ``DB_*``,
+``DATABASE_*``) are refused: a stored secret must not be able to switch off
+authentication or redirect the database on the next restart.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+
+from sqlalchemy import inspect
+
+import config
+from db.engine import get_engine
+from db.tables import SCHEMA, vault_secrets
+from vault.boot import get_vault
+from vault.errors import VaultError, VaultUnavailable
+
+logger = logging.getLogger(__name__)
+
+INSTANCE_ENV = "instance.env"
+
+_NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+_RESERVED_PREFIXES = ("IXORA_", "DB_", "DATABASE_")
+
+
+def validate_env_name(name: str) -> None:
+    """Raise ``ValueError`` unless ``name`` may be stored as an instance secret."""
+    if not _NAME.match(name):
+        raise ValueError(
+            f"Invalid secret name {name!r}: use an environment variable name "
+            "(A-Z, 0-9, _; starting with a letter; 2-64 characters)"
+        )
+    if name.startswith(_RESERVED_PREFIXES):
+        raise ValueError(
+            f"{name} configures ixora itself and cannot be an instance secret"
+        )
+
+
+def inject_instance_secrets() -> list[str]:
+    """Export stored instance secrets as unset env vars; returns the names set.
+
+    A first boot (no ``ixora`` tables yet) or a missing key file exports
+    nothing; :func:`vault.check_vault_on_boot` reports the key file later.
+    """
+    if not inspect(get_engine()).has_table(vault_secrets.name, schema=SCHEMA):
+        return []
+    try:
+        vault = get_vault()
+    except VaultUnavailable:
+        return []
+    exported: list[str] = []
+    for ref in vault.list(owner_id=None, kind=INSTANCE_ENV):
+        if os.environ.get(ref.name):
+            continue
+        try:
+            validate_env_name(ref.name)
+        except ValueError as exc:
+            logger.warning("Skipping instance secret: %s", exc)
+            continue
+        try:
+            value = vault.reveal(ref.id, purpose="boot: export as environment variable")
+        except VaultError as exc:
+            # A key-file problem stops the boot in check_vault_on_boot; a single
+            # unreadable value must not.
+            logger.error("Instance secret %s not exported: %s", ref.name, exc)
+            continue
+        os.environ[ref.name] = value.get_secret_value()
+        exported.append(ref.name)
+    if exported:
+        # Settings may already be cached (reading the database URL built them):
+        # rebuild on next access so they see the exported values.
+        config.reload()
+        logger.info("Exported instance secrets: %s", ", ".join(exported))
+    return exported

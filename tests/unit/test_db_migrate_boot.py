@@ -48,14 +48,16 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     """Patch the helper's collaborators; yield the recording manager."""
     import db.migrate as migrate
     import registry.databases
+    import skills.store
 
     _RecordingManager.calls = []
     _RecordingManager.raises = None
     monkeypatch.setattr(migrate, "MigrationManager", _RecordingManager)
     monkeypatch.setattr(migrate, "get_postgres_db", lambda: "main-db")
     # Ixora-owned DDL runs after the agno migrations on a real engine; this
-    # tier has no Postgres, so stub it out.
-    monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda: None)
+    # tier has no Postgres, so stub it out (skills.store is imported lazily).
+    monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda engine: None)
+    monkeypatch.setattr(skills.store, "ensure_skills_table", lambda engine: None)
     # ``_migrate_databases`` imports this lazily, so patch it at the source.
     monkeypatch.setattr(registry.databases, "create_knowledge_entries", lambda: [])
     return _RecordingManager

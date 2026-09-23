@@ -38,11 +38,12 @@ SECTION_TITLES = {
     "api_keys": "AI model provider API keys",
     "models": "Model selection",
     "database": "Database (PostgreSQL)",
-    "auth": "Authentication & multi-user mode",
+    "auth": "Authentication (IXORA_AUTH=token|none)",
     "features": "Feature flags",
     "system": "Multi-system identity",
     "tools": "External tools (IBM i via Mapepire, RAG, Slack, Parallel.ai)",
     "runtime": "Runtime / deployment paths / server",
+    "vault": "Vault (encrypted secrets; key file never in env or DB)",
 }
 
 

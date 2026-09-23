@@ -13,7 +13,7 @@ help:
 	@echo "  make lint               - ruff + mypy (CI validate gate)"
 	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
 	@echo "  make manifest-check     - regen + fail if manifest.json is stale (CI gate)"
-	@echo "  make manifest-schema    - regenerate docs/schemas/agent-manifest.v1.schema.json"
+	@echo "  make manifest-schema    - regenerate docs/schemas/agent-manifest.v2.schema.json"
 	@echo "  make manifest-schema-check - regen + fail if the manifest schema is stale (CI gate)"
 	@echo "  make sync-env           - regenerate example.env from config/ schema"
 	@echo "  make sync-env-check     - regen + fail if example.env is stale (CI gate)"
@@ -62,7 +62,7 @@ test-live:
 test-cov:
 	uv run pytest tests/unit tests/http tests/tools --cov --cov-report=
 	uv run coverage report \
-		--include='auth/encryption.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
+		--include='vault/keyring.py,vault/redact.py,auth/rate_limit.py,parse_mcp_tools.py,learning/_format.py,agents/utils/context/registry.py,agents/utils/web_context.py,mapepire/pool.py,mapepire/connection.py,agents/tools/ibmi/preflight.py' \
 		--fail-under=85 \
 		--show-missing
 
@@ -92,7 +92,7 @@ manifest-schema:
 
 # CI gate: regenerate the manifest schema then fail if it differs from git.
 manifest-schema-check: manifest-schema
-	git diff --exit-code docs/schemas/agent-manifest.v1.schema.json
+	git diff --exit-code docs/schemas/agent-manifest.v2.schema.json
 
 # Regenerate example.env from the typed config/ schema. Edit fields in
 # config/*.py, then run this to refresh the committed template.

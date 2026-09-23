@@ -1,0 +1,188 @@
+"""Ixora-owned tables in the Postgres schema ``ixora`` (agno keeps its own).
+
+Principals and their access tokens, the vault (encrypted secrets and their
+audit trail), stored IBM i connections, and per-agent wiring (profile-slot
+bindings and model overrides). UUID primary keys are generated in Python so a
+row's id is known before its INSERT: the vault binds each ciphertext to its
+row id.
+
+:func:`ensure_ixora_tables` creates the schema and every table; it runs at boot
+from :func:`db.migrate.migrate_databases`.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Integer,
+    LargeBinary,
+    MetaData,
+    PrimaryKeyConstraint,
+    Table,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.engine import Engine
+from sqlalchemy.schema import CreateSchema
+
+SCHEMA = "ixora"
+
+ixora_metadata = MetaData(schema=SCHEMA)
+
+
+def _created_at() -> Column[datetime]:
+    return Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+def _updated_at() -> Column[datetime]:
+    return Column(
+        "updated_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+principals = Table(
+    "principals",
+    ixora_metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("name", Text, nullable=False, unique=True),
+    Column("role", Text, nullable=False),
+    _created_at(),
+    Column("disabled_at", DateTime(timezone=True)),
+    CheckConstraint("role IN ('admin', 'member')", name="principals_role_check"),
+)
+
+access_tokens = Table(
+    "access_tokens",
+    ixora_metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("principal_id", ForeignKey(principals.c.id), nullable=False),
+    Column("label", Text, nullable=False),
+    Column("prefix", Text, nullable=False),
+    # SHA-256 hex of the token; the token itself is never stored.
+    Column("token_hash", Text, nullable=False, unique=True),
+    Column("created_by", ForeignKey(principals.c.id)),
+    _created_at(),
+    Column("expires_at", DateTime(timezone=True)),
+    Column("last_used_at", DateTime(timezone=True)),
+    Column("revoked_at", DateTime(timezone=True)),
+)
+
+vault_secrets = Table(
+    "vault_secrets",
+    ixora_metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    # NULL = instance scope (e.g. provider API keys exported at boot).
+    Column("owner_id", ForeignKey(principals.c.id)),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    # Fields that decide where the secret is sent (host/port/user for a
+    # connection password); part of the ciphertext's associated data.
+    Column("bound", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    # nonce ‖ ciphertext ‖ tag
+    Column("ciphertext", LargeBinary, nullable=False),
+    Column("key_id", Text, nullable=False),
+    Column("alg", Text, nullable=False, server_default="A256GCM.1"),
+    _created_at(),
+    _updated_at(),
+    UniqueConstraint(
+        "owner_id",
+        "kind",
+        "name",
+        name="vault_secrets_owner_kind_name_key",
+        postgresql_nulls_not_distinct=True,
+    ),
+)
+
+vault_audit = Table(
+    "vault_audit",
+    ixora_metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # No FK: the audit trail outlives the secrets it records.
+    Column("secret_id", UUID(as_uuid=True)),
+    Column("action", Text, nullable=False),
+    Column("principal", Text),
+    Column("agent_id", Text),
+    Column("run_id", Text),
+    Column("purpose", Text),
+    Column("outcome", Text, nullable=False),
+)
+
+connections = Table(
+    "connections",
+    ixora_metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("owner_id", ForeignKey(principals.c.id), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("host", Text, nullable=False),
+    Column("port", Integer, nullable=False, server_default=text("8076")),
+    Column("user_profile", Text, nullable=False),
+    Column("system_name", Text),
+    Column("release", Text),
+    Column(
+        "special_authorities",
+        ARRAY(Text),
+        nullable=False,
+        server_default=text("'{}'::text[]"),
+    ),
+    Column("group_profile", Text),
+    # JDBC options for every job opened on this connection; always has "access".
+    Column("options", JSONB, nullable=False),
+    Column("tls_fingerprint", Text, nullable=False),
+    Column("password_secret_id", ForeignKey(vault_secrets.c.id), nullable=False),
+    Column("credential_version", Integer, nullable=False, server_default=text("1")),
+    _created_at(),
+    _updated_at(),
+    Column("last_checked_at", DateTime(timezone=True)),
+    Column("last_used_at", DateTime(timezone=True)),
+    UniqueConstraint("owner_id", "name", name="connections_owner_name_key"),
+)
+
+agent_bindings = Table(
+    "agent_bindings",
+    ixora_metadata,
+    Column("agent_id", Text, nullable=False),
+    Column("slot", Text, nullable=False),
+    Column(
+        "connection_id",
+        ForeignKey(connections.c.id, ondelete="RESTRICT"),
+        nullable=False,
+    ),
+    Column("bound_by", ForeignKey(principals.c.id)),
+    Column(
+        "bound_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    PrimaryKeyConstraint("agent_id", "slot", name="agent_bindings_pkey"),
+)
+
+agent_wiring = Table(
+    "agent_wiring",
+    ixora_metadata,
+    Column("agent_id", Text, primary_key=True),
+    Column("model", Text),
+    Column("model_set_by", ForeignKey(principals.c.id)),
+    Column("model_set_at", DateTime(timezone=True)),
+)
+
+
+def ensure_ixora_tables(engine: Engine) -> None:
+    """Create the ``ixora`` schema and any of its tables that do not exist."""
+    with engine.begin() as conn:
+        conn.execute(CreateSchema(SCHEMA, if_not_exists=True))
+        ixora_metadata.create_all(conn)

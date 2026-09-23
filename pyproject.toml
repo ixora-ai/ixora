@@ -37,7 +37,7 @@ dependencies = [
   # IBM i execution: the in-process Mapepire wire client (mapepire/) needs the
   # asyncio implementation and InvalidStatus, both websockets >= 14.
   "websockets>=14",
-  # Multi-user auth
+  # Vault (AES-256-GCM)
   "cryptography",
   "httpx",
   "ollama>=0.6.1",
@@ -58,9 +58,6 @@ dev = [
 
 [project.scripts]
 learning = "learning.cli:main"
-apikeys = "auth.cli:main"
-connections = "auth.connections_cli:main"
-setup-auth = "scripts.setup_multi_auth:main"
 
 [build-system]
 requires = ["setuptools"]
@@ -104,7 +101,7 @@ markers = [
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
-source = ["app", "auth", "config", "db", "learning", "skills", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context", "mapepire", "agents.tools.ibmi"]
+source = ["app", "auth", "config", "db", "vault", "learning", "skills", "parse_mcp_tools", "agents.utils.context", "agents.utils.web_context", "mapepire", "agents.tools.ibmi"]
 omit = [
   "*/__init__.py",
   "*/_archive/*",
