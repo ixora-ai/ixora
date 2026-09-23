@@ -1,0 +1,664 @@
+"""Stored IBM i sign-ons: one system, one user profile, its password (in the
+vault), JDBC options, and a pinned TLS certificate, owned by a principal.
+
+Trust on first use: :meth:`ConnectionsService.probe_certificate` shows the
+certificate the Mapepire daemon presents; the caller confirms it and passes its
+fingerprint to :meth:`~ConnectionsService.add`, which signs on through that pin
+before anything is stored. Every job opened on a connection afterwards checks
+the same pin before sending the password.
+
+The password is sealed in the vault (kind ``connection.password``, named by the
+connection id) bound to the host, port, and user, and revealed with the
+connection row's own copy of them: an edit to the row that redirects the
+password to another system makes it fail to decrypt.
+
+Synchronous methods that sign on or close pools run the Mapepire coroutines on
+the application's event loop (where the pools live) when called from a request
+worker thread, and on a fresh loop otherwise. Do not call them from a coroutine.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import builtins
+import re
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from functools import cache
+from typing import Any, Literal, TypeVar, cast, get_args
+from uuid import UUID, uuid4
+
+import anyio
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from pydantic import SecretStr
+from sqlalchemy import ColumnElement, Row, delete, func, insert, select, update
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
+
+from auth.context import current_principal
+from auth.principals import Principal
+from connections.signon import SignOn, sign_on
+from db.engine import get_engine
+from db.tables import connections, principals
+from mapepire import (
+    DaemonServer,
+    MapepireCertificateError,
+    MapepireError,
+    certificate_fingerprint,
+    close_pool,
+    fetch_certificate,
+    get_pool,
+)
+from vault import Vault, get_vault
+
+Access = Literal["read only", "read call", "all"]
+ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
+DEFAULT_ACCESS: Access = "read call"
+DEFAULT_PORT = 8076
+PASSWORD_KIND = "connection.password"
+
+_NAME = re.compile(r"[A-Za-z0-9_$#@][A-Za-z0-9_$#@.-]{0,63}")
+_USER = re.compile(r"[A-Z$#@][A-Z0-9$#@_]{0,9}")
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+class ConnectionsError(Exception):
+    """Base of the connection errors below."""
+
+
+class InvalidConnection(ConnectionsError, ValueError):
+    """A host, user, name, fingerprint, or JDBC option is not acceptable (HTTP 422)."""
+
+
+class ConnectionNotFound(ConnectionsError):
+    """No connection matches the reference (HTTP 404)."""
+
+
+class ConnectionNameTaken(ConnectionsError):
+    """The owner already has a connection with that name (HTTP 409)."""
+
+
+class ConnectionInUse(ConnectionsError):
+    """Agents are bound to the connection (HTTP 409 ``{"agents": [...]}``)."""
+
+    def __init__(self, agent_ids: Sequence[str]) -> None:
+        self.agent_ids = list(agent_ids)
+        super().__init__(
+            f"Connection is bound to agent(s): {', '.join(self.agent_ids)}"
+        )
+
+
+class SignOnFailed(ConnectionsError):
+    """The sign-on did not complete: the daemon could not be reached, the IBM i
+    refused the credentials, or the profile could not be read (HTTP 400
+    ``signon_failed``). The message is the daemon's, never the password."""
+
+
+class CertificateMismatch(ConnectionsError):
+    """The daemon's certificate is not the pinned one (HTTP 400)."""
+
+    def __init__(self, expected: str, actual: str | None) -> None:
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"TLS certificate changed: pinned {expected}, "
+            f"presented {actual or 'no certificate'}"
+        )
+
+
+@dataclass(frozen=True)
+class CertificateInfo:
+    """What the daemon presented, for the user to confirm before trusting it."""
+
+    fingerprint: str  # "sha256:<hex>"
+    subject: str
+    issuer: str
+    not_after: datetime
+    self_signed: bool
+
+
+@dataclass(frozen=True)
+class Connection:
+    """A connection as callers may see it: no secrets."""
+
+    id: UUID
+    owner: str
+    name: str
+    host: str
+    port: int
+    user: str
+    system_name: str | None
+    release: str | None
+    special_authorities: list[str]
+    group_profile: str | None
+    options: dict[str, str]
+    tls_fingerprint: str
+    credential_version: int
+    created_at: datetime
+    updated_at: datetime
+    last_checked_at: datetime | None
+    last_used_at: datetime | None
+
+    @property
+    def access(self) -> str:
+        return self.options["access"]
+
+
+@dataclass(frozen=True)
+class ConnectionTarget:
+    """What the toolkit needs to run one call on a connection."""
+
+    connection_id: UUID
+    name: str
+    user: str
+    system_name: str | None
+    server: DaemonServer  # pinned; the password inside is a SecretStr
+    jdbc_options: dict[str, str]  # always includes "access"
+    access: Access
+    pool_key: str  # f"conn:{id}:v{credential_version}"
+
+
+# ---------------------------------------------------------------------------
+# Input rules
+# ---------------------------------------------------------------------------
+
+
+def normalize_host(host: str) -> str:
+    host = host.strip()
+    if not host or any(ch.isspace() or ch in "/?#@" for ch in host):
+        raise InvalidConnection(f"Not a host name or address: {host!r}")
+    return host
+
+
+def normalize_port(port: int) -> int:
+    if not 1 <= port <= 65535:
+        raise InvalidConnection(f"Not a port number: {port}")
+    return port
+
+
+def normalize_user(user: str) -> str:
+    """The IBM i user profile name, upper case."""
+    profile = user.strip().upper()
+    if not _USER.fullmatch(profile):
+        raise InvalidConnection(
+            f"Not an IBM i user profile name: {user!r} (up to 10 characters: "
+            "letters, digits, $ # @ _)"
+        )
+    return profile
+
+
+def validate_name(name: str) -> str:
+    """A connection name: no ``/`` (it separates ``<owner>/<name>``) and not an id."""
+    if not _NAME.fullmatch(name) or _is_uuid(name):
+        raise InvalidConnection(
+            f"Not a connection name: {name!r} (up to 64 characters: letters, "
+            "digits, _ $ # @ . -)"
+        )
+    return name
+
+
+def normalize_fingerprint(value: str) -> str:
+    """``sha256:<hex>`` in lower case, from that form, colon-separated hex, or bare hex."""
+    digits = value.strip().lower().removeprefix("sha256:").replace(":", "")
+    if not _SHA256_HEX.fullmatch(digits):
+        raise InvalidConnection(
+            "A certificate fingerprint is sha256:<64 hex digits>, as "
+            "POST /connections/probe returns it"
+        )
+    return "sha256:" + digits
+
+
+def merged_options(
+    current: Mapping[str, str],
+    changes: Mapping[str, str] | None = None,
+    unset: Sequence[str] = (),
+) -> dict[str, str]:
+    """``current`` with ``unset`` removed and ``changes`` applied.
+
+    ``access`` is always present: unsetting it restores ``read call``.
+    """
+    options = {key: value for key, value in current.items() if key not in unset}
+    options.update(changes or {})
+    options.setdefault("access", DEFAULT_ACCESS)
+    for key, value in options.items():
+        if not key.strip() or any(ch in key + value for ch in ";="):
+            raise InvalidConnection(
+                f"JDBC option {key!r}: the key must not be empty, and neither "
+                "key nor value may contain ';' or '='"
+            )
+    if options["access"] not in ACCESS_LEVELS:
+        raise InvalidConnection(
+            f"access must be one of {', '.join(repr(a) for a in ACCESS_LEVELS)}"
+        )
+    return options
+
+
+def certificate_info(der: bytes) -> CertificateInfo:
+    """Read a DER certificate for a person to decide whether to trust it."""
+    try:
+        cert = x509.load_der_x509_certificate(der)
+    except ValueError as exc:
+        raise SignOnFailed(f"The daemon's certificate cannot be read: {exc}") from None
+    try:
+        cert.verify_directly_issued_by(cert)
+        self_signed = True
+    except (ValueError, TypeError, InvalidSignature):
+        self_signed = False
+    return CertificateInfo(
+        fingerprint=certificate_fingerprint(der),
+        subject=cert.subject.rfc4514_string(),
+        issuer=cert.issuer.rfc4514_string(),
+        not_after=cert.not_valid_after_utc,
+        self_signed=self_signed,
+    )
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Plumbing
+# ---------------------------------------------------------------------------
+
+T = TypeVar("T")
+
+
+def _run(fn: Callable[..., Coroutine[Any, Any, T]], *args: Any) -> T:
+    """Run ``fn(*args)`` to completion from synchronous code.
+
+    From a request's worker thread it runs on the application's event loop,
+    which owns the Mapepire pools; elsewhere (scripts, tests) on a new loop.
+    ``anyio`` decides which before calling ``fn``.
+    """
+    try:
+        return anyio.from_thread.run(fn, *args)
+    except anyio.NoEventLoopError:
+        return asyncio.run(fn(*args))
+
+
+def _pool_key(connection_id: UUID, version: int) -> str:
+    return f"conn:{connection_id}:v{version}"
+
+
+def _bound(row: Row[Any]) -> dict[str, Any]:
+    """The fields the password is sealed to, from the connection row."""
+    return {"host": row.host, "port": row.port, "user": row.user_profile}
+
+
+def _server(row: Row[Any], password: SecretStr, fingerprint: str) -> DaemonServer:
+    return DaemonServer(
+        host=row.host,
+        port=row.port,
+        user=row.user_profile,
+        password=password,
+        fingerprint=fingerprint,
+    )
+
+
+def _profile(info: SignOn) -> dict[str, Any]:
+    """Column values the sign-on refreshes."""
+    return {
+        "system_name": info.system_name,
+        "release": info.release,
+        "special_authorities": info.special_authorities,
+        "group_profile": info.group_profile,
+        "last_checked_at": func.now(),
+    }
+
+
+def _violates(exc: IntegrityError, constraint: str) -> bool:
+    diag = getattr(exc.orig, "diag", None)
+    return getattr(diag, "constraint_name", None) == constraint
+
+
+def _to_connection(row: Row[Any]) -> Connection:
+    return Connection(
+        id=row.id,
+        owner=row.owner,
+        name=row.name,
+        host=row.host,
+        port=row.port,
+        user=row.user_profile,
+        system_name=row.system_name,
+        release=row.release,
+        special_authorities=list(row.special_authorities),
+        group_profile=row.group_profile,
+        options=dict(row.options),
+        tls_fingerprint=row.tls_fingerprint,
+        credential_version=row.credential_version,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        last_checked_at=row.last_checked_at,
+        last_used_at=row.last_used_at,
+    )
+
+
+_ROWS = select(connections, principals.c.name.label("owner")).join(
+    principals, connections.c.owner_id == principals.c.id
+)
+
+
+def _matching(owner: Principal, ref: str) -> ColumnElement[bool]:
+    """The rows ``ref`` names for ``owner``: a name or id of the caller's own,
+    or ``<owner>/<name>``. Admins reach every owner's rows."""
+    clause: ColumnElement[bool]
+    if "/" in ref:
+        owner_name, name = ref.split("/", 1)
+        clause = (principals.c.name == owner_name) & (connections.c.name == name)
+    elif _is_uuid(ref):
+        clause = connections.c.id == UUID(ref)
+    else:
+        return (connections.c.owner_id == owner.id) & (connections.c.name == ref)
+    return clause if owner.is_admin else clause & (connections.c.owner_id == owner.id)
+
+
+# ---------------------------------------------------------------------------
+# Service
+# ---------------------------------------------------------------------------
+
+
+class ConnectionsService:
+    def __init__(
+        self, engine: Engine | None = None, vault: Vault | None = None
+    ) -> None:
+        self._engine = engine
+        self._vault = vault
+        # connection id → the target built for its current credential version
+        self._targets: dict[UUID, ConnectionTarget] = {}
+
+    def _db(self) -> Engine:
+        return self._engine or get_engine()
+
+    def _secrets(self) -> Vault:
+        return self._vault or get_vault()
+
+    def _row(self, where: ColumnElement[bool]) -> Row[Any] | None:
+        with self._db().connect() as db:
+            return db.execute(_ROWS.where(where)).one_or_none()
+
+    def _find(self, owner: Principal, ref: str) -> Row[Any]:
+        row = self._row(_matching(owner, ref))
+        if row is None:
+            raise ConnectionNotFound(f"Connection '{ref}' not found")
+        return row
+
+    def _by_id(self, connection_id: UUID) -> Row[Any]:
+        row = self._row(connections.c.id == connection_id)
+        if row is None:
+            raise ConnectionNotFound(f"Connection '{connection_id}' not found")
+        return row
+
+    def _reveal(
+        self,
+        row: Row[Any],
+        *,
+        purpose: str,
+        actor: str | None,
+        agent_id: str | None = None,
+        run_id: str | None = None,
+    ) -> SecretStr:
+        return self._secrets().reveal(
+            row.password_secret_id,
+            purpose=purpose,
+            actor=actor,
+            agent_id=agent_id,
+            run_id=run_id,
+            bound=_bound(row),
+        )
+
+    @staticmethod
+    def _sign_on(server: DaemonServer, options: dict[str, str]) -> SignOn:
+        try:
+            return _run(sign_on, server, options)
+        except MapepireCertificateError as exc:
+            raise CertificateMismatch(exc.expected, exc.actual) from None
+        except MapepireError as exc:
+            raise SignOnFailed(f"Sign-on failed: {exc}") from None
+
+    def _retire(self, connection_id: UUID, version: int) -> None:
+        """Forget the target of ``version`` and close its pool."""
+        self._targets.pop(connection_id, None)
+        _run(close_pool, _pool_key(connection_id, version))
+
+    # -- public API ----------------------------------------------------------
+
+    def probe_certificate(self, host: str, port: int = DEFAULT_PORT) -> CertificateInfo:
+        """The certificate the Mapepire daemon at ``host:port`` presents, unverified."""
+        host, port = normalize_host(host), normalize_port(port)
+        try:
+            der = fetch_certificate(host, port)
+        except MapepireError as exc:
+            raise SignOnFailed(str(exc)) from None
+        return certificate_info(der)
+
+    def add(
+        self,
+        owner: Principal,
+        *,
+        host: str,
+        user: str,
+        password: SecretStr,
+        fingerprint: str,
+        port: int = DEFAULT_PORT,
+        name: str | None = None,
+        options: Mapping[str, str] | None = None,
+    ) -> Connection:
+        """Sign on through the pinned certificate, then store the connection.
+
+        The default name is ``<user>@<system>``, as the IBM i reports its name.
+        """
+        host, port = normalize_host(host), normalize_port(port)
+        user = normalize_user(user)
+        pin = normalize_fingerprint(fingerprint)
+        jdbc_options = merged_options({}, options)
+        if name is not None:
+            validate_name(name)
+        vault = self._secrets()  # unavailable: refuse before signing on
+        server = DaemonServer(
+            host=host, port=port, user=user, password=password, fingerprint=pin
+        )
+        info = self._sign_on(server, jdbc_options)
+        name = name or validate_name(f"{user.lower()}@{info.system_name.lower()}")
+
+        connection_id = uuid4()
+        try:
+            with self._db().begin() as tx:
+                secret = vault.put(
+                    owner_id=owner.id,
+                    kind=PASSWORD_KIND,
+                    # The id, not the name: renaming must not change the
+                    # ciphertext's associated data.
+                    name=str(connection_id),
+                    value=password,
+                    bound={"host": host, "port": port, "user": user},
+                    actor=owner.name,
+                    conn=tx,
+                )
+                tx.execute(
+                    insert(connections).values(
+                        id=connection_id,
+                        owner_id=owner.id,
+                        name=name,
+                        host=host,
+                        port=port,
+                        user_profile=user,
+                        options=jdbc_options,
+                        tls_fingerprint=pin,
+                        password_secret_id=secret.id,
+                        **_profile(info),
+                    )
+                )
+        except IntegrityError as exc:
+            if _violates(exc, "connections_owner_name_key"):
+                raise ConnectionNameTaken(
+                    f"You already have a connection named '{name}'"
+                ) from None
+            raise
+        return _to_connection(self._by_id(connection_id))
+
+    def list(
+        self, owner: Principal, *, all_owners: bool = False
+    ) -> builtins.list[Connection]:
+        """The owner's connections; with ``all_owners``, everyone's (callers
+        check the admin role)."""
+        query = _ROWS.order_by(principals.c.name, connections.c.name)
+        if not all_owners:
+            query = query.where(connections.c.owner_id == owner.id)
+        with self._db().connect() as db:
+            return [_to_connection(row) for row in db.execute(query)]
+
+    def get(self, owner: Principal, ref: str) -> Connection:
+        """``ref`` is a name or id of the owner's; admins may pass ``<owner>/<name>``."""
+        return _to_connection(self._find(owner, ref))
+
+    def check(self, owner: Principal, ref: str) -> Connection:
+        """Sign on again with the stored password; refresh what the IBM i reports."""
+        row = self._find(owner, ref)
+        password = self._reveal(row, purpose="connection.check", actor=owner.name)
+        info = self._sign_on(
+            _server(row, password, row.tls_fingerprint), dict(row.options)
+        )
+        with self._db().begin() as tx:
+            tx.execute(
+                update(connections)
+                .where(connections.c.id == row.id)
+                # A check changes nothing the owner set: keep updated_at.
+                .values(updated_at=connections.c.updated_at, **_profile(info))
+            )
+        return _to_connection(self._by_id(row.id))
+
+    def update(
+        self,
+        owner: Principal,
+        ref: str,
+        *,
+        password: SecretStr | None = None,
+        options: Mapping[str, str] | None = None,
+        unset_options: Sequence[str] = (),
+        fingerprint: str | None = None,
+    ) -> Connection:
+        """Change the stored password, JDBC options, or pinned certificate.
+
+        The stored password must still decrypt, and the new settings sign on
+        before they are stored. Every change alters how jobs are opened, so it
+        bumps ``credential_version`` (the pool key) and closes the pool of the
+        old version.
+        """
+        row = self._find(owner, ref)
+        jdbc_options = merged_options(row.options, options, unset_options)
+        pin = (
+            row.tls_fingerprint
+            if fingerprint is None
+            else normalize_fingerprint(fingerprint)
+        )
+        if (
+            password is None
+            and jdbc_options == row.options
+            and pin == row.tls_fingerprint
+        ):
+            return _to_connection(row)
+        # Also when a new password is given: a row edited outside ixora fails
+        # here, before the new password is sent to where the row now points.
+        current = self._reveal(row, purpose="connection.update", actor=owner.name)
+        info = self._sign_on(_server(row, password or current, pin), jdbc_options)
+
+        with self._db().begin() as tx:
+            if password is not None:
+                self._secrets().put(
+                    owner_id=row.owner_id,
+                    kind=PASSWORD_KIND,
+                    name=str(row.id),
+                    value=password,
+                    bound=_bound(row),
+                    secret_id=row.password_secret_id,
+                    actor=owner.name,
+                    conn=tx,
+                )
+            version = tx.execute(
+                update(connections)
+                .where(connections.c.id == row.id)
+                .values(
+                    options=jdbc_options,
+                    tls_fingerprint=pin,
+                    credential_version=connections.c.credential_version + 1,
+                    **_profile(info),
+                )
+                .returning(connections.c.credential_version)
+            ).scalar_one()
+        self._retire(row.id, version - 1)
+        return _to_connection(self._by_id(row.id))
+
+    def remove(self, owner: Principal, ref: str) -> None:
+        """Delete the connection and its stored password; refused while bound."""
+        from runtime.bindings import get_bindings_service
+
+        row = self._find(owner, ref)
+        agents = get_bindings_service().agents_bound_to(row.id)
+        if agents:
+            raise ConnectionInUse(agents)
+        with self._db().begin() as tx:
+            # The row references the secret: it goes first.
+            tx.execute(delete(connections).where(connections.c.id == row.id))
+            self._secrets().delete(row.password_secret_id, actor=owner.name, conn=tx)
+        self._retire(row.id, row.credential_version)
+
+    def target(
+        self,
+        connection_id: UUID,
+        *,
+        agent_id: str | None = None,
+        run_id: str | None = None,
+    ) -> ConnectionTarget:
+        """How to run a call on the connection: pinned server, password, options.
+
+        Cached per credential version; building one reveals the password, which
+        the vault audits with ``agent_id`` and ``run_id``.
+        """
+        row = self._by_id(connection_id)
+        pool_key = _pool_key(row.id, row.credential_version)
+        cached = self._targets.get(row.id)
+        if cached is not None and cached.pool_key == pool_key:
+            return cached
+        principal = current_principal.get()
+        password = self._reveal(
+            row,
+            purpose="tool.call",
+            actor=principal.name if principal else None,
+            agent_id=agent_id,
+            run_id=run_id,
+        )
+        target = ConnectionTarget(
+            connection_id=row.id,
+            name=row.name,
+            user=row.user_profile,
+            system_name=row.system_name,
+            server=_server(row, password, row.tls_fingerprint),
+            jdbc_options=dict(row.options),
+            access=cast(Access, row.options["access"]),
+            pool_key=pool_key,
+        )
+        self._targets[row.id] = target
+        return target
+
+    async def query(
+        self, target: ConnectionTarget, sql: str, params: Sequence[Any] = ()
+    ) -> builtins.list[dict[str, Any]]:
+        """Run one statement on the connection's pool; rows as dicts."""
+        pool = get_pool(
+            target.server, jdbc_options=target.jdbc_options, key=target.pool_key
+        )
+        result = await pool.execute(sql, list(params) or None)
+        return [dict(row) for row in result.data]
+
+
+@cache
+def get_connections_service() -> ConnectionsService:
+    """The process service (it caches connection targets)."""
+    return ConnectionsService()

@@ -1,0 +1,199 @@
+"""``/connections`` routes: stored IBM i sign-ons.
+
+Every route needs a principal. Members see and change their own connections;
+admins also reach others' as ``<owner>/<name>`` and list everyone's with
+``?all=true``. Passwords go in and never come out.
+
+Refusals answer ``{"detail", "error_id"}`` plus ``agents`` (in use) or
+``expected``/``actual`` (certificate mismatch).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from auth.dependencies import current_principal
+from auth.principals import Principal
+from connections.service import (
+    DEFAULT_PORT,
+    CertificateInfo,
+    CertificateMismatch,
+    Connection,
+    ConnectionInUse,
+    ConnectionNameTaken,
+    ConnectionNotFound,
+    InvalidConnection,
+    SignOnFailed,
+    get_connections_service,
+)
+from runtime import bindings
+from vault import VaultUnavailable
+
+_REFUSALS: dict[type[Exception], tuple[int, str]] = {
+    InvalidConnection: (422, "invalid_connection"),
+    ConnectionNotFound: (404, "connection_not_found"),
+    ConnectionNameTaken: (409, "connection_name_taken"),
+    ConnectionInUse: (409, "connection_in_use"),
+    SignOnFailed: (400, "signon_failed"),
+    CertificateMismatch: (400, "certificate_mismatch"),
+    VaultUnavailable: (503, "vault_unavailable"),
+}
+
+
+def _refusal(exc: Exception) -> JSONResponse:
+    status, error_id = _REFUSALS[type(exc)]
+    body: dict[str, Any] = {"detail": str(exc), "error_id": error_id}
+    if isinstance(exc, ConnectionInUse):
+        body["agents"] = exc.agent_ids
+    elif isinstance(exc, CertificateMismatch):
+        body |= {"expected": exc.expected, "actual": exc.actual}
+    return JSONResponse(status_code=status, content=body)
+
+
+class _ConnectionsRoute(APIRoute):
+    """Answers the service's refusals with their status and body."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def route_handler(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except tuple(_REFUSALS) as exc:
+                return _refusal(exc)
+
+        return route_handler
+
+
+connections_router = APIRouter(
+    prefix="/connections",
+    tags=["connections"],
+    route_class=_ConnectionsRoute,
+    dependencies=[Depends(current_principal)],
+)
+
+
+class ProbeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: str
+    port: int = DEFAULT_PORT
+
+
+class AddBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: str
+    port: int = DEFAULT_PORT
+    user: str
+    password: SecretStr = Field(min_length=1)
+    fingerprint: str
+    name: str | None = None
+    options: dict[str, str] | None = None
+
+
+class UpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: SecretStr | None = Field(default=None, min_length=1)
+    options: dict[str, str] | None = None
+    unset_options: list[str] = []
+    fingerprint: str | None = None
+
+
+@dataclass(frozen=True)
+class BoundConnection(Connection):
+    """A connection and the agents whose profile slots it fills."""
+
+    bound_agents: list[str]
+
+
+def _with_agents(conn: Connection) -> BoundConnection:
+    agents = bindings.get_bindings_service().agents_bound_to(conn.id)
+    return BoundConnection(**asdict(conn), bound_agents=agents)
+
+
+@connections_router.post("/probe", response_model=CertificateInfo)
+def probe_certificate(body: ProbeBody) -> CertificateInfo:
+    """The TLS certificate the host's Mapepire daemon presents, to confirm
+    before ``POST /connections`` pins it."""
+    return get_connections_service().probe_certificate(body.host, body.port)
+
+
+@connections_router.post("", status_code=201, response_model=Connection)
+def add_connection(
+    body: AddBody, principal: Principal = Depends(current_principal)
+) -> Connection:
+    """Sign on through the pinned certificate and store the connection."""
+    return get_connections_service().add(
+        principal,
+        host=body.host,
+        port=body.port,
+        user=body.user,
+        password=body.password,
+        fingerprint=body.fingerprint,
+        name=body.name,
+        options=body.options,
+    )
+
+
+@connections_router.get("", response_model=list[BoundConnection])
+def list_connections(
+    all_owners: bool = Query(False, alias="all"),
+    principal: Principal = Depends(current_principal),
+) -> list[BoundConnection]:
+    if all_owners and not principal.is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Admin role required to list every owner's connections",
+        )
+    service = get_connections_service()
+    return [
+        _with_agents(conn) for conn in service.list(principal, all_owners=all_owners)
+    ]
+
+
+@connections_router.post("/{ref:path}/check", response_model=Connection)
+def check_connection(
+    ref: str, principal: Principal = Depends(current_principal)
+) -> Connection:
+    """Sign on again; refresh the release, special authorities, and group profile."""
+    return get_connections_service().check(principal, ref)
+
+
+@connections_router.get("/{ref:path}", response_model=BoundConnection)
+def get_connection(
+    ref: str, principal: Principal = Depends(current_principal)
+) -> BoundConnection:
+    return _with_agents(get_connections_service().get(principal, ref))
+
+
+@connections_router.patch("/{ref:path}", response_model=Connection)
+def update_connection(
+    ref: str, body: UpdateBody, principal: Principal = Depends(current_principal)
+) -> Connection:
+    """Change the stored password, JDBC options, or pinned certificate."""
+    return get_connections_service().update(
+        principal,
+        ref,
+        password=body.password,
+        options=body.options,
+        unset_options=body.unset_options,
+        fingerprint=body.fingerprint,
+    )
+
+
+@connections_router.delete("/{ref:path}", status_code=204)
+def remove_connection(
+    ref: str, principal: Principal = Depends(current_principal)
+) -> Response:
+    """Delete the connection and its stored password; 409 while agents are bound."""
+    get_connections_service().remove(principal, ref)
+    return Response(status_code=204)

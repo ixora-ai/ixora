@@ -1,0 +1,272 @@
+"""TLS certificate pinning in the Mapepire client, against a local TLS daemon.
+
+The daemon serves ``wss://`` with a self-signed certificate made per test
+session and records the ``Authorization`` header of every upgrade request, so
+each test can show whether credentials left the client. A pin that does not
+match must stop the connection after the TLS handshake and before the upgrade.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import hashlib
+import ipaddress
+import json
+import socket
+import ssl
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from websockets.asyncio.server import ServerConnection, serve
+
+from mapepire import (
+    DaemonServer,
+    MapepireCertificateError,
+    MapepireConnection,
+    MapepireConnectionError,
+    MapepirePool,
+    certificate_fingerprint,
+    fetch_certificate,
+)
+
+WRONG_PIN = "sha256:" + "0" * 64
+
+
+@dataclass(frozen=True)
+class SelfSigned:
+    der: bytes
+    certfile: Path
+    keyfile: Path
+
+    @property
+    def pin(self) -> str:
+        return "sha256:" + hashlib.sha256(self.der).hexdigest()
+
+
+@pytest.fixture(scope="session")
+def self_signed(tmp_path_factory: pytest.TempPathFactory) -> SelfSigned:
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mapepire.test")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+            ),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    folder = tmp_path_factory.mktemp("tls")
+    certfile, keyfile = folder / "cert.pem", folder / "key.pem"
+    certfile.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    keyfile.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return SelfSigned(cert.public_bytes(serialization.Encoding.DER), certfile, keyfile)
+
+
+@dataclass
+class Daemon:
+    """Answers ``connect`` with a job and any statement with one row."""
+
+    port: int = 0
+    upgrades: list[str | None] = field(default_factory=list)
+
+    def process_request(self, ws: ServerConnection, request: Any) -> None:
+        self.upgrades.append(request.headers.get("Authorization"))
+
+    async def handler(self, ws: ServerConnection) -> None:
+        async for raw in ws:
+            msg = json.loads(raw)
+            if msg["type"] == "exit":
+                return
+            reply: dict[str, Any] = {"id": msg["id"], "success": True}
+            if msg["type"] == "connect":
+                reply["job"] = "1/QUSER/QZDASOINIT"
+            else:
+                reply |= {"has_results": True, "data": [{"N": 1}], "is_done": True}
+            await ws.send(json.dumps(reply))
+
+
+async def _serve(ssl_context: ssl.SSLContext | None) -> AsyncIterator[Daemon]:
+    daemon = Daemon()
+    async with serve(
+        daemon.handler,
+        "127.0.0.1",
+        0,
+        ssl=ssl_context,
+        process_request=daemon.process_request,
+    ) as server:
+        daemon.port = next(iter(server.sockets)).getsockname()[1]
+        yield daemon
+
+
+@pytest.fixture
+async def tls_daemon(self_signed: SelfSigned) -> AsyncIterator[Daemon]:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(self_signed.certfile, self_signed.keyfile)
+    async for daemon in _serve(ctx):
+        yield daemon
+
+
+@pytest.fixture
+async def plain_daemon() -> AsyncIterator[Daemon]:
+    async for daemon in _serve(None):
+        yield daemon
+
+
+def _server(daemon: Daemon, pin: str | None, **kwargs: Any) -> DaemonServer:
+    return DaemonServer(
+        host="127.0.0.1",
+        port=daemon.port,
+        user="alice",
+        password="s3cret",
+        fingerprint=pin,
+        **kwargs,
+    )
+
+
+async def test_fetch_certificate_returns_what_the_daemon_presents(
+    tls_daemon: Daemon, self_signed: SelfSigned
+) -> None:
+    # Blocking, as in production (a request worker thread): off the daemon's loop.
+    der = await asyncio.to_thread(fetch_certificate, "127.0.0.1", tls_daemon.port)
+
+    assert der == self_signed.der
+    assert certificate_fingerprint(der) == self_signed.pin
+    assert tls_daemon.upgrades == []  # a probe sends nothing past the handshake
+
+
+async def test_matching_pin_connects(
+    tls_daemon: Daemon, self_signed: SelfSigned
+) -> None:
+    async with MapepireConnection(_server(tls_daemon, self_signed.pin)) as conn:
+        assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
+
+    assert len(tls_daemon.upgrades) == 1
+    assert tls_daemon.upgrades[0] is not None
+    assert tls_daemon.upgrades[0].startswith("Basic ")
+
+
+async def test_wrong_pin_stops_before_the_credentials_are_sent(
+    tls_daemon: Daemon, self_signed: SelfSigned
+) -> None:
+    conn = MapepireConnection(_server(tls_daemon, WRONG_PIN))
+
+    with pytest.raises(MapepireCertificateError) as info:
+        await conn.connect()
+
+    assert isinstance(info.value, MapepireConnectionError)
+    assert info.value.expected == WRONG_PIN
+    assert info.value.actual == self_signed.pin
+    assert self_signed.pin in str(info.value)
+    assert tls_daemon.upgrades == []
+    assert conn.closed
+
+
+async def test_pin_on_a_plain_socket_is_refused(plain_daemon: Daemon) -> None:
+    server = _server(plain_daemon, WRONG_PIN, tls=False)
+
+    with pytest.raises(MapepireCertificateError) as info:
+        await MapepireConnection(server).connect()
+
+    assert info.value.actual is None
+    assert "no certificate" in str(info.value)
+    assert plain_daemon.upgrades == []
+
+
+async def test_pool_opens_jobs_through_the_pin(
+    tls_daemon: Daemon, self_signed: SelfSigned
+) -> None:
+    good = MapepirePool(_server(tls_daemon, self_signed.pin), max_size=1)
+    assert (await good.execute("VALUES 1")).data == [{"N": 1}]
+    await good.close()
+
+    bad = MapepirePool(_server(tls_daemon, WRONG_PIN), max_size=1)
+    with pytest.raises(MapepireCertificateError):
+        await bad.execute("VALUES 1")
+    assert bad.size == 0
+    await bad.close()
+    assert len(tls_daemon.upgrades) == 1
+
+
+async def test_without_a_pin_verification_follows_ignore_unauthorized(
+    tls_daemon: Daemon,
+) -> None:
+    """The self-signed certificate fails CA verification when it is asked for."""
+    with pytest.raises(MapepireConnectionError) as info:
+        await MapepireConnection(
+            _server(tls_daemon, None, ignore_unauthorized=False)
+        ).connect()
+    assert not isinstance(info.value, MapepireCertificateError)
+    assert tls_daemon.upgrades == []
+
+
+def test_pinned_context_replaces_ca_and_hostname_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded: list[str | None] = []
+    monkeypatch.setattr(
+        ssl.SSLContext,
+        "load_verify_locations",
+        lambda self, cafile=None, capath=None, cadata=None: loaded.append(cadata),
+    )
+    server = DaemonServer(
+        host="h",
+        user="u",
+        password="p",
+        fingerprint=WRONG_PIN,
+        ca="PEM",
+        ignore_unauthorized=False,
+    )
+
+    ctx = server.ssl_context()
+
+    assert ctx is not None
+    assert ctx.verify_mode == ssl.CERT_NONE
+    assert not ctx.check_hostname
+    assert loaded == []
+
+
+def test_pool_identity_includes_the_pin() -> None:
+    plain = DaemonServer(host="h", user="u", password="p")
+    pinned = DaemonServer(host="h", user="u", password="p", fingerprint=WRONG_PIN)
+
+    assert plain.key() != pinned.key()
+    assert plain.key().split("#")[0] == pinned.key().split("#")[0] == "u@h:8076"
+
+
+def test_fetch_certificate_from_a_closed_port_is_a_connection_error() -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    with pytest.raises(MapepireConnectionError, match=f"127.0.0.1:{port}"):
+        fetch_certificate("127.0.0.1", port, timeout=2.0)
+
+
+async def test_fetch_certificate_from_a_plain_socket_is_a_connection_error(
+    plain_daemon: Daemon,
+) -> None:
+    with pytest.raises(MapepireConnectionError):
+        await asyncio.to_thread(fetch_certificate, "127.0.0.1", plain_daemon.port)

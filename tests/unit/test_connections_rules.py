@@ -1,0 +1,148 @@
+"""Input rules and certificate reading for stored connections (no database)."""
+
+from __future__ import annotations
+
+import datetime as dt
+from uuid import uuid4
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from connections.service import (
+    InvalidConnection,
+    SignOnFailed,
+    certificate_info,
+    merged_options,
+    normalize_fingerprint,
+    normalize_host,
+    normalize_port,
+    normalize_user,
+    validate_name,
+)
+from mapepire import certificate_fingerprint
+
+HEX = "ab" * 32
+
+
+@pytest.mark.parametrize(
+    "value",
+    [f"sha256:{HEX}", HEX.upper(), ":".join(HEX[i : i + 2] for i in range(0, 64, 2))],
+)
+def test_fingerprint_forms_normalize_to_one(value: str) -> None:
+    assert normalize_fingerprint(f"  {value} ") == f"sha256:{HEX}"
+
+
+@pytest.mark.parametrize(
+    "value", ["", "sha256:", "sha256:abc", "md5:" + HEX, HEX + "0"]
+)
+def test_malformed_fingerprints_are_refused(value: str) -> None:
+    with pytest.raises(InvalidConnection):
+        normalize_fingerprint(value)
+
+
+def test_user_profile_is_upper_cased_and_checked() -> None:
+    assert normalize_user(" ohinspect ") == "OHINSPECT"
+    assert normalize_user("$sys_1") == "$SYS_1"
+    for bad in ("", "1ADAM", "TOOLONGNAME1", "AD AM", "ADAM!"):
+        with pytest.raises(InvalidConnection):
+            normalize_user(bad)
+
+
+def test_names_exclude_the_owner_separator_and_ids() -> None:
+    assert validate_name("ohinspect@acmeprod") == "ohinspect@acmeprod"
+    assert validate_name("$sys_1@ihost.dev") == "$sys_1@ihost.dev"
+    for bad in ("", "adam/acme", "has space", "-flag", "x" * 65, str(uuid4())):
+        with pytest.raises(InvalidConnection):
+            validate_name(bad)
+
+
+def test_host_and_port() -> None:
+    assert normalize_host(" acmedev.example.com ") == "acmedev.example.com"
+    for bad in ("", "  ", "a b", "user@host", "https://host", "host/db"):
+        with pytest.raises(InvalidConnection):
+            normalize_host(bad)
+    assert normalize_port(8076) == 8076
+    for bad in (0, 65536, -1):
+        with pytest.raises(InvalidConnection):
+            normalize_port(bad)
+
+
+def test_options_always_carry_access() -> None:
+    assert merged_options({}) == {"access": "read call"}
+    assert merged_options({}, {"naming": "system"}) == {
+        "naming": "system",
+        "access": "read call",
+    }
+
+
+def test_options_merge_unset_and_reset_access() -> None:
+    current = {"access": "all", "naming": "system", "libraries": "ORDLIB"}
+
+    merged = merged_options(current, {"libraries": "ORDLIB,QGPL"}, ["naming", "access"])
+
+    assert merged == {"libraries": "ORDLIB,QGPL", "access": "read call"}
+    assert current["access"] == "all"  # the input is not mutated
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"access": "write"},
+        {"": "x"},
+        {" ": "x"},
+        {"libraries": "A;B"},
+        {"a=b": "c"},
+        {"naming": "sql=1"},
+    ],
+)
+def test_bad_options_are_refused(changes: dict[str, str]) -> None:
+    with pytest.raises(InvalidConnection):
+        merged_options({}, changes)
+
+
+def _certificate(*, self_signed: bool) -> bytes:
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "acmedev")])
+    issuer_key = key if self_signed else ec.generate_private_key(ec.SECP256R1())
+    issuer = (
+        subject
+        if self_signed
+        else x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ACME CA")])
+    )
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
+        .not_valid_after(dt.datetime(2027, 1, 1, tzinfo=dt.UTC))
+        .sign(issuer_key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.DER)
+
+
+def test_certificate_info_of_a_self_signed_certificate() -> None:
+    der = _certificate(self_signed=True)
+
+    info = certificate_info(der)
+
+    assert info.fingerprint == certificate_fingerprint(der)
+    assert info.subject == info.issuer == "CN=acmedev"
+    assert info.not_after == dt.datetime(2027, 1, 1, tzinfo=dt.UTC)
+    assert info.self_signed
+
+
+def test_certificate_info_of_a_ca_issued_certificate() -> None:
+    info = certificate_info(_certificate(self_signed=False))
+
+    assert info.issuer == "CN=ACME CA"
+    assert not info.self_signed
+
+
+def test_unreadable_certificate_is_a_sign_on_failure() -> None:
+    with pytest.raises(SignOnFailed):
+        certificate_info(b"not a certificate")

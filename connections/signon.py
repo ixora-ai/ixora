@@ -1,0 +1,81 @@
+"""Sign on to an IBM i as a connection's user and read who that is.
+
+One Mapepire job, one statement: the system name, the user, the release, the
+group profile, and which of the eight special authorities the user holds
+effectively (its own or through a group). Verified on IBM i 7.4.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from mapepire import DaemonServer, MapepireConnection
+
+SPECIAL_AUTHORITIES = (
+    "*ALLOBJ",
+    "*SECADM",
+    "*JOBCTL",
+    "*SPLCTL",
+    "*SAVSYS",
+    "*SERVICE",
+    "*AUDIT",
+    "*IOSYSCFG",
+)
+
+# USER_INFO_BASIC lists only the profiles the user may see; a user that cannot
+# see its own profile gets NULL, not an error.
+SIGN_ON_SQL = """
+SELECT CURRENT SERVER AS SYSTEM_NAME,
+       CURRENT USER AS USER_NAME,
+       E.OS_VERSION CONCAT '.' CONCAT E.OS_RELEASE AS RELEASE,
+       (SELECT U.GROUP_PROFILE_NAME
+          FROM QSYS2.USER_INFO_BASIC U
+         WHERE U.AUTHORIZATION_NAME = CURRENT USER) AS GROUP_PROFILE,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*ALLOBJ') AS ALLOBJ,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*SECADM') AS SECADM,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*JOBCTL') AS JOBCTL,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*SPLCTL') AS SPLCTL,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*SAVSYS') AS SAVSYS,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*SERVICE') AS SERVICE,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*AUDIT') AS AUDIT,
+       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*IOSYSCFG') AS IOSYSCFG
+  FROM SYSIBMADM.ENV_SYS_INFO E
+"""
+
+
+@dataclass(frozen=True)
+class SignOn:
+    """What the IBM i reports about the signed-on user."""
+
+    system_name: str
+    user: str
+    release: str | None
+    special_authorities: list[str]
+    group_profile: str | None
+
+
+def parse_sign_on(row: dict[str, Any]) -> SignOn:
+    """Read the one row :data:`SIGN_ON_SQL` returns."""
+    group = (row.get("GROUP_PROFILE") or "").strip()
+    return SignOn(
+        system_name=str(row["SYSTEM_NAME"]).strip(),
+        user=str(row["USER_NAME"]).strip(),
+        release=(row.get("RELEASE") or "").strip() or None,
+        special_authorities=[
+            name for name in SPECIAL_AUTHORITIES if row.get(name[1:]) == 1
+        ],
+        group_profile=None if group in ("", "*NONE") else group,
+    )
+
+
+async def sign_on(server: DaemonServer, jdbc_options: dict[str, str]) -> SignOn:
+    """Open one job as ``server.user`` with ``jdbc_options`` and read who it is.
+
+    Raises the :mod:`mapepire` errors as they come: a certificate that does not
+    match the pin, credentials the daemon rejects, a daemon that cannot be
+    reached, or a statement the release cannot run.
+    """
+    async with MapepireConnection(server, jdbc_options=jdbc_options) as conn:
+        result = await conn.query_all(SIGN_ON_SQL, max_rows=1)
+    return parse_sign_on(result.data[0])

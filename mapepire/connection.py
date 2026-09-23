@@ -6,11 +6,16 @@ server executes requests on a job sequentially, so concurrency comes from
 :class:`~mapepire.pool.MapepirePool` (N jobs), not from interleaving on one
 socket.
 
+A server with a ``fingerprint`` is pinned: once the TLS handshake completes,
+the SHA-256 of the daemon's certificate must equal the pin before the upgrade
+request — which carries the credentials — is sent.
+
 Failure model (every public method raises one of these, never a raw
 ``websockets`` exception):
 
 - :class:`MapepireConnectionError` — the transport failed (handshake, TCP,
-  socket closed mid-request). The connection is unusable afterwards.
+  socket closed mid-request, a certificate that does not match the pin). The
+  connection is unusable afterwards.
 - :class:`MapepireTimeoutError` — no response within the deadline. The server
   may still be running the statement, so the pool discards the connection.
 - :class:`MapepireQueryError` — the server answered ``success: false``
@@ -25,6 +30,7 @@ import hashlib
 import itertools
 import json
 import logging
+import socket
 import ssl
 import time
 from typing import Any
@@ -73,6 +79,22 @@ class MapepireAuthError(MapepireConnectionError):
     """
 
 
+class MapepireCertificateError(MapepireConnectionError):
+    """The daemon's TLS certificate is not the pinned one; no credentials were sent.
+
+    ``actual`` is ``None`` when the daemon presented no certificate at all
+    (a plain ``ws://`` socket).
+    """
+
+    def __init__(self, host: str, port: int, expected: str, actual: str | None) -> None:
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"TLS certificate of {host}:{port} does not match the pinned "
+            f"{expected}: it presented {actual or 'no certificate'}"
+        )
+
+
 class MapepireTimeoutError(MapepireError):
     """No response within the deadline; the job may still be busy."""
 
@@ -103,8 +125,13 @@ class DaemonServer(BaseModel):
     port: int = 8076
     user: str
     password: SecretStr
-    # Skip TLS certificate verification (self-signed daemons). ``ca`` is a PEM
-    # bundle to trust instead when verification is on.
+    # The daemon's certificate, pinned as ``sha256:<hex>`` of its DER form
+    # (see :func:`certificate_fingerprint`). When set it is the trust decision:
+    # it replaces CA and hostname verification.
+    fingerprint: str | None = None
+    # Without a pin: skip TLS certificate verification (self-signed daemons;
+    # tests only). ``ca`` is a PEM bundle to trust instead when verification
+    # is on.
     ignore_unauthorized: bool = True
     ca: str | None = None
     # The daemon serves ``ws://`` when started with MP_UNSECURE=true.
@@ -123,9 +150,14 @@ class DaemonServer(BaseModel):
         if not self.tls:
             return None
         ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
-        # A supplied CA bundle always wins: pinning a certificate and then
-        # skipping verification would silently accept any peer.
-        if self.ca:
+        if self.fingerprint:
+            # Verified against the pin once the handshake completes
+            # (:class:`MapepireConnection`), before any credential is sent.
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        # A supplied CA bundle wins over ``ignore_unauthorized``: trusting a CA
+        # and then skipping verification would silently accept any peer.
+        elif self.ca:
             ctx.load_verify_locations(cadata=self.ca)
         elif self.ignore_unauthorized:
             ctx.check_hostname = False
@@ -135,9 +167,57 @@ class DaemonServer(BaseModel):
     def key(self) -> str:
         """Stable identity for pool sharing — never logs the password."""
         digest = hashlib.sha256(
-            f"{self.host}:{self.port}:{self.user}:{self.password.get_secret_value()}".encode()
+            f"{self.host}:{self.port}:{self.user}:{self.password.get_secret_value()}"
+            f":{self.fingerprint or ''}".encode()
         ).hexdigest()[:16]
         return f"{self.user}@{self.host}:{self.port}#{digest}"
+
+
+def certificate_fingerprint(der: bytes) -> str:
+    """``sha256:<hex>`` of a DER-encoded certificate: the form a pin takes."""
+    return "sha256:" + hashlib.sha256(der).hexdigest()
+
+
+def fetch_certificate(host: str, port: int = 8076, *, timeout: float = 10.0) -> bytes:
+    """The DER certificate the daemon at ``host:port`` presents, unverified.
+
+    For trust on first use: the caller shows the certificate to a person, who
+    decides whether to pin its fingerprint. Nothing is sent after the TLS
+    handshake.
+    """
+    ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with (
+            socket.create_connection((host, port), timeout=timeout) as sock,
+            ctx.wrap_socket(sock, server_hostname=host) as tls,
+        ):
+            der = tls.getpeercert(binary_form=True)
+    except OSError as exc:  # also ssl.SSLError and socket timeouts
+        raise MapepireConnectionError(
+            f"TLS connect to {host}:{port} failed: {exc}"
+        ) from exc
+    if not der:
+        raise MapepireConnectionError(f"{host}:{port} presented no TLS certificate")
+    return der
+
+
+def _pinned_connection(host: str, port: int, pin: str) -> type[ClientConnection]:
+    """A websockets connection class that checks the peer certificate against
+    ``pin`` between the TLS handshake and the upgrade request, which carries
+    the credentials."""
+
+    class PinnedConnection(ClientConnection):
+        async def handshake(self, *args: Any, **kwargs: Any) -> None:
+            tls = self.transport.get_extra_info("ssl_object")
+            der = tls.getpeercert(binary_form=True) if tls is not None else None
+            actual = certificate_fingerprint(der) if der else None
+            if actual != pin:
+                raise MapepireCertificateError(host, port, pin, actual)
+            await super().handshake(*args, **kwargs)
+
+    return PinnedConnection
 
 
 def parse_jdbc_options(raw: str | None) -> dict[str, str]:
@@ -216,7 +296,12 @@ class MapepireConnection:
         await self.close()
 
     async def connect(self) -> MapepireConnection:
-        """Open the WebSocket (Basic auth on the upgrade) and send ``connect``."""
+        """Open the WebSocket (Basic auth on the upgrade) and send ``connect``.
+
+        A pinned server whose certificate does not match raises
+        :class:`MapepireCertificateError` before the credentials are sent.
+        """
+        pin = self._server.fingerprint
         try:
             self._ws = await ws_connect(
                 self._server.uri,
@@ -224,6 +309,11 @@ class MapepireConnection:
                 ssl=self._server.ssl_context(),
                 open_timeout=self._open_timeout,
                 max_size=MAX_MESSAGE_BYTES,
+                create_connection=(
+                    _pinned_connection(self._server.host, self._server.port, pin)
+                    if pin
+                    else None
+                ),
             )
         except websockets.InvalidStatus as exc:
             if exc.response.status_code in (401, 403):

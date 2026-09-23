@@ -1,0 +1,588 @@
+"""The connections service against real Postgres and a real vault.
+
+The IBM i side is a fake ``sign_on`` (the live tier covers the real one); pool
+closes and bindings are recorded fakes. What is pinned here: the password is
+sealed in the vault bound to the connection's host, port, and user and never
+stored in the clear; references resolve per owner; changes sign on before they
+are stored, bump the credential version, and close the old pool; ``target`` is
+cached per version and audited on every reveal.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import func, insert, select, text, update
+from sqlalchemy.engine import Engine
+
+import connections.router as router_mod
+import connections.service as service_mod
+import runtime.bindings
+from auth.principals import Principal
+from connections.service import (
+    CertificateMismatch,
+    ConnectionInUse,
+    ConnectionNameTaken,
+    ConnectionNotFound,
+    ConnectionsService,
+    SignOnFailed,
+)
+from connections.signon import SignOn
+from db.tables import connections, principals, vault_audit, vault_secrets
+from mapepire import (
+    DaemonServer,
+    MapepireAuthError,
+    MapepireCertificateError,
+)
+from vault.errors import VaultError
+from vault.keyring import KEY_BYTES, Keyring
+from vault.service import Vault
+
+PIN = "sha256:" + "ab" * 32
+NEW_PIN = "sha256:" + "cd" * 32
+PASSWORD = f"canary-{uuid4().hex}"
+
+
+@dataclass
+class FakeIBMi:
+    """Stands in for :func:`connections.signon.sign_on`."""
+
+    calls: list[tuple[DaemonServer, dict[str, str]]] = field(default_factory=list)
+    special: list[str] = field(default_factory=lambda: ["*JOBCTL"])
+    error: Exception | None = None
+
+    async def sign_on(self, server: DaemonServer, options: dict[str, str]) -> SignOn:
+        self.calls.append((server, dict(options)))
+        if self.error is not None:
+            raise self.error
+        return SignOn(
+            system_name="ACMEDEV",
+            user=server.user,
+            release="7.5",
+            special_authorities=list(self.special),
+            group_profile=None,
+        )
+
+
+@dataclass
+class FakeBindings:
+    bound: dict[UUID, list[str]] = field(default_factory=dict)
+
+    def agents_bound_to(self, connection_id: UUID) -> list[str]:
+        return self.bound.get(connection_id, [])
+
+
+@pytest.fixture
+def ibmi(monkeypatch: pytest.MonkeyPatch) -> FakeIBMi:
+    fake = FakeIBMi()
+    monkeypatch.setattr(service_mod, "sign_on", fake.sign_on)
+    return fake
+
+
+@pytest.fixture
+def closed_pools(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    closed: list[str] = []
+
+    async def close_pool(key: str) -> bool:
+        closed.append(key)
+        return True
+
+    monkeypatch.setattr(service_mod, "close_pool", close_pool)
+    return closed
+
+
+@pytest.fixture
+def bindings(monkeypatch: pytest.MonkeyPatch) -> FakeBindings:
+    fake = FakeBindings()
+    monkeypatch.setattr(runtime.bindings, "get_bindings_service", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def people(bound_engine: Engine) -> dict[str, Principal]:
+    people = {
+        "adam": Principal(id=uuid4(), name="adam", role="member"),
+        "bob": Principal(id=uuid4(), name="bob", role="member"),
+        "root": Principal(id=uuid4(), name="root", role="admin"),
+    }
+    with bound_engine.begin() as conn:
+        for p in people.values():
+            conn.execute(insert(principals).values(id=p.id, name=p.name, role=p.role))
+    return people
+
+
+@pytest.fixture
+def service(
+    bound_engine: Engine, ibmi: FakeIBMi, closed_pools: list[str]
+) -> ConnectionsService:
+    vault = Vault(Keyring((os.urandom(KEY_BYTES),)), bound_engine)
+    return ConnectionsService(engine=bound_engine, vault=vault)
+
+
+@pytest.fixture
+def add(
+    service: ConnectionsService, people: dict[str, Principal]
+) -> Callable[..., service_mod.Connection]:
+    def _add(owner: str = "adam", **kwargs: Any) -> service_mod.Connection:
+        values: dict[str, Any] = {
+            "host": "acmedev.example.com",
+            "user": "ohinspect",
+            "password": SecretStr(PASSWORD),
+            "fingerprint": PIN,
+        }
+        return service.add(people[owner], **(values | kwargs))
+
+    return _add
+
+
+def _reveals(engine: Engine) -> list[tuple[str | None, str | None, str | None]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(vault_audit.c.purpose, vault_audit.c.principal, vault_audit.c.run_id)
+            .where(vault_audit.c.action == "reveal")
+            .order_by(vault_audit.c.id)
+        ).all()
+    return [tuple(row) for row in rows]
+
+
+def _stored_anywhere(engine: Engine, needle: str) -> list[str]:
+    """Every ``ixora`` column whose value contains ``needle``."""
+    hits: list[str] = []
+    with engine.connect() as conn:
+        columns = conn.execute(
+            text(
+                "SELECT table_name, column_name, data_type "
+                "FROM information_schema.columns WHERE table_schema = 'ixora'"
+            )
+        ).all()
+        for table, column, data_type in columns:
+            cast = "" if data_type == "bytea" else "::text"
+            value = needle.encode() if data_type == "bytea" else needle
+            found = conn.execute(
+                text(
+                    f'SELECT count(*) FROM ixora."{table}" '
+                    f'WHERE position(:needle IN "{column}"{cast}) > 0'
+                ),
+                {"needle": value},
+            ).scalar_one()
+            if found:
+                hits.append(f"{table}.{column}")
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# add
+# ---------------------------------------------------------------------------
+
+
+def test_add_signs_on_through_the_pin_and_seals_the_password(
+    add: Callable[..., service_mod.Connection],
+    ibmi: FakeIBMi,
+    bound_engine: Engine,
+    people: dict[str, Principal],
+) -> None:
+    conn = add()
+
+    assert (conn.name, conn.owner, conn.user) == (
+        "ohinspect@acmedev",
+        "adam",
+        "OHINSPECT",
+    )
+    assert (conn.host, conn.port) == ("acmedev.example.com", 8076)
+    assert (conn.system_name, conn.release, conn.group_profile) == (
+        "ACMEDEV",
+        "7.5",
+        None,
+    )
+    assert conn.special_authorities == ["*JOBCTL"]
+    assert conn.options == {"access": "read call"}
+    assert conn.access == "read call"
+    assert (conn.tls_fingerprint, conn.credential_version) == (PIN, 1)
+    assert conn.last_checked_at is not None
+
+    [(server, options)] = ibmi.calls
+    assert server.fingerprint == PIN
+    assert (server.user, server.password.get_secret_value()) == ("OHINSPECT", PASSWORD)
+    assert options == {"access": "read call"}
+
+    assert _stored_anywhere(bound_engine, PASSWORD) == []
+    with bound_engine.connect() as db:
+        secret = db.execute(select(vault_secrets)).one()
+        row = db.execute(select(connections)).one()
+    assert row.password_secret_id == secret.id
+    assert (secret.owner_id, secret.kind, secret.name) == (
+        people["adam"].id,
+        "connection.password",
+        str(conn.id),
+    )
+    assert secret.bound == {
+        "host": "acmedev.example.com",
+        "port": 8076,
+        "user": "OHINSPECT",
+    }
+
+
+def test_add_takes_a_name_and_options(
+    add: Callable[..., service_mod.Connection],
+) -> None:
+    conn = add(name="inspect", options={"access": "read only", "naming": "system"})
+
+    assert conn.name == "inspect"
+    assert conn.options == {"access": "read only", "naming": "system"}
+
+
+def test_a_taken_name_leaves_no_secret_behind(
+    add: Callable[..., service_mod.Connection], bound_engine: Engine
+) -> None:
+    add()
+    with pytest.raises(ConnectionNameTaken):
+        add()
+    add(owner="bob")  # names are unique per owner only
+
+    with bound_engine.connect() as db:
+        assert db.execute(select(func.count()).select_from(vault_secrets)).scalar() == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "raised"),
+    [
+        (MapepireAuthError("rejected the credentials for OHINSPECT"), SignOnFailed),
+        (MapepireCertificateError("h", 8076, PIN, NEW_PIN), CertificateMismatch),
+    ],
+)
+def test_a_failed_sign_on_stores_nothing(
+    add: Callable[..., service_mod.Connection],
+    ibmi: FakeIBMi,
+    bound_engine: Engine,
+    error: Exception,
+    raised: type[Exception],
+) -> None:
+    ibmi.error = error
+
+    with pytest.raises(raised) as info:
+        add()
+
+    assert PASSWORD not in str(info.value)
+    if isinstance(info.value, CertificateMismatch):
+        assert (info.value.expected, info.value.actual) == (PIN, NEW_PIN)
+    with bound_engine.connect() as db:
+        assert db.execute(select(func.count()).select_from(connections)).scalar() == 0
+        assert db.execute(select(func.count()).select_from(vault_secrets)).scalar() == 0
+
+
+# ---------------------------------------------------------------------------
+# references and listing
+# ---------------------------------------------------------------------------
+
+
+def test_references_resolve_within_the_owner_unless_admin(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+) -> None:
+    mine = add()
+    adam, bob, root = people["adam"], people["bob"], people["root"]
+
+    for ref in (mine.name, str(mine.id), f"adam/{mine.name}"):
+        assert service.get(adam, ref).id == mine.id
+    for ref in (mine.name, str(mine.id), f"adam/{mine.name}"):
+        with pytest.raises(ConnectionNotFound):
+            service.get(bob, ref)
+    for ref in (str(mine.id), f"adam/{mine.name}"):
+        assert service.get(root, ref).id == mine.id
+    with pytest.raises(ConnectionNotFound):
+        service.get(root, mine.name)  # a bare name is the caller's own
+
+
+def test_list_is_per_owner_or_everyone(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    people: dict[str, Principal],
+) -> None:
+    add(name="b")
+    add(name="a")
+    add(owner="bob", name="c")
+
+    assert [c.name for c in service.list(people["adam"])] == ["a", "b"]
+    assert [
+        (c.owner, c.name) for c in service.list(people["root"], all_owners=True)
+    ] == [
+        ("adam", "a"),
+        ("adam", "b"),
+        ("bob", "c"),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# check and update
+# ---------------------------------------------------------------------------
+
+
+def test_check_signs_on_again_and_refreshes_the_profile(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    before = add()
+    ibmi.special = ["*ALLOBJ", "*JOBCTL"]
+
+    after = service.check(people["adam"], before.name)
+
+    assert after.special_authorities == ["*ALLOBJ", "*JOBCTL"]
+    assert after.last_checked_at and before.last_checked_at
+    assert after.last_checked_at > before.last_checked_at
+    assert after.updated_at == before.updated_at
+    assert after.credential_version == 1
+    server, _ = ibmi.calls[-1]
+    assert (server.password.get_secret_value(), server.fingerprint) == (PASSWORD, PIN)
+    assert _reveals(bound_engine) == [("connection.check", "adam", None)]
+
+
+def test_a_new_password_signs_on_bumps_the_version_and_closes_the_old_pool(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    closed_pools: list[str],
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    conn = add()
+
+    updated = service.update(people["adam"], conn.name, password=SecretStr("n3w"))
+
+    assert updated.credential_version == 2
+    assert ibmi.calls[-1][0].password.get_secret_value() == "n3w"
+    assert closed_pools == [f"conn:{conn.id}:v1"]
+    target = service.target(conn.id)
+    assert target.server.password.get_secret_value() == "n3w"
+    assert target.pool_key == f"conn:{conn.id}:v2"
+    assert _stored_anywhere(bound_engine, "n3w") == []
+    assert [purpose for purpose, _, _ in _reveals(bound_engine)] == [
+        "connection.update",  # the stored password still decrypts
+        "tool.call",
+    ]
+
+
+def test_options_and_pin_changes(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    closed_pools: list[str],
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    conn = add(options={"naming": "system"})
+    adam = people["adam"]
+
+    updated = service.update(
+        adam,
+        conn.name,
+        options={"access": "all", "libraries": "ORDLIB"},
+        unset_options=["naming"],
+        fingerprint=NEW_PIN.upper().replace("SHA256:", "sha256:"),
+    )
+
+    assert updated.options == {"access": "all", "libraries": "ORDLIB"}
+    assert updated.tls_fingerprint == NEW_PIN
+    assert updated.credential_version == 2
+    server, options = ibmi.calls[-1]
+    assert (server.fingerprint, server.password.get_secret_value()) == (
+        NEW_PIN,
+        PASSWORD,
+    )
+    assert options == {"access": "all", "libraries": "ORDLIB"}
+    assert _reveals(bound_engine) == [("connection.update", "adam", None)]
+    assert closed_pools == [f"conn:{conn.id}:v1"]
+
+    unchanged = service.update(adam, conn.name, options={"access": "all"})
+
+    assert unchanged.credential_version == 2
+    assert len(ibmi.calls) == 2
+    assert closed_pools == [f"conn:{conn.id}:v1"]
+
+
+def test_an_update_that_fails_to_sign_on_changes_nothing(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    closed_pools: list[str],
+    people: dict[str, Principal],
+) -> None:
+    conn = add()
+    ibmi.error = MapepireAuthError("rejected the credentials")
+
+    with pytest.raises(SignOnFailed):
+        service.update(people["adam"], conn.name, password=SecretStr("wrong"))
+
+    ibmi.error = None
+    assert service.get(people["adam"], conn.name).credential_version == 1
+    assert service.target(conn.id).server.password.get_secret_value() == PASSWORD
+    assert closed_pools == []
+
+
+# ---------------------------------------------------------------------------
+# remove
+# ---------------------------------------------------------------------------
+
+
+def test_remove_is_refused_while_agents_are_bound(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    bindings: FakeBindings,
+    people: dict[str, Principal],
+) -> None:
+    conn = add()
+    bindings.bound[conn.id] = ["order-holds", "audit"]
+
+    with pytest.raises(ConnectionInUse) as info:
+        service.remove(people["adam"], conn.name)
+
+    assert info.value.agent_ids == ["order-holds", "audit"]
+    assert service.get(people["adam"], conn.name).id == conn.id
+
+
+def test_remove_deletes_the_row_and_the_secret_and_closes_the_pool(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    bindings: FakeBindings,
+    closed_pools: list[str],
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    conn = add()
+
+    service.remove(people["adam"], conn.name)
+
+    with pytest.raises(ConnectionNotFound):
+        service.get(people["adam"], conn.name)
+    with bound_engine.connect() as db:
+        assert db.execute(select(func.count()).select_from(vault_secrets)).scalar() == 0
+    assert closed_pools == [f"conn:{conn.id}:v1"]
+
+
+# ---------------------------------------------------------------------------
+# target
+# ---------------------------------------------------------------------------
+
+
+def test_target_is_cached_per_version_and_audited_on_reveal(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    bound_engine: Engine,
+) -> None:
+    conn = add(options={"access": "read only"})
+
+    first = service.target(conn.id, agent_id="order-holds", run_id="run-1")
+    again = service.target(conn.id, agent_id="order-holds", run_id="run-2")
+
+    assert again is first
+    assert (first.connection_id, first.name, first.user, first.system_name) == (
+        conn.id,
+        conn.name,
+        "OHINSPECT",
+        "ACMEDEV",
+    )
+    assert first.server.fingerprint == PIN
+    assert first.server.password.get_secret_value() == PASSWORD
+    assert (first.access, first.jdbc_options) == ("read only", {"access": "read only"})
+    assert first.pool_key == f"conn:{conn.id}:v1"
+    assert _reveals(bound_engine) == [("tool.call", None, "run-1")]
+    with bound_engine.connect() as db:
+        agent = db.execute(
+            select(vault_audit.c.agent_id).where(vault_audit.c.action == "reveal")
+        ).scalar_one()
+    assert agent == "order-holds"
+
+
+def test_a_row_edited_to_another_host_fails_to_decrypt(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    conn = add()
+    with bound_engine.begin() as db:
+        db.execute(
+            update(connections)
+            .where(connections.c.id == conn.id)
+            .values(host="attacker.example.com")
+        )
+
+    with pytest.raises(VaultError, match="failed to decrypt"):
+        service.target(conn.id)
+    with pytest.raises(VaultError):
+        service.check(people["adam"], conn.name)
+    # A new password is not sent to where the edited row now points.
+    with pytest.raises(VaultError):
+        service.update(people["adam"], conn.name, password=SecretStr("n3w"))
+    assert len(ibmi.calls) == 1  # only the add signed on
+
+
+def test_target_of_an_unknown_connection(service: ConnectionsService) -> None:
+    with pytest.raises(ConnectionNotFound):
+        service.target(uuid4())
+
+
+# ---------------------------------------------------------------------------
+# routes → service → database, through FastAPI's worker threads
+# ---------------------------------------------------------------------------
+
+
+def test_routes_drive_the_service_end_to_end(
+    service: ConnectionsService,
+    bindings: FakeBindings,
+    closed_pools: list[str],
+    people: dict[str, Principal],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sync routes run in worker threads; sign-on and pool closes reach the
+    app's event loop from there."""
+    monkeypatch.setattr(router_mod, "get_connections_service", lambda: service)
+    app = FastAPI()
+    app.include_router(router_mod.connections_router)
+
+    @app.middleware("http")
+    async def as_adam(request: Any, call_next: Any) -> Any:
+        request.state.principal = people["adam"]
+        return await call_next(request)
+
+    client = TestClient(app)
+    added = client.post(
+        "/connections",
+        json={
+            "host": "acmedev.example.com",
+            "user": "ohinspect",
+            "password": PASSWORD,
+            "fingerprint": PIN,
+        },
+    )
+    assert added.status_code == 201, added.text
+    conn_id = UUID(added.json()["id"])
+    bindings.bound[conn_id] = ["order-holds"]
+
+    listed = client.get("/connections")
+    updated = client.patch(
+        "/connections/adam/ohinspect@acmedev", json={"password": "n3w"}
+    )
+    in_use = client.delete("/connections/ohinspect@acmedev")
+    bindings.bound.clear()
+    removed = client.delete(f"/connections/{conn_id}")
+
+    assert [c["bound_agents"] for c in listed.json()] == [["order-holds"]]
+    assert updated.json()["credential_version"] == 2
+    assert (in_use.status_code, in_use.json()["agents"]) == (409, ["order-holds"])
+    assert removed.status_code == 204
+    assert closed_pools == [f"conn:{conn_id}:v1", f"conn:{conn_id}:v2"]
+    for response in (added, listed, updated, in_use):
+        assert PASSWORD not in response.text and "n3w" not in response.text

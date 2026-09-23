@@ -5,7 +5,9 @@ Built directly on the published wire protocol
 ``pydantic``; no dependency on ``mapepire-python``.
 
 - :mod:`.protocol` — request/response models (the wire contract)
-- :mod:`.connection` — one job: socket + reader task + correlated futures
+- :mod:`.connection` — one job: socket + reader task + correlated futures,
+  and TLS certificate pinning (:func:`fetch_certificate` reads a daemon's
+  certificate for a person to trust on first use)
 - :mod:`.pool` — bounded pool of jobs per ``DaemonServer``, shared registry
 """
 
@@ -14,11 +16,14 @@ from __future__ import annotations
 from .connection import (
     DaemonServer,
     MapepireAuthError,
+    MapepireCertificateError,
     MapepireConnection,
     MapepireConnectionError,
     MapepireError,
     MapepireQueryError,
     MapepireTimeoutError,
+    certificate_fingerprint,
+    fetch_certificate,
     parse_jdbc_options,
 )
 from .pool import (
@@ -36,6 +41,7 @@ __all__ = [
     "ColumnMetaData",
     "DaemonServer",
     "MapepireAuthError",
+    "MapepireCertificateError",
     "MapepireConnection",
     "MapepireConnectionError",
     "MapepireError",
@@ -44,8 +50,10 @@ __all__ = [
     "MapepireTimeoutError",
     "QueryMetaData",
     "QueryResult",
+    "certificate_fingerprint",
     "close_all_pools",
     "close_pool",
+    "fetch_certificate",
     "get_pool",
     "parse_jdbc_options",
     "pool_stats",
