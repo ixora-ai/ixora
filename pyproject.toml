@@ -8,12 +8,12 @@ authors = [{ name = "Agno", email = "hello@agno.com" }]
 
 dependencies = [
   # Agno extras own the floors for AgentOS (os → fastapi/uvicorn/PyJWT/otel/
-  # scheduler), MCP (mcp<2 + fastmcp>=3.4.3), Postgres + pgvector, and the
+  # scheduler), MCP (mcp 2.x + fastmcp 4.x), Postgres + pgvector, and the
   # model SDKs. Direct deps below stay where Ixora imports the package itself.
   # NOTE: do NOT add `agno-infra` — it ships an empty `agno/__init__.py` that
   # clobbers agno's real one (dropping `agno.__version__`) and breaks imports.
   # Its `agno.{aws,cli,docker,infra,...}` deploy tooling is unused here.
-  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a]>=3.0.0,<4",
+  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a]>=3.0.10,<4",
   # API
   "fastapi[standard]",
   # Models
