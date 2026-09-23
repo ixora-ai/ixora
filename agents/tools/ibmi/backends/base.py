@@ -27,12 +27,16 @@ class IBMiBackend(ABC):
         *,
         label: str,
         run_context: Any,
+        agent: Any = None,
     ) -> Envelope:
         """Execute one tool call and normalize the result into an Envelope.
 
         ``server_tool`` is the server tool name (or the YAML tool name for
-        ``run_tool``); ``params`` is the server-shaped argument dict; ``label`` is
-        the toolkit method recorded in ``ixora.tool`` (e.g. ``run_cl``).
+        ``run_tool`` / ``run_write_tool``); ``params`` is the server-shaped
+        argument dict; ``label`` is the toolkit method recorded in
+        ``ixora.tool`` (e.g. ``run_cl``); ``agent`` is the calling agent (or
+        team), whose bound connection runs the call and whose own
+        ``dependencies`` hold its YAML tools.
         Implementations MUST return a fully-formed Envelope for both success and
         failure — they never raise.
         """

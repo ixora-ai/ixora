@@ -8,16 +8,19 @@ keeps the shape agents have always seen.
 
 What this module owns:
 
-1. **Credentials** — the per-request connection in ``ibmi`` auth mode
-   (``mcp_ibmi_credentials`` contextvar), else the stack's ``DB2i_*`` env.
-2. **Call → SQL** — the builtin server tools (``execute_sql``, ``validate_query``,
+1. **Call → SQL** — the builtin server tools (``execute_sql``, ``validate_query``,
    ``list_schemas``, ``list_tables_in_schema``, ``get_table_columns``,
    ``get_related_objects``, ``describe_sql_object``) re-expressed as the
    catalog SQL the server runs;
-   YAML tools (``run_tool``) validated against their ``parameters`` spec
-   (:func:`validate_tool_parameters`) and bound from their ``statement`` with
-   ``:name`` markers converted to positional ``?`` binds.
-3. **QueryResult → Envelope** — success/failure normalized to the shared shape.
+   YAML tools (``run_tool`` / ``run_write_tool``) validated against their
+   ``parameters`` spec (:func:`validate_tool_parameters`) and bound from their
+   ``statement`` with ``:name`` markers converted to positional ``?`` binds.
+2. **Target** — the stored connection bound to the calling agent's profile
+   slot (:func:`runtime.resolve.resolve_target`): its pinned server, JDBC
+   options, and ``access`` mode, which sets the lexical read-only gate.
+3. **QueryResult → Envelope** — success/failure normalized to the shared
+   shape, stamped with the connection that ran it (``meta.ran_as``,
+   ``meta.connection``).
 
 SECURITY: no value is ever interpolated into SQL here — every caller-supplied
 value travels as a bind parameter. The only string assembly is of fixed SQL
@@ -26,22 +29,22 @@ fragments (the ``list_schemas`` WHERE clause).
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
-import os
 import re
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from agents.config import PROJECT_TOOLS_DIR
-from auth.context import MCP_AUTH_MODE, mcp_connection_id, mcp_ibmi_credentials
 from config import settings
+from connections.service import ConnectionsError, ConnectionTarget
 from mapepire import (
-    DaemonServer,
     MapepireAuthError,
     MapepireConnectionError,
     MapepireQueryError,
@@ -49,12 +52,17 @@ from mapepire import (
     QueryResult,
     get_pool,
 )
+from runtime.resolve import NoProfile, UnboundProfile, resolve_target
+from vault.errors import VaultError
 
 from ..envelope import (
     PREFLIGHT_INVALID_INPUT,
+    PREFLIGHT_TOOL_NOT_IN_SCOPE,
+    RUNTIME_CONNECTION_UNAVAILABLE,
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
+    RUNTIME_PROFILE_UNBOUND,
     RUNTIME_TOOL_NOT_FOUND,
     Envelope,
     Source,
@@ -62,6 +70,7 @@ from ..envelope import (
     elapsed_ms_since,
 )
 from ..preflight import require_read_only_sql
+from ..scope import component_dependencies
 from .base import IBMiBackend
 
 logger = logging.getLogger(__name__)
@@ -424,23 +433,19 @@ def _enabled(spec: dict[str, Any] | None) -> dict[str, Any] | None:
     return spec or None
 
 
-def find_yaml_tool(tool_name: str, run_context: Any) -> dict[str, Any] | None:
-    """Locate a YAML tool's spec: the run's own tools first, then the repo's."""
-    deps = getattr(run_context, "dependencies", None) if run_context else None
-    if isinstance(deps, dict):
-        inline = deps.get("ibmi_tools")
-        if isinstance(inline, str) and inline:
-            spec = _enabled(
-                _parse_tools_yaml(inline, "run.dependencies.ibmi_tools").get(tool_name)
-            )
-            if spec:
-                return spec
-        tools_dir = deps.get("ibmi_tools_dir")
-        if isinstance(tools_dir, str) and Path(tools_dir).is_dir():
-            for path in sorted(Path(tools_dir).glob("*.y*ml")):
-                spec = _enabled(_load_tools_file(str(path)).get(tool_name))
-                if spec:
-                    return spec
+def find_yaml_tool(tool_name: str, caller: Any) -> dict[str, Any] | None:
+    """Locate a YAML tool's spec: the calling agent's own tools, then the repo's.
+
+    The agent's tools come from its own ``dependencies.ibmi_tools`` (the stored
+    definition), never from the run's, which a caller can override.
+    """
+    inline = component_dependencies(caller).get("ibmi_tools")
+    if isinstance(inline, str) and inline:
+        spec = _enabled(
+            _parse_tools_yaml(inline, "agent.dependencies.ibmi_tools").get(tool_name)
+        )
+        if spec:
+            return spec
     source = _tool_sources().get(tool_name)
     if source:
         return _enabled(
@@ -449,50 +454,23 @@ def find_yaml_tool(tool_name: str, run_context: Any) -> dict[str, Any] | None:
     return None
 
 
-# ---------------------------------------------------------------------------
-# Credentials
-# ---------------------------------------------------------------------------
-
-
-async def warm_default_pool() -> int:
-    """Open the stack connection's ``MAPEPIRE_POOL_MIN_IDLE`` jobs at boot.
-
-    Only the static ``DB2i_*`` connection can be warmed ahead of a request;
-    per-request (``ibmi`` mode) pools warm on first use. Unreachable hosts
-    are logged and skipped so a bad ``.env`` never blocks startup.
-    """
-    server = resolve_server() if MCP_AUTH_MODE != "ibmi" else None
-    if server is None:
-        return 0
-    pool = get_pool(server, jdbc_options=settings.tools.jdbc_options or None)
-    return await pool.warm()
-
-
-def resolve_server() -> DaemonServer | None:
-    """The IBM i to talk to: the routed per-request connection, else ``DB2i_*``."""
-    creds = mcp_ibmi_credentials.get() if MCP_AUTH_MODE == "ibmi" else None
-    if creds:
-        return DaemonServer(
-            host=creds["host"],
-            port=int(creds.get("port") or 8076),
-            user=creds["user"],
-            password=creds["password"],
-        )
-    host, user, password = (
-        os.environ.get("DB2i_HOST"),
-        os.environ.get("DB2i_USER"),
-        os.environ.get("DB2i_PASS"),
-    )
-    if not (host and user and password):
-        return None
-    # compose.yaml and the ixora-cli template both name the port DB2_PORT.
-    port = os.environ.get("DB2_PORT") or os.environ.get("DB2i_PORT") or 8076
-    return DaemonServer(host=host, port=int(port), user=user, password=password)
+def is_write_tool(spec: Mapping[str, Any]) -> bool:
+    """A YAML tool declared ``security.readOnly: false`` changes data."""
+    security = spec.get("security")
+    return isinstance(security, dict) and security.get("readOnly") is False
 
 
 # ---------------------------------------------------------------------------
 # Backend
 # ---------------------------------------------------------------------------
+
+
+# Toolkit methods that run a named YAML tool (their ``server_tool`` is the
+# tool's name, which picks the agent's profile slot).
+_YAML_TOOL_LABELS = ("run_tool", "run_write_tool")
+# Methods whose SQL comes from the model or a YAML statement: the lexical
+# read-only gate applies to them unless the connection's access is ``all``.
+_GATED_LABELS = ("run_sql", *_YAML_TOOL_LABELS)
 
 
 class MapepireBackend(IBMiBackend):
@@ -506,16 +484,12 @@ class MapepireBackend(IBMiBackend):
     ) -> None:
         self._request_timeout = request_timeout
         self._max_rows = max_rows
-        # Snapshot the JDBC floor once; settings are a frozen singleton and
-        # re-parsing DB2i_JDBC_OPTIONS on every call is pure overhead.
-        self._jdbc_options = settings.tools.jdbc_options or None
-        self._read_only = settings.tools.ibmi_read_only
 
     def _build(
-        self, server_tool: str, params: dict[str, Any], label: str, run_context: Any
+        self, server_tool: str, params: dict[str, Any], label: str, caller: Any
     ) -> tuple[str, list[Any]] | Envelope:
-        if label == "run_tool":
-            spec = find_yaml_tool(server_tool, run_context)
+        if label in _YAML_TOOL_LABELS:
+            spec = find_yaml_tool(server_tool, caller)
             if spec is None or not spec.get("statement"):
                 return _error_envelope(
                     label,
@@ -551,36 +525,65 @@ class MapepireBackend(IBMiBackend):
         *,
         label: str,
         run_context: Any,
+        agent: Any = None,
     ) -> Envelope:
-        start = time.monotonic()
-        server = resolve_server()
-        if server is None:
+        if agent is None:
             return _error_envelope(
                 label,
-                RUNTIME_MAPEPIRE_UNREACHABLE,
-                "No IBM i credentials: set DB2i_HOST/DB2i_USER/DB2i_PASS or route a "
-                "connection (ibmi auth mode)",
+                RUNTIME_PROFILE_UNBOUND,
+                "IBM i tools run on the connection bound to the calling agent's "
+                "profile, and this call has no calling agent.",
                 source=Source.RUNTIME,
             )
-        built = self._build(server_tool, params, label, run_context)
+        built = self._build(server_tool, params, label, agent)
         if isinstance(built, Envelope):
             return built
         sql, binds = built
-        # Read-only floor on the SQL that will actually run. ``run_sql`` was
-        # already gated on the raw statement; ``run_tool`` is gated here on the
-        # bound YAML statement (an agent's inline YAML is not curated).
-        if label in ("run_sql", "run_tool") and self._read_only:
-            err = require_read_only_sql(sql)
+        try:
+            # Database reads and, on a cache miss, a vault reveal: off the loop.
+            target = await asyncio.to_thread(
+                resolve_target,
+                agent,
+                server_tool if label in _YAML_TOOL_LABELS else None,
+                run_id=getattr(run_context, "run_id", None),
+            )
+        except NoProfile as exc:
+            return _error_envelope(
+                label, PREFLIGHT_TOOL_NOT_IN_SCOPE, str(exc), source=Source.PREFLIGHT
+            )
+        except UnboundProfile as exc:
+            return _error_envelope(
+                label, RUNTIME_PROFILE_UNBOUND, str(exc), source=Source.RUNTIME
+            )
+        except (ConnectionsError, VaultError) as exc:
+            return _error_envelope(
+                label, RUNTIME_CONNECTION_UNAVAILABLE, str(exc), source=Source.RUNTIME
+            )
+        # Read-only floor on the SQL that will actually run (the raw statement
+        # for ``run_sql``, the bound YAML statement for the YAML tools — an
+        # agent's inline YAML is not curated), unless the connection's JDBC
+        # job is opened for writes.
+        if label in _GATED_LABELS and target.access != "all":
+            err = require_read_only_sql(sql, allow_call=target.access == "read call")
             if err is not None:
-                return err.to_envelope(label)
-        # In ibmi (per-request) mode key the pool by the connection row so a
-        # credential update replaces it deterministically (close_pool on PUT /
-        # DELETE); in static mode the server identity is the key.
-        conn_id = mcp_connection_id.get() if MCP_AUTH_MODE == "ibmi" else None
+                return _stamp_connection(err.to_envelope(label), target)
+        envelope = await self._execute(server_tool, params, label, sql, binds, target)
+        return _stamp_connection(envelope, target)
+
+    async def _execute(
+        self,
+        server_tool: str,
+        params: dict[str, Any],
+        label: str,
+        sql: str,
+        binds: list[Any],
+        target: ConnectionTarget,
+    ) -> Envelope:
+        start = time.monotonic()
+        # Keyed by connection and credential version, so a password or
+        # certificate change opens a fresh pool.
         pool = get_pool(
-            server,
-            jdbc_options=self._jdbc_options,
-            key=f"conn:{conn_id}" if conn_id else None,
+            target.server, jdbc_options=target.jdbc_options, key=target.pool_key
         )
         try:
             max_rows = (
@@ -589,8 +592,8 @@ class MapepireBackend(IBMiBackend):
                 else (self._max_rows or int(settings.tools.ibmi_max_rows))
             )
             # The deadline rides on the call, not the pool: a pool created by
-            # the boot warm-up (or by another toolkit instance) still honours
-            # this toolkit's request_timeout.
+            # another toolkit instance still honours this toolkit's
+            # request_timeout.
             result = await pool.execute(
                 sql,
                 binds or None,
@@ -639,6 +642,14 @@ class MapepireBackend(IBMiBackend):
         return _success_envelope(
             label, server_tool, params, result, elapsed_ms_since(start)
         )
+
+
+def _stamp_connection(envelope: Envelope, target: ConnectionTarget) -> Envelope:
+    """Record which user profile, on which system, through which connection, ran it."""
+    meta = envelope.setdefault("meta", {})
+    meta["ran_as"] = f"{target.user}@{target.system_name or target.server.host}"
+    meta["connection"] = target.name
+    return envelope
 
 
 def _success_envelope(

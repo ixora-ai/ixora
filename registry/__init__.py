@@ -41,7 +41,7 @@ def create_registry() -> Registry:
 
     # The shared IBM i toolkit every DB-backed (builder-created) agent binds
     # its stored tools to. It carries no scope — per-component scope is applied
-    # at runtime from ``run_context.dependencies``; see
+    # at runtime from the calling agent's own ``dependencies``; see
     # :func:`agents.tools.ibmi.scope.resolve_scope`. AgentOS also discovers the
     # static agents' instances under the same ``ibmi`` name; binding is
     # last-write-wins and harmless, as every instance runs the same in-process

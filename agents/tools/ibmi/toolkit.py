@@ -1,10 +1,16 @@
 """IBMiToolkit — Agno toolkit that runs IBM i tools in-process over Mapepire.
 
 A fixed, small surface of progressive-disclosure methods
-(``list_tools`` → ``describe_tool`` → ``run_tool``, plus SQL and introspection
-helpers). Discovery reads the local ``toolsets.json`` (see :mod:`.discovery`);
-execution builds the SQL and runs it on a pooled Mapepire job
-(:mod:`.backends.mapepire`).
+(``list_tools`` → ``describe_tool`` → ``run_tool`` / ``run_write_tool``, plus
+SQL and introspection helpers). Discovery reads the local ``toolsets.json``
+(see :mod:`.discovery`); execution builds the SQL and runs it on a pooled
+Mapepire job (:mod:`.backends.mapepire`) as the connection bound to the
+calling agent's profile slot.
+
+Every public method takes the framework-injected ``agent`` and ``team``
+parameters: the calling agent (or, for a team leader's own tools, the team)
+decides the connection a call runs on and — through its own stored
+``dependencies``, never the run's — the tool scope and its YAML tools.
 
 The class registers **only its own methods** as agent functions. Every method
 returns an :class:`~.envelope.Envelope`. The heavy lifting lives in
@@ -33,11 +39,11 @@ from agents.utils.tools import get_toolsets, list_toolsets
 from config import settings
 
 from .backends import IBMiBackend, MapepireBackend
+from .backends.mapepire import find_yaml_tool, is_write_tool
 from .discovery import (
     describe_tool_schema,
     list_tools_envelope,
     list_toolsets_envelope,
-    read_only_hint,
 )
 from .envelope import (
     PREFLIGHT_INVALID_INPUT,
@@ -59,7 +65,6 @@ from .preflight import (
     require_inquiry_verb,
     require_nonempty,
     require_object_type,
-    require_read_only_sql,
     require_toolset_scope,
     split_object_name,
 )
@@ -68,7 +73,14 @@ from .sql import qcmdexc_wrap, services_info_query
 
 logger = logging.getLogger(__name__)
 
-_CONFIRMATION_TOOLS = ("validate_and_run_sql", "run_cl")
+_CONFIRMATION_TOOLS = ("validate_and_run_sql", "run_cl", "run_write_tool")
+# The YAML-tool runners: each must be preceded by describe_tool for the tool.
+_YAML_TOOL_RUNNERS = ("run_tool", "run_write_tool")
+
+
+def _caller(agent: Any, team: Any) -> Any:
+    """The component a call belongs to: the agent, else a team leader's team."""
+    return agent if agent is not None else team
 
 
 def _has_control_char(text: str) -> bool:
@@ -81,28 +93,29 @@ def _has_control_char(text: str) -> bool:
 def _require_schema_disclosed(fc: Any, run_context: Any) -> None:
     """Pre-hook enforcing the list → describe → run workflow.
 
-    Agno fires this before ``run_tool`` executes. It inspects the pending
-    call's arguments and the per-session described-tool set in
-    ``run_context.session_state``. If the target tool has not been described
-    this session, it raises :class:`AgentRunException` — Agno converts that to a
-    recoverable tool failure so the model self-corrects by calling
-    ``describe_tool`` first.
+    Agno fires this before ``run_tool`` / ``run_write_tool`` executes. It
+    inspects the pending call's arguments and the per-session described-tool
+    set in ``run_context.session_state``. If the target tool has not been
+    described this session, it raises :class:`AgentRunException` — Agno
+    converts that to a recoverable tool failure so the model self-corrects by
+    calling ``describe_tool`` first.
     """
+    runner = getattr(getattr(fc, "function", None), "name", None) or "run_tool"
     arguments = getattr(fc, "arguments", None) or {}
     tool_name = arguments.get("tool_name")
     if not tool_name or not isinstance(tool_name, str):
         raise AgentRunException(
-            f"{PREFLIGHT_SCHEMA_NOT_DISCLOSED}: run_tool requires a 'tool_name' "
+            f"{PREFLIGHT_SCHEMA_NOT_DISCLOSED}: {runner} requires a 'tool_name' "
             f"argument. Call describe_tool(tool_name) first to obtain the "
-            f"parameter schema, then call run_tool(tool_name, parameters)."
+            f"parameter schema, then call {runner}(tool_name, parameters)."
         )
 
     if tool_name not in _disclosed_tools(run_context):
         raise AgentRunException(
-            f"{PREFLIGHT_SCHEMA_NOT_DISCLOSED}: run_tool('{tool_name}', ...) was "
+            f"{PREFLIGHT_SCHEMA_NOT_DISCLOSED}: {runner}('{tool_name}', ...) was "
             f"called before describe_tool('{tool_name}'). Call "
             f"describe_tool('{tool_name}') first to see the parameter schema "
-            f"(name, type, default, description), then call run_tool with "
+            f"(name, type, default, description), then call {runner} with "
             f"informed arguments."
         )
 
@@ -146,15 +159,41 @@ def _qcmdexc_failed(data: Any) -> bool:
     return isinstance(row, dict) and -1 in row.values()
 
 
+def _require_runner(label: str, tool_name: str, writes: bool) -> PreflightError | None:
+    """``run_tool`` runs read-only tools; writes go through the confirmation-gated
+    ``run_write_tool``, which in turn refuses read-only tools."""
+    if label == "run_tool" and writes:
+        return PreflightError(
+            code=PREFLIGHT_READ_ONLY_VIOLATION,
+            message=(
+                f"Tool '{tool_name}' changes data (security.readOnly: false), so "
+                f"run_tool refuses it. Call run_write_tool('{tool_name}', "
+                f"parameters) instead: it asks the user to confirm the call."
+            ),
+            details={"tool": tool_name},
+        )
+    if label == "run_write_tool" and not writes:
+        return PreflightError(
+            code=PREFLIGHT_INVALID_INPUT,
+            message=(
+                f"Tool '{tool_name}' is read-only. Call run_tool('{tool_name}', "
+                f"parameters) instead."
+            ),
+            details={"tool": tool_name},
+        )
+    return None
+
+
 class IBMiToolkit(Toolkit):
     """IBM i toolkit — a fixed progressive-disclosure surface over Mapepire.
 
     Registers **only its own methods** as agent functions; execution runs
-    in-process through :class:`~agents.tools.ibmi.backends.MapepireBackend`.
-    Every method returns an :class:`~.envelope.Envelope` whose ``__str__``
-    emits canonical JSON at the Agno wire boundary; Python callers access
-    fields directly. There is no connection to open: pools are created
-    lazily on the first call and owned by the process (see :mod:`mapepire`).
+    in-process through :class:`~agents.tools.ibmi.backends.MapepireBackend`
+    on the connection bound to the calling agent's profile slot. Every method
+    returns an :class:`~.envelope.Envelope` whose ``__str__`` emits canonical
+    JSON at the Agno wire boundary; Python callers access fields directly.
+    There is no connection to open: pools are created lazily on the first
+    call and owned by the process (see :mod:`mapepire`).
     """
 
     def __init__(
@@ -171,8 +210,8 @@ class IBMiToolkit(Toolkit):
         self._enable_yaml_tools = enable_yaml_tools
         # Construction-time scope is the static-agent path — an agent passes a
         # curated ``toolsets`` list and shares one instance. Per-call dynamic
-        # scope (builder-registered agents) comes from run_context.dependencies
-        # and overrides these defaults when present (see :func:`resolve_scope`).
+        # scope (stored agents) comes from the calling agent's own
+        # dependencies and overrides these defaults (see :func:`resolve_scope`).
         self.toolsets: tuple[str, ...] = tuple(toolsets) if toolsets else ()
         self.allowed_tools: frozenset[str] = self._resolve_static_allowed()
         # Accepted for source compatibility with older call sites; the toolkit
@@ -236,6 +275,7 @@ class IBMiToolkit(Toolkit):
         if self._enable_yaml_tools:
             method_map["describe_tool"] = self.describe_tool
             method_map["run_tool"] = self.run_tool
+            method_map["run_write_tool"] = self.run_write_tool
             method_map["list_tools"] = self.list_tools
             if self.toolsets:
                 method_map["list_toolsets"] = self.list_toolsets
@@ -254,20 +294,21 @@ class IBMiToolkit(Toolkit):
             function.entrypoint = entrypoint
             self.functions[name] = function
 
-        # Hard gate: run_tool must be preceded by describe_tool in the same
-        # session. Raising AgentRunException from the pre_hook produces a
-        # recoverable failure the LLM corrects by calling describe_tool first.
-        run_tool_function = self.functions.get("run_tool")
-        if run_tool_function is not None:
-            run_tool_function.pre_hook = _require_schema_disclosed
+        # Hard gate: each YAML-tool runner must be preceded by describe_tool in
+        # the same session. Raising AgentRunException from the pre_hook produces
+        # a recoverable failure the LLM corrects by calling describe_tool first.
+        for runner in _YAML_TOOL_RUNNERS:
+            if runner in self.functions:
+                self.functions[runner].pre_hook = _require_schema_disclosed
 
     # ------------------------------------------------------------------
     # Per-call scope
     # ------------------------------------------------------------------
 
-    def _resolve_scope(self, run_context: Any) -> Scope:
-        """Resolve the per-call :class:`Scope` (builder deps override __init__ scope)."""
-        return resolve_scope(run_context, self.toolsets, self.allowed_tools)
+    def _resolve_scope(self, caller: Any) -> Scope:
+        """Resolve the per-call :class:`Scope` (the caller's own deps override
+        the __init__ scope)."""
+        return resolve_scope(caller, self.toolsets, self.allowed_tools)
 
     # ------------------------------------------------------------------
     # Backend dispatch
@@ -278,20 +319,23 @@ class IBMiToolkit(Toolkit):
         tool_name: str,
         params: dict[str, Any],
         *,
+        caller: Any,
         run_context: Any = None,
         envelope_tool: str | None = None,
     ) -> Envelope:
         """Dispatch one tool call through the active backend and log the outcome.
 
         ``tool_name`` is the server tool to invoke (or the YAML tool name for
-        ``run_tool``); ``envelope_tool`` is the toolkit method label recorded in
-        ``ixora.tool`` (e.g. ``run_cl`` dispatches ``execute_sql``). The backend
-        owns the transport and returns a fully-formed Envelope for both success
-        and failure; this method only labels, logs, and returns it.
+        the YAML-tool runners); ``caller`` is the calling agent or team, whose
+        bound connection runs the call; ``envelope_tool`` is the toolkit method
+        label recorded in ``ixora.tool`` (e.g. ``run_cl`` dispatches
+        ``execute_sql``). The backend owns the transport and returns a
+        fully-formed Envelope for both success and failure; this method only
+        labels, logs, and returns it.
         """
         label = envelope_tool or tool_name
         envelope = await self._backend.dispatch(
-            tool_name, params, label=label, run_context=run_context
+            tool_name, params, label=label, run_context=run_context, agent=caller
         )
         if envelope.ok:
             level = "info"
@@ -334,7 +378,9 @@ class IBMiToolkit(Toolkit):
     # SQL + CL methods
     # ------------------------------------------------------------------
 
-    async def run_sql(self, statement: str) -> Envelope:
+    async def run_sql(
+        self, statement: str, agent: Any = None, team: Any = None
+    ) -> Envelope:
         """Execute a SQL statement against the IBM i system (read-only).
 
         NOT registered with the toolkit — see ``_register_own_methods``. The
@@ -347,24 +393,27 @@ class IBMiToolkit(Toolkit):
         Returns:
             Envelope with rows on success or a canonical error on failure.
         """
-        err = require_nonempty(statement, "statement") or self._read_only_gate(
-            statement
-        )
+        err = require_nonempty(statement, "statement")
         if err is not None:
             return err.to_envelope("run_sql")
         return await self._dispatch(
-            "execute_sql", {"sql": statement}, envelope_tool="run_sql"
+            "execute_sql",
+            {"sql": statement},
+            caller=_caller(agent, team),
+            envelope_tool="run_sql",
         )
 
-    async def validate_and_run_sql(self, statement: str) -> Envelope:
+    async def validate_and_run_sql(
+        self, statement: str, agent: Any = None, team: Any = None
+    ) -> Envelope:
         """Execute a read-only SQL statement (requires user confirmation).
 
         The name is historical: there is no separate parse round trip any
-        more. The read-only floor is the JDBC job (``access=read call``) plus
-        the lexical gate below, so a data change is refused either here or by
-        the driver; a syntax error surfaces from execution exactly as the
-        parser would have reported it. Call :meth:`validate_sql` explicitly
-        when the referenced-object list is wanted.
+        more. The read-only floor is the connection's JDBC ``access`` plus a
+        lexical gate, so a data change is refused either here or by the
+        driver; a syntax error surfaces from execution exactly as the parser
+        would have reported it. Call :meth:`validate_sql` explicitly when the
+        referenced-object list is wanted.
 
         Args:
             statement: The SQL statement to execute.
@@ -372,22 +421,19 @@ class IBMiToolkit(Toolkit):
         Returns:
             Envelope with rows on success or a canonical error on failure.
         """
-        err = require_nonempty(statement, "statement") or self._read_only_gate(
-            statement
-        )
+        err = require_nonempty(statement, "statement")
         if err is not None:
             return err.to_envelope("run_sql")
         return await self._dispatch(
-            "execute_sql", {"sql": statement}, envelope_tool="run_sql"
+            "execute_sql",
+            {"sql": statement},
+            caller=_caller(agent, team),
+            envelope_tool="run_sql",
         )
 
-    @staticmethod
-    def _read_only_gate(statement: str) -> PreflightError | None:
-        if not settings.tools.ibmi_read_only:
-            return None
-        return require_read_only_sql(statement)
-
-    async def validate_sql(self, statement: str) -> Envelope:
+    async def validate_sql(
+        self, statement: str, agent: Any = None, team: Any = None
+    ) -> Envelope:
         """Surface the objects a SQL statement references (syntactic parse).
 
         Backed by the server's ``validate_query``. Two limits the caller must
@@ -408,7 +454,10 @@ class IBMiToolkit(Toolkit):
         if err is not None:
             return err.to_envelope("validate_sql")
         env = await self._dispatch(
-            "validate_query", {"sql_statement": statement}, envelope_tool="validate_sql"
+            "validate_query",
+            {"sql_statement": statement},
+            caller=_caller(agent, team),
+            envelope_tool="validate_sql",
         )
         # Reframe the success payload so ok:true is unambiguous — it means
         # "parsed and inspected", NOT "valid".
@@ -425,7 +474,14 @@ class IBMiToolkit(Toolkit):
             }
         return env
 
-    async def run_cl(self, command: str, *, read_only: bool = True) -> Envelope:
+    async def run_cl(
+        self,
+        command: str,
+        *,
+        read_only: bool = True,
+        agent: Any = None,
+        team: Any = None,
+    ) -> Envelope:
         """Execute an IBM i CL command via ``QSYS2.QCMDEXC``.
 
         Read-only by default — rejects CL verbs outside the inquiry allowlist
@@ -453,10 +509,13 @@ class IBMiToolkit(Toolkit):
                 return verb_err.to_envelope("run_cl")
 
         env = await self._dispatch(
-            "execute_sql", {"sql": qcmdexc_wrap(command)}, envelope_tool="run_cl"
+            "execute_sql",
+            {"sql": qcmdexc_wrap(command)},
+            caller=_caller(agent, team),
+            envelope_tool="run_cl",
         )
         if env.ok and _qcmdexc_failed(env.data):
-            return _error_envelope(
+            failed = _error_envelope(
                 "run_cl",
                 RUNTIME_CL_COMMAND_FAILED,
                 f"CL command failed (QCMDEXC returned -1): {command}. "
@@ -464,9 +523,13 @@ class IBMiToolkit(Toolkit):
                 source=Source.RUNTIME,
                 elapsed_ms=env.elapsed_ms,
             )
+            failed["meta"] = env["meta"]
+            return failed
         return env
 
-    async def discover_services(self, service_name_filter: str = "") -> Envelope:
+    async def discover_services(
+        self, service_name_filter: str = "", agent: Any = None, team: Any = None
+    ) -> Envelope:
         """Enumerate IBM i SQL Services via ``QSYS2.SERVICES_INFO`` (pure read).
 
         Args:
@@ -479,14 +542,19 @@ class IBMiToolkit(Toolkit):
         """
         query = services_info_query(service_name_filter or None)
         return await self._dispatch(
-            "execute_sql", {"sql": query}, envelope_tool="discover_services"
+            "execute_sql",
+            {"sql": query},
+            caller=_caller(agent, team),
+            envelope_tool="discover_services",
         )
 
     # ------------------------------------------------------------------
     # Schema introspection methods
     # ------------------------------------------------------------------
 
-    async def list_schemas(self, filter_pattern: str = "") -> Envelope:
+    async def list_schemas(
+        self, filter_pattern: str = "", agent: Any = None, team: Any = None
+    ) -> Envelope:
         """List database schemas (optional SQL LIKE pattern).
 
         Args:
@@ -501,9 +569,11 @@ class IBMiToolkit(Toolkit):
         params: dict[str, Any] = {"include_system": True}
         if filter_pattern:
             params["filter"] = filter_pattern
-        return await self._dispatch("list_schemas", params)
+        return await self._dispatch("list_schemas", params, caller=_caller(agent, team))
 
-    async def list_tables(self, schema: str) -> Envelope:
+    async def list_tables(
+        self, schema: str, agent: Any = None, team: Any = None
+    ) -> Envelope:
         """List tables in a database schema.
 
         Args:
@@ -518,10 +588,13 @@ class IBMiToolkit(Toolkit):
         return await self._dispatch(
             "list_tables_in_schema",
             {"schema_name": schema},
+            caller=_caller(agent, team),
             envelope_tool="list_tables",
         )
 
-    async def list_columns(self, schema: str, table: str) -> Envelope:
+    async def list_columns(
+        self, schema: str, table: str, agent: Any = None, team: Any = None
+    ) -> Envelope:
         """List columns for a table.
 
         Args:
@@ -537,11 +610,17 @@ class IBMiToolkit(Toolkit):
         return await self._dispatch(
             "get_table_columns",
             {"schema_name": schema, "table_name": table},
+            caller=_caller(agent, team),
             envelope_tool="list_columns",
         )
 
     async def list_related(
-        self, schema: str, table: str, object_type: str = ""
+        self,
+        schema: str,
+        table: str,
+        object_type: str = "",
+        agent: Any = None,
+        team: Any = None,
     ) -> Envelope:
         """List objects that depend on a database file (indexes, views, triggers, ...).
 
@@ -568,10 +647,19 @@ class IBMiToolkit(Toolkit):
         if object_type:
             params["object_type_filter"] = object_type.strip().upper()
         return await self._dispatch(
-            "get_related_objects", params, envelope_tool="list_related"
+            "get_related_objects",
+            params,
+            caller=_caller(agent, team),
+            envelope_tool="list_related",
         )
 
-    async def describe(self, object_name: str, object_type: str = "TABLE") -> Envelope:
+    async def describe(
+        self,
+        object_name: str,
+        object_type: str = "TABLE",
+        agent: Any = None,
+        team: Any = None,
+    ) -> Envelope:
         """Generate DDL for a database object.
 
         Args:
@@ -596,7 +684,10 @@ class IBMiToolkit(Toolkit):
         if library is not None:
             params["object_library"] = library
         return await self._dispatch(
-            "describe_sql_object", params, envelope_tool="describe"
+            "describe_sql_object",
+            params,
+            caller=_caller(agent, team),
+            envelope_tool="describe",
         )
 
     # ------------------------------------------------------------------
@@ -608,13 +699,14 @@ class IBMiToolkit(Toolkit):
         tool_name: str,
         parameters: dict[str, Any] | str | None = None,
         run_context: Any = None,
+        agent: Any = None,
+        team: Any = None,
     ) -> Envelope:
-        """Execute a named YAML-defined tool in-process over Mapepire.
+        """Execute a named read-only YAML-defined tool in-process over Mapepire.
 
         **You MUST call describe_tool(tool_name) first in the same session.**
         The workflow is: list_tools → describe_tool(name) → run_tool(name, params).
-        Per-call scope is resolved from ``run_context.dependencies`` (builder
-        agents) with fallback to the construction-time ``toolsets`` scope.
+        A tool that changes data runs through run_write_tool instead.
 
         Args:
             tool_name: Name of the YAML tool to run.
@@ -625,53 +717,91 @@ class IBMiToolkit(Toolkit):
         Returns:
             Envelope with the tool result on success or a canonical error.
         """
+        return await self._run_yaml_tool(
+            "run_tool", tool_name, parameters, run_context, _caller(agent, team)
+        )
+
+    async def run_write_tool(
+        self,
+        tool_name: str,
+        parameters: dict[str, Any] | str | None = None,
+        run_context: Any = None,
+        agent: Any = None,
+        team: Any = None,
+    ) -> Envelope:
+        """Execute a named YAML-defined tool that changes data (requires user confirmation).
+
+        **You MUST call describe_tool(tool_name) first in the same session.**
+        Only for tools declared as writes (run_tool refuses them and names this
+        method); the user approves each call before it runs.
+
+        Args:
+            tool_name: Name of the YAML tool to run.
+            parameters: Key-value pairs for the tool's parameters. Accepts a
+                native dict (preferred) or a JSON string (legacy). Defaults to
+                ``None`` / no params.
+
+        Returns:
+            Envelope with the tool result on success or a canonical error.
+        """
+        return await self._run_yaml_tool(
+            "run_write_tool", tool_name, parameters, run_context, _caller(agent, team)
+        )
+
+    async def _run_yaml_tool(
+        self,
+        label: str,
+        tool_name: str,
+        parameters: dict[str, Any] | str | None,
+        run_context: Any,
+        caller: Any,
+    ) -> Envelope:
+        """Shared prologue of the two runners: scope, read/write routing, params."""
         name_err = require_nonempty(tool_name, "tool_name")
         if name_err is not None:
-            return name_err.to_envelope("run_tool")
+            return name_err.to_envelope(label)
 
-        scope = self._resolve_scope(run_context)
+        scope = self._resolve_scope(caller)
         scope_err = require_toolset_scope(
             tool_name, scope.toolsets, scope.allowed, scope.scoped
         )
         if scope_err is not None:
-            return scope_err.to_envelope("run_tool")
+            return scope_err.to_envelope(label)
 
-        # run_tool has no confirmation gate, so a write-capable tool
-        # (readOnlyHint=false, e.g. execute_cl_command) must NOT be dispatchable
-        # here — that would bypass the HITL gate run_cl/validate_and_run_sql
-        # enforce. Route writes through those instead.
-        if read_only_hint(tool_name, scope) is False:
-            return PreflightError(
-                code=PREFLIGHT_READ_ONLY_VIOLATION,
-                message=(
-                    f"Tool '{tool_name}' is a write operation (readOnlyHint=false) "
-                    f"and cannot be run via run_tool, which has no confirmation gate. "
-                    f"To perform the equivalent write with confirmation, reconstruct "
-                    f"the operation and run it directly: SQL statements (e.g. "
-                    f"REFRESH TABLE, GRTOBJAUT) via validate_and_run_sql, and CL "
-                    f"commands via run_cl. Call describe_tool('{tool_name}') first "
-                    f"to confirm what it does."
-                ),
-                details={"tool": tool_name},
-            ).to_envelope("run_tool")
+        # A tool the backend cannot find surfaces there as RUNTIME_TOOL_NOT_FOUND.
+        spec = find_yaml_tool(tool_name, caller)
+        if spec is not None:
+            route_err = _require_runner(label, tool_name, is_write_tool(spec))
+            if route_err is not None:
+                return route_err.to_envelope(label)
 
         params, param_err = coerce_tool_parameters(parameters)
         if param_err is not None:
-            return param_err.to_envelope("run_tool")
+            return param_err.to_envelope(label)
 
         return await self._dispatch(
-            tool_name, params or {}, run_context=run_context, envelope_tool="run_tool"
+            tool_name,
+            params or {},
+            caller=caller,
+            run_context=run_context,
+            envelope_tool=label,
         )
 
-    def describe_tool(self, tool_name: str, run_context: Any = None) -> Envelope:
+    def describe_tool(
+        self,
+        tool_name: str,
+        run_context: Any = None,
+        agent: Any = None,
+        team: Any = None,
+    ) -> Envelope:
         """Return the parameter schema for a YAML-defined IBM i tool.
 
-        **You MUST call this before calling run_tool for the same tool name.**
-        The workflow is: list_tools → describe_tool(name) → run_tool(name, params).
-        Reads the schema locally from ``toolsets.json`` (and the agent's own
-        ``ibmi_extra_inventory``) — discovery never touches the IBM i. The
-        returned ``data`` is ``{name, description, parameters, toolsets,
-        read_only?}``.
+        **You MUST call this before calling run_tool or run_write_tool for the
+        same tool name.** The workflow is: list_tools → describe_tool(name) →
+        run_tool(name, params). Reads the schema locally from ``toolsets.json``
+        (and the agent's own ``ibmi_extra_inventory``) — discovery never touches
+        the IBM i. The returned ``data`` is ``{name, description, parameters,
+        toolsets, read_only?}``.
 
         Args:
             tool_name: Name of the YAML tool to describe.
@@ -686,7 +816,7 @@ class IBMiToolkit(Toolkit):
                 "describe_tool", elapsed_ms=elapsed_ms_since(start)
             )
 
-        scope = self._resolve_scope(run_context)
+        scope = self._resolve_scope(_caller(agent, team))
         scope_err = require_toolset_scope(
             tool_name, scope.toolsets, scope.allowed, scope.scoped
         )
@@ -701,7 +831,7 @@ class IBMiToolkit(Toolkit):
                 "describe_tool", elapsed_ms=elapsed_ms_since(start)
             )
 
-        # Side effect: record disclosure so the run_tool pre_hook can verify the
+        # Side effect: record disclosure so the runners' pre_hook can verify the
         # schema was seen this session.
         _record_disclosure(run_context, tool_name)
         return _python_success_envelope(
@@ -712,7 +842,8 @@ class IBMiToolkit(Toolkit):
         self,
         tool_path: str | None = None,
         toolsets: list[str] | None = None,
-        run_context: Any = None,
+        agent: Any = None,
+        team: Any = None,
     ) -> Envelope:
         """List available YAML-defined IBM i tools.
 
@@ -731,19 +862,19 @@ class IBMiToolkit(Toolkit):
             canonical error on failure.
         """
         start = time.monotonic()
-        scope = self._resolve_scope(run_context)
+        scope = self._resolve_scope(_caller(agent, team))
         return list_tools_envelope(tool_path, toolsets, scope, start=start)
 
-    def list_toolsets(self, run_context: Any = None) -> Envelope:
+    def list_toolsets(self, agent: Any = None, team: Any = None) -> Envelope:
         """List curated toolset names currently in scope, with metadata.
 
-        Resolution mirrors :meth:`list_tools`: ``run_context.dependencies``
-        overrides the constructor scope when present.
+        Resolution mirrors :meth:`list_tools`: the calling agent's own
+        dependencies override the constructor scope when present.
 
         Returns:
             Envelope with ``data`` = ``{source: "scope", toolsets: [{name,
             title, description, tool_count}, ...]}``.
         """
         start = time.monotonic()
-        scope = self._resolve_scope(run_context)
+        scope = self._resolve_scope(_caller(agent, team))
         return list_toolsets_envelope(scope, start=start)

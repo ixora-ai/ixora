@@ -1,10 +1,10 @@
 """HTTP-tier tests for the models router (ixora's ``GET /models`` +
-``PATCH /agents/{id}/model`` / ``PATCH /teams/{id}/model``).
+``PATCH /teams/{id}/model``).
 
 The AgentOS is faked with ``SimpleNamespace`` components — these exercise the
 catalog walk (agents + teams + members + registry), the before-root-Mount
-splice, and the live model-override branches. The real end-to-end swap is
-proven against the live stack.
+splice, and the live team model-override branches. An agent's persistent
+override (``PUT /agents/{id}/model``) is tested in ``test_runtime_router.py``.
 """
 
 from __future__ import annotations
@@ -122,12 +122,12 @@ def test_routes_land_before_a_root_mount() -> None:
     app = FastAPI()
     app.mount("", FastAPI())
 
-    install_models_routes(app, _os(agents=[_agent("a1", _model("m1"))]))
+    install_models_routes(app, _os(teams=[_team("t1", _model("m1"), [])]))
     client = TestClient(app)
 
     assert _ids(client.get("/models")) == {("m1", "Anthropic")}
     patch = client.patch(
-        "/agents/a1/model", json={"model": "anthropic:claude-haiku-4-5"}
+        "/teams/t1/model", json={"model": "anthropic:claude-haiku-4-5"}
     )
     assert patch.status_code == 200
 
@@ -135,7 +135,7 @@ def test_routes_land_before_a_root_mount() -> None:
 def test_routes_enforce_os_security_key() -> None:
     """Parity with agno's core router: OS_SECURITY_KEY must gate ixora's
     routes even when its own auth middleware is off."""
-    agent_os = _os(agents=[_agent("a1", _model("m1"))])
+    agent_os = _os(teams=[_team("t1", _model("m1"), [])])
     agent_os.settings = SimpleNamespace(
         os_security_key="sekrit", authorization_enabled=False
     )
@@ -144,7 +144,7 @@ def test_routes_enforce_os_security_key() -> None:
     assert client.get("/models").status_code == 401
     assert (
         client.patch(
-            "/agents/a1/model", json={"model": "anthropic:claude-haiku-4-5"}
+            "/teams/t1/model", json={"model": "anthropic:claude-haiku-4-5"}
         ).status_code
         == 401
     )
@@ -153,72 +153,37 @@ def test_routes_enforce_os_security_key() -> None:
     assert _ids(ok) == {("m1", "Anthropic")}
 
 
-def test_set_agent_model_resyncs_memory_manager() -> None:
+def test_set_team_model_resyncs_memory_manager() -> None:
     """Agno pins manager models at startup; the switch must re-sync them."""
     manager = SimpleNamespace(model=_model("claude-sonnet-4-6"))
-    agent = _agent("a1", _model("claude-sonnet-4-6"))
-    agent.memory_manager = manager
-    client = _client(_os(agents=[agent]))
+    team = _team("t1", _model("claude-sonnet-4-6"), [])
+    team.memory_manager = manager
+    client = _client(_os(teams=[team]))
 
-    resp = client.patch(
-        "/agents/a1/model", json={"model": "anthropic:claude-haiku-4-5"}
-    )
+    resp = client.patch("/teams/t1/model", json={"model": "anthropic:claude-haiku-4-5"})
 
     assert resp.status_code == 200
-    assert agent.model.id == "claude-haiku-4-5"
+    assert team.model.id == "claude-haiku-4-5"
     assert manager.model.id == "claude-haiku-4-5"
 
 
-# ---------------------------------------------------------------------------
-# PATCH /agents/{id}/model
-# ---------------------------------------------------------------------------
+def test_set_team_model_unresolvable_model_400() -> None:
+    team = _team("t1", _model("claude-sonnet-4-6"), [])
+    client = _client(_os(teams=[team]))
 
-
-def test_set_agent_model_swaps_live_instance() -> None:
-    agent = _agent("a1", _model("claude-sonnet-4-6"))
-    client = _client(_os(agents=[agent]))
-
-    resp = client.patch(
-        "/agents/a1/model", json={"model": "anthropic:claude-haiku-4-5"}
-    )
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["component_id"] == "a1"
-    assert body["model"]["id"] == "claude-haiku-4-5"
-    assert agent.model.id == "claude-haiku-4-5"
-
-
-def test_set_agent_model_unknown_agent_404() -> None:
-    client = _client(_os(agents=[]))
-
-    resp = client.patch(
-        "/agents/nope/model", json={"model": "anthropic:claude-haiku-4-5"}
-    )
-
-    assert resp.status_code == 404
-
-
-def test_set_agent_model_unresolvable_model_400() -> None:
-    agent = _agent("a1", _model("claude-sonnet-4-6"))
-    client = _client(_os(agents=[agent]))
-
-    resp = client.patch("/agents/a1/model", json={"model": "bogus:model"})
+    resp = client.patch("/teams/t1/model", json={"model": "bogus:model"})
 
     assert resp.status_code == 400
-    assert agent.model.id == "claude-sonnet-4-6"
+    assert team.model.id == "claude-sonnet-4-6"
 
 
-def test_set_agent_model_rejects_member_id() -> None:
-    agent = _agent("a1", _model("claude-sonnet-4-6"))
-    client = _client(_os(agents=[agent]))
+def test_the_agent_patch_route_is_gone() -> None:
+    """An agent's override is persistent wiring now (``PUT``, runtime router)."""
+    client = _client(_os(agents=[_agent("a1", _model("m1"))]))
 
-    resp = client.patch(
-        "/agents/a1/model",
-        json={"model": "anthropic:claude-haiku-4-5", "member_id": "x"},
-    )
+    resp = client.patch("/agents/a1/model", json={"model": "anthropic:m2"})
 
-    assert resp.status_code == 422
+    assert resp.status_code in (404, 405)
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +267,7 @@ def test_set_team_model_unknown_targets_404(
 # ---------------------------------------------------------------------------
 
 
-def test_set_agent_model_to_named_endpoint_model(
+def test_set_team_model_to_named_endpoint_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Live switching to a named-endpoint model resolves through the ixora
@@ -315,19 +280,19 @@ def test_set_agent_model_to_named_endpoint_model(
         "endpoints",
         {"vllm": EndpointConfig(base_url="http://vllm:8000/v1")},
     )
-    agent = _agent("a1", _model("claude-sonnet-4-6"))
-    client = _client(_os(agents=[agent]))
+    team = _team("t1", _model("claude-sonnet-4-6"), [])
+    client = _client(_os(teams=[team]))
 
     resp = client.patch(
-        "/agents/a1/model", json={"model": "vllm:meta-llama/Llama-3.1-8B-Instruct"}
+        "/teams/t1/model", json={"model": "vllm:meta-llama/Llama-3.1-8B-Instruct"}
     )
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["model"]["id"] == "meta-llama/Llama-3.1-8B-Instruct"
     assert body["model"]["provider"] == "vllm"
-    assert agent.model.base_url == "http://vllm:8000/v1"
-    assert agent.model.provider == "vllm"
+    assert team.model.base_url == "http://vllm:8000/v1"
+    assert team.model.provider == "vllm"
 
 
 def test_endpoint_models_surface_in_catalog() -> None:

@@ -23,7 +23,6 @@ from agents.tools.ibmi_studio_shared import (
 _VALID_TOOL_YAML = """
 tools:
   active_jobs:
-    source: default
     description: "List active jobs"
     statement: |
       SELECT JOB_NAME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) X

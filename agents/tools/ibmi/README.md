@@ -7,11 +7,17 @@ agent and a live IBM i system: database introspection, SQL execution, CL command
 dispatch (via `QSYS2.QCMDEXC`), and YAML-defined tool discovery/execution. There
 is no MCP server and no CLI subprocess in the path.
 
-`IBMiToolkit` subclasses `agno.tools.Toolkit` and registers **only its own ~12
+`IBMiToolkit` subclasses `agno.tools.Toolkit` and registers **only its own ~13
 methods** as agent functions. That keeps the agent's tool surface small and
 stable no matter how many YAML toolsets exist (the whole point of progressive
 disclosure). There is no connection to open: pools are created lazily on the
 first call and owned by the process.
+
+Every call runs as the **connection bound to the calling agent's profile slot**
+(`runtime.resolve.resolve_target`, see `docs/agent-runtime/`). Each method takes
+the framework-injected `agent` (and `team`, for a team leader's own tools):
+that object — never the run's `run_context.dependencies`, which a caller can
+override — decides the slot, the tool scope, and the agent's own YAML tools.
 
 Every tool returns an **`Envelope`** — a `dict[str, Any]` subclass that
 stringifies to canonical JSON at the Agno wire boundary, so the LLM sees a
@@ -52,7 +58,7 @@ One concern per submodule:
 | [`scope.py`](./scope.py) | Per-call tool-scope resolution (`Scope`) |
 | [`discovery.py`](./discovery.py) | Local list/describe from `toolsets.json` — **never touches the IBM i** |
 | [`backends/base.py`](./backends/base.py) | `IBMiBackend` — the one-method transport seam (`dispatch(server_tool, params) → Envelope`) |
-| [`backends/mapepire.py`](./backends/mapepire.py) | `MapepireBackend` — credential resolution (`resolve_server`), builtin tool → catalog SQL, YAML parameter validation + binding, `QueryResult → Envelope` |
+| [`backends/mapepire.py`](./backends/mapepire.py) | `MapepireBackend` — builtin tool → catalog SQL, YAML parameter validation + binding, the bound connection (`resolve_target`) and its read-only gate, `QueryResult → Envelope` |
 | [`toolkit.py`](./toolkit.py) | `IBMiToolkit` — Agno wiring, the describe→run gate, the dispatch chokepoint, thin methods |
 
 The wire client (`connection.py`, `protocol.py`, `pool.py`) lives in the
@@ -97,11 +103,16 @@ Every tool — successful or failed — returns the same nested shape:
 ```json
 {
   "ok": false,
-  "command": "run_cl",
+  "command": "run_sql",
   "error": {"code": "PREFLIGHT_READ_ONLY_VIOLATION", "message": "...", "details": {}},
-  "ixora": {"tool": "run_cl", "elapsed_ms": 12.34, "source": "preflight"}
+  "meta": {"ran_as": "OHINSPECT@ACMEDEV", "connection": "ohinspect@acmedev"},
+  "ixora": {"tool": "run_sql", "elapsed_ms": 12.34, "source": "preflight"}
 }
 ```
+
+Once a call has resolved its connection, `meta` records which user profile ran
+it on which system (`ran_as`) and through which connection; who asked is the
+run's `user_id`.
 
 `ixora.source` (a `Source` member) is one of:
 
@@ -113,14 +124,14 @@ Every tool — successful or failed — returns the same nested shape:
 Error-code prefixes let the LLM branch without string-matching:
 
 - `PREFLIGHT_*` — Python-side mistake (bad args, out-of-scope tool, missing `describe_tool`, `PREFLIGHT_READ_ONLY_VIOLATION`)
-- `RUNTIME_*` — the call failed before or outside Db2: `RUNTIME_MAPEPIRE_UNREACHABLE` / `RUNTIME_MAPEPIRE_TIMEOUT` / `RUNTIME_MAPEPIRE_AUTH_FAILED` / `RUNTIME_TOOL_NOT_FOUND` / `RUNTIME_CL_COMMAND_FAILED`
+- `RUNTIME_*` — the call failed before or outside Db2: `RUNTIME_PROFILE_UNBOUND` (no connection bound to the agent's slot; the message names the `ixora agents bind` command) / `RUNTIME_CONNECTION_UNAVAILABLE` (the bound connection is gone or its stored password cannot be decrypted) / `RUNTIME_MAPEPIRE_UNREACHABLE` / `RUNTIME_MAPEPIRE_TIMEOUT` / `RUNTIME_MAPEPIRE_AUTH_FAILED` / `RUNTIME_TOOL_NOT_FOUND` / `RUNTIME_CL_COMMAND_FAILED`
 - `SQL_ERROR` — Db2 rejected the statement; `error.details` carries the SQLSTATE / SQLCODE
 
 ## Exposed tools
 
 Constructed via `IBMiToolkit(toolsets=[...])`. All tools register as Agno
-functions; `validate_and_run_sql` and `run_cl` additionally require user
-confirmation (HITL). Each toolkit method maps to one builtin call the backend
+functions; `validate_and_run_sql`, `run_cl`, and `run_write_tool` additionally
+require user confirmation (HITL). Each toolkit method maps to one builtin call the backend
 re-expresses as catalog SQL (the names below are the historical
 `ibmi-mcp-server` builtins, kept as the dispatch vocabulary), or, for
 discovery, to a local read of `toolsets.json`:
@@ -138,16 +149,17 @@ discovery, to a local read of `toolsets.json`:
 | `discover_services(service_name_filter="")` | `execute_sql(QSYS2.SERVICES_INFO ...)` |
 | `list_tools(...)` | **local** — reads `toolsets.json` + per-agent YAML (no MCP) |
 | `describe_tool(tool_name)` | **local** — reads the tool's schema from `toolsets.json` (no MCP) |
-| `run_tool(tool_name, parameters="")` | the YAML tool's `statement`, parameters validated against its `parameters` spec and bound as `?` markers (requires prior `describe_tool`) |
+| `run_tool(tool_name, parameters="")` | the YAML tool's `statement`, parameters validated against its `parameters` spec and bound as `?` markers (requires prior `describe_tool`); refuses tools declared `security.readOnly: false` |
+| `run_write_tool(tool_name, parameters="")` | the same, for tools declared `security.readOnly: false` only (confirmation-gated; requires prior `describe_tool`) |
 
 `run_sql(statement)` exists on the class (→ `execute_sql`) but is **not**
 registered — the LLM-facing SQL entry is `validate_and_run_sql`.
 
 ### The list → describe → run workflow
 
-`run_tool` is gated by a pre-hook (`_require_schema_disclosed`): for any given
-`tool_name`, the agent MUST call `describe_tool(tool_name)` first in the same
-session. If it doesn't, Agno converts the `AgentRunException` into a recoverable
+`run_tool` and `run_write_tool` are gated by a pre-hook
+(`_require_schema_disclosed`): for any given `tool_name`, the agent MUST call
+`describe_tool(tool_name)` first in the same session. If it doesn't, Agno converts the `AgentRunException` into a recoverable
 tool failure (`PREFLIGHT_SCHEMA_NOT_DISCLOSED`) so the model self-corrects:
 
 ```
@@ -158,7 +170,7 @@ list_tools()
 
 Discovery (`list_tools` / `describe_tool`) is **local** — it reads
 `tools/toolsets.json` (plus per-agent YAML) and never touches the IBM i. Only
-execution (`run_tool`) and the SQL/CL methods open a job. Successful
+execution (`run_tool` / `run_write_tool`) and the SQL/CL methods open a job. Successful
 `describe_tool` calls record the tool name in
 `run_context.session_state["ibmi_described"]`, which the pre-hook inspects.
 
@@ -171,12 +183,12 @@ Repo tool YAML is parsed once per process (`lru_cache`); after editing
 Scope comes from one of two places, in precedence order
 (`scope.resolve_scope`):
 
-1. **`run_context.dependencies`** (builder-registered / DB-backed agents): the
-   runtime dict carries `ibmi_toolsets`, `ibmi_extra_tools`, and
-   `ibmi_extra_inventory`, populated from the component's persisted
-   `config.dependencies`. Agno deep-copies it fresh per run, so mutations don't
-   leak across runs. This **overrides** the instance defaults whenever any of
-   the three keys is present.
+1. **The calling agent's own `dependencies`** (stored manifest / Studio
+   agents): `ibmi_toolsets`, `ibmi_extra_tools`, and `ibmi_extra_inventory`
+   from the component's persisted `config.dependencies`. This **overrides** the
+   instance defaults whenever any of the three keys is present. The run's
+   `run_context.dependencies` is never read: agno merges caller-supplied
+   dependencies over the agent's, so a caller could otherwise widen its scope.
 2. **`toolsets=[...]` at `__init__`** (static agents): a curated list resolved
    at construction time.
 
@@ -192,7 +204,7 @@ definition cannot be found (or is `enabled: false`) fails with
 IBMiToolkit(toolsets=["performance", "daily_health"])
 
 # Shared singleton (registry) — no scope at __init__; scope comes per-call
-# from run_context.dependencies
+# from the calling agent's own dependencies
 IBMiToolkit()
 ```
 
@@ -210,36 +222,36 @@ Enforced structurally, not by convention:
    against `{DSP, RTV, PRT, CHK}` and rejects control characters before dispatch.
    `QCMDEXC` is a stored-procedure `CALL`, which the JDBC read-only floor
    permits, so this verb gate is the real guard on CL.
-3. **Read-only SQL floor.** Every IBM i job is opened with
-   the JDBC properties in `DB2i_JDBC_OPTIONS` (default `access=read call`:
-   SELECT plus stored-procedure CALL, no direct INSERT/UPDATE/DELETE), so the
-   driver itself refuses writes (JT400 answers `SQLSTATE 42505`, SQLCODE
+3. **Read-only SQL floor, per connection.** Every IBM i job is opened with
+   its connection's JDBC options, which always carry `access` (`read only`,
+   `read call` — the default: SELECT plus stored-procedure CALL — or `all`), so
+   the driver itself refuses writes (JT400 answers `SQLSTATE 42505`, SQLCODE
    `-99999`, "Connection authorization failure occurred"; verified live).
-   An `access` key is always present: if `DB2i_JDBC_OPTIONS` omits it,
-   `access=read call` is added.
-   Ahead of that, `require_read_only_sql` in
-   [`preflight.py`](./preflight.py) fails fast on anything whose first token is
-   not `SELECT`/`WITH`/`VALUES`, on a second `;`-separated statement, on a
-   data-change table reference (`FINAL` / `NEW` / `OLD TABLE (...)`), and on
-   statements over 10 000 characters. There is no parse round trip on the
-   execute path: a syntax error surfaces from Db2 at execution. The
-   data-change check is the one the driver does not make: JT400 treats
+   Ahead of that, unless the connection's access is `all`,
+   `require_read_only_sql` in [`preflight.py`](./preflight.py) fails fast on
+   anything whose first token is not `SELECT`/`WITH`/`VALUES` (plus `CALL` for
+   `read call`), on a second `;`-separated statement, on a data-change table
+   reference (`FINAL` / `NEW` / `OLD TABLE (...)`), and on statements over
+   10 000 characters. There is no parse round trip on the execute path: a
+   syntax error surfaces from Db2 at execution. The data-change check is the
+   one the driver does not make: JT400 treats
    `SELECT ... FROM FINAL TABLE (INSERT ...)` as a query, so under
    `access=read call` the INSERT inside runs (verified live against a QTEMP
-   file; `tests/live` pins it). `run_tool` applies
-   the lexical gate to the bound YAML statement, so an agent's inline YAML
-   cannot smuggle a write. Setting `DB2i_JDBC_OPTIONS=access=all` opens the job
-   for writes and switches the lexical gate off; HITL confirmation on
-   `validate_and_run_sql` / `run_cl` is then the only brake. Note that Agno
-   collects the confirmation *before* the method runs, so a rejected write is
-   reported after the user approved it.
+   file; `tests/live` pins it). `run_tool` and `run_write_tool` apply the
+   lexical gate to the bound YAML statement, so an agent's inline YAML cannot
+   smuggle a write past its connection. A connection with `access=all` opens
+   the job for writes and switches the lexical gate off; HITL confirmation on
+   `validate_and_run_sql` / `run_cl` / `run_write_tool` is then the only brake.
+   Note that Agno collects the confirmation *before* the method runs, so a
+   rejected write is reported after the user approved it.
 4. **Small agent surface.** Only the toolkit's own methods are registered — the
    raw builtins (`execute_sql`, `execute_cl_command`, …) are never agent-visible,
-   so HITL is enforced at exactly the method the model calls. `run_tool`
-   additionally refuses any tool with `readOnlyHint=false` (it has no
-   confirmation gate).
-5. **Scope curation.** The scope gate is resolved per run; the LLM cannot widen
-   its own scope at call time.
+   so HITL is enforced at exactly the method the model calls. A YAML tool
+   declared `security.readOnly: false` runs only through the
+   confirmation-gated `run_write_tool`; `run_tool` refuses it and names
+   `run_write_tool`.
+5. **Scope curation.** The scope gate is resolved per call from the calling
+   agent's stored definition; neither the LLM nor the run's caller can widen it.
 6. **Structured logs.** Every dispatch emits one `ibmi.invoke` log line with
    tool name, builtin name, param count, elapsed time, and error code — **never**
    raw SQL or parameters.
@@ -252,23 +264,26 @@ Enforced structurally, not by convention:
 `toolkit.py:_dispatch()` is the single chokepoint for every IBM i call:
 
 ```
-method(args)
-  → _dispatch(server_tool, params, envelope_tool=...)
-  → MapepireBackend.dispatch(server_tool, params)
-       resolve_server(): mcp_ibmi_credentials contextvar (ibmi auth mode)
-                         else DB2i_HOST / DB2i_USER / DB2i_PASS / DB2_PORT
+method(args, agent=…, team=…)
+  → _dispatch(server_tool, params, caller=agent or team, envelope_tool=...)
+  → MapepireBackend.dispatch(server_tool, params, agent=caller)
        build_builtin_call() or find_yaml_tool() + validate_tool_parameters()
                             + bind_named_parameters()
-       pool[key].execute(sql, params, max_rows=IBMI_MAX_ROWS,
-                         deadline=MCP_TOOL_TIMEOUT_SECONDS)
-  → QueryResult → Envelope                        (source: "mapepire")
+       resolve_target(caller, yaml tool name | None)   (worker thread)
+           slot: dependencies.ibmi_tool_profiles[tool]
+                 → ibmi_default_profile → "default"
+           → the bound connection's ConnectionTarget (pinned server, options)
+       lexical read-only gate unless target.access == "all"
+       pool[target.pool_key].execute(sql, params, max_rows=IBMI_MAX_ROWS,
+                                     deadline=MCP_TOOL_TIMEOUT_SECONDS)
+  → QueryResult → Envelope + meta.ran_as / meta.connection  (source: "mapepire")
        | on transport/auth/timeout failure → error envelope   (source: "runtime")
   → structured log line
   → return Envelope
 ```
 
-Pools (`mapepire/pool.py`) are keyed `conn:<connection_id>` in `ibmi` auth mode
-and by the stack credentials otherwise: at most `MAPEPIRE_POOL_MAX_SIZE` jobs
+Pools (`mapepire/pool.py`) are keyed `conn:<connection_id>:v<credential_version>`,
+so a changed password or certificate opens a fresh pool: at most `MAPEPIRE_POOL_MAX_SIZE` jobs
 each, idle jobs closed by a background sweeper after
 `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS`, at most `MAPEPIRE_MAX_POOLS` pools with
 LRU eviction of idle ones, all drained by the lifespan in `app/factory.py` on
@@ -294,8 +309,9 @@ tools = IBMiToolkit(
 )
 ```
 
-Credentials are never passed in: the backend resolves them per call from the
-request context (`ibmi` auth mode) or from `DB2i_*` in the environment.
+Credentials are never passed in: the backend resolves the connection bound to
+the calling agent's profile slot on every call (`ixora agents bind`), and the
+connections service reveals its stored password from the vault.
 
 ## Related
 

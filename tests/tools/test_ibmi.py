@@ -1,12 +1,11 @@
-"""Smoke tests for agents/tools/ibmi (MCP-backed IBMiToolkit).
+"""Smoke tests for agents/tools/ibmi (IBMiToolkit).
 
-All tests run without a live MCP server. Discovery/preflight paths are
-pure Python; SQL builders are pure functions; the dispatcher is driven
-by injecting a fake MCP ``ClientSession`` onto ``toolkit._backend`` (the
-static-mode session ``get_session_for_run`` returns when no
-``header_provider`` is configured). Every assertion reads fields off the
-returned :class:`Envelope` directly (it's a ``dict`` subclass); no
-``json.loads`` dance is needed.
+All tests run without an IBM i. Discovery/preflight paths are pure Python;
+SQL builders are pure functions; the dispatcher is driven by injecting a
+:class:`FakeBackend` onto ``toolkit._backend``. Scope comes from the calling
+agent's own ``dependencies`` (``_agent(...)``), never from the run context.
+Every assertion reads fields off the returned :class:`Envelope` directly
+(it's a ``dict`` subclass); no ``json.loads`` dance is needed.
 
 ``asyncio_mode = "auto"`` is set in ``pyproject.toml``, so the async
 toolkit methods are exercised by plain ``async def test_*`` functions.
@@ -95,6 +94,7 @@ class FakeBackend(IBMiBackend):
     def __init__(self, results: list[Any] | None = None) -> None:
         self._results = list(results) if results else []
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.callers: list[Any] = []
 
     async def dispatch(
         self,
@@ -103,8 +103,10 @@ class FakeBackend(IBMiBackend):
         *,
         label: str,
         run_context: Any,
+        agent: Any = None,
     ) -> Envelope:
         self.calls.append((server_tool, params))
+        self.callers.append(agent)
         if self._results:
             return self._results.pop(0).to_envelope(label)
         return _FakeResult(structured={"success": True, "data": []}).to_envelope(label)
@@ -123,6 +125,13 @@ def _fail(code: str, message: str) -> _FakeResult:
     return _FakeResult(
         structured={"success": False, "error": {"code": code, "message": message}}
     )
+
+
+def _agent(dependencies: dict[str, Any] | None = None) -> Any:
+    """A calling agent: its id and its own (stored) ``dependencies``."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(id="agent-1", dependencies=dependencies)
 
 
 @pytest.fixture
@@ -246,7 +255,7 @@ def test_list_tools_unrestricted_lists_all(toolkit: IBMiToolkit) -> None:
 def test_list_tools_deny_all_no_discovery(toolkit: IBMiToolkit) -> None:
     # A scoped agent whose deps resolve to empty (builder created with
     # toolsets=[]) denies discovery rather than falling open.
-    env = toolkit.list_tools(run_context=_ctx({"ibmi_toolsets": []}))
+    env = toolkit.list_tools(agent=_agent({"ibmi_toolsets": []}))
 
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_NO_DISCOVERY_SOURCE
@@ -287,7 +296,7 @@ def test_list_tools_merges_toolsets_and_extras(toolkit: IBMiToolkit) -> None:
     returned early on the toolset branch and hid the per-component extras, so
     the agent could never discover (and therefore never run) its custom tools.
     """
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_toolsets": ["performance"],
             "ibmi_extra_tools": ["my_custom_tool"],
@@ -300,7 +309,7 @@ def test_list_tools_merges_toolsets_and_extras(toolkit: IBMiToolkit) -> None:
             ],
         }
     )
-    env = toolkit.list_tools(run_context=ctx)
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope+extras"
@@ -315,7 +324,7 @@ def test_list_tools_explicit_toolset_does_not_merge_extras(
 ) -> None:
     """An explicit ``toolsets=`` query stays pure — extras only merge on the
     zero-arg scope fallback."""
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_toolsets": ["performance"],
             "ibmi_extra_tools": ["my_custom_tool"],
@@ -324,7 +333,7 @@ def test_list_tools_explicit_toolset_does_not_merge_extras(
             ],
         }
     )
-    env = toolkit.list_tools(toolsets=["performance"], run_context=ctx)
+    env = toolkit.list_tools(toolsets=["performance"], agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope"
@@ -336,7 +345,7 @@ def test_list_tools_extra_name_collision_keeps_toolset_entry(
 ) -> None:
     """When an extra shares a name with a curated toolset tool, the toolset
     entry wins and the tool is not duplicated (dedupe on merge)."""
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_toolsets": ["performance"],
             "ibmi_extra_tools": ["system_status"],  # collides with a real tool
@@ -349,7 +358,7 @@ def test_list_tools_extra_name_collision_keeps_toolset_entry(
             ],
         }
     )
-    env = toolkit.list_tools(run_context=ctx)
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope+extras"
@@ -415,11 +424,11 @@ def test_list_toolsets_registered_when_both_conditions_hold() -> None:
     assert "list_toolsets" in tk.functions
 
 
-def test_list_toolsets_honors_run_context_dependencies() -> None:
+def test_list_toolsets_honors_agent_dependencies() -> None:
     tk = IBMiToolkit(toolsets=["performance"])
-    ctx = _ctx({"ibmi_toolsets": ["daily_health"]})
+    ctx = _agent({"ibmi_toolsets": ["daily_health"]})
 
-    env = tk.list_toolsets(run_context=ctx)
+    env = tk.list_toolsets(agent=ctx)
 
     assert env["ok"] is True
     names = [entry["name"] for entry in env["data"]["toolsets"]]
@@ -807,11 +816,27 @@ def test_pre_hook_blocks_when_tool_name_missing() -> None:
     assert PREFLIGHT_SCHEMA_NOT_DISCLOSED in str(exc_info.value)
 
 
-def test_run_tool_function_carries_pre_hook(toolkit: IBMiToolkit) -> None:
-    """IBMiToolkit.__init__ wires the hook onto run_tool's Function."""
+def test_runner_functions_carry_pre_hook(toolkit: IBMiToolkit) -> None:
+    """IBMiToolkit.__init__ wires the hook onto both YAML-tool runners."""
     from agents.tools.ibmi.toolkit import _require_schema_disclosed
 
     assert toolkit.functions["run_tool"].pre_hook is _require_schema_disclosed
+    assert toolkit.functions["run_write_tool"].pre_hook is _require_schema_disclosed
+
+
+def test_pre_hook_names_the_runner_that_was_called() -> None:
+    from types import SimpleNamespace
+
+    from agno.exceptions import AgentRunException
+
+    from agents.tools.ibmi.toolkit import _require_schema_disclosed
+
+    fc = SimpleNamespace(
+        function=SimpleNamespace(name="run_write_tool"),
+        arguments={"tool_name": "release_hold"},
+    )
+    with pytest.raises(AgentRunException, match=r"run_write_tool\('release_hold'"):
+        _require_schema_disclosed(fc, SimpleNamespace(session_state={}))
 
 
 def test_describe_tool_function_has_no_pre_hook(toolkit: IBMiToolkit) -> None:
@@ -820,19 +845,13 @@ def test_describe_tool_function_has_no_pre_hook(toolkit: IBMiToolkit) -> None:
 
 
 # ---------------------------------------------------------------------
-# §J  Per-call scope resolution via run_context.dependencies
+# §J  Per-call scope resolution via the calling agent's dependencies
 # ---------------------------------------------------------------------
 
 
-def _ctx(dependencies: dict[str, Any] | None = None) -> Any:
-    from types import SimpleNamespace
-
-    return SimpleNamespace(dependencies=dependencies, session_state={})
-
-
 def test_resolve_scope_falls_back_to_instance(toolkit: IBMiToolkit) -> None:
-    """Unscoped instance + run_context without ibmi deps = unrestricted."""
-    toolsets, allowed, inventory, scoped = toolkit._resolve_scope(_ctx())
+    """Unscoped instance + an agent without ibmi deps = unrestricted."""
+    toolsets, allowed, inventory, scoped = toolkit._resolve_scope(_agent())
 
     assert toolsets == ()
     assert allowed == frozenset()
@@ -853,8 +872,8 @@ def test_resolve_scope_static_agent_toolsets(scoped_toolkit: IBMiToolkit) -> Non
 def test_resolve_scope_dependencies_override_instance(
     scoped_toolkit: IBMiToolkit,
 ) -> None:
-    """run_context.dependencies wins over instance defaults."""
-    ctx = _ctx(
+    """The agent's own dependencies win over instance defaults."""
+    ctx = _agent(
         {
             "ibmi_toolsets": ["daily_health"],
             "ibmi_extra_tools": ["my_custom"],
@@ -875,7 +894,7 @@ def test_resolve_scope_dependencies_override_instance(
 
 def test_resolve_scope_extras_only(toolkit: IBMiToolkit) -> None:
     """Dependencies with only extras yield an extras-only scope."""
-    ctx = _ctx({"ibmi_extra_tools": ["foo", "bar"]})
+    ctx = _agent({"ibmi_extra_tools": ["foo", "bar"]})
     toolsets, allowed, inventory, scoped = toolkit._resolve_scope(ctx)
 
     assert toolsets == ()
@@ -886,7 +905,7 @@ def test_resolve_scope_extras_only(toolkit: IBMiToolkit) -> None:
 
 def test_resolve_scope_inventory_extends_extras(toolkit: IBMiToolkit) -> None:
     """Inventory entries implicitly extend the flat ``extra_tools`` list."""
-    ctx = _ctx(
+    ctx = _agent(
         {
             "ibmi_extra_inventory": [
                 {"name": "foo", "description": "x", "parameters": []},
@@ -920,11 +939,11 @@ def test_require_toolset_scope_gate_unrestricted_default() -> None:
 async def test_run_tool_rejects_out_of_scope_via_dependencies(
     toolkit: IBMiToolkit,
 ) -> None:
-    """run_tool reads scope from ``run_context.dependencies``."""
+    """run_tool reads scope from the calling agent's ``dependencies``."""
     toolkit._backend = FakeBackend()
 
-    ctx = _ctx({"ibmi_extra_tools": ["only_me"]})
-    env = await toolkit.run_tool("not_me", run_context=ctx)
+    ctx = _agent({"ibmi_extra_tools": ["only_me"]})
+    env = await toolkit.run_tool("not_me", agent=ctx)
 
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
@@ -934,8 +953,8 @@ async def test_run_tool_rejects_out_of_scope_via_dependencies(
 def test_list_tools_extras_fallback_from_dependencies(
     toolkit: IBMiToolkit,
 ) -> None:
-    """list_tools zero-arg enumerates extras from run_context.dependencies."""
-    ctx = _ctx(
+    """list_tools zero-arg enumerates extras from the agent's dependencies."""
+    ctx = _agent(
         {
             "ibmi_extra_inventory": [
                 {"name": "alpha", "description": "a", "parameters": []},
@@ -943,7 +962,7 @@ def test_list_tools_extras_fallback_from_dependencies(
             ],
         }
     )
-    env = toolkit.list_tools(run_context=ctx)
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "extras"
@@ -956,8 +975,8 @@ def test_list_tools_scope_via_dependencies_toolsets(
     toolkit: IBMiToolkit,
 ) -> None:
     """list_tools zero-arg uses dependencies.ibmi_toolsets as the scope."""
-    ctx = _ctx({"ibmi_toolsets": ["performance"]})
-    env = toolkit.list_tools(run_context=ctx)
+    ctx = _agent({"ibmi_toolsets": ["performance"]})
+    env = toolkit.list_tools(agent=ctx)
 
     assert env["ok"] is True
     assert env["data"]["source"] == "scope"
@@ -1038,7 +1057,7 @@ def test_run_cl_remains_confirmation_gated(toolkit: IBMiToolkit) -> None:
     assert getattr(fn, "requires_confirmation", False) is True
 
 
-def test_registered_surface_is_exactly_the_eleven_methods(
+def test_registered_surface_is_exactly_the_thirteen_methods(
     toolkit: IBMiToolkit,
 ) -> None:
     """Characterization: a default IBMiToolkit registers exactly these names.
@@ -1058,6 +1077,7 @@ def test_registered_surface_is_exactly_the_eleven_methods(
         "validate_and_run_sql",
         "describe_tool",
         "run_tool",
+        "run_write_tool",
         "list_tools",
     }
     assert set(toolkit.functions) == expected
@@ -1065,7 +1085,16 @@ def test_registered_surface_is_exactly_the_eleven_methods(
     # Confirmation + pre-hook contract.
     assert toolkit.functions["run_cl"].requires_confirmation is True
     assert toolkit.functions["validate_and_run_sql"].requires_confirmation is True
+    assert toolkit.functions["run_write_tool"].requires_confirmation is True
+    assert not toolkit.functions["run_tool"].requires_confirmation
     assert toolkit.functions["run_tool"].pre_hook is not None
+    assert toolkit.functions["run_write_tool"].pre_hook is not None
+
+    # The framework-injected caller never reaches the model-facing schema.
+    for function in toolkit.functions.values():
+        assert not {"agent", "team", "run_context"} & set(
+            function.parameters["properties"]
+        )
 
     # Parameter schemas reflect each method's signature.
     run_cl_props = toolkit.functions["run_cl"].parameters["properties"]
@@ -1078,9 +1107,9 @@ def test_registered_surface_is_exactly_the_eleven_methods(
 
 
 def test_scoped_surface_adds_list_toolsets(scoped_toolkit: IBMiToolkit) -> None:
-    """A scoped toolkit registers list_toolsets — thirteen names total."""
+    """A scoped toolkit registers list_toolsets — fourteen names total."""
     assert "list_toolsets" in scoped_toolkit.functions
-    assert len(scoped_toolkit.functions) == 13
+    assert len(scoped_toolkit.functions) == 14
 
 
 # ---------------------------------------------------------------------
@@ -1092,7 +1121,7 @@ def test_enable_yaml_tools_default_exposes_yaml_surface() -> None:
     """Default kwargs keep the YAML-tool surface exposed."""
     tk = IBMiToolkit()
 
-    for name in ("describe_tool", "run_tool", "list_tools"):
+    for name in ("describe_tool", "run_tool", "run_write_tool", "list_tools"):
         assert name in tk.functions, f"{name} should be registered by default"
 
 
@@ -1100,7 +1129,7 @@ def test_enable_yaml_tools_false_hides_yaml_surface() -> None:
     """enable_yaml_tools=False removes the discovery/dispatch trio."""
     tk = IBMiToolkit(enable_yaml_tools=False)
 
-    for name in ("describe_tool", "run_tool", "list_tools"):
+    for name in ("describe_tool", "run_tool", "run_write_tool", "list_tools"):
         assert name not in tk.functions, (
             f"{name} should be hidden when enable_yaml_tools=False"
         )
@@ -1193,7 +1222,7 @@ async def test_scope_fails_closed_for_empty_builder_deps(
     # MUST deny-all — never fall open to unrestricted MCP access.
     toolkit._backend = FakeBackend()
     env = await toolkit.run_tool(
-        "active_job_info", {}, run_context=_ctx({"ibmi_toolsets": []})
+        "active_job_info", {}, agent=_agent({"ibmi_toolsets": []})
     )
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
@@ -1261,14 +1290,87 @@ async def test_describe_tool_rejects_unhashable_tool_name(
 
 
 async def test_run_tool_rejects_write_capable_tool() -> None:
-    # run_tool has no confirmation gate, so a write tool (readOnlyHint=false,
-    # e.g. execute_cl_command) must be refused — routed to the gated run_cl.
+    # run_tool has no confirmation gate, so a write tool (security.readOnly:
+    # false, e.g. execute_cl_command) is refused and routed to run_write_tool.
     tk = IBMiToolkit(toolsets=["system_actions"])
     tk._backend = FakeBackend()
-    env = await tk.run_tool("execute_cl_command", {"cl_command": "DSPLIBL"})
+    env = await tk.run_tool(
+        "execute_cl_command", {"cl_command": "DSPLIBL"}, agent=_agent()
+    )
     assert env["ok"] is False
     assert env["error"]["code"] == PREFLIGHT_READ_ONLY_VIOLATION
+    assert "run_write_tool('execute_cl_command'" in env["error"]["message"]
     assert tk._backend.calls == []  # never dispatched
+
+
+async def test_run_write_tool_dispatches_a_write_tool() -> None:
+    tk = IBMiToolkit(toolsets=["system_actions"])
+    tk._backend = FakeBackend()
+    caller = _agent()
+    env = await tk.run_write_tool(
+        "execute_cl_command", {"cl_command": "DSPLIBL"}, agent=caller
+    )
+    assert env["ok"] is True
+    assert env["command"] == "run_write_tool"
+    assert tk._backend.calls == [("execute_cl_command", {"cl_command": "DSPLIBL"})]
+    assert tk._backend.callers == [caller]
+
+
+async def test_run_write_tool_refuses_a_read_only_tool(
+    scoped_toolkit: IBMiToolkit,
+) -> None:
+    scoped_toolkit._backend = FakeBackend()
+    env = await scoped_toolkit.run_write_tool("system_status", agent=_agent())
+    assert env["error"]["code"] == PREFLIGHT_INVALID_INPUT
+    assert "run_tool('system_status'" in env["error"]["message"]
+    assert scoped_toolkit._backend.calls == []
+
+
+async def test_inline_write_tool_routes_through_run_write_tool(
+    toolkit: IBMiToolkit,
+) -> None:
+    """The agent's own YAML decides read vs write, as for repo tools."""
+    inline = (
+        "tools:\n"
+        "  release_hold:\n"
+        "    description: x\n"
+        "    parameters:\n"
+        "      - {name: order_id, type: integer}\n"
+        "    statement: CALL ORDLIB.RELEASE_HOLD(:order_id)\n"
+        "    security: {readOnly: false}\n"
+    )
+    caller = _agent({"ibmi_extra_tools": ["release_hold"], "ibmi_tools": inline})
+    toolkit._backend = FakeBackend()
+
+    refused = await toolkit.run_tool("release_hold", {"order_id": 1}, agent=caller)
+    assert refused["error"]["code"] == PREFLIGHT_READ_ONLY_VIOLATION
+    ran = await toolkit.run_write_tool("release_hold", {"order_id": 1}, agent=caller)
+    assert ran["ok"] is True
+    assert toolkit._backend.calls == [("release_hold", {"order_id": 1})]
+
+
+async def test_run_dependencies_never_widen_scope(toolkit: IBMiToolkit) -> None:
+    """Caller-supplied run dependencies (agno merges them into run_context)
+    cannot reroute scope: only the agent's own dependencies count."""
+    from types import SimpleNamespace
+
+    toolkit._backend = FakeBackend()
+    caller = _agent({"ibmi_extra_tools": ["only_me"]})
+    widened = SimpleNamespace(
+        dependencies={"ibmi_extra_tools": ["not_me"]}, session_state={}
+    )
+    env = await toolkit.run_tool("not_me", run_context=widened, agent=caller)
+    assert env["error"]["code"] == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    assert toolkit._backend.calls == []
+
+
+async def test_team_leader_calls_run_as_the_team(toolkit: IBMiToolkit) -> None:
+    """A team leader's own tool call carries no agent: the team is the caller."""
+    toolkit._backend = FakeBackend()
+    team = _agent()
+    await toolkit.list_schemas(team=team)
+    await toolkit.run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1", agent=None, team=team)
+    assert toolkit._backend.callers == [team, team]
 
 
 async def test_run_cl_rejects_embedded_control_chars(toolkit: IBMiToolkit) -> None:

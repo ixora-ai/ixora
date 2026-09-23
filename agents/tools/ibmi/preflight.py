@@ -79,12 +79,12 @@ def require_object_type(
     return None
 
 
-# Statement-level read-only gate. Mirrors the MCP server's execute_sql
-# guard (max length 10 000; only a query may run under read-only). The JDBC
-# ``access=read call`` job property is the real floor; this gate just fails
-# fast, before a round trip, with a code the model can act on.
+# Statement-level read-only gate for connections whose JDBC ``access`` is
+# ``read only`` or ``read call`` (max length 10 000). The JDBC job property is
+# the real floor; this gate fails fast, before a round trip, with a code the
+# model can act on.
 MAX_SQL_LENGTH = 10_000
-_READ_ONLY_FIRST_TOKENS = frozenset({"SELECT", "WITH", "VALUES"})
+_READ_ONLY_FIRST_TOKENS = ("SELECT", "WITH", "VALUES")
 # A data-change table reference (``SELECT ... FROM FINAL TABLE (INSERT ...)``,
 # ``NEW TABLE``, ``OLD TABLE``) is a query to the JT400 driver, so
 # ``access=read call`` lets it through and the INSERT/UPDATE/DELETE inside
@@ -112,15 +112,18 @@ def _strip_sql_prologue(statement: str) -> str:
     return s
 
 
-def require_read_only_sql(statement: str) -> PreflightError | None:
-    """Reject anything that is not a single query when the job is read-only.
+def require_read_only_sql(
+    statement: str, *, allow_call: bool = False
+) -> PreflightError | None:
+    """Reject anything a read-only connection must not run.
 
-    Allowed first token: ``SELECT``, ``WITH``, ``VALUES``. Multi-statement
-    input (a ``;`` followed by more text), a data-change table reference
-    (``FINAL`` / ``NEW`` / ``OLD TABLE (...)``) and statements over
-    :data:`MAX_SQL_LENGTH` are rejected too. Lexical on purpose: the JDBC
-    ``access=read call`` job refuses every other write shape itself, so this
-    is a fast, explainable fail plus the one check the driver does not make.
+    Allowed first token: ``SELECT``, ``WITH``, ``VALUES`` — plus ``CALL`` when
+    ``allow_call`` (a connection whose ``access`` is ``read call``).
+    Multi-statement input (a ``;`` followed by more text), a data-change table
+    reference (``FINAL`` / ``NEW`` / ``OLD TABLE (...)``) and statements over
+    :data:`MAX_SQL_LENGTH` are rejected too. Lexical on purpose: the JDBC job
+    refuses every other write shape itself, so this is a fast, explainable
+    fail plus the one check the driver does not make.
     """
     if len(statement) > MAX_SQL_LENGTH:
         return PreflightError(
@@ -128,29 +131,30 @@ def require_read_only_sql(statement: str) -> PreflightError | None:
             message=f"statement exceeds {MAX_SQL_LENGTH} characters.",
             details={"length": len(statement), "max": MAX_SQL_LENGTH},
         )
+    allowed = _READ_ONLY_FIRST_TOKENS + (("CALL",) if allow_call else ())
     body = _strip_sql_prologue(statement)
     match = re.match(r"[A-Za-z_]+", body)
     first = match.group(0).upper() if match else ""
-    if first not in _READ_ONLY_FIRST_TOKENS:
+    if first not in allowed:
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
             message=(
-                "Read-only mode: only SELECT / WITH / VALUES statements may run "
-                f"(got {first or 'an empty statement'!r}). Data changes are not "
-                "permitted through this tool."
+                f"Read-only connection: only {' / '.join(allowed)} statements "
+                f"may run (got {first or 'an empty statement'!r}). Data changes "
+                "need a connection whose access is 'all'."
             ),
             details={"first_token": first},
         )
     if _has_second_statement(body):
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
-            message="Read-only mode: one statement per call (found a second ';').",
+            message="Read-only connection: one statement per call (found a second ';').",
         )
     if _DATA_CHANGE_TABLE_REF.search(_blank_literals_and_comments(body)):
         return PreflightError(
             code=PREFLIGHT_READ_ONLY_VIOLATION,
             message=(
-                "Read-only mode: FINAL/NEW/OLD TABLE (...) wraps a data change "
+                "Read-only connection: FINAL/NEW/OLD TABLE (...) wraps a data change "
                 "and is not permitted through this tool."
             ),
         )

@@ -1,17 +1,22 @@
 """Tests for the Mapepire execution backend (agents/tools/ibmi/backends/mapepire.py).
 
-No socket is opened: ``get_pool`` is monkeypatched with a recorder that
-captures the ``(sql, binds)`` the backend produced and replays a canned
-``QueryResult`` (or raises). The toolkit prologue is exercised through
-``IBMiToolkit()`` so gate → backend → Envelope is covered.
+No socket is opened: ``resolve_target`` is monkeypatched to return a canned
+:class:`ConnectionTarget` (recording the agent and tool it was asked about),
+and ``get_pool`` with a recorder that captures the ``(sql, binds)`` the
+backend produced and replays a canned ``QueryResult`` (or raises). The toolkit
+prologue is exercised through ``IBMiToolkit()`` so gate → backend → Envelope
+is covered.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
+from pydantic import SecretStr
 
 import agents.tools.ibmi.backends.mapepire as mp_mod
 from agents.tools.ibmi import (
@@ -27,16 +32,41 @@ from agents.tools.ibmi.backends.mapepire import (
 from agents.tools.ibmi.envelope import (
     PREFLIGHT_INVALID_INPUT as _PREFLIGHT_INVALID_INPUT,
     PREFLIGHT_READ_ONLY_VIOLATION,
+    PREFLIGHT_TOOL_NOT_IN_SCOPE,
+    RUNTIME_CONNECTION_UNAVAILABLE,
     RUNTIME_MAPEPIRE_AUTH_FAILED,
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
+    RUNTIME_PROFILE_UNBOUND,
 )
+from connections.service import ConnectionNotFound, ConnectionTarget
 from mapepire import (
+    DaemonServer,
     MapepireAuthError,
     MapepireConnectionError,
     MapepireQueryError,
     MapepireTimeoutError,
     QueryResult,
+)
+from runtime.resolve import NoProfile, UnboundProfile
+from vault.errors import VaultUnavailable
+
+AGENT = SimpleNamespace(id="order-holds", dependencies=None)
+
+TARGET = ConnectionTarget(
+    connection_id=UUID(int=7),
+    name="ohinspect@acmedev",
+    user="OHINSPECT",
+    system_name="ACMEDEV",
+    server=DaemonServer(
+        host="acmedev.example.com",
+        user="OHINSPECT",
+        password=SecretStr("pw"),
+        fingerprint="sha256:" + "0" * 64,
+    ),
+    jdbc_options={"access": "read call", "naming": "sql"},
+    access="read call",
+    pool_key="conn:00000000-0000-0000-0000-000000000007:v3",
 )
 
 # ---------------------------------------------------------------------
@@ -79,23 +109,63 @@ class _FakePool:
         )
 
 
+class _Resolver:
+    """Stands in for ``runtime.resolve.resolve_target``."""
+
+    def __init__(self) -> None:
+        self.target = TARGET
+        self.raises: Exception | None = None
+        self.calls: list[tuple[Any, str | None, str | None]] = []
+
+    def __call__(
+        self, agent: Any, tool_name: str | None, *, run_id: str | None = None
+    ) -> ConnectionTarget:
+        self.calls.append((agent, tool_name, run_id))
+        if self.raises is not None:
+            raise self.raises
+        return self.target
+
+
 @pytest.fixture
-def pool(monkeypatch: pytest.MonkeyPatch) -> _FakePool:
-    fake = _FakePool()
-
-    def _get_pool(server: Any, **kw: Any) -> _FakePool:
-        fake.pool_kwargs = kw
-        return fake
-
-    monkeypatch.setattr(mp_mod, "get_pool", _get_pool)
-    monkeypatch.setenv("DB2i_HOST", "ibmi.example")
-    monkeypatch.setenv("DB2i_USER", "u")
-    monkeypatch.setenv("DB2i_PASS", "p")
+def resolver(monkeypatch: pytest.MonkeyPatch) -> _Resolver:
+    fake = _Resolver()
+    monkeypatch.setattr(mp_mod, "resolve_target", fake)
     return fake
 
 
-def _toolkit(**kwargs: Any) -> IBMiToolkit:
-    return IBMiToolkit(**kwargs)
+@pytest.fixture
+def pool(monkeypatch: pytest.MonkeyPatch, resolver: _Resolver) -> _FakePool:
+    fake = _FakePool()
+
+    def _get_pool(server: Any, **kw: Any) -> _FakePool:
+        fake.pool_kwargs = {"server": server, **kw}
+        return fake
+
+    monkeypatch.setattr(mp_mod, "get_pool", _get_pool)
+    return fake
+
+
+class _Toolkit:
+    """An IBMiToolkit whose every call comes from :data:`AGENT`."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self._toolkit = IBMiToolkit(**kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        method = getattr(self._toolkit, name)
+        return lambda *args, **kw: method(*args, **{"agent": AGENT, **kw})
+
+
+def _toolkit(**kwargs: Any) -> Any:
+    return _Toolkit(**kwargs)
+
+
+async def _dispatch(
+    server_tool: str, params: dict[str, Any], *, label: str, agent: Any = AGENT
+) -> Any:
+    return await MapepireBackend().dispatch(
+        server_tool, params, label=label, run_context=None, agent=agent
+    )
 
 
 # ---------------------------------------------------------------------
@@ -183,7 +253,6 @@ async def test_run_tool_prefers_the_agent_inline_yaml(pool: _FakePool) -> None:
     inline = (
         "tools:\n"
         "  my_tool:\n"
-        "    source: default\n"
         "    description: x\n"
         "    parameters:\n"
         "      - name: n\n"
@@ -191,16 +260,12 @@ async def test_run_tool_prefers_the_agent_inline_yaml(pool: _FakePool) -> None:
         "        required: true\n"
         "    statement: SELECT * FROM T WHERE N = :n\n"
     )
-    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
-    env = await MapepireBackend().dispatch(
-        "my_tool", {"n": "5"}, label="run_tool", run_context=ctx
-    )
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": inline})
+    env = await _dispatch("my_tool", {"n": "5"}, label="run_tool", agent=agent)
     assert env.ok
     assert pool.calls == [("SELECT * FROM T WHERE N = ?", [5])]
 
-    env = await MapepireBackend().dispatch(
-        "my_tool", {}, label="run_tool", run_context=ctx
-    )
+    env = await _dispatch("my_tool", {}, label="run_tool", agent=agent)
     assert env.error_code == PREFLIGHT_INVALID_INPUT
     assert env["ixora"]["source"] == "preflight"
     assert "required parameter 'n'" in env["error"]["message"]
@@ -214,16 +279,14 @@ async def test_unparseable_inline_yaml_is_tool_not_found(
     pool: _FakePool, inline: str
 ) -> None:
     """dispatch never raises: bad YAML reads as "no such tool"."""
-    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
-    env = await MapepireBackend().dispatch(
-        "my_tool", {}, label="run_tool", run_context=ctx
-    )
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": inline})
+    env = await _dispatch("my_tool", {}, label="run_tool", agent=agent)
     assert env.error_code == RUNTIME_TOOL_NOT_FOUND
     assert pool.calls == []
 
 
 async def test_request_timeout_rides_on_each_call(pool: _FakePool) -> None:
-    """A pool created earlier (boot warm-up) still honours this toolkit's deadline."""
+    """A pool another toolkit opened still honours this toolkit's deadline."""
     env = await _toolkit(request_timeout=7).run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
     assert env.ok
     assert pool.execute_kwargs["timeout"] == 7.0
@@ -231,9 +294,7 @@ async def test_request_timeout_rides_on_each_call(pool: _FakePool) -> None:
 
 
 async def test_run_tool_unknown_yaml_tool(pool: _FakePool) -> None:
-    env = await MapepireBackend().dispatch(
-        "nope", {}, label="run_tool", run_context=None
-    )
+    env = await _dispatch("nope", {}, label="run_tool")
     assert env.error_code == RUNTIME_TOOL_NOT_FOUND
     assert pool.calls == []
 
@@ -296,10 +357,8 @@ async def test_disabled_inline_yaml_tool_is_not_found(pool: _FakePool) -> None:
         "    description: x\n"
         "    statement: SELECT 1 FROM SYSIBM.SYSDUMMY1\n"
     )
-    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
-    env = await MapepireBackend().dispatch(
-        "off_tool", {}, label="run_tool", run_context=ctx
-    )
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": inline})
+    env = await _dispatch("off_tool", {}, label="run_tool", agent=agent)
     assert env.error_code == RUNTIME_TOOL_NOT_FOUND
     assert pool.calls == []
 
@@ -309,13 +368,59 @@ async def test_disabled_inline_yaml_tool_is_not_found(pool: _FakePool) -> None:
 # ---------------------------------------------------------------------
 
 
-async def test_missing_credentials_is_unreachable(
-    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+async def test_unbound_profile_is_refused_before_any_round_trip(
+    pool: _FakePool, resolver: _Resolver
 ) -> None:
-    monkeypatch.delenv("DB2i_HOST")
+    resolver.raises = UnboundProfile("order-holds", "inspect")
     env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env.error_code == RUNTIME_MAPEPIRE_UNREACHABLE
+    assert env.error_code == RUNTIME_PROFILE_UNBOUND
+    assert env["ixora"]["source"] == "runtime"
+    assert (
+        "ixora agents bind order-holds inspect=<connection>"
+        in (env["error"]["message"])
+    )
     assert pool.calls == []
+
+
+async def test_a_tool_outside_every_profile_is_out_of_scope(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    resolver.raises = NoProfile("order-holds", None)
+    env = await _toolkit().list_schemas()
+    assert env.error_code == PREFLIGHT_TOOL_NOT_IN_SCOPE
+    assert env["ixora"]["source"] == "preflight"
+    assert pool.calls == []
+
+
+async def test_a_call_without_an_agent_is_refused(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    env = await IBMiToolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_PROFILE_UNBOUND
+    assert resolver.calls == [] and pool.calls == []
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [ConnectionNotFound("gone"), VaultUnavailable("no key file")],
+)
+async def test_unusable_connection_is_an_envelope(
+    pool: _FakePool, resolver: _Resolver, exc: Exception
+) -> None:
+    resolver.raises = exc
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_CONNECTION_UNAVAILABLE
+    assert pool.calls == []
+
+
+async def test_builtins_resolve_the_default_slot_yaml_tools_their_own(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    await _toolkit().list_schemas()
+    await _toolkit(toolsets=["application_services"]).run_tool(
+        "list_commands", {}, run_context=SimpleNamespace(run_id="r-1")
+    )
+    assert resolver.calls == [(AGENT, None, None), (AGENT, "list_commands", "r-1")]
 
 
 @pytest.mark.parametrize(
@@ -339,18 +444,25 @@ async def test_client_errors_map_to_envelopes(
     assert not env.ok
     assert env.error_code == code
     assert env["ixora"]["source"] == source
+    assert env["meta"] == {"ran_as": "OHINSPECT@ACMEDEV", "connection": TARGET.name}
     if code == "SQL_ERROR":
         assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}
     if code == RUNTIME_MAPEPIRE_AUTH_FAILED:
         assert "user and password" in env["error"]["message"]
 
 
-def test_resolve_server_reads_the_compose_port_name(
-    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+async def test_success_meta_records_who_ran_it(pool: _FakePool) -> None:
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env["meta"]["ran_as"] == "OHINSPECT@ACMEDEV"
+    assert env["meta"]["connection"] == "ohinspect@acmedev"
+
+
+async def test_ran_as_falls_back_to_the_host(
+    pool: _FakePool, resolver: _Resolver
 ) -> None:
-    monkeypatch.setenv("DB2_PORT", "18076")
-    server = mp_mod.resolve_server()
-    assert server is not None and server.port == 18076
+    resolver.target = replace(TARGET, system_name=None)
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env["meta"]["ran_as"] == "OHINSPECT@acmedev.example.com"
 
 
 async def test_output_parms_surface_in_meta(pool: _FakePool) -> None:
@@ -364,9 +476,13 @@ async def test_output_parms_surface_in_meta(pool: _FakePool) -> None:
 # ---------------------------------------------------------------------
 
 
-async def test_pool_opens_with_the_read_only_jdbc_floor(pool: _FakePool) -> None:
+async def test_pool_is_the_connections_own(pool: _FakePool) -> None:
     await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert pool.pool_kwargs["jdbc_options"] == {"access": "read call"}
+    assert pool.pool_kwargs == {
+        "server": TARGET.server,
+        "jdbc_options": TARGET.jdbc_options,
+        "key": TARGET.pool_key,
+    }
 
 
 @pytest.mark.parametrize(
@@ -396,46 +512,70 @@ async def test_run_tool_gates_the_bound_yaml_statement(pool: _FakePool) -> None:
     inline = (
         "tools:\n"
         "  zap:\n"
-        "    source: default\n"
         "    description: x\n"
         "    parameters:\n"
         "      - name: n\n"
         "        type: integer\n"
         "    statement: UPDATE T SET A = 0 WHERE N = :n\n"
     )
-    ctx = SimpleNamespace(dependencies={"ibmi_tools": inline})
-    env = await MapepireBackend().dispatch(
-        "zap", {"n": 1}, label="run_tool", run_context=ctx
-    )
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": inline})
+    env = await _dispatch("zap", {"n": 1}, label="run_tool", agent=agent)
     assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+    assert env["meta"]["connection"] == TARGET.name
     assert pool.calls == []
 
 
-async def test_jdbc_options_without_access_keep_the_read_only_floor(
-    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
+@pytest.mark.parametrize(
+    ("access", "statement", "runs"),
+    [
+        ("read only", "SELECT 1 FROM SYSIBM.SYSDUMMY1", True),
+        ("read only", "CALL ORDLIB.RELEASE_HOLD(1)", False),
+        ("read call", "CALL ORDLIB.RELEASE_HOLD(1)", True),
+        ("read call", "DELETE FROM QIWS.QCUSTCDT", False),
+        ("read call", "SELECT * FROM FINAL TABLE (INSERT INTO T VALUES (1))", False),
+        ("all", "DELETE FROM QIWS.QCUSTCDT", True),
+    ],
+)
+async def test_the_lexical_gate_follows_the_connection_access(
+    pool: _FakePool, resolver: _Resolver, access: str, statement: str, runs: bool
 ) -> None:
-    """Adding an unrelated option must not silently open the job for writes."""
-    from config import settings
+    resolver.target = replace(TARGET, access=access)  # type: ignore[arg-type]
+    env = await _toolkit().run_sql(statement)
+    if runs:
+        assert env.ok
+        assert pool.calls == [(statement, None)]
+    else:
+        assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+        assert pool.calls == []
 
-    monkeypatch.setattr(settings.tools, "db2i_jdbc_options", "naming=sql")
-    assert settings.tools.ibmi_read_only
-    env = await _toolkit().run_sql("DELETE FROM QIWS.QCUSTCDT")
+
+async def test_write_tools_pass_the_same_gate(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    """A confirmed write tool still runs only what the connection permits."""
+    inline = (
+        "tools:\n"
+        "  release_hold:\n"
+        "    description: x\n"
+        "    parameters: [{name: order_id, type: integer}]\n"
+        "    statement: CALL ORDLIB.RELEASE_HOLD(:order_id)\n"
+        "    security: {readOnly: false}\n"
+        "  purge:\n"
+        "    description: x\n"
+        "    statement: DELETE FROM ORDLIB.HOLDLOG\n"
+        "    security: {readOnly: false}\n"
+    )
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": inline})
+    env = await _dispatch(
+        "release_hold", {"order_id": 9}, label="run_write_tool", agent=agent
+    )
+    assert env.ok
+    assert pool.calls == [("CALL ORDLIB.RELEASE_HOLD(?)", [9])]
+    assert resolver.calls[-1][1] == "release_hold"
+
+    env = await _dispatch("purge", {}, label="run_write_tool", agent=agent)
     assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
-    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
-    assert env.ok
-    assert pool.pool_kwargs["jdbc_options"] == {"naming": "sql", "access": "read call"}
-
-
-async def test_access_all_opens_the_job_and_drops_the_gates(
-    monkeypatch: pytest.MonkeyPatch, pool: _FakePool
-) -> None:
-    from config import settings
-
-    monkeypatch.setattr(settings.tools, "db2i_jdbc_options", "access=all")
-    env = await _toolkit().run_sql("DELETE FROM QIWS.QCUSTCDT")
-    assert env.ok
-    assert pool.calls == [("DELETE FROM QIWS.QCUSTCDT", None)]
-    assert pool.pool_kwargs["jdbc_options"] == {"access": "all"}
+    assert len(pool.calls) == 1
 
 
 # ---------------------------------------------------------------------

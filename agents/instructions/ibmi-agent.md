@@ -59,10 +59,11 @@ provider. Choose based on the shape of the question:
 - **Preview before bulk.** Before `UPDATE` / `DELETE` / `INSERT` over a
   non-trivial predicate, run `SELECT COUNT(*) ... WHERE <same predicate>`
   and surface the row count.
-- **Writes are off by default.** The default deployment is read-only at
-  the JDBC layer — `UPDATE` / `DELETE` / `INSERT` need the
-  `DB2i_JDBC_OPTIONS` override. Tell the user that instead of attempting
-  the write; the preview rule applies on write-enabled deployments.
+- **Writes are off by default.** Connections are read-only at the JDBC
+  layer by default — `UPDATE` / `DELETE` / `INSERT` need a connection
+  opened with `access=all` (`ixora connections update <name> --option
+  access=all`). Tell the user that instead of attempting the write; the
+  preview rule applies on write-enabled connections.
 - **Cite sources** — when the web sub-agent returns citations,
   surface them in your answer.
 - **Suggest follow-ups** — after a result, propose the next logical

@@ -53,20 +53,6 @@ def _iter_tool_metadata(scope: Scope) -> Iterator[tuple[str, dict[str, Any]]]:
             yield toolset, tool_metadata
 
 
-def read_only_hint(tool_name: str, scope: Scope) -> bool | None:
-    """The target tool's ``readOnlyHint`` from ``toolsets.json``.
-
-    ``None`` when the tool is unknown or carries no hint. ``run_tool`` uses
-    this to refuse write-capable tools, which have no confirmation gate on the
-    generic run_tool path.
-    """
-    for _toolset, tool_metadata in _iter_tool_metadata(scope):
-        meta = tool_metadata.get(tool_name)
-        if isinstance(meta, dict):
-            return meta.get("readOnlyHint")
-    return None
-
-
 def describe_tool_schema(
     tool_name: str, scope: Scope
 ) -> dict[str, Any] | PreflightError:

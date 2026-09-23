@@ -4,11 +4,15 @@ A toolkit instance is shared across every DB-rehydrated agent, so "which
 tools may this run touch?" is a *per-call* question. :func:`resolve_scope`
 answers it as a :class:`Scope`, applying the precedence:
 
-1. **Builder-registered agents** — ``run_context.dependencies`` carries
-   ``ibmi_toolsets`` / ``ibmi_extra_tools`` / ``ibmi_extra_inventory``,
-   copied fresh per run so LLM mutations can't leak across runs.
+1. **Stored agents** (manifest or Studio) — the agent's own
+   ``dependencies`` carry ``ibmi_toolsets`` / ``ibmi_extra_tools`` /
+   ``ibmi_extra_inventory``.
 2. **Static agents** — fall back to the construction-time ``toolsets`` /
    ``allowed_tools`` captured at ``__init__``.
+
+Scope is read from the calling agent (or team) object, never from
+``run_context.dependencies``: agno merges caller-supplied run dependencies
+over the agent's, so a caller could otherwise widen its own scope.
 
 :class:`Scope` is a :class:`~typing.NamedTuple`: callers read named fields
 (``scope.toolsets``) while the value still unpacks as the legacy 4-tuple.
@@ -58,12 +62,12 @@ class Scope(NamedTuple):
 
 
 def resolve_scope(
-    run_context: Any,
+    caller: Any,
     instance_toolsets: tuple[str, ...],
     instance_allowed: frozenset[str],
 ) -> Scope:
     """Resolve the per-call :class:`Scope` (see module docstring for precedence)."""
-    deps = _dependencies(run_context)
+    deps = component_dependencies(caller)
     if not any(key in deps for key in _IBMI_DEP_KEYS):
         # Static agent: scoped iff it declared curated toolsets at __init__.
         # ``ixora_tools()`` with no toolsets is unrestricted.
@@ -98,7 +102,7 @@ def resolve_scope(
     return Scope(toolsets, frozenset(allowed), inventory, True)
 
 
-def _dependencies(run_context: Any) -> dict[str, Any]:
-    """The run's ``dependencies`` dict, or ``{}`` when absent/malformed."""
-    candidate = getattr(run_context, "dependencies", None) if run_context else None
+def component_dependencies(caller: Any) -> dict[str, Any]:
+    """The calling agent's (or team's) own ``dependencies``, or ``{}``."""
+    candidate = getattr(caller, "dependencies", None) if caller is not None else None
     return candidate if isinstance(candidate, dict) else {}

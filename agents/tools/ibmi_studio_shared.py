@@ -1,11 +1,10 @@
 """Class-free helpers shared by the IBM i Studio toolkit and the apply router.
 
 These build the agno component ``config`` dict, validate SQL-tool YAML against
-the official ``sql-tools-config`` schema, inject the default ``sources`` block,
-and derive per-agent IBM i tool scope. They are deliberately Toolkit-free so
-both ``IBMiStudioTools`` (the LLM-facing builder) and the manifest compiler
-(``app/manifest/compile.py``, behind ``POST /components:compile``) produce
-**byte-identical** configs from the same inputs.
+the official ``sql-tools-config`` schema, and derive per-agent IBM i tool
+scope. They are deliberately Toolkit-free so both ``IBMiStudioTools`` (the
+LLM-facing builder) and the manifest compiler (``app/manifest/compile.py``,
+behind ``POST /manifests:apply``) build configs the same way.
 """
 
 from __future__ import annotations
@@ -42,12 +41,14 @@ IBMI_TOOLKIT_NAME = "ibmi"
 
 # The fixed IBM i toolkit surface every builder-created (database) agent gets.
 # ``discover_services`` is deliberately left off — builder agents reach SQL
-# through validate_and_run_sql. ORDER AND CONTENTS ARE PART OF THE REHYDRATION
-# CONTRACT.
+# through validate_and_run_sql. A YAML tool with ``security.readOnly: false``
+# runs only through run_write_tool (with confirmation). ORDER AND CONTENTS ARE
+# PART OF THE REHYDRATION CONTRACT.
 _IBMI_TOOL_NAMES: tuple[str, ...] = (
     "validate_and_run_sql",
     "run_cl",
     "run_tool",
+    "run_write_tool",
     "describe_tool",
     "list_tools",
     "list_schemas",
@@ -104,7 +105,6 @@ _TOOLS_SCHEMA: dict[str, Any] = (
 _YAML_TOOL_EXAMPLE = """
 tools:
   my_tool:
-    source: default
     description: "Clear description for AI agent consumption"
     statement: |
       SELECT col
@@ -153,8 +153,8 @@ _COMMON_YAML_MISTAKES: list[str] = [
         "default is a number literal, not a quoted string."
     ),
     (
-        "Every tool needs a 'source' key — usually 'default' when using "
-        "the injected sources block that create_tool_yaml adds."
+        "Tools carry no connection details: no 'sources' block and no "
+        "'source' key. The IBM i connection is bound to the agent."
     ),
     (
         "SQL placeholders in 'statement' use the :param_name syntax "
@@ -274,10 +274,7 @@ def _canonicalize_tools_dict(
     """Validate a tools mapping and re-dump it to a canonical YAML string.
 
     Returns ``(canonical_yaml, [])`` on success or ``(None, errors)`` on schema
-    failure. The default ``sources`` block is **not** injected here — it carries
-    ``${DB2i_*}`` placeholders that stay out of the stored config, and the
-    in-process Mapepire backend ignores ``sources:`` anyway (credentials
-    come from the stack or the caller's connection).
+    failure.
     """
     errors = _validate_tools_yaml(data)
     if errors:

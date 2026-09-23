@@ -80,3 +80,38 @@ def test_unterminated_comment_is_rejected() -> None:
     err = require_read_only_sql("/* never closed SELECT 1")
     assert err is not None
     assert err.code == PREFLIGHT_READ_ONLY_VIOLATION
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CALL ORDLIB.RELEASE_HOLD(1, 'ok')",
+        "  call qsys2.qcmdexc('DSPLIBL')",
+        "-- release\nCALL ORDLIB.RELEASE_HOLD(?)",
+    ],
+)
+def test_read_call_connections_may_call(statement: str) -> None:
+    assert require_read_only_sql(statement, allow_call=True) is None
+    err = require_read_only_sql(statement)
+    assert err is not None and err.code == PREFLIGHT_READ_ONLY_VIOLATION
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DELETE FROM QIWS.QCUSTCDT",
+        "CALL A(1); DELETE FROM QIWS.QCUSTCDT",
+        "SELECT * FROM FINAL TABLE (INSERT INTO T VALUES (1))",
+    ],
+)
+def test_read_call_still_refuses_other_writes(statement: str) -> None:
+    err = require_read_only_sql(statement, allow_call=True)
+    assert err is not None
+    assert err.code == PREFLIGHT_READ_ONLY_VIOLATION
+
+
+def test_the_refusal_names_what_the_connection_allows() -> None:
+    err = require_read_only_sql("UPDATE T SET A = 1", allow_call=True)
+    assert err is not None
+    assert "SELECT / WITH / VALUES / CALL" in err.message
+    assert err.details == {"first_token": "UPDATE"}

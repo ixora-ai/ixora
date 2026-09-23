@@ -1,0 +1,400 @@
+"""Bindings and model overrides on real Postgres: the wiring that persists.
+
+Principals, stored passwords, and connections are inserted as rows (the
+connections service owns creating them for real); agents are real agno
+components, or code-defined agents registered the way ``app.factory`` does.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from agno.agent import Agent
+from agno.db.base import ComponentType
+from sqlalchemy import insert, select, update
+from sqlalchemy.engine import Engine
+
+import app._agent_load  # noqa: F401  — installs the from_dict patch
+import runtime.agents as agents_mod
+import runtime.models as models_mod
+import runtime.resolve as resolve_mod
+from agents.tools.ibmi import IBMiToolkit
+from auth.principals import Principal
+from connections.service import ConnectionNotFound
+from db.tables import (
+    agent_bindings,
+    agent_wiring,
+    connections,
+    principals,
+    vault_secrets,
+)
+from runtime.agents import register_code_components, stored_agent
+from runtime.bindings import (
+    AgentNotFound,
+    BindingsService,
+    InvalidBinding,
+    NotAnIbmiAgent,
+    NotConnectionOwner,
+    Slot,
+)
+from runtime.models import ModelWiring
+from runtime.resolve import resolve_target
+
+MODEL = {"id": "claude-sonnet-4-6", "name": "Claude", "provider": "Anthropic"}
+IBMI_TOOLS = [{"name": "run_tool", "toolkit": "ibmi"}]
+PROFILES = {
+    "inspect": {"description": "Read orders", "requires": {"objects": []}},
+    "release": {"description": "Release holds", "requires": {}},
+}
+
+
+def _principal(db: Engine, name: str, role: str = "member") -> Principal:
+    principal = Principal(id=uuid4(), name=name, role=role)  # type: ignore[arg-type]
+    with db.begin() as tx:
+        tx.execute(insert(principals).values(id=principal.id, name=name, role=role))
+    return principal
+
+
+def _connection(db: Engine, owner: Principal, name: str, user: str) -> UUID:
+    secret_id, connection_id = uuid4(), uuid4()
+    with db.begin() as tx:
+        tx.execute(
+            insert(vault_secrets).values(
+                id=secret_id,
+                owner_id=owner.id,
+                kind="connection.password",
+                name=str(connection_id),
+                ciphertext=b"sealed",
+                key_id="k1",
+            )
+        )
+        tx.execute(
+            insert(connections).values(
+                id=connection_id,
+                owner_id=owner.id,
+                name=name,
+                host="acmedev.example.com",
+                user_profile=user,
+                system_name="ACMEDEV",
+                special_authorities=["*JOBCTL"],
+                options={"access": "read call"},
+                tls_fingerprint="sha256:" + "a" * 64,
+                password_secret_id=secret_id,
+            )
+        )
+    return connection_id
+
+
+@pytest.fixture
+def agno_db(bound_engine: Engine) -> Any:
+    from db import get_postgres_db
+
+    return get_postgres_db()
+
+
+@pytest.fixture
+def components(agno_db: Any) -> Iterator[Any]:
+    """Create stored agents; hard-deleted after the test."""
+    created: list[str] = []
+
+    def _create(agent_id: str, config: dict[str, Any], **kwargs: Any) -> None:
+        agno_db.create_component_with_config(
+            component_id=agent_id,
+            component_type=ComponentType.AGENT,
+            name=agent_id.title(),
+            config=config,
+            stage="published",
+            **kwargs,
+        )
+        created.append(agent_id)
+
+    yield _create
+    for agent_id in created:
+        agno_db.delete_component(agent_id, hard_delete=True)
+
+
+@pytest.fixture(autouse=True)
+def _no_code_agents(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agents_mod, "_code_components", {})
+
+
+@pytest.fixture
+def world(bound_engine: Engine, components: Any) -> SimpleNamespace:
+    adam = _principal(bound_engine, "adam")
+    eve = _principal(bound_engine, "eve")
+    admin = _principal(bound_engine, "root", "admin")
+    manifest_config = {
+        "model": MODEL,
+        "tools": IBMI_TOOLS,
+        "dependencies": {"ibmi_profiles": PROFILES},
+        "metadata": {"ixora": {"managed_by": "manifest", "source": {"ref": "v1"}}},
+        "ixora_definition": {"id": "order-holds"},
+    }
+    components("order-holds", manifest_config, label="v1")
+    components("studio-agent", {"model": MODEL, "tools": IBMI_TOOLS})
+    components("web-agent", {"model": MODEL, "tools": []})
+    return SimpleNamespace(
+        adam=adam,
+        eve=eve,
+        admin=admin,
+        inspect=_connection(bound_engine, adam, "ohinspect@acmedev", "OHINSPECT"),
+        release=_connection(bound_engine, adam, "ohrelease@acmedev", "OHRELEASE"),
+        eves=_connection(bound_engine, eve, "eve@acmedev", "EVE"),
+        manifest_config=manifest_config,
+        service=BindingsService(engine=bound_engine),
+    )
+
+
+def test_slots_follow_the_stored_definition(world: SimpleNamespace) -> None:
+    service = world.service
+    assert service.slots("order-holds") == [
+        Slot("inspect", "Read orders", {"objects": []}),
+        Slot("release", "Release holds", {}),
+    ]
+    assert service.slots("studio-agent") == [Slot("default", None, {})]
+    assert service.slots("web-agent") == []
+    assert service.slots("nobody") is None
+
+
+def test_stored_agent_reads_the_running_version(world: SimpleNamespace) -> None:
+    agent = stored_agent("order-holds")
+    assert agent is not None
+    assert (agent.name, agent.version, agent.label) == ("Order-Holds", 1, "v1")
+    assert agent.from_manifest
+    assert agent.ixora["source"] == {"ref": "v1"}
+
+
+def test_bind_persists_by_connection_id(
+    world: SimpleNamespace, bound_engine: Engine
+) -> None:
+    service = world.service
+    assert service.unbound("order-holds") == ["inspect", "release"]
+
+    result = service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+
+    inspect = result.bindings["inspect"]
+    assert inspect is not None
+    assert (inspect.id, inspect.owner, inspect.user) == (
+        world.inspect,
+        "adam",
+        "OHINSPECT",
+    )
+    assert inspect.special_authorities == ["*JOBCTL"]
+    assert result.bindings["release"] is None
+    assert service.unbound("order-holds") == ["release"]
+    assert service.connection_id("order-holds", "inspect") == world.inspect
+    assert service.agents_bound_to(world.inspect) == ["order-holds"]
+
+    # Renaming the connection keeps the binding: it is held by id.
+    with bound_engine.begin() as tx:
+        tx.execute(
+            update(connections)
+            .where(connections.c.id == world.inspect)
+            .values(name="renamed")
+        )
+    assert service.bindings("order-holds")["inspect"].name == "renamed"  # type: ignore[union-attr]
+
+
+def test_rebinding_replaces_and_records_who_bound(
+    world: SimpleNamespace, bound_engine: Engine
+) -> None:
+    service = world.service
+    service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    service.bind(world.adam, "order-holds", {"inspect": str(world.release)})
+
+    with bound_engine.connect() as db:
+        rows = db.execute(select(agent_bindings)).all()
+    assert [(r.slot, r.connection_id, r.bound_by) for r in rows] == [
+        ("inspect", world.release, world.adam.id)
+    ]
+    assert service.agents_bound_to(world.inspect) == []
+
+
+def test_single_slot_agents_take_the_connection_alone(world: SimpleNamespace) -> None:
+    service = world.service
+    service.bind(world.adam, "studio-agent", {None: "ohinspect@acmedev"})
+    assert service.connection_id("studio-agent", "default") == world.inspect
+    assert service.agents_bound_to(world.inspect) == ["studio-agent"]
+
+
+@pytest.mark.parametrize(
+    ("agent_id", "assignments", "error"),
+    [
+        ("nobody", {None: "ohinspect@acmedev"}, AgentNotFound),
+        ("web-agent", {None: "ohinspect@acmedev"}, NotAnIbmiAgent),
+        ("order-holds", {None: "ohinspect@acmedev"}, InvalidBinding),
+        ("order-holds", {"write": "ohinspect@acmedev"}, InvalidBinding),
+        ("order-holds", {}, InvalidBinding),
+        ("order-holds", {"inspect": "no-such"}, ConnectionNotFound),
+        # Another member's connection is not even visible to adam.
+        ("order-holds", {"inspect": "eve/eve@acmedev"}, ConnectionNotFound),
+    ],
+)
+def test_bind_refusals(
+    world: SimpleNamespace,
+    agent_id: str,
+    assignments: dict[str | None, str],
+    error: type[Exception],
+) -> None:
+    with pytest.raises(error):
+        world.service.bind(world.adam, agent_id, assignments)
+    assert world.service.agents_bound_to(world.inspect) == []
+
+
+def test_only_the_owner_may_bind_even_for_admins(world: SimpleNamespace) -> None:
+    """An admin can see eve's connection but cannot lend it to an agent."""
+    with pytest.raises(NotConnectionOwner, match="belongs to eve"):
+        world.service.bind(world.admin, "order-holds", {"inspect": "eve/eve@acmedev"})
+    world.service.bind(world.eve, "order-holds", {"inspect": "eve@acmedev"})
+    assert world.service.agents_bound_to(world.eves) == ["order-holds"]
+
+
+def test_bind_drops_slots_the_definition_no_longer_declares(
+    world: SimpleNamespace, agno_db: Any
+) -> None:
+    service = world.service
+    service.bind(
+        world.adam,
+        "order-holds",
+        {"inspect": "ohinspect@acmedev", "release": "ohrelease@acmedev"},
+    )
+    config = dict(world.manifest_config)
+    config["dependencies"] = {"ibmi_profiles": {"inspect": PROFILES["inspect"]}}
+    agno_db.upsert_config(component_id="order-holds", config=config, stage="published")
+
+    service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+
+    assert service.agents_bound_to(world.release) == []
+    assert list(service.bindings("order-holds")) == ["inspect"]
+
+
+def test_forget_agent_drops_all_its_wiring(
+    world: SimpleNamespace, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["openai:gpt-4o"])
+    world.service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    ModelWiring(engine=bound_engine).set(world.adam, "order-holds", "openai:gpt-4o")
+
+    world.service.forget_agent("order-holds")
+
+    with bound_engine.connect() as db:
+        assert db.execute(select(agent_bindings)).all() == []
+        assert db.execute(select(agent_wiring)).all() == []
+
+
+# ---------------------------------------------------------------------------
+# Model overrides
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def catalog(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    ids = ["anthropic:claude-sonnet-4-6", "openai:gpt-4o"]
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: list(ids))
+    monkeypatch.setattr(models_mod, "default_model_id", lambda: ids[0])
+    return ids
+
+
+def test_an_override_persists_and_clears(
+    world: SimpleNamespace, bound_engine: Engine, catalog: list[str]
+) -> None:
+    wiring = ModelWiring(engine=bound_engine)
+    assert wiring.resolve("order-holds", "openai:gpt-4o") == (
+        "openai:gpt-4o",
+        "manifest",
+    )
+
+    wiring.set(world.adam, "order-holds", "anthropic:claude-sonnet-4-6")
+    wiring.set(world.eve, "order-holds", "openai:gpt-4o")  # upsert
+
+    with bound_engine.connect() as db:
+        row = db.execute(select(agent_wiring)).one()
+    assert (row.model, row.model_set_by) == ("openai:gpt-4o", world.eve.id)
+    assert row.model_set_at is not None
+    assert wiring.resolve("order-holds", None) == ("openai:gpt-4o", "override")
+
+    wiring.clear("order-holds")
+    assert wiring.override("order-holds") is None
+    assert wiring.resolve("order-holds", "x:y") == (
+        "anthropic:claude-sonnet-4-6",
+        "default",
+    )
+
+
+def test_overrides_apply_to_code_agents_and_clear_restores_them(
+    world: SimpleNamespace, bound_engine: Engine, catalog: list[str]
+) -> None:
+    code_model = object()
+    agent = Agent(id="ibmi-agent", name="IBM i", tools=[IBMiToolkit()])
+    agent.model = code_model  # type: ignore[assignment]
+    register_code_components([agent], [], [])
+    wiring = ModelWiring(engine=bound_engine)
+
+    wiring.set(world.adam, "ibmi-agent", "openai:gpt-4o")
+    assert (agent.model.provider, agent.model.id) == ("OpenAI", "gpt-4o")  # type: ignore[union-attr]
+
+    agent.model = code_model  # type: ignore[assignment]  # a restart rebuilds it
+    wiring.apply_overrides()
+    assert agent.model.id == "gpt-4o"  # type: ignore[union-attr]
+
+    wiring.clear("ibmi-agent")
+    assert agent.model is code_model
+    assert world.service.slots("ibmi-agent") == [Slot("default", None, {})]
+
+
+def test_a_manifest_agent_loads_with_its_override(
+    world: SimpleNamespace,
+    bound_engine: Engine,
+    catalog: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        models_mod, "get_model_wiring", lambda: ModelWiring(bound_engine)
+    )
+    ModelWiring(bound_engine).set(world.adam, "order-holds", "openai:gpt-4o")
+
+    loaded = Agent.from_dict(world.manifest_config)
+    assert (loaded.model.provider, loaded.model.id) == ("OpenAI", "gpt-4o")  # type: ignore[union-attr]
+
+    studio = Agent.from_dict({"model": MODEL, "tools": []})
+    assert studio.model.id == "claude-sonnet-4-6"  # type: ignore[union-attr]
+
+
+# ---------------------------------------------------------------------------
+# Target resolution
+# ---------------------------------------------------------------------------
+
+
+def test_resolving_a_call_touches_last_used_but_not_updated(
+    world: SimpleNamespace, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    target = SimpleNamespace(connection_id=world.inspect)
+    fake_connections = SimpleNamespace(target=lambda connection_id, **_: target)
+    monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: world.service)
+    monkeypatch.setattr(
+        resolve_mod, "get_connections_service", lambda: fake_connections
+    )
+    monkeypatch.setattr(resolve_mod, "_last_touched", {})
+    with bound_engine.connect() as db:
+        before = db.execute(
+            select(connections.c.updated_at).where(connections.c.id == world.inspect)
+        ).scalar_one()
+
+    agent = SimpleNamespace(
+        id="order-holds", dependencies={"ibmi_default_profile": "inspect"}
+    )
+    assert resolve_target(agent, None) is target
+
+    with bound_engine.connect() as db:
+        row = db.execute(
+            select(connections.c.updated_at, connections.c.last_used_at).where(
+                connections.c.id == world.inspect
+            )
+        ).one()
+    assert row.last_used_at is not None
+    assert row.updated_at == before

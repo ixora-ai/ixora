@@ -5,8 +5,11 @@ whose ``__str__`` emits canonical JSON at the Agno wire boundary. Python
 callers either index fields (``env["ok"]``) or read the typed accessors
 (``env.ok``, ``env.error_code``); both views read the same underlying dict.
 Every failure path produces the same nested shape:
-``{ok: False, command, error: {code, message, details?}, ixora}``.
-``ixora.source`` is one of the :class:`Source` members.
+``{ok: False, command, error: {code, message, details?}, meta?, ixora}``.
+``ixora.source`` is one of the :class:`Source` members. Once a call has
+resolved the connection it runs on, its envelope — success or failure —
+carries ``meta.ran_as`` (``USER@SYSTEM``) and ``meta.connection`` (the
+connection's name).
 """
 
 from __future__ import annotations
@@ -66,6 +69,11 @@ RUNTIME_CL_COMMAND_FAILED = "RUNTIME_CL_COMMAND_FAILED"
 RUNTIME_MAPEPIRE_UNREACHABLE = "RUNTIME_MAPEPIRE_UNREACHABLE"
 RUNTIME_MAPEPIRE_TIMEOUT = "RUNTIME_MAPEPIRE_TIMEOUT"
 RUNTIME_MAPEPIRE_AUTH_FAILED = "RUNTIME_MAPEPIRE_AUTH_FAILED"
+# The agent's profile slot for the call has no connection bound to it.
+RUNTIME_PROFILE_UNBOUND = "RUNTIME_PROFILE_UNBOUND"
+# The bound connection cannot be used: it is gone, or its stored password
+# cannot be decrypted (vault key missing, or the row was edited).
+RUNTIME_CONNECTION_UNAVAILABLE = "RUNTIME_CONNECTION_UNAVAILABLE"
 
 
 class Envelope(dict):

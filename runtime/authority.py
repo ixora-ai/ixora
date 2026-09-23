@@ -1,0 +1,230 @@
+"""Check a connection's user profile against a slot's declared ``requires``.
+
+Warn-only (DECISIONS #16): every requirement becomes one :class:`Finding` —
+``ok``, ``missing`` with the line that grants it, or ``unknown`` when it cannot
+be checked. Each check runs as the connection's user profile:
+
+- ``objects`` — ``CHKOBJ OBJ(lib/obj) OBJTYPE(type) AUT(authority)`` through
+  ``QSYS2.QCMDEXC``, which returns 1 when the user holds the authority (its
+  own, a group's, ``*PUBLIC``'s, or through ``*ALLOBJ``) and -1 when it does
+  not or the object does not exist. A library is the object ``QSYS/<lib>``.
+- ``special_authorities`` — ``QSYS2.SQL_CHECK_SPECIAL_AUTHORITY`` (own or
+  through a group profile).
+- ``function_usage`` — ``QSYS2.SQL_CHECK_FUNCTION_USAGE``.
+- ``sql_privileges`` — best effort: ``EXECUTE`` on a ``PROCEDURE`` or
+  ``FUNCTION`` checks ``*OBJOPR *EXECUTE`` on the program behind it
+  (``QSYS2.SYSROUTINES.EXTERNAL_NAME``); anything else is ``unknown``.
+
+Names are validated as IBM i system names before they reach a CL command.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from connections.service import ConnectionTarget, get_connections_service
+
+logger = logging.getLogger(__name__)
+
+Status = Literal["ok", "missing", "unknown"]
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One declared requirement and whether the connection's profile has it."""
+
+    slot: str
+    kind: str
+    target: str
+    required: str
+    status: Status
+    fix: str | None  # the GRTOBJAUT / GRANT / CHGUSRPRF line to run
+
+
+_SYSTEM_NAME = re.compile(r"[A-Z$#@][A-Z0-9$#@_.]{0,9}")
+_OBJECT_TYPE = re.compile(r"\*[A-Z]{2,10}")
+_AUTHORITIES = re.compile(r"\*[A-Z]+( \*[A-Z]+)*")
+_SPECIAL_AUTHORITY = re.compile(r"\*[A-Z]{3,10}")
+_FUNCTION_ID = re.compile(r"[A-Z][A-Z0-9_]{0,29}")
+_ROUTINE = re.compile(
+    r"(PROCEDURE|FUNCTION)\s+([A-Z$#@][A-Z0-9$#@_]*)\.([A-Z$#@][A-Z0-9$#@_]*)"
+)
+# ``LIB/PGM`` for a program, ``LIB/SRVPGM(ENTRY)`` for a service program entry.
+_EXTERNAL_NAME = re.compile(r"([A-Z0-9$#@_]{1,10})/([A-Z0-9$#@_]{1,10})(\(.*\))?")
+
+_CHECK_OBJECT = (
+    "SELECT QSYS2.QCMDEXC(CAST(? AS VARCHAR(512))) AS RC FROM SYSIBM.SYSDUMMY1"
+)
+_CHECK_SPECIAL_AUTHORITY = (
+    "SELECT QSYS2.SQL_CHECK_SPECIAL_AUTHORITY(CAST(? AS VARCHAR(10))) AS RC "
+    "FROM SYSIBM.SYSDUMMY1"
+)
+_CHECK_FUNCTION_USAGE = (
+    "SELECT QSYS2.SQL_CHECK_FUNCTION_USAGE(CAST(? AS VARCHAR(30))) AS RC "
+    "FROM SYSIBM.SYSDUMMY1"
+)
+_ROUTINE_PROGRAMS = (
+    "SELECT EXTERNAL_NAME FROM QSYS2.SYSROUTINES "
+    "WHERE ROUTINE_SCHEMA = ? AND ROUTINE_NAME = ? AND ROUTINE_TYPE = ?"
+)
+
+
+async def check_requires(
+    target: ConnectionTarget, slot: str, requires: Mapping[str, Any]
+) -> list[Finding]:
+    """One finding per requirement in ``requires``, checked as ``target.user``."""
+    user = target.user
+    findings: list[Finding] = []
+    for entry in requires.get("objects") or []:
+        findings.append(await _check_object(target, slot, user, entry))
+    for name in requires.get("special_authorities") or []:
+        findings.append(await _check_special_authority(target, slot, user, name))
+    for function_id in requires.get("function_usage") or []:
+        findings.append(await _check_function_usage(target, slot, user, function_id))
+    for entry in requires.get("sql_privileges") or []:
+        findings.append(await _check_sql_privilege(target, slot, user, entry))
+    return findings
+
+
+async def _holds(target: ConnectionTarget, sql: str, param: str) -> bool | None:
+    """Run a one-value check: ``True`` for 1, ``False`` otherwise, ``None`` when
+    the check itself fails (an older release, a read-only job refusing it)."""
+    try:
+        rows = await get_connections_service().query(target, sql, [param])
+    except Exception as exc:  # warn-only: any failure makes the finding unknown
+        logger.info("authority check could not run on %s: %s", target.name, exc)
+        return None
+    value = next(iter(rows[0].values()), None) if rows else None
+    return None if value is None else value == 1
+
+
+def _status(held: bool | None) -> Status:
+    return "unknown" if held is None else "ok" if held else "missing"
+
+
+def _chkobj(library: str, name: str, object_type: str, authority: str) -> str:
+    return f"CHKOBJ OBJ({library}/{name}) OBJTYPE({object_type}) AUT({authority})"
+
+
+async def _check_object(
+    target: ConnectionTarget, slot: str, user: str, entry: Mapping[str, Any]
+) -> Finding:
+    raw = str(entry.get("object", "")).strip().upper()
+    object_type = str(entry.get("type", "")).strip().upper()
+    authority = str(entry.get("authority") or "*USE").strip().upper()
+    library, _, name = raw.rpartition("/")
+    if object_type == "*LIB" and not library:
+        library, name = "QSYS", raw
+    finding = Finding(
+        slot, "object", f"{raw} ({object_type})", authority, "unknown", None
+    )
+    if not (
+        _SYSTEM_NAME.fullmatch(library)
+        and _SYSTEM_NAME.fullmatch(name)
+        and _OBJECT_TYPE.fullmatch(object_type)
+        and _AUTHORITIES.fullmatch(authority)
+    ):
+        return finding  # unqualified or not a system name: cannot be checked
+    held = await _holds(
+        target, _CHECK_OBJECT, _chkobj(library, name, object_type, authority)
+    )
+    fix = (
+        f"GRTOBJAUT OBJ({library}/{name}) OBJTYPE({object_type}) "
+        f"USER({user}) AUT({authority})"
+    )
+    return Finding(
+        slot,
+        "object",
+        finding.target,
+        authority,
+        _status(held),
+        fix if not held else None,
+    )
+
+
+async def _check_special_authority(
+    target: ConnectionTarget, slot: str, user: str, value: Any
+) -> Finding:
+    name = str(value).strip().upper()
+    if not _SPECIAL_AUTHORITY.fullmatch(name):
+        return Finding(slot, "special_authority", name, "SPCAUT", "unknown", None)
+    held = await _holds(target, _CHECK_SPECIAL_AUTHORITY, name)
+    # SPCAUT replaces the profile's whole list, so the line says so.
+    fix = (
+        f"CHGUSRPRF USRPRF({user}) SPCAUT({name}) "
+        "/* list the profile's other special authorities too */"
+    )
+    return Finding(
+        slot,
+        "special_authority",
+        name,
+        "SPCAUT",
+        _status(held),
+        fix if not held else None,
+    )
+
+
+async def _check_function_usage(
+    target: ConnectionTarget, slot: str, user: str, value: Any
+) -> Finding:
+    function_id = str(value).strip().upper()
+    if not _FUNCTION_ID.fullmatch(function_id):
+        return Finding(slot, "function_usage", function_id, "*ALLOWED", "unknown", None)
+    held = await _holds(target, _CHECK_FUNCTION_USAGE, function_id)
+    fix = f"CHGFCNUSG FCNID({function_id}) USER({user}) USAGE(*ALLOWED)"
+    return Finding(
+        slot,
+        "function_usage",
+        function_id,
+        "*ALLOWED",
+        _status(held),
+        fix if not held else None,
+    )
+
+
+async def _check_sql_privilege(
+    target: ConnectionTarget, slot: str, user: str, entry: Mapping[str, Any]
+) -> Finding:
+    privilege = str(entry.get("privilege", "")).strip().upper()
+    on = " ".join(str(entry.get("on", "")).upper().split())
+    unknown = Finding(slot, "sql_privilege", on, privilege, "unknown", None)
+    routine = _ROUTINE.fullmatch(on)
+    if privilege != "EXECUTE" or routine is None:
+        return unknown
+    kind, schema, name = routine.groups()
+    fix = f"GRANT EXECUTE ON {kind} {schema}.{name} TO {user}"
+    try:
+        rows = await get_connections_service().query(
+            target, _ROUTINE_PROGRAMS, [schema, name, kind]
+        )
+    except Exception as exc:  # warn-only: any failure makes the finding unknown
+        logger.info("routine lookup could not run on %s: %s", target.name, exc)
+        return unknown
+    programs = [
+        match.groups()
+        for row in rows
+        if (
+            match := _EXTERNAL_NAME.fullmatch(
+                str(row.get("EXTERNAL_NAME") or "").strip()
+            )
+        )
+    ]
+    if not rows or len(programs) != len(rows):
+        # Not visible to the profile, not created yet, or not a program (Java).
+        return Finding(slot, "sql_privilege", on, privilege, "unknown", fix)
+    held_each = [
+        await _holds(
+            target,
+            _CHECK_OBJECT,
+            _chkobj(library, obj, "*SRVPGM" if entry else "*PGM", "*OBJOPR *EXECUTE"),
+        )
+        for library, obj, entry in programs
+    ]
+    held = None if None in held_each else all(held_each)
+    return Finding(
+        slot, "sql_privilege", on, privilege, _status(held), fix if not held else None
+    )

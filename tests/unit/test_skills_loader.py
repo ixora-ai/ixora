@@ -122,10 +122,10 @@ def test_skills_for_refs_caches_per_id_tuple_and_skips_missing(monkeypatch, tmp_
 
 
 def test_from_dict_patch_attaches_skills(monkeypatch, tmp_path):
-    import app._skills_attach  # noqa: F401  — installs the patch
+    import app._agent_load  # noqa: F401  — installs the patch
     import agno.agent._storage as storage
 
-    assert getattr(storage, "_ixora_skills_patched", False)
+    assert getattr(storage, "_ixora_load_patched", False)
     store = FakeStore(_record("a"))
     monkeypatch.setattr(loader_mod, "SKILLS_RAMDIR", tmp_path)
     monkeypatch.setattr("skills.router.get_skills_store", lambda: store)

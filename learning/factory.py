@@ -6,10 +6,9 @@ points live in this file:
   - LearningConfig fields       — custom schemas, per-store modes, extra
                                   instructions
   - DEFAULT_CONFIG              — shared default used by every agent/team
-  - resolve_namespace()         — scoping strategy (phase 2: system-id)
+  - LEARNING_NAMESPACE          — the one shared namespace, "ibmi"
 
-Adding a custom schema or changing namespace strategy never requires
-touching agent code.
+Adding a custom schema never requires touching agent code.
 
 The DEFAULT_CONFIG machine is one process-wide instance named
 ``LEARNING_MACHINE_NAME`` and declared on the Ixora registry: a stored
@@ -36,13 +35,15 @@ from agno.learn import (
     UserProfileConfig,
 )
 
-from auth.context import mcp_memory_namespace
 from db.session import get_postgres_db
 
-
 # Registry name of the shared machine. Distinct from the "ibmi" namespace
-# fallback that list_learning shows beside it; matches the registry's own name.
+# that list_learning shows beside it; matches the registry's own name.
 LEARNING_MACHINE_NAME = "ixora"
+
+# Every agent and team shares one learning namespace. Per-system scoping
+# depended on the per-request IBM i connection, which bindings replaced.
+LEARNING_NAMESPACE = "ibmi"
 
 
 @cache
@@ -140,65 +141,7 @@ DEFAULT_CONFIG = LearningConfig(
 )
 
 
-def resolve_namespace() -> str:
-    """Single resolution point for memory/learning scoping.
-
-    Reads the per-request ``mcp_memory_namespace`` contextvar, which the auth
-    middleware sets to the selected connection's scope key (its explicit
-    ``memory_namespace`` or ``system:<connection_id>`` in per_system mode).
-
-    Falls back to "ibmi" when unset — at module import time, in static /
-    none-mode (no contextvar set), and on the synchronous run path (the
-    ``agno-bg`` worker thread has an empty context). On the async serving
-    path the contextvar is copied into the run task, so reads and writes
-    resolve to the per-system namespace.
-    """
-    return mcp_memory_namespace.get() or "ibmi"
-
-
-class IxoraLearningMachine(LearningMachine):
-    """LearningMachine that resolves the namespace per request.
-
-    Agno's runtime never threads a per-request namespace into the entry
-    methods, so the base methods fall back to ``self.namespace`` — baked once
-    at import to "ibmi". These overrides inject the current request's scope key
-    from :func:`resolve_namespace` on both the read paths
-    (``build_context`` / ``get_tools``) and the write path (``process``), so
-    learnings are partitioned per system. Only the six methods agno actually
-    calls are overridden; the dataclass ``namespace`` field is left intact so
-    ``to_dict`` / ``from_dict`` (registry rehydration) round-trip unchanged.
-
-    Namespace is injected via ``kwargs`` rather than a positional argument
-    because agno always calls these methods with keyword arguments and never
-    passes ``namespace`` itself.
-    """
-
-    def build_context(self, *args: Any, **kwargs: Any) -> str:
-        kwargs["namespace"] = kwargs.get("namespace") or resolve_namespace()
-        return super().build_context(*args, **kwargs)
-
-    async def abuild_context(self, *args: Any, **kwargs: Any) -> str:
-        kwargs["namespace"] = kwargs.get("namespace") or resolve_namespace()
-        return await super().abuild_context(*args, **kwargs)
-
-    def get_tools(self, *args: Any, **kwargs: Any) -> Any:
-        kwargs["namespace"] = kwargs.get("namespace") or resolve_namespace()
-        return super().get_tools(*args, **kwargs)
-
-    async def aget_tools(self, *args: Any, **kwargs: Any) -> Any:
-        kwargs["namespace"] = kwargs.get("namespace") or resolve_namespace()
-        return await super().aget_tools(*args, **kwargs)
-
-    def process(self, *args: Any, **kwargs: Any) -> None:
-        kwargs["namespace"] = kwargs.get("namespace") or resolve_namespace()
-        return super().process(*args, **kwargs)
-
-    async def aprocess(self, *args: Any, **kwargs: Any) -> None:
-        kwargs["namespace"] = kwargs.get("namespace") or resolve_namespace()
-        return await super().aprocess(*args, **kwargs)
-
-
-def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> IxoraLearningMachine:
+def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> LearningMachine:
     """Return the IBM i LearningMachine for ``config``.
 
     Every agent and team should call this with no arguments: that returns
@@ -213,14 +156,12 @@ def get_learning(config: LearningConfig = DEFAULT_CONFIG) -> IxoraLearningMachin
 
 
 @cache
-def _shared_learning() -> IxoraLearningMachine:
+def _shared_learning() -> LearningMachine:
     return _build_learning(DEFAULT_CONFIG, name=LEARNING_MACHINE_NAME)
 
 
-def _build_learning(
-    config: LearningConfig, *, name: str | None
-) -> IxoraLearningMachine:
-    """Assemble an ``IxoraLearningMachine`` from a declarative config.
+def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMachine:
+    """Assemble a ``LearningMachine`` from a declarative config.
 
     Disabled stores are emitted as ``False`` to LearningMachine so they
     are never initialized and never run an extraction LLM call. When
@@ -230,7 +171,7 @@ def _build_learning(
     set on the machine itself so agno never binds a component's model
     into it.
     """
-    ns = resolve_namespace()
+    ns = LEARNING_NAMESPACE
     ei = config.extra_instructions
     model = config.learning_model or _default_learning_model()
 
@@ -295,7 +236,7 @@ def _build_learning(
             model=model,
         )
 
-    return IxoraLearningMachine(
+    return LearningMachine(
         name=name,
         db=get_postgres_db(),
         model=model,
