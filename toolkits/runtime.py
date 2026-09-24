@@ -119,6 +119,16 @@ def _build(
         logger.warning("Agent %r: toolkit %r no longer exists; skipped", agent_id, name)
         return []
     toolkit = stored.toolkit
+    if stored.owner_disabled:
+        # As a binding on a disabled owner's connection refuses: the owner's
+        # credential is not lent while they are disabled.
+        logger.warning(
+            "Agent %r: toolkit %r belongs to %s, who is disabled; skipped",
+            agent_id,
+            toolkit.name,
+            toolkit.owner,
+        )
+        return []
     admin = applied_by is not None and service.is_admin(applied_by)
     if not usable(toolkit, applied_by, admin):
         logger.warning(
@@ -156,8 +166,8 @@ def toolkits_for_refs(
     refs: list[dict[str, Any]], *, applied_by: str | None, agent_id: str | None
 ) -> list[Any]:
     """The tools of every toolkit in a compiled ``dependencies.toolkits``
-    marker that ``applied_by`` may still use; a failing entry is logged and
-    skipped."""
+    marker that ``applied_by`` may still use and whose owner is enabled; a
+    failing entry is logged and skipped."""
     tools: list[Any] = []
     for entry in refs:
         try:

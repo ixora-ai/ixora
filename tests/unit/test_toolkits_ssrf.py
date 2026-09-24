@@ -74,6 +74,35 @@ def test_private_addresses_are_refused(dns, address: str) -> None:
         check_url("https://api.example/mcp", allow_private=False)
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        "::127.0.0.1",  # IPv4-compatible
+        "::10.0.0.1",
+        "::169.254.169.254",
+        "64:ff9b::7f00:1",  # NAT64 of 127.0.0.1
+        "64:ff9b::a00:1",  # NAT64 of 10.0.0.1
+        "64:ff9b:1::808:808",  # local-use NAT64, whatever it carries
+        "2002:7f00:1::1",  # 6to4 of 127.0.0.1
+        "2002:a00:1::1",  # 6to4 of 10.0.0.1
+        "2001:0:4136:e378:8000:63bf:80ff:fffe",  # Teredo, client 127.0.0.1
+        "2001:0:a00:1:8000:63bf:f7f7:f7f7",  # Teredo, relay 10.0.0.1
+    ],
+)
+def test_ipv6_forms_carrying_a_private_ipv4_address_are_refused(
+    dns, address: str
+) -> None:
+    dns["api.example"] = [address]
+    with pytest.raises(UrlRefused, match="api.example resolves to a private address"):
+        check_url("https://api.example/mcp", allow_private=False)
+
+
+@pytest.mark.parametrize("address", ["64:ff9b::808:808", "::808:808"])
+def test_ipv6_forms_carrying_a_public_ipv4_address_pass(dns, address: str) -> None:
+    dns["api.example"] = [address]
+    assert check_url("https://api.example/mcp", allow_private=False) == "api.example"
+
+
 def test_one_private_address_among_public_ones_is_refused(dns) -> None:
     dns["api.example"] = [_PUBLIC_V4, "10.0.0.5", _PUBLIC_V6]
     with pytest.raises(UrlRefused, match="private address"):

@@ -21,7 +21,7 @@ from skills.store import (
     SkillNameTakenError,
     SkillSecretError,
     SkillsStore,
-    ensure_skills_table,
+    migrate_skills_table,
 )
 
 SKILL_MD = "---\nname: ops-runbook\ndescription: Ops triage.\n---\n# Runbook\n"
@@ -254,7 +254,7 @@ class TestBootDedupe:
             ],
         )
         with caplog.at_level(logging.WARNING, logger="skills.store"):
-            ensure_skills_table(bound_engine)
+            migrate_skills_table(bound_engine)
 
         assert self._owners(bound_engine) == [
             ("ibmi", 1, None),
@@ -278,9 +278,29 @@ class TestBootDedupe:
         # Idempotent: a second boot changes nothing and logs nothing.
         caplog.clear()
         with caplog.at_level(logging.WARNING, logger="skills.store"):
-            ensure_skills_table(bound_engine)
+            migrate_skills_table(bound_engine)
         assert caplog.records == []
         assert len(self._owners(bound_engine)) == 4
+
+    def test_building_a_store_does_not_dedupe(
+        self, bound_engine: Engine, caplog
+    ) -> None:
+        """The dedupe is a boot step; a store (built per request) only
+        creates what is missing."""
+        self._legacy(
+            bound_engine,
+            [
+                ("ops", 1, "alice", False, "2026-01-15"),
+                ("ops", 2, "bob", False, "2026-02-01"),
+            ],
+        )
+        with caplog.at_level(logging.WARNING, logger="skills.store"):
+            SkillsStore(engine=bound_engine)
+        assert caplog.records == []
+        assert self._owners(bound_engine) == [("ops", 1, "alice"), ("ops", 2, "bob")]
+
+        migrate_skills_table(bound_engine)
+        assert self._owners(bound_engine) == [("ops", 1, "alice")]
 
 
 class TestBuiltin:

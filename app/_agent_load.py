@@ -18,7 +18,8 @@ original builds the agent:
   resolves ``learning`` (upstream follow-up in ixora#275).
 - **Toolkits.** A manifest agent's ``dependencies.toolkits`` marker names the
   stored toolkits (external MCP servers) it uses; each that the version's
-  applier may still use is appended to ``agent.tools`` as a fresh
+  applier may still use, and whose owner is enabled, is appended to
+  ``agent.tools`` as a fresh
   ``IxoraMCPTools`` (``builtin:web``: the web provider's tools). agno connects
   them when a run starts and closes them when it ends
   (:mod:`toolkits.runtime`). Only manifest-managed configs are read: apply

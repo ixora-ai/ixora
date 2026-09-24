@@ -63,6 +63,14 @@ Every run sends the **toolkit owner's** header values, whoever runs the agent. T
 
 Share a toolkit, or put it in an agent others run, only when that credential may act for them. The vault audit (`ixora.vault_audit`, purpose `toolkit.header`) records each reveal with the calling principal and the agent: one row per header per run.
 
+A disabled owner's toolkit does not run, as a binding on a disabled owner's connection refuses:
+
+- Its header values are never revealed.
+- Agents that list it load without it (a WARNING names the toolkit and the owner), and their runs go on without its tools.
+- `test` answers 409 `toolkit_owner_disabled`.
+
+The toolkit and its values stay. Enabling the owner again restores it. To replace it, apply the agents with another toolkit, then an admin removes the disabled owner's toolkit.
+
 Header values:
 
 - Travel only in request bodies (`headers: {Name: value}`) and are never returned or logged.
@@ -80,20 +88,20 @@ The API server opens the connection, so the URL is checked on add, on an update 
 - **When the toolkit's owner is not an admin:**
   - `https` only;
   - the host is not one of this stack's services: `localhost`, `agentos-db`, `agentos-api`, `agentos-api-multi`, `carbon-ui`, `opensearch`, `rag-api`, and the configured `DB_HOST`;
-  - every address the host resolves to is public. Loopback, private (RFC 1918, `fc00::/7`), link-local (`169.254.0.0/16` including the cloud metadata address, `fe80::/10`), CGNAT (`100.64.0.0/10`), unspecified, multicast, reserved, and IPv4-mapped forms of these are refused, as is a host that does not resolve.
+  - every address the host resolves to is public. Loopback, private (RFC 1918, `fc00::/7`), link-local (`169.254.0.0/16` including the cloud metadata address, `fe80::/10`), CGNAT (`100.64.0.0/10`), unspecified, multicast, and reserved addresses are refused, as is a host that does not resolve;
+  - an IPv6 address that carries an IPv4 address (IPv4-mapped `::ffff:0:0/96`, IPv4-compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32`) is public only when that IPv4 address is. Local-use NAT64 (`64:ff9b:1::/48`) is always refused: where it carries the IPv4 address depends on the network.
 - **When the owner is an admin:** any `http` or `https` URL, private addresses included.
 
 The owner's current role decides, not the caller's:
 
 - An admin cannot put a private URL on a member's toolkit.
-- An admin's toolkit on a private address stops connecting when its owner is demoted or disabled.
+- An admin's toolkit on a private address stops connecting when its owner is demoted. A disabled owner's toolkit does not run at all (see [Credentials](#credentials-runs-use-the-owners-header-values)).
 
 Refusals are 400 `toolkit_url_refused`, with the reason in `detail` (`https is required`, `api.example resolves to a private address`, `agentos-db is a service of this stack`).
 
 **Residual risk.**
 
 - DNS can answer differently between the check and the connection (DNS rebinding). A host that resolved to a public address at the check can resolve to a private one when the MCP client connects. The check at connect time narrows the window but does not close it.
-- The check trusts Python's `ipaddress.is_global`, which counts two forms that embed an IPv4 address as global: NAT64 (`64:ff9b::/96`) and the deprecated IPv4-compatible form (`::a.b.c.d`). Reaching a private host through them needs a NAT64 gateway or legacy tunnelling on the API server's network.
 - Redirects cannot move a call to another host. The MCP client sends every request with redirects off and follows a redirect only within the endpoint's own origin (same scheme, host, and port, or an `http` to `https` upgrade on the same host).
 
 ## stdio servers
@@ -118,13 +126,15 @@ The API does not run stdio MCP servers: that would start a process on the API se
 | `POST /toolkits` | 201 | 422 `invalid_toolkit` · 400 `toolkit_url_refused` · 403 `member_toolkits_disabled`, `admin_required` · 409 `toolkit_name_taken` (with `owner`), `toolkit_name_reserved` · 503 `vault_unavailable` |
 | `PATCH /toolkits/{name}` | 200. Only the fields sent change; `include_tools: null` means every tool; `headers` sets or replaces values; `remove_headers` removes them | 404 · 403 `not_toolkit_owner`, `admin_required` · 409 `toolkit_builtin` · 400 `toolkit_url_refused`, `toolkit_headers_required` · 422 · 503 |
 | `DELETE /toolkits/{name}` | 204 | 404 · 403 `not_toolkit_owner` · 409 `toolkit_builtin`, `toolkit_in_use` (`detail`: `used by the current config of: a, b`; `agents` lists them) |
-| `POST /toolkits/{name}/test` | 200 `{name, host, tools: [{name, agent_name, description, confirm}], missing}` | 404 · 403 `not_toolkit_owner` · 400 `toolkit_url_refused` · 409 `credential_unreadable` · 502 `toolkit_unreachable` |
+| `POST /toolkits/{name}/test` | 200 `{name, host, tools: [{name, agent_name, description, confirm}], missing}` | 404 · 403 `not_toolkit_owner` · 400 `toolkit_url_refused`, `toolkit_unreachable` · 409 `credential_unreadable`, `toolkit_owner_disabled` |
 
 A body with a wrong type or an unknown key is 422 `invalid_request`. A body that breaks a toolkit rule (name, transport, prefix, timeout, header, a `null` field) is 422 `invalid_toolkit`.
 
 Members hold `toolkits:read`, `toolkits:write`, and `toolkits:delete`. The handlers enforce ownership and the admin-only parts: sharing and private addresses.
 
-`test` connects without the stored filters, lists the server's tools, applies the filters itself, and closes. `missing` lists the names in `include_tools`, `exclude_tools`, or `confirm` that the server does not offer. agno refuses to build a toolkit whose `include_tools` or `exclude_tools` name a missing tool, so such a toolkit is left out of every run until the filter is fixed.
+`test` connects without the stored filters, lists the server's tools, applies the filters itself, and closes. `missing` lists the names in `include_tools`, `exclude_tools`, or `confirm` that the server does not offer. agno refuses to build a toolkit whose `include_tools` or `exclude_tools` name a missing tool, so such a toolkit is left out of every run until the filter is fixed. A missing `confirm` name only logs a warning: the toolkit still attaches, and that entry has no effect.
+
+An unreachable server is 400 `toolkit_unreachable`, like a connection's unreachable daemon (`signon_failed`). A 5xx would make the SDK retry, and each retry would reveal the owner's header values again.
 
 ## In a manifest
 
@@ -166,6 +176,6 @@ Loading never connects, so listing agents never reveals a header value. agno con
 2. It reveals the owner's header values once for the run.
 3. Every session the run opens (the handshake and agno's per-run session for tool calls) sends those values to the checked URL. All of them close when the run ends.
 
-A refused URL, a failed reveal, or an unreachable server leaves the toolkit out of that run; agno logs a warning and the run goes on. A toolkit whose row is gone, or that its applier may no longer use, is left out with a warning; the agent still loads.
+A refused URL, a failed reveal, or an unreachable server leaves the toolkit out of that run; agno logs a warning and the run goes on. A toolkit whose row is gone, whose owner is disabled, or that its applier may no longer use, is left out with a warning; the agent still loads.
 
 `confirm` tools pause the run through agno's `requires_confirmation`, the same pause `run_write_tool` uses.

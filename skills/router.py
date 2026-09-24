@@ -149,7 +149,7 @@ def _delete_sync(name: str, scoped: str | None) -> None:
         )
     if scoped is not None and scoped != record.owner:
         who = (
-            f"belongs to {record.owner}; only {record.owner} or an admin"
+            f"belongs to {record.owner}; only its owner or an admin"
             if record.owner
             else "has no owner; only an admin"
         )

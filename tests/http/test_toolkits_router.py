@@ -38,6 +38,7 @@ from toolkits.service import (
     ToolkitInUse,
     ToolkitNameTaken,
     ToolkitNotFound,
+    ToolkitOwnerDisabled,
     ToolkitsService,
     ToolkitUnreachable,
 )
@@ -377,7 +378,15 @@ def test_members_cannot_reach_private_urls(client_as, real, url, detail) -> None
             "toolkit_in_use",
             {"agents": ["a", "b"]},
         ),
-        (ToolkitUnreachable("could not list"), 502, "toolkit_unreachable", {}),
+        # 4xx, not 5xx: clients retry a 5xx, and each retry reveals the
+        # owner's header values again.
+        (ToolkitUnreachable("could not list"), 400, "toolkit_unreachable", {}),
+        (
+            ToolkitOwnerDisabled("github", "carol"),
+            409,
+            "toolkit_owner_disabled",
+            {},
+        ),
         (UrlRefused("https is required"), 400, "toolkit_url_refused", {}),
         (VaultUnavailable("no key"), 503, "vault_unavailable", {}),
         (VaultError("failed to decrypt"), 409, "credential_unreadable", {}),

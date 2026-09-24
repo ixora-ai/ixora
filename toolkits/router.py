@@ -11,8 +11,10 @@ is ``toolkit_name_reserved`` (409), changing or removing it ``toolkit_builtin``
 Other refusals: a URL a toolkit may not reach is ``toolkit_url_refused`` (400);
 a new URL without every header value ``toolkit_headers_required`` (400); a
 toolkit a current agent config uses ``toolkit_in_use`` (409); a header value
-that no longer decrypts ``credential_unreadable`` (409); a server that cannot
-list its tools ``toolkit_unreachable`` (502).
+that no longer decrypts ``credential_unreadable`` (409); testing a disabled
+owner's toolkit ``toolkit_owner_disabled`` (409); a server that cannot list its
+tools ``toolkit_unreachable`` (400, like a connection's ``signon_failed``: a 5xx
+would make clients retry and reveal the header values again).
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from toolkits.service import (
     ToolkitNameReserved,
     ToolkitNameTaken,
     ToolkitNotFound,
+    ToolkitOwnerDisabled,
     ToolkitUnreachable,
     get_toolkits_service,
 )
@@ -60,7 +63,8 @@ _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     MemberToolkitsDisabled: (403, "member_toolkits_disabled"),
     HeadersRequired: (400, "toolkit_headers_required"),
     ToolkitInUse: (409, "toolkit_in_use"),
-    ToolkitUnreachable: (502, "toolkit_unreachable"),
+    ToolkitOwnerDisabled: (409, "toolkit_owner_disabled"),
+    ToolkitUnreachable: (400, "toolkit_unreachable"),
     UrlRefused: (400, "toolkit_url_refused"),
     VaultUnavailable: (503, "vault_unavailable"),
     VaultError: (409, "credential_unreadable"),

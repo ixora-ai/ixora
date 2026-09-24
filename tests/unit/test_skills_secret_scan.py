@@ -1,4 +1,4 @@
-"""``skills.secret_scan``: credential shapes and vault-handled values."""
+"""``skills.secret_scan``: credential shapes, never the vault's values."""
 
 from __future__ import annotations
 
@@ -60,10 +60,12 @@ def test_lookalikes_do_not_match(line: str) -> None:
     assert scan({"SKILL.md": line}) == []
 
 
-def test_vault_handled_values_are_found(monkeypatch) -> None:
+def test_values_the_vault_holds_are_not_compared(monkeypatch) -> None:
+    """A refusal on a stored value would confirm a member's guess of another
+    user's secret."""
     monkeypatch.setattr(redact, "_values", ("hunter2-but-longer",))
     files = {"references/db.md": "user: admin\npass: hunter2-but-longer\n"}
-    assert scan(files) == [Finding("references/db.md", 2, "vault secret")]
+    assert scan(files) == []
 
 
 def test_findings_name_file_line_and_kind_never_the_value() -> None:

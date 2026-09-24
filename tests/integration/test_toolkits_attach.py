@@ -19,7 +19,7 @@ import pytest
 from agno.agent.agent import get_agent_by_id
 from agno.db.base import ComponentType
 from pydantic import SecretStr
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, text, update
 from sqlalchemy.engine import Engine
 
 import app._agent_load  # noqa: F401  — installs the from_dict patch
@@ -201,3 +201,28 @@ def test_a_removed_row_is_left_out_and_the_load_still_works(
     agent = _load(agno_db, "orphan")
     assert _mcp(agent) == []
     assert "query_web" in [getattr(t, "name", None) for t in agent.tools]
+
+
+def test_a_disabled_owners_toolkit_is_left_out(
+    service, people, agno_db, store, bound_engine, caplog
+) -> None:
+    service.add(
+        people["alice"],
+        name="github",
+        url="https://mcp.acmedev.example.com/",
+        headers={"Authorization": SecretStr("Bearer canary-token")},
+    )
+    store("triage", _config("triage", ["github", "web"], people["alice"]))
+    assert len(_mcp(_load(agno_db, "triage"))) == 1
+
+    with bound_engine.begin() as conn:
+        conn.execute(
+            update(principals)
+            .where(principals.c.name == "alice")
+            .values(disabled_at=text("now()"))
+        )
+    with caplog.at_level("WARNING", logger="toolkits.runtime"):
+        agent = _load(agno_db, "triage")
+    assert _mcp(agent) == []
+    assert "query_web" in [getattr(t, "name", None) for t in agent.tools]
+    assert "toolkit 'github' belongs to alice, who is disabled; skipped" in caplog.text

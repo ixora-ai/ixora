@@ -57,7 +57,7 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     # Ixora-owned DDL runs after the agno migrations on a real engine; this
     # tier has no Postgres, so stub it out (skills.store is imported lazily).
     monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda engine: None)
-    monkeypatch.setattr(skills.store, "ensure_skills_table", lambda engine: None)
+    monkeypatch.setattr(skills.store, "migrate_skills_table", lambda engine: None)
     # ``_migrate_databases`` imports this lazily, so patch it at the source.
     monkeypatch.setattr(registry.databases, "create_knowledge_entries", lambda: [])
     return _RecordingManager
@@ -142,3 +142,19 @@ def test_contents_db_is_migrated_as_knowledge(
         ("main-db", {}),
         ("contents-db", {"table_type": "knowledge"}),
     ]
+
+
+def test_skills_table_is_migrated_at_boot(patched, monkeypatch) -> None:
+    """The one-time skills upgrade (one owner per name, the per-name unique
+    index) runs here, under the boot lock, not each time a store is built."""
+    import db.migrate as migrate
+    import skills.store
+    from db.migrate import migrate_databases
+
+    migrated: list[object] = []
+    monkeypatch.setattr(migrate, "get_engine", lambda: "engine")
+    monkeypatch.setattr(skills.store, "migrate_skills_table", migrated.append)
+
+    migrate_databases()
+
+    assert migrated == ["engine"]

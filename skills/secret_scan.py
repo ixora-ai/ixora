@@ -2,18 +2,17 @@
 
 Skills are visible to everyone on the instance, so a pasted token would leak to
 every user. :func:`scan` checks each line against a short list of well-known
-credential shapes and against every value the vault has handled in this
-process (``vault.redact``). A finding names the file, the line and the kind,
-never the matched value. There is no generic ``password=`` heuristic: it
-matches prose in docs far more often than secrets.
+credential shapes. A finding names the file, the line and the kind, never the
+matched value. There is no generic ``password=`` heuristic: it matches prose in
+docs far more often than secrets. Nor does it compare lines with the values the
+vault holds: a refusal would tell any member which of their guesses is another
+user's stored secret.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-
-from vault import redact
 
 # A token shape must not continue a longer word: "task-management-…" is not an
 # OpenAI key. Anthropic comes before OpenAI, whose pattern also matches it.
@@ -49,8 +48,6 @@ def _kind(line: str) -> str | None:
     for kind, pattern in _PATTERNS:
         if pattern.search(line):
             return kind
-    if redact.redact(line) != line:
-        return "vault secret"
     return None
 
 

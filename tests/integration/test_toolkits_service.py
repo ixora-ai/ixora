@@ -34,6 +34,7 @@ from toolkits.service import (
     NotToolkitOwner,
     ToolkitNameTaken,
     ToolkitNotFound,
+    ToolkitOwnerDisabled,
     ToolkitsService,
     ToolkitUnreachable,
 )
@@ -251,6 +252,12 @@ def test_only_the_owner_or_an_admin_changes_it(service, people) -> None:
     _add(service, people["alice"])
     with pytest.raises(NotToolkitOwner, match="belongs to alice"):
         service.update(people["bob"], "github", changes={"timeout_seconds": 5})
+    _add(service, people["admin"], name="ops", headers={})
+    with pytest.raises(NotToolkitOwner) as refused:
+        service.remove(people["bob"], "ops")
+    assert str(refused.value) == (
+        "Toolkit 'ops' belongs to admin; only its owner or an admin may remove it."
+    )
     with pytest.raises(NotToolkitOwner):
         service.remove(people["bob"], "github")
 
@@ -388,6 +395,35 @@ async def test_test_checks_the_url_again(service, people, dns, mcp_server) -> No
     with pytest.raises(UrlRefused, match="private address"):
         await service.test(people["alice"], "github")
     assert mcp_server == []
+
+
+async def test_a_disabled_owners_toolkit_is_not_revealed_or_tested(
+    service, people, bound_engine, mcp_server
+) -> None:
+    _add(service, people["alice"])
+    _add(service, people["alice"], name="plain", headers={})
+    with bound_engine.begin() as conn:
+        conn.execute(
+            update(principals)
+            .where(principals.c.name == "alice")
+            .values(disabled_at=text("now()"))
+        )
+
+    for name in ("github", "plain"):
+        with pytest.raises(ToolkitOwnerDisabled) as refused:
+            await service.test(people["admin"], name)
+        assert str(refused.value) == (
+            f"Toolkit '{name}' belongs to alice, who is disabled; it does not run "
+            "until alice is enabled again."
+        )
+    with pytest.raises(ToolkitOwnerDisabled):
+        service.reveal_headers(_stored(service), actor=people["admin"])
+    assert mcp_server == []
+    with bound_engine.connect() as conn:
+        reveals = conn.execute(
+            select(vault_audit).where(vault_audit.c.purpose == HEADER_KIND)
+        ).all()
+    assert reveals == []
 
 
 async def test_a_server_that_fails_is_unreachable(service, people, monkeypatch) -> None:

@@ -84,7 +84,7 @@ Model resolution order: [config.md](../config.md#model-selection).
 
 A toolkit is an external MCP server stored on the instance (`ixora toolkits add`). A manifest lists it under `tools.toolkits`; every call through it sends data to the toolkit's host, outside the instance. Full reference: [toolkits.md](../toolkits.md).
 
-- **Credentials.** Header values live in the vault, owned by the toolkit's owner. Every run sends the owner's values, whoever calls the agent. This is the same model as bindings: sharing a toolkit, or putting it in an agent others run, lends the owner's credential to them.
+- **Credentials.** Header values live in the vault, owned by the toolkit's owner. Every run sends the owner's values, whoever calls the agent. This is the same model as bindings: sharing a toolkit, or putting it in an agent others run, lends the owner's credential to them. A disabled owner's toolkit does not run: agents load without it and `test` refuses (`toolkit_owner_disabled`), as a binding on a disabled owner's connection refuses.
 - **Who.** Anyone adds a toolkit and owns it; with `IXORA_MEMBER_TOOLKITS=false`, only admins add. The owner or an admin changes or removes it, and only an admin shares one. An agent may use toolkits its applier owns, shared ones, and the built-in `web`; an admin's agents may use any.
 - **Reach.** A toolkit whose owner is not an admin reaches only `https` URLs whose host resolves to public addresses, never this stack's services. An admin's toolkit may use any `http` or `https` URL. The check runs on add, on a URL change, on test, and every time a run connects.
 - **stdio.** Not supported through the API. Run the server as a sidecar that exposes HTTP and add the sidecar's URL.

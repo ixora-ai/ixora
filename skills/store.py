@@ -53,7 +53,8 @@ MAX_TOTAL_BYTES = 1024 * 1024
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
 
 # ---------------------------------------------------------------------------
-# Table DDL — idempotent, runs at boot (db/migrate.py) and on first use
+# Table DDL — idempotent: the upgrade runs at boot (db/migrate.py), the create
+# on every store
 # ---------------------------------------------------------------------------
 
 _CREATE_TABLE_SQL = text("""
@@ -109,11 +110,21 @@ _COLUMNS = (
 
 
 def ensure_skills_table(engine: Engine) -> None:
-    """Create ``ixora_skills`` and its indexes if they do not exist.
+    """Create ``ixora_skills`` and its indexes if they do not exist."""
+    with engine.begin() as conn:
+        conn.execute(_CREATE_TABLE_SQL)
+        conn.execute(_CREATE_UNIQUE_SQL)
+        conn.execute(_CREATE_INDEX_SQL)
 
-    A database from before names were instance-wide can hold one name under
-    several owners; :func:`_keep_one_owner_per_name` resolves that before the
-    per-name unique index is built.
+
+def migrate_skills_table(engine: Engine) -> None:
+    """Boot (``db.migrate.migrate_databases``, under the boot lock): create
+    ``ixora_skills``, bringing a database from before names were instance-wide
+    to one owner per name.
+
+    Such a database can hold one name under several owners;
+    :func:`_keep_one_owner_per_name` resolves that, then the per-owner unique
+    index is swapped for the per-name one, in one transaction.
     """
     with engine.begin() as conn:
         conn.execute(_CREATE_TABLE_SQL)
@@ -583,7 +594,7 @@ class SkillNameTakenError(ValueError):
         else:
             message = (
                 f"Skill {name!r} belongs to {owner}; "
-                f"only {owner} or an admin may push it."
+                "only its owner or an admin may push it."
             )
         super().__init__(message)
         self.name = name

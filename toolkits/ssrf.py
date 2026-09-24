@@ -4,9 +4,10 @@ A toolkit makes the API server open HTTP connections to a URL someone typed.
 For a toolkit whose owner is not an admin, that URL must be https and every
 address its host resolves to must be public: never loopback, private (RFC 1918,
 fc00::/7), link-local (169.254/16 with the cloud metadata address, fe80::/10),
-CGNAT (100.64/10), unspecified, multicast, reserved, or an IPv4-mapped form of
-these; and the host must not be one of this stack's own services. An admin's
-toolkit may use any http(s) URL.
+CGNAT (100.64/10), unspecified, multicast, or reserved; and the host must not
+be one of this stack's own services. An IPv6 address that carries an IPv4
+address (IPv4-mapped, IPv4-compatible, NAT64, 6to4, Teredo) is public only when
+that IPv4 address is. An admin's toolkit may use any http(s) URL.
 
 The check runs on add, update, test, and again when a run connects. DNS can
 still change between the check and the connect (rebinding): see
@@ -45,11 +46,41 @@ def _stack_hosts() -> set[str]:
     return {*STACK_HOSTS, settings.database.host.lower()}
 
 
+# IPv6 forms that carry an IPv4 address in their last 32 bits. Python's
+# ``is_global`` counts NAT64 and IPv4-compatible addresses as global whatever
+# they carry, so ``::127.0.0.1`` would pass on its own.
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+# NAT64 for a local network (RFC 8215): where the IPv4 address sits depends on
+# the operator's prefix length, so none of it is public.
+_NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """The IPv4 addresses a connection to ``ip`` can reach."""
+    if ip.sixtofour is not None:
+        return [ip.sixtofour]
+    if ip.teredo is not None:
+        return list(ip.teredo)  # the relay server and the client
+    if ip in _NAT64 or ip in _IPV4_COMPATIBLE:
+        return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
+    return []
+
+
+def _global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return ip.is_global and not ip.is_multicast
+
+
 def _public(address: str) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _global(ip.ipv4_mapped)
+        if ip in _NAT64_LOCAL:
+            return False
+        if not all(_global(v4) for v4 in _embedded_ipv4(ip)):
+            return False
+    return _global(ip)
 
 
 def check_url(url: str, *, allow_private: bool) -> str:

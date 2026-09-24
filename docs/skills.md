@@ -27,7 +27,7 @@ When a user already owns the name of a `.skills/` folder, seeding skips that fol
 
 ## Secret scan
 
-Every user can read every skill, so a push is refused when a line in the bundle looks like a credential. `skills/secret_scan.py` checks each line of each file:
+Every user can read every skill, so a push is refused when a line in the bundle looks like a credential. `skills/secret_scan.py` checks each line of each file against these shapes:
 
 | Kind | What it matches |
 |---|---|
@@ -40,10 +40,10 @@ Every user can read every skill, so a push is refused when a line in the bundle 
 | Google API key | `AIza` and 35 characters |
 | JWT | three base64url segments, the first two starting with `eyJ` |
 | ixora key | an `ixp_` sign-in key or an `ixc_` one-time code |
-| vault secret | a value the vault has stored or revealed in this API process (the values log redaction masks; 4 characters or longer) |
 
 - A token shape must start a word, so prose such as `task-management-for-operators` is not an OpenAI key. There is no generic `password=` rule: it matches documentation far more often than secrets.
-- The refusal is 400 `skill_secret_detected`. `detail` lists each line as `file:line (kind)`, for example `references/setup.md:12 (GitHub token); SKILL.md:3 (vault secret)`. The matched value is never returned or logged.
+- The scan does not compare lines with the values the vault holds. A refusal would tell any member which of their guesses is another user's stored secret.
+- The refusal is 400 `skill_secret_detected`. `detail` lists each line as `file:line (kind)`, for example `references/setup.md:12 (GitHub token); SKILL.md:3 (AWS access key)`. The matched value is never returned or logged.
 - The scan runs for admins too. Builtin seeding skips it.
 
 ## Use a skill in a manifest
@@ -95,7 +95,7 @@ Limits:
 
 ## Storage
 
-Table `ixora_skills` in the main database's `public` schema. `db/migrate.py:migrate_databases()` creates it at boot with `IF NOT EXISTS` DDL (`skills.store.ensure_skills_table`).
+Table `ixora_skills` in the main database's `public` schema. `db/migrate.py:migrate_databases()` creates it at boot (`skills.store.migrate_skills_table`), under the boot lock. Each store the API builds (one per request) runs only the `IF NOT EXISTS` DDL (`skills.store.ensure_skills_table`).
 
 | Column | Notes |
 |---|---|
@@ -108,7 +108,7 @@ Table `ixora_skills` in the main database's `public` schema. `db/migrate.py:migr
 | `files` JSONB | `{relative_path: text}`. |
 | `content_hash` | SHA-256 over the sorted `(path, content)` pairs. |
 
-Earlier builds versioned each name per owner, so an existing database can hold one name under several owners. `ensure_skills_table` resolves that before it builds the unique index, in one transaction:
+Earlier builds versioned each name per owner, so an existing database can hold one name under several owners. `migrate_skills_table` resolves that at boot before it builds the unique index, in one transaction:
 
 1. For each name held by more than one owner, it keeps the builtin owner, or else the owner whose first row is oldest.
 2. It deletes the other owners' rows and logs one WARNING per deleted owner, with the name, the kept and deleted owners, and the deleted versions and ids.

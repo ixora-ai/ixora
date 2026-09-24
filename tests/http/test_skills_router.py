@@ -216,7 +216,7 @@ def test_name_taken_names_the_owner(alice, bob, store):
     assert body["error_id"] == "skill_name_taken"
     assert body["owner"] == "alice"
     assert body["detail"] == (
-        "Skill 'ops-runbook' belongs to alice; only alice or an admin may push it."
+        "Skill 'ops-runbook' belongs to alice; only its owner or an admin may push it."
     )
     assert store.versions("ops-runbook") == [1]
 
@@ -289,7 +289,10 @@ def test_delete_rules(alice, bob, admin, store):
     not_owner = bob.delete("/skills/ops-runbook")
     assert not_owner.status_code == 403
     assert not_owner.json()["error_id"] == "not_skill_owner"
-    assert "alice" in not_owner.json()["detail"]
+    assert not_owner.json()["detail"] == (
+        "Skill 'ops-runbook' belongs to alice; only its owner or an admin may "
+        "delete it."
+    )
 
     # A pin on any version guards the delete.
     store.referenced = {first["id"]: ["jobs-agent"]}

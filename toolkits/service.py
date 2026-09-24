@@ -19,6 +19,9 @@ Rules:
 - An agent may use a toolkit its applier owns, a shared one, or any when the
   applier is an admin. Every run sends the owner's header values, whoever
   calls: sharing a toolkit lends its credential.
+- A disabled owner's toolkit does not run: its values are never revealed,
+  agents leave it out, and ``test`` refuses, as a binding on a disabled
+  owner's connection refuses.
 - The URL passes :func:`toolkits.ssrf.check_url`, with private addresses
   allowed only when the toolkit's owner is an admin.
 
@@ -134,7 +137,21 @@ class ToolkitInUse(ToolkitsError):
 
 
 class ToolkitUnreachable(ToolkitsError):
-    """The server could not be reached or did not list its tools (502)."""
+    """The server could not be reached or did not list its tools (400, as a
+    connection's unreachable daemon is ``signon_failed``: a 5xx makes clients
+    retry, and each retry reveals the header values again)."""
+
+
+class ToolkitOwnerDisabled(ToolkitsError):
+    """The toolkit's owner is disabled: nothing reveals its header values or
+    connects to it until the owner is enabled again (409)."""
+
+    def __init__(self, name: str, owner: str | None) -> None:
+        self.owner = owner
+        super().__init__(
+            f"Toolkit '{name}' belongs to {owner}, who is disabled; it does not "
+            f"run until {owner} is enabled again."
+        )
 
 
 @dataclass(frozen=True)
@@ -188,6 +205,8 @@ class StoredToolkit:
     # Whether the owner is currently an enabled admin: private URLs are allowed
     # for an admin's toolkit.
     owner_is_admin: bool
+    # A disabled owner's toolkit does not run.
+    owner_disabled: bool
 
 
 @dataclass(frozen=True)
@@ -337,6 +356,7 @@ def _to_stored(row: Row[Any]) -> StoredToolkit:
         toolkit,
         row.owner_id,
         row.owner_role == "admin" and row.owner_disabled_at is None,
+        row.owner_disabled_at is not None,
     )
 
 
@@ -378,10 +398,9 @@ class ToolkitsService:
     def _require_owner(stored: StoredToolkit, principal: Principal, verb: str) -> None:
         if principal.is_admin or stored.owner_id == principal.id:
             return
-        owner = stored.toolkit.owner
         raise NotToolkitOwner(
-            f"Toolkit '{stored.toolkit.name}' belongs to {owner}; only {owner} or "
-            f"an admin may {verb} it."
+            f"Toolkit '{stored.toolkit.name}' belongs to {stored.toolkit.owner}; "
+            f"only its owner or an admin may {verb} it."
         )
 
     def _header_secrets(self, stored: StoredToolkit) -> dict[str, SecretRef]:
@@ -652,9 +671,12 @@ class ToolkitsService:
         """``{header name: value}``, each revealed from the vault with its bound
         fields rebuilt from the toolkit row (vault audit purpose ``toolkit.header``).
 
-        Raises :class:`~vault.VaultError` when a value is missing or no longer
+        Raises :class:`ToolkitOwnerDisabled` when the owner is disabled, and
+        :class:`~vault.VaultError` when a value is missing or no longer
         decrypts."""
         toolkit = stored.toolkit
+        if stored.owner_disabled:
+            raise ToolkitOwnerDisabled(toolkit.name, toolkit.owner)
         if not toolkit.header_names:
             return {}
         assert toolkit.id is not None
@@ -685,7 +707,8 @@ class ToolkitsService:
     async def test(self, principal: Principal, name: str) -> TestResult:
         """Connect, list the server's tools, apply the stored filters, close.
 
-        The caller must be able to use the toolkit (owner, shared, or admin).
+        The caller must be able to use the toolkit (owner, shared, or admin),
+        and its owner must be enabled.
         The connection is built without filters, which agno refuses when they
         name a tool the server does not offer; ``missing`` reports those.
         """
@@ -697,6 +720,8 @@ class ToolkitsService:
             raise NotToolkitOwner(
                 f"Toolkit '{name}' belongs to {toolkit.owner} and is not shared."
             )
+        if stored.owner_disabled:
+            raise ToolkitOwnerDisabled(name, toolkit.owner)
         host = await asyncio.to_thread(
             check_url, toolkit.url, allow_private=stored.owner_is_admin
         )

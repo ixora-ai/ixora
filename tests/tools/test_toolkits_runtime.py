@@ -100,7 +100,7 @@ def _stored(owner_is_admin: bool = False, **fields: Any) -> StoredToolkit:
         header_names=["Authorization"],
         **fields,
     )
-    return StoredToolkit(toolkit, uuid4(), owner_is_admin)
+    return StoredToolkit(toolkit, uuid4(), owner_is_admin, owner_disabled=False)
 
 
 class Reveals:
