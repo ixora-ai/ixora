@@ -36,9 +36,16 @@ FROM python:3.12-slim-bookworm
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
+# Release tag the image was built at (e.g. v1.0.0), passed by
+# docker-images.yml; a release that re-tags an unchanged image keeps its build's
+# tag. AgentOS reports it as os_version on GET /info.
+ARG IXORA_VERSION=dev
+LABEL org.opencontainers.image.version=${IXORA_VERSION}
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    IXORA_VERSION=${IXORA_VERSION}
 
 ARG USER=app
 ARG APP_DIR=/app

@@ -277,29 +277,6 @@ export const createSessionAPI = async (
   }
 }
 
-export const renameSessionAPI = async (
-  base: string,
-  sessionId: string,
-  newName: string,
-  authToken?: string
-): Promise<void> => {
-  try {
-    const response = await authFetch(APIRoutes.RenameSession(base, sessionId), {
-      method: 'PATCH',
-      headers: createHeaders(authToken),
-      body: JSON.stringify({ session_name: newName })
-    })
-
-    if (!response.ok) {
-      toast.error(`Failed to rename session: ${response.statusText}`)
-      throw new Error(`Failed to rename session: ${response.statusText}`)
-    }
-  } catch (error) {
-    toast.error('Error renaming session')
-    throw error
-  }
-}
-
 export const updateSessionMetadataAPI = async (
   base: string,
   sessionId: string,

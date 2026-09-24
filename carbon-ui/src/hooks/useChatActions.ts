@@ -22,7 +22,6 @@ const useChatActions = () => {
   const setTeams = useStore((state) => state.setTeams)
   const setAgentsFetchedAt = useStore((state) => state.setAgentsFetchedAt)
   const setTeamsFetchedAt = useStore((state) => state.setTeamsFetchedAt)
-  const setSelectedModel = useStore((state) => state.setSelectedModel)
   const setMode = useStore((state) => state.setMode)
   const [agentId, setAgentId] = useQueryState('agent')
   const [teamId, setTeamId] = useQueryState('team')
@@ -152,7 +151,6 @@ const useChatActions = () => {
     const loaded = await loadEntities()
     if (!loaded) {
       setMode('agent')
-      setSelectedModel('')
       setAgentId(null)
       setTeamId(null)
       return
@@ -165,14 +163,12 @@ const useChatActions = () => {
       if (currentMode === 'team' && teams.length > 0) {
         const firstTeam = teams[0]
         setTeamId(firstTeam.id)
-        setSelectedModel(firstTeam.model?.provider || '')
         setDbId(firstTeam.db_id || '')
         setAgentId(null)
       } else if (currentMode === 'agent' && agents.length > 0) {
         const firstAgent = agents[0]
         setMode('agent')
         setAgentId(firstAgent.id)
-        setSelectedModel(firstAgent.model?.model || '')
         setDbId(firstAgent.db_id || '')
       }
     } else {
@@ -180,14 +176,12 @@ const useChatActions = () => {
         const agent = agents.find((a) => a.id === agentId)
         if (agent) {
           setMode('agent')
-          setSelectedModel(agent.model?.model || '')
           setDbId(agent.db_id || '')
           setTeamId(null)
         } else if (agents.length > 0) {
           const firstAgent = agents[0]
           setMode('agent')
           setAgentId(firstAgent.id)
-          setSelectedModel(firstAgent.model?.model || '')
           setDbId(firstAgent.db_id || '')
           setTeamId(null)
         }
@@ -195,14 +189,12 @@ const useChatActions = () => {
         const team = teams.find((t) => t.id === teamId)
         if (team) {
           setMode('team')
-          setSelectedModel(team.model?.provider || '')
           setDbId(team.db_id || '')
           setAgentId(null)
         } else if (teams.length > 0) {
           const firstTeam = teams[0]
           setMode('team')
           setTeamId(firstTeam.id)
-          setSelectedModel(firstTeam.model?.provider || '')
           setDbId(firstTeam.db_id || '')
           setAgentId(null)
         }
@@ -212,7 +204,6 @@ const useChatActions = () => {
   }, [
     loadEntities,
     setAgentId,
-    setSelectedModel,
     setMode,
     setTeamId,
     setDbId,

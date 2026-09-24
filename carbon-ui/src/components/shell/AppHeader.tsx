@@ -26,7 +26,7 @@ interface AppHeaderProps {}
  *
  * - `HeaderMenuButton` — hamburger that drives `AppSideNav` expand state
  * - `HeaderName` — app title / logo area linking to "/"
- * - `EndpointDropdown` — manage AgentOS backend connections (Home page only)
+ * - `AgentOSDropdown` — manage AgentOS backend connections (Home page only)
  * - `UserMenu` — the signed-in caller and sign out
  */
 export default function AppHeader({}: AppHeaderProps) {

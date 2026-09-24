@@ -29,8 +29,6 @@ export const APIRoutes = {
 
   // Session CRUD
   CreateSession: (agentOSUrl: string) => `${agentOSUrl}/sessions`,
-  RenameSession: (agentOSUrl: string, sessionId: string) =>
-    `${agentOSUrl}/sessions/${sessionId}`,
   UpdateSessionMetadata: (agentOSUrl: string, sessionId: string) =>
     `${agentOSUrl}/sessions/${sessionId}/metadata`,
   BulkDeleteSessions: (agentOSUrl: string) => `${agentOSUrl}/sessions`,

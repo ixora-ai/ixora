@@ -101,8 +101,6 @@ services:
     restart: "no"
     ports:
       - "127.0.0.1:${SBX_UI_PORT}:3000"
-    environment:
-      NEXT_PUBLIC_BACKEND_URL: http://localhost:${SBX_API_PORT}
     depends_on:
       - api
 

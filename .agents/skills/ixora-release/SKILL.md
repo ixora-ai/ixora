@@ -8,7 +8,7 @@ description: Cut a versioned release of the Ixora platform (the ibmi-agi/ixora r
 A release is two workflows. Read `.github/workflows/release.yml` and `docker-images.yml` when a detail matters; both are short.
 
 1. `release.yml` (manual dispatch) takes the latest `vX.Y.Z` tag, bumps it, pushes the new tag from `main`, creates the GitHub release with generated notes, and dispatches `docker-images.yml` on the tag.
-2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, moves `latest`, and uploads `versions.json` to the release.
+2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, and uploads `versions.json` to the release. It never moves the `latest` image tag: `latest` stays at the last preview release, `v0.0.42`, and CLI 1.x always pins a concrete tag.
 
 ## Before dispatching
 
@@ -16,7 +16,7 @@ A finished release reaches users: `ixora stack install` and `ixora stack upgrade
 
 - The commits on `main` since the last release.
 - The latest `tests.yml` result on `main`.
-- The bump. Take it from the user; if they did not give one, propose one. Every release so far has been a patch (`v0.0.x`).
+- The bump. Take it from the user; if they did not give one, propose one. Preview releases were patches (`v0.0.1` to `v0.0.42`); `v1.0.0` is `bump=major` from `v0.0.42`. Within a major, use `patch` for fixes and `minor` for features. A new major is only for a break in the AgentOS API that the CLI calls, because each CLI major accepts only images of its own major.
 - Whether `main` changes the AgentOS API that the released CLI calls. If it does, the CLI has to be released in step (release-ixora-cli); tell the user.
 
 ```bash
@@ -24,6 +24,8 @@ LAST=$(gh release view --json tagName -q .tagName)
 gh api "repos/ibmi-agi/ixora/compare/$LAST...main" -q '.commits[].commit.message | split("\n")[0]'
 gh run list --workflow=tests.yml --branch main --limit 1
 ```
+
+For a major release, the images go first and the CLI second. CLI `X.0.0` refuses images below major `X`, so publishing it before the `vX.0.0` images leaves `ixora stack install` with no tag to pin. Publish the CLI on the npm `next` dist-tag, rehearse an install against the new images, and move npm `latest` only when the user says the release is live.
 
 ## Release
 

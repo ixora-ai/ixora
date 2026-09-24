@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Screen, Add, Edit, Checkmark, ChevronDown } from '@carbon/icons-react'
 import { Modal, TextInput, PasswordInput } from '@carbon/react'
-import { useStore } from '@/store'
+import { DEFAULT_ENDPOINT, useStore } from '@/store'
 import type { EndpointConfig } from '@/store'
 
 /** Generates a short random alphanumeric ID for new endpoint records */
@@ -32,7 +32,7 @@ export default function AgentOSDropdown() {
   const [editingEndpoint, setEditingEndpoint] = useState<EndpointConfig | null>(null)
   const [formData, setFormData] = useState({
     name: '',
-    url: 'http://localhost:8000',
+    url: DEFAULT_ENDPOINT,
     credential: ''
   })
 
@@ -60,7 +60,7 @@ export default function AgentOSDropdown() {
 
   function openAddModal() {
     setModalMode('add')
-    setFormData({ name: '', url: 'http://localhost:8000', credential: '' })
+    setFormData({ name: '', url: DEFAULT_ENDPOINT, credential: '' })
     setEditingEndpoint(null)
     setModalOpen(true)
   }
@@ -362,7 +362,7 @@ export default function AgentOSDropdown() {
           <TextInput
             id="endpoint-url"
             labelText="URL"
-            placeholder="http://localhost:8000"
+            placeholder={DEFAULT_ENDPOINT}
             value={formData.url}
             onChange={(e) => setFormData((v) => ({ ...v, url: e.target.value }))}
           />

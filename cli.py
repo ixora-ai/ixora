@@ -11,8 +11,6 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-load_dotenv()
-
 
 @dataclass(frozen=True)
 class AgentSpec:
@@ -29,10 +27,8 @@ AGENTS: dict[str, AgentSpec] = {
     "knowledge": AgentSpec(
         "agents.ibmi_knowledge_agent", "knowledge_agent", "IBM i Knowledge Agent"
     ),
-    "agent-builder": AgentSpec(
-        "agents.ibmi_agent_builder",
-        "agent_builder_agent",
-        "IBM i Agent Builder",
+    "sysadmin": AgentSpec(
+        "agents.ibmi_sysadmin_agent", "sysadmin_agent", "IBM i Sysadmin Agent"
     ),
 }
 
@@ -129,6 +125,9 @@ async def run_repl(start_agent_key: str) -> None:
 
 
 def main() -> None:
+    # Load .env here, not at import, so importing this module (tests) leaves
+    # the environment alone. Agent modules read config when first imported.
+    load_dotenv()
     args = parse_args()
 
     if args.list:

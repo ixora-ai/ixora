@@ -11,15 +11,19 @@
 #   1. Detect which services changed since previous tag
 #   2. Build only changed service images in parallel
 #   3. Re-tag unchanged images with new version (zero rebuild)
-#   4. Create multiplatform manifests
-#   5. Publish versions.json manifest as release asset and append service info to release notes (on tag push)
+#   4. Create multiplatform manifests (never moves `latest`: it stays at the
+#      last preview tag, v0.0.42, and CLI 1.x always pins a concrete tag)
+#   5. Publish versions.json manifest as release asset and append service info to release notes (on a v* tag)
+#
+# release.yml dispatches this workflow on the new tag (workflow_dispatch with
+# --ref <tag>); a tag pushed with GITHUB_TOKEN triggers no push event.
 #
 # Job dependency graph:
 #   detect-changes
 #     +---> build (if has_builds) ---> manifest (for built images)
 #     +---> build-db (if db_changed) ---> manifest-single-arch
 #     +---> retag (if not force_build, after build succeeds or is skipped)
-#     +---> publish-manifest (after all build/retag/manifest jobs, tag push only)
+#     +---> publish-manifest (after all build/retag/manifest jobs, v* tag only)
 #
 # ===============================================================
 
@@ -94,16 +98,24 @@ jobs:
               - 'app/**'
               - 'agents/**'
               - 'auth/**'
+              - 'config/**'
               - 'connections/**'
               - 'db/**'
+              - 'evals/**'
               - 'knowledge/**'
               - 'learning/**'
+              - 'mapepire/**'
+              - 'registry/**'
               - 'runtime/**'
+              - 'skills/**'
+              - '.skills/**'
               - 'teams/**'
               - 'workflows/**'
               - 'scripts/**'
               - 'tools/**'
               - 'vault/**'
+              - '*.py'
+              - 'agent_models.yaml'
               - 'Dockerfile'
               - 'requirements*.txt'
               - 'pyproject.toml'
@@ -115,7 +127,6 @@ jobs:
               - '.github/workflows/**'
               - 'Dockerfile*'
               - 'compose.yaml'
-              - 'deploy/docker-compose.yml'
 
       - name: Compute build matrix
         id: matrix
@@ -218,6 +229,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image.name }}:${{ matrix.platform.suffix }}-${{ steps.tag.outputs.tag }}
           build-args: |
             PPC64LE_WHEELS=${{ matrix.platform.suffix == 'ppc64le' && 'https://wheels.developerfirst.ibm.com/ppc64le/linux' || '' }}
+            IXORA_VERSION=${{ steps.tag.outputs.tag }}
           cache-from: |
             type=registry,ref=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cache/${{ matrix.image.name }}:${{ matrix.platform.suffix }}
             type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.suffix }}
@@ -386,11 +398,7 @@ jobs:
             echo "ERROR: No platform images found for manifest" >&2
             exit 1
           fi
-          TAGS="--tag ${IMAGE}:${TAG}"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAGS="${TAGS} --tag ${IMAGE}:latest"
-          fi
-          docker buildx imagetools create ${TAGS} ${IMAGES}
+          docker buildx imagetools create --tag "${IMAGE}:${TAG}" ${IMAGES}
 
       - name: Inspect manifest
         run: |
@@ -439,12 +447,7 @@ jobs:
           IMAGE=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ matrix.image }}
           SOURCE="${IMAGE}:ppc64le-${TAG}"
 
-          TAGS="--tag ${IMAGE}:${TAG}"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAGS="${TAGS} --tag ${IMAGE}:latest"
-          fi
-
-          docker buildx imagetools create ${TAGS} ${SOURCE}
+          docker buildx imagetools create --tag "${IMAGE}:${TAG}" ${SOURCE}
 
       - name: Inspect manifest
         run: |

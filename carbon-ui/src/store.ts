@@ -20,6 +20,9 @@ export interface EndpointConfig {
   credential: string | null
 }
 
+/** The API a new browser starts on: a CLI stack's first instance. */
+export const DEFAULT_ENDPOINT = 'http://localhost:18000'
+
 /** The active endpoint's sign-in state before the refresher has resolved it. */
 const UNRESOLVED_AUTH = {
   authToken: '',
@@ -110,8 +113,6 @@ interface Store {
   setTeams: (teams: TeamDetails[]) => void
   teamsFetchedAt: number | null
   setTeamsFetchedAt: (ts: number | null) => void
-  selectedModel: string
-  setSelectedModel: (model: string) => void
   mode: 'agent' | 'team'
   setMode: (mode: 'agent' | 'team') => void
   sessionsData: SessionEntry[] | null
@@ -226,7 +227,7 @@ export const useStore = create<Store>()(
             typeof messages === 'function' ? messages(state.messages) : messages
         })),
       chatInputRef: { current: null },
-      selectedEndpoint: 'http://localhost:8000',
+      selectedEndpoint: DEFAULT_ENDPOINT,
       setSelectedEndpoint: (selectedEndpoint) =>
         set(() => ({ selectedEndpoint })),
       ...UNRESOLVED_AUTH,
@@ -296,8 +297,6 @@ export const useStore = create<Store>()(
       setTeams: (teams) => set({ teams }),
       teamsFetchedAt: null,
       setTeamsFetchedAt: (ts) => set({ teamsFetchedAt: ts }),
-      selectedModel: '',
-      setSelectedModel: (selectedModel) => set(() => ({ selectedModel })),
       mode: 'agent',
       setMode: (mode) => set(() => ({ mode })),
       sessionsData: null,

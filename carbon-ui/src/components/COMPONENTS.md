@@ -16,8 +16,6 @@ Every React component under `src/components/`, by folder. Props are in each file
 | `AgentConfigModal.tsx` | Configuration of the selected agent or team |
 | `CarbonThemeWrapper.tsx` | Maps the `next-themes` theme to Carbon `<Theme>`: `white` or `g100` |
 
-Not imported anywhere: `EndpointSelector.tsx`, `EndpointDropdown.tsx`, `ThemeToggle.tsx`.
-
 ## home
 
 | Component | Purpose |

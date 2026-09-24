@@ -205,7 +205,6 @@ Green tests are not verification. Check a change end to end against the running 
 
 ```bash
 cd carbon-ui && pnpm install && pnpm dev   # dev server on :3001
-pnpm lint                                  # next lint
 pnpm test                                  # vitest
 ```
 
