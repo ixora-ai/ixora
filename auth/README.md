@@ -22,9 +22,10 @@ One setting, `IXORA_AUTH`:
 
 A principal is a person: a name (`^[a-z0-9][a-z0-9._-]{0,63}$`) and a role,
 `admin` or `member`. A principal owns their sign-in keys, their stored IBM i
-connections and those connections' passwords, and the service accounts they
-mint. Status is derived: `disabled` once disabled, `invited` until the first
-credential exists, otherwise `active`.
+connections and those connections' passwords, their toolkits and those
+toolkits' header values, and the service accounts they mint. Status is
+derived: `disabled` once disabled, `invited` until the first credential
+exists, otherwise `active`.
 
 A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
 
@@ -37,7 +38,12 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
   - read on traces, knowledge and learnings;
   - `components:read` and `components:write` (manifest apply);
   - connections: read, write, delete, and `connections:run` (explore);
-  - skills and service accounts: read, write, delete.
+  - skills and service accounts: read, write, delete. Every skill is visible
+    to everyone; the handlers let only a skill's owner or an admin push a new
+    version or delete it ([docs/skills.md](../docs/skills.md));
+  - toolkits (external MCP servers): read, write, delete. The handlers let
+    only the owner or an admin change a toolkit, and only an admin share one
+    or point it at a private address ([docs/toolkits.md](../docs/toolkits.md)).
 
   Members do not hold agent, team or workflow writes, knowledge or learnings
   writes, evals, metrics, `registry:read`, `users:*` or `vault:*`.
@@ -76,9 +82,9 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
    `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`,
    `/mcp/server-card`).
 2. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
-   override, versions, manifests, toolsets, skills, the vault, users, and agno
-   routes that agno's map leaves out (resume, fork, knowledge refresh, the
-   disabled `/queue`). `CallerMiddleware` checks these scopes.
+   override, versions, manifests, toolsets, skills, toolkits, the vault, users,
+   and agno routes that agno's map leaves out (resume, fork, knowledge refresh,
+   the disabled `/queue`). `CallerMiddleware` checks these scopes.
 3. **agno's default map and the A2A interface's**: agno's `AuthMiddleware` has
    already checked it.
 4. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `POST /auth/login-links`,

@@ -69,7 +69,7 @@ Postgres + pgvector holds all persistent state:
 - **Runs** in `agno_runs`, one row per run. agno 3.0 moved runs out of `agno_sessions.runs`. The old column stays as a backup until someone runs `PostgresDb.cleanup_legacy_runs_column()` by hand.
 - **Memory and learning stores.** See [learning.md](learning.md).
 - **Knowledge embeddings.** PgVector hybrid search. See [knowledge.md](knowledge.md).
-- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, vault secrets and audit, connections, agent bindings, and agent wiring.
+- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, and agent wiring.
 - **Platform skills** in `ixora_skills`. See [skills.md](skills.md).
 
 The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.py`; the engine and sessions are in `db/`.
@@ -164,6 +164,7 @@ ixora/
 ├── runtime/                Bindings, model wiring, target resolution, run guard
 ├── registry/               Agno registry: models, databases, toolkit
 ├── skills/                 Platform skills store and routes
+├── toolkits/               External MCP servers: store, routes, URL guard, runtime MCPTools
 ├── db/                     Engine, sessions, ixora tables, boot migration
 ├── config/                 Typed settings (source of example.env)
 ├── dev/sandbox/            Isolated API + CLI sandbox on Podman

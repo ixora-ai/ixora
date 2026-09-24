@@ -3,6 +3,7 @@
 The vault stores the secrets an ixora instance needs when nobody is at a terminal:
 
 - the passwords of stored IBM i connections;
+- the header values of toolkits (external MCP servers; kind `toolkit.header`, see [toolkits.md](../toolkits.md));
 - instance secrets, such as model-provider API keys.
 
 Values are encrypted in the API process with AES-256-GCM and stored in Postgres (`ixora.vault_secrets`). The key that decrypts them lives in a file, never in the database or the environment.
@@ -12,7 +13,7 @@ Values are encrypted in the API process with AES-256-GCM and stored in Postgres 
 | Threat | Control |
 |---|---|
 | A database dump or backup leaks | Rows are ciphertext. The key is not in the database |
-| Someone with database write access (SQL injection, leaked database credentials) points a stored password at their own host, or swaps the pinned certificate for one they control | Each ciphertext is sealed with associated data: the row ID, owner, kind, name, and the fields that decide where the secret is sent (for a connection password: host, port, user and the pinned TLS fingerprint). The connections service decrypts with its own row's copy of those fields. Editing either copy, or moving a ciphertext to another row, makes decryption fail before anything is sent |
+| Someone with database write access (SQL injection, leaked database credentials) points a stored password at their own host, or swaps the pinned certificate for one they control | Each ciphertext is sealed with associated data: the row ID, owner, kind, name, and the fields that decide where the secret is sent (for a connection password: host, port, user and the pinned TLS fingerprint; for a toolkit header value: the toolkit ID, the header name and the URL). The connections and toolkits services decrypt with their own row's copy of those fields. Editing either copy, or moving a ciphertext to another row, makes decryption fail before anything is sent |
 | A plaintext reaches a log line | Values are `SecretStr` in memory. Every value the vault stores or reveals (4 characters or longer) is masked as `********` in every log record the process writes |
 | Plaintext crosses into Postgres | Encryption runs in the API, not in pgcrypto, so neither keys nor plaintext appear in SQL, `pg_stat_activity` or database logs |
 | Environment variables leak through `inspect` output, `/proc`, or child processes | The key is read from a mounted file, not an environment variable |

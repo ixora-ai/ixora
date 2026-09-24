@@ -1,6 +1,6 @@
 # Agent runtime
 
-Agents run under IBM i user profiles stored on the instance, never under credentials in a manifest or the environment. This page covers the model, how one tool call picks its connection, exploration, runs and schedules, and ownership. Why each rule exists: [DECISIONS.md](DECISIONS.md). Encryption and the threat model: [vault.md](vault.md).
+Agents run under IBM i user profiles stored on the instance, never under credentials in a manifest or the environment. This page covers the model, how one tool call picks its connection, exploration, runs and schedules, ownership, and toolkits. Why each rule exists: [DECISIONS.md](DECISIONS.md). Encryption and the threat model: [vault.md](vault.md).
 
 ```text
 ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
@@ -9,6 +9,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
                              ├─ connections (sign-on, TLS pin)  connections/
                              ├─ bindings, model wiring, guards  runtime/
                              ├─ manifest v2 apply and diff      app/manifest/
+                             ├─ toolkits (external MCP servers) toolkits/ ─▶ the toolkit's host
                              └─ IBMiToolkit ─▶ the slot's connection ─▶ IBM i
                                                (its binding, else the caller's default)
 ```
@@ -26,6 +27,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | profile slot | The authority a set of an agent's tools needs, declared in the manifest. `requires` is optional guidance | the component config |
 | binding | Slot → connection, for every user and every schedule, plus the tool surface (tools, statements, the slot of each) its owner agreed to run. Only the connection's owner can bind it or replace it (or an admin, with their own connection) | `ixora.agent_bindings` |
 | wiring | Bindings and the model override: instance state that survives applies. A binding survives an apply by its owner and any apply that keeps the tool surface. After anyone else changes the tools, the slot reads unbound until the owner binds it again | `ixora.agent_bindings`, `ixora.agent_wiring` |
+| toolkit | An external MCP server stored on the instance, owned by the principal who added it. Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
 | version | An agno component version. Apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
 
 ## One tool call
@@ -78,6 +80,18 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 
 Model resolution order: [config.md](../config.md#model-selection).
 
+## Toolkits and skills
+
+A toolkit is an external MCP server stored on the instance (`ixora toolkits add`). A manifest lists it under `tools.toolkits`; every call through it sends data to the toolkit's host, outside the instance. Full reference: [toolkits.md](../toolkits.md).
+
+- **Credentials.** Header values live in the vault, owned by the toolkit's owner. Every run sends the owner's values, whoever calls the agent. This is the same model as bindings: sharing a toolkit, or putting it in an agent others run, lends the owner's credential to them.
+- **Who.** Anyone adds a toolkit and owns it; with `IXORA_MEMBER_TOOLKITS=false`, only admins add. The owner or an admin changes or removes it, and only an admin shares one. An agent may use toolkits its applier owns, shared ones, and the built-in `web`; an admin's agents may use any.
+- **Reach.** A toolkit whose owner is not an admin reaches only `https` URLs whose host resolves to public addresses, never this stack's services. An admin's toolkit may use any `http` or `https` URL. The check runs on add, on a URL change, on test, and every time a run connects.
+- **stdio.** Not supported through the API. Run the server as a sidecar that exposes HTTP and add the sidecar's URL.
+- **Surface.** Toolkits and their filters are part of an agent's tool surface. When anyone but a bound connection's owner adds a toolkit or changes its filters, that slot reads as unbound until the connection's owner binds it again.
+
+Platform skills (`ixora agents skills push`) are instance-wide. Everyone sees every skill; the first push of a name makes the pusher its owner, and only the owner or an admin pushes new versions or deletes it. See [skills.md](../skills.md).
+
 ## Commands
 
 | Command | Does |
@@ -94,6 +108,7 @@ Model resolution order: [config.md](../config.md#model-selection).
 | `ixora users list \| invite \| role \| disable \| enable \| reset` | The people who sign in (admin) |
 | `ixora sa scopes \| create \| list \| revoke \| rotate` | Service accounts for CI and products. Per-agent scopes look like `agents:<id>:run` |
 | `ixora secrets set \| list \| remove` | Instance secrets such as provider API keys (admin; applied at restart) |
+| `ixora toolkits add \| list \| get \| update \| remove \| test` | External MCP servers agents can call. Header values are prompted, never on the command line |
 | `ixora explore [-c <connection>] schemas \| tables \| columns \| related \| describe \| validate \| sql \| services \| tool` | Read the IBM i as one of your connections, read-only. Without `-c`, your default connection |
 
 ## Known limits
@@ -101,6 +116,7 @@ Model resolution order: [config.md](../config.md#model-selection).
 - Authority checks and static checks warn and are best effort. `unknown` means the check could not run, not that the authority is missing.
 - The IBM service authority map covers 40 services (`app/manifest/ibm_services.py`). Other IBM routines get a note that points at their documentation. Findings checked through a profile with `*ALLOBJ` carry a note.
 - Learning memory uses one shared namespace.
+- The toolkit URL check cannot stop DNS rebinding between the check and the connection ([toolkits.md](../toolkits.md#url-rule)).
 - `explore schemas` and `explore tables` list at most 100 rows (flagged `truncated`). `validate` only parses, with the connection's naming. `describe` needs `read call` or `all`. The deny-list does not cover every routine with side effects.
 
 Open items and verification status: [DECISIONS.md](DECISIONS.md#deferred).

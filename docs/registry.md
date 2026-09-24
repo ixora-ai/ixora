@@ -44,6 +44,8 @@ A stored agent saved before agno 3.0 (name-only tool dicts) or under the removed
 
 agno 3.0 restores `tools`, `knowledge`, `learning`, and `db` through the registry, but not `skills`: `Agent.from_dict` has no `skills=` argument. `app/_agent_load.py`, installed by `app/_startup.py`, wraps `agno.agent._storage.from_dict` and attaches the platform skills named in the config's `dependencies.skills` marker. Team members load through the same function. Details: [skills.md](skills.md#how-skills-reach-a-running-agent).
 
+Stored toolkits (external MCP servers) are not registry entries either. The same wrapper reads the config's `dependencies.toolkits` marker and appends an agno `MCPTools` for each stored toolkit, and the provider's `query_web` tool for `web`. Details: [toolkits.md](toolkits.md#at-run-time).
+
 ## YAML tools are not in the registry
 
 The curated IBM i tools in `tools/*.yaml` are data the `ibmi` toolkit reads, not registry entries. After editing one:
