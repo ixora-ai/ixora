@@ -85,8 +85,8 @@ references.
   before calling anything sustained; they are comparable only when
   `meta.job` matches.
 - **`memory_pools` returns no faulting columns**, and `system_activity`
-  returns one row of system CPU averages, not per-pool data, whatever
-  their descriptions say. Read faults from `QSYS2.MEMORY_POOL_INFO`.
+  returns one row of system CPU averages, not per-pool data. Read faults
+  from `QSYS2.MEMORY_POOL_INFO`.
 - **`active_job_info` covers only `QUSRWRK` and `QSYSWRK`.** Use
   `list_active_jobs` for every subsystem or a named one.
 - **`stack_info` returns the initial thread only.** Server jobs often work
@@ -105,8 +105,8 @@ references.
   lack (it fails with `SQL0204` on 7.4). Use `sqlcode_info` and the
   SQLSTATE class.
 - **A catalog tool that fails with `SQL0206`** names a column this
-  release does not have (several storage tools do on 7.4). Check the view
-  with `list_columns` and write the `SELECT` yourself.
+  release does not have. Check the view with `list_columns` and write the
+  `SELECT` yourself.
 - **`system_values` returns numeric values only.** `QSECURITY`,
   `QMAXSIGN` and `QCRTAUT` are character values; read them from
   `QSYS2.SYSTEM_VALUE_INFO`.

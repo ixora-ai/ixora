@@ -8,7 +8,7 @@ Code-defined agents do not use the store. They load their skills straight from `
 
 | Kind | Where it comes from | Who can reference it |
 |---|---|---|
-| Builtin | Each folder in the repo's `.skills/`, seeded at API boot (`app/main.py`) as a shared row. A folder whose content hash changed becomes the next version. | Everyone. The names are reserved: pushing a builtin name returns 409. |
+| Builtin | Each folder in the repo's `.skills/`, seeded at API boot (`app.main` and `app.multi_main`) as a shared row. A folder whose content hash changed becomes the next version. | Everyone. The names are reserved: pushing a builtin name returns 409. |
 | Uploaded | `POST /skills` (`ixora agents skills push <dir>`), versioned per name and owner. | The owner. A row with no owner is shared with everyone. |
 
 Visibility follows agno's rules for components:

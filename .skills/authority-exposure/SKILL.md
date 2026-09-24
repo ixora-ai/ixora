@@ -36,12 +36,9 @@ file operation needs, and SQL for what the tools do not cover.
   job description and its JDBC `libraries` option. The system portion
   (QSYSLIBL) is the same for every job; other users' user portions come
   from QUSRLIBL and their own job descriptions.
-- `find_vulnerable_libraries` flags every *PUBLIC authority other than
-  *USE, including *EXCLUDE (safe) and USER DEF (check the individual flags
-  with `check_library_security`).
-- The writable, updatable and deletable file tools do not check *OBJOPR,
-  which each of those operations also needs. Confirm `OBJECT_OPERATIONAL`
-  in the returned rows before rating.
+- `find_vulnerable_libraries` also returns *AUTL libraries, whose *PUBLIC
+  authority comes from the authorization list. Check the list's *PUBLIC
+  entry in `QSYS2.AUTHORIZATION_LIST_USER_INFO` before rating them.
 - All file tools cover only physical files in libraries *PUBLIC can enter.
 - Without *ALLOBJ, *OBJMGT on the object, or the QIBM_DB_SECADM function
   usage, `QSYS2.OBJECT_PRIVILEGES` returns only the caller's own rows, so

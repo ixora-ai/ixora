@@ -231,13 +231,13 @@ sudo chmod +x /usr/local/bin/docker-compose
 systemctl --user enable --now podman.socket
 ```
 
-The default database image (`agnohq/pgvector`) has no ppc64le build. Set this in `.env`:
+The default database image (`agnohq/pgvector`) has no ppc64le build. Set this in `.env`, with the ixora release you run (the `latest` tag no longer moves):
 
 ```bash
-IXORA_DB_IMAGE=ghcr.io/ibmi-agi/ixora-db:latest
+IXORA_DB_IMAGE=ghcr.io/ibmi-agi/ixora-db:v1.0.0
 ```
 
-Pulling it needs registry authentication while the `ghcr.io/ibmi-agi/*` images are private (see [GHCR image pull fails](#ghcr-image-pull-fails)). Then follow [Quick start](#quick-start) with `podman compose` in place of `docker compose`.
+The `ghcr.io/ibmi-agi/*` images are private, so pulling it needs registry authentication (see [GHCR image pull fails](#ghcr-image-pull-fails)). Then follow [Quick start](#quick-start) with `podman compose` in place of `docker compose`.
 
 ## Podman
 
@@ -361,7 +361,7 @@ An `unauthorized` or `denied` error on a `ghcr.io` pull means you need to log in
 echo "$GITHUB_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
 ```
 
-While the `ghcr.io/ibmi-agi/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are private, anonymous pulls are refused. Preview participants using the `ixora` CLI run `ixora stack register` with their access token instead.
+The `ghcr.io/ibmi-agi/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are private, so anonymous pulls are refused. With the `ixora` CLI, run `ixora stack register` with your registry token instead.
 
 ## Quick reference
 

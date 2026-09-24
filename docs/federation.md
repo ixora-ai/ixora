@@ -85,7 +85,12 @@ The routes, for agents (and the same under `/a2a/teams/{id}/` and `/a2a/workflow
 - `POST /a2a/agents/{id}/v1/message:stream`: streamed reply
 - `POST /a2a/agents/{id}/v1/tasks:get` and `tasks:cancel`: agents and teams only
 
-Under `IXORA_AUTH=token` every A2A call needs a credential. No scope maps to the A2A routes, so only admins (callers holding `agent_os:admin`) can call them; members get `403 route_unmapped` (`auth/scopes.py`).
+Under `IXORA_AUTH=token` every A2A call needs a credential with agno's A2A scopes:
+
+- `agents:run`, `teams:run` or `workflows:run` for `message:send`, `message:stream` and `tasks:cancel`;
+- the matching `:read` scope for the agent card and `tasks:get`.
+
+Members hold read and run on agents, teams and workflows, so they can use A2A on an instance that serves it ([auth/README.md](../auth/README.md#principals-roles-and-scopes)).
 
 ## Fleet gateway (not built)
 

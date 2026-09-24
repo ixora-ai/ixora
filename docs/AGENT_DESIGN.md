@@ -101,10 +101,11 @@ description: |
 
 ```yaml
 description: |
-  Per-pool CPU utilization and page fault rates in real time. Use
-  this for current activity snapshots. For overall system metrics and
-  job counts, use system_status instead. For pool sizing and thread
-  counts, use memory_pools.
+  Real-time CPU sample for the whole partition: one row with the
+  average, minimum, and maximum CPU utilization. It has no per-pool,
+  faulting, or thread data. Use to confirm whether CPU is busy right
+  now. For overall system metrics and job counts, use system_status
+  instead. For pool sizing and thread counts, use memory_pools.
 ```
 
 **What are the gotchas?** Required filters, cost, IBM i specifics.
