@@ -1,0 +1,11 @@
+# AgentOS configuration for the workbench.
+#
+# chat.quick_prompts: click-to-send prompts in the chat UI, keyed by agent id.
+# Add an entry for every agent registered in app/main.py. This file is read at
+# startup only: run `docker compose restart agentos-api` after editing it.
+chat:
+  quick_prompts:
+    ibmi-explorer:
+      - "What schemas (libraries) are on this system?"
+      - "List the tables in QSYS2 whose names start with SYS"
+      - "Describe the columns of QSYS2.SYSTABLES"

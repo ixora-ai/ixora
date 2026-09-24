@@ -1,70 +1,19 @@
-# YAML-defined tools — `tool`, `tools`, `toolsets`
+# YAML SQL tools: `toolsets`, `tools`, `tool`
 
-The ibmi CLI can run predefined parameterized SQL tools declared in YAML. The same YAML files (`tools/*.yaml`, in the ibmi-mcp-server format) feed Ixora's in-process `IBMiToolkit`, so running them from the CLI gives the same results as an agent's `run_tool` invocation.
-
-## The `--tools` flag is mandatory
-
-`ibmi tool`, `ibmi tools`, and `ibmi toolsets` all need a YAML source. If you omit `--tools` you get:
-
-```
-No tools path specified. Use --tools <path> to specify YAML tool file(s) or directory.
-```
-
-`--tools` is a **global** flag (sits before the subcommand) and accepts:
-- A single YAML file: `--tools ./my_tool.yaml`
-- A directory: `--tools ./tools/`
-- Comma-separated mix: `--tools ./a.yaml,./b.yaml,./dir/`
-
-In this repo the canonical location is `tools/` at the repo root — all `*.yaml` files there load together.
-
-## `ibmi toolsets` — list toolsets
-
-A toolset groups related tools (e.g. `performance`, `daily_health`).
+`tools/*.yaml` holds the platform's parameterized SQL tools. Agents reach them through `IBMiToolkit`'s `list_tools` / `describe_tool` / `run_tool`; `ibmi` can run the same YAML directly, which is the quickest way to check a tool's SQL and parameters while editing it.
 
 ```bash
-ibmi --tools ./tools toolsets
+ibmi --tools tools --format markdown toolsets                          # toolsets and tool counts
+ibmi --tools tools --format markdown tools --toolset job_management    # tools in one toolset
+ibmi --tools tools tools show get_job_info                             # parameters and SQL
+ibmi --tools tools tool get_job_info --job-name '123456/QUSER/QZDASOINIT' --dry-run
+ibmi --tools tools --format markdown tool get_job_info --job-name '123456/QUSER/QZDASOINIT'
 ```
 
-## `ibmi tools` — list tools
+`--tools` takes a file, a directory, or a comma-separated list of both. Without it, the three commands fail with "No tools path specified".
 
-```
-ibmi tools [--toolset <name>]
-ibmi tools show <name>
-```
+## Gotchas
 
-```bash
-# Every tool loaded from the YAML path
-ibmi --tools ./tools tools
-
-# Only tools in a toolset
-ibmi --tools ./tools tools --toolset performance
-
-# Detailed info for one tool (parameters, SQL, metadata)
-ibmi --tools ./tools tools show top_cpu_consumers
-```
-
-## `ibmi tool <name>` — run a tool
-
-```
-ibmi tool <name> [--dry-run]
-```
-
-- `--dry-run` — print the resolved SQL and bound parameters without executing. Useful for debugging parameter substitution and for lifting the SQL into `ibmi sql` for tweaks.
-
-```bash
-# Run it
-ibmi --tools ./tools --format markdown tool system_status_basic
-
-# See what it would run
-ibmi --tools ./tools tool system_status_basic --dry-run
-```
-
-Parameter binding: tool-specific parameters are typically passed as extra positional arguments or via environment — check `ibmi tools show <name>` for the parameter contract of a specific tool before running it.
-
-## When to prefer YAML tools over raw SQL
-
-- The tool is a canonical, reviewed query (don't reinvent it).
-- You want the same semantics Ixora agents get from `run_tool`.
-- The tool abstracts a gnarly system-catalog join (performance, active-jobs, storage analyses).
-
-Write ad-hoc `ibmi sql` when exploring; promote a recurring query to a YAML tool once it's stable.
+- Tool parameters are options named after the YAML parameter with underscores turned into hyphens: `job_name` is `--job-name`. `tools show <name>` lists them and which are required.
+- `--dry-run` prints the tool's SQL, with its `:name` placeholders, and the parameter values it would bind, without connecting. Use it to check parameter parsing, or to copy the SQL into `ibmi sql` for experiments.
+- `ibmi` runs a tool as its own profile's user. An agent runs it as the connection its profile slot is bound to, with that connection's JDBC options. Different authorities give different rows or errors. To reproduce an agent's result, fill the values into the tool's SQL (from `--dry-run`) and run it as that connection: `ixora explore -c <connection> sql -- "$(cat stmt.sql)"`. `explore sql` accepts only `SELECT`, `WITH` and `VALUES`; see `ixora explore sql --help` for quoting.

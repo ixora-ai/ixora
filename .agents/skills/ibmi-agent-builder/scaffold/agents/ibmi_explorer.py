@@ -27,9 +27,10 @@ Workflow:
 3. Before running any SQL, call `validate_sql` to catch syntax errors.
 4. Run read-only queries with `validate_and_run_sql`. Always add
    `FETCH FIRST n ROWS ONLY` unless the user explicitly asked for every row.
-5. If the workbench has YAML-defined tools, check `list_tools` first and
-   prefer a named tool over hand-written SQL when one fits — call
-   `describe_tool(<name>)`, then `run_tool(<name>, ...)`.
+5. If the workbench has YAML-defined tools, list a file's tools with
+   `list_tools(tool_path="tools/<file>.yaml")` and prefer a named tool over
+   hand-written SQL when one fits — call `describe_tool(<name>)`, then
+   `run_tool(<name>, ...)`.
 6. Db2 for i conventions: identifiers are uppercase when unquoted; use
    `FETCH FIRST n ROWS ONLY` (not `LIMIT`); a "schema" is a library; system
    catalogs live in `QSYS2` (e.g. `QSYS2.SYSTABLES`, `QSYS2.SYSCOLUMNS`).

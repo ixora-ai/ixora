@@ -1,125 +1,68 @@
 ---
 name: ixora-release
-description: Create a versioned release of the Ixora project. Use when the user asks to cut a release, tag a version, publish a release, bump the version, or ship a new version of Ixora. Triggers the release.yml workflow which handles version bumping, tagging, and release creation automatically. Verifies selective build completion and versions.json manifest.
+description: Cut a versioned release of the Ixora platform (the ibmi-agi/ixora repo) by dispatching its release.yml workflow, then follow the image build and check the versions.json manifest. Use when the user asks to cut, tag, publish or ship an Ixora release, bump the platform version, or find out why a release has no images or no versions.json. For the ixora CLI (@ibm/ixora on npm), use release-ixora-cli.
 ---
 
-# Ixora Release
+# Ixora release
 
-## Prerequisites
+A release is two workflows. Read `.github/workflows/release.yml` and `docker-images.yml` when a detail matters; both are short.
 
-- `gh` CLI authenticated (`gh auth status`)
-- On `main` branch with clean working tree (for local fallback only)
-- On a repo with `release.yml` and `docker-images.yml` workflows
+1. `release.yml` (manual dispatch) takes the latest `vX.Y.Z` tag, bumps it, pushes the new tag from `main`, creates the GitHub release with generated notes, and dispatches `docker-images.yml` on the tag.
+2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, moves `latest`, and uploads `versions.json` to the release.
 
-## Workflow
+## Before dispatching
 
-### 1. Determine bump type
+A finished release reaches users: `ixora stack install` and `ixora stack upgrade` offer the newest tag in GHCR. Get the user's go-ahead before dispatching, and give them what they need to decide:
 
-Ask the user what kind of release:
-- `patch` (default): Bug fixes, minor changes (v0.0.X)
-- `minor`: New features (v0.X.0)
-- `major`: Breaking changes (vX.0.0)
-
-If not specified, default to `patch`.
-
-### 2. Trigger release workflow
+- The commits on `main` since the last release.
+- The latest `tests.yml` result on `main`.
+- The bump. Take it from the user; if they did not give one, propose one. Every release so far has been a patch (`v0.0.x`).
+- Whether `main` changes the AgentOS API that the released CLI calls. If it does, the CLI has to be released in step (release-ixora-cli); tell the user.
 
 ```bash
-gh workflow run release.yml -f bump=<patch|minor|major>
+LAST=$(gh release view --json tagName -q .tagName)
+gh api "repos/ibmi-agi/ixora/compare/$LAST...main" -q '.commits[].commit.message | split("\n")[0]'
+gh run list --workflow=tests.yml --branch main --limit 1
 ```
 
-### 3. Wait for release workflow
+## Release
 
 ```bash
-# Wait a few seconds for GitHub to queue the run
-sleep 5
-RUN_ID=$(gh run list --workflow=release.yml --limit 1 --json databaseId -q '.[0].databaseId')
-gh run watch "$RUN_ID"
+gh workflow run release.yml -f bump=patch        # or minor, major
+gh run list --workflow=release.yml --limit 1 --json databaseId,status,createdAt
+gh run watch <release-run-id> --exit-status
+
+TAG=$(gh release view --json tagName -q .tagName)
+gh run list --workflow=docker-images.yml --branch "$TAG" --limit 1 --json databaseId,status
+gh run watch <build-run-id> --exit-status
 ```
 
-If the release workflow fails, check the logs:
-```bash
-gh run view "$RUN_ID" --log-failed
-```
+`gh workflow run` prints no run ID. Check that the run you watch was created after the dispatch.
 
-### 4. Wait for docker-images.yml
-
-The tag push from release.yml triggers docker-images.yml. Wait for it:
+## Verify and report
 
 ```bash
-# Get the tag that was just created
-TAG=$(git tag --sort=-v:refname | head -1)
-# Find the docker-images.yml run triggered by this tag
-sleep 10
-BUILD_RUN_ID=$(gh run list --workflow=docker-images.yml --limit 1 --json databaseId -q '.[0].databaseId')
-gh run watch "$BUILD_RUN_ID"
+gh release download "$TAG" -p versions.json -O - \
+  | jq -r '.images | to_entries[] | "\(.key): \(if .value.changed then "rebuilt" else "re-tagged" end)"'
 ```
 
-### 5. Verify release
+Report the release URL (`gh release view "$TAG" --json url -q .url`), which images were rebuilt and which were re-tagged, and that `versions.json` is attached.
 
-```bash
-TAG=$(git tag --sort=-v:refname | head -1)
+## Recovering a failed run
 
-# Check release exists with assets
-gh release view "$TAG" --json assets -q '.assets[].name'
-# Expected: versions.json
+| Failure | Recovery |
+|---|---|
+| `release.yml` failed before `Tag release` | Nothing was published. Fix the cause and dispatch again. |
+| `release.yml` failed after the tag was pushed | Do not re-run or re-dispatch it: it would compute and push the next version. `gh release view` still shows the previous release, so take the new tag from `git fetch --tags && git tag --sort=-v:refname \| head -1`. With the user's go-ahead, finish the remaining steps by hand: `gh release create "$TAG" --title "$TAG" --generate-notes --notes-start-tag "$LAST"`, then `gh workflow run docker-images.yml --ref "$TAG"`. |
+| `docker-images.yml` failed | `gh run rerun <build-run-id> --failed`. It reruns on the same tag. |
 
-# Validate versions.json content
-gh release download "$TAG" --pattern versions.json --dir /tmp --clobber
-jq -e '.version and .timestamp and .images' /tmp/versions.json > /dev/null && echo "versions.json schema: VALID"
+Never delete or move a published tag. Releases go through `release.yml`; if it cannot run at all, stop and tell the user.
 
-# Show which services changed
-jq -r '.images | to_entries[] | "\(.key): changed=\(.value.changed)"' /tmp/versions.json
-```
+## Gotchas
 
-### 6. Report
-
-Print:
-- Release URL: `https://github.com/ibmi-agi/ixora/releases/tag/<TAG>`
-- Which services were rebuilt vs re-tagged (from versions.json)
-- Confirm versions.json release asset is present
-
-## Local Fallback
-
-Use only if release.yml workflow is unavailable or RELEASE_TOKEN is not configured.
-
-### 1. Determine version
-
-```bash
-PREV_TAG=$(git tag --sort=-v:refname | head -1)
-git log ${PREV_TAG}..HEAD --oneline
-```
-
-Versioning: `v0.0.X` (patch) for most releases. Bump minor (`v0.X.0`) for feature milestones.
-
-### 2. Bump version strings
-
-Update version (without `v` prefix) in:
-- `carbon-ui/package.json` -- `"version"` field (use `jq`)
-- `deploy/ixora.sh` -- `SCRIPT_VERSION` variable (use `sed`)
-
-```bash
-VERSION="X.X.X"  # No v prefix
-jq --arg v "$VERSION" '.version = $v' carbon-ui/package.json > carbon-ui/package.json.tmp && mv carbon-ui/package.json.tmp carbon-ui/package.json
-sed -i '' "s/^SCRIPT_VERSION=.*/SCRIPT_VERSION=\"${VERSION}\"/" deploy/ixora.sh
-git add carbon-ui/package.json deploy/ixora.sh
-git commit -m "chore: bump version to ${VERSION}"
-git push origin main
-```
-
-### 3. Tag and push
-
-```bash
-git tag v${VERSION}
-git push origin v${VERSION}
-```
-
-### 4. Create GitHub release
-
-```bash
-gh release create v${VERSION} --title "v${VERSION}" --generate-notes --notes-start-tag ${PREV_TAG}
-```
-
-### 5. Verify
-
-Same as primary workflow step 5.
+- No file carries the version. The git tag is the only version source; nothing in the repo is bumped or committed.
+- `docker-images.yml` runs as a `workflow_dispatch` event on the tag, not as a tag push (a tag pushed with `GITHUB_TOKEN` triggers no workflows). Filter runs with `--branch "$TAG"`; `--event push` finds nothing.
+- Local tags go stale. `git tag` without a fetch shows the previous release; read the tag from `gh release view`.
+- A change under `.github/workflows/`, any `Dockerfile*`, or `compose.yaml` since the previous tag rebuilds all three images.
+- One failed platform build (amd64, arm64 or ppc64le) skips the manifest, re-tag and `versions.json` jobs. The release then exists without a full set of `:<tag>` images until the failed jobs are re-run.
+- `gh workflow run release.yml --ref <branch>` would tag that branch. Dispatch without `--ref` so the tag lands on `main`.

@@ -44,7 +44,7 @@ agent_os = AgentOS(
     # ── Register agents here ──────────────────────────────────────────────
     agents=[ibmi_explorer],
     # ──────────────────────────────────────────────────────────────────────
-    config=str(Path(__file__).parent / "config.yaml"),
+    config=str(Path(__file__).parent / "agentos.yaml"),
 )
 app = agent_os.get_app()
 

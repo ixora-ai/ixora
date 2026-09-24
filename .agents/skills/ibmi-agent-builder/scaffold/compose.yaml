@@ -38,9 +38,9 @@ services:
       - .:/app
       # The container's `ibmi` CLI reads its connection config from
       # ~/.ibmi/config.yaml — share the host's so connections you've set up
-      # with `ibmi config add` work inside the workbench. Remove this line if
+      # with `ibmi system add` work inside the workbench. Remove this line if
       # you'd rather configure the connection from inside the container
-      # (`docker compose exec agentos-api ibmi config add ...`).
+      # (`docker compose exec agentos-api ibmi system add ...`).
       - ${HOME}/.ibmi:/root/.ibmi
     env_file:
       - path: .env

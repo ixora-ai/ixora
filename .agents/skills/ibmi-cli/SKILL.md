@@ -1,74 +1,58 @@
 ---
 name: ibmi-cli
-description: Query and explore IBM i systems from the shell using the ibmi command-line tool. Use whenever the user wants to list schemas/libraries, list tables or views in a library, describe columns of an IBM i table, run SQL against Db2 for i, validate SQL syntax, generate DDL for an IBM i object, find related objects (indexes, views, triggers, foreign keys), run YAML-defined ibmi tools, manage IBM i system connections, or inspect CLI config. Triggers on phrases like "list tables in LIBRARY X", "what's in schema Y", "show columns of TABLE", "run SQL on the IBM i", "generate DDL for LIBRARY.TABLE", "validate this SQL", "explore this library end to end", "find indexes on this file", "ibmi CLI", "ibmi schemas", "ibmi sql", "ibmi tables", "ibmi describe", or any shell-based IBM i exploration where the user is not working inside the Ixora Python app.
+description: Explore and query an IBM i from the shell with the `ibmi` CLI (@ibm/ibmi-cli), a host-side dev tool with its own system profiles. List schemas or libraries, list tables, describe columns, generate DDL, find dependent indexes, views and keys, validate or run SQL against Db2 for i, run the repo's tools/*.yaml SQL tools outside an agent, and manage `ibmi system` profiles. Use when the user says "list tables in LIBRARY", "what's in schema X", "show columns of TABLE", "run this SQL on the IBM i", "generate DDL", "validate this SQL", "try the tool YAML", or mentions the ibmi CLI. To read the IBM i as a stored Ixora connection, the way an agent does, use `ixora explore` (use-ixora skill) instead.
 ---
 
 # ibmi CLI
 
-## Overview
+`ibmi` queries an IBM i over Mapepire using the system profiles in its own config: `~/.ibmi/config.yaml`, overridden profile by profile by the nearest `.ibmi/config.yaml` at or above the working directory. The Ixora platform never calls it: agents reach the IBM i in-process through `IBMiToolkit` (`agents/tools/ibmi/`), as the connection their profile slot is bound to.
 
-`ibmi` is a Node-based CLI (v0.5.1) for querying and exploring IBM i systems over Mapepire. It wraps Db2 for i catalog views into shell-friendly subcommands (schemas, tables, columns, describe, validate, sql) and can also run YAML-defined tools against a configured system.
+## `ibmi` or `ixora explore`
 
-## When NOT to use this skill
+- `ibmi`: shell exploration with your own credentials, independent of any running stack. It can write (`--no-read-only`) and it runs `tools/*.yaml` directly.
+- `ixora explore`: read-only, through a running Ixora instance, as one of your stored connections. Its reads match what an agent bound to that connection sees: the same user profile, library list and JDBC options, with `access` capped at `read call`. Prefer it when building or debugging an agent.
 
-Inside the Ixora Python app, agents never shell out to this CLI: the platform runs every IBM i tool call in-process through `IBMiToolkit` (`agents/tools/ibmi/`) over Mapepire, with per-request auth wired into AgentOS, and the API image does not bundle the `ibmi` binary. `ibmi` is a **host-side dev tool**. This skill is for **interactive shell usage** and **agent-builder workflows** where the user is driving the terminal, exploring a library by hand, or wants to pipe output into other shell commands.
-
-## Quick workflow — explore a new library
+## Before the first query
 
 ```bash
-# 1. List libraries matching a pattern
-ibmi --format markdown schemas --filter 'TOY%'
-
-# 2. List tables/views/files in that library
-ibmi --format markdown tables TOYSTORE
-
-# 3. Inspect columns of a specific table
-ibmi --format markdown columns TOYSTORE PRODUCT
-
-# 4. Sample a few rows
-ibmi --format markdown sql "SELECT * FROM TOYSTORE.PRODUCT FETCH FIRST 5 ROWS ONLY"
-
-# 5. Generate DDL if you need the full definition
-ibmi describe TOYSTORE.PRODUCT --type TABLE
-
-# 6. See what depends on the table
-ibmi --format markdown related TOYSTORE PRODUCT
+ibmi --version        # this skill was checked against 0.6.1
+ibmi system list      # configured profiles and the default
+ibmi system test      # connectivity and latency for the default profile
 ```
 
-## Output formats
+With no profile configured, read [references/config-and-systems.md](references/config-and-systems.md) and ask the user for the host and user profile. Never put a password on the command line in plain text.
 
-- `--format markdown` — pipe-table with a `[system] host · N rows · timing` footer. **Best for Claude to read and reason about.** Use this by default when piping output back for analysis.
-- `--format json` (or `--raw`) — structured `{ok, data, meta}` envelope. Use for programmatic follow-up or `jq`.
-- `--format csv` — spreadsheet-friendly export.
-- `--format table` — default TTY-pretty table. `ibmi` auto-switches to JSON when stdout is not a TTY, so pass `--format table` or `--format markdown` explicitly when capturing output.
+## Exploring a library
 
-Other global flags: `--system <name>` (override target), `--stream` (NDJSON one-row-per-line), `--watch <seconds>` (re-run on an interval), `--output <path>` (write to file), `--no-color`.
+Work top-down and stop when you have what the task needs:
 
-## Subcommand reference
+```bash
+ibmi --format markdown schemas --filter 'ACME%'
+ibmi --format markdown tables ACMEDEV
+ibmi --format markdown columns ACMEDEV ORDERS
+ibmi --format markdown sql "SELECT * FROM ACMEDEV.ORDERS FETCH FIRST 5 ROWS ONLY"
+ibmi --format markdown related ACMEDEV ORDERS            # indexes, views, triggers, keys
+ibmi describe ACMEDEV.ORDERS,ACMEDEV.CUSTOMERS --type TABLE
+```
 
-| Subcommand | One-liner | Deep reference |
-|---|---|---|
-| `schemas` | List libraries, filter by SQL LIKE pattern, paginate | [references/schema-exploration.md](references/schema-exploration.md) |
-| `tables <schema>` | List tables/views/physical files in a library | [references/schema-exploration.md](references/schema-exploration.md) |
-| `columns <schema> <table>` | Column metadata for one table | [references/schema-exploration.md](references/schema-exploration.md) |
-| `related <library> <object>` | Find dependent indexes/views/triggers/foreign keys | [references/schema-exploration.md](references/schema-exploration.md) |
-| `describe <objects>` | Generate DDL (TABLE, VIEW, INDEX, PROCEDURE, etc.) | [references/schema-exploration.md](references/schema-exploration.md) |
-| `sql [statement]` | Run SQL; supports `--file`, `--limit`, `--dry-run`, `--no-read-only` | [references/running-sql.md](references/running-sql.md) |
-| `validate <sql>` | Parse SQL and verify referenced objects exist | [references/running-sql.md](references/running-sql.md) |
-| `tool <name>` | Run a YAML-defined tool (requires `--tools <path>`) | [references/yaml-tools.md](references/yaml-tools.md) |
-| `tools [show <name>]` | List or inspect YAML tools | [references/yaml-tools.md](references/yaml-tools.md) |
-| `toolsets` | List toolsets bundled in the loaded YAML | [references/yaml-tools.md](references/yaml-tools.md) |
-| `config show` | Show active config with per-value source file | [references/config-and-systems.md](references/config-and-systems.md) |
-| `system list/show/add/remove/default/test/config-path` | Manage connection profiles | [references/config-and-systems.md](references/config-and-systems.md) |
-| `completion [bash\|zsh\|fish]` | Emit shell completion script | — |
+`ibmi <command> --help` lists every flag. Global flags (`--system`, `--format`, `--tools`, `--stream`, `--watch <s>`, `--output <file>`) work before or after the subcommand.
 
-## Common pitfalls
+## Output
 
-- **`ibmi schemas` hides system schemas by default.** Filters like `--filter 'Q%'` return nothing unless you also pass `--system-schemas`. Use real user libraries (e.g. `SAMPLE`, `TOYSTORE`) when testing.
-- **Object and column names are case-sensitive as stored.** IBM i usually stores names uppercase, so `ibmi columns toystore product` works — but if a library was created with delimited identifiers, pass the exact case.
-- **`tool`/`tools`/`toolsets` require `--tools <path>`.** Without it you get `No tools path specified. Use --tools <path>...`. Point `--tools` at a YAML file or a directory (comma-separated paths are allowed). In this repo, `tools/` at the repo root is the canonical location.
-- **Default is read-only.** `ibmi sql` runs with `--read-only` on by default. To execute INSERT/UPDATE/DELETE/DDL from the CLI, add `--no-read-only`. Per-system read-only flags (set via `ibmi system add --read-only`) also block mutations regardless of CLI flag.
-- **Output becomes JSON when piped.** When stdout is not a TTY (pipes, `$(...)`, redirection) the default format flips to JSON even without `--raw`. Force the format explicitly with `--format markdown` or `--format table` when you want rendered output captured.
-- **System selection priority:** `--system <name>` flag → `IBMI_SYSTEM` env var → config default (set via `ibmi system default <name>`).
-- **`describe` takes a comma-separated list** of `LIBRARY.OBJECT` tokens in a single positional argument, not repeated flags. Example: `ibmi describe MYLIB.TAB1,MYLIB.TAB2 --type TABLE`.
-- **Rate-limit pagination.** `schemas` and `tables` default to `--limit 50`. When the footer says "(more available)" use `--limit` / `--offset` or tighten `--filter`.
+`--format markdown` gives pipe tables, the easiest form to read in a transcript. Use `--format json` (or `--raw`) with `jq` in scripts; the envelope is `{ok, data, meta}`, and `meta.hasMore` says a page was truncated. `--stream` emits NDJSON, one row per line.
+
+## Gotchas
+
+- Output is JSON whenever stdout is not a terminal, which includes a coding agent's shell. Pass `--format markdown` to get tables.
+- `schemas` hides `Q*` and `SYS*` schemas. `--filter 'QSYS%'` returns nothing without `--system-schemas`.
+- `schemas` and `tables` return 50 rows by default. Page with `--limit` and `--offset`, or narrow `--filter`.
+- Names are matched as stored, which is usually uppercase. Pass the exact case for a library created with a delimited name.
+- `ibmi sql` is read-only by default; a write needs `--no-read-only`, and a profile added with `--read-only` refuses writes even then. Get the user's go-ahead before any write.
+- `describe` takes one comma-separated argument (`LIB.A,LIB.B`), and `--type` defaults to `TABLE`: pass `--type VIEW`, `INDEX`, `PROCEDURE` and so on for other objects.
+- `validate` takes the statement as one argument and has no `--file`. `sql --dry-run` prints the statement without running it.
+- Exit codes are semantic: 2 usage, 3 SQL error, 4 refused by read-only, 5 authentication. 1 covers connection and other failures.
+
+## References
+
+- [references/config-and-systems.md](references/config-and-systems.md): read when adding, changing or testing a profile, or when `ibmi` connects to the wrong host.
+- [references/yaml-tools.md](references/yaml-tools.md): read when running or debugging a tool from `tools/*.yaml`.

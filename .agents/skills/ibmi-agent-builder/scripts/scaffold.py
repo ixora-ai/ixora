@@ -5,7 +5,7 @@ Copies the bundled ``scaffold/`` template (a slim, IBM-i-flavored fork of the
 AgentOS railway template) into the target directory, and creates ``.env`` from
 ``example.env`` if it doesn't exist yet. Refuses to clobber an existing
 workbench. Deterministic file ops only — bringing the stack up and registering
-the ``agno-cli`` context is left to the caller (see ``reference/init.md``) so
+the ``agno-cli`` context is left to the caller (see ``references/init.md``) so
 failures surface where they can be reacted to.
 
 Usage:
@@ -56,7 +56,7 @@ def main(argv: list[str]) -> int:
         "\nNext steps:\n"
         f"  cd {rel}\n"
         "  # edit .env — set ANTHROPIC_API_KEY; make sure you have an `ibmi`\n"
-        "  #   connection registered (`ibmi config add`) so agents can reach IBM i\n"
+        "  #   system configured (`ibmi system add`) so agents can reach IBM i\n"
         "  docker compose up -d                       # or: podman compose up -d\n"
         "  curl -s localhost:8000/health\n"
         "  agno-cli config add ibmi-workbench --url http://localhost:8000\n"

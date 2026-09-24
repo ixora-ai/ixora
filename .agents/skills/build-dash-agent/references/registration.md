@@ -1,41 +1,25 @@
-# Registering a dash team in `app/registry.py`
+# Register a dash team in `app/registry.py`
 
-## The correction
+A dash `bundle.team` is a `Team`. AgentOS takes agents and teams as separate lists (`agents: List[Agent | RemoteAgent]`, `teams: List[Team | RemoteTeam]`), so the team goes in `TEAMS`. `_STANDALONE_AGENT_MODULES`, which the template's README and the employees docstring suggest, feeds the agents list.
 
-The dash template's `README.md` and the `employees/domain.py` docstring both instruct:
+## The entry
 
-> Register in `_STANDALONE_AGENT_MODULES`.
-
-**This is wrong.** AgentOS takes strict arguments:
-
-```python
-agents: Optional[List[Union[Agent, RemoteAgent]]] = None,
-teams:  Optional[List[Union[Team, RemoteTeam]]]  = None,
-```
-
-A dash `bundle.team` is a `Team`, not an `Agent`. Putting it in `_STANDALONE_AGENT_MODULES` routes it into the `agents` list, where AgentOS will either reject it or duck-type incorrectly.
-
-**Register in `TEAMS` instead.**
-
-## Exact change
-
-Edit `app/registry.py` and add a new entry to the `TEAMS` dict:
+Add the domain to `TEAMS`:
 
 ```python
 TEAMS: dict[str, ComponentSpec] = {
-    "ibmi-team": ComponentSpec( ... ),
-    "multi-system-security": ComponentSpec( ... ),
+    # ...existing entries...
     "ibmi-dash-<domain_id>": ComponentSpec(
-        "ibmi-dash-<domain_id>",               # registry key == team_id
+        "ibmi-dash-<domain_id>",                    # registry key == team id
         "agents.dash.examples.<domain_id>.domain",  # module path
-        "<domain_id>_team",                    # attribute name in the module
+        "<domain_id>_team",                         # attribute in the module
     ),
 }
 ```
 
-The registry key **must** match the team's `AGENT_ID` / `config.team_id` — which is `ibmi-dash-{domain_id}` by construction.
+The key must equal the team's id, `config.team_id`, which is `ibmi-dash-<domain_id>` by construction. The `ibmi-dash-` prefix also does the rest of the wiring: the registry derives a `KNOWLEDGE` entry `ibmi-dash-<domain_id>-knowledge` from the module's `bundle.knowledge`, and autoseed walks `TEAMS` for modules that expose `bundle`. Do not add a separate knowledge entry.
 
-Then extend `LEGACY_DEFAULT_SELECTION["teams"]` for predictable ordering under `teams: all`:
+Then add the key to `LEGACY_DEFAULT_SELECTION["teams"]` so its position under `teams: all` is explicit:
 
 ```python
 LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
@@ -45,39 +29,8 @@ LEGACY_DEFAULT_SELECTION: dict[ComponentKind, list[str]] = {
 }
 ```
 
-## Why this matters
+## How the deployment picks it up
 
-`app/deployment.py` loads components by kind:
+`app/deployment.py` loads each kind's selected keys and passes the lists straight to `AgentOS(agents=..., teams=..., ...)`. `app/config/deployments/full.yaml` selects `teams: all`, which resolves to `LEGACY_DEFAULT_SELECTION["teams"]` followed by the remaining `TEAMS` keys in sorted order. An entry in `TEAMS` alone is therefore served; the `LEGACY_DEFAULT_SELECTION` entry fixes its order.
 
-```python
-for kind in CONFIG_KINDS:  # "agents", "teams", "workflows", "knowledge"
-    loaded[kind] = [_load_component(kind, key) for key in plan.selected_keys[kind]]
-```
-
-And those lists go directly into `AgentOS(agents=..., teams=..., ...)`. A `Team` in the `agents` list is a runtime misfit. Registering under `TEAMS` routes correctly.
-
-## Deployment config interaction
-
-`app/config/deployments/full.yaml` uses `teams: all`. `all` resolves to `KIND_ORDER["teams"]`, which is `LEGACY_DEFAULT_SELECTION["teams"]` + the sorted remainder. So:
-
-- Adding to `TEAMS` alone makes the team visible under `teams: all` (sorted-remainder path).
-- Adding to `LEGACY_DEFAULT_SELECTION["teams"]` gives explicit ordering.
-
-Both edits are small; include both.
-
-## Verifying the registration took effect
-
-```bash
-docker compose restart agentos-api
-sleep 15
-curl -s http://localhost:8000/teams | python -c \
-    "import sys,json; [print(f'- {t[\"id\"]}: {t[\"name\"]}') for t in json.load(sys.stdin)]"
-```
-
-The new team's id/name should appear. Startup logs contain:
-
-```
-DEBUG *************** Team ID: ibmi-dash-<domain_id> ***************
-DEBUG *********** Agent ID: <domain_id>-analytics-analyst ***********
-DEBUG ********** Agent ID: <domain_id>-analytics-engineer ***********
-```
+After a restart, the team is served as `ibmi-dash-<domain_id>`, with members `ibmi-dash-<domain_id>-analyst` and `ibmi-dash-<domain_id>-engineer`. In multi-system mode each id gains a `--<SYSTEM_ID>` suffix.

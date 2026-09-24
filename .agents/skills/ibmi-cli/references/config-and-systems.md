@@ -1,91 +1,35 @@
-# Config and system management — `ibmi config`, `ibmi system`
+# System profiles: `ibmi system`, `ibmi config`
 
-## System selection
-
-Every subcommand targets one IBM i system. Resolution order:
-
-1. `--system <name>` CLI flag (global, sits before the subcommand)
-2. `IBMI_SYSTEM` environment variable
-3. Config default (`ibmi system default <name>`)
-
-```bash
-ibmi --system oss schemas --limit 5
-IBMI_SYSTEM=oss ibmi schemas --limit 5
-```
-
-## `ibmi config show`
-
-```
-ibmi config show
-```
-
-Prints every active config value alongside the file that supplied it (`environment`, `user` config, or a project config). Useful for debugging "why is the CLI hitting the wrong host?"
-
-Sample output structure: a list of `{PROPERTY, VALUE, SOURCE}` rows covering the loaded config file(s), the current default system, every configured system, and any `DB2i_*` env vars. Passwords are masked.
-
-## `ibmi system` subcommands
-
-```
-ibmi system list
-ibmi system show <name>
-ibmi system add <name> [--host <host>] [--port <port>] [--user <user>] [--password <password>] [--description <desc>] [--read-only] [--default-schema <schema>]
-ibmi system remove <name>
-ibmi system default <name>
-ibmi system test [name] [--all]
-ibmi system config-path
-```
-
-### `list` / `show`
-
-```bash
-ibmi system list
-ibmi system show dev
-```
-
-### `add`
+## Adding a profile
 
 ```bash
 ibmi system add dev \
   --host acmedev.example.com \
-  --port 8076 \
   --user DEVUSER \
-  --password '${MY_IBMI_PASS}' \
-  --default-schema TOYSTORE \
-  --description 'Shared dev box'
-```
-
-Flag notes:
-- `--port <port>` — Mapepire port, defaults to `8076`.
-- `--password <password>` — accepts a literal password **or** an `${ENV_VAR}` reference that the CLI will resolve at call time. Prefer the env-var form — don't stash plaintext passwords in config.
-- `--read-only` — system-wide write block. Even `ibmi sql --no-read-only` is refused on a system marked read-only. Safe default for production.
-- `--default-schema <schema>` — sets the SQL search path for this system.
-
-### `remove` / `default`
-
-```bash
-ibmi system remove old-dev
+  --password '${ACMEDEV_PASS}' \
+  --read-only \
+  --description 'Shared dev system'
+ibmi system test dev
 ibmi system default dev
 ```
 
-### `test` — connectivity check
+- `--password` takes a literal or an `${ENV_VAR}` reference that is expanded at run time; `--host` and `--user` expand references the same way. Use the reference form: a literal lands in the config file in plain text. Single-quote it so the shell does not expand it first.
+- `--port` is the Mapepire port, 8076 by default.
+- `--read-only` blocks writes on this profile even when a command passes `--no-read-only`. Set it on any profile for a system you cannot afford to change.
+- `--default-schema` is recorded on the profile, but 0.6.x does not apply it to queries. Qualify table names.
 
-```bash
-# Test the default system
-ibmi system test
+`system add` writes the user config. A `.ibmi/config.yaml` at or above the working directory adds profiles for that tree, and replaces a user-config profile of the same name. Keep its passwords as `${ENV_VAR}` references too.
 
-# Test a named system
-ibmi system test oss
+## Which system a command hits
 
-# Test every configured system
-ibmi system test --all
-```
+1. `--system <name>`
+2. `IBMI_SYSTEM`
+3. the configured default (`ibmi system default <name>`)
+4. the only profile, when exactly one exists
+5. `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` (and `DB2i_PORT`) from the environment, as a profile named `env`
 
-Reports pass/fail and round-trip timing. Use after `system add` to confirm the profile works before running real queries.
+`ibmi config show` lists each active value with the file it came from, which answers "why is it connecting there?". `ibmi system config-path` prints the user and project config paths.
 
-### `config-path`
+## Other subcommands
 
-```bash
-ibmi system config-path
-```
-
-Prints the file paths the CLI reads (typically `~/.ibmi/config.yaml` for user config). Use when you need to edit YAML directly or wire the file into a secret manager.
+`ibmi system list`, `show <name>`, `remove <name>`, and `test --all` for every profile. `ibmi system <command> --help` has the details.

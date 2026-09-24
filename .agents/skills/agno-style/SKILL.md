@@ -1,134 +1,76 @@
 ---
 name: agno-style
-description: Apply Agno framework idioms when refactoring or extending Ixora's infrastructure layer. Use when touching `app/`, `auth/`, `agents/utils/`, `knowledge/`, `learning/`, `parse_mcp_tools.py`, or `cli.py`; when adding a new agent/team/workflow that needs to fit existing patterns; or when reviewing PRs that change registry, deployment config, MCP tool wiring, or CLI command surface. Surfaces concrete Agno patterns (dataclass composition, lazy `__getattr__`, Typer subcommands, Protocol-based swap-in, factory + private module split) and — critically — flags which Agno patterns are over-engineering at Ixora's scale and should NOT be borrowed.
+description: Write Ixora platform code the agno way. Find the agno 3.0 API that already covers a need before writing code, extend Ixora's existing wiring instead of adding a parallel path, patch agno narrowly where it falls short, and skip agno patterns that are overkill at Ixora's scale. Use when adding or changing code under app/, auth/, runtime/, registry/, db/, knowledge/, learning/, skills/, vault/, connections/ or agents/utils/; when wiring an agent, team, workflow, route, middleware, model, toolkit, database or knowledge base into AgentOS; when reviewing such a change; when asking "does agno already do this?"; or when upgrading agno.
 ---
 
 # agno-style
 
-Reference for "how would Agno itself write this?" when refactoring Ixora's
-infrastructure layer. Built from a survey of the upstream Agno source at
-the local agno checkout (e.g. `../agno-dev/agno/libs/agno/agno/` in the workspace, or the installed package under `.venv`).
+Ixora is built on agno, pinned in `pyproject.toml` (3.0.x). Most platform needs already have an agno answer, and Ixora's own code is mostly wiring around it plus a few narrow patches. Look for that answer first, then fit the new code to the wiring that exists.
 
-## When to use this skill
+## Find the agno answer first
 
-- Refactoring or extending any of: `app/registry.py`, `app/deployment.py`,
-  `app/factory.py`, `app/main.py`, `auth/`, `agents/utils/`, `knowledge/`,
-  `learning/`, `parse_mcp_tools.py`, `cli.py`.
-- Adding a new agent / team / workflow and wanting it to fit the established
-  shape rather than improvising.
-- Reviewing a PR that touches infrastructure wiring.
-- Considering "should I introduce a base class / decorator / registry here?" —
-  this skill tells you when Agno does and doesn't.
+Read the installed package: it is the pinned version. Docs, memory and a newer agno checkout drift from it.
 
-**Do NOT use this skill** for:
+```bash
+AGNO=$(uv run python -c "import agno, pathlib; print(pathlib.Path(agno.__file__).parent)")
+uv run python -c "import importlib.metadata as m; print(m.version('agno'))"
+rg --no-ignore -n "class AuthorizationConfig|def get_model\b" "$AGNO"
+```
 
-- Authoring agent _behavior_ — prompts, instructions, tool selection. Defer to
-  `agno-framework:agno-agent` and friends. This skill is about infra plumbing,
-  not what an agent says or does.
-- General Python style questions unrelated to Agno (PEP 8, typing arcana, etc.).
-- Anything in `carbon-ui/` — that's a Next.js frontend, not Python infra.
+`rg` skips the package without `--no-ignore`: uv writes a `.gitignore` of `*` into `.venv`.
 
-## The six cross-cutting idioms
+Then find where Ixora already wires that part of agno, and extend it:
 
-Six patterns recur across Agno. Apply them in Ixora when the cost-benefit
-matches; pass when it doesn't.
+| Concern | agno API | Ixora wiring |
+|---|---|---|
+| App assembly | `AgentOS` (`base_app`, `lifespan`, `registry`, `mcp=MCPConfig`, `scheduler`, `tracing`) | `app/factory.py:create_agent_os`, entry points `app/main.py`, `app/multi_main.py` |
+| Auth | `AuthorizationConfig`, `AuthMiddleware` (JWT, scopes, `user_isolation`), service accounts | `app/factory.py:authorization_config`, `auth/caller.py`, `auth/scopes.py`, `auth/issuer.py` |
+| Databases | `PostgresDb`, `MigrationManager` | `db/session.py:get_postgres_db`, `db/migrate.py` |
+| Knowledge | `Knowledge`, `PgVector` | `knowledge/factory.py:create_knowledge` |
+| Learning | `LearningMachine` (`agno.learn`) | `learning/factory.py:get_learning` |
+| Models | `agno.models.utils.get_model("provider:id")` | `agents/base.py:get_model`, `runtime/models.py`, `registry/models.py` |
+| Tools | `Toolkit`, `Function`, `@tool` | `agents/tools/ibmi/toolkit.py:IBMiToolkit`, `agents/utils/toolsets.py` |
+| DB-backed components | `Registry` | `registry/__init__.py:create_registry` |
+| Skills | `Skills`, `LocalSkills` (`agno.skills`) | `skills/`, agent modules under `agents/` |
+| Workflows | `Workflow`, `Step`, `Condition` | `workflows/security_assessment.py` |
 
-### 1. Lazy `__getattr__` in `__init__.py` for optional providers
-Agno's `db/__init__.py` defers Postgres / Mongo / Dynamo imports until you
-actually use them — without this, every `import agno` would pull in every
-driver. **Apply in Ixora** to `agents/utils/toolsets.py` where `EXA_API_KEY` /
-`SLACK_TOKEN` checks gate optional integrations. **Don't apply** to Ixora's
-`models/` (we have one provider) or `db/` (we have two — Postgres + SQLite).
+Read [references/agno-layout.md](references/agno-layout.md) when you need to mirror how agno itself shapes a class, splits a module or names things, or to find where a subsystem lives in the package.
 
-### 2. Dataclass-first config; Pydantic only at boundaries
-Agno uses `@dataclass` for internal state (`Knowledge`, `MemoryManager`,
-`RunContext`, all `db/schemas/`) and Pydantic only where validation crosses an
-LLM/HTTP boundary (`Function`, `KnowledgeRow`, `EvalRunRecord`,
-`AgentOSConfig`). **Apply in Ixora**: any new internal record should be a
-dataclass with `__post_init__` for normalization and `to_dict()` for
-serialization. Reserve Pydantic for FastAPI request/response models and YAML
-config schemas.
+## Shapes to follow
 
-### 3. Factory functions over manual wiring
-Agno never asks the user to construct internal types by hand — `tool(...)`,
-`Knowledge(...)`, `MemoryManager(...)`, `AgentFactory(...)` all accept config
-and return a fully-wired object. **Apply in Ixora**: `learning/factory.py` is
-already this; `learning/knowledge.py:ibmi_knowledge` should be a one-liner
-calling that factory rather than a parallel construction path.
+- One construction path per object: a factory that returns a fully wired agno object (`create_knowledge`, `get_learning`, `get_postgres_db`, `create_registry`). Memoize process-wide instances, and build lazily when importing would need Postgres (`learning/knowledge.py` uses a module `__getattr__`) so unit tests import without infrastructure.
+- `@dataclass` for internal records; Pydantic models at HTTP and YAML boundaries (the routers, `app/manifest/schema.py`); pydantic-settings only in `config/`.
+- A router per domain module, exported as `<domain>_router` and included in `app/factory.py:ixora_base_app`.
+- A private `_module.py` once a module holds several concerns (`learning/_storage.py`, `learning/_format.py`), not before.
 
-### 4. Private modules with `_` prefix for impl details
-Agno's `agent.py` and `team.py` would each be 3000-line god files without
-`_init.py`, `_run.py`, `_tools.py`, `_managers.py`, `_messages.py`,
-`_session.py`, `_storage.py`, `_hooks.py`, `_response.py`. Each `_module.py`
-owns one concern and is independently testable. **Apply in Ixora** to files
-that are getting unwieldy: `learning/cli.py` (486 LOC) → split into
-`learning/_storage.py` + `learning/_format.py`, leaving `learning/cli.py` as
-thin command dispatch. **Don't apply** prophylactically — the agents/*.py
-files (~150 LOC each) are fine as-is.
+## Patching agno
 
-### 5. ABC + provider subclass for swap-in backends; Protocol for duck typing
-Agno uses ABC where the base owns shared init logic and providers override
-abstract methods (`Model`, `BaseDb`, `VectorDb`). It uses runtime-checkable
-`Protocol` (`KnowledgeProtocol`) where it just wants structural compatibility
-without forcing inheritance. **Apply in Ixora** if alternate knowledge or
-storage implementations are needed: define a Protocol once, let any compliant
-class plug in. **Don't apply** for the sake of mirroring Agno — Ixora has one
-vector DB and one knowledge backend.
+When agno falls short, wrap the one agno function involved in an `app/_*.py` module, import it from `app/_startup.py`, and state in its docstring what it fixes and when to remove it (`app/_agent_load.py`, `app/_anthropic_strict_tools.py`). Prefer that to copying agno code or re-implementing a feature. Check the installed agno first: the fix may have landed.
 
-### 6. Typer for CLIs, with lazy imports inside command bodies
-Agno uses Typer (`agno_cli`, `infra_cli`) and defers heavy imports until a
-command actually runs, keeping `--help` fast. **Apply in Ixora**: incremental
-migration from argparse, starting with the simplest CLI (`auth/cli.py`) and
-working up to `learning/cli.py` (486 LOC, biggest payoff). **Don't migrate
-everything in one PR** — this is ammunition for ongoing work, not a forcing
-function.
+When upgrading agno, re-check each patch imported by `app/_startup.py` against its removal note, and every private agno symbol Ixora uses against the new version:
 
-## How to use the references
+```bash
+rg -U -n --type py 'from agno[\w.]* import (\([^)]*|[^\n(]*)\b_[a-z]|agno[\w.]*\._[a-z]' \
+  app agents auth runtime registry skills connections vault knowledge learning db workflows
+```
 
-The `references/` directory has one file per Agno subsystem. Each file follows
-the same shape: public surface → dominant shapes → naming conventions → 2–3
-golden code excerpts → what Ixora can borrow → what NOT to borrow.
+`-U` matters: `app/mcp_async/tools.py` imports five private `agno.os.mcp` helpers inside one parenthesized import. An import alias such as `as _agno_get_model` also matches; skip it.
 
-| Reference | When to read |
-|-----------|--------------|
-| [agents-teams.md](references/agents-teams.md) | Touching `agents/base.py`, `agents/utils/`, or thinking about agent class shape |
-| [models-tools.md](references/models-tools.md) | Touching `agents/utils/toolsets.py`, `agents/utils/web_context.py`, model selection in `agents/base.py` |
-| [knowledge-memory.md](references/knowledge-memory.md) | Touching `knowledge/`, `learning/factory.py`, `learning/knowledge.py` |
-| [storage-db.md](references/storage-db.md) | Touching DB construction (`learning/cli.py:_db`, `auth/connections.py`), defining a new schema |
-| [app-os-middleware.md](references/app-os-middleware.md) | Touching `app/main.py`, `app/factory.py`, `auth/middleware.py`, FastAPI router setup |
-| [cli-workflows.md](references/cli-workflows.md) | Touching any `*cli.py`, `parse_mcp_tools.py`, or `workflows/` |
+## Not worth borrowing at this scale
 
-## Workflow when applying this skill to a refactor
+- An ABC or Protocol before a second implementation exists.
+- Provider registries or lazy `__getattr__` provider imports: Ixora runs one Postgres and one vector store.
+- `AgentFactory`, `RemoteAgent` or remote teams without a concrete use.
+- Rewriting working code to match an agno shape. Apply these shapes to code you are already changing.
 
-1. **Identify the scope file(s)** you're touching.
-2. **Read the relevant reference** from the table above. (You usually need only one.)
-3. **Read the current Ixora code** with the reference's "What Ixora can borrow" /
-   "What NOT to borrow" sections in mind.
-4. **Make the smallest diff** that adopts the relevant pattern. Surgical, not
-   restructuring. If a change feels >50 LOC, leave a `# TODO(agno-style)` and
-   open an issue rather than ballooning the current PR.
-5. **Validate behavior preservation**: run `uv run ruff check .`,
-   `uv run mypy . --config-file pyproject.toml`, restart Docker, hit `/health`.
+## Gotchas
 
-## Anti-patterns to flag during review
-
-If you see any of these in a PR that touches Ixora infra, push back:
-
-- New `Optional[X] = None` field with logic that recomputes its default at every
-  use site → make it a real field with a meaningful default in `__init__`.
-- A new dict masquerading as a record (e.g., `connection_data: dict[str, Any]`)
-  → make it a dataclass.
-- Pydantic `BaseModel` for an internal-only struct that doesn't cross a boundary
-  → use `@dataclass`.
-- Two parallel construction paths for the same object (factory + singleton +
-  inline construction) → pick one, route everything through it.
-- Per-file argparse boilerplate when a Typer subcommand would do.
-- ABCs added "for future providers" with only one current implementation → wait
-  for the second provider before generalizing.
-
-## Limits of this skill
-
-This skill is **advisory**. It does not enforce changes — it tells you what
-"good" looks like by Agno's standards and lets you decide whether the cost of
-adopting a pattern outweighs the benefit. When in doubt, prefer the smallest
-diff that preserves existing behavior.
+- On an exact method-and-path match, agno's route replaces the `base_app` route (`on_route_conflict` defaults to `preserve_agentos`, logged as a warning). To replace an agno route, splice into `app.router.routes` after `get_app()`, ahead of the root MCP `Mount` (`app/models_router.py:install_models_routes`). A route added with `include_router` after `get_app()` lands behind that Mount: it appears in `/openapi.json` and returns 404.
+- Every route needs a policy in `auth/scopes.py`. An unmapped route answers 403 `route_unmapped` to everyone but admins, and `tests/http/test_route_scopes.py` fails.
+- agno gates only its built-in MCP tools. A custom tool passed through `MCPConfig(tools=...)` gets no scope or ownership check; apply the built-ins' gates yourself, as `app/mcp_async/tools.py` does.
+- Build databases only through `db.get_postgres_db()`. agno's registry dedupes databases by `id` and warns about every distinct instance that shares one.
+- The registry rehydrates a DB-backed agent's stored tools by toolkit name and function name, and its stored model by exact `(id, provider, name)`. A toolkit missing from `create_registry()` does not come back, and a model whose `name` or `provider` changes orphans every stored config (see `agents/base.py:_endpoint_model`).
+- agno falls back to `os.environ` for credentials, and a value set only in `.env` is visible to pydantic-settings but not to agno. Pass typed settings to agno constructors explicitly (`agents/utils/toolsets.py:slack_tools`).
+- `get_app()` rebuilds the CORS middleware and drops `*`. `app/cors.py:restore_wildcard_cors` puts it back and has to run after `get_app()`.
+- Never add `agno-infra` as a dependency: its empty `agno/__init__.py` replaces agno's own and breaks imports.
+- Keep `openinference-instrumentation-agno` at or above the floor in `pyproject.toml`; older versions cannot instrument agno 3.0, and tracing turns off without an error.

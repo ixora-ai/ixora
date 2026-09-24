@@ -1,101 +1,47 @@
 ---
 name: ixora-railway
-description: >
-  Manage Ixora's Railway deployment: sync environment variables, redeploy
-  services, check service health, and troubleshoot failures. Use when the
-  user asks to deploy, redeploy, sync env vars, check Railway status, or
-  troubleshoot the Ixora Railway deployment. This skill is Ixora-specific — for general
-  Railway operations, use the use-railway skill instead.
+description: Operate Ixora's internal test deployment on Railway. Redeploy its services from a checkout, sync variables from .env.railway, check health and logs, and troubleshoot a failed build or boot. Railway is for internal testing only and is not a way to deploy Ixora; users deploy with Docker or Podman through `ixora stack`. Use when the user mentions the Railway test deployment, the ixora, system-ui or rag-api Railway services, railway_redeploy.sh, railway_env.sh or .env.railway. For general Railway operations, use use-railway.
 ---
 
-# Ixora Railway
+# Ixora on Railway (internal test)
 
-Ixora runs on Railway with 5 services. The `ixora` API auto-deploys on commits to main and reaches the IBM i directly over Mapepire (no MCP service). Other services are managed via scripts.
+Railway hosts an internal test deployment of Ixora. It is outside the platform's deploy path: the supported deployment is Docker or Podman, driven by `ixora stack` ([docs/docker-guide.md](../../../docs/docker-guide.md)). Do not offer Railway to a user as a way to run Ixora, and keep it out of platform deploy code and user docs.
 
 ## Services
 
-| Friendly | Railway Name | Dockerfile | Auto-deploy |
-|----------|-------------|------------|-------------|
-| `api` | `ixora` | `Dockerfile.railway` | Yes (git) |
-| `system-ui` | `system-ui` | `Dockerfile.system-ui` | No |
-| `opensearch` | `opensearch` | `Dockerfile.opensearch` | No |
-| `rag` | `rag-api` | `Dockerfile.rag` | No |
-| `pgvector` | `pgvector` | — (template) | — |
+| Script name | Railway service | Built from |
+|---|---|---|
+| `api` | `ixora` | `Dockerfile.railway`, entrypoint `scripts/entrypoint.railway.sh` |
+| `system-ui` | `system-ui` | `Dockerfile.system-ui` (the `system-ui/` app) |
+| `opensearch` | `opensearch` | `Dockerfile.opensearch` |
+| `rag` | `rag-api` | `Dockerfile.rag` |
+| none | `pgvector` | Railway template; the API's Postgres |
+
+The API runs the app named by `AGENTOS_APP` (default `app.main:app`). `app.multi_main:app` mounts the instance at `/full` and serves `/healthz` at the root; `app.main:app` serves agno's `/health` at the root.
 
 ## Common operations
 
-### Redeploy a service
+Run these from a checkout linked to the Railway project; `railway status` shows the link.
 
 ```bash
-./scripts/railway_redeploy.sh api              # Redeploy API
-./scripts/railway_redeploy.sh api system-ui    # Redeploy multiple
-./scripts/railway_redeploy.sh all              # Redeploy everything
-./scripts/railway_redeploy.sh api --restart    # Restart without rebuild
+./scripts/railway_redeploy.sh api             # upload this checkout and rebuild (also: system-ui, opensearch, rag, all)
+./scripts/railway_redeploy.sh api --restart   # restart the running deployment, no rebuild
+./scripts/railway_env.sh api                  # push the [api] section of .env.railway, without deploying
+railway service status --all
+railway logs --service ixora --lines 100      # --build for build logs
+curl -s https://<ixora-domain>/healthz
 ```
 
-### Sync environment variables
+`.env.railway` routes each variable to a service with `# [api]`, `# [system-ui]` and `# [opensearch]` section markers; `example.env.railway` is the template. The `# [deploy]` section only feeds `railway_up.sh`. [docs/railway.md](../../../docs/railway.md) covers first-time setup with `railway_up.sh` and `railway_multi_up.sh`.
 
-```bash
-./scripts/railway_env.sh                       # Sync all services
-./scripts/railway_env.sh api                   # Sync API vars only
-./scripts/railway_env.sh api system-ui         # Sync multiple
-```
+## Gotchas
 
-Reads `# [service]` section markers in `.env.railway` to route vars to the correct service. Uses `--skip-deploys` — redeploy manually after syncing.
-
-### Check service health
-
-```bash
-railway service status --all                   # All services
-railway logs --service ixora --lines 100       # API logs
-curl -s https://ixora.up.railway.app/healthz   # API health
-```
-
-### View/set variables
-
-```bash
-railway variable list --service ixora --kv
-railway variable set KEY=value --service ixora
-```
-
-**Do NOT use `railway redeploy`** for Dockerfile or base-image changes — it reuses the cached digest. Always use `railway up` (which `railway_redeploy.sh` does).
-
-## Environment file layout
-
-| File | Purpose |
-|------|---------|
-| `.env` | Local dev (Docker Compose) |
-| `.env.railway` | Railway production (synced via `railway_env.sh`) |
-| `example.env` | Local dev template |
-| `example.env.railway` | Railway production template |
-
-`.env.railway` uses `# [service]` section markers:
-
-```
-# [api] — ixora
-ANTHROPIC_API_KEY=...
-DB2i_HOST=...
-
-# [system-ui]
-VITE_API_URL=...
-```
-
-## Routing
-
-For detailed reference, load the file matching the intent:
-
-| Intent | Reference |
-|--------|-----------|
-| First-time deployment | [first-deploy.md](references/first-deploy.md) |
-| Redeploying services, build tips | [redeploy.md](references/redeploy.md) |
-| Environment variable details | [env-reference.md](references/env-reference.md) |
-| Auth setup (API keys, multi-user) | Read `docs/railway.md` Authentication section |
-| Troubleshooting | Read `docs/railway.md` Troubleshooting section |
-
-## Key gotchas
-
-- `railway redeploy` reuses cached image digests — always use `railway up` (via `railway_redeploy.sh`) for Dockerfile changes
-- Multi-user auth lives entirely on `ixora`: `MCP_AUTH_MODE=ibmi` + `AUTH_ENCRYPTION_KEY`; there is no second service to keep in sync
-- `DB2i_HOST/USER/PASS`, `DB2_PORT`, and `DB2i_JDBC_OPTIONS` go on `ixora` (the API opens the IBM i jobs itself)
-- `VITE_API_URL` is baked into the SPA at build time — changing it requires a full rebuild of system-ui
-- Never sync `RAILWAY_*` vars, `DB_*` on ixora (pgvector references), or `RAG_API_URL` (service reference) — these are set once by `railway_up.sh`
+- `railway_redeploy.sh` runs `railway up`, which uploads the working directory as it is: uncommitted edits included, `.gitignore`d paths left out. It does not deploy `main`. Deploy from a clean checkout of the ref you mean to test.
+- A merge to `main` deploys the `ixora` service only while that service has a GitHub source trigger, and the trigger has been switched off at times. Check the service's source settings (use-railway) before assuming a merge deployed.
+- `railway redeploy` redeploys the latest deployment as it was built. Local code and Dockerfile changes need `railway up`, which the script runs.
+- `railway_env.sh` sets variables with `--skip-deploys`, and the API reads its environment only at boot. Restart or redeploy afterwards.
+- `VITE_API_URL` is compiled into the system-ui bundle. After changing it, redeploy system-ui; a restart keeps the old value.
+- Never sync `RAILWAY_*`, the API's `DB_*` variables or `RAG_API_URL`. `railway_up.sh` sets them once as references to other services.
+- `railway variable list --kv` prints secret values into the transcript. List names with `railway variable list --service ixora --json | jq 'keys'`.
+- The deploy scripts and `example.env.railway` still set pre-v1 variables: `DB2i_*`, `MCP_AUTH_MODE`, `AUTH_ENABLED`, `AUTH_MASTER_KEY`, `AUTH_ENCRYPTION_KEY`, `OS_SECURITY_KEY` and `EXA_API_KEY`. v1 reads none of them. Read [references/v1-instance.md](references/v1-instance.md) before deploying a v1 build, or when the API does not boot or nobody can sign in.
+- `app.multi_main:app` does not start agno's scheduler. Schedules run only under `app.main:app` with `IXORA_SCHEDULER=true`.
