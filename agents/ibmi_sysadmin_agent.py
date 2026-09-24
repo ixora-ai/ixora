@@ -3,8 +3,9 @@ IBM i Sys Admin Agent
 
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors,
 performance issues, and configuration concerns (PTFs, CVEs, hardware,
-software). Combines curated YAML-defined MCP toolsets with a web context
-provider, plus ad-hoc SQL scoped to operational QSYS2 services. Business-data
+software). Combines curated YAML-defined toolsets from the in-process IBM i
+toolkit with a web context provider, plus ad-hoc SQL scoped to operational
+QSYS2 services. Business-data
 schema exploration and general text-to-SQL belong to the generalist
 IBM i Agent.
 
@@ -55,7 +56,7 @@ NAME = system_agent_name("IBM i Sys Admin Agent")
 DESCRIPTION = """\
 Reference sys admin agent for IBM i. Investigates jobs, job logs, errors, \
 performance issues, and configuration concerns (PTFs, CVEs, hardware, \
-software). Uses curated YAML-defined MCP toolsets plus a web research \
+software). Uses curated YAML-defined IBM i toolsets plus a web research \
 sub-agent, and writes ad-hoc SQL scoped to operational QSYS2 services. \
 Route business-data schema exploration and general text-to-SQL to the \
 IBM i Agent.\
@@ -77,7 +78,7 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Tools — curated MCP toolsets + ad-hoc QSYS2 SQL + web provider
+# Tools — curated IBM i toolsets + ad-hoc QSYS2 SQL + web provider
 # =============================================================================
 # system_actions is deliberately absent: its only tool (execute_cl_command)
 # is write-capable and refused by run_tool — CL execution goes through run_cl.

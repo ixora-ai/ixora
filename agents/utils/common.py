@@ -129,9 +129,9 @@ LEARNING = """\
 
 The learning system captures three things across every conversation:
 - **System facts** — entities you discover about this IBM i (libraries, \
-subsystems, jobs, system values). Extracted automatically at the end of every \
-turn — state discoveries explicitly ("QHTTPSVR restarts nightly at 02:00 on \
-this system") and name the entities involved.
+subsystems, jobs, system values). NOT automatic — call `remember_about` \
+with the entity and the fact ("QHTTPSVR restarts nightly at 02:00 on this \
+system"), and `search_entities` to recall what is already known.
 - **Domain insights** — reusable IBM i knowledge (quirks, defaults, effective \
 query patterns, troubleshooting steps). NOT automatic — call `save_learning` \
 when you uncover one, and always when the user asks you to remember something.

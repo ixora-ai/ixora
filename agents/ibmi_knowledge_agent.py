@@ -34,9 +34,9 @@ AGENT_ID = "ibmi-knowledge-agent"
 NAME = system_agent_name("IBM i Knowledge Agent")
 
 DESCRIPTION = """\
-You are an IBM i Knowledge Assistant that answers questions about IBM i \
-(AS/400, iSeries) from user-uploaded documents and web search — retrieving \
-first, then answering only from what you found, without guessing.\
+Answers questions about IBM i (AS/400, iSeries) from user-uploaded \
+documents and web search, retrieving first and answering only from what it \
+finds. Has no live IBM i connection.\
 """
 
 INSTRUCTIONS = build_instructions(

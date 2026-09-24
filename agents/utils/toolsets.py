@@ -66,15 +66,16 @@ def ixora_tools(
     ``list_tools``/``describe_tool``/``run_tool``). The toolkit registers
     only its own fixed method surface as agent functions, so the agent's
     tool count stays small no matter how many toolsets it is granted;
-    execution runs in-process over Mapepire against the stack's IBM i (or
-    the caller's routed connection in ``ibmi`` auth mode).
+    execution runs in-process over Mapepire on the connection bound to the
+    calling agent's profile, else the caller's default connection.
 
         Simple:  ixora_tools("performance")
         Scoped:  ixora_tools(["performance", "daily_health"])
 
     ``include_tools`` / ``requires_confirmation_tools`` are accepted for
     source compatibility but **ignored** — the toolkit owns its method
-    surface and its own HITL set (``validate_and_run_sql``, ``run_cl``).
+    surface and its own HITL set (``validate_and_run_sql``, ``run_cl``,
+    ``run_write_tool``).
     """
     names: list[str] = (
         [toolset] if isinstance(toolset, str) else list(toolset) if toolset else []

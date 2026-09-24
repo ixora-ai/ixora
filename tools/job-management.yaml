@@ -1,12 +1,14 @@
 tools:
   list_active_jobs:
     description: |
-      Find active jobs ranked by CPU consumption, with optional
-      subsystem filtering. Returns job name, type, status, subsystem,
-      function, CPU time, temp storage, thread count, and run priority
-      via QSYS2.ACTIVE_JOB_INFO. Use to identify heavy CPU consumers
-      or survey a specific subsystem's workload. For deeper job-level
-      detail on a single job, use get_job_info instead.
+      Find active jobs ranked by cumulative CPU time since each job
+      started, with optional subsystem filtering. Returns job name,
+      type, status, subsystem, function, CPU time, temp storage, thread
+      count, and run priority via QSYS2.ACTIVE_JOB_INFO. Cumulative time
+      favours long-running jobs, so the top rows are not necessarily
+      the jobs using CPU right now. Use to survey a subsystem's workload
+      or find jobs that have used the most CPU overall. For deeper
+      job-level detail on a single job, use get_job_info instead.
     parameters:
       - name: subsystem
         type: string

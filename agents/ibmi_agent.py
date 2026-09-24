@@ -62,7 +62,7 @@ INSTRUCTIONS = build_instructions(
 )
 
 # =============================================================================
-# Tools — providers + curated SQL/system MCP toolsets
+# Tools — providers + curated SQL/system IBM i toolsets
 # =============================================================================
 
 GENERALIST_TOOLSETS = [

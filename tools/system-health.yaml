@@ -6,21 +6,22 @@ tools:
       SELECT * FROM TABLE(QSYS2.SYSTEM_STATUS(RESET_STATISTICS => 'YES', DETAILED_INFO => 'ALL')) X
 
   list_disk_units:
-    description: "List disk units with capacity, percent used, ASP assignment, disk type, and status."
+    description: "List disk units with capacity, available space, percent used, ASP assignment, disk type, and hardware status."
     parameters: []
     statement: |
-      SELECT UNIT_NUMBER, UNIT_TYPE, CAPACITY, PERCENT_USED,
-             ASP_NUMBER, DISK_TYPE, STATUS
+      SELECT UNIT_NUMBER, UNIT_TYPE, UNIT_STORAGE_CAPACITY, UNIT_SPACE_AVAILABLE,
+             PERCENT_USED, ASP_NUMBER, DISK_TYPE, DISK_MODEL, HARDWARE_STATUS
       FROM QSYS2.SYSDISKSTAT
       ORDER BY ASP_NUMBER, UNIT_NUMBER
 
   list_asp_info:
-    description: "List Auxiliary Storage Pool (ASP) information including capacity, available space, and storage status."
+    description: "List Auxiliary Storage Pool (ASP) information including capacity, available space, percent used, ASP state, and overflow recovery result."
     parameters: []
     statement: |
       SELECT ASP_NUMBER, DEVICE_DESCRIPTION_NAME, RESOURCE_NAME,
-             DISK_TYPE, DISK_MODEL, TOTAL_CAPACITY, TOTAL_CAPACITY_AVAILABLE,
-             PERCENT_USED, STORAGE_STATUS, OVERFLOW_RECOVERY
+             ASP_TYPE, TOTAL_CAPACITY, TOTAL_CAPACITY_AVAILABLE,
+             DEC(100 - TOTAL_CAPACITY_AVAILABLE * 100.0 / NULLIF(TOTAL_CAPACITY, 0), 5, 2) AS PERCENT_USED,
+             ASP_STATE, OVERFLOW_RECOVERY_RESULT
       FROM QSYS2.ASP_INFO
       ORDER BY ASP_NUMBER
 

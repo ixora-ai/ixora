@@ -51,11 +51,12 @@ tools:
     description: |
       WRITE OPERATION: Refresh the SYSTOOLS.SPECIAL_AUTHORITY_DATA_MART
       materialized query table with current special authority
-      assignments. Run once during initial setup, then periodically
-      (e.g., daily or before an audit) to keep the data mart current
-      -- do NOT call before every query. Must complete before querying
-      list_users_who_can_see_all_db2_data to ensure results reflect
-      the latest authority grants.
+      assignments. Needs a connection whose access is 'all': the
+      default 'read call' access refuses REFRESH TABLE. Refresh
+      periodically (e.g., daily or before an audit) to keep the data
+      mart current -- do NOT call before every query. Without a recent
+      refresh, list_users_who_can_see_all_db2_data reports the grants
+      as of the last refresh.
     statement: |
       REFRESH TABLE systools.special_authority_data_mart
     security:
@@ -123,10 +124,11 @@ tools:
 
   list_db_files_writable_by_any_user:
     description: |
-      Find physical files where *PUBLIC has DATA_ADD authority, allowing
-      any user to insert rows. Data integrity risk: unauthorized inserts
-      can corrupt application data or inject malicious records. Returns
-      file and library details. See also:
+      Find physical files where *PUBLIC has DATA_ADD and
+      OBJECT_OPERATIONAL authority, allowing any user to insert
+      rows. Data integrity risk: unauthorized inserts can corrupt
+      application data or inject malicious records. Returns file
+      and library details. See also:
       list_db_files_updatable_by_any_user and
       list_db_files_deletable_by_any_user for other write-path
       exposures.
@@ -145,6 +147,7 @@ tools:
           AND object_type = '*FILE'
           AND user_name = '*PUBLIC'
           AND data_add = 'YES'
+          AND object_operational = 'YES'
           AND ('PF' = (SELECT objattribute
                          FROM TABLE (qsys2.object_statistics(lib_name, '*FILE', object_name))))
     security:
@@ -157,11 +160,12 @@ tools:
 
   list_db_files_deletable_by_any_user:
     description: |
-      Find physical files where *PUBLIC has DATA_DELETE authority,
-      allowing any user to remove records. This is a high-severity data
-      integrity finding -- unauthorized deletion can cause application
-      failures or data loss. Returns file and library details with full
-      privilege breakdown.
+      Find physical files where *PUBLIC has DATA_DELETE and
+      OBJECT_OPERATIONAL authority, allowing any user to remove
+      records. This is a high-severity data integrity finding --
+      unauthorized deletion can cause application failures or data
+      loss. Returns file and library details with full privilege
+      breakdown.
     statement: |
       WITH libs (lib_name) AS (
         SELECT object_name
@@ -177,6 +181,7 @@ tools:
           AND object_type = '*FILE'
           AND user_name = '*PUBLIC'
           AND data_delete = 'YES'
+          AND object_operational = 'YES'
           AND ('PF' = (SELECT objattribute
                          FROM TABLE (qsys2.object_statistics(lib_name, '*FILE', object_name))))
     security:
@@ -189,11 +194,12 @@ tools:
 
   list_db_files_updatable_by_any_user:
     description: |
-      Find physical files where *PUBLIC has DATA_UPDATE authority,
-      allowing any user to modify existing records. Enables data
-      tampering attacks -- an attacker could alter financial records,
-      user credentials, or application configuration. Returns file and
-      library details with full privilege breakdown.
+      Find physical files where *PUBLIC has DATA_UPDATE and
+      OBJECT_OPERATIONAL authority, allowing any user to modify
+      existing records. Enables data tampering attacks -- an
+      attacker could alter financial records, user credentials, or
+      application configuration. Returns file and library details
+      with full privilege breakdown.
     statement: |
       WITH libs (lib_name) AS (
         SELECT object_name
@@ -209,6 +215,7 @@ tools:
           AND object_type = '*FILE'
           AND user_name = '*PUBLIC'
           AND data_update = 'YES'
+          AND object_operational = 'YES'
           AND ('PF' = (SELECT objattribute
                          FROM TABLE (qsys2.object_statistics(lib_name, '*FILE', object_name))))
     security:
@@ -224,10 +231,12 @@ tools:
       Find physical files where *PUBLIC has DATA_READ +
       OBJECT_OPERATIONAL combined with OBJECT_ALTER or
       OBJECT_MANAGEMENT. This combination lets any user attach a
-      trigger program to the file, which then executes under the file
-      owner's authority on every insert/update/delete -- a privilege
-      escalation attack vector. This is one of the most critical
-      findings.
+      trigger program to the file. The trigger then runs in whatever
+      job inserts, updates, or deletes rows, as that job's user plus
+      any authority adopted in its call stack, so a privileged user or
+      batch job touching the file runs the attacker's code -- a
+      privilege escalation attack vector. This is one of the most
+      critical findings.
     statement: |
       WITH libs (lib_name) AS (
         SELECT object_name

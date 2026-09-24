@@ -118,17 +118,18 @@ tools:
 
   sqlstate_info:
     description: |
-      Decode a 5-character SQLSTATE into its human-readable meaning
+      Decode a 5-character SQLSTATE into its English detail text
       and corresponding SQLCODE(s) from QSYS2.SQLSTATE_INFO. One
       SQLSTATE can map to multiple SQLCODEs. Use as the first step
       when a program or query returns an SQLSTATE error. For the
       full message text of a specific SQLCODE, follow up with
       sqlcode_info. Example: SQLSTATE '42704' means "object not
       found" and maps to SQLCODE -204.
-      Requires IBM i 7.5 or later. On older systems this tool will
-      return an error.
+      Requires IBM i 7.6, or IBM i 7.5 TR6 (Db2 PTF group SF99950
+      level 9). On IBM i 7.4 and earlier the view does not exist and
+      this tool returns an error; use sqlcode_info instead.
     statement: |
-      SELECT SQLSTATE_VALUE, SQLCODE_VALUE, MEANING
+      SELECT SQLSTATE_VALUE, SQLCODE_VALUE, SQLSTATE_DETAIL
       FROM QSYS2.SQLSTATE_INFO
       WHERE SQLSTATE_VALUE = :sqlstate
     parameters:

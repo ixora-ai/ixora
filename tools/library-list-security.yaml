@@ -135,11 +135,14 @@ tools:
   find_vulnerable_libraries:
     description: |
       Find libraries in the library list where *PUBLIC authority exceeds
-      *USE (e.g., *CHANGE or *ALL), excluding QTEMP. These libraries
+      *USE (*CHANGE, *ALL, or a user-defined set that includes *ADD),
+      excluding QTEMP. These libraries
       allow any user to add or modify objects, enabling an attacker to
       plant a trojan program that gets found before the legitimate one
-      during program resolution. Returns library name, *PUBLIC user,
-      and granted authority.
+      during program resolution. Also returns libraries whose *PUBLIC
+      authority is *AUTL: the authorization list decides it, so check
+      the list's *PUBLIC entry before rating them. Returns library name,
+      *PUBLIC user, and granted authority.
     statement: |
       SELECT libl.system_schema_name AS lib_name, priv.authorization_user AS user_name,
              priv.object_authority
@@ -151,8 +154,9 @@ tools:
                        object_type => '*LIB')
                    )
              ) priv
-        WHERE priv.authorization_user = '*PUBLIC' AND 
-              priv.object_authority   <> '*USE'   AND
+        WHERE priv.authorization_user = '*PUBLIC' AND
+              (priv.object_authority IN ('*CHANGE', '*ALL', '*AUTL') OR
+               (priv.object_authority = 'USER DEFINED' AND priv.data_add = 'YES')) AND
               libl.system_schema_name not in ('QTEMP')
     security:
       readOnly: true

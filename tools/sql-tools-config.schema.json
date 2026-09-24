@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/IBM/ibmi-mcp-server.git/src/ibmi-mcp-server/schemas/json/sql-tools-config.json",
+  "$id": "https://github.com/ibmi-agi/ixora/tools/sql-tools-config.schema.json",
+  "title": "Ixora SQL Tools Configuration",
   "$ref": "#/definitions/IBM i MCP Server SQL Tools Configuration",
   "definitions": {
     "IBM i MCP Server SQL Tools Configuration": {
@@ -280,44 +281,6 @@
             "minLength": 1
           },
           "description": "Toolset definitions"
-        },
-        "typescript_tools": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "domain": {
-                "type": "string",
-                "description": "Tool domain (e.g., 'sysadmin', 'performance')"
-              },
-              "category": {
-                "type": "string",
-                "description": "Tool category (e.g., 'sql-generation', 'analysis')"
-              },
-              "description": {
-                "type": "string",
-                "description": "Tool description"
-              },
-              "toolsets": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "List of specific toolsets this tool belongs to"
-              },
-              "global": {
-                "type": "boolean",
-                "description": "Whether this tool should be added to ALL toolsets"
-              }
-            },
-            "required": ["domain", "category"],
-            "additionalProperties": false,
-            "description": "TypeScript tool configuration for toolset assignment"
-          },
-          "propertyNames": {
-            "minLength": 1
-          },
-          "description": "TypeScript tool configurations"
         },
         "metadata": {
           "$ref": "#/definitions/IBM i MCP Server SQL Tools Configuration/properties/tools/additionalProperties/properties/metadata",

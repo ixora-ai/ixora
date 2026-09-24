@@ -9,8 +9,8 @@ Combines tools from multiple sources:
   - library_list_all   (8 tools — config + security analysis)
   - security_all       (17 tools — vulnerability assessment + audit +
                         remediation command generation; the write tools that
-                        apply changes are not runnable via run_tool — route
-                        those through run_cl/validate_and_run_sql)
+                        apply changes are refused by run_tool and run through
+                        run_write_tool, which asks the user to confirm)
   - toolkit SQL surface (validate_and_run_sql, validate_sql, describe)
   - introspect_security (pre-built SQL recipes for system value + attack surface inspection)
   - save_finding        (persist findings to security knowledge base)

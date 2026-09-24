@@ -2,14 +2,15 @@
 
 Factory function creates a closure-based tool with access to the shared
 Knowledge instance. Uses the Knowledge.insert() API to ensure findings are
-written to both the vector DB and contents DB.
+written to both the vector DB and contents DB, scoped to the calling user so
+one user's findings stay out of another user's security searches.
 """
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from agno.tools.function import Function
 
@@ -59,6 +60,7 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
         affected_objects: str = "",
         remediation: str = "",
         compliance_refs: str = "",
+        run_context: Any = None,
     ) -> str:
         """Save a validated security finding to the knowledge base.
 
@@ -119,6 +121,7 @@ def create_save_finding_tool(knowledge: "Knowledge") -> Function:
                 name=f"finding:{attack_vector_id}:{title[:50]}",
                 text_content=text,
                 metadata=finding,
+                user_id=getattr(run_context, "user_id", None),
             )
             logger.info("Saved finding: %s [%s]", title, severity)
             return f"Finding saved: [{severity}] {title}"

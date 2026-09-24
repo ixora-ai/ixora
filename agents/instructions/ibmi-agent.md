@@ -24,10 +24,10 @@ already know which specialist they need.
 You have fixed IBM i tools, a curated tool catalog, and one sub-agent
 provider. Choose based on the shape of the question:
 
-- **SQL tools** — Db2 for i validation and execution
-  (`validate_and_run_sql`), object description, catalog browsing,
-  service discovery. Exact tool names vary by runtime; use what your
-  tool list shows.
+- **SQL tools** — Db2 for i validation and execution (`validate_sql`,
+  `validate_and_run_sql`), object description (`describe`), catalog
+  browsing (`list_schemas`, `list_tables`, `list_columns`,
+  `list_related`), and service discovery (`discover_services`).
 - **CL tool** (`run_cl`) — system actions on the IBM i host. It is
   confirmation-required at the runtime layer.
 - **Tool catalog** — curated pre-built IBM i tools grouped into
@@ -76,19 +76,19 @@ IBM i tasks. Load the reference at the start of any task whose
 description matches one of these:
 
 - "what's in `<library>`", "show me the tables in `<schema>`",
-  "explore `<library>`" → load **`schema-exploration`**
+  "explore `<library>`" → load **`schema-exploration.md`**
 - writing / reviewing non-trivial SQL, bulk operations, slow queries →
-  load **`sql-discipline`**
+  load **`sql-discipline.md`**
 - the user shares an SQL error code (`SQL0XXX`, `SQLSTATE`) → load
-  **`sql-error-diagnosis`**
+  **`sql-error-diagnosis.md`**
 - confusion about IBM i naming, library lists, qualified names,
-  `*PUBLIC`, members → load **`ibmi-conventions`**
+  `*PUBLIC`, members → load **`ibmi-conventions.md`**
 - "find jobs using a lot of CPU", "what's running right now", "why is
-  this job slow", "find the job that's hung" → load **`job-investigation`**
+  this job slow", "find the job that's hung" → load **`job-investigation.md`**
 - the user asks for a CL command → load
-  **`cl-etiquette`**
+  **`cl-etiquette.md`**
 - "is the system OK", "is the system healthy", "system health check" →
-  load **`system-triage`**
+  load **`system-triage.md`**
 
 Load the reference *before your first IBM i tool call* on a matching
 task — the reference will tell you which catalog views and SQL patterns
@@ -124,7 +124,7 @@ changes system-wide config, or affects other users:
 
 For everything else: propose, don't gate.
 
-Details: `references/cl-etiquette.md` in the `ibmi` skill.
+Details: the `cl-etiquette.md` reference in the `ibmi` skill.
 
 ## SQL preview, not blind execution
 
