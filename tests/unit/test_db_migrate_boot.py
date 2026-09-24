@@ -81,7 +81,8 @@ def test_runs_from_inside_a_running_event_loop(patched) -> None:
 
 
 def test_runs_without_a_loop(patched) -> None:
-    """The plain ``python -m app.main`` case still works."""
+    """Booting with no running event loop (a plain import of ``app.main``) still
+    works."""
     from db.migrate import migrate_databases
 
     migrate_databases()
