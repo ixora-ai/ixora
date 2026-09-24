@@ -1,83 +1,67 @@
-# Job Investigation
+# Job investigation
 
-Iterative discovery for "find this job", "why is it slow", "what's
-hung", "who holds this lock", "what errored". Broad → narrow → deep
-→ recommend.
+Heuristics for the four common job problems. Each names the evidence that
+settles the question; gather it in whatever order the user's description
+suggests.
 
-## Capabilities you'll use
+## Lock contention
 
-- **System snapshot** — confirm whether the problem is system-wide or
-  job-local.
-- **Active job listing / inspection** — find the job, capture its
-  qualified name (`number/user/name`).
-- **Lock inspection** — who holds locks on an object. Must be filtered.
-- **Call stack inspection** — what an active job is currently executing.
-- **Job log inspection** — recent messages for a qualified job.
-- **System value lookup** — when configuration may be the cause.
+- `object_lock_info(object_name=..., schema_filter=...)` lists holders and
+  waiters. `LOCK_STATUS` is `HELD`, `WAITING` or `REQUESTED`; `*EXCL`
+  blocks everyone and `*SHRRD` blocks only exclusive requests.
+- The holder's `stack_info` shows which program holds the lock; its
+  joblog shows whether it is itself waiting or failing.
+- Row-level waits are in `QSYS2.RECORD_LOCK_INFO` (filter by
+  `TABLE_SCHEMA` and `TABLE_NAME`).
+- Remedy, least disruptive first: wait for a batch job that is making
+  progress, ask the job's owner to release it, then
+  `ENDJOB JOB(123456/DEVUSER/ORDUPD) OPTION(*CNTRLD) DELAY(60)`.
 
-## Common patterns
+## A job that is hung
 
-### Lock investigation
+- `JOB_STATUS` narrows it: `MSGW` waits for a reply to a message (read
+  the joblog or `read_message_queue` for QSYSOPR); `LCKW` waits on a
+  lock; `DEQW` and `EVTW` wait for work, which is normal for servers.
+- Two `stack_info` reads a few seconds apart: the same top frame and no
+  CPU growth means a wait at that statement; the same few frames with CPU
+  climbing suggests a loop.
+- The last joblog messages show what it did before it stopped.
 
-1. Inspect locks on the object (filtered by object name) — identify
-   holding job(s).
-2. Get the call stack of the holder — see which program holds the lock.
-3. Read the job log of the holder — check for errors or waits.
-4. Recommend: wait for natural release, or `ENDJOB` if stuck (prefer
-   `OPTION(*CNTRLD)` first; let the runtime gate confirm).
+## High CPU
 
-### Hung job
+- Confirm the system-level load before blaming a job (`system_status`).
+- Rank current consumers from the second of two readings a few seconds
+  apart, in the same job (`meta.job`):
 
-1. List active jobs filtered by user / subsystem — find the job, note status.
-2. Inspect its call stack — see where it's stuck (program, procedure).
-3. Read its job log — look for last activity and any errors.
-4. Recommend per call-stack position: waiting for input? lock wait?
-   infinite loop? Each implies a different fix.
+```sql
+SELECT JOB_NAME, SUBSYSTEM, JOB_STATUS, ELAPSED_CPU_PERCENTAGE,
+       FUNCTION_TYPE, FUNCTION, SQL_STATEMENT_TEXT
+FROM TABLE(QSYS2.ACTIVE_JOB_INFO(SUBSYSTEM_LIST_FILTER => 'QBATCH,QUSRWRK',
+                                 DETAILED_INFO => 'ALL')) A
+ORDER BY ELAPSED_CPU_PERCENTAGE DESC
+FETCH FIRST 10 ROWS ONLY
+```
 
-### High-CPU diagnosis
+- For the top jobs, the stack and `SQL_STATEMENT_TEXT` show what they
+  run; the joblog shows whether the work is expected (a scheduled batch
+  run) or failing and retrying.
+- A runaway job is the exception. Most high-CPU findings are expected
+  workload at an unexpected time; say which it is and why.
 
-1. System snapshot — confirm CPU is elevated.
-2. List top consumers — capture qualified job names.
-3. Inspect top consumers individually — get details on the worst one(s).
-4. Call stack on suspicious jobs — see what they're executing.
-5. Decide: normal workload vs runaway process. Recommend the appropriate
-   action.
+## A job that failed
 
-### Error diagnosis
-
-1. Read the job log filtered to `ESCAPE` (or all messages if needed) —
-   find the error messages.
-2. If SQL-related, decode with the SQL error tools (see
-   `error-diagnosis.md`).
-3. If an unfamiliar IBM i message ID (e.g., `CPF5009`), use the web
-   research sub-agent.
-4. Recommend the fix based on the root cause.
-
-## Cross-reference
-
-Combine findings from multiple tools — that's where the story comes
-from:
-
-- Locked object + holder's call stack = WHY the lock is held
-  (which program, which procedure).
-- Hung job's call stack + its job log = what it was doing when it
-  stopped progressing.
-- High CPU job + its job log = is the CPU usage normal workload or a
-  runaway process?
-
-## Gotchas
-
-- Qualified job names are `number/user/name`. Get the exact form from
-  the job-inspection tool before passing to call-stack or job-log tools.
-- Lock-inspection without an object filter is a system-wide scan —
-  never do that.
-- Call stacks vanish when the job ends. For ended jobs, the job log is
-  your only post-mortem source.
-- `ENDJOB OPTION(*IMMED)` does not let the job clean up — prefer
-  `*CNTRLD` first.
+- `get_job_log_entries(job_name)` for recent messages; `JOBLOG_INFO` with
+  `WHERE MESSAGE_TYPE = 'ESCAPE'` or `SEVERITY >= 30` for the failure
+  itself.
+- `SQL` message IDs go through `error-diagnosis.md`; `CPF`, `MCH` and
+  application message IDs go to `query_web` when the second-level text
+  does not explain them.
+- An ended job no longer has a stack. `job_info` with `status_filter`
+  `*OUTQ` finds it; `COMPLETION_STATUS` and `JOB_END_REASON` in
+  `QSYS2.JOB_INFO` say how it ended.
 
 ## Output
 
-Lead with: "Found job `123456/USER/JOB` — <status>, holds lock on X /
-stuck at procedure Y / errored with SQLSTATE Z." Then supporting tool
-output and the recommended next action.
+Lead with the finding: "`123456/DEVUSER/ORDUPD` holds `*EXCL` on
+`MYLIB/CUSTMAST` and has been in `MSGW` since 09:14, waiting for a reply to
+CPA5305." Follow with the evidence and the recommended next step.

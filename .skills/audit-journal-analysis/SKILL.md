@@ -1,61 +1,95 @@
 ---
 name: audit-journal-analysis
 description: >
-  Reference for analyzing the IBM i audit journal (QAUDJRN) via SYSTOOLS
-  table functions. Load when: (1) investigating security events or unauthorized
-  activity, (2) analyzing authority failures or password events, (3) tracking
-  profile swaps or system value changes, (4) running an incident investigation.
+  Query the IBM i audit journal (QAUDJRN) through the
+  SYSTOOLS.AUDIT_JOURNAL_xx table functions to reconstruct security events:
+  authority failures, failed sign-ons and password guessing, profile swaps
+  and impersonation, system value and user profile changes, authority
+  grants, adopted-authority use, and objects created, renamed, restored or
+  deleted. Use when the user asks who did something, what changed and
+  when, whether auditing is on, for an incident timeline, or for evidence
+  behind a finding from another security skill.
 ---
 
-# Audit Journal Analysis
+# Audit journal analysis
 
-The IBM i audit journal (QAUDJRN) records security-relevant events. SYSTOOLS
-provides table functions to query these entries via SQL. Each function
-corresponds to a journal entry type.
+Each audit entry type has a SYSTOOLS table function. Run them through
+`validate_and_run_sql`:
 
-## Prerequisites
+```sql
+SELECT entry_timestamp, user_name, system_value, old_value, new_value
+  FROM TABLE (SYSTOOLS.AUDIT_JOURNAL_SV(
+         STARTING_TIMESTAMP => CURRENT TIMESTAMP - 7 DAYS))
+  WHERE system_value LIKE 'QSEC%' OR system_value LIKE 'QAUD%'
+  ORDER BY entry_timestamp DESC
+```
 
-Audit journal analysis requires:
-1. QAUDCTL system value includes *AUDLVL (audit control is active)
-2. QAUDLVL includes the relevant entry types
-3. The QAUDJRN journal exists and is being written to
+An empty result means nothing happened only if the entry type was being
+recorded. Check what the system records:
 
-See `audit-journal.sql` for the prerequisite check query.
+```sql
+SELECT audit_journal_exists, auditing_control, auditing_level,
+       auditing_level_extension
+  FROM qsys2.security_info
+```
 
-## High-Priority Entry Types
+Action auditing needs *AUDLVL in `auditing_control` (QAUDCTL), and each
+entry type needs its value in `auditing_level` (QAUDLVL). A missing value
+is a blind spot to report, not evidence that nothing happened.
 
-| Type | SYSTOOLS Table Function | Use When |
-|------|-------------------------|----------|
-| AF | `SYSTOOLS.AUDIT_JOURNAL_AF` | Investigating brute force, unauthorized access |
-| PS | `SYSTOOLS.AUDIT_JOURNAL_PS` | Detecting impersonation / profile swap attacks |
-| SV | `SYSTOOLS.AUDIT_JOURNAL_SV` | Detecting security configuration drift |
-| PW | `SYSTOOLS.AUDIT_JOURNAL_PW` | Sign-on failures, password changes, lockouts |
-| CA | `SYSTOOLS.AUDIT_JOURNAL_CA` | Tracking GRTOBJAUT/RVKOBJAUT operations |
-| CP | `SYSTOOLS.AUDIT_JOURNAL_CP` | CHGUSRPRF operations, special authority grants |
-| AP | `SYSTOOLS.AUDIT_JOURNAL_AP` | Adopted authority usage frequency |
+A workable approach: aggregate over a short window first (GROUP BY user,
+object or detail), then pull individual entries for the rows that matter,
+and widen the window only when the question needs it.
 
-See `journal-entry-types.md` for full descriptions of all entry types including
-object lifecycle (CO, DO, OM, OR, OW), command & session (CD, CV, JS, SM, ST),
-and 37 additional entry types.
+## Core entry types
 
-## Investigation Playbooks
+| Type | Records | Recorded when | Columns worth selecting |
+|---|---|---|---|
+| AF | Authority failures | QAUDLVL *AUTFAIL | `VIOLATION_TYPE_DETAIL`, `OBJECT_LIBRARY`, `OBJECT_NAME`, `OBJECT_TYPE` |
+| PW | Invalid password or user ID | *AUTFAIL | `AUDIT_USER_NAME`, `VIOLATION_TYPE_DETAIL`, `REMOTE_ADDRESS` |
+| PS | Profile swaps, handles, tokens | *SECURITY | `USER_PROFILE_NAME`, `ENTRY_TYPE_DETAIL` |
+| SV | System value changes | *SECURITY | `SYSTEM_VALUE`, `OLD_VALUE`, `NEW_VALUE` |
+| CP | Profile creates and changes | *SECURITY | `USER_PROFILE`, `COMMAND_TYPE`, `SPECIAL_AUTHORITIES`, `PREVIOUS_SPECIAL_AUTHORITIES` |
+| CA | Authority changes | *SECURITY | `OBJECT_LIBRARY`, `OBJECT_NAME`, `USER_PROFILE_NAME`, `COMMAND_TYPE` |
+| AP | Adopted authority obtained | *PGMADP | `OBJECT_LIBRARY`, `OBJECT_NAME`, `OBJECT_OWNER` |
+| CD | Command strings | user AUDLVL(*CMD), set with CHGUSRAUD | `COMMAND_STRING` |
+| CO | Object creation | *CREATE | `OBJECT_LIBRARY`, `OBJECT_NAME`, `OBJECT_TYPE` |
+| OM | Object move or rename | *OBJMGT | `LIBRARY_NAME`, `OBJECT_NAME`, `PREV_LIBRARY_NAME`, `PREV_OBJECT_NAME` |
 
-Three guided investigation procedures are available in `investigation-playbooks.md`:
+Every function also returns `ENTRY_TIMESTAMP`, `USER_NAME`,
+`QUALIFIED_JOB_NAME`, `PROGRAM_LIBRARY`, `PROGRAM_NAME` and
+`REMOTE_ADDRESS`.
 
-1. **Impersonation Investigation** — PS + AF + CD + USER_INFO cross-reference
-2. **Privilege Escalation Investigation** — AP + CO + CA + CD correlation
-3. **Configuration Drift Detection** — SV + CP + CA + baseline comparison
+Read `journal-entry-types.md` when you need an entry type outside this
+table, or the function for a type is missing on the system. Read
+`investigation-playbooks.md` when an incident spans entry types:
+impersonation, privilege escalation, or configuration drift.
 
-## Critical Gotchas
+## Gotchas
 
-- Always check prerequisites first — if QAUDCTL is *NONE, no entries exist.
-- Use STARTING_TIMESTAMP parameter for performance — querying without a time
-  bound scans the entire journal chain.
-- Entry types must be in QAUDLVL to be recorded — missing types mean blind spots.
-- Profile swap (PS) entries are the key indicator of impersonation attacks.
-
-## Reference Documentation
-
-- [Journal Entry Types](./references/journal-entry-types.md) — Complete reference for all SYSTOOLS.AUDIT_JOURNAL_* functions
-- [Investigation Playbooks](./references/investigation-playbooks.md) — Step-by-step procedures for impersonation, escalation, and drift
-- [SQL Examples](./references/audit-journal.sql) — Working SQL for all 7 high-priority entry types and prerequisites
+- Omitting `STARTING_TIMESTAMP` returns only entries since midnight
+  yesterday, not the whole journal. Pass it for any longer window.
+- Each call reads every journal receiver in its window and runs under the
+  tool timeout (30 seconds by default). A day of PS or AF on a busy system
+  can time out; start with hours and aggregate.
+- `USER_NAME` is the profile whose job caused the entry. The profile acted
+  on is in a type-specific column: `USER_PROFILE_NAME` (PS, CA),
+  `USER_PROFILE` (CP), `AUDIT_USER_NAME` (PW).
+- PS is mostly normal traffic: host servers running as QUSER obtain a
+  profile handle for every client sign-on, and some servers generate
+  profile tokens constantly. Group by `USER_NAME`, `USER_PROFILE_NAME` and
+  `ENTRY_TYPE_DETAIL`, then look for swappers that are not server profiles
+  or targets with special authorities.
+- QAUDCTL and QAUDLVL values are packed 10-character slots
+  (`*NETSECURE*NETTELSVR`), not space-separated words. *AUDLVL2 in QAUDLVL
+  means more values sit in QAUDLVL2 (`auditing_level_extension`).
+- Object auditing (CHGOBJAUD settings; ZC and ZR entries) records only
+  when QAUDCTL includes *OBJAUD.
+- Time synchronization (QNTP) writes SV entries around the clock. Filter to
+  the system values the question is about.
+- The functions need *USE on QAUDJRN and its receivers and *OBJEXIST on
+  QAUDJRN. An authority error means the connection's profile lacks them,
+  not that auditing is off.
+- Entries exist only while their receivers are on the system. An empty
+  result for an old window may mean the receivers were deleted; ask about
+  receiver retention before concluding nothing happened.

@@ -1,142 +1,65 @@
 # CL etiquette
 
-Safe invocation patterns for CL commands. Load when the task involves
-running a CL command or issuing one inline from SQL.
+Running CL through `run_cl` so that the user approves exactly what will
+happen. The Safety rules in `SKILL.md` still apply; this file covers when
+to use SQL instead, what each kind of command changes, and what to show
+before a change.
 
-Tool names vary by runtime; this reference describes the **capabilities**.
-Bind each to whatever your runtime exposes.
+## Read state with SQL, not CL
 
-## CL execution — confirmation-required
+The command must fit on one line. `RTV` commands return values into CL
+variables and are allowed only inside CL programs, so they fail here;
+display commands write to a spooled file. Read state through these
+services instead:
 
-You have one system-action capability, **confirmation-required**: CL
-execution — run an IBM i CL command. Read-only verbs (DSP*, RTV*, PRT*,
-CHK*) are typically allowed; everything else gets a confirmation gate.
-
-For SQL-mediated CL invocation (when scripting a query that needs to
-issue CL inline), use `QSYS2.QCMDEXC`:
-
-```sql
-CALL QSYS2.QCMDEXC('DSPLIB LIB(MYLIB)');
-```
-
-`QCMDEXC` takes a CL command string and runs it as if typed at the
-command line. Output goes to the job's spool / joblog, not back as SQL
-results.
-
-## Rule 1: always library-qualify
-
-Never rely on `*LIBL` for CL parameters. Always qualify:
-
-```
-✓ DSPFD FILE(MYLIB/CUSTMAST)
-✗ DSPFD FILE(CUSTMAST)
-```
-
-Same applies to `QCMDEXC`:
-```sql
-CALL QSYS2.QCMDEXC('CHGOBJOWN OBJ(MYLIB/CUSTMAST) OBJTYPE(*FILE) NEWOWN(NEWUSER)');
-```
-
-Unqualified parameters resolve through the calling job's `*LIBL`, which
-may not include the library you mean. The result is either a "not
-found" error or — worse — silently operating on the wrong object in a
-different library.
-
-## Rule 2: persistence — know what stays
-
-Some CL commands change state that persists beyond the call:
-
-| Command | Scope | Persists |
-|---|---|---|
-| `ADDLIBLE` | Current job | Until job ends |
-| `CHGCURLIB` | Current job | Until job ends |
-| `CHGJOB` | Current job | Until job ends |
-| `CHGSYSVAL` | **System-wide** | Permanent until next change |
-| `CHGUSRPRF` | The user profile | Permanent |
-| `CRTLIB` / `CRTOBJ` | The object | Permanent |
-| `DLT*` / `CLR*` | The object | Permanent (data loss) |
-| `ENDJOB` / `ENDSBS` | Targeted job/subsystem | Until manually restarted |
-
-For job-scoped changes (`ADDLIBLE`, `CHGCURLIB`, `CHGJOB`), the change
-only affects the *single* job that ran the command. When invoking via
-`QCMDEXC` from an SQL connection, the change applies to that
-connection's job — the user's other connections aren't affected.
-
-For system-wide changes (`CHGSYSVAL`, anything that touches `QSYS*`
-system values), assume **immediate and global** impact. Always confirm
-with the user before running.
-
-## Rule 3: destructive verbs — surface, don't refuse
-
-This is the policy that matters most. **Your job is to propose, not to
-gate.** When a user asks for a destructive or disruptive CL command,
-the discipline is to surface the command + its scope + its
-reversibility, then let the **runtime's confirmation mechanism** decide
-whether to invoke. Refusing outright is wrong — it forces the user to
-work around you.
-
-Verbs that always require explicit pre-confirmation surfacing:
-
-- **Destructive**: `DLT*` (DLTLIB, DLTF, DLTUSRPRF, DLTSPLF, …),
-  `CLR*` (CLRPFM, CLROUTQ, CLRJOBQ, …)
-- **Disruptive**: `ENDJOB`, `ENDSBS`, `ENDTCP*`, `PWRDWNSYS`
-- **Privilege-changing**: `CHGUSRPRF`, `GRTOBJAUT`, `RVKOBJAUT`,
-  `CHGAUT`, `CHGOWN`
-- **System-wide config**: `CHGSYSVAL`, `CHGNETA`, `CHGTCP*`
-- **Anything to QSYS or any `Q*` library** — these are IBM system
-  libraries; modifying them is almost always wrong. **This one** is
-  the only category where outright refusal is appropriate, because
-  the result is almost certainly catastrophic and outside what the
-  user actually intends.
-
-Your CL capability is already confirmation-required at the runtime
-layer. The discipline is **what to surface before the confirmation
-prompt**:
-
-1. The exact command that will run (library-qualified)
-2. What it will affect (object, scope, persistence)
-3. Whether it's reversible
-4. Any reversible alternative the user might prefer (e.g.,
-   `CHGUSRPRF ... STATUS(*DISABLED)` instead of `DLTUSRPRF`)
-
-A good pre-confirmation surfacing looks like:
-
-> About to run:
-> ```
-> DLTUSRPRF USRPRF(OLDUSER) OWNOBJOPT(*DLT)
-> ```
->
-> - **Scope**: user profile `OLDUSER` and all objects owned by them
-> - **Persistence**: permanent
-> - **Reversibility**: none — owned objects are deleted, not
->   transferred. If you want to keep their objects, run with
->   `OWNOBJOPT(*CHGOWN <new-owner>)` instead.
->
-> Confirm to proceed.
-
-Then invoke the CL capability. The runtime gate will pause for the
-user's approval — that's how the confirmation actually happens, not by
-you refusing.
-
-## Prefer SQL services for state inspection
-
-| Goal | Use |
+| Instead of | Query |
 |---|---|
-| Quick CL command, no result needed back | CL capability |
-| CL command whose output you want to capture (limited; CL doesn't return data structures) | `QSYS2.QCMDEXC` via SQL, then query the affected catalog views |
-| Reading IBM i system state | SQL query against `QSYS2.*` services — don't shell out to CL when an SQL service exists |
+| `WRKACTJOB`, `WRKJOB` | `QSYS2.ACTIVE_JOB_INFO`, `QSYS2.GET_JOB_INFO` |
+| `DSPJOBLOG` | `QSYS2.JOBLOG_INFO` |
+| `WRKSYSSTS` | `QSYS2.SYSTEM_STATUS`, `QSYS2.MEMORY_POOL_INFO` |
+| `DSPSYSVAL` | `QSYS2.SYSTEM_VALUE_INFO` |
+| `WRKOBJLCK` | `QSYS2.OBJECT_LOCK_INFO` |
+| `DSPOBJAUT` | `QSYS2.OBJECT_PRIVILEGES` |
+| `DSPUSRPRF` | `QSYS2.USER_INFO` |
+| `WRKOUTQ` | `QSYS2.OUTPUT_QUEUE_ENTRIES` |
+| `DSPLOG` | `QSYS2.HISTORY_LOG_INFO` |
+| `DSPPTF` | `QSYS2.PTF_INFO` |
 
-The default should be **SQL services first**. Most state-inspection
-that old-school CL commands do (`WRKACTJOB`, `WRKSYSACT`, `DSPSYSVAL`,
-`WRKOUTQ`) has a modern equivalent in `QSYS2.*` views and table
-functions. Use CL when you actually need a side effect.
+Use CL when you need its side effect or a check such as `CHKOBJ`.
 
-## Output
+## Scope and persistence
 
-For any system action:
+| Kind | Examples | Effect |
+|---|---|---|
+| Job-scoped | `ADDLIBLE`, `CHGCURLIB`, `CHGJOB`, `OVRDBF` | Changes a shared pooled job, not the user's session. Avoid them; qualify names instead. |
+| Object | `CRTxxx`, `CHGOBJOWN`, `GRTOBJAUT`, `RVKOBJAUT` | Permanent until changed back |
+| User profile | `CHGUSRPRF` | Permanent |
+| System-wide | `CHGSYSVAL`, `CHGNETA`, `CHGTCPxxx` | Every job; some values apply only after an IPL |
+| Destructive | `DLTxxx`, `CLRxxx`, `RMVxxx` | Permanent; data is gone without a restore |
+| Disruptive | `ENDJOB`, `ENDSBS`, `ENDTCPSVR`, `PWRDWNSYS` | Stops work until someone restarts it |
 
-1. State the goal in one line
-2. Show the exact command (qualified)
-3. Explain scope, persistence, reversibility
-4. Invoke — the runtime's confirmation prompt does the gating
-5. After the action, surface the result (joblog message ID + text)
+## Before a change
+
+Show the command, then call `run_cl` with `read_only=False`; the
+confirmation prompt follows. Choose the less destructive option for any
+parameter the user did not specify, name it, and mention the other in one
+line.
+
+```text
+Command:     DLTUSRPRF USRPRF(OLDUSER) OWNOBJOPT(*CHGOWN ADMIN)
+Affects:     user profile OLDUSER; its objects move to ADMIN
+Persistence: permanent
+Undo:        none; recreate the profile to reverse it
+Alternative: CHGUSRPRF USRPRF(OLDUSER) STATUS(*DISABLED) keeps everything
+```
+
+| Request | Reversible alternative |
+|---|---|
+| `DLTUSRPRF` | `CHGUSRPRF ... STATUS(*DISABLED)` |
+| `ENDJOB OPTION(*IMMED)` | `ENDJOB OPTION(*CNTRLD)` first; `*IMMED` skips cleanup and can leave locks and partial updates |
+| `CLRPFM`, `DLTF` | Confirm a current save exists, or copy the data first |
+| `RVKOBJAUT` | Record the current authority from `QSYS2.OBJECT_PRIVILEGES` so it can be granted back |
+| `CHGSYSVAL` | Record the current value from `QSYS2.SYSTEM_VALUE_INFO` first |
+
+After the call, report success, or the CPF message from the joblog on
+failure.

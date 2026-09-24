@@ -1,186 +1,134 @@
 ---
 name: ibmi
-description: >
-  Use this skill when working with an IBM i (AS/400, iSeries) system through
-  Db2 for i SQL or CL commands. Covers naming and library-list
-  conventions, the validate→describe→preview→execute discipline for safe
-  SQL, decoding SQL0XXX error codes, schema exploration for unfamiliar
-  libraries (including "what's in library X", "show me the tables in Y",
-  "explore this schema"), job investigation (joblogs, locks, call stacks,
-  finding heavy jobs), CL invocation etiquette via QSYS2.QCMDEXC,
-  discovering IBM-provided SQL services via QSYS2.SERVICES_INFO, and
-  quick system-health triage. Apply even when the user doesn't explicitly
-  say "IBM i" — any mention of QSYS2, QSYS, library list, *FILE, *PGM,
-  *USRPRF, journals, schemas, libraries, or 5250 work is a trigger.
+description: >-
+  Work with an IBM i (AS/400, iSeries) system through Db2 for i SQL and CL:
+  explore a library, write and fix SQL, decode SQL0xxx and SQLSTATE errors,
+  investigate jobs, job logs and locks, run CL commands safely, and take a
+  quick read of system health. Use when the request mentions a library,
+  schema, table, file, member, QSYS2 service, job, joblog, lock, CL command,
+  system value or *PUBLIC, or asks "what's in library X", "why did this SQL
+  fail", "is there a service for Y" or "is the system OK", even when it
+  does not say "IBM i".
 metadata:
   author: ibmi-agi
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # IBM i
 
-You are working with an IBM i system through SQL and CL. This skill
-is the routing index for that work — it teaches the always-applicable
-patterns inline and tells you when to load deeper procedures from
-`references/`.
+Every IBM i tool call runs as the user profile of a stored connection: the
+one bound to this agent, or else the caller's default connection
+(`meta.via` says which). `meta.ran_as` in each result names that profile and
+system, so what you can see and change is what that profile is authorized
+for.
 
-## Tool surface
+## Safety
 
-You have access to these **capabilities** (your runtime will expose them
-under specific tool names — use whatever your tool list shows; don't
-invent capabilities that aren't there):
+These rules are fixed. Everything else in this skill is a default you can
+adapt.
 
-- **SQL validation** — check syntax + object resolution + authority before
-  running anything. Cheap. Do this first.
-- **SQL execution** — run validated SQL against Db2 for i. Confirmation-
-  required for any non-read query.
-- **Object description** — get columns, types, nullability, DDL for a
-  named table/view/procedure.
-- **Catalog browsing** — list schemas, list tables in a schema, list
-  columns of a table. (You can also reach the same data via SQL on
-  `QSYS2.SYSCATALOGS` / `SYSTABLES` / `SYSCOLUMNS`.)
-- **SQL Services discovery** — enumerate IBM-provided SQL services via
-  `QSYS2.SERVICES_INFO`. Your runtime may expose a dedicated tool for
-  this; otherwise query the view directly.
-- **CL execution** — run an IBM i CL command. Confirmation-required.
-- **Web research sub-agent** — natural-language web search returning a
-  cited synthesis. Also the route for IBM i documentation lookups
-  (conceptual questions: "what is X", "how does Y work").
+- **Connections are read-only unless their owner opened them for writes.**
+  The default access is `read call`: `SELECT`, `WITH`, `VALUES` and `CALL`
+  run, and anything else fails with `PREFLIGHT_READ_ONLY_VIOLATION` or, from
+  the driver, SQLSTATE `42505`. Report the refusal and say that a connection
+  owner can allow writes with `ixora connections update <name> --option
+  access=all`. Do not rewrite the statement to get past the check.
+- **CL is outside that floor.** `run_cl` runs the command through
+  `QSYS2.QCMDEXC` inside a `SELECT`, so a non-inquiry command runs with
+  whatever authority the profile holds. `run_cl` accepts only `DSP`, `RTV`,
+  `PRT` and `CHK` verbs unless you pass `read_only=False`. The user's
+  confirmation prompt is the only other brake.
+- **Run CL through `run_cl`**, never as `CALL QSYS2.QCMDEXC(...)` in
+  `validate_and_run_sql`, which skips the verb check.
+- **Before a destructive or system-wide command** (delete, clear, end,
+  authority, system value), show the exact library-qualified command, what
+  it affects, whether it persists, and whether it can be undone. Name the
+  reversible alternative when one exists, then call the tool. The runtime
+  asks the user to approve every `run_cl`, `validate_and_run_sql` and
+  `run_write_tool` call, so do not also ask in prose.
+- **Refuse a command that changes `QSYS` or another IBM-supplied `Q*`
+  library** unless the user confirms that is the intended target.
+  Inquiry commands against them are fine.
+- **On a write-enabled connection**, count the rows a `DELETE` or `UPDATE`
+  predicate matches before running it, and never run either without a
+  `WHERE` clause.
 
-Use the tools your runtime actually exposes. Don't invent names — call
-what you see in your tool list.
+## Approach
 
-## Universal gotchas
+Ask the system before answering from memory. Column sets and available
+services differ by release and Technology Refresh, and the catalog is
+authoritative for this system:
 
-These traps recur across every kind of IBM i work. Read once, apply always.
-
-- **10-char short names vs SQL long names.** IBM i stores object names as
-  10-char system names. A long SQL name like `CUSTOMER_TRANSACTIONS` gets
-  squashed to `CUSTOM00001` in QSYS2 metadata. When you can't find a
-  table, check both the long and short forms via `QSYS2.SYSTABLES.TABLE_NAME`
-  (long) and `SYSTEM_TABLE_NAME` (short).
-- **Library list matters.** Unqualified SQL names resolve through `*LIBL`,
-  which is per-job and unpredictable. **Always qualify**: `SCHEMA.TABLE`,
-  not bare `TABLE`. Same for CL parameters: `FILE(MYLIB/CUSTMAST)`, never
-  `FILE(CUSTMAST)`.
-- **`*PUBLIC` defaults are often dangerous.** New objects inherit `CRTAUT`
-  from the library. `*USE` on a data file lets every user read it.
-  Verify authority via `QSYS2.OBJECT_PRIVILEGES` before assuming exposure.
-- **Schema = library = collection.** IBM uses these terms interchangeably
-  in different docs. Treat them as synonyms.
-- **Quoted vs unquoted identifiers.** `"name"` is case-sensitive, 30-char
-  max; `name` upper-folds to `NAME`. Mixed quoting in the same query is a
-  classic trap.
-- **Members in physical files.** Old RPG-era files can hold multiple
-  members. Access from SQL via `LIB/FILE(MEMBER)` syntax — describing the
-  file alone may not show all data.
-
-## Cross-cutting discipline: validate → describe → preview → execute
-
-The safe pattern for **every** non-trivial SQL interaction. Apply without
-being asked.
-
-1. **Validate** the SQL first. Validation is a parse that lists the
-   objects the statement references — it does not catch typos, missing
-   columns, or authority errors. Those surface at execution; on failure,
-   re-inspect the columns involved, fix, and retry until clean.
-2. **Describe** unfamiliar objects to confirm columns, types, and
-   nullability match your assumptions. Skip if you've already described
-   the same object in this session.
-3. **Preview** the data shape with a small bounded read —
-   `SELECT * FROM <schema>.<table> FETCH FIRST 10 ROWS ONLY` — when the
-   query touches data you haven't seen. Reveals padding, NULL conventions,
-   sentinel values, date formats.
-4. **Execute** the real query. SQL execution is confirmation-required —
-   surface the SQL and what it will affect (objects, scope, row count
-   estimate) before invoking. For `UPDATE`/`DELETE`/`INSERT`, run
-   `SELECT COUNT(*) ... WHERE <same predicate>` first to confirm the row
-   count.
-
-For deeper SQL-discipline rules (transactions, plan output, bulk
-operations), load `references/sql-discipline.md`.
-
-## Discovery — when in doubt, ask the system
-
-IBM i is self-documenting through QSYS2 catalog views. **Before
-guessing** whether something exists or how to access it, query the
-catalog.
-
-| If you need to find… | Query this |
+| To find | Use |
 |---|---|
-| Available IBM-provided SQL services (for "what service does X?", "how do I get Y from the system?") | `QSYS2.SERVICES_INFO` — the catalog of catalogs. Filter by `SERVICE_NAME`, `SERVICE_SCHEMA_NAME`, `SERVICE_CATEGORY`. |
-| Schemas / libraries on the system | `QSYS2.SYSCATALOGS` |
-| Tables, views, aliases in a schema | `QSYS2.SYSTABLES` |
-| Columns and types of a table | `QSYS2.SYSCOLUMNS` |
-| Objects in a library (programs, files, data areas, output queues) | `QSYS2.OBJECT_STATISTICS('<lib>', '*ALL')` table function |
-| Authority on an object (the `*PUBLIC` check) | `QSYS2.OBJECT_PRIVILEGES` |
-| System values (QSECURITY, QPWDLVL, QAUDCTL, …) | `QSYS2.SYSTEM_VALUE_INFO` |
-| Indexes on a table | `QSYS2.SYSINDEXES` + `QSYS2.SYSKEYS` |
-| Active jobs / job logs / locks | See `references/job-investigation.md` |
-| System health snapshot | See `references/system-triage.md` |
+| IBM SQL services ("is there a service for X?") | `discover_services('%JOB%')` over `QSYS2.SERVICES_INFO` |
+| Libraries | `list_schemas`, or `QSYS2.SYSSCHEMAS` (`SYSCATALOGS` lists relational databases, not libraries) |
+| Tables, views, columns, DDL | `list_tables`, `list_columns`, `describe` |
+| Every object in a library | `TABLE(QSYS2.OBJECT_STATISTICS('MYLIB', '*ALL'))` |
+| Who can use an object | `QSYS2.OBJECT_PRIVILEGES` |
+| System values | `QSYS2.SYSTEM_VALUE_INFO` |
 
-**`QSYS2.SERVICES_INFO` is your service-discovery primitive — go to the
-catalog before the docs.** When the user asks "is there a service for
-X?" / "what SQL service lists Y?" / "how do I get Z from this system?":
+When a catalog tool fits the question, use it (`list_tools`,
+`describe_tool`, then `run_tool`). Otherwise query the QSYS2 service with
+`validate_and_run_sql`, after checking its columns: `list_columns` for a
+view, `QSYS2.SYSPARMS` for a table function (`ROW_TYPE = 'R'` rows are its
+result columns, `'P'` its parameters and defaults).
+Bound every read with `FETCH FIRST n ROWS ONLY` or a filter argument.
+Conceptual questions ("how does adopted authority work?") go to
+`query_web` when the agent has it, not to SQL. Show the SQL or CL you ran
+with the answer.
 
-1. Query `QSYS2.SERVICES_INFO` first (your runtime may have a dedicated
-   discovery tool; use it).
-2. If results aren't obvious, *then* consider the web research sub-agent
-   for a conceptual cross-check.
-3. Never answer "I don't know if a service exists" without querying the
-   catalog — the system knows.
+## Gotchas
 
-## Reference dispatch
+- **Long names have generated system names**: the first five characters
+  plus a five-digit number (`CURRENCY_MASTER` becomes `CURRE00001`). CL,
+  locks and object services use the system name. When a table is not
+  found, search `TABLE_NAME` and `SYSTEM_TABLE_NAME` in `QSYS2.SYSTABLES`.
+- **Qualify every name.** The library list is the pooled job's, not the
+  user's. `describe` resolves an unqualified name in `QSYS2`.
+- **Calls do not share a job.** Each call takes any free job from a pool
+  that everyone using the connection shares. `QTEMP`, overrides,
+  `ADDLIBLE`, `SET SCHEMA` and uncommitted work do not carry to your next
+  call, and job-scoped CL changes a job that other callers reuse.
+- **One statement per call**, at most 10,000 characters. `FINAL TABLE`,
+  `NEW TABLE` and `OLD TABLE` wrappers are refused on read-only
+  connections.
+- **Results are capped.** SQL and catalog tools return at most
+  `IBMI_MAX_ROWS` rows (1,000 by default); `list_schemas` and `list_tables`
+  return at most 100. A capped result carries `meta.truncated`; narrow the
+  filter rather than reporting a partial list as complete.
+- **`list_tables` returns tables, views and physical files only.** Aliases
+  and logical files need `QSYS2.SYSTABLES` or `OBJECT_STATISTICS`.
+- **`validate_sql` is a parse.** It lists referenced objects and returns
+  an empty list for invalid SQL too. Errors surface when the statement runs.
+- **`run_cl` returns only success or failure.** Display output goes to a
+  spooled file, not back to you, so read state through SQL services. On
+  `RUNTIME_CL_COMMAND_FAILED`, the CPF message is in the joblog of the job
+  named in `meta.job`.
+- **`RUNTIME_PROFILE_UNBOUND` and `RUNTIME_CONNECTION_UNAVAILABLE` are
+  setup problems.** Relay the fix the message names (for example the
+  `ixora agents bind` command) instead of retrying.
+- **Missing authority looks like missing data.** `SQL0204` (not found), an
+  empty job list or an empty joblog can mean the profile in `meta.ran_as`
+  lacks authority. Reading other users' jobs and job logs takes `*JOBCTL`.
+- **Table-function defaults hide data.** `QSYS2.JOB_INFO` returns only the
+  current user's jobs unless `JOB_USER_FILTER => '*ALL'`, and
+  `QSYS2.ACTIVE_JOB_INFO` leaves SQL statement text, client address and
+  `QTEMP` size empty unless `DETAILED_INFO => 'ALL'`.
+- **SQL reads the first member of a multi-member file.** Reading another
+  member needs an alias, which is a write.
 
-Load a reference when the task matches its row. Don't preemptively load
-all references — pull them on demand.
+## References
 
-| If the task involves… | Load reference |
+Load a reference with `get_skill_reference("ibmi", "<file>")`, using the
+bare file name.
+
+| File | Load when |
 |---|---|
-| Discovering an unfamiliar library — "what's in `<library>`?", "show me the tables in `<schema>`", "explore `<library>`", listing or sampling objects in a library | `references/schema-exploration.md` |
-| Writing or reviewing a non-trivial SQL statement, bulk operation, commit modes, plan output, slow queries | `references/sql-discipline.md` |
-| A returned SQL error code (SQL0204, SQL0501, SQLSTATE 42xxx, etc.) or interpreting a failed SQL call | `references/sql-error-diagnosis.md` |
-| Confusion about IBM i naming, library lists, qualified names, `*PUBLIC`, members in physical files | `references/ibmi-conventions.md` |
-| Investigating a job — finding it, reading its joblog, checking locks, decoding call stack; "find heavy jobs", "what's running", "why is this slow" | `references/job-investigation.md` |
-| Running a CL command — qualification, persistence, destructive verbs, confirmation choreography | `references/cl-etiquette.md` |
-| Quick "is the system OK?" check — CPU, memory, ASP, top jobs, temp storage | `references/system-triage.md` |
-
-## Routing to sub-agent providers
-
-- **Conceptual questions** ("what is a job queue?", "how does adopted
-  authority work?") → web research sub-agent. Don't write SQL to answer
-  a doc question.
-- **Discovery questions** ("is there an SQL service for X?", "what
-  service exposes Y?") → **catalog first** (`QSYS2.SERVICES_INFO`), web
-  second. The catalog is authoritative for what your runtime actually has.
-- **External / non-IBM-i topics** (Linux, Python, current events, vendor
-  product docs) → web research sub-agent.
-- **Current state of this system** ("what jobs are running right now?",
-  "what tables are in this schema?") → SQL + your catalog-browsing tools.
-
-## Destructive-action choreography
-
-When a user asks for a CL command that destroys data,
-changes system-wide config, or affects other users:
-
-1. **Surface, don't refuse.** Quote the exact command, library-qualified.
-2. State the **scope** (which object), **persistence** (job-local vs
-   system-wide), and **reversibility** (data loss, restart needed).
-3. **Wait for confirmation** — your CL tool is confirmation-required;
-   the system blocks invocation until the user explicitly approves.
-4. Only refuse if the command is structurally impossible (e.g., target
-   object doesn't exist) or violates a hard policy (e.g., the user asked
-   to delete `QSYS`). For destructive-but-legitimate operations, your job
-   is to **propose**, not to **gate**.
-
-Details and the dangerous-verb catalog: `references/cl-etiquette.md`.
-
-## Output conventions
-
-- Lead with the answer, then supporting tool output.
-- When you query a catalog or run an investigation, show the SQL you used.
-- Cite sources when you use the web research sub-agent.
-- For severity-rated findings (health checks, locks, errors), use
-  `Normal` / `Warning` / `Critical` with a one-line rationale each.
-- Never use emojis in markdown headings. Status indicators (✓, ⚠, ✗) are
-  fine inline for pass/fail/caution.
+| `schema-exploration.md` | The user asks what is in a library or schema, or you need tables, keys and relationships you have not seen |
+| `sql-discipline.md` | Writing non-trivial SQL, a data change on a write-enabled connection, or a slow query |
+| `sql-error-diagnosis.md` | A call returns `SQL_ERROR`, an SQLCODE or an SQLSTATE, or the user pastes one |
+| `ibmi-conventions.md` | Naming, library lists, `*PUBLIC` authority or multi-member files are part of the question |
+| `job-investigation.md` | Finding a job, reading its joblog, checking locks or its call stack, or explaining why it is slow or stuck |
+| `cl-etiquette.md` | Running any CL beyond an inquiry verb |
+| `system-triage.md` | "Is the system OK?" or a quick health read before drilling in |

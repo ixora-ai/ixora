@@ -1,118 +1,57 @@
-# Error Diagnosis
+# Error diagnosis
 
-Decode SQL errors (SQLSTATE / SQLCODE) and IBM i message IDs (`CPF`,
-`MCH`, `SQL`) from user-provided output.
+Explaining an SQLSTATE, SQLCODE or IBM i message ID from a tool result or
+from output the user pastes.
 
-## Capabilities you'll use
+## Decode
 
-- **SQLSTATE decoding** — input: 5-char string like `'42601'`; output:
-  meaning + corresponding SQLCODE(s).
-- **SQLCODE decoding** — input: signed integer like `-204`; output:
-  full message text with substitution-variable placeholders.
-- **Web research sub-agent** — IBM Knowledge Center, community
-  write-ups, message-ID explanations, conceptual lookups.
+| You have | Use |
+|---|---|
+| An SQLCODE (`-204`, shown in joblogs as `SQL0204`) | `sqlcode_info(sqlcode=-204)`: message text with `&1`, `&2` tokens, plus cause and recovery |
+| An SQLSTATE (`42704`) | `sqlstate_info(sqlstate='42704')`; if it fails, the class table below |
+| A `CPF`, `CPD`, `MCH` or other message ID | The joblog's `MESSAGE_SECOND_LEVEL_TEXT` if you have the job; otherwise `query_web` with the bare ID and "IBM i" |
+| Only a description | `query_web`, then confirm on the system where you can |
 
-## Procedure
+Fill the `&1`, `&2` tokens from the user's actual message: object,
+library, type. A failed toolkit call carries the codes in
+`error.details.sql_state` and `error.details.sql_rc`.
 
-### 1. Decode what you have
-
-- **SQLSTATE provided** → SQLSTATE decode → returns meaning + class +
-  any matching SQLCODE values.
-- **SQLCODE provided** → SQLCODE decode → returns message text with
-  `&1`, `&2`, … placeholders. Map placeholders to user-provided values.
-- **Both** → call both. SQLSTATE gives the category; SQLCODE gives the
-  specific message text.
-- **Neither (just description)** → skip to step 3 and search directly.
-
-### 2. Explain
-
-Present plain-language meaning + what caused it (the object, statement,
-condition).
-
-**SQLSTATE class reference:**
+## SQLSTATE classes
 
 | Class | Meaning |
 |---|---|
-| 00 | Successful completion |
 | 01 | Warning |
 | 02 | No data |
 | 07 | Dynamic SQL error |
 | 08 | Connection exception |
-| 21 | Cardinality violation |
-| 22 | Data exception (conversion, overflow, truncation) |
+| 21 | Cardinality violation (a subquery returned more than one row) |
+| 22 | Data exception: conversion, overflow, bad date |
 | 23 | Constraint violation |
 | 24 | Invalid cursor state |
-| 26 | Invalid SQL statement identifier |
-| 28 | Invalid authorization specification |
-| 42 | Syntax error or access rule violation |
-| 51 | Invalid application state |
-| 56 | Miscellaneous SQL or product error |
+| 42 | Syntax or access rule violation, including authority |
+| 55 | Object not in the required state |
+| 57 | Resource not available, including lock timeouts |
 | 58 | System error |
 
-### 3. Research if needed
+## Frequent codes
 
-If the decoders don't give enough context:
-
-1. Web sub-agent with the error code + "IBM i" (e.g., "SQL0204 IBM i").
-2. Look for IBM Knowledge Center, Midrange.com, iCan.dev.
-3. Present with source URLs.
-
-### 4. Recommend
-
-- Specific cause of the error.
-- How to fix (corrected SQL, missing object, authorization needed).
-- Prevention guidance.
-
-## Common patterns
-
-### Syntax (SQLSTATE class 42)
-
-| SQLCODE | Meaning | Common cause |
+| SQLCODE | Meaning | Usual cause |
 |---|---|---|
-| -104 | Illegal symbol | Typo; `LIMIT` instead of `FETCH FIRST` |
-| -199 | Keyword not expected | Non-Db2-for-i dialect |
-| -204 | Object not found | Wrong schema, misspelled name, doesn't exist |
-| -206 | Column not found | Wrong column name |
-| -501 | Cursor not open | Program logic error |
+| -104, -199 | Token not valid or not expected | Syntax from another database |
+| -204 | Object not found | Wrong library, long versus system name, or no authority |
+| -206 | Column not found | Column absent on this release |
+| -302, -404 | Conversion error or value too long | Character data in a numeric field, invalid date, oversized value |
+| -551, -552 | Not authorized | The profile lacks object or special authority |
+| -811 | More than one row | A scalar subquery matched several rows |
+| -913 | Row or object in use | Another job holds a lock (see `job-investigation.md`) |
+| -7008 | Not valid for operation | Often a file that is not journaled, used under commitment control |
 
-### Data (SQLSTATE class 22)
+A negative SQLCODE is an error, a positive one a warning, and `+100`
+means no rows. Db2 for i codes differ from Db2 for LUW; prefer IBM i
+sources.
 
-| SQLCODE | Meaning | Common cause |
-|---|---|---|
-| -302 | Conversion error | Numeric data in character field; invalid date |
-| -404 | String too long | Value exceeds column length |
-| -811 | Multiple rows | Subselect returned > 1 row where one expected |
+## Output
 
-### Authorization (SQLSTATE class 28/42)
-
-| SQLCODE | Meaning | Common cause |
-|---|---|---|
-| -551 | Not authorized | User profile lacks authority |
-| -552 | Not authorized to perform operation | Missing specific authority (e.g., `*EXECUTE`) |
-
-### Object state
-
-| SQLCODE | Meaning | Common cause |
-|---|---|---|
-| -601 | Object already exists | Use `CREATE OR REPLACE` |
-| -7008 | Object not valid for operation | In use, damaged, wrong type |
-
-## IBM i message IDs (non-SQL)
-
-For `CPF*`, `MCH*`, `CPI*` messages, use the web research sub-agent —
-IBM Knowledge Center is the authoritative corpus.
-
-Format the query as the bare message ID (`CPF5009`) — IBM Knowledge
-Center indexes them directly.
-
-## Gotchas
-
-- SQLSTATE is a 5-character string, not a number. Pass as `'42601'`,
-  not `42601`.
-- SQLCODE is signed. Negative = error, positive = warning, 0 = success.
-- SQLCODE message text contains `&1`, `&2` placeholders — map them to
-  the user's actual values.
-- Some IBM i SQL errors have no direct SQLSTATE mapping. If SQLSTATE
-  decode returns nothing, try SQLCODE, or search by message ID.
-- Db2 for i SQLCODEs differ from Db2 for LUW. IBM Knowledge Center for
-  IBM i is the authoritative source.
+Lead with the code and its plain meaning, then the specific cause in the
+user's context (which object, which statement), the fix, and how to keep
+it from recurring. Cite `query_web` sources.
