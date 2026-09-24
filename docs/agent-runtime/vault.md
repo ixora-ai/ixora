@@ -4,7 +4,8 @@ The vault stores the secrets an ixora instance needs when nobody is at a termina
 
 - the passwords of stored IBM i connections;
 - the header values of toolkits (external MCP servers; kind `toolkit.header`, see [toolkits.md](../toolkits.md));
-- instance secrets, such as model-provider API keys.
+- the keys of model providers (kind `model.credential`, see [Model provider keys](#model-provider-keys));
+- instance secrets, such as integration keys.
 
 Values are encrypted in the API process with AES-256-GCM and stored in Postgres (`ixora.vault_secrets`). The key that decrypts them lives in a file, never in the database or the environment.
 
@@ -13,7 +14,7 @@ Values are encrypted in the API process with AES-256-GCM and stored in Postgres 
 | Threat | Control |
 |---|---|
 | A database dump or backup leaks | Rows are ciphertext. The key is not in the database |
-| Someone with database write access (SQL injection, leaked database credentials) points a stored password at their own host, or swaps the pinned certificate for one they control | Each ciphertext is sealed with associated data: the row ID, owner, kind, name, and the fields that decide where the secret is sent (for a connection password: host, port, user and the pinned TLS fingerprint; for a toolkit header value: the toolkit ID, the header name and the URL). The connections and toolkits services decrypt with their own row's copy of those fields. Editing either copy, or moving a ciphertext to another row, makes decryption fail before anything is sent |
+| Someone with database write access (SQL injection, leaked database credentials) points a stored password at their own host, or swaps the pinned certificate for one they control | Each ciphertext is sealed with associated data: the row ID, owner, kind, name, and the fields that decide where the secret is sent (for a connection password: host, port, user and the pinned TLS fingerprint; for a toolkit header value: the toolkit ID, the header name and the URL; for a model provider key: the provider ID, its name and the URL the key goes to). The connections, toolkits and providers services decrypt with their own row's copy of those fields. Editing either copy, or moving a ciphertext to another row, makes decryption fail before anything is sent |
 | A plaintext reaches a log line | Values are `SecretStr` in memory. Every value the vault stores or reveals (4 characters or longer) is masked as `********` in every log record the process writes |
 | Plaintext crosses into Postgres | Encryption runs in the API, not in pgcrypto, so neither keys nor plaintext appear in SQL, `pg_stat_activity` or database logs |
 | Environment variables leak through `inspect` output, `/proc`, or child processes | The key is read from a mounted file, not an environment variable |
@@ -67,7 +68,7 @@ If you bind-mount the file, make sure uid 61000 can read it.
 
 A database dump does not contain the key, and the key file does not contain the data. Back them up separately.
 
-Losing the key file loses every stored secret, and nothing can recover them. Remove and re-add each connection: `ixora connections update` decrypts the stored password first, so it cannot replace a lost one. Set each instance secret again.
+Losing the key file loses every stored secret, and nothing can recover them. Remove and re-add each connection: `ixora connections update` decrypts the stored password first, so it cannot replace a lost one. Set each instance secret again, and give each model provider its key again with `ixora models providers update <name> --new-key`.
 
 ## Vault or plain configuration
 
@@ -75,14 +76,24 @@ Losing the key file loses every stored secret, and nothing can recover them. Rem
 - Everything else stays plain configuration: host, port, user profile, model ID, URLs, JDBC options.
 - Fields that decide where a secret is sent are plain columns and are also sealed into the secret's associated data. Changing a connection's pinned certificate stores its password again under the new pin.
 
+## Model provider keys
+
+A model provider's key (`ixora models providers add`, [config.md](../config.md#model-providers)) is a secret of kind `model.credential`:
+
+- **Identity.** Instance scope (no owner), named by the provider ID.
+- **Binding.** `{"provider": <id>, "name": <name>, "base_url": <effective URL>}`. The effective URL is the provider's `base_url` for an OpenAI-compatible provider, and the fixed URL for `anthropic`, `openai` or `google`. Every reveal rebuilds the binding from the provider row, so a row edited outside ixora to point at another host fails to decrypt.
+- **Writes.** Add and update store the key in the same transaction as the provider row. A new URL needs the key again, which is sealed to the new URL. Remove deletes the key with the row.
+- **Reveal purposes.** `model.build`: a model's client getter, with no principal, once per credential version per process. `provider.check`: `POST /model-providers/{name}/check`, with the caller as principal.
+- `GET /secrets` lists only instance secrets, so provider keys never appear there.
+
 ## Instance secrets
 
-Instance secrets are environment variables stored in the vault (kind `instance.env`, no owner), typically provider API keys such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `IBM_WATSONX_API_KEY`. They let an admin configure a remote instance without shell access.
+Instance secrets are environment variables stored in the vault (kind `instance.env`, no owner), such as `PARALLEL_API_KEY` or `SLACK_TOKEN`. They let an admin configure a remote instance without shell access. Model provider keys are not instance secrets: add a model provider instead.
 
 ```bash
-ixora secrets set ANTHROPIC_API_KEY    # prompts for the value (or --value-stdin)
+ixora secrets set PARALLEL_API_KEY     # prompts for the value (or --value-stdin)
 ixora secrets list                     # names and timestamps, never values
-ixora secrets remove ANTHROPIC_API_KEY
+ixora secrets remove PARALLEL_API_KEY
 ```
 
 The routes behind them are admin-only:
@@ -99,3 +110,6 @@ Rules:
 - Changes apply at the next restart.
 - Names match `^[A-Z][A-Z0-9_]{1,63}$`.
 - Names that configure ixora or its database (`IXORA_*`, `DB_*`, `DATABASE_*`) are refused, so a stored secret cannot turn off authentication or redirect the database. So are `JWT_VERIFICATION_KEY`, `JWT_JWKS_FILE` and `OS_SECURITY_KEY`, which agno would trust as authentication keys.
+- Model provider settings are refused, with a pointer to `ixora models providers add <provider>`: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI` and `GOOGLE_GEMINI_BASE_URL`. A provider variable in the environment is therefore always the operator's.
+- Variables that change where the API sends requests are refused: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and `REQUESTS_CA_BUNDLE`. Set them in the instance environment.
+- `PUT /secrets/{NAME}` answers a refused name with `422 invalid_secret_name`. A refused name stored before the rule is skipped at boot with a warning.

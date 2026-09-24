@@ -42,7 +42,14 @@ A manifest agent (applied with `ixora agents apply`), resolved each time it load
 
 One run can use another catalog model: `ixora agents run <id> '…' --model <provider:id>`. The agent's default does not change.
 
-The catalog is the configured default models plus `IXORA_MODELS`. If a configured default fails to resolve, the API logs an error and falls back to `anthropic:claude-sonnet-4-6`. A model named per agent or explicitly that fails to resolve raises an error instead.
+The catalog is what agents may run:
+
+- the environment entries: the configured default models, then `IXORA_MODELS` (`source: "environment"`; the API cannot change them);
+- the models an admin adds with `ixora models add` (`POST /models`, `source: "api"`). An add or remove applies on the next request, with no restart.
+
+`GET /models` returns the catalog. A model is added only when it builds, and a prefix that is not `anthropic`, `openai`, `google`, an environment provider or an agno provider must name a stored [model provider](#model-providers). Catalog rows and stored providers live in the database, so under `IXORA_DB_ISOLATION=shared` one add applies to every instance on it.
+
+If a configured default fails to resolve, the API logs an error and falls back to `anthropic:claude-sonnet-4-6`. A model named per agent or explicitly that fails to resolve raises an error instead.
 
 ### Variables
 
@@ -53,19 +60,19 @@ Read by `config/models.py`, merged with `agent_models.yaml` in `agents/config.py
 | `IXORA_AGENT_MODEL` | `defaults.model`, else `anthropic:claude-sonnet-4-6` | Base model for agents. Team members and leaders inherit it |
 | `IXORA_TEAM_MODEL` | the base model | Model for team-member variants |
 | `IXORA_LEADER_MODEL` | the base model | Model for team leaders |
-| `IXORA_MODELS` | unset | Comma-separated catalog entries, for example `openai:gpt-4o,anthropic:claude-opus-4-6`. Listed by ixora's `GET /models` and usable by manifest agents and `--model`. Managed by `ixora stack models add`. A malformed entry is logged and skipped |
+| `IXORA_MODELS` | unset | Comma-separated catalog entries, for example `openai:gpt-4o,anthropic:claude-opus-4-6`. Listed by ixora's `GET /models` and usable by manifest agents and `--model`. Managed by `ixora stack models add` and read at startup; the API cannot change them. `ixora models add` adds a model to a running instance instead. A malformed entry is logged and skipped |
 | `IXORA_ENDPOINTS` | unset | JSON map of named OpenAI-compatible endpoints. See [OpenAI-compatible endpoints](#openai-compatible-endpoints) |
 | `IXORA_EP_<NAME>_API_KEY` | unset | Conventional name for an endpoint's bearer token, referenced by that endpoint's `api_key_var`. Not a typed setting |
 | `IXORA_CONTEXT_PROVIDER_MODEL` | the calling agent's model | Model for every context provider's sub-agent (for example `query_web`). Also `defaults.context_provider_model` |
 | `IXORA_LEARNING_MODEL` | the base model | Model the learning stores use for extraction. Also `defaults.learning_model` |
 | `IXORA_EMBEDDING_MODEL` | `defaults.embedding_model`, else `text-embedding-3-small` | Embedding model for knowledge bases |
 | `IXORA_EMBEDDING_PROVIDER` | `defaults.embedding_provider`, else `openai` | Embedding provider. Only `openai` is supported |
-| `IXORA_OPENAI_BASE_URL` | unset | Deprecated. Routes every `openai:*` model to this base URL and logs a warning. A named endpoint wins for its prefix. Migrate with `ixora stack models migrate` |
-| `IXORA_MODEL_PROVIDER` | unset | Deprecated. Read by the ixora CLI only, for the legacy single-endpoint mode |
 
 ### OpenAI-compatible endpoints
 
-Point models at a self-hosted OpenAI-protocol server (vLLM, LiteLLM, Ollama's OpenAI API, and similar) with a named endpoint:
+To add a self-hosted OpenAI-protocol server with no restart, add it as a [model provider](#model-providers): `ixora models providers add vllm-lab --base-url http://gpu.acmedev:8000/v1`.
+
+A named endpoint in the environment does the same, applied at startup:
 
 ```bash
 IXORA_ENDPOINTS='{"vllm":{"base_url":"http://host.docker.internal:8000/v1","api_key_var":"IXORA_EP_VLLM_API_KEY"}}'
@@ -78,19 +85,40 @@ IXORA_AGENT_MODEL=vllm:llama-3.1-8b
 - A malformed entry is logged and dropped; it never stops the boot.
 - Manage endpoints with `ixora stack models endpoint add`, `list`, `show` and `remove`.
 - Include the API version path (`/v1`) in `base_url`. From inside the container, reach a server on the host at `host.docker.internal` (Docker Desktop, Podman machine) or the host bridge IP (Linux).
+- An endpoint is an environment provider: `ixora models providers list` shows it, and the API cannot change it.
 - Embeddings do not use endpoints. `OpenAIEmbedder` always calls `api.openai.com`.
 
-## Model-provider keys
+## Model providers
 
-Read by the provider SDKs. `config/api_keys.py` declares them so `example.env` lists them. At least one key for the models you use is required.
+A model provider is a named sign-on to a model API. Its name is the model-ID prefix, and its kind comes from the name:
 
-| Variable | Default | Description |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | unset | Anthropic key. The built-in default models are Claude |
-| `OPENAI_API_KEY` | unset | OpenAI key. Also used for knowledge-base embeddings, which always call `api.openai.com` |
-| `GOOGLE_API_KEY` | unset | For `google:*` models |
+| Name | Kind | URL | Key |
+|---|---|---|---|
+| `anthropic` | anthropic | `https://api.anthropic.com` | required |
+| `openai` | openai | `https://api.openai.com/v1` | required |
+| `google` | google | `https://generativelanguage.googleapis.com` | required |
+| any other allowed name | openai-compatible | its `base_url` (include `/v1`) | optional |
 
-Other providers read their own variables (for example `IBM_WATSONX_API_KEY` for watsonx, `OLLAMA_HOST` for Ollama).
+A provider comes from one of two places.
+
+**Stored providers.** An admin adds one with `ixora models providers add <name>` (`POST /model-providers`). The API sends one request with the key to list the provider's models, and stores the provider only when the key is accepted. The key is sealed in the vault. `update` changes the key or URL, and agents use the change on their next model call, with no restart. See [agent-runtime/README.md](agent-runtime/README.md#model-providers-and-the-catalog).
+
+**Environment providers.** A built-in provider is an environment provider when any of its variables is set to a non-empty value. Each `IXORA_ENDPOINTS` entry is one too.
+
+| Provider | Variables |
+|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` |
+| `openai` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` |
+| `google` | `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GEMINI_BASE_URL` |
+
+Rules:
+
+- **The environment wins.** An environment provider's models read its variables, as the provider SDKs do. A stored provider of the same name is unused and listed with `active: false`.
+- **The API cannot change an environment provider.** Adding, updating or checking one is refused with `provider_from_environment`. Change the variables and restart the instance.
+- **Provider settings cannot be instance secrets.** `ixora secrets set` refuses the variables above, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, and the proxy and CA variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`).
+- **Reserved names.** `custom`, `openai-compatible`, and every name agno resolves to its own model class (`ollama`, `vllm`, `lmstudio`, `litellm`, `openrouter`, `azure`, `ibm`, and others) cannot be provider names. Models on those prefixes use agno's class and its variables (for example `OLLAMA_HOST`). To reach such a server through the API, add an OpenAI-compatible provider under another name at its `/v1` URL.
+- **Embeddings need `openai`.** Knowledge search and learned knowledge embed with the `openai` provider, stored or from the environment. The boot logs a warning when there is none.
+- **URLs.** An OpenAI-compatible provider's URL is http or https, with no user info, query or fragment, and its host must not resolve to a link-local address (169.254.0.0/16, fe80::/10, or `fd00:ec2::254`). Loopback and private addresses are allowed.
 
 ## IBM i (Mapepire)
 

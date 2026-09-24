@@ -15,13 +15,21 @@ The agno `Registry` holds the live objects that stored components reference by n
 |---|---|---|
 | Toolkit `ibmi` | `IBMiToolkit(name="ibmi")` | Always registered. Unscoped: each call reads its scope from the calling agent's stored `dependencies`. |
 | Slack toolkit | `agents.utils.toolsets.slack_tools()` | Only when `SLACK_TOKEN` is set. |
-| Models | `registry/models.py:create_model_entries()` | The default, team, and leader models, plus every `IXORA_MODELS` entry, deduplicated. A malformed `IXORA_MODELS` entry is logged and skipped. |
+| Models | `registry/models.py:create_model_entries()` | The default, team, and leader models, plus every `IXORA_MODELS` entry, deduplicated. A malformed `IXORA_MODELS` entry is logged and skipped. Models admins add through the API (`ixora.model_catalog`) are not registered: stored agents do not need them here (see below). |
 | Database | `registry/databases.py:create_db_entries()` | The shared Postgres database. |
 | Knowledge bases | `registry/databases.py:create_knowledge_entries()` | IBM i Learned Knowledge, IBM i Security Knowledge, User Documents. A stored `knowledge: {"name": ...}` resolves by display name. |
 | Vector databases | `registry/databases.py:create_vector_db_entries()` | Each knowledge base's own `PgVector`, not a copy (see below). |
 | Learning machine | `learning.get_learning()` | The shared machine named `ixora`; a stored `learning: {"name": "ixora"}` resolves to it. See [learning.md](learning.md). |
 
-Model entries are built with `agents.base.get_model`, so a model on a named endpoint (`IXORA_ENDPOINTS`) registers with its base URL. Rehydration prefers a registered model instance over rebuilding one from the stored dict, which would drop the base URL.
+Model entries are built with `agents.base.get_model`, so a model on a named endpoint (`IXORA_ENDPOINTS`) registers with its base URL, and a model on a stored provider is tagged to read its key and URL at call time.
+
+A stored agent's model does not depend on this list. Before agno rehydrates a stored agent, `app/_agent_load.py` replaces its model with a live one (`runtime/models.py:stored_model`), and agno keeps a model instance as it is:
+
+- a manifest agent: its override, else its manifest's model while the catalog holds it, else the instance default; the first that builds;
+- another stored agent whose model names `anthropic`, `openai` or `google`, an `IXORA_ENDPOINTS` name, or a name agno does not know: built through `agents.base.get_model`, so it gets its endpoint URL or stored provider;
+- a model of another agno provider (for example `ollama`) is left to agno.
+
+So a model added or removed through the API applies on the next load in every process on the database, and a removed model never leaves a stored agent unable to load.
 
 Vector databases are the live instances because the registry deduplicates by `id`, and `PgVector` derives its id from `(db_url, table)`. A rebuilt copy would share the id with the live instance and collide every time AgentOS walks a component's knowledge.
 

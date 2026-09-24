@@ -35,6 +35,15 @@ The connection's password comes from the vault. Every job checks the connection'
 
 Each agent's model is resolved when it loads. The order, the variables, and OpenAI-compatible endpoints are in [config.md](config.md#model-selection).
 
+Keys and the model list change without a restart:
+
+- **Catalog.** `GET /models` returns the environment entries (the defaults and `IXORA_MODELS`) followed by the rows of `ixora.model_catalog`, which admins add with `POST /models`. It is read on every check, with no cache (`runtime/models.py`).
+- **Providers.** `ixora.model_providers` holds the stored providers (`providers/`). Each key is a vault secret of kind `model.credential`, bound to the provider id, its name and the URL the key goes to. An environment provider (its variables set, or an `IXORA_ENDPOINTS` entry) wins over a stored row of the same name.
+- **Build tagging.** `agents/base.py` builds a model without touching the database or the vault. A model on `anthropic`, `openai` or `google` that no environment provider holds, and a model on any other valid prefix that agno does not know (an `OpenAIChat` for an OpenAI-compatible provider), is tagged with its provider name. So is the embedder, for `openai`.
+- **Getter refresh.** `providers/refresh.py` wraps agno's client getters (`Claude`, `OpenAIChat`, `OpenAIResponses`, `Gemini`, and the `OpenAIEmbedder` client properties). On a tagged object, each call reads the provider's credential; when its `(id, version, name, URL)` changed, it sets the key and URL explicitly and drops the cached clients without closing them. Every run path (agents, teams, A2A, MCP, memory managers, the learning stores, the web-context sub-agent) goes through a getter, so a new key applies on the next model call. OpenAI-compatible clients do not follow redirects.
+- **Cache.** The providers service reads the rows at most once every 5 s per process, and reveals a key once per credential version. Another process on the same database sees a change within 5 s.
+- **Missing provider.** A tagged model whose provider does not exist builds fine and fails its first call with `Model provider '<name>' is not configured on this instance`.
+
 ## Tool pipeline
 
 ```text
@@ -69,7 +78,7 @@ Postgres + pgvector holds all persistent state:
 - **Runs** in `agno_runs`, one row per run. agno 3.0 moved runs out of `agno_sessions.runs`. The old column stays as a backup until someone runs `PostgresDb.cleanup_legacy_runs_column()` by hand.
 - **Memory and learning stores.** See [learning.md](learning.md).
 - **Knowledge embeddings.** PgVector hybrid search. See [knowledge.md](knowledge.md).
-- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, and agent wiring.
+- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, agent wiring, model providers, and the model catalog rows.
 - **Platform skills** in `ixora_skills`. See [skills.md](skills.md).
 
 The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.py`; the engine and sessions are in `db/`.
@@ -85,7 +94,7 @@ The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.
 
 Migrated metadata tables are stamped in `ai.agno_schema_versions`, and the vector DDL is `IF NOT EXISTS`, so the call is a no-op on a migrated or fresh database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
-The full boot order is: export instance secrets → migrate → check the vault key file → register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
+The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider) → register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
 
 If boot fails with `ScheduleDuplicateNamesError`, agno 3.0 cannot build its per-owner unique schedule-name index over existing duplicates. Find them, fix them with `ixora schedules update` or `ixora schedules delete` (a gated command group: `ixora features enable schedules`), and restart:
 
@@ -161,6 +170,7 @@ ixora/
 ├── auth/                   Principals, sign-in, access JWTs, caller middleware
 ├── vault/                  AES-256-GCM secrets, key file, audit
 ├── connections/            Stored IBM i connections and exploration
+├── providers/              Model providers: store, routes, probe, key refresh
 ├── runtime/                Bindings, model wiring, target resolution, run guard
 ├── registry/               Agno registry: models, databases, toolkit
 ├── skills/                 Platform skills store and routes

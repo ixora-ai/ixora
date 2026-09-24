@@ -49,7 +49,16 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
     from a personal one ([docs/toolkits.md](../docs/toolkits.md)).
 
   Members do not hold agent, team or workflow writes, knowledge or learnings
-  writes, evals, metrics, `registry:read`, `users:*` or `vault:*`.
+  writes, evals, metrics, `registry:read`, `config:write`, `users:*` or
+  `vault:*`.
+
+`config:write` ("administrative writes") guards the model catalog
+(`POST /models`, `DELETE /models/{model}`) and every model provider route,
+`GET /model-providers` included, as well as agno's database-migrate routes.
+Members see only the catalog, through `GET /models` (`config:read`). Granting
+`config:write` to a service account lets that account add a provider or change
+its URL, and so redirect every model call that provider serves: grant it only
+to automation you trust with the instance's model traffic.
 
 `Principal.is_admin` comes from the request's scopes, not from the role: an
 admin's service account scoped to `connections:read` has no admin reach.

@@ -10,6 +10,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
                              ├─ bindings, model wiring, guards  runtime/
                              ├─ manifest v2 apply and diff      app/manifest/
                              ├─ toolkits (external MCP servers) toolkits/ ─▶ the toolkit's host
+                             ├─ model providers, model catalog  providers/, runtime/ ─▶ the provider's host
                              └─ IBMiToolkit ─▶ the slot's connection ─▶ IBM i
                                                (its binding, else the caller's default)
 ```
@@ -29,6 +30,8 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | override | A property of a binding, set when binding (`--allow-override`). A person who runs the agent uses their own default connection instead of the binding's, when they have one | `ixora.agent_bindings.allow_override` |
 | wiring | Bindings and the model override: instance state that survives applies. A binding survives an apply by its owner and any apply that keeps the tool surface. After anyone else changes the tools, the slot reads unbound until the owner binds it again | `ixora.agent_bindings`, `ixora.agent_wiring` |
 | toolkit | An external MCP server stored on the instance, in a scope: `personal` (the principal who added it) or `instance` (added by an admin, for everyone). Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
+| model provider | A named sign-on to a model API. Its name is the model-ID prefix; `anthropic`, `openai` and `google` are built in, any other name is an OpenAI-compatible server. Admin-only | `ixora.model_providers`; key in `ixora.vault_secrets` |
+| catalog | The models agents may run: the environment's entries, then the ones admins add | `IXORA_MODELS` and the defaults; `ixora.model_catalog` |
 | version | An agno component version. Apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
 
 ## One tool call
@@ -84,6 +87,49 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 
 Model resolution order: [config.md](../config.md#model-selection).
 
+## Model providers and the catalog
+
+Both are admin-only, by the scope `config:write`, which members do not hold. Members read the catalog with `GET /models` (`config:read`). Every change applies on the next request or model call, with no restart.
+
+**Catalog** (`runtime/models.py`, `app/models_router.py`):
+
+| Route | Success | Refusals |
+|---|---|---|
+| `GET /models` | 200: `[{model, provider, id, source, provider_source, added_by, added_at}]`. `source` is `environment` or `api`; `provider_source` is `api`, `environment`, `agno`, or null when no provider serves the prefix yet | none |
+| `POST /models` `{"model": "provider:id"}` | 201 `created`, or 200 `unchanged` when the catalog holds it | `422 invalid_request` (the shape), `400 model_unavailable` (it does not build, or its prefix names no provider) |
+| `DELETE /models/{model}` | 204 | `404 model_not_found`, `409 model_from_environment`, `409 model_in_use` (`agents`: existing agents whose `set-model` override is the model) |
+
+A prefix that is not `anthropic`, `openai`, `google`, an environment provider or an agno provider needs a stored provider. A built-in prefix with no provider is accepted; runs on it fail until an admin adds the provider. A manifest agent that prefers a removed model runs the default on its next load. A schedule that pins a removed model fails with `model_not_in_catalog`.
+
+**Providers** (`providers/`):
+
+| Route | Body | Success |
+|---|---|---|
+| `GET /model-providers` | none | 200: the environment providers (`source: "environment"`), then the stored ones |
+| `POST /model-providers` | `{"name", "base_url"?, "api_key"?}` | 201, with `served_models` and `warning` |
+| `PATCH /model-providers/{name}` | `{"base_url"?, "api_key"?}` | 200; `credential_version` goes up |
+| `POST /model-providers/{name}/check` | none | 200; sets `last_checked_at` |
+| `DELETE /model-providers/{name}` | none | 204 |
+
+Add and update send one request with the key that lists the provider's models, and store nothing unless the key is accepted. A new URL for a provider with a key needs the key again: the API never sends a stored key to a new host.
+
+| `error_id` | HTTP | When |
+|---|---|---|
+| `invalid_provider` | 422 | A bad name, a URL on a built-in, no URL for an OpenAI-compatible provider, no key for a built-in, nothing to change |
+| `provider_not_found` | 404 | No stored provider has the name |
+| `provider_name_reserved` | 409 | `custom`, `openai-compatible`, or a name agno resolves (`ollama`, `vllm`, ...) |
+| `provider_from_environment` | 409 | The environment holds the name |
+| `provider_name_taken` | 409 | A stored provider has the name |
+| `provider_in_use` | 409 | Models name the provider (`models: [{model, source}]`) |
+| `provider_url_refused` | 400 | The URL rule ([config.md](../config.md#model-providers)) |
+| `provider_key_required` | 400 | A new URL without the key |
+| `provider_auth_failed` | 400 | The provider refused the key (`upstream_status`, `upstream_error`) |
+| `provider_unreachable` | 400 | No usable answer (`upstream_status`) |
+| `credential_unreadable` | 409 | Check: the stored key no longer decrypts |
+| `vault_unavailable` | 503 | No key file |
+
+Probe failures are 400, never 401 (clients retry a 401 with a fresh token) or 5xx (clients retry it, and each retry sends the key again).
+
 ## Toolkits and skills
 
 A toolkit is an external MCP server stored on the instance (`ixora toolkits add`). A manifest lists it under `tools.toolkits`; every call through it sends data to the toolkit's host, outside the instance. Full reference: [toolkits.md](../toolkits.md).
@@ -121,7 +167,9 @@ Platform skills (`ixora agents skills push`) go to your personal scope, or with 
 | `ixora login \| logout \| whoami \| ui` | Sign in (password or one-time code), sign out, show who you are, open the UI signed in |
 | `ixora users list \| invite \| role \| disable \| enable \| reset` | The people who sign in (admin) |
 | `ixora sa scopes \| create \| list \| revoke \| rotate` | Service accounts for CI and products. Per-agent scopes look like `agents:<id>:run` |
-| `ixora secrets set \| list \| remove` | Instance secrets such as provider API keys (admin; applied at restart) |
+| `ixora secrets set \| list \| remove` | Instance secrets such as integration keys (admin; applied at restart). Model provider settings are refused |
+| `ixora models list \| add \| remove` | The model catalog. `add` and `remove` are admin-only and apply at once |
+| `ixora models providers list \| add \| update \| check \| remove` | Model providers (admin). A new key applies on the next model call |
 | `ixora toolkits add \| list \| get \| update \| remove \| test` | External MCP servers agents can call. Header values are prompted, never on the command line |
 | `ixora explore [-c <connection>] schemas \| tables \| columns \| related \| describe \| validate \| sql \| services \| tool` | Read the IBM i as one of your connections, read-only. Without `-c`, your default connection |
 

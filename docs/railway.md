@@ -79,11 +79,12 @@ A link is per directory: a worktree can point at `v1` while the main checkout st
    ixora instances add --id railway --agentos-url https://<domain>.up.railway.app --invite <code>
    ```
 
-6. Store the model keys, if `.env.railway` did not set them. A stored secret is exported at boot, so restart afterwards; a Railway variable with the same name wins over it.
+6. Add the model providers, if `.env.railway` did not set their keys. Each applies at once, with no redeploy or restart. A key set as a Railway variable makes that provider an environment provider, which the API cannot change.
 
    ```bash
-   ixora -i railway secrets set ANTHROPIC_API_KEY
-   railway restart --service ixora -y
+   ixora -i railway models providers add anthropic   # prompts for the key
+   ixora -i railway models providers add openai      # knowledge embeddings need it
+   ixora -i railway models add openai:gpt-4.1        # more models for the catalog
    ```
 
 7. Add an IBM i connection. IBM i credentials come from stored connections, never from variables. The IBM i's Mapepire port must be reachable from Railway.
@@ -101,7 +102,7 @@ A link is per directory: a worktree can point at `v1` while the main checkout st
 
 ### Vault key
 
-The vault key file (`IXORA_VAULT_KEY_FILE`, default `/data/ixora-vault.key`) encrypts stored connection passwords and instance secrets, and the access-token signing keys derive from it. It lives on the `/data` volume, so it survives redeploys. Keep a copy of it: a database restored without its key decrypts nothing. Without the volume, the next deploy after anyone stores a password refuses to boot with `Vault key file ... is missing but the vault holds N secret(s)`.
+The vault key file (`IXORA_VAULT_KEY_FILE`, default `/data/ixora-vault.key`) encrypts stored connection passwords, model provider keys and instance secrets, and the access-token signing keys derive from it. It lives on the `/data` volume, so it survives redeploys. Keep a copy of it: a database restored without its key decrypts nothing. Without the volume, the next deploy after anyone stores a password refuses to boot with `Vault key file ... is missing but the vault holds N secret(s)`.
 
 ## Redeploy and restart
 
@@ -148,7 +149,7 @@ Check the service's source before assuming a merge deployed: the trigger can be 
 | `IXORA_SCHEDULER` | `railway_up.sh` | `true`: schedules fire |
 | `FORWARDED_ALLOW_IPS` | `railway_up.sh` | `*`: Railway's edge proxy is the only way in, so the rate limit trusts its client IPs |
 | `IXORA_MCP_ALLOWED_HOSTS` | `railway_up.sh` | `${{RAILWAY_PUBLIC_DOMAIN}}`: `/mcp` answers on the public domain |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | `.env.railway` | Model provider keys, or instance secrets (`ixora secrets set`). A set variable wins over a secret. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | `.env.railway` | Optional. A key set here makes that provider an environment provider: it wins over a stored provider, and changing it needs a redeploy. Otherwise add providers after sign-in with `ixora models providers add`, with no redeploy. |
 | `LOG_LEVEL` | `.env.railway` | `ERROR` in the template. Railway drops logs above 500 lines per second. |
 | `PARALLEL_API_KEY`, `SLACK_TOKEN`, `CORS_ORIGINS`, `IXORA_*` models | `.env.railway` | Optional; see [config.md](config.md) |
 
