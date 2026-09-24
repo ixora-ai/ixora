@@ -76,6 +76,13 @@ class SkillRef(_Strict):
             "instance one, else the builtin one."
         ),
     )
+    owner: str | None = Field(
+        default=None,
+        description=(
+            "Another member's personal skill (implies scope: personal). The "
+            "string form is `owner/name`."
+        ),
+    )
     version: int | None = Field(default=None, description="Pin a version.")
     path: str | None = Field(
         default=None, description="Local skill folder the CLI pushes first."
@@ -87,6 +94,13 @@ class SkillRef(_Strict):
             raise ValueError("a skill reference needs exactly one of name or path")
         if self.path and self.version is not None:
             raise ValueError("version applies to a named skill, not a path")
+        if self.owner is not None:
+            if not self.owner:
+                raise ValueError("owner names a person; omit it for your own skill")
+            if self.path:
+                raise ValueError("owner applies to a named skill, not a path")
+            if self.scope not in (None, "personal"):
+                raise ValueError("owner applies to scope: personal only")
         return self
 
 
@@ -223,9 +237,10 @@ class AgentManifest(_Strict):
     skills: list[str | SkillRef] = Field(
         default_factory=list,
         description=(
-            "Platform skills: a name (its latest version), {name, version} "
-            "to pin, {name, scope} to pick a scope, or {path} for the CLI to "
-            "push."
+            "Platform skills: a name (its latest version), `owner/name` or "
+            "{name, owner} for another member's personal skill, {name, "
+            "version} to pin, {name, scope} to pick a scope, or {path} for "
+            "the CLI to push."
         ),
     )
     knowledge: str | None = Field(

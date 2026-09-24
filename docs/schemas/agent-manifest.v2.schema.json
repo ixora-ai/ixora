@@ -213,6 +213,19 @@
           "description": "Only this scope. Default: the applier's personal skill, else the instance one, else the builtin one.",
           "title": "Scope"
         },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Another member's personal skill (implies scope: personal). The string form is `owner/name`.",
+          "title": "Owner"
+        },
         "version": {
           "anyOf": [
             {
@@ -414,7 +427,7 @@
       "$ref": "#/$defs/ManifestTools"
     },
     "skills": {
-      "description": "Platform skills: a name (its latest version), {name, version} to pin, {name, scope} to pick a scope, or {path} for the CLI to push.",
+      "description": "Platform skills: a name (its latest version), `owner/name` or {name, owner} for another member's personal skill, {name, version} to pin, {name, scope} to pick a scope, or {path} for the CLI to push.",
       "items": {
         "anyOf": [
           {

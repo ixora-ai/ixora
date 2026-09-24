@@ -354,6 +354,14 @@ def test_a_skill_reference_may_pick_a_scope_and_a_version(skills_store) -> None:
         ),
         ([{"path": "./skills/x"}], ALICE, "skills: unresolved path"),
         (["ibmi", {"name": "ibmi", "scope": "builtin"}], ALICE, "listed twice"),
+        (["ops-runbook", "bob/ops-runbook"], BOB, "listed twice"),
+        (
+            [{"name": "ops-runbook", "owner": "carol"}],
+            ALICE,
+            "unknown skill 'ops-runbook' (personal: carol)",
+        ),
+        (["bob/"], ALICE, "'bob/' is neither a name nor owner/name"),
+        (["/ops-runbook"], ALICE, "is neither a name nor owner/name"),
     ],
 )
 def test_bad_skill_references(skills_store, skills, principal, fragment) -> None:
@@ -366,6 +374,37 @@ def test_bob_resolves_his_own_personal_skill(skills_store) -> None:
     compiled = _with_skills([{"name": "ops-runbook", "version": 1}], BOB)
     assert compiled.config["dependencies"]["skills"][0]["id"] == "r1"
     assert compiled.skills[0].owner == "bob"
+
+
+@pytest.mark.parametrize("principal", [ALICE, ROOT, None])
+def test_an_owner_reference_reaches_another_members_skill(
+    skills_store, principal
+) -> None:
+    shorthand = _with_skills(["bob/ops-runbook"], principal)
+    assert shorthand.config["dependencies"]["skills"] == [
+        {"id": "r2", "name": "ops-runbook", "version": 2}
+    ]
+    assert shorthand.definition["skills"] == [
+        {"name": "ops-runbook", "version": 2, "scope": "personal", "owner": "bob"}
+    ]
+    assert [s.model_dump() for s in shorthand.skills] == [
+        {"name": "ops-runbook", "scope": "personal", "owner": "bob", "version": 2}
+    ]
+    obj = _with_skills([{"name": "ops-runbook", "owner": "bob"}], principal)
+    assert obj.digest == shorthand.digest
+    pinned = _with_skills(
+        [{"name": "ops-runbook", "owner": "bob", "version": 1}], principal
+    )
+    assert pinned.config["dependencies"]["skills"][0]["id"] == "r1"
+
+
+def test_an_owner_reference_never_falls_back(skills_store) -> None:
+    # Bob has no ibmi of his own: alice/bob/instance ibmi are not candidates.
+    with pytest.raises(ManifestError) as exc:
+        _with_skills(["bob/ibmi"], ALICE)
+    assert "unknown skill 'ibmi' (personal: bob)" in exc.value.detail
+    # alice/ibmi is alice's own, the same pin as her bare name.
+    assert _with_skills(["alice/ibmi"]).digest == _with_skills(["ibmi"]).digest
 
 
 # --------------------------------------------------------------------------
@@ -877,6 +916,14 @@ def test_a_tool_defined_twice_is_refused() -> None:
         },
         {"manifest": manifest(tools={"profile": "Bad Slot"})},
         {"manifest": manifest(skills=[{"name": "a", "path": "./b"}])},
+        {"manifest": manifest(skills=[{"path": "./b", "owner": "bob"}])},
+        # An empty owner would resolve as a bare name.
+        {"manifest": manifest(skills=[{"name": "a", "owner": ""}])},
+        {
+            "manifest": manifest(
+                skills=[{"name": "a", "owner": "bob", "scope": "instance"}]
+            )
+        },
         {"manifest": manifest(), "expected_version": 0},
         {"manifest": manifest(), "extra": True},
     ],

@@ -14,7 +14,9 @@ no store, so this module owns:
   owner). Names are unique within a scope's namespace — ``builtin``,
   ``instance``, and each person's ``personal`` — never across them; a bare
   name resolves for a person to their personal skill, then the instance one,
-  then the builtin one (:meth:`SkillsStore.resolve`),
+  then the builtin one (:meth:`SkillsStore.resolve`). Every member reads
+  every namespace; another person's personal skill is addressed by owner,
+  never by a bare name,
 - append-only versions per namespace and name, idempotent by content hash,
 - a secret scan that refuses a bundle carrying a credential
   (``skills.secret_scan``),
@@ -384,24 +386,21 @@ class SkillsStore:
     # -- reads ---------------------------------------------------------------
 
     def list_skills(
-        self,
-        *,
-        person: str | None,
-        everyone: bool = False,
-        scope: Scope | None = None,
+        self, *, owner: str | None = None, scope: Scope | None = None
     ) -> list[SkillRecord]:
-        """The latest version of every skill ``person`` sees — builtin,
-        instance, and their own personal ones; every person's personal ones
-        with ``everyone`` — or only ``scope``'s. Sorted by name, then scope
-        (most specific first), then owner."""
+        """The latest version of every skill in every namespace — builtin,
+        instance, and every person's personal ones — or only ``scope``'s, or
+        only ``owner``'s personal ones. Sorted by name, then scope (most
+        specific first), then owner."""
         sql = text(f"""
             SELECT DISTINCT ON (scope, COALESCE(user_id, ''), name) {_COLUMNS}
             FROM ixora_skills
-            WHERE (scope <> 'personal' OR :everyone OR user_id = :person)
+            WHERE (CAST(:owner AS VARCHAR) IS NULL
+                   OR (scope = 'personal' AND user_id = :owner))
               AND (CAST(:scope AS VARCHAR) IS NULL OR scope = :scope)
             ORDER BY scope, COALESCE(user_id, ''), name, version DESC
         """)
-        params = {"person": person, "everyone": everyone, "scope": scope}
+        params = {"owner": owner, "scope": scope}
         with self.engine.connect() as conn:
             records = [_row_to_record(r) for r in conn.execute(sql, params).mappings()]
         return sorted(

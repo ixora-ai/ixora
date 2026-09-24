@@ -1,18 +1,16 @@
 """``/skills`` — upload, list, inspect and delete platform skills.
 
 Every skill lives in one scope (``skills.store``): ``builtin`` (the image's
-``.skills/``, read-only), ``instance`` (admins push and delete it; everyone
-sees it) or ``personal`` (the pushing person's own; only they and admins see
-it). The caller is the principal the caller middleware resolved: a service
-account pushes into its person's personal scope.
+``.skills/``, read-only), ``instance`` (admins push and delete it) or
+``personal`` (the pushing person's own; they push it, they or an admin delete
+it). Skills carry no credentials, so every member reads every scope. The
+caller is the principal the caller middleware resolved: a service account
+pushes into its person's personal scope.
 
-- A list shows builtin, instance and the caller's personal skills; an admin
-  adds ``?all=true`` for everyone's personal ones.
+- A list shows builtin, instance and every person's personal skills.
 - A name resolves for the caller: their personal skill, then the instance
-  one, then the builtin one. ``?scope=`` picks a scope; ``?owner=`` (admin
-  only) addresses another person's personal skill.
-- Someone else's personal skill is 404 to a member, never 403, so its
-  existence does not leak.
+  one, then the builtin one. ``?scope=`` picks a scope; ``?owner=`` addresses
+  a person's personal skill (never reached by a bare name).
 
 Files travel in the request body, never on a shared filesystem, so the same
 ``ixora agents skills push ./dir`` works against a remote ``--url`` target.
@@ -48,7 +46,7 @@ _SCOPE = Query(
 )
 _OWNER = Query(
     default=None,
-    description="Another person's personal skill (admin only; implies scope=personal).",
+    description="A person's personal skills (implies scope=personal).",
 )
 
 
@@ -129,8 +127,6 @@ def _namespace(
 ) -> tuple[Scope, str | None]:
     """The namespace ``name`` addresses for the caller; 404 when none has it."""
     if owner is not None:
-        if not principal.is_admin:
-            raise _admin_required("Only an admin may address another person's skill.")
         if scope not in (None, PERSONAL):
             raise ApiError(
                 422, "invalid_request", "owner applies to scope=personal only"
@@ -174,23 +170,10 @@ def _push_sync(body: PushSkillRequest, principal: Principal) -> dict[str, Any]:
     return {**record.to_public(), "action": action, "referenced_by": refs}
 
 
-def _list_sync(
-    principal: Principal, scope: Scope | None, owner: str | None, everyone: bool
-) -> list[dict[str, Any]]:
-    if (owner is not None or everyone) and not principal.is_admin:
-        raise _admin_required(
-            "Only an admin may list another person's skills (owner, all)."
-        )
-    if owner is not None:
-        if scope not in (None, PERSONAL):
-            raise ApiError(
-                422, "invalid_request", "owner applies to scope=personal only"
-            )
-        records = get_skills_store().list_skills(person=owner, scope=PERSONAL)
-    else:
-        records = get_skills_store().list_skills(
-            person=principal.name, everyone=everyone, scope=scope
-        )
+def _list_sync(scope: Scope | None, owner: str | None) -> list[dict[str, Any]]:
+    if owner is not None and scope not in (None, PERSONAL):
+        raise ApiError(422, "invalid_request", "owner applies to scope=personal only")
+    records = get_skills_store().list_skills(owner=owner, scope=scope)
     return [r.to_public() for r in records]
 
 
@@ -228,6 +211,12 @@ def _delete_sync(
         )
     if found == INSTANCE and not principal.is_admin:
         raise _admin_required(f"Skill {label} — only an admin can delete it.")
+    if found == PERSONAL and found_owner != principal.name and not principal.is_admin:
+        raise ApiError(
+            403,
+            "not_skill_owner",
+            f"Skill {label} — only its owner or an admin can delete it.",
+        )
     ids = store.version_ids(name, scope=found, owner=found_owner)
     users = sorted({r["component_id"] for r in store.referenced_by(ids)})
     if users:
@@ -254,12 +243,9 @@ async def list_skills(
     principal: Principal = Depends(current_principal),
     scope: Scope | None = _SCOPE,
     owner: str | None = _OWNER,
-    all: bool = Query(  # noqa: A002 — the query parameter's name
-        default=False, description="Every person's personal skills too (admin only)."
-    ),
 ) -> list[dict[str, Any]]:
-    """The latest version of each skill the caller sees, sorted by name."""
-    return await asyncio.to_thread(_list_sync, principal, scope, owner, all)
+    """The latest version of every skill in every scope, sorted by name."""
+    return await asyncio.to_thread(_list_sync, scope, owner)
 
 
 @skills_router.get("/{name}", response_model=SkillDetailResponse)

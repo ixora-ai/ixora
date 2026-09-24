@@ -161,8 +161,10 @@ def _resolve_skills(
 
     A name resolves for the applier: their personal skill, else the instance
     one, else the builtin one, or only the reference's ``scope`` (without a
-    principal: instance and builtin only). A bare name is pinned to its latest
-    version, so the agent keeps that version until a later apply moves it.
+    principal: instance and builtin only). ``owner/name`` or ``{name, owner}``
+    names a member's personal skill; a bare name never reaches another
+    member's. A name is pinned to its latest version, so the agent keeps that
+    version until a later apply moves it.
     """
     if not refs:
         return [], []
@@ -178,9 +180,18 @@ def _resolve_skills(
                 f"skills: unresolved path {ref.path!r}; the CLI pushes it with "
                 "`ixora agents skills push` and sends the name instead."
             )
-        ref = SkillRef(name=ref) if isinstance(ref, str) else ref
+        if isinstance(ref, str):
+            owner, _, bare = ref.rpartition("/")
+            if "/" in ref and not (owner and bare):
+                raise ManifestError(
+                    f"skills: {ref!r} is neither a name nor owner/name."
+                )
+            ref = SkillRef(name=bare, owner=owner or None)
         name = str(ref.name)
-        found = store.resolve(name, person=person, scope=ref.scope)
+        # An owner names that member's personal scope, never a fallback.
+        whose = ref.owner or person
+        scope = "personal" if ref.owner else ref.scope
+        found = store.resolve(name, person=whose, scope=scope)
         record = (
             None
             if found is None
@@ -188,7 +199,7 @@ def _resolve_skills(
         )
         if record is None:
             pin = f" version {ref.version}" if ref.version is not None else ""
-            where = _where(*found) if found else _where(ref.scope, person)
+            where = _where(*found) if found else _where(scope, whose)
             raise ManifestError(
                 f"skills: unknown skill {name!r}{pin}{where}; push it with "
                 "`ixora agents skills push <dir>` or check `ixora agents skills list`."

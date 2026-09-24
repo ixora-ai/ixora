@@ -3,8 +3,8 @@
 The real store is exercised against Postgres in
 ``tests/integration/test_skills_store.py``; here the routes' scope rules
 (who pushes and deletes where, what a name resolves to for each caller, what
-``?scope``, ``?owner`` and ``?all`` address), status codes, error ids and
-response shapes are the subject. Each request authenticates as in token mode
+``?scope`` and ``?owner`` address), status codes, error ids and response
+shapes are the subject. Each request authenticates as in token mode
 (the ``callers`` fixture).
 """
 
@@ -64,10 +64,10 @@ class FakeStore:
             key=lambda r: -r.version,
         )
 
-    def list_skills(self, *, person, everyone=False, scope=None):
+    def list_skills(self, *, owner=None, scope=None):
         latest: dict[tuple[str, str, str | None], SkillRecord] = {}
         for r in self.rows:
-            if r.scope == PERSONAL and not everyone and r.owner != person:
+            if owner is not None and (r.scope, r.owner) != (PERSONAL, owner):
                 continue
             if scope is not None and r.scope != scope:
                 continue
@@ -286,19 +286,29 @@ def test_push_refuses_a_secret_naming_file_and_line(as_, store):
 # --------------------------------------------------------------------------
 
 
-def test_a_list_shows_builtin_instance_and_the_callers_own(as_, store):
+def test_every_member_lists_every_scope(as_, store):
     _seed_ibmi_everywhere(store)
-    rows = as_(ALICE).get("/skills").json()
-    assert [(s["name"], s["scope"], s["owner"], s["builtin"]) for s in rows] == [
+    everything = [
         ("ibmi", "personal", "alice", False),
+        ("ibmi", "personal", "bob", False),
         ("ibmi", "instance", None, False),
         ("ibmi", "builtin", None, True),
     ]
-    carol = as_(CAROL).get("/skills").json()
-    assert [s["scope"] for s in carol] == ["instance", "builtin"]
+    for caller in (ALICE, CAROL, ADMIN):
+        rows = as_(caller).get("/skills").json()
+        assert [
+            (s["name"], s["scope"], s["owner"], s["builtin"]) for s in rows
+        ] == everything
 
-    instance = as_(ALICE).get("/skills", params={"scope": "instance"}).json()
+    carol = as_(CAROL)
+    instance = carol.get("/skills", params={"scope": "instance"}).json()
     assert [s["scope"] for s in instance] == ["instance"]
+    personal = carol.get("/skills", params={"scope": "personal"}).json()
+    assert [s["owner"] for s in personal] == ["alice", "bob"]
+    bobs = carol.get("/skills", params={"owner": "bob"}).json()
+    assert [(s["scope"], s["owner"]) for s in bobs] == [("personal", "bob")]
+    wrong = carol.get("/skills", params={"owner": "bob", "scope": "instance"})
+    assert (wrong.status_code, wrong.json()["error_id"]) == (422, "invalid_request")
 
 
 @pytest.mark.parametrize(
@@ -349,48 +359,55 @@ def test_get_versions_and_files(as_, store):
     )
 
 
-def test_another_persons_skill_is_404_to_a_member_never_403(as_, store):
+def test_a_bare_name_never_reaches_another_members_skill(as_, store):
     push(as_(BOB))
+    alice = as_(ALICE)
     for resp in (
-        as_(ALICE).get("/skills/ops-runbook"),
-        as_(ALICE).get("/skills/ops-runbook", params={"scope": "personal"}),
-        as_(ALICE).delete("/skills/ops-runbook"),
+        alice.get("/skills/ops-runbook"),
+        alice.get("/skills/ops-runbook", params={"scope": "personal"}),
+        alice.delete("/skills/ops-runbook"),
     ):
         assert resp.status_code == 404
         assert resp.json()["error_id"] == "skill_not_found"
-        assert "bob" not in resp.json()["detail"]
-    assert as_(ALICE).get("/skills").json() == []
 
 
-def test_owner_and_all_need_an_admin(as_, store):
+def test_any_member_reads_another_members_skill_by_owner(as_, store):
     _seed_ibmi_everywhere(store)
-    alice = as_(ALICE)
-    for resp in (
-        alice.get("/skills", params={"all": "true"}),
-        alice.get("/skills", params={"owner": "bob"}),
-        alice.get("/skills/ibmi", params={"owner": "bob"}),
-        alice.delete("/skills/ibmi", params={"owner": "bob"}),
-    ):
-        assert resp.status_code == 403
-        assert resp.json()["error_id"] == "admin_required"
+    for caller in (CAROL, ADMIN):
+        got = as_(caller).get(
+            "/skills/ibmi", params={"scope": "personal", "owner": "bob"}
+        )
+        assert got.status_code == 200, got.text
+        body = got.json()
+        assert (body["owner"], body["description"], body["versions"]) == (
+            "bob",
+            "Bob.",
+            [1],
+        )
+    files = as_(CAROL).get("/skills/ibmi", params={"owner": "bob", "files": "true"})
+    assert files.json()["files"] == {"SKILL.md": IBMI_MD.format(who="Bob")}
 
-    admin = as_(ADMIN)
-    everyone = admin.get("/skills", params={"all": "true"}).json()
-    assert [(s["scope"], s["owner"]) for s in everyone] == [
-        ("personal", "alice"),
-        ("personal", "bob"),
-        ("instance", None),
-        ("builtin", None),
-    ]
-    bobs = admin.get("/skills", params={"owner": "bob"}).json()
-    assert [(s["scope"], s["owner"]) for s in bobs] == [("personal", "bob")]
-    got = admin.get("/skills/ibmi", params={"owner": "bob"}).json()
-    assert (got["owner"], got["description"]) == ("bob", "Bob.")
-    wrong = admin.get("/skills/ibmi", params={"owner": "bob", "scope": "instance"})
+    wrong = as_(CAROL).get("/skills/ibmi", params={"owner": "bob", "scope": "instance"})
     assert (wrong.status_code, wrong.json()["error_id"]) == (422, "invalid_request")
-    missing = admin.get("/skills/ibmi", params={"owner": "carol"})
+    missing = as_(CAROL).get("/skills/ibmi", params={"owner": "carol"})
     assert missing.status_code == 404
     assert missing.json()["detail"] == "Skill 'ibmi' (personal: carol) not found"
+
+
+def test_only_the_owner_or_an_admin_deletes_a_personal_skill(as_, store):
+    _seed_ibmi_everywhere(store)
+    refused = as_(CAROL).delete("/skills/ibmi", params={"owner": "bob"})
+    assert refused.status_code == 403
+    assert refused.json() == {
+        "detail": "Skill 'ibmi' (personal: bob) — only its owner or an admin can "
+        "delete it.",
+        "error_id": "not_skill_owner",
+    }
+    assert store.versions("ibmi", scope="personal", owner="bob") == [1]
+
+    # Naming yourself as the owner is your own skill.
+    assert as_(BOB).delete("/skills/ibmi", params={"owner": "bob"}).status_code == 204
+    assert store.versions("ibmi", scope="personal", owner="bob") == []
 
 
 # --------------------------------------------------------------------------

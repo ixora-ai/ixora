@@ -99,7 +99,7 @@ class TestVersions:
                 scope="instance",
                 pushed_by="admin",
             )
-        assert store.list_skills(person="alice", everyone=True) == []
+        assert store.list_skills() == []
 
 
 class TestScopes:
@@ -115,7 +115,7 @@ class TestScopes:
     def test_one_name_lives_in_every_namespace(self, bound_engine: Engine) -> None:
         store = SkillsStore(engine=bound_engine)
         self._ibmi_everywhere(store)
-        everyone = store.list_skills(person=None, everyone=True)
+        everyone = store.list_skills()
         assert [(r.scope, r.owner, r.version) for r in everyone] == [
             ("personal", "alice", 1),
             ("personal", "bob", 1),
@@ -158,23 +158,19 @@ class TestScopes:
         fallback = ("builtin", None) if expected[0] == "instance" else expected
         assert store.resolve("ibmi", person=person) == fallback
 
-    def test_a_list_shows_the_callers_own_and_everything_shared(
-        self, bound_engine: Engine
-    ) -> None:
+    def test_a_list_filters_by_scope_or_owner(self, bound_engine: Engine) -> None:
         store = SkillsStore(engine=bound_engine)
         self._ibmi_everywhere(store)
         store.push(_bundle(IBMI_MD.format(who="Alice v2")), **_alice())
         assert [
-            (r.scope, r.owner, r.version) for r in store.list_skills(person="alice")
-        ] == [("personal", "alice", 2), ("instance", None, 1), ("builtin", None, 1)]
-        assert [r.scope for r in store.list_skills(person="carol")] == [
-            "instance",
-            "builtin",
+            (r.scope, r.owner, r.version) for r in store.list_skills(owner="alice")
+        ] == [("personal", "alice", 2)]
+        assert [r.scope for r in store.list_skills(owner="carol")] == []
+        assert [r.owner for r in store.list_skills(scope="personal")] == [
+            "alice",
+            "bob",
         ]
-        assert [
-            r.owner
-            for r in store.list_skills(person="alice", everyone=True, scope="personal")
-        ] == ["alice", "bob"]
+        assert [r.scope for r in store.list_skills(scope="builtin")] == ["builtin"]
 
     def test_delete_removes_one_namespace(self, bound_engine: Engine) -> None:
         store = SkillsStore(engine=bound_engine)
@@ -403,7 +399,7 @@ class TestBuiltin:
         folder.mkdir()
         (folder / "SKILL.md").write_text(SKILL_MD + "\nBuiltin.\n")
         assert store.seed_builtin(tmp_path) == 1
-        assert [r.scope for r in store.list_skills(person="alice")] == [
+        assert [r.scope for r in store.list_skills()] == [
             "personal",
             "instance",
             "builtin",
@@ -415,6 +411,6 @@ class TestBuiltin:
 
         store = SkillsStore(engine=bound_engine)
         assert store.seed_builtin(SKILLS_DIR) >= 1
-        listed = store.list_skills(person=None)
+        listed = store.list_skills()
         assert {"ibmi", "sysadmin"} <= {r.name for r in listed}
         assert all(r.builtin for r in listed)
