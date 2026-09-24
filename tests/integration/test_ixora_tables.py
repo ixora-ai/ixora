@@ -4,7 +4,8 @@
 column added after a table's first release is added by an idempotent
 ``ALTER TABLE … ADD COLUMN IF NOT EXISTS`` (and its index by ``CREATE INDEX IF
 NOT EXISTS``). Here the test database is put back into the older shape — no
-``agent_bindings.surface``, no ``connections.is_default``, none of the
+``agent_bindings.surface`` or ``allow_override``, no
+``connections.is_default``, none of the
 principals' sign-in columns, the ``access_tokens`` table sign-in keys
 replaced, and toolkits with a ``shared`` flag and one name per instance
 instead of scopes — with rows in it, and boot's call must bring it current
@@ -69,6 +70,7 @@ def older_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
             )
         )
         tx.execute(text("ALTER TABLE ixora.agent_bindings DROP COLUMN surface"))
+        tx.execute(text("ALTER TABLE ixora.agent_bindings DROP COLUMN allow_override"))
         # Drops the partial unique index on it too.
         tx.execute(text("ALTER TABLE ixora.connections DROP COLUMN is_default"))
         for column in ("password_hash", "activated_at", "created_by"):
@@ -85,6 +87,7 @@ def older_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
 def test_late_columns_are_added_in_place(older_schema: Engine) -> None:
     assert "is_default" not in _columns(older_schema, "connections")
     assert "surface" not in _columns(older_schema, "agent_bindings")
+    assert "allow_override" not in _columns(older_schema, "agent_bindings")
 
     ensure_ixora_tables(older_schema)
     ensure_ixora_tables(older_schema)  # idempotent
@@ -102,8 +105,12 @@ def test_late_columns_are_added_in_place(older_schema: Engine) -> None:
             select(connections.c.name, connections.c.is_default)
         ).all() == [("adam@acmedev", False)]
         assert db.execute(
-            select(agent_bindings.c.slot, agent_bindings.c.surface)
-        ).all() == [("inspect", None)]
+            select(
+                agent_bindings.c.slot,
+                agent_bindings.c.surface,
+                agent_bindings.c.allow_override,
+            )
+        ).all() == [("inspect", None, False)]
     [index] = [
         i
         for i in inspect(older_schema).get_indexes("connections", schema="ixora")

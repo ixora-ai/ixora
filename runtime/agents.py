@@ -291,6 +291,19 @@ def definition_surface(config: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def personal_toolkits(dependencies: Any) -> list[str]:
+    """The personal toolkits a config's ``dependencies`` use (its compiled
+    ``toolkits`` marker), by name. While it uses any, a binding's override
+    does not apply: a caller's IBM i data would reach a host only the
+    toolkit's owner approved."""
+    refs = dependencies.get("toolkits") if isinstance(dependencies, Mapping) else None
+    return [
+        str(ref.get("name"))
+        for ref in (refs if isinstance(refs, list) else [])
+        if isinstance(ref, Mapping) and ref.get("scope") == "personal"
+    ]
+
+
 def _stamped(agent: Any, key: str) -> str | None:
     """A load stamp: only an agent carries one. The load hook finishes agent
     loads only, so a stored team's ``dependencies`` are its config's, as

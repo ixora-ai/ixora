@@ -28,6 +28,14 @@ A slot no binding fills runs on the *caller's* default connection when the
 agent is covered for them (:func:`runtime.agents.covered`): code-defined, or
 applied by them. :meth:`BindingsService.for_caller` shows an agent's slots as
 one caller would run them. Scheduled runs use bindings only.
+
+A binding may allow *override*: a person who runs the agent uses their own
+default connection instead of the binding's, when they have one. Service
+accounts and schedules always use the binding, and so does everyone while the
+agent's current config uses a personal toolkit (a caller's IBM i data would
+reach a host only the toolkit's owner approved), which is why bind refuses
+override then. Override is part of the binding: when the binding lapses, so
+does the override.
 """
 
 from __future__ import annotations
@@ -53,7 +61,13 @@ from connections.service import (
 )
 from db.engine import get_engine
 from db.tables import agent_bindings, agent_wiring, connections
-from runtime.agents import StoredAgent, code_components, covered, stored_agent
+from runtime.agents import (
+    StoredAgent,
+    code_components,
+    covered,
+    personal_toolkits,
+    stored_agent,
+)
 from vault.errors import VaultError
 
 logger = logging.getLogger(__name__)
@@ -74,6 +88,11 @@ class NotAnIbmiAgent(ValueError):
 
 class InvalidBinding(ValueError):
     """An assignment names no slot the agent declares, or is ambiguous (HTTP 400)."""
+
+
+class OverrideRefused(ValueError):
+    """The agent's current config uses a personal toolkit, so its bindings
+    cannot allow override (HTTP 400)."""
 
 
 class NotConnectionOwner(PermissionError):
@@ -101,11 +120,12 @@ class Slot:
 
 @dataclass(frozen=True)
 class Binding:
-    """A binding row: its connection and the surface its owner consented to
-    (``None`` for a code component)."""
+    """A binding row: its connection, the surface its owner consented to
+    (``None`` for a code component), and whether it allows override."""
 
     connection_id: UUID
     surface: str | None
+    allow_override: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +156,11 @@ class CallerWiring:
     # The caller's default may fill unbound slots: code agent, or theirs.
     covered: bool
     default: Connection | None
+    # The bound slots whose binding allows override.
+    override: frozenset[str] = frozenset()
+    # A binding allows override, but the current config uses a personal
+    # toolkit: every caller runs on the binding.
+    override_ignored: bool = False
 
     @property
     def unbound(self) -> list[str]:
@@ -155,12 +180,14 @@ class CallerWiring:
 @dataclass(frozen=True)
 class _Definition:
     """What bindings are checked against: the slots, the stored surface
-    (``None`` for a code component), and who applied the current version."""
+    (``None`` for a code component), who applied the current version, and
+    the personal toolkits it uses."""
 
     slots: list[Slot]
     surface: str | None
     code: bool
     applied_by: str | None
+    personal_toolkits: list[str]
 
 
 def bind_command(agent_id: str, slots: Sequence[str], unbound: Sequence[str]) -> str:
@@ -235,7 +262,9 @@ class BindingsService:
         if code:
             carries = any(component.carries_ibmi for component in code)
             slots = [Slot(DEFAULT_SLOT, None, {})] if carries else []
-            return _Definition(slots, None, code=True, applied_by=None)
+            return _Definition(
+                slots, None, code=True, applied_by=None, personal_toolkits=[]
+            )
         stored = stored_agent(agent_id)
         if stored is None:
             return None
@@ -244,6 +273,7 @@ class BindingsService:
             stored.surface,
             code=False,
             applied_by=stored.applied_by,
+            personal_toolkits=personal_toolkits(stored.config.get("dependencies")),
         )
 
     def slots(self, agent_id: str) -> list[Slot] | None:
@@ -257,20 +287,20 @@ class BindingsService:
             agent_bindings.c.slot,
             agent_bindings.c.connection_id,
             agent_bindings.c.surface,
+            agent_bindings.c.allow_override,
         ).where(agent_bindings.c.agent_id == agent_id)
         with self._db().connect() as db:
             return {
-                slot: Binding(connection_id, surface)
-                for slot, connection_id, surface in db.execute(query)
+                slot: Binding(connection_id, surface, allow_override)
+                for slot, connection_id, surface, allow_override in db.execute(query)
             }
 
     def binding(self, agent_id: str, slot: str) -> Binding | None:
         return self.rows(agent_id).get(slot)
 
     def _bound(
-        self, agent_id: str, definition: _Definition
+        self, rows: Mapping[str, Binding], definition: _Definition
     ) -> dict[str, Connection | None]:
-        rows = self.rows(agent_id)
         connections = get_connections_service()
         return {
             slot.name: (
@@ -287,20 +317,25 @@ class BindingsService:
         order; ``None`` when unbound or its binding no longer covers the
         agent's surface."""
         definition = self._definition(agent_id)
-        return {} if definition is None else self._bound(agent_id, definition)
+        return (
+            {} if definition is None else self._bound(self.rows(agent_id), definition)
+        )
 
     def for_caller(
         self, agent_id: str, caller: Principal | None
     ) -> CallerWiring | None:
         """The agent's slots as ``caller`` would run its current version:
-        each bound slot on its binding, each unbound one on the caller's
-        default connection when the agent is covered for them. ``caller`` is
-        ``None`` for a scheduled run, which uses bindings only. ``None`` when
-        no agent has this id."""
+        each bound slot on its binding (on the caller's default connection
+        instead when the binding allows override, the caller is a person with
+        a default, and the version uses no personal toolkit), each unbound one
+        on the caller's default when the agent is covered for them. ``caller``
+        is ``None`` for a scheduled run, which uses bindings only. ``None``
+        when no agent has this id."""
         definition = self._definition(agent_id)
         if definition is None:
             return None
-        bound = self._bound(agent_id, definition)
+        rows = self.rows(agent_id)
+        bound = self._bound(rows, definition)
         default = None if caller is None else get_connections_service().default(caller)
         is_covered = covered(
             definition.code,
@@ -312,18 +347,35 @@ class BindingsService:
             if default is not None and is_covered
             else None
         )
-        effective: dict[str, Effective | None] = {
-            slot: Effective(connection, "binding")
-            if connection is not None
-            else fallback
+        override = frozenset(
+            slot
             for slot, connection in bound.items()
-        }
+            if connection is not None and rows[slot].allow_override
+        )
+        overriding = (
+            Effective(default, "default")
+            if default is not None
+            and caller is not None
+            and caller.via is None
+            and not definition.personal_toolkits
+            else None
+        )
+        effective: dict[str, Effective | None] = {}
+        for slot, connection in bound.items():
+            if connection is None:
+                effective[slot] = fallback
+            elif slot in override and overriding is not None:
+                effective[slot] = overriding
+            else:
+                effective[slot] = Effective(connection, "binding")
         return CallerWiring(
             slots=definition.slots,
             bound=bound,
             effective=effective,
             covered=is_covered,
             default=default,
+            override=override,
+            override_ignored=bool(override) and bool(definition.personal_toolkits),
         )
 
     def bind(
@@ -331,13 +383,17 @@ class BindingsService:
         principal: Principal,
         agent_id: str,
         assignments: Mapping[str | None, str],
+        *,
+        allow_override: bool = False,
     ) -> BindResult:
-        """Bind each assigned slot to a connection ``principal`` owns.
+        """Bind each assigned slot to a connection ``principal`` owns, allowing
+        override on each or on none (binding again without it turns it off).
 
         A key of ``None`` (or ``""``) names the only slot of a single-slot
         agent. A slot another principal's connection fills is refused unless
-        ``principal`` is an admin. Bindings of slots the agent no longer
-        declares are dropped. Authority findings are
+        ``principal`` is an admin. Override is refused while the agent's
+        current config uses a personal toolkit. Bindings of slots the agent no
+        longer declares are dropped. Authority findings are
         :func:`runtime.authority.check_slots`' job (it is async).
         """
         definition = self._definition(agent_id)
@@ -351,6 +407,14 @@ class BindingsService:
         if not assignments:
             raise InvalidBinding(
                 f"Name a connection: {bind_command(agent_id, names, names)}"
+            )
+        if allow_override and definition.personal_toolkits:
+            noun = "toolkit" if len(definition.personal_toolkits) == 1 else "toolkits"
+            raise OverrideRefused(
+                f"{agent_id} uses the personal {noun} "
+                f"{', '.join(definition.personal_toolkits)}, so its bindings cannot "
+                "allow override: a caller's IBM i data would reach a host only the "
+                "toolkit's owner approved. Bind without override."
             )
 
         chosen: dict[str, Connection] = {}
@@ -396,6 +460,7 @@ class BindingsService:
                     slot=slot,
                     connection_id=connection.id,
                     surface=definition.surface,
+                    allow_override=allow_override,
                     bound_by=principal.id,
                 )
                 db.execute(
@@ -407,6 +472,7 @@ class BindingsService:
                         set_={
                             "connection_id": upsert.excluded.connection_id,
                             "surface": upsert.excluded.surface,
+                            "allow_override": upsert.excluded.allow_override,
                             "bound_by": upsert.excluded.bound_by,
                             "bound_at": func.now(),
                         },

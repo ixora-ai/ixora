@@ -40,6 +40,7 @@ from runtime.bindings import (
     InvalidBinding,
     NotAnIbmiAgent,
     NotConnectionOwner,
+    OverrideRefused,
     Slot,
     SlotHeld,
 )
@@ -117,6 +118,11 @@ class _Bindings:
         # The connection bind puts in each assigned slot.
         self.bind_to: Connection = INSPECT
         self.bind_calls: list[tuple[Principal, str, Mapping[str | None, str]]] = []
+        # allow_override of each bind call, and the bound slots allowing it.
+        self.allow_override_calls: list[bool] = []
+        self.overridable: dict[str, set[str]] = {}
+        # Agents whose current version uses a personal toolkit.
+        self.override_ignored: set[str] = set()
         self.checked: list[tuple[str, list[str]]] = []
         self.checked_requires: dict[str, Mapping[str, Any]] = {}
 
@@ -148,18 +154,31 @@ class _Bindings:
             },
             covered=covered,
             default=default,
+            override=frozenset(self.overridable.get(agent_id, set())),
+            override_ignored=agent_id in self.override_ignored,
         )
 
     def bind(
-        self, principal: Principal, agent_id: str, assignments: Mapping[str | None, str]
+        self,
+        principal: Principal,
+        agent_id: str,
+        assignments: Mapping[str | None, str],
+        *,
+        allow_override: bool = False,
     ) -> BindResult:
         self.bind_calls.append((principal, agent_id, dict(assignments)))
+        self.allow_override_calls.append(allow_override)
         if self.bind_error is not None:
             raise self.bind_error
         slots = self.slots(agent_id) or []
         assigned = [key or slots[0].name for key in assignments]
+        overridable = self.overridable.setdefault(agent_id, set())
         for slot in assigned:
             self.bound.setdefault(agent_id, {})[slot] = self.bind_to
+            if allow_override:
+                overridable.add(slot)
+            else:
+                overridable.discard(slot)
         return BindResult(slots, assigned)
 
     def targets(
@@ -461,6 +480,11 @@ def test_an_empty_key_names_the_only_slot(
         (NotConnectionOwner("belongs to eve"), 403, "connection_not_owned"),
         (NotAnIbmiAgent("no IBM i tools"), 400, "not_an_ibmi_agent"),
         (InvalidBinding("no profile 'x'"), 400, "unknown_slot"),
+        (
+            OverrideRefused("order-holds uses the personal toolkit github"),
+            400,
+            "override_personal_toolkit",
+        ),
     ],
 )
 def test_bind_errors_map_to_http(
@@ -495,6 +519,34 @@ def test_a_slot_another_principal_holds_is_409(
         "error_id": "profile_bound",
         "owner": "eve",
     }
+
+
+def test_bind_allows_override_only_when_asked(
+    client: TestClient, bindings: _Bindings
+) -> None:
+    """Each row says whether its binding allows override; binding again
+    without the flag turns it off."""
+    body = client.put(
+        "/agents/order-holds/bindings",
+        json={
+            "bindings": {"inspect": "ohinspect@acmedev", "release": "x"},
+            "allow_override": True,
+        },
+    ).json()
+    assert [(r["slot"], r["allow_override"]) for r in body["bindings"]] == [
+        ("inspect", True),
+        ("release", True),
+    ]
+
+    body = client.put(
+        "/agents/order-holds/bindings",
+        json={"bindings": {"inspect": "ohinspect@acmedev"}},
+    ).json()
+    assert [(r["slot"], r["allow_override"]) for r in body["bindings"]] == [
+        ("inspect", False),
+        ("release", True),
+    ]
+    assert bindings.allow_override_calls == [True, False]
 
 
 @pytest.mark.parametrize("body", [{"bindings": {}}, {"bindings": {"a": "b"}, "x": 1}])
@@ -776,6 +828,33 @@ def test_runtime_view_of_a_code_agent(
     assert (view["runnable"], view["schedulable"]) == (True, False)
     assert view["profiles"][0]["effective"]["via"] == "default"
     assert view["unbound"] == ["default"]
+
+
+@pytest.mark.parametrize(
+    ("principal", "can_bind"), [(ADAM, True), (EVE, False), (ADMIN, True)]
+)
+def test_runtime_view_says_who_may_bind_and_whether_override_is_ignored(
+    client: TestClient,
+    bindings: _Bindings,
+    callers: Callers,
+    principal: Principal,
+    can_bind: bool,
+) -> None:
+    """order-holds is adam's: he or an admin binds it. Its binding allows
+    override, but its current version uses a personal toolkit."""
+    bindings.bound["order-holds"] = {"inspect": INSPECT}
+    bindings.overridable["order-holds"] = {"inspect"}
+    bindings.override_ignored.add("order-holds")
+    _call_as(client, callers, principal)
+
+    view = client.get("/agents/order-holds/runtime").json()
+
+    assert view["can_bind"] is can_bind
+    assert view["override_ignored"] is True
+    assert [(p["slot"], p["allow_override"]) for p in view["profiles"]] == [
+        ("inspect", True),
+        ("release", False),
+    ]
 
 
 def test_a_fully_bound_agent_is_runnable_and_schedulable(

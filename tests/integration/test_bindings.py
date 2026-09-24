@@ -9,6 +9,7 @@ components, or code-defined agents registered the way ``app.factory`` does.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -47,6 +48,7 @@ from runtime.bindings import (
     InvalidBinding,
     NotAnIbmiAgent,
     NotConnectionOwner,
+    OverrideRefused,
     Slot,
     SlotHeld,
     unbound_slots,
@@ -763,3 +765,120 @@ def test_a_call_runs_on_its_callers_default_end_to_end(
     finally:
         current_principal.reset(token)
     assert opened == [world.inspect]
+
+
+# ---------------------------------------------------------------------------
+# Override: each person runs a bound slot on their own default
+# ---------------------------------------------------------------------------
+
+# A personal toolkit in a compiled ``dependencies.toolkits`` marker.
+GITHUB = {
+    "id": str(uuid4()),
+    "name": "github",
+    "scope": "personal",
+    "owner": "adam",
+    "include_tools": None,
+    "exclude_tools": [],
+    "confirm": [],
+}
+
+
+def _overrides(service: BindingsService, agent_id: str) -> dict[str, bool]:
+    return {slot: row.allow_override for slot, row in service.rows(agent_id).items()}
+
+
+def test_binding_again_without_override_turns_it_off(world: SimpleNamespace) -> None:
+    service = world.service
+    service.bind(
+        world.adam,
+        "order-holds",
+        {"inspect": "ohinspect@acmedev", "release": "ohrelease@acmedev"},
+        allow_override=True,
+    )
+    assert _overrides(service, "order-holds") == {"inspect": True, "release": True}
+
+    # Only the slots in the request change.
+    service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    assert _overrides(service, "order-holds") == {"inspect": False, "release": True}
+
+
+def test_override_is_refused_while_a_personal_toolkit_is_used(
+    world: SimpleNamespace, agno_db: Any
+) -> None:
+    config = {
+        **world.manifest_config,
+        "dependencies": {"ibmi_profiles": PROFILES, "toolkits": [GITHUB]},
+    }
+    _publish(agno_db, config)
+
+    with pytest.raises(OverrideRefused) as info:
+        world.service.bind(
+            world.adam,
+            "order-holds",
+            {"inspect": "ohinspect@acmedev"},
+            allow_override=True,
+        )
+    assert str(info.value) == (
+        "order-holds uses the personal toolkit github, so its bindings cannot "
+        "allow override: a caller's IBM i data would reach a host only the "
+        "toolkit's owner approved. Bind without override."
+    )
+    assert world.service.rows("order-holds") == {}
+
+    world.service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
+    assert _overrides(world.service, "order-holds") == {"inspect": False}
+
+
+def test_each_caller_sees_what_override_runs_them_on(
+    world: SimpleNamespace, agno_db: Any, bound_engine: Engine
+) -> None:
+    service = world.service
+    service.bind(
+        world.adam, "order-holds", {"inspect": "ohinspect@acmedev"}, allow_override=True
+    )
+    _make_default(bound_engine, world.eves)
+
+    # eve did not apply order-holds; override runs her on her own default.
+    eves = service.for_caller("order-holds", world.eve)
+    assert eves is not None
+    assert _effective(eves) == {"inspect": ("eve@acmedev", "default"), "release": None}
+    assert (eves.override, eves.override_ignored) == ({"inspect"}, False)
+
+    # No default, a service account, a schedule: the binding.
+    for caller in (world.admin, replace(world.eve, via="sa:eve-ci"), None):
+        view = service.for_caller("order-holds", caller)
+        assert view is not None
+        assert _effective(view)["inspect"] == ("ohinspect@acmedev", "binding")
+
+    # Someone else's apply changes the surface: the binding lapses, and its
+    # override with it. eve's default does not fill the slot.
+    widened = {**world.manifest_config, "tools": [*IBMI_TOOLS, {"name": "run_cl"}]}
+    _publish(agno_db, widened)
+    eves = service.for_caller("order-holds", world.eve)
+    assert eves is not None
+    assert _effective(eves)["inspect"] is None
+    assert eves.override == frozenset()
+
+
+def test_a_personal_toolkit_the_binder_adds_later_ignores_the_override(
+    world: SimpleNamespace, agno_db: Any, bound_engine: Engine
+) -> None:
+    service = world.service
+    service.bind(
+        world.adam, "order-holds", {"inspect": "ohinspect@acmedev"}, allow_override=True
+    )
+    _make_default(bound_engine, world.eves)
+    config = _applied_by(
+        {
+            **world.manifest_config,
+            "dependencies": {"ibmi_profiles": PROFILES, "toolkits": [GITHUB]},
+        },
+        "adam",
+    )
+    _publish(agno_db, config)
+    service.reconfirm(world.adam, "order-holds", definition_surface(config))
+
+    eves = service.for_caller("order-holds", world.eve)
+    assert eves is not None
+    assert _effective(eves)["inspect"] == ("ohinspect@acmedev", "binding")
+    assert (eves.override, eves.override_ignored) == ({"inspect"}, True)

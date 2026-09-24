@@ -15,13 +15,18 @@ The slot then runs on, in order:
    connection's owner bound — not another version (a pinned run, a team
    pinning an older member, a run that started before an apply) — and a code
    component's id must not also name a stored component, which could
-   otherwise run its own tools on the code component's binding;
+   otherwise run its own tools on the code component's binding. When that
+   binding allows override, the caller is a person (not a schedule, not a
+   service account) with a default connection, and the running config uses
+   no personal toolkit, the **caller's default** runs it instead;
 2. else the **caller's default connection**, when the agent is covered for
    the caller (:func:`runtime.agents.covered`): code-defined, or the version
    that runs was applied by them;
 3. else nothing: the call is refused, naming the fixes that apply.
 
-A binding on a connection whose owner is disabled refuses the call
+A binding that no longer covers the object that calls takes its override
+with it: the slot is unbound (rule 2 or 3), never the caller's default by
+override. A binding on a connection whose owner is disabled refuses the call
 (:class:`ConnectionOwnerDisabled`) until the slot is bound again.
 
 The caller is the request's principal (:data:`auth.context.current_principal`,
@@ -64,6 +69,7 @@ from runtime.agents import (
     covered,
     loaded_author,
     loaded_surface,
+    personal_toolkits,
     stored_component_exists,
 )
 from runtime.bindings import (
@@ -228,7 +234,8 @@ def resolve_target(
     user_id: str | None = None,
 ) -> Resolved:
     """The connection the slot ``tool_name`` runs under on ``agent`` resolves
-    to for the run's caller (``user_id``): its binding, else their default.
+    to for the run's caller (``user_id``): its binding (their default when it
+    allows override), else their default.
 
     Raises :class:`NoProfile` when the tool has no slot on the agent,
     :class:`ShadowedAgent` when a stored component shares a code component's
@@ -255,6 +262,17 @@ def resolve_target(
     via: Via
     if binding is not None and not stale:
         connection_id, via = binding.connection_id, "binding"
+        if binding.allow_override and not personal_toolkits(
+            getattr(agent, "dependencies", None)
+        ):
+            caller = run_caller(user_id)
+            default = (
+                get_connections_service().default(caller)
+                if caller is not None and caller.via is None
+                else None
+            )
+            if default is not None:
+                connection_id, via = default.id, "default"
     else:
         caller = run_caller(user_id)
         default = None if caller is None else get_connections_service().default(caller)

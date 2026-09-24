@@ -215,6 +215,9 @@ agent_bindings = Table(
     # The stored agent's definition surface the binding's owner consented to
     # (runtime.agents.definition_surface); null for a code component.
     Column("surface", Text),
+    # Override: a person who runs the agent uses their own default connection
+    # instead, when they have one (runtime.resolve).
+    Column("allow_override", Boolean, nullable=False, server_default=false()),
     Column("bound_by", ForeignKey(principals.c.id)),
     Column(
         "bound_at", DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -295,6 +298,7 @@ _LATE_COLUMNS = (
     principals.c.created_by,
     vault_audit.c.via,
     toolkits.c.scope,
+    agent_bindings.c.allow_override,
 )
 _LATE_INDEXES = (
     connections_owner_default,

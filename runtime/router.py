@@ -6,17 +6,21 @@ it (:mod:`runtime.bindings`). Only the agent's owner or an admin may set or
 clear (``{"model": null}``) its default model (:func:`runtime.agents.
 require_owner`): a code-defined agent's is admin-only.
 
-Each profile row shows its binding (``connection``) and what the slot runs on
-for the caller (``effective``: the binding, else the caller's default
-connection when the agent is theirs or code-defined). The runtime view adds
-``runnable`` (for the caller) and ``schedulable`` (every slot bound:
-scheduled runs use bindings only).
+Each profile row shows its binding (``connection``), whether that binding
+allows override (``allow_override``), and what the slot runs on for the caller
+(``effective``: the binding, or the caller's default connection by override
+or when the agent is theirs or code-defined). The runtime view adds
+``runnable`` (for the caller), ``schedulable`` (every slot bound: scheduled
+runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
+admin), and ``override_ignored`` (a personal toolkit keeps every caller on the
+binding).
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``connection_not_owned`` / ``not_agent_owner`` (403), ``unknown_slot`` /
-``not_an_ibmi_agent`` / ``model_not_in_catalog`` / ``model_unavailable``
-(400), ``profile_bound`` (409, with ``owner``) for a slot another principal's
-connection fills, and ``model_not_overridable`` (409) for a Studio agent.
+``not_an_ibmi_agent`` / ``override_personal_toolkit`` /
+``model_not_in_catalog`` / ``model_unavailable`` (400), ``profile_bound``
+(409, with ``owner``) for a slot another principal's connection fills, and
+``model_not_overridable`` (409) for a Studio agent.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ from runtime.bindings import (
     InvalidBinding,
     NotAnIbmiAgent,
     NotConnectionOwner,
+    OverrideRefused,
     SlotHeld,
     Via,
     bind_command,
@@ -80,10 +85,17 @@ class BindingRow(BaseModel):
     connection: Connection | None = Field(
         description="The connection bound to the slot, if a binding is in force."
     )
+    allow_override: bool = Field(
+        description=(
+            "The binding in force allows override: a person with a default "
+            "connection runs the slot on it instead."
+        )
+    )
     effective: EffectiveConnection | None = Field(
         description=(
-            "What the slot runs on for the caller: its binding, else their "
-            "default connection when the agent is theirs or code-defined."
+            "What the slot runs on for the caller: its binding (their default "
+            "connection when the binding allows override), else their default "
+            "when the agent is theirs or code-defined."
         )
     )
 
@@ -96,6 +108,13 @@ class BindRequest(BaseModel):
         description=(
             'Slot → connection name or id. The key "" names the only slot of a '
             "single-slot agent."
+        ),
+    )
+    allow_override: bool = Field(
+        default=False,
+        description=(
+            "Let a person with a default connection run these slots on it "
+            "instead. Binding without it turns override off for these slots."
         ),
     )
 
@@ -155,6 +174,15 @@ class RuntimeView(BaseModel):
     schedulable: bool = Field(
         description="Every slot is bound: scheduled runs use bindings only."
     )
+    can_bind: bool = Field(
+        description="The caller may bind the agent: its owner or an admin."
+    )
+    override_ignored: bool = Field(
+        description=(
+            "A binding allows override, but the current version uses a "
+            "personal toolkit, so every caller runs on the binding."
+        )
+    )
     model: ModelInfo
     schedules: list[ScheduleInfo]
 
@@ -201,6 +229,7 @@ def _rows(view: CallerWiring) -> list[BindingRow]:
             description=slot.description,
             requires=slot.requires,
             connection=view.bound.get(slot.name),
+            allow_override=slot.name in view.override,
             effective=(
                 None
                 if (effective := view.effective.get(slot.name)) is None
@@ -288,7 +317,13 @@ async def put_bindings(
         slot or None: ref for slot, ref in body.bindings.items()
     }
     try:
-        result = await run_in_threadpool(service.bind, principal, agent_id, assignments)
+        result = await run_in_threadpool(
+            service.bind,
+            principal,
+            agent_id,
+            assignments,
+            allow_override=body.allow_override,
+        )
     except AgentNotFound as exc:
         raise ApiError(404, "agent_not_found", str(exc)) from None
     except ConnectionNotFound as exc:
@@ -301,6 +336,8 @@ async def put_bindings(
         raise ApiError(400, "not_an_ibmi_agent", str(exc)) from None
     except InvalidBinding as exc:
         raise ApiError(400, "unknown_slot", str(exc)) from None
+    except OverrideRefused as exc:
+        raise ApiError(400, "override_personal_toolkit", str(exc)) from None
     targets, _ = await run_in_threadpool(service.targets, agent_id, result.assigned)
     findings = await check_slots(
         targets,
@@ -354,7 +391,7 @@ def put_model(
 
 @runtime_router.get("/agents/{agent_id}/runtime", response_model=RuntimeView)
 def get_runtime(
-    agent_id: str, principal: Principal = Depends(current_principal)
+    agent_id: str, request: Request, principal: Principal = Depends(current_principal)
 ) -> RuntimeView:
     """The agent's version, bindings (and what each slot runs on for the
     caller), resolved model, and schedules (J5)."""
@@ -365,6 +402,15 @@ def get_runtime(
         stored, name = definition, definition.name
     else:
         stored, name = None, definition[0].obj.name
+    try:
+        require_owner(
+            agent_id,
+            None if stored is None else stored.owner,
+            get_scoped_user_id(request),
+        )
+        can_bind = True
+    except NotAgentOwner:
+        can_bind = False
     source: Literal["manifest", "code", "stored"] = (
         "code" if stored is None else "manifest" if stored.from_manifest else "stored"
     )
@@ -383,6 +429,8 @@ def get_runtime(
         bind_command=_bind_command(agent_id, view),
         runnable=view.runnable,
         schedulable=view.schedulable,
+        can_bind=can_bind,
+        override_ignored=view.override_ignored,
         model=ModelInfo(id=model, rule=rule),
         schedules=_schedules(agent_id),
     )

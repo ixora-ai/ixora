@@ -1,6 +1,7 @@
 """Which slot a tool call runs under, and the connection that resolves to:
-the slot's binding, else the caller's default connection when the agent is
-covered for them, else a refusal naming the fixes."""
+the slot's binding (the caller's default when it allows override), else the
+caller's default connection when the agent is covered for them, else a
+refusal naming the fixes."""
 
 from __future__ import annotations
 
@@ -41,6 +42,8 @@ EVE = Principal(id=uuid4(), name="eve", role="member", is_admin=False)
 # adam's service account, and a schedule adam owns: each acts for adam.
 ADAM_SA = replace(ADAM, via="sa:ci-nightly")
 ADAM_SCHEDULED = replace(ADAM, via="__scheduler__")
+# bob did not apply order-holds.
+BOB = Principal(id=uuid4(), name="bob", role="member", is_admin=False)
 
 AGENT = Agent(
     id="order-holds",
@@ -444,3 +447,99 @@ def test_a_tool_without_a_slot_is_refused_before_any_lookup(
     assert "built-in IBM i tools are not available" in str(info.value)
     assert "Set tools.profile in its manifest" in str(info.value)
     assert wired[1].calls == []
+
+
+# ---------------------------------------------------------------------------
+# Override: a binding that lets each person run on their own default
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def overridable(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> tuple[UUID, _Connections]:
+    """order-holds' ``release`` slot is bound, allowing override."""
+    release, connections, _ = wired
+    bindings = _Bindings(
+        {("order-holds", "release"): Binding(release, "s1", allow_override=True)}
+    )
+    monkeypatch.setattr(resolve_mod, "get_bindings_service", lambda: bindings)
+    return release, connections
+
+
+def test_override_runs_a_person_on_their_own_default(
+    overridable: tuple[UUID, _Connections],
+) -> None:
+    _, connections = overridable
+    bobs = connections.defaults["bob"] = uuid4()
+    with _as(BOB):
+        resolved = resolve_target(AGENT, "release_hold", run_id="run-1", user_id="bob")
+    assert (resolved.target.connection_id, resolved.via) == (bobs, "default")
+    assert connections.calls == [(bobs, "order-holds", "run-1")]
+
+
+def test_override_without_a_default_runs_on_the_binding(
+    overridable: tuple[UUID, _Connections],
+) -> None:
+    release, connections = overridable
+    with _as(BOB):
+        resolved = resolve_target(AGENT, "release_hold", user_id="bob")
+    assert (resolved.target.connection_id, resolved.via) == (release, "binding")
+    assert connections.asked == ["bob"]
+
+
+@pytest.mark.parametrize(
+    ("caller", "user_id"),
+    [
+        (replace(BOB, via="__scheduler__"), "bob"),  # bob's schedule
+        (SCHEDULER_PRINCIPAL, "bob"),  # an unowned schedule
+        (replace(BOB, via="sa:bob-ci"), "sa:bob-ci"),  # bob's service account
+    ],
+)
+def test_schedules_and_service_accounts_always_use_the_binding(
+    overridable: tuple[UUID, _Connections], caller: Principal, user_id: str
+) -> None:
+    release, connections = overridable
+    connections.defaults["bob"] = uuid4()
+    with _as(caller):
+        resolved = resolve_target(AGENT, "release_hold", user_id=user_id)
+    assert (resolved.target.connection_id, resolved.via) == (release, "binding")
+    assert connections.asked == []
+
+
+def test_a_personal_toolkit_keeps_every_caller_on_the_binding(
+    overridable: tuple[UUID, _Connections],
+) -> None:
+    """The running config's toolkits decide: a personal one would carry
+    bob's IBM i data to a host only its owner approved; an instance one does
+    not stop the override."""
+    release, connections = overridable
+    bobs = connections.defaults["bob"] = uuid4()
+
+    def using(scope: str) -> Agent:
+        toolkit = {"id": "t1", "name": "github", "scope": scope, "owner": "adam"}
+        return Agent(
+            id="order-holds",
+            dependencies={**AGENT.dependencies, "toolkits": [toolkit]},
+        )
+
+    with _as(BOB):
+        personal = resolve_target(using("personal"), "release_hold", user_id="bob")
+        instance = resolve_target(using("instance"), "release_hold", user_id="bob")
+    assert (personal.target.connection_id, personal.via) == (release, "binding")
+    assert (instance.target.connection_id, instance.via) == (bobs, "default")
+
+
+def test_a_lapsed_binding_takes_its_override_with_it(
+    overridable: tuple[UUID, _Connections],
+) -> None:
+    """Another surface runs: the slot is unbound, and bob's default never
+    fills it (bob did not apply the agent)."""
+    _, connections = overridable
+    connections.defaults["bob"] = uuid4()
+    newer = Agent(
+        id="order-holds", dependencies={**AGENT.dependencies, SURFACE_KEY: "s2"}
+    )
+    with _as(BOB), pytest.raises(UnboundProfile, match="bound to another definition"):
+        resolve_target(newer, "release_hold", user_id="bob")
+    assert connections.calls == []
