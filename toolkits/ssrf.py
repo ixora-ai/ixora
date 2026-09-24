@@ -12,12 +12,18 @@ that IPv4 address is. An admin's toolkit may use any http(s) URL.
 The check runs on add, update, test, and again when a run connects. DNS can
 still change between the check and the connect (rebinding): see
 ``docs/toolkits.md``.
+
+A model provider's URL (:mod:`providers.service`) follows the admin rule, but
+with ``refuse_link_local``: no address its host resolves to may be link-local
+(169.254/16, fe80::/10, or an IPv6 address carrying a 169.254/16 one) or AWS's
+IPv6 metadata address ``fd00:ec2::254``.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import socket
+from typing import Any
 from urllib.parse import urlsplit
 
 # The compose service names of this stack, and the loopback name.
@@ -71,6 +77,21 @@ def _global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
+_LINK_LOCAL_V4 = ipaddress.IPv4Network("169.254.0.0/16")
+_LINK_LOCAL_V6 = ipaddress.IPv6Network("fe80::/10")
+_AWS_METADATA_V6 = ipaddress.IPv6Address("fd00:ec2::254")
+
+
+def _link_local(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv4Address):
+        return ip in _LINK_LOCAL_V4
+    if ip in _LINK_LOCAL_V6 or ip == _AWS_METADATA_V6:
+        return True
+    carried = [ip.ipv4_mapped] if ip.ipv4_mapped is not None else _embedded_ipv4(ip)
+    return any(v4 in _LINK_LOCAL_V4 for v4 in carried)
+
+
 def _public(address: str) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
     if isinstance(ip, ipaddress.IPv6Address):
@@ -83,12 +104,23 @@ def _public(address: str) -> bool:
     return _global(ip)
 
 
-def check_url(url: str, *, allow_private: bool) -> str:
+def _resolve(host: str, port: int) -> list[tuple[Any, ...]]:
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        raise UrlRefused(f"{host} does not resolve") from None
+    if not infos:
+        raise UrlRefused(f"{host} does not resolve")
+    return list(infos)
+
+
+def check_url(url: str, *, allow_private: bool, refuse_link_local: bool = False) -> str:
     """Refuse ``url`` unless a toolkit may connect to it; returns its host.
 
     Always: http or https, a host, no user info, no fragment. Without
     ``allow_private``: https, not a service of this stack, and every resolved
-    address public. Raises :class:`UrlRefused`.
+    address public. With ``refuse_link_local``: the host resolves, and to no
+    link-local address. Raises :class:`UrlRefused`.
     """
     try:
         parts = urlsplit(url)
@@ -104,18 +136,17 @@ def check_url(url: str, *, allow_private: bool) -> str:
         raise UrlRefused("the URL must not carry a user name or password")
     if parts.fragment:
         raise UrlRefused("the URL must not carry a fragment")
+    if refuse_link_local:
+        infos = _resolve(host, port or (443 if parts.scheme == "https" else 80))
+        if any(_link_local(str(info[4][0])) for info in infos):
+            raise UrlRefused(f"{host} resolves to a link-local address")
     if allow_private:
         return host
     if parts.scheme != "https":
         raise UrlRefused("https is required")
     if host.rstrip(".") in _stack_hosts():
         raise UrlRefused(f"{host} is a service of this stack")
-    try:
-        infos = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
-    except (OSError, UnicodeError):
-        raise UrlRefused(f"{host} does not resolve") from None
-    if not infos:
-        raise UrlRefused(f"{host} does not resolve")
+    infos = _resolve(host, port or 443)
     if not all(_public(str(info[4][0])) for info in infos):
         raise UrlRefused(f"{host} resolves to a private address")
     return host

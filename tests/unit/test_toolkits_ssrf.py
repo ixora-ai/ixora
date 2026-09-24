@@ -184,3 +184,55 @@ def test_shape_rules_apply_to_everyone(
 )
 def test_admins_may_use_any_http_url(dns, url: str) -> None:
     assert check_url(url, allow_private=True)
+
+
+# ---------------------------------------------------------------------------
+# refuse_link_local (model provider URLs)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("host", "addresses"),
+    [
+        ("169.254.169.254", ["169.254.169.254"]),
+        ("metadata.acmedev.example", ["10.0.0.5", "169.254.1.2"]),
+        ("fe80::1", ["fe80::1"]),
+        ("::ffff:169.254.169.254", ["::ffff:169.254.169.254"]),
+        ("64:ff9b::a9fe:a9fe", ["64:ff9b::a9fe:a9fe"]),  # NAT64 of 169.254.169.254
+        ("fd00:ec2::254", ["fd00:ec2::254"]),  # AWS's IPv6 metadata address
+    ],
+)
+def test_link_local_addresses_are_refused(dns, host: str, addresses: list[str]) -> None:
+    dns[host] = addresses
+    netloc = f"[{host}]" if ":" in host else host
+    with pytest.raises(UrlRefused, match="resolves to a link-local address"):
+        check_url(f"http://{netloc}/v1", allow_private=True, refuse_link_local=True)
+
+
+def test_a_host_that_does_not_resolve_is_refused_under_the_link_local_rule(
+    dns,
+) -> None:
+    with pytest.raises(UrlRefused, match="does not resolve"):
+        check_url(
+            "http://unresolvable.internal/v1",
+            allow_private=True,
+            refuse_link_local=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("host", "address"),
+    [("10.0.0.5", "10.0.0.5"), ("127.0.0.1", "127.0.0.1"), ("localhost", "::1")],
+)
+def test_loopback_and_private_addresses_stay_allowed(
+    dns, host: str, address: str
+) -> None:
+    dns[host] = [address]
+    assert (
+        check_url(f"http://{host}:8000/v1", allow_private=True, refuse_link_local=True)
+        == host
+    )
+
+
+def test_without_the_flag_link_local_is_the_admin_rule(dns) -> None:
+    assert check_url("http://169.254.169.254/v1", allow_private=True)

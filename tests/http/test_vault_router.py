@@ -103,17 +103,19 @@ def test_put_list_delete_never_return_values(
     client: TestClient, fake: _FakeVault
 ) -> None:
     assert (
-        client.put("/secrets/OPENAI_API_KEY", json={"value": "sk-1"}).status_code == 204
+        client.put("/secrets/PARALLEL_API_KEY", json={"value": "sk-1"}).status_code
+        == 204
     )
     assert (
-        client.put("/secrets/OPENAI_API_KEY", json={"value": "sk-2"}).status_code == 204
+        client.put("/secrets/PARALLEL_API_KEY", json={"value": "sk-2"}).status_code
+        == 204
     )
 
     listed = client.get("/secrets")
     assert listed.status_code == 200
     assert listed.json() == [
         {
-            "name": "OPENAI_API_KEY",
+            "name": "PARALLEL_API_KEY",
             "created_at": NOW.isoformat().replace("+00:00", "Z"),
             "updated_at": NOW.isoformat().replace("+00:00", "Z"),
         }
@@ -121,11 +123,11 @@ def test_put_list_delete_never_return_values(
     assert "sk-" not in listed.text
     assert [value for _, value in fake.secrets.values()] == ["sk-2"]
 
-    assert client.delete("/secrets/OPENAI_API_KEY").status_code == 204
-    missing = client.delete("/secrets/OPENAI_API_KEY")
+    assert client.delete("/secrets/PARALLEL_API_KEY").status_code == 204
+    missing = client.delete("/secrets/PARALLEL_API_KEY")
     assert missing.status_code == 404
     assert missing.json() == {
-        "detail": "No instance secret OPENAI_API_KEY",
+        "detail": "No instance secret PARALLEL_API_KEY",
         "error_id": "secret_not_found",
     }
     assert fake.actors == [("admin", None)] * 3
@@ -138,8 +140,24 @@ def test_put_refuses_invalid_and_reserved_names(client: TestClient, name: str) -
     assert response.json()["error_id"] == "invalid_secret_name"
 
 
+def test_put_refuses_a_model_provider_setting_with_the_hint(
+    client: TestClient,
+) -> None:
+    response = client.put("/secrets/ANTHROPIC_API_KEY", json={"value": "sk-ant"})
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "ANTHROPIC_API_KEY is a model provider setting and cannot be an "
+        "instance secret. Add the provider with: ixora models providers add "
+        "anthropic",
+        "error_id": "invalid_secret_name",
+    }
+
+
 def test_put_refuses_an_empty_value(client: TestClient) -> None:
-    assert client.put("/secrets/OPENAI_API_KEY", json={"value": ""}).status_code == 422
+    assert (
+        client.put("/secrets/PARALLEL_API_KEY", json={"value": ""}).status_code == 422
+    )
 
 
 def test_status_and_rotate(client: TestClient, fake: _FakeVault) -> None:
@@ -189,9 +207,11 @@ def test_the_audit_names_the_person_and_what_acts_for_them(
     )
     client = _client(callers, deploy_bot, VAULT_SCOPES)
 
-    assert client.put("/secrets/OPENAI_API_KEY", json={"value": "x"}).status_code == 204
+    assert (
+        client.put("/secrets/PARALLEL_API_KEY", json={"value": "x"}).status_code == 204
+    )
     assert client.post("/vault/rotate").json() == {"rotated": 1}
-    assert client.delete("/secrets/OPENAI_API_KEY").status_code == 204
+    assert client.delete("/secrets/PARALLEL_API_KEY").status_code == 204
     assert fake.actors == [("admin", "sa:deploy-bot")] * 3
 
 
@@ -226,9 +246,9 @@ def test_only_vault_scopes_reach_the_vault(
     for method, path in [
         ("GET", "/secrets"),
         ("GET", "/vault/status"),
-        ("PUT", "/secrets/OPENAI_API_KEY"),
+        ("PUT", "/secrets/PARALLEL_API_KEY"),
         ("POST", "/vault/rotate"),
-        ("DELETE", "/secrets/OPENAI_API_KEY"),
+        ("DELETE", "/secrets/PARALLEL_API_KEY"),
     ]:
         response = client.request(method, path, json={"value": "x"})
         assert response.status_code == 403, (method, path)

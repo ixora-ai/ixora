@@ -70,9 +70,9 @@ for spec in multi_config.instances:
         base_app=base_app,
     )
     mounted_app = agent_os.get_app()
-    # Add ixora's GET /models (agents + team members + IXORA_MODELS catalog)
-    # and the runtime model-override PATCH routes — per mounted instance,
-    # spliced in ahead of each instance's root MCP Mount.
+    # Add ixora's model catalog routes (GET, POST and DELETE /models) and the
+    # team model-override PATCH route — per mounted instance, spliced in ahead
+    # of each instance's root MCP Mount.
     install_models_routes(mounted_app, agent_os)
     _mounted_apps.append(mounted_app)
     app.mount(spec.mount_path, mounted_app)

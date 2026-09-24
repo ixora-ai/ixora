@@ -20,11 +20,13 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import inspect, insert, select, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
 
 from db.tables import (
     agent_bindings,
     connections,
     ensure_ixora_tables,
+    model_providers,
     principals,
     toolkits,
     vault_secrets,
@@ -198,5 +200,50 @@ def test_toolkits_move_to_scopes(unscoped_toolkits: Engine) -> None:
                 scope="personal",
                 owner_id=alice,
                 url="https://mywiki.acmedev.example.com/mcp",
+            )
+        )
+
+
+def test_the_model_tables_and_their_checks(
+    test_engine: Engine, db_conn: Connection
+) -> None:
+    ensure_ixora_tables(test_engine)
+    inspector = inspect(test_engine)
+
+    assert inspector.has_table("model_providers", schema="ixora")
+    assert inspector.has_table("model_catalog", schema="ixora")
+    assert {
+        c["name"]
+        for c in inspector.get_check_constraints("model_providers", schema="ixora")
+    } == {
+        "model_providers_name_check",
+        "model_providers_base_url_check",
+        "model_providers_key_check",
+    }
+    assert {
+        c["name"]
+        for c in inspector.get_unique_constraints("model_providers", schema="ixora")
+    } == {"model_providers_name_key"}
+    assert inspector.get_pk_constraint("model_catalog", schema="ixora")[
+        "constrained_columns"
+    ] == ["model"]
+
+    def _refused(values: dict[str, object], constraint: str) -> None:
+        with pytest.raises(IntegrityError) as refused, test_engine.begin() as tx:
+            tx.execute(insert(model_providers).values(id=uuid4(), **values))
+        assert constraint in str(refused.value)
+
+    _refused({"name": "Bad Name", "base_url": "http://x"}, "model_providers_name_check")
+    # A built-in has no URL, and every other provider has one.
+    _refused({"name": "vllm-lab"}, "model_providers_base_url_check")
+    _refused(
+        {"name": "openai", "base_url": "http://x"}, "model_providers_base_url_check"
+    )
+    # A built-in needs a key.
+    _refused({"name": "anthropic"}, "model_providers_key_check")
+    with test_engine.begin() as tx:  # a keyless OpenAI-compatible provider is fine
+        tx.execute(
+            insert(model_providers).values(
+                id=uuid4(), name="vllm-lab", base_url="http://gpu:8000/v1"
             )
         )

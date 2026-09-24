@@ -13,12 +13,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from agno.db.in_memory import InMemoryDb
 from agno.os.utils import flatten_routes
 from agno.registry import Registry
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from starlette.routing import Mount, WebSocketRoute
 
 import app.factory as factory
@@ -27,8 +29,29 @@ from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from app.packs import Deployment
 from auth.caller import CallerMiddleware
+from auth.principals import Principal
 from auth.scopes import route_policy
+from providers.service import ProviderResult
 from runtime.guard import RunGuardMiddleware
+from runtime.models import CatalogEntry
+from tests.http.conftest import Callers
+
+_RESULT = ProviderResult(
+    id=None,
+    name="x",
+    kind="openai-compatible",
+    source="api",
+    active=True,
+    base_url=None,
+    has_key=False,
+    credential_version=None,
+    added_by=None,
+    created_at=None,
+    updated_at=None,
+    last_checked_at=None,
+    served_models=None,
+    warning=None,
+)
 
 
 @pytest.fixture
@@ -125,3 +148,65 @@ def test_none_mode_installs_no_agno_auth(
 
     assert "AuthMiddleware" not in names
     assert "CallerMiddleware" in names
+
+
+_ADMIN_ONLY = [
+    ("GET", "/model-providers"),
+    ("POST", "/model-providers"),
+    ("PATCH", "/model-providers/vllm-lab"),
+    ("POST", "/model-providers/vllm-lab/check"),
+    ("DELETE", "/model-providers/vllm-lab"),
+    ("POST", "/models"),
+    ("DELETE", "/models/vllm-lab:llama"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), _ADMIN_ONLY)
+def test_providers_and_catalog_writes_need_config_write(method: str, path: str) -> None:
+    policy = route_policy(method, path)
+
+    assert (policy.kind, policy.scopes) == ("ixora", ("config:write",))
+    assert route_policy("GET", "/models").scopes == ("config:read",)
+
+
+@pytest.mark.parametrize(("method", "path"), _ADMIN_ONLY)
+def test_a_member_is_refused_and_an_admin_allowed(
+    callers: Callers, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    import app.models_router as models_router
+    import providers.router as providers_router
+
+    handled: list[str] = []
+    service = SimpleNamespace(
+        list=lambda: handled.append("list") or [],
+        add=lambda *a, **k: handled.append("add") or _RESULT,
+        update=lambda *a, **k: handled.append("update") or _RESULT,
+        check=lambda *a, **k: handled.append("check") or _RESULT,
+        remove=lambda *a, **k: handled.append("remove"),
+    )
+    catalog = SimpleNamespace(
+        add=lambda *a: handled.append("add") or (CatalogEntry("x:y", "api"), "created"),
+        remove=lambda *a: handled.append("remove"),
+    )
+    monkeypatch.setattr(providers_router, "get_providers_service", lambda: service)
+    monkeypatch.setattr(models_router, "get_model_catalog", lambda: catalog)
+    monkeypatch.setattr(models_router, "provider_source", lambda prefix: None)
+    app = FastAPI()
+    app.include_router(providers_router.providers_router)
+    install_models_routes(app, SimpleNamespace(teams=[]))  # type: ignore[arg-type]
+    body = {"model": "vllm-lab:llama"} if path == "/models" else {"name": "x"}
+    if method == "PATCH":
+        body = {"api_key": "k"}
+    kwargs = {"json": body} if method in ("POST", "PATCH") else {}
+    member = Principal(uuid4(), "alice", "member", False, credential_id=str(uuid4()))
+    admin = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+
+    client = TestClient(callers.app(app))
+
+    refused = client.request(method, path, headers=callers.headers(member), **kwargs)
+    assert refused.status_code == 403
+    assert handled == []
+
+    allowed = client.request(method, path, headers=callers.headers(admin), **kwargs)
+    assert allowed.status_code in (200, 201, 204)
+    assert len(handled) == 1

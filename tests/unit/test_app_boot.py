@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -45,6 +46,9 @@ def test_boot_runs_every_step_in_order_under_the_lock(
     monkeypatch.setattr(
         boot_module, "check_vault_on_boot", lambda: calls.append("vault")
     )
+    monkeypatch.setattr(
+        boot_module, "warn_without_openai", lambda: calls.append("openai")
+    )
     monkeypatch.setattr(boot_module, "bootstrap_auth", lambda: calls.append("auth"))
     monkeypatch.setattr(boot_module, "get_skills_store", Store)
 
@@ -57,10 +61,54 @@ def test_boot_runs_every_step_in_order_under_the_lock(
         ),
         "migrate",
         "vault",
+        "openai",
         "auth",
         ("seed", SKILLS_DIR),
         "commit",
     ]
+
+
+_OPENAI_WARNING = (
+    "No openai model provider: knowledge search and learned knowledge need it "
+    "for embeddings. Add it with: ixora models providers add openai"
+)
+
+
+def _stored(monkeypatch: pytest.MonkeyPatch, names: set[str]) -> None:
+    import providers.service as service_mod
+
+    rows = SimpleNamespace(snapshot=lambda: dict.fromkeys(names))
+    monkeypatch.setattr(service_mod, "get_providers_service", lambda: rows)
+
+
+def test_the_openai_warning_is_logged_once_when_openai_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    no_provider_env: None,
+) -> None:
+    _stored(monkeypatch, {"anthropic"})
+
+    boot_module.warn_without_openai()
+
+    assert [r.getMessage() for r in caplog.records] == [_OPENAI_WARNING]
+
+
+@pytest.mark.parametrize("where", ["environment", "stored"])
+def test_no_openai_warning_when_a_provider_exists(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    no_provider_env: None,
+    where: str,
+) -> None:
+    if where == "environment":
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+        _stored(monkeypatch, set())
+    else:
+        _stored(monkeypatch, {"openai"})
+
+    boot_module.warn_without_openai()
+
+    assert _OPENAI_WARNING not in caplog.text
 
 
 def _module_calls(source: Path) -> list[str]:

@@ -27,6 +27,7 @@ import runtime.resolve as resolve_mod
 from agents.tools.ibmi import IBMiToolkit
 from auth.context import current_principal
 from auth.principals import Principal
+from config import settings
 from connections.service import ConnectionNotFound, ConnectionsService
 from db.tables import (
     agent_bindings,
@@ -303,6 +304,7 @@ def test_forget_agent_drops_all_its_wiring(
     world: SimpleNamespace, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["openai:gpt-4o"])
+    monkeypatch.setattr(settings.models, "configured_models", "openai:gpt-4o")
     world.service.bind(world.adam, "order-holds", {"inspect": "ohinspect@acmedev"})
     ModelWiring(engine=bound_engine).set(world.adam, "order-holds", "openai:gpt-4o")
 
@@ -322,6 +324,8 @@ def test_forget_agent_drops_all_its_wiring(
 def catalog(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     ids = ["anthropic:claude-sonnet-4-6", "openai:gpt-4o"]
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: list(ids))
+    # IXORA_MODELS entries, which ModelWiring.set takes without a catalog row.
+    monkeypatch.setattr(settings.models, "configured_models", ",".join(ids))
     monkeypatch.setattr(models_mod, "default_model_id", lambda: ids[0])
     return ids
 

@@ -3,8 +3,19 @@ and give one agent run the model it picked.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
 it through a late module-attribute lookup, so one rebinding covers every load
-path (the agents router, team member rehydration, Studio, listings). After the
-original builds the agent:
+path (the agents router, team member rehydration, Studio, listings).
+
+- **Model.** Before the original runs, the config's model is replaced by the
+  live model it runs with (:func:`runtime.models.stored_model`), and agno
+  keeps a model instance as it is. A manifest agent runs the model D8
+  resolves — override, else its manifest's preference when the catalog holds
+  it, else the instance default — not the one frozen into its config at apply
+  time; the first of those that builds wins. Another stored config whose model
+  names a model provider, an ``IXORA_ENDPOINTS`` name, or a name agno does not
+  know is built through ixora's resolver, so it gets its URL and key without
+  agno's registry; other agno providers stay with agno.
+
+After the original builds the agent:
 
 - **Skills.** agno 3.0's ``Agent.from_dict`` never restores ``skills`` (the
   constructor call in ``agno/agent/_storage.py`` has no ``skills=``), so every
@@ -27,10 +38,6 @@ original builds the agent:
   definition guard refuses a forged ``metadata.ixora``. The agent id comes
   from the config (the compiler writes it), because agno sets ``agent.id``
   only after ``from_dict`` returns.
-- **Model.** A manifest agent runs the model D8 resolves — override, else its
-  manifest's preference when the catalog holds it, else the instance default
-  (:func:`runtime.models.stored_model_id`) — not the one frozen into its
-  config at apply time.
 - **Surface.** ``dependencies[runtime.agents.SURFACE_KEY]`` is set to the
   surface of the config the agent was built from, replacing any value the
   config carries. A tool call runs on a binding only when this matches the
@@ -100,15 +107,17 @@ def _attach_toolkits(agent: Any, data: dict[str, Any]) -> None:
         logger.exception("Could not attach toolkits to agent %r", data.get("name"))
 
 
-def _wire_model(agent: Any, data: dict[str, Any]) -> None:
-    from runtime.models import build_model, stored_model_id
+def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
+    """``data`` with its model replaced by the live model it runs with, or
+    ``data`` itself when agno keeps the stored model or the build fails."""
+    from runtime.models import stored_model
 
     try:
-        model_id = stored_model_id(data or {})
-        if model_id is not None:
-            agent.model = build_model(model_id)
+        model = stored_model(data or {})
     except Exception:  # noqa: BLE001 — keep the stored model rather than fail
         logger.exception("Could not resolve the model of agent %r", data.get("name"))
+        return data
+    return data if model is None else {**data, "model": model}
 
 
 def _install() -> None:
@@ -130,10 +139,9 @@ def _install() -> None:
 
         surface = definition_surface(data or {})
         author = ixora_metadata(data or {}).get("applied_by")
-        agent = original(cls, data, *args, **kwargs)
+        agent = original(cls, _with_live_model(data), *args, **kwargs)
         _attach_skills(agent, data)
         _attach_toolkits(agent, data)
-        _wire_model(agent, data)
         dependencies = {
             key: value
             for key, value in (

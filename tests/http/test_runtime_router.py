@@ -1099,8 +1099,8 @@ def test_a_run_model_outside_the_catalog_is_refused(
     assert received == []
     if error_id == "model_not_in_catalog":
         assert resp.json()["detail"] == (
-            "Model 'openai:gpt-x' is not in this instance's catalog. Add it with "
-            "'ixora stack models add openai:gpt-x', or choose one of: "
+            "Model 'openai:gpt-x' is not in this instance's catalog. An admin can "
+            "add it with 'ixora models add openai:gpt-x', or choose one of: "
             "anthropic:claude-haiku, anthropic:no-key"
         )
 

@@ -61,3 +61,13 @@ def _scrub_test_env() -> Iterator[None]:
         os.environ.clear()
         os.environ.update(snapshot)
         _reload_config()
+
+
+@pytest.fixture
+def no_provider_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset every model provider variable (the developer's shell may export
+    some), so no built-in provider is an environment provider."""
+    from providers.kinds import PROVIDER_SETTINGS
+
+    for name in PROVIDER_SETTINGS:
+        monkeypatch.delenv(name, raising=False)

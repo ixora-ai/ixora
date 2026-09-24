@@ -2,10 +2,10 @@
 
 Principals (people) with their sign-in keys and one-time codes, the vault
 (encrypted secrets and their audit trail), stored IBM i connections, toolkits
-(external MCP servers), and per-agent wiring (profile-slot bindings and model
-overrides). UUID primary keys are generated in Python so a
-row's id is known before its INSERT: the vault binds each ciphertext to its
-row id.
+(external MCP servers), per-agent wiring (profile-slot bindings and model
+overrides), model providers, and the models admins add to the catalog. UUID
+primary keys are generated in Python so a row's id is known before its INSERT:
+the vault binds each ciphertext to its row id.
 
 :func:`ensure_ixora_tables` creates the schema and every table, and adds the
 columns later releases introduced to an existing database; it runs at boot
@@ -119,7 +119,7 @@ vault_secrets = Table(
     "vault_secrets",
     ixora_metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
-    # NULL = instance scope (e.g. provider API keys exported at boot).
+    # NULL = instance scope (instance secrets, model provider keys).
     Column("owner_id", ForeignKey(principals.c.id)),
     Column("kind", Text, nullable=False),
     Column("name", Text, nullable=False),
@@ -284,6 +284,49 @@ agent_wiring = Table(
     Column("model", Text),
     Column("model_set_by", ForeignKey(principals.c.id)),
     Column("model_set_at", DateTime(timezone=True)),
+)
+
+model_providers = Table(
+    "model_providers",
+    ixora_metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    # The model-ID prefix; the kind comes from it (providers.kinds).
+    Column("name", Text, nullable=False),
+    # OpenAI-compatible providers only; stored without a trailing '/'.
+    Column("base_url", Text),
+    # The key (vault kind ``model.credential``); NULL = no key.
+    Column("key_secret_id", ForeignKey(vault_secrets.c.id)),
+    Column("credential_version", Integer, nullable=False, server_default=text("1")),
+    Column("added_by", ForeignKey(principals.c.id)),
+    _created_at(),
+    _updated_at(),
+    Column("last_checked_at", DateTime(timezone=True)),
+    UniqueConstraint("name", name="model_providers_name_key"),
+    CheckConstraint(
+        "name ~ '^[a-z][a-z0-9_-]{0,31}$'", name="model_providers_name_check"
+    ),
+    CheckConstraint(
+        "(name IN ('anthropic', 'openai', 'google')) = (base_url IS NULL)",
+        name="model_providers_base_url_check",
+    ),
+    CheckConstraint(
+        "name NOT IN ('anthropic', 'openai', 'google') OR key_secret_id IS NOT NULL",
+        name="model_providers_key_check",
+    ),
+)
+
+# Models admins add through the API; the environment's entries are not rows.
+# No foreign key to model_providers: a prefix may also name an environment or
+# agno provider.
+model_catalog = Table(
+    "model_catalog",
+    ixora_metadata,
+    # "provider:model-id", exactly as added.
+    Column("model", Text, primary_key=True),
+    Column("added_by", ForeignKey(principals.c.id)),
+    Column(
+        "added_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
 )
 
 

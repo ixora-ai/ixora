@@ -23,6 +23,10 @@ from agents.config import (
 from config import settings
 from config.models import EndpointConfig
 from db.session import get_postgres_db
+from providers import kinds, refresh
+
+# Every process that builds a tagged model reads its key through the getters.
+refresh.install()
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +35,6 @@ logger = logging.getLogger(__name__)
 # .env must not brick API startup. Members and leaders inherit this same
 # fallback, so a single constant covers every variant.
 _FALLBACK_MODEL_ID = "anthropic:claude-sonnet-4-6"
-
-_legacy_base_url_warned = False
 
 __all__ = [
     "_AGENT_DEFAULTS",
@@ -76,7 +78,20 @@ def _endpoint_model(prefix: str, model_id: str, endpoint: EndpointConfig) -> Any
 
 
 def _resolve_model_id(mid: str) -> Any:
-    """Resolve one ``prefix:id`` string: endpoint -> legacy shim -> agno factory."""
+    """Build one ``prefix:id`` string; never touches the database or the vault.
+
+    1. An ``IXORA_ENDPOINTS`` name: ``_endpoint_model``, untagged.
+    2. ``anthropic``, ``openai`` or ``google``: agno's factory, tagged unless
+       the environment holds the provider (then agno reads its variables).
+    3. Another agno provider (``ollama``, ``vllm``, ...): agno's factory,
+       untagged.
+    4. Any other prefix that is a valid provider name: an ``OpenAIChat`` for
+       the stored OpenAI-compatible provider of that name, tagged.
+
+    A tagged model gets its key and URL from the stored provider on each client
+    getter (:mod:`providers.refresh`); a missing provider fails the call, not
+    the build.
+    """
     prefix, sep, rest = mid.partition(":")
     if sep and rest:
         endpoint = settings.models.endpoints.get(prefix)
@@ -85,29 +100,18 @@ def _resolve_model_id(mid: str) -> Any:
         # silently stealing a user's configured endpoint.
         if endpoint is not None:
             return _endpoint_model(prefix, rest, endpoint)
+        if prefix in kinds.BUILTIN:
+            model = _agno_get_model(model=mid)
+            if kinds.is_environment_provider(prefix):
+                return model
+            return refresh.tag(model, prefix)
+        if kinds.NAME_RE.match(prefix) and not kinds.is_agno_provider(prefix):
+            from agno.models.openai import OpenAIChat
 
-    # Legacy single-endpoint shim (pre-IXORA_ENDPOINTS), kept while released
-    # configs migrate: route every openai:* model at the global base URL.
-    openai_base_url = (settings.models.openai_base_url or "").strip()
-    if openai_base_url and mid.startswith("openai:"):
-        global _legacy_base_url_warned
-        if not _legacy_base_url_warned:
-            _legacy_base_url_warned = True
-            logger.warning(
-                "IXORA_OPENAI_BASE_URL is deprecated; migrate to a named "
-                "endpoint with 'ixora stack models migrate'"
-            )
-        from agno.models.openai import OpenAIChat
-
-        openai_secret = settings.api_keys.openai
-        api_key = (
-            openai_secret.get_secret_value().strip() if openai_secret else ""
-        ) or "sk-not-required"
-        return OpenAIChat(
-            id=mid.split(":", 1)[1],
-            base_url=openai_base_url,
-            api_key=api_key,
-        )
+            model = OpenAIChat(id=rest, api_key=refresh.PLACEHOLDER_KEY)
+            model.name = prefix
+            model.provider = prefix
+            return refresh.tag(model, prefix)
 
     return _agno_get_model(model=mid)
 
@@ -119,7 +123,7 @@ def get_model(
     team: bool = False,
     leader: bool = False,
 ) -> Any:
-    """Resolve a model, preferring named endpoints over Agno's native factory.
+    """Resolve a model: named endpoints, then stored providers, then agno.
 
     Priority: explicit model_id -> per-agent override in agent_models.yaml -> project default.
     Set team=True to resolve the team-member variant, or leader=True for the
@@ -128,11 +132,9 @@ def get_model(
     team_model / leader_model YAML keys).
 
     model_id format: "prefix:model-name" where prefix is a configured endpoint
-    name (IXORA_ENDPOINTS) or an agno provider (e.g. "anthropic:claude-sonnet-4-6").
-
-    Endpoint and legacy-base-URL routing is scoped to chat only — OpenAIEmbedder
-    (used by get_embedder) does not read either and continues to hit
-    api.openai.com.
+    name (IXORA_ENDPOINTS), a model provider (``anthropic``, ``openai``,
+    ``google``, or a stored OpenAI-compatible provider), or another agno
+    provider (e.g. "ollama:llama3"). See :func:`_resolve_model_id`.
 
     An explicit or per-agent model_id that fails to resolve raises; a failing
     *configured default* logs an error and falls back to the built-in default
@@ -165,13 +167,21 @@ def get_model(
 
 
 def get_embedder(model_id: str | None = None, provider: str | None = None) -> Any:
-    """Create an embedder using project defaults."""
+    """Create an embedder using project defaults.
+
+    The embedder always calls api.openai.com with the ``openai`` provider's
+    key: from the environment when it holds ``openai``, else from the stored
+    provider (tagged, as a model is); named endpoints never apply to it.
+    """
     mid = model_id or EMBEDDING_MODEL
     prov = provider or EMBEDDING_PROVIDER
     if prov == "openai":
         from agno.knowledge.embedder.openai import OpenAIEmbedder
 
-        return OpenAIEmbedder(id=mid)
+        embedder = OpenAIEmbedder(id=mid)
+        if kinds.is_environment_provider("openai"):
+            return embedder
+        return refresh.tag(embedder, "openai")
     raise ValueError(f"Unsupported embedding provider: {prov}")
 
 

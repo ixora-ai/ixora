@@ -519,3 +519,41 @@ def test_findings_as_a_profile_without_allobj_carry_no_note(
     default("*JOBCTL")
     created = apply(client, load_bundle(ORDER_HOLDS_DIR))
     assert created["findings"] and _allobj(created) == []
+
+
+@pytest.fixture
+def catalog(agno_db, bound_engine, no_provider_env):  # type: ignore[no-untyped-def]
+    """The catalog, and the admin who changes it."""
+    from sqlalchemy import insert
+
+    from db.tables import principals
+    from runtime.models import ModelCatalog
+
+    admin = Principal(id=uuid4(), name="admin", role="admin", is_admin=True)
+    with bound_engine.begin() as tx:
+        tx.execute(insert(principals).values(id=admin.id, name="admin", role="admin"))
+    return SimpleNamespace(service=ModelCatalog(), admin=admin)
+
+
+def test_a_model_added_after_the_apply_runs_on_the_next_load(
+    client, agno_db, catalog
+) -> None:
+    from registry import create_registry
+    from runtime.models import default_model_id
+
+    body = load_bundle(ORDER_HOLDS_DIR, ref="v1.0.0")
+    body["manifest"]["model"] = "openai:gpt-4.1-mini"
+    apply(client, body)
+    before = get_agent_by_id(agno_db, AGENT, registry=create_registry())
+    assert before.model.id == default_model_id().split(":", 1)[1]
+
+    catalog.service.add(catalog.admin, "openai:gpt-4.1-mini")
+    added = get_agent_by_id(agno_db, AGENT, registry=create_registry())
+    assert (type(added.model).__name__, added.model.id) == (
+        "OpenAIResponses",
+        "gpt-4.1-mini",
+    )
+
+    catalog.service.remove(catalog.admin, "openai:gpt-4.1-mini")
+    removed = get_agent_by_id(agno_db, AGENT, registry=create_registry())
+    assert removed.model.id == default_model_id().split(":", 1)[1]

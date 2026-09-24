@@ -35,7 +35,6 @@ HEADER = """\
 
 # Human-readable section titles per sub-settings attribute name.
 SECTION_TITLES = {
-    "api_keys": "AI model provider API keys",
     "models": "Model selection",
     "database": "Database (PostgreSQL)",
     "auth": "Authentication (IXORA_AUTH=token|none)",

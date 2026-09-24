@@ -1,16 +1,22 @@
-"""Model catalog and the live team model-override route.
+"""The model catalog routes and the live team model-override route.
 
 ``install_models_routes`` runs after ``AgentOS.get_app()`` (same pattern as
-``app.cors.restore_wildcard_cors``): it adds ixora's ``GET /models`` and the
+``app.cors.restore_wildcard_cors``): it adds ixora's catalog routes and the
 ``PATCH /teams/{id}/model`` route for switching a team leader's or member's
 model at runtime.
 
-Agno has no ``GET /models`` of its own; the nearest upstream equivalent is
-``GET /config`` → ``available_models``, which covers only top-level agents and
-teams. ixora's ``GET /models`` walks agents, teams (nested members included),
-and the registry's configured model catalog (defaults + ``IXORA_MODELS``), so
-the endpoint reports every model the deployment can actually run — the CLI's
-``ixora models list`` depends on that fuller catalog.
+- ``GET /models`` returns the catalog (:func:`runtime.models.catalog_entries`):
+  exactly the models ``--model``, ``set-model`` and manifest ``model`` values
+  accept, each with the ``provider_source`` that serves its prefix.
+- ``POST /models`` adds a model (201 ``created``, or 200 ``unchanged``);
+  it must build, and an unknown prefix must name a stored provider.
+- ``DELETE /models/{model}`` removes one the API added. An environment entry
+  is ``model_from_environment`` (409); a model an existing agent overrides
+  with is ``model_in_use`` (409, ``agents``).
+
+Both writes need ``config:write`` (``auth/scopes.py``) and apply on the next
+request in every process on the database. Agno has no ``GET /models`` of its
+own.
 
 The team route mutates the live component in place and does not persist
 across restarts. An agent's model override is wiring that persists:
@@ -20,14 +26,28 @@ across restarts. An agent's model override is wiring that persists:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Literal
 
 from agno.os.schema import Model as ModelSchema
-from fastapi import APIRouter, FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.routing import Mount
 
-from runtime.models import swap_model
+from app.errors import ApiError, ApiRoute
+from auth.dependencies import current_principal
+from auth.principals import Principal
+from runtime.models import (
+    CatalogEntry,
+    ModelFromEnvironment,
+    ModelInUse,
+    ModelNotFound,
+    ModelUnavailable,
+    catalog_entries,
+    get_model_catalog,
+    provider_source,
+    swap_model,
+)
 
 if TYPE_CHECKING:
     from agno.os import AgentOS
@@ -54,38 +74,43 @@ class SetModelResponse(BaseModel):
     model: ModelSchema
 
 
-# ---------------------------------------------------------------------------
-# Catalog helpers
-# ---------------------------------------------------------------------------
+# A provider name, ':', then the model id: no whitespace, comma, NUL, control
+# characters, or ? # % \ (the entry could not move into IXORA_MODELS otherwise).
+MODEL_PATTERN = r"^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9._:/@+-]{1,200}$"
 
 
-def _add_model(unique: dict[tuple[str, str], ModelSchema], model: Any) -> None:
-    model_id = getattr(model, "id", None)
-    provider = getattr(model, "provider", None)
-    if model_id is None or provider is None:
-        return
-    unique.setdefault((model_id, provider), ModelSchema(id=model_id, provider=provider))
+class CatalogModel(BaseModel):
+    model: str  # "provider:model-id"
+    provider: str
+    id: str
+    source: Literal["environment", "api"]
+    provider_source: Literal["api", "environment", "agno"] | None
+    added_by: str | None
+    added_at: datetime | None
 
 
-def _walk_team(unique: dict[tuple[str, str], ModelSchema], team: Any) -> None:
-    _add_model(unique, getattr(team, "model", None))
-    for member in getattr(team, "members", None) or []:
-        if getattr(member, "members", None):
-            _walk_team(unique, member)
-        else:
-            _add_model(unique, getattr(member, "model", None))
+class AddedModel(CatalogModel):
+    action: Literal["created", "unchanged"]
 
 
-def _catalog(agent_os: AgentOS) -> list[ModelSchema]:
-    unique: dict[tuple[str, str], ModelSchema] = {}
-    for agent in agent_os.agents or []:
-        _add_model(unique, getattr(agent, "model", None))
-    for team in agent_os.teams or []:
-        _walk_team(unique, team)
-    registry = getattr(agent_os, "registry", None)
-    for model in getattr(registry, "models", None) or []:
-        _add_model(unique, model)
-    return list(unique.values())
+class AddModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(pattern=MODEL_PATTERN)
+
+
+def _catalog_model(entry: CatalogEntry, sources: dict[str, Any]) -> CatalogModel:
+    if entry.provider not in sources:
+        sources[entry.provider] = provider_source(entry.provider)
+    return CatalogModel(
+        model=entry.model,
+        provider=entry.provider,
+        id=entry.id,
+        source=entry.source,
+        provider_source=sources[entry.provider],
+        added_by=entry.added_by,
+        added_at=entry.added_at,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -139,22 +164,62 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
 
     Authenticated like every other route; ``auth/scopes.py`` holds their scopes.
     """
-    router = APIRouter(tags=["Core"])
+    router = APIRouter(tags=["Core"], route_class=ApiRoute)
 
     @router.get(
         "/models",
-        response_model=list[ModelSchema],
-        response_model_exclude_none=True,
+        response_model=list[CatalogModel],
         operation_id="get_models",
-        summary="Get Available Models",
+        summary="Get the Model Catalog",
         description=(
-            "Retrieve every unique model this OS instance can run: models used "
-            "by agents and teams (team members included) plus the configured "
-            "model catalog."
+            "The models agents may run: the instance's environment entries, "
+            "then the ones admins added."
         ),
     )
-    async def get_models() -> list[ModelSchema]:
-        return _catalog(agent_os)
+    def get_models() -> list[CatalogModel]:
+        sources: dict[str, Any] = {}
+        return [_catalog_model(entry, sources) for entry in catalog_entries()]
+
+    @router.post(
+        "/models",
+        status_code=201,
+        response_model=AddedModel,
+        operation_id="add_model",
+        summary="Add a Model to the Catalog",
+    )
+    def add_model(
+        body: AddModelRequest,
+        response: Response,
+        principal: Principal = Depends(current_principal),
+    ) -> AddedModel:
+        try:
+            entry, action = get_model_catalog().add(principal, body.model)
+        except ModelUnavailable as exc:
+            raise ApiError(400, "model_unavailable", str(exc)) from None
+        if action == "unchanged":
+            response.status_code = 200
+        return AddedModel(**_catalog_model(entry, {}).model_dump(), action=action)
+
+    @router.delete(
+        "/models/{model:path}",
+        status_code=204,
+        operation_id="remove_model",
+        summary="Remove a Model from the Catalog",
+    )
+    def remove_model(
+        model: str, principal: Principal = Depends(current_principal)
+    ) -> Response:
+        try:
+            get_model_catalog().remove(principal, model)
+        except ModelFromEnvironment as exc:
+            raise ApiError(409, "model_from_environment", str(exc)) from None
+        except ModelNotFound as exc:
+            raise ApiError(404, "model_not_found", str(exc)) from None
+        except ModelInUse as exc:
+            raise ApiError(
+                409, "model_in_use", str(exc), agents=exc.agent_ids
+            ) from None
+        return Response(status_code=204)
 
     @router.patch(
         "/teams/{team_id}/model",
@@ -199,7 +264,7 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
 
 
 def install_models_routes(app: FastAPI, agent_os: AgentOS) -> None:
-    """Add ixora's ``GET /models`` and the team model-override ``PATCH`` route.
+    """Add ixora's catalog routes and the team model-override ``PATCH`` route.
 
     Must run after ``AgentOS.get_app()``: that is what mounts the MCP server at
     the root, and AgentOS apps end with that root ``Mount``, which swallows

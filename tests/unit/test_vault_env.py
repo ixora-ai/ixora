@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 import vault.env as env
 from config import settings
+from providers.kinds import PROVIDER_SETTINGS
 from vault.errors import VaultError, VaultUnavailable
 from vault.service import SecretRef
 
@@ -52,11 +53,49 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> Stored:
     return _use
 
 
-@pytest.mark.parametrize(
-    "name", ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "WATSONX_APIKEY", "A1"]
-)
+@pytest.mark.parametrize("name", ["PARALLEL_API_KEY", "WATSONX_APIKEY", "A1"])
 def test_valid_names(name: str) -> None:
     env.validate_env_name(name)
+
+
+@pytest.mark.parametrize(("name", "provider"), sorted(PROVIDER_SETTINGS.items()))
+def test_model_provider_settings_are_refused(name: str, provider: str) -> None:
+    with pytest.raises(ValueError) as refused:
+        env.validate_env_name(name)
+
+    assert str(refused.value) == (
+        f"{name} is a model provider setting and cannot be an instance secret. "
+        f"Add the provider with: ixora models providers add {provider}"
+    )
+
+
+def test_the_provider_settings_cover_every_sdk_variable() -> None:
+    assert {"ANTHROPIC_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"} <= set(
+        PROVIDER_SETTINGS
+    )
+    assert PROVIDER_SETTINGS["GEMINI_API_KEY"] == "google"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+    ],
+)
+def test_network_variables_are_refused(name: str) -> None:
+    with pytest.raises(ValueError) as refused:
+        env.validate_env_name(name)
+
+    assert str(refused.value) == (
+        f"{name} changes where the API sends requests and cannot be an instance "
+        "secret. Set it in the instance environment."
+    )
 
 
 @pytest.mark.parametrize(
@@ -87,45 +126,51 @@ def test_names_that_configure_ixora_are_reserved(name: str) -> None:
 def test_unset_and_empty_variables_are_exported(
     stored: Stored, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setenv("OPENAI_API_KEY", "")  # compose passes unset vars as ""
-    assert settings.api_keys.anthropic is None  # settings built before export
-    fake = stored({"ANTHROPIC_API_KEY": "sk-ant-vault", "OPENAI_API_KEY": "sk-vault"})
+    monkeypatch.delenv("PARALLEL_API_KEY", raising=False)
+    monkeypatch.setenv("SLACK_TOKEN", "")  # compose passes unset vars as ""
+    assert settings.tools.parallel_api_key is None  # settings built before export
+    fake = stored({"PARALLEL_API_KEY": "par-vault", "SLACK_TOKEN": "xoxb-vault"})
 
     exported = env.inject_instance_secrets()
 
-    assert sorted(exported) == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
-    assert env.os.environ["ANTHROPIC_API_KEY"] == "sk-ant-vault"
-    assert env.os.environ["OPENAI_API_KEY"] == "sk-vault"
+    assert sorted(exported) == ["PARALLEL_API_KEY", "SLACK_TOKEN"]
+    assert env.os.environ["PARALLEL_API_KEY"] == "par-vault"
+    assert env.os.environ["SLACK_TOKEN"] == "xoxb-vault"
     assert len(fake.revealed) == 2
     # Settings were rebuilt, so they see the exported value.
-    assert settings.api_keys.anthropic is not None
-    assert settings.api_keys.anthropic.get_secret_value() == "sk-ant-vault"
+    assert settings.tools.parallel_api_key is not None
+    assert settings.tools.parallel_api_key.get_secret_value() == "par-vault"
 
 
 def test_explicit_environment_wins(
     stored: Stored, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "from-env")
-    fake = stored({"ANTHROPIC_API_KEY": "from-vault"})
+    monkeypatch.setenv("PARALLEL_API_KEY", "from-env")
+    fake = stored({"PARALLEL_API_KEY": "from-vault"})
 
     assert env.inject_instance_secrets() == []
-    assert env.os.environ["ANTHROPIC_API_KEY"] == "from-env"
+    assert env.os.environ["PARALLEL_API_KEY"] == "from-env"
     assert fake.revealed == []  # never decrypted
 
 
 def test_reserved_and_undecryptable_secrets_are_skipped(
     stored: Stored, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("IXORA_AUTH", "BROKEN_KEY", "GOOD_KEY"):
+    for name in ("IXORA_AUTH", "ANTHROPIC_API_KEY", "BROKEN_KEY", "GOOD_KEY"):
         monkeypatch.delenv(name, raising=False)
     stored(
-        {"IXORA_AUTH": "none", "BROKEN_KEY": "x", "GOOD_KEY": "ok"},
+        {
+            "IXORA_AUTH": "none",
+            "ANTHROPIC_API_KEY": "stored-before-the-refusal",
+            "BROKEN_KEY": "x",
+            "GOOD_KEY": "ok",
+        },
         broken=frozenset({"BROKEN_KEY"}),
     )
 
     assert env.inject_instance_secrets() == ["GOOD_KEY"]
     assert "IXORA_AUTH" not in env.os.environ
+    assert "ANTHROPIC_API_KEY" not in env.os.environ
     assert "BROKEN_KEY" not in env.os.environ
 
 

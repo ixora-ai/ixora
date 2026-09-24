@@ -1,9 +1,9 @@
-"""Unit tests for named OpenAI-compatible endpoints (``IXORA_ENDPOINTS``).
+"""Unit tests for the model resolver (``agents.base.get_model``).
 
-Covers the settings layer (``config.models.parse_endpoints``) and the resolver
-(``agents.base.get_model``): endpoint-prefix routing, secret indirection via
-``api_key_var``, the legacy ``IXORA_OPENAI_BASE_URL`` shim, and the built-in
-fallback for a misconfigured default model.
+Covers the settings layer (``config.models.parse_endpoints``), endpoint-prefix
+routing with secret indirection via ``api_key_var``, which models are tagged
+for a stored provider (``providers.refresh``), and the built-in fallback for a
+misconfigured default model.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import pytest
 import agents.base as base
 from config import settings
 from config.models import EndpointConfig, ModelSettings, parse_endpoints
+from providers.kinds import ENV_VARIABLES
 
 # ---------------------------------------------------------------------------
 # parse_endpoints / ModelSettings
@@ -160,34 +161,100 @@ def test_endpoint_without_key_var_needs_no_env(
 
 
 # ---------------------------------------------------------------------------
-# Resolver: legacy shim + fallback
+# Resolver: provider tagging + fallback
 # ---------------------------------------------------------------------------
 
 
-def test_legacy_base_url_shim_still_routes_openai(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def _tag(model: object) -> str | None:
+    return getattr(model, "_ixora_provider", None)
+
+
+@pytest.fixture
+def no_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building a model never touches the database."""
+    import db.engine
+
+    def _refuse() -> None:
+        raise AssertionError("building a model opened the database")
+
+    monkeypatch.setattr(db.engine, "get_engine", _refuse)
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(settings.models, "openai_base_url", "http://legacy:8000/v1")
-    monkeypatch.setattr(base, "_legacy_base_url_warned", False)
-
-    model = base.get_model("openai:local-model")
-
-    assert model.id == "local-model"
-    assert model.base_url == "http://legacy:8000/v1"
-    assert "deprecated" in caplog.text
 
 
-def test_endpoint_prefix_wins_over_legacy_shim(
-    monkeypatch: pytest.MonkeyPatch, vllm_endpoint: EndpointConfig
+@pytest.mark.parametrize("model_id", ["anthropic:claude-x", "openai:gpt-x", "google:g"])
+def test_a_builtin_without_variables_is_tagged(
+    model_id: str, no_provider_env: None, no_engine: None
 ) -> None:
-    """With both configured, a named prefix routes to its own endpoint."""
-    monkeypatch.setenv("IXORA_EP_VLLM_API_KEY", "sk-local")
-    monkeypatch.setattr(settings.models, "openai_base_url", "http://legacy:8000/v1")
+    model = base.get_model(model_id)
 
-    model = base.get_model("vllm:llama-3.1-8b")
+    assert _tag(model) == model_id.split(":", 1)[0]
+    assert model._ixora_cred is None
 
-    assert model.base_url == vllm_endpoint.base_url
+
+@pytest.mark.parametrize(
+    ("model_id", "variable"),
+    [
+        (f"{provider}:m", variable)
+        for provider, variables in ENV_VARIABLES.items()
+        for variable in variables
+    ],
+)
+def test_a_builtin_the_environment_holds_is_untagged(
+    model_id: str,
+    variable: str,
+    no_provider_env: None,
+    no_engine: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(variable, "set")
+
+    assert _tag(base.get_model(model_id)) is None
+
+
+def test_an_unknown_valid_prefix_is_an_openai_compatible_provider(
+    no_provider_env: None, no_engine: None
+) -> None:
+    from agno.models.openai import OpenAIChat
+
+    model = base.get_model("vllm-lab:meta-llama/Llama-3.1-8B")
+
+    assert type(model) is OpenAIChat
+    assert (model.id, model.name, model.provider) == (
+        "meta-llama/Llama-3.1-8B",
+        "vllm-lab",
+        "vllm-lab",
+    )
+    assert model.api_key == "sk-not-required"
+    assert model.base_url is None
+    assert _tag(model) == "vllm-lab"
+
+
+def test_another_agno_provider_stays_with_agno(no_engine: None) -> None:
+    model = base.get_model("ollama:llama3")
+
+    assert type(model).__name__ == "Ollama"
+    assert _tag(model) is None
+
+
+def test_endpoint_models_are_untagged(
+    monkeypatch: pytest.MonkeyPatch, no_engine: None
+) -> None:
+    monkeypatch.setattr(
+        settings.models, "endpoints", {"mygw": EndpointConfig(base_url="http://x/v1")}
+    )
+
+    model = base.get_model("mygw:m")
+
+    assert (model.base_url, _tag(model)) == ("http://x/v1", None)
+
+
+def test_the_embedder_is_tagged_unless_the_environment_holds_openai(
+    no_provider_env: None, no_engine: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _tag(base.get_embedder()) == "openai"
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+    assert _tag(base.get_embedder()) is None
 
 
 def test_explicit_unresolvable_model_raises(
@@ -195,8 +262,8 @@ def test_explicit_unresolvable_model_raises(
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
 
-    with pytest.raises(Exception):
-        base.get_model("bogus:model")
+    with pytest.raises(ValueError):
+        base.get_model("Bogus:model")
 
 
 def test_bad_default_model_falls_back_instead_of_raising(
@@ -204,7 +271,7 @@ def test_bad_default_model_falls_back_instead_of_raising(
 ) -> None:
     """A hand-edited IXORA_AGENT_MODEL must not brick API startup."""
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_MODEL_ID", "bogus:model")
+    monkeypatch.setattr(base, "DEFAULT_MODEL_ID", "bogus-model")
 
     model = base.get_model()
 
@@ -216,7 +283,7 @@ def test_bad_default_team_model_falls_back(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "bogus:model")
+    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "bogus-model")
 
     model = base.get_model(team=True)
 
@@ -297,7 +364,7 @@ def test_bad_default_leader_model_falls_back(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "bogus:model")
+    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "bogus-model")
 
     model = base.get_model(leader=True)
 

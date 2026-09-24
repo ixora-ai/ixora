@@ -1,6 +1,9 @@
 """The boot both entry points run before their first ``create_agent_os``:
 schema → vault → auth → builtin skills.
 
+After the vault check, one warning when no ``openai`` model provider exists:
+the knowledge and learned-knowledge embedder needs it.
+
 It must precede ``create_agent_os``: AgentOS creates its tables on construction
 and a 3.0 PostgresDb refuses to open a table still in the 2.x shape. The schema
 step also creates the ``ixora`` schema the vault and auth read next.
@@ -12,6 +15,8 @@ the boots one at a time: the first does the work, the others find it done.
 """
 
 from __future__ import annotations
+
+import logging
 
 from sqlalchemy import text
 
@@ -25,6 +30,23 @@ from vault import check_vault_on_boot
 # The advisory lock key every ixora process takes around its boot ("ixora").
 BOOT_LOCK_KEY = 0x69786F7261
 
+logger = logging.getLogger(__name__)
+
+
+def warn_without_openai() -> None:
+    """Warn when ``openai`` is neither an environment nor a stored provider."""
+    from providers.kinds import is_environment_provider
+    from providers.service import get_providers_service
+
+    if is_environment_provider("openai") or "openai" in (
+        get_providers_service().snapshot()
+    ):
+        return
+    logger.warning(
+        "No openai model provider: knowledge search and learned knowledge need "
+        "it for embeddings. Add it with: ixora models providers add openai"
+    )
+
 
 def boot() -> None:
     """Migrate the schema, load the vault, set up auth, and register the baked-in
@@ -34,5 +56,6 @@ def boot() -> None:
         conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": BOOT_LOCK_KEY})
         migrate_databases()
         check_vault_on_boot()
+        warn_without_openai()
         bootstrap_auth()
         get_skills_store().seed_builtin(SKILLS_DIR)

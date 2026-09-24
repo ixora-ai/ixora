@@ -1,15 +1,15 @@
 """Model entries for the Agno Registry.
 
-Registers the configured default models plus the ``IXORA_MODELS`` catalog
-(managed by ``ixora stack models add``) so AgentOS Studio's ``/registry``
-endpoint exposes model provider and ID metadata for discovery.
+Registers the configured default models plus the ``IXORA_MODELS`` entries
+(managed by ``ixora stack models add``) so agno's ``/registry`` endpoint
+exposes model provider and ID metadata for discovery. Models admins add
+through the API (``ixora.model_catalog``) are not registered.
 
 Instances are built via ``agents.base.get_model`` — not agno's raw factory —
-so named-endpoint models (``IXORA_ENDPOINTS``) register as fully-configured
-live instances. That matters beyond display: ``Agent.from_dict`` rehydration
-prefers a registered instance over rebuilding from the stored dict (which
-drops ``base_url``), so DB-backed agents only reach a custom endpoint through
-these entries.
+so named-endpoint models (``IXORA_ENDPOINTS``) register with their base URL
+and models on a stored provider are tagged to read their key at call time.
+Stored agents do not depend on these entries: ``app._agent_load`` builds a
+stored agent's model before agno rehydrates it.
 """
 
 from __future__ import annotations

@@ -85,7 +85,8 @@ class ModelSettings(BaseSettings):
     # Optional team-leader override. When unset, leaders inherit agent_model.
     leader_model: str | None = Field(default=None, alias="IXORA_LEADER_MODEL")
     # Comma-separated ``provider:model-id`` catalog entries managed by
-    # ``ixora stack models add``; registered into the Agno Registry at startup.
+    # ``ixora stack models add``, read at startup; ``ixora models add`` adds a
+    # model to a running instance instead (runtime.models).
     configured_models: str | None = Field(default=None, alias="IXORA_MODELS")
     # JSON map of named OpenAI-compatible endpoints managed by
     # ``ixora stack models endpoint add``; each name is a model-id prefix.
@@ -100,8 +101,6 @@ class ModelSettings(BaseSettings):
     embedding_provider: str | None = Field(
         default=None, alias="IXORA_EMBEDDING_PROVIDER"
     )
-    model_provider: str | None = Field(default=None, alias="IXORA_MODEL_PROVIDER")
-    openai_base_url: str | None = Field(default=None, alias="IXORA_OPENAI_BASE_URL")
 
     @cached_property
     def endpoints(self) -> dict[str, EndpointConfig]:

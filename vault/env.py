@@ -1,4 +1,4 @@
-"""Instance secrets: provider API keys and similar, exported as env vars at boot.
+"""Instance secrets: integration keys and similar, exported as env vars at boot.
 
 An admin stores them through ``PUT /secrets/{name}`` (kind ``instance.env``,
 instance scope). :func:`inject_instance_secrets` runs first thing at boot,
@@ -11,6 +11,12 @@ Names that configure ixora itself or its database (``IXORA_*``, ``DB_*``,
 authentication or redirect the database on the next restart. So are the names
 agno reads as authentication keys (``JWT_VERIFICATION_KEY``, ``JWT_JWKS_FILE``,
 ``OS_SECURITY_KEY``): a planted key would let its holder sign in as anyone.
+
+Model provider settings (the keys and URLs the model SDKs read, see
+:data:`providers.kinds.PROVIDER_SETTINGS`) are refused too: a provider is added
+with ``ixora models providers add`` and applies without a restart, and a
+provider variable in the environment is always the operator's. So are the
+variables that change where the API sends requests (proxies, CA bundles).
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ import re
 import config
 from db.engine import get_engine
 from db.tables import ensure_ixora_tables
+from providers.kinds import NETWORK_VARIABLES, PROVIDER_SETTINGS
 from vault.boot import get_vault
 from vault.errors import VaultError, VaultUnavailable
 
@@ -46,6 +53,17 @@ def validate_env_name(name: str) -> None:
     if name.startswith(_RESERVED_PREFIXES) or name in _RESERVED_NAMES:
         raise ValueError(
             f"{name} configures ixora itself and cannot be an instance secret"
+        )
+    if name in PROVIDER_SETTINGS:
+        raise ValueError(
+            f"{name} is a model provider setting and cannot be an instance "
+            "secret. Add the provider with: ixora models providers add "
+            f"{PROVIDER_SETTINGS[name]}"
+        )
+    if name in NETWORK_VARIABLES:
+        raise ValueError(
+            f"{name} changes where the API sends requests and cannot be an "
+            "instance secret. Set it in the instance environment."
         )
 
 

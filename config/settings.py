@@ -11,7 +11,6 @@ from __future__ import annotations
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .api_keys import ApiKeys
 from .auth import AuthSettings
 from .database import DatabaseSettings
 from .features import FeatureFlags
@@ -37,5 +36,4 @@ class Settings(BaseSettings):
     system: SystemSettings = Field(default_factory=SystemSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
-    api_keys: ApiKeys = Field(default_factory=ApiKeys)
     vault: VaultSettings = Field(default_factory=VaultSettings)
