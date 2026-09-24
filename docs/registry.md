@@ -1,60 +1,54 @@
 # Agno Registry
 
-The registry populates AgentOS Studio's `/registry` endpoint with models and database connections, and supplies the live tools that **DB-backed components rehydrate onto** when AgentOS loads them out of the database.
+The agno `Registry` holds the live objects that stored components reference by name. AgentOS uses it for two things:
 
-## How It Works
-
-```
-agents/tools/ibmi   ──► IBMiToolkit(name="ibmi")   ─┐
-agents/config.py    ──► create_model_entries()      ┤
-db/ (package)       ──► create_db_entries()         ┼──► Registry ──► AgentOS
-knowledge/, learning/ ► create_knowledge_entries()  ┤
-                        create_vector_db_entries()  ┤   (each knowledge base's own vector_db)
-learning/factory.py ──► get_learning()  (named "ixora") ┘
-```
+- **Rehydration:** when AgentOS loads a stored agent (a manifest or Studio agent) from Postgres, it resolves the agent's tools, model, knowledge base, learning machine, and database against the registry.
+- **Discovery:** `GET /registry` (`ixora registries list`) lists what the registry holds. It needs `registry:read`, which only admins hold.
 
 `app/factory.py` calls `create_registry()` at startup and passes the result to `AgentOS(registry=...)`.
 
-## Modules
+## What the registry holds
 
-### `registry/__init__.py`
+`create_registry()` in `registry/__init__.py` returns a `Registry` named `ixora` with:
 
-- **`create_registry()`** — Assembly point. Returns a plain Agno `Registry` holding the shared Mapepire-backed `IBMiToolkit` (named `ibmi`, registered unconditionally — `IXORA_ENABLE_BUILDER` only controls whether the builder agent is loaded), Slack tools (when `SLACK_TOKEN` is set), the model / db / vector-db / knowledge entries from the sub-factories, and the shared learning machine (`learning=[get_learning()]`) so a stored `learning: {"name": "ixora"}` reference resolves to the live `LearningMachine` — see [learning.md](learning.md).
+| Entry | Source | Notes |
+|---|---|---|
+| Toolkit `ibmi` | `IBMiToolkit(name="ibmi")` | Always registered. Unscoped: each call reads its scope from the calling agent's stored `dependencies`. |
+| Slack toolkit | `agents.utils.toolsets.slack_tools()` | Only when `SLACK_TOKEN` is set. |
+| Models | `registry/models.py:create_model_entries()` | The default, team, and leader models, plus every `IXORA_MODELS` entry, deduplicated. A malformed `IXORA_MODELS` entry is logged and skipped. |
+| Database | `registry/databases.py:create_db_entries()` | The shared Postgres database. |
+| Knowledge bases | `registry/databases.py:create_knowledge_entries()` | IBM i Learned Knowledge, IBM i Security Knowledge, User Documents. A stored `knowledge: {"name": ...}` resolves by display name. |
+| Vector databases | `registry/databases.py:create_vector_db_entries()` | Each knowledge base's own `PgVector`, not a copy (see below). |
+| Learning machine | `learning.get_learning()` | The shared machine named `ixora`; a stored `learning: {"name": "ixora"}` resolves to it. See [learning.md](learning.md). |
 
-### `registry/models.py`
+Model entries are built with `agents.base.get_model`, so a model on a named endpoint (`IXORA_ENDPOINTS`) registers with its base URL. Rehydration prefers a registered model instance over rebuilding one from the stored dict, which would drop the base URL.
 
-- **`create_model_entries()`** — Returns `Model` instances for `DEFAULT_MODEL_ID`, `DEFAULT_TEAM_MODEL_ID`, and the `IXORA_MODELS` catalog entries (deduplicated; malformed catalog entries are logged and skipped).
+Vector databases are the live instances because the registry deduplicates by `id`, and `PgVector` derives its id from `(db_url, table)`. A rebuilt copy would share the id with the live instance and collide every time AgentOS walks a component's knowledge.
 
-### `registry/databases.py`
+## Tool rehydration
 
-- **`create_db_entries()`** — Returns the shared PostgreSQL storage instance.
-- **`create_vector_db_entries()`** — Returns each knowledge base's own `PgVector` instance, not a rebuilt copy: the registry dedupes vector dbs by `id`, and `PgVector` derives its id from `(db_url, table)`, so a copy would collide with the live one every time AgentOS walks a component's knowledge.
+A stored agent's tools are serialized `Function` dicts. On load, agno 3.0's `Registry.rehydrate_functions()` resolves each one by `(toolkit, name)`:
 
-## Tool Rehydration
+1. `Function.from_dict()` restores what the config owns: description, parameter schema, `requires_confirmation`.
+2. The stored `toolkit` key selects the registry toolkit. A strict load, which AgentOS uses for stored components, refuses the name-only fallback.
+3. The matched registry function supplies the entrypoint and every `RUNTIME_ONLY_FIELDS` value (`pre_hook`, `tool_hooks`, `skip_entrypoint_processing`, and others). The `describe_tool`-before-`run_tool` pre-hook therefore survives the database round trip.
 
-When an agent is saved to the database its tools are serialized as dictionaries. When AgentOS loads it back, Agno's `Registry.rehydrate_functions()` must reattach a real entrypoint to each one.
+Two rules follow:
 
-Agno 3.0 resolves each stored dict **by `(toolkit, name)`** against the registry's live toolkits:
+- **Store full serialized functions.** A bare `{name, description}` cannot be resolved, and a strict load raises `ComponentRehydrationError` (a 422 on run or delete). `agents/tools/ibmi_studio_shared.py` builds `_IBMI_TOOLS` by serializing the live toolkit; the manifest compiler and the Studio agent both use it.
+- **One toolkit name.** Code-defined and stored agents share the toolkit name `ibmi` (`IBMI_TOOLKIT_NAME`). Every instance runs the same in-process Mapepire backend.
 
-1. `Function.from_dict()` restores what the config owns — description, parameter schema, `requires_confirmation`.
-2. The `toolkit` key written at serialization time selects the owning toolkit; the flat function name is only a fallback, and a strict load (what AgentOS uses for DB components) refuses that fallback.
-3. The matched registry `Function` supplies the entrypoint plus every `RUNTIME_ONLY_FIELDS` value — `pre_hook`, `tool_hooks`, `skip_entrypoint_processing`, and friends — so registry-side behavior applies on the next load without a config-level mirror.
+A stored agent saved before agno 3.0 (name-only tool dicts) or under the removed `ibmi-cli` toolkit name fails to load with 422. There is no migration for these agents. Rebuild one from a manifest under a new id: `ixora agents apply` refuses an id a non-manifest agent holds (409 `agent_id_taken`).
 
-Two consequences the builder depends on:
+## Skills on load
 
-- **Stored tools must be full serialized `Function` dicts.** A bare `{name, description}` reference cannot be resolved from any registry, and a strict load raises `ComponentRehydrationError` (surfacing as a 422 on run/delete). `agents/tools/ibmi_studio_shared.py` builds `_IBMI_TOOLS` by serializing the live toolkit for exactly this reason.
-- **One toolkit identity.** Static agents and DB-rehydrated builder agents share the single toolkit name **`ibmi`** (`IBMI_TOOLKIT_NAME` in `agents/tools/ibmi_studio_shared.py`). There is only one execution backend now (in-process Mapepire), so the old split between an `ibmi` MCP toolkit and an `ibmi-cli` builder toolkit is gone.
+agno 3.0 restores `tools`, `knowledge`, `learning`, and `db` through the registry, but not `skills`: `Agent.from_dict` has no `skills=` argument. `app/_agent_load.py`, installed by `app/_startup.py`, wraps `agno.agent._storage.from_dict` and attaches the platform skills named in the config's `dependencies.skills` marker. Team members load through the same function. Details: [skills.md](skills.md#how-skills-reach-a-running-agent).
 
-> **Upgrading:** builder agents created before agno 3.0 stored name-only tool dicts and will 422 on load, and agents saved under the old `ibmi-cli` toolkit name no longer resolve. Re-save them (`ixora agents apply`) to rewrite the config with serialized tools under `ibmi`.
+## YAML tools are not in the registry
 
-### Skills on load
+The curated IBM i tools in `tools/*.yaml` are data the `ibmi` toolkit reads, not registry entries. After editing one:
 
-agno 3.0 restores `tools`, `knowledge`, `learning` and `db` references through the registry but never `skills` — `Agent.from_dict` has no `skills=` at all, so a DB-backed agent would always rehydrate with `skills=None`. Ixora closes that gap outside the registry: `app/_agent_load.py` (installed from `app/_startup.py`) wraps `agno.agent._storage.from_dict`, reads the `dependencies.skills: [{id, name, version}]` marker the manifest compiler writes, and sets `agent.skills` to a cached `PlatformSkills` built from the `ixora_skills` store (`skills/loader.py`). `dependencies` round-trips verbatim and is a protected config key, which is why the marker lives there. Team members load through the same function, so one patch covers both. Details and the run-time behavior are in [`skills.md`](skills.md).
+1. Run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`. CI fails when it is stale.
+2. Restart the API: `docker compose restart agentos-api`. The YAML is parsed once per process.
 
-## Adding YAML Tools
-
-YAML tool metadata lives in `tools/toolsets.json` and is read directly by `agents/utils/tools.py` (toolset scoping, `list_tools`/`describe_tool`) — not through the registry. The YAML stays in the `ibmi-mcp-server` format; the API executes it in-process.
-
-1. Edit YAML tool definitions in `tools/*.yaml`
-2. Run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`
-3. Agents pick up the new tools on next startup
+The file format is described in [agent-builder.md](agent-builder.md#sql-tool-yaml) and the toolkit [README](../agents/tools/ibmi/README.md).

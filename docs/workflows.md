@@ -1,71 +1,54 @@
 # Workflows
 
-Workflows are multi-step agent pipelines that break complex investigations into sequential phases. They use Agno's `Workflow`, `Step`, and `Condition` primitives.
+A workflow is a fixed pipeline of agent steps built from agno's `Workflow`, `Step`, `Condition`, `Parallel`, and `Router` primitives. Workflows are declared in a pack under `app/packs/catalog/`, like agents and teams.
 
-Workflows are registered in the component registry under `app/packs/` (loaded into AgentOS at startup by `app/factory.py`) and accessible through the API. Copy the shape of an existing pack entry under `app/packs/catalog/`.
+No workflow is deployed today. The one workflow in the tree, Security Assessment, has its pack entry commented out.
 
-## Workflow Inventory
+## Inventory
 
-<!-- When adding a new workflow, add a row here and a detail section below. -->
+<!-- When adding a workflow, add a row here and a section below. -->
 
-| Workflow ID | Name | File | Steps |
-|-------------|------|------|-------|
-| `security-assessment-v2` | Security Assessment | `workflows/security_assessment.py` | 5 (scan → analyze → review → conditional re-scan → report) |
+| Workflow ID | Name | File | Steps | Deployed |
+|---|---|---|---|---|
+| `security-assessment-v2` | Security Assessment Workflow | `workflows/security_assessment.py` | 5 | No |
 
-### Security Assessment Workflow
+## Security Assessment Workflow
 
-**File:** `workflows/security_assessment.py`
-**ID:** `security-assessment-v2`
-**Trigger:** "run a security audit", "comprehensive security assessment"
+Scans IBM i attack vectors, rates the findings, reviews the result for gaps, re-scans when the review asks for it, and writes a report by severity.
 
-A 5-step pipeline that scans all IBM i attack vectors, interprets findings, reviews for completeness, and produces a severity-rated report.
+| Step | Agent | Defined in |
+|---|---|---|
+| 1. Scan All Attack Vectors | Security Researcher (`security_all` and `service_discovery` toolsets) | `workflows/security_assessment.py` |
+| 2. Analyze Findings | `ibmi-security-analyst`: severity, attack chains, compliance mapping | `workflows/agents/security_analyst.py` |
+| 3. Adversarial Review | `ibmi-security-devils-advocate`: coverage gaps, false positives, missing context | `workflows/agents/security_devils_advocate.py` |
+| 4. Re-scan Check | Condition: runs Targeted Re-scanner when step 3's output contains `RE-SCAN` or `RESCAN` (any case) | `workflows/security_assessment.py` |
+| 5. Final Report | Security Report Synthesizer | `workflows/security_assessment.py` |
 
-```
-Step 1: Scan All Attack Vectors
-  (researcher agent — scans 10+ attack domains via MCP tools)
-                |
-                v
-Step 2: Analyze Findings
-  (security_analyst — severity ratings, attack chains, compliance mapping)
-                |
-                v
-Step 3: Adversarial Review
-  (security_devils_advocate — coverage gaps, false positives, context checks)
-                |
-                v
-Step 4: Condition — re-scan needed?
-  YES → Re-scan missing vectors (researcher re-runs specific domains)
-  NO  → Continue to report
-                |
-                v
-Step 5: Final Report Synthesis
-  (synthesis agent — consolidated report by severity)
-```
+The researcher's instructions embed `SECURITY_MODEL_STR`, the attack-vector model built from the security knowledge JSON (see [knowledge.md](knowledge.md)).
 
-**Workflow-specific agents** (in `workflows/agents/`):
+### Deploy it
 
-| Agent | File | Role |
-|-------|------|------|
-| Security Analyst | `workflows/agents/security_analyst.py` | Interprets raw findings into severity-rated insights with attack chain detection and compliance mapping |
-| Security Devil's Advocate | `workflows/agents/security_devils_advocate.py` | Reviews assessment for coverage gaps, false positives, and missing context |
+1. In `app/packs/catalog/ibmi_core.py`, uncomment the `workflow(...)` entry and add `workflow` to the `from app.packs import ...` line.
+2. Run `make manifest`.
+3. Restart the API: `docker compose restart agentos-api`.
 
-The researcher and synthesis agents are defined inline in the workflow file.
+### Run it
 
-## Invocation
+- CLI: workflow commands are gated. Enable them with `ixora features enable workflows`, then `ixora workflows run <workflow_id> '<message>'`.
+- API: `POST /workflows/{workflow_id}/runs`.
+- Python: `from workflows.security_assessment import security_assessment`.
 
-Workflows can be invoked two ways:
+Each step agent that carries IBM i tools (the researcher and the re-scanner) has its own `default` profile slot, like a team member. A scheduled run needs every slot bound; see [teams.md](teams.md#ibm-i-connections-in-a-team-run).
 
-1. **Via the API** — Registered in AgentOS, accessible through `/workflows/{workflow_id}`
-2. **Direct import** — `from workflows.security_assessment import security_assessment`
+## Archived workflows
 
-## Archived Workflows
+`_archive/workflows/` holds three experimental workflows from earlier development: `performance_investigation.py`, `security_compliance.py`, and `system_health_check.py`. They are not maintained.
 
-The `_archive/workflows/` directory contains three experimental workflows from earlier development: Performance Investigation, Security Compliance, and System Health Check. See `_archive/docs/` for their original documentation.
+## Add a workflow
 
-## Adding a New Workflow
-
-1. Create `workflows/new_workflow.py` with `WORKFLOW_ID` constant
-2. Define steps using Agno's `Step`, `Parallel`, `Router`, `Condition` primitives
-3. Create any workflow-specific agents in `workflows/agents/`
-4. Register in the component registry under `app/packs/` — add a workflow entry to the appropriate pack in `app/packs/catalog/`, mirroring an existing workflow entry
-5. Add a row to the inventory table above and a detail section
+1. Create `workflows/<name>.py` with a `WORKFLOW_ID` constant and a `Workflow` built from `Step`, `Parallel`, `Router`, or `Condition`.
+2. Put workflow-specific agents in `workflows/agents/`.
+3. Add a `workflow(...)` entry to a pack in `app/packs/catalog/`, as in the commented-out Security Assessment entry.
+4. Run `make manifest`.
+5. Add a row to the inventory above and to the artifact index in [deployment.md](deployment.md).
+6. Restart the API and verify with `ixora workflows list`.

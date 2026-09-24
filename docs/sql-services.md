@@ -1,12 +1,14 @@
 # IBM i SQL Services Reference
 
-> Auto-generated from `QSYS2.SERVICES_INFO` — 375 services across 28 categories.
+A snapshot of `QSYS2.SERVICES_INFO` taken from one IBM i system: 375 services in 28 categories. It is not regenerated automatically. To read the live catalog on your own system, use `ixora explore services` or an agent's `discover_services` tool.
 
-## Category Summary
+The **In Tools** column names the `tools/*.yaml` files whose SQL statements reference the service. Use it to find services the curated tools do not cover. It was last checked against `tools/*.yaml` on 2026-09-23.
 
-| Category | Total | In YAML Tools | Coverage |
+## Category summary
+
+| Category | Total | In YAML tools | Coverage |
 |----------|------:|---------------:|---------:|
-| APPLICATION | 45 | 11 | 24% |
+| APPLICATION | 45 | 12 | 27% |
 | BACKUP AND RECOVERY | 5 | 5 | 100% |
 | COMMUNICATION | 21 | 9 | 43% |
 | CONFIGURATION | 4 | 4 | 100% |
@@ -17,23 +19,23 @@
 | IFS | 12 | 1 | 8% |
 | JAVA | 3 | 2 | 67% |
 | JOURNAL | 50 | 3 | 6% |
-| LIBRARIAN | 5 | 3 | 60% |
-| MESSAGE HANDLING | 8 | 3 | 38% |
+| LIBRARIAN | 5 | 2 | 40% |
+| MESSAGE HANDLING | 8 | 4 | 50% |
 | MIGRATE WHILE ACTIVE | 9 | 8 | 89% |
-| MIRROR-COMMUNICATION | 8 | 2 | 25% |
+| MIRROR-COMMUNICATION | 8 | 3 | 38% |
 | MIRROR-PRODUCT | 27 | 4 | 15% |
 | MIRROR-RECLONE | 7 | 0 | 0% |
-| MIRROR-REPLICATION | 8 | 1 | 13% |
+| MIRROR-REPLICATION | 8 | 1 | 12% |
 | MIRROR-RESYNCHRONIZATION | 5 | 1 | 20% |
 | MIRROR-SERVICEABILITY | 7 | 1 | 14% |
 | PERFORMANCE | 1 | 1 | 100% |
-| PRODUCT | 4 | 4 | 100% |
-| PTF | 8 | 3 | 38% |
-| SECURITY | 22 | 5 | 23% |
-| SPOOL | 9 | 7 | 78% |
-| STORAGE | 17 | 8 | 47% |
+| PRODUCT | 4 | 3 | 75% |
+| PTF | 8 | 2 | 25% |
+| SECURITY | 22 | 3 | 14% |
+| SPOOL | 9 | 6 | 67% |
+| STORAGE | 17 | 9 | 53% |
 | SYSTEM HEALTH | 4 | 0 | 0% |
-| WORK MANAGEMENT | 35 | 9 | 26% |
+| WORK MANAGEMENT | 35 | 10 | 29% |
 | **TOTAL** | **375** | **108** | **29%** |
 
 ---
@@ -71,8 +73,8 @@
 | PROGRAM_EXPORT_IMPORT_INFO | QSYS2 | VIEW | V7R3M0 | |
 | PROGRAM_INFO | QSYS2 | VIEW | V7R3M0 | application, security-ops |
 | PUTENV | SYSTOOLS | SCALAR FUNCTION | V7R4M0 | |
-| QCMDEXC | QSYS2 | PROCEDURE | V6R1M0 | security-ops |
-| QCMDEXC | QSYS2 | SCALAR FUNCTION | V7R3M0 | security-ops |
+| QCMDEXC | QSYS2 | PROCEDURE | V6R1M0 | security-ops, system-actions |
+| QCMDEXC | QSYS2 | SCALAR FUNCTION | V7R3M0 | security-ops, system-actions |
 | RECEIVE_DATA_QUEUE | QSYS2 | TABLE FUNCTION | V7R3M0 | |
 | REMOVE_USER_INDEX_ENTRY | QSYS2 | TABLE FUNCTION | V7R4M0 | |
 | SEND_DATA_QUEUE | QSYS2 | PROCEDURE | V7R3M0 | |
@@ -80,7 +82,7 @@
 | SERVICES_INFO | QSYS2 | VIEW | V7R1M0 | service-discovery, sys-admin |
 | SET_PASE_SHELL_INFO | QSYS2 | PROCEDURE | V7R1M0 | |
 | SPLIT | SYSTOOLS | TABLE FUNCTION | V7R3M0 | |
-| STACK_INFO | QSYS2 | TABLE FUNCTION | V7R2M0 | |
+| STACK_INFO | QSYS2 | TABLE FUNCTION | V7R2M0 | troubleshooting |
 | USER_INDEX_ENTRIES | QSYS2 | TABLE FUNCTION | V7R3M0 | |
 | USER_INDEX_INFO | QSYS2 | VIEW | V7R3M0 | |
 | USER_SPACE | QSYS2 | TABLE FUNCTION | V7R3M0 | |
@@ -140,10 +142,10 @@
 | DELIMIT_NAME | QSYS2 | SCALAR FUNCTION | V7R1M0 | db-application |
 | OVERRIDE_QAQQINI | QSYS2 | PROCEDURE | V6R1M0 | |
 | OVERRIDE_TABLE | QSYS2 | PROCEDURE | V6R1M0 | |
-| PARSE_STATEMENT | QSYS2 | TABLE FUNCTION | V7R2M0 | db-application, text2sql |
+| PARSE_STATEMENT | QSYS2 | TABLE FUNCTION | V7R2M0 | db-application |
 | SELFCODES | SYSIBMADM | GLOBAL VARIABLE | V7R4M0 | |
 | SQL_ERROR_LOG | QSYS2 | VIEW | V7R4M0 | db-application |
-| SQLCODE_INFO | SYSTOOLS | TABLE FUNCTION | V7R4M0 | db-application |
+| SQLCODE_INFO | SYSTOOLS | TABLE FUNCTION | V7R4M0 | db-application, troubleshooting |
 | VALIDATE_SELF | SYSIBMADM | SCALAR FUNCTION | V7R4M0 | |
 | WLM_SET_CLIENT_INFO | SYSPROC | PROCEDURE | V6R1M0 | |
 
@@ -291,7 +293,7 @@
 | JOURNAL_INHERIT_RULES | QSYS2 | VIEW | V7R3M0 | |
 | LIBRARY_INFO | QSYS2 | TABLE FUNCTION | V7R3M0 | |
 | LIBRARY_LIST_INFO | QSYS2 | VIEW | V6R1M0 | library-list-security, security-ops |
-| OBJECT_STATISTICS | QSYS2 | TABLE FUNCTION | V6R1M0 | object-management, security-ops, text2sql |
+| OBJECT_STATISTICS | QSYS2 | TABLE FUNCTION | V6R1M0 | database-investigation, object-management, security-ops |
 | SYSTEM_OBJECT_TYPES | QSYS2 | TABLE | V7R4M0 | |
 
 ## MESSAGE HANDLING (8 services)
@@ -299,7 +301,7 @@
 | Service | Schema | Type | Min Release | In Tools |
 |---------|--------|------|-------------|:--------:|
 | HISTORY_LOG_INFO | QSYS2 | TABLE FUNCTION | V7R2M0 | message-queue |
-| JOBLOG_INFO | QSYS2 | TABLE FUNCTION | V6R1M0 | job-management |
+| JOBLOG_INFO | QSYS2 | TABLE FUNCTION | V6R1M0 | daily-health, job-management |
 | MESSAGE_FILE_DATA | QSYS2 | VIEW | V7R3M0 | |
 | MESSAGE_QUEUE_INFO | QSYS2 | TABLE FUNCTION | V7R3M0 | message-queue |
 | MESSAGE_QUEUE_INFO | QSYS2 | VIEW | V7R2M0 | message-queue |
@@ -476,7 +478,7 @@
 | GENERATE_PDF | SYSTOOLS | SCALAR FUNCTION | V7R3M0 | |
 | OUTPUT_QUEUE_ENTRIES | QSYS2 | TABLE FUNCTION | V7R1M0 | spool |
 | OUTPUT_QUEUE_ENTRIES | QSYS2 | VIEW | V7R1M0 | spool |
-| OUTPUT_QUEUE_ENTRIES_BASIC | QSYS2 | VIEW | V7R2M0 | spool |
+| OUTPUT_QUEUE_ENTRIES_BASIC | QSYS2 | VIEW | V7R2M0 | spool, spool-management |
 | OUTPUT_QUEUE_INFO | QSYS2 | VIEW | V7R1M0 | spool |
 | PRINTER_FILE_INFO | SYSTOOLS | VIEW | V7R4M0 | |
 | SPOOLED_FILE_DATA | SYSTOOLS | TABLE FUNCTION | V7R3M0 | spool |
@@ -500,7 +502,7 @@
 | REMOVE_DEVICE_LOCKING_POLICY | QSYS2 | PROCEDURE | V7R4M0 | |
 | SYSDISKSTAT | QSYS2 | TABLE FUNCTION | V7R3M0 | storage, system-health |
 | SYSDISKSTAT | QSYS2 | VIEW | V6R1M0 | storage, system-health |
-| SYSTMPSTG | QSYS2 | VIEW | V7R2M0 | storage, performance |
+| SYSTMPSTG | QSYS2 | VIEW | V7R2M0 | performance, storage |
 | UNLOCK_DEVICE | QSYS2 | PROCEDURE | V7R4M0 | |
 | USER_STORAGE | QSYS2 | VIEW | V6R1M0 | storage |
 
@@ -526,13 +528,13 @@
 | ENDED_JOB_INFO | SYSTOOLS | TABLE FUNCTION | V7R4M0 | |
 | GET_JOB_INFO | QSYS2 | TABLE FUNCTION | V6R1M0 | job-management |
 | JOB_DESCRIPTION_INFO | QSYS2 | VIEW | V7R2M0 | |
-| JOB_INFO | QSYS2 | TABLE FUNCTION | V7R2M0 | |
+| JOB_INFO | QSYS2 | TABLE FUNCTION | V7R2M0 | troubleshooting |
 | JOB_LOCK_INFO | QSYS2 | TABLE FUNCTION | V7R3M0 | |
 | JOB_QUEUE_ENTRIES | SYSTOOLS | VIEW | V7R4M0 | |
 | JOB_QUEUE_INFO | QSYS2 | VIEW | V7R2M0 | job-management |
 | MEMORY_POOL | QSYS2 | TABLE FUNCTION | V7R1M0 | performance |
 | MEMORY_POOL_INFO | QSYS2 | VIEW | V7R1M0 | |
-| OBJECT_LOCK_INFO | QSYS2 | VIEW | V7R1M0 | object-management |
+| OBJECT_LOCK_INFO | QSYS2 | VIEW | V7R1M0 | object-management, troubleshooting |
 | OPEN_FILES | QSYS2 | TABLE FUNCTION | V7R3M0 | |
 | POWER_SCHEDULE_INFO | SYSTOOLS | VIEW | V7R4M0 | |
 | PRESTART_JOB_INFO | QSYS2 | VIEW | V7R3M0 | |
@@ -547,7 +549,7 @@
 | SYSTEM_STATUS | QSYS2 | TABLE FUNCTION | V7R1M0 | performance, system-health |
 | SYSTEM_STATUS_INFO | QSYS2 | VIEW | V7R1M0 | |
 | SYSTEM_STATUS_INFO_BASIC | QSYS2 | VIEW | V7R3M0 | |
-| SYSTEM_VALUE_INFO | QSYS2 | VIEW | V6R1M0 | library-list-security, performance, system-health |
+| SYSTEM_VALUE_INFO | QSYS2 | VIEW | V6R1M0 | daily-health, library-list-security, performance, system-health |
 | TRACKED_JOB_INFO | QSYS2 | TABLE FUNCTION | V7R4M0 | |
 | TRACKED_JOB_QUEUES | QSYS2 | VIEW | V7R4M0 | |
 | WORKLOAD_GROUP_INFO | QSYS2 | VIEW | V7R3M0 | |

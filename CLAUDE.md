@@ -30,11 +30,10 @@ docker compose restart agentos-api      # required after Python edits — no hot
 Pick the test tier by dependency: pure logic → `tests/unit/` (85% coverage gate) · Postgres/fs/external → `tests/integration/` (real Postgres at `agentos-db:5432`, never SQLite) · FastAPI routes/middleware → `tests/http/` (`build_app` fixture) · toolkit/preflight → `tests/tools/` · tool YAML → `tests/yaml/` · registry → `tests/registry/` (needs Postgres, runs with the integration job) · a real IBM i → `tests/live/` (`@pytest.mark.requires_ibmi`, needs `DB2i_HOST/USER/PASS`, auto-skips; `make test-live`). `make lint` / `make test-*` mirror CI; `make help` lists everything. Tests never see the repo-root `.env` — `tests/conftest.py` disables pydantic-settings' `env_file` before collection — so a test that needs a value sets it with `monkeypatch.setenv`, and a failure that depends on your checkout's `.env` is a bug, not something to work around. The integration tier reuses `agentos_test` across runs and migrates agno's tables into it at bootstrap; if that migration ever fails after an agno upgrade, `make reset-test-db` drops and re-creates the database.
 
 Regenerate-after-edit gates — CI fails if these are stale:
-- `tools/*.yaml` → `uv run python parse_mcp_tools.py`
 - registry/component list → `make manifest`
-- typed config in `config/*.py` → `make sync-env`
+- agent manifest schema → `make manifest-schema`
 
-Not CI-checked, so regenerate by hand: `pyproject.toml` deps → `uv lock`, then `./scripts/generate_requirements.sh`, then rebuild the image.
+Not CI-checked, so regenerate by hand: `tools/*.yaml` → `uv run python parse_mcp_tools.py` · typed config in `config/*.py` → `make sync-env` (`make sync-env-check` verifies) · `pyproject.toml` deps → `uv lock`, then `./scripts/generate_requirements.sh`, then rebuild the image.
 
 ## Gotchas
 
@@ -52,13 +51,15 @@ Not CI-checked, so regenerate by hand: `pyproject.toml` deps → `uv lock`, then
 
 | Doc | Focus |
 |-----|-------|
-| `docs/architecture.md` | Services, model config, tool pipeline, storage, API auth |
+| `docs/README.md` | Index of every platform doc |
+| `docs/architecture.md` | Services, IBM i execution, model config, tool pipeline, storage, API auth |
 | `docs/agents.md` | Agent pattern (two-variant), shared blocks, inventory |
+| `docs/agent-builder.md` | Manifest agents: format, apply and diff, versions, SQL tool YAML |
 | `docs/teams.md` | Team coordination, routing |
-| `docs/registry.md` | Registry mechanics, MCP rehydration |
-| `docs/deployment.md` | YAML config, dependency resolution, CI |
+| `docs/registry.md` | Registry contents, tool rehydration, skills on load |
+| `docs/deployment.md` | Pack selection, dependency resolution, artifact index |
 | `docs/config.md` | Env var reference |
 | `docs/docker-guide.md` | Docker/Podman setup, profiles |
 | `docs/knowledge.md` · `docs/learning.md` | Curated KB + agent learning |
 | `auth/README.md` | Principals, access tokens, auth modes |
-| `docs/agent-runtime/` | Connections, bindings, vault: the decision log and threat model |
+| `docs/agent-runtime/` | Connections, bindings, default connections, vault; decision log and threat model |

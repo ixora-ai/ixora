@@ -1,46 +1,29 @@
-# Artifacts Directory
+# artifacts
 
-This directory contains large binary files that are excluded from git:
+Large files for the optional `rag` compose profile (`docker compose --profile rag up -d`). Git ignores `artifacts/models/`, `artifacts/index/`, and `artifacts/*.jsonl`. Download them before you start the `rag` profile; the core stack does not need them.
 
-## Models (`models/`)
+| Directory | Contents | Used by | Download |
+|---|---|---|---|
+| `models/` | Embedding model `sentence-transformers/all-MiniLM-L6-v2`, in `models/all-MiniLM-L6-v2/` | `rag-api`, mounted read-only at `/models` | `./scripts/download-models.sh` |
+| `index/` | OpenSearch snapshot of the IBM i documentation, `kb-2026-02.tar.gz` | `opensearch` and `opensearch-init`, mounted at `/usr/share/opensearch/snapshots`. `opensearch-init` extracts the archive once and restores the snapshot. | `./scripts/download-kb.sh` |
 
-Contains embedding models for the RAG API service.
-
-### Download Models
-
-Run the download script to fetch the embedding model:
+## Embedding model
 
 ```bash
 ./scripts/download-models.sh
 ```
 
-This will download the `sentence-transformers/all-MiniLM-L6-v2` model to `artifacts/models/all-MiniLM-L6-v2/`.
+- Needs `python3`. Installs `sentence-transformers` and `torch` with `pip3` when they are missing.
+- Asks before it replaces an existing download.
+- The model has 384-dimension embeddings and a 256-token maximum sequence length. It is about 90 MB.
 
-**Model Details:**
-- Name: all-MiniLM-L6-v2
-- Embedding Dimension: 384
-- Max Sequence Length: 256
-- Size: ~90MB
-
-## Index Snapshots (`index/`)
-
-Contains OpenSearch index snapshots with IBM i documentation.
-
-### Obtaining Snapshots
-
-Download the snapshot from the GitHub Release:
+## Knowledge base snapshot
 
 ```bash
 ./scripts/download-kb.sh
 ```
 
-This fetches `kb-2026-02.tar.gz` (~917 MB) from the `kb-2026-02` release.
+- Downloads `kb-2026-02.tar.gz` (about 917 MB) from IBM Box into `artifacts/index/`. Set `KB_URL` to download from another location.
+- The snapshot holds about 118,000 pre-embedded chunks of IBM i documentation.
 
-**Snapshot Contents:**
-- Pre-indexed IBM i documentation
-- ~118,000 document chunks
-- Includes embeddings for semantic search
-
-## Note
-
-These directories are excluded from git via `.gitignore` due to their large size. Make sure to download these files before running the services.
+No deployed agent calls the RAG service today. See [`docs/rag-integration.md`](../docs/rag-integration.md) for the pipeline and its status.

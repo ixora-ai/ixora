@@ -1,130 +1,80 @@
-# Instances System
+# Multi-instance server
 
-This document explains the multi-instance AgentOS system implemented in iAssist.
+`app/multi_main.py` runs several AgentOS apps in one server process. Each app (an *instance* here) is mounted at its own path and loads its own pack selection. All instances share one database.
 
-## Overview
+- Entry point: `app/multi_main.py`
+- Configuration: `app/config/instances.yaml` (override with `IAASSIST_INSTANCES_CONFIG`)
 
-The instances system lets you run multiple logical AgentOS applications under one FastAPI server process.
+This is not the ixora CLI's "stack instance", which is a separate API container. See [config.md](config.md#ixora-cli-stacks).
 
-- One server port
-- Multiple mounted AgentOS apps (path-based)
-- Per-instance deployment config for agents/teams/workflows/knowledge
-- Shared underlying storage by default
+## Start it
 
-Runtime entrypoint: `app/multi_main.py`
-Configuration: `app/config/instances.yaml`
-
-## Request Routing Model
-
-Each instance is mounted at a unique `mount_path`.
-
-Currently one instance is configured:
-
-- `/full` -> Full instance (all agents, teams, workflows)
-
-The parent app also exposes:
-
-- `GET /healthz` -> parent health endpoint
-- `GET /instances` -> effective instance list and resolved component selections
-- `GET /` -> optional redirect to `default_instance` mount path
-
-## Configuration File
-
-`app/config/instances.yaml` schema:
-
-- `default_instance` (optional): instance `id` used for root redirect
-- `redirect_root_to_default` (optional, default `true`)
-- `instances` (required): list of instance definitions
-
-Each instance entry:
-
-- `id` (required): unique identifier
-- `name` (required): display name passed to AgentOS
-- `mount_path` (required): unique route prefix; must not be `/`
-- `deployment_config` (required): path to deployment YAML (`app/config/deployments/full.yaml` format)
-- `app_config` (optional, default `app/config/app.yaml`)
-- `tracing` (optional, default `true`)
-- `enable_mcp_server` (optional, default `true`)
-
-Validation enforced by `app/instances.py`:
-
-- duplicate `id` rejected
-- duplicate `mount_path` rejected
-- invalid `default_instance` rejected
-- missing/empty required fields rejected
-
-## Current Instances
-
-Configured in `app/config/instances.yaml`:
-
-1. `full` -> `app/config/deployments/full.yaml`
-
-Additional instances can be added by creating a deployment YAML in `app/config/deployments/` and adding an entry to `instances.yaml`.
-
-This keeps a stable 5-bucket model that can evolve by changing deployment YAMLs without changing runtime code.
-
-## Startup
-
-Local:
+With compose (profile `multi`, port 8100):
 
 ```bash
-uvicorn app.multi_main:app --host 0.0.0.0 --port 8100 --reload
+docker compose --profile multi up -d agentos-api-multi
 ```
 
-Docker Compose (profile `multi`):
+On the host:
 
 ```bash
-docker compose --profile multi up -d --build agentos-api-multi
+uv run uvicorn app.multi_main:app --host 0.0.0.0 --port 8100
 ```
 
-## Storage Behavior
+## Routes
 
-Current behavior is shared storage across instances.
+Each instance is mounted at its `mount_path`. The repo ships one:
 
-What is shared:
+- `/full`: every pack (`app/config/deployments/full.yaml`)
 
-- Postgres backend (`DB_*` env vars)
-- pgvector knowledge stores
-- Agent/knowledge content tables
-- Any common DB-backed memory/session data
-- Pal file storage path in shared volume unless explicitly isolated by configuration
+An instance serves agno's routes and ixora's own routes under its mount, for example `/full/agents` and `/full/connections`. A client uses the mount as its base URL.
 
-Implication:
+The parent app adds three routes that need no credential:
 
-- Instances are logical API buckets, not data-isolated tenants.
-- Same artifact included in multiple instances can access shared memory/learning data.
+| Route | Returns |
+|---|---|
+| `GET /healthz` | `{"status": "ok", "instances_count": <n>}`. The compose healthcheck uses it |
+| `GET /instances` | Each instance's ID, name, mount path, selection file, and resolved packs and components |
+| `GET /` | A redirect to the default instance's mount, when `default_instance` is set and `redirect_root_to_default` is true |
 
-## How It Composes With Deployment System
+## Configuration file
 
-Each instance points to a deployment YAML that is resolved by the pack loader in `app/packs` (invoked from `app/factory.py` at startup):
+Top-level keys:
 
-- dependency expansion (each pack's `depends_on` is pulled in automatically)
-- key validation
-- object loading
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `instances` | yes | | Non-empty list of instances |
+| `default_instance` | no | | Instance `id` that `GET /` redirects to |
+| `redirect_root_to_default` | no | `true` | Whether `GET /` redirects |
 
-So the instances system controls **which AgentOS apps exist**, and each deployment config controls **what each app contains**.
+Each instance:
 
-## Operational Checklist
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `id` | yes | | Unique identifier |
+| `name` | yes | | Display name passed to AgentOS |
+| `mount_path` | yes | | Unique route prefix. A leading `/` is added if missing; `/` itself is refused |
+| `deployment_config` | yes | | Pack selection file (see [deployment.md](deployment.md)) |
+| `app_config` | no | `app/config/app.yaml` | UI quick prompts |
+| `tracing` | no | `true` | agno tracing |
+| `enable_mcp_server` | no | `true` | agno's MCP server at `<mount>/mcp` |
+| `a2a_interface` | no | `false` | agno's A2A interface |
 
-When adding a new instance:
+`app/instances.py` refuses a missing file, a duplicate `id` or `mount_path`, an empty required field, and a `default_instance` that names no instance. The boot then stops.
 
-1. Create a deployment file in `app/config/deployments/<name>.yaml`.
-2. Add the instance entry in `app/config/instances.yaml`.
-3. Ensure `mount_path` and `id` are unique.
-4. Restart the API process.
-5. Verify with `GET /instances`.
+## Auth and shared state
 
-When modifying an instance:
+- Each instance has its own agno `AuthMiddleware`, `CallerMiddleware`, and run and definition guards. Route policies match paths relative to the mount, so one policy covers every instance.
+- The parent app has CORS only; `/healthz`, `/instances` and `/` answer without a credential.
+- A revoked service account is refused at once on the instance that revoked it, and within agno's 30-second verifier cache on the others.
+- All instances share the database: principals, the vault, connections, bindings, sessions, memory and knowledge. Instances are routing boundaries, not tenants.
+- `app.multi_main` never starts the schedule poller (`IXORA_SCHEDULER` applies to `app.main` only).
 
-1. Edit only its deployment YAML.
-2. Restart API process.
-3. Verify resolved selections in `GET /instances`.
+## Add an instance
 
-## Troubleshooting
+1. Create a selection file, for example `app/config/deployments/security.yaml`.
+2. Add an entry to `app/config/instances.yaml` with a unique `id` and `mount_path`.
+3. Restart the server.
+4. Check `GET /instances`.
 
-- Startup fails with config error:
-  - Check `app/config/instances.yaml` required fields and duplicates.
-- Instance missing expected tools/teams:
-  - Check its referenced deployment YAML and dependency settings.
-- Root route does not redirect:
-  - Confirm `redirect_root_to_default: true` and valid `default_instance`.
+To change what an instance loads, edit its selection file and restart.

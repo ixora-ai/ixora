@@ -2,9 +2,12 @@
 
 People sign in and receive short-lived access JWTs. Machines use agno service
 accounts. agno's `AuthMiddleware` verifies both kinds of credential and enforces
-agno's route scopes. ixora's `CallerMiddleware` runs inside it: it resolves the
+agno's route scopes. ixora's `CallerMiddleware` runs inside it. It resolves the
 ixora principal, enforces the scopes of ixora's own routes, and refuses every
-route that has no access policy to anyone but an admin.
+route without an access policy to anyone but an admin.
+
+The `ixora` CLI wraps these routes: `ixora login`, `logout`, `whoami`, `ui`,
+`users`, and `service-accounts` (alias `sa`).
 
 ## Modes
 
@@ -26,12 +29,18 @@ credential exists, otherwise `active`.
 A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
 
 - `admin` holds agno's `agent_os:admin`, which covers every scope.
-- `member` holds run and read on agents, teams and workflows; their own
-  sessions, memories, schedules and approvals; traces, knowledge and learnings
-  read; `components:read` and `components:write` (manifest apply); connections
-  (read, write, delete and `connections:run` for explore); skills; and service
-  accounts. Members do not hold agent, team or workflow writes, knowledge or
-  learnings writes, evals, metrics, `registry:read`, `users:*` or `vault:*`.
+- `member` holds:
+  - `config:read`;
+  - read and run on agents, teams and workflows;
+  - their own sessions, memories and schedules (read, write, delete) and
+    approvals (read, write);
+  - read on traces, knowledge and learnings;
+  - `components:read` and `components:write` (manifest apply);
+  - connections: read, write, delete, and `connections:run` (explore);
+  - skills and service accounts: read, write, delete.
+
+  Members do not hold agent, team or workflow writes, knowledge or learnings
+  writes, evals, metrics, `registry:read`, `users:*` or `vault:*`.
 
 `Principal.is_admin` comes from the request's scopes, not from the role: an
 admin's service account scoped to `connections:read` has no admin reach.
@@ -109,21 +118,26 @@ ixora adds:
 
 ## The first admin
 
-- **Laptop (ixora CLI).** The CLI generates the admin's bootstrap sign-in key
-  and passes only its SHA-256 as `IXORA_ADMIN_TOKEN_SHA256`. At boot the server
-  creates the principal `admin` and registers the hash (label `bootstrap`, no
-  expiry). A restart with the same hash changes nothing, a revoked bootstrap key
-  stays revoked, and the admin's other bootstrap keys are revoked. A hash that
-  names a key someone signed in for (`ixora login` on a stack instance stores
-  that key where the bootstrap key was) changes nothing either.
-- **Remote host, or lockout recovery.** Inside the API container:
+- **A stack installed by the ixora CLI.** The CLI generates the admin's
+  bootstrap sign-in key and passes only its SHA-256 as
+  `IXORA_ADMIN_TOKEN_SHA256`. At boot the server creates the principal `admin`
+  and registers the hash (label `bootstrap`, no expiry). Every boot:
+  - registers the hash only if no key has it, so a revoked bootstrap key stays
+    revoked;
+  - revokes the admin's other bootstrap keys;
+  - changes nothing when the hash names a key someone signed in for. (`ixora
+    login` on a stack instance stores its key where the bootstrap key was.)
+- **Any other host, or lockout recovery.** Inside the API container:
 
   ```bash
-  python -m auth invite <name> --role admin [--expires-in-hours 72]
+  python -m auth invite <name> --role admin
   ```
 
-  It prints a one-time code on stdout. For an existing user it sets the role,
-  re-enables them, and issues a new invite code (never signed in) or reset code.
+  It prints a one-time code on stdout. `--role` is required (`admin` or
+  `member`); `--expires-in-hours` (1 to 720) defaults to 72. For an existing user it sets
+  the role, re-enables them, and issues a new invite code (never signed in) or
+  reset code. Redeem the code with `ixora login --invite <code>` or
+  `ixora instances add … --invite <code>`.
 
 In token mode, a boot where no admin can sign in logs a warning naming that
 command.

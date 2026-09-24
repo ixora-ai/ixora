@@ -1,159 +1,98 @@
-# Federation Architecture
+# Multiple systems and instances
 
-Ixora supports deploying agents across multiple IBM i systems. Each system runs its own AgentOS instance holding that system's IBM i credentials, and a future gateway will unify them under a single endpoint with cross-system coordination teams.
+Ixora has two built ways to work across several IBM i systems or AgentOS instances, plus an opt-in A2A interface. A federation gateway is not built.
 
-## Multi-System Deployment
+| Approach | What it gives you | Status |
+|---|---|---|
+| [Connections on one instance](#several-systems-on-one-instance) | One AgentOS reaches several IBM i systems through stored connections | Built |
+| [Several stack instances](#several-stack-instances) | Separate AgentOS instances on one host, each with its own data, users, and connections | Built |
+| [A2A interface](#a2a-interface) | Inbound calls from other agent frameworks | Built, off by default |
+| [Fleet gateway](#fleet-gateway-not-built) | One endpoint in front of several instances | Not built |
 
-### How It Works
+## Several systems on one instance
 
-Each IBM i system gets its own stack:
+A stored connection is one IBM i user profile on one system. An instance can hold connections to any number of systems.
 
-```
-:8000  →  api-default  →  System A (IBM i, Mapepire)
-:8001  →  api-oss      →  System B (IBM i, Mapepire)
-:3000  →  ui (points to primary on :8000)
-```
+1. Add a connection per system:
 
-- **Per-system AgentOS** — standard Ixora API with agents, teams, and workflows, opening Mapepire jobs in-process on the connections stored and bound on that instance (`ixora connections add`, `ixora agents bind`)
-- **Shared database** — all instances share one PostgreSQL for sessions, memory, and knowledge
-- **Agent tagging** — each agent's ID and name include the system identifier (e.g., `ibmi-security-agent--default`, "IBM i Security Agent (common1.iinthecloud.com)")
+   ```bash
+   ixora connections add --host <ibmi-host> --user <USER>
+   ```
 
-### Managing Systems
+2. Bind each agent's profile slots to the connections it should use:
 
-Systems are managed through the `ixora` CLI:
+   ```bash
+   ixora agents bind <agent-id> <slot>=<connection> <slot>=<connection>
+   ```
 
-```bash
-# Initial setup creates the primary system
-ixora stack install
+Every IBM i tool call runs on the connection bound to the calling agent's slot, so two agents in one team can work on two systems. Without a binding, a call runs on the caller's default connection (`ixora connections default`) when the agent is built-in or the caller applied it. Scheduled runs use bindings only. The rules are in [agents/tools/ibmi/README.md](../agents/tools/ibmi/README.md#which-connection-a-call-runs-on) and [agent-runtime/](agent-runtime/).
 
-# Add more systems
-ixora stack add        # Interactive: hostname, credentials, agent profile
-ixora stack add        # Add as many as needed
+## Several stack instances
 
-# View configured systems
-ixora stack list
-
-# Remove a system
-ixora stack remove <id>
-
-# Restart to apply changes — compose auto-adapts to system count
-ixora stack restart
-```
-
-When only one system is configured, Ixora generates a standard single-service compose. When two or more systems are configured, it generates per-system API services, each on its own port.
-
-### System Identity
-
-All registered components (agents, teams, and workflows) are tagged with their system identity via two environment variables set per container:
-
-| Variable | Purpose | Example |
-|----------|---------|---------|
-| `IXORA_SYSTEM_ID` | Appended to component IDs | `default`, `oss` |
-| `IXORA_SYSTEM_NAME` | Appended to component display names | `common1.iinthecloud.com` |
-
-With `IXORA_SYSTEM_ID=oss` and `IXORA_SYSTEM_NAME=OSSBUILD.rzkh.de`:
-- Agent ID: `ibmi-security-agent--oss`
-- Agent name: `IBM i Security Agent (OSSBUILD.rzkh.de)`
-- Team ID: `ibmi-team--oss`
-- Workflow ID: `security-assessment-v2--oss`
-
-When these variables are unset (single-system mode), components use their canonical IDs and names with no suffix.
-
-**Tagged components:**
-
-| Component | Base ID | Type |
-|-----------|---------|------|
-| Security Assistant | `ibmi-security-agent` | Agent |
-| System Health | `ibmi-system-health` | Agent |
-| Database Explorer | `ibmi-db-explorer` | Agent |
-| DB Performance | `ibmi-db-performance` | Agent |
-| Work Management | `ibmi-work-management` | Agent |
-| System Configuration | `ibmi-system-config` | Agent |
-| SQL Service Guide | `ibmi-sql-service-guide` | Agent |
-| Knowledge Agent | `ibmi-knowledge-agent` | Agent |
-| IBM i Team | `ibmi-team` | Team |
-| Security Assessment | `security-assessment-v2` | Workflow |
-| Security Analyst | `ibmi-security-analyst` | Workflow agent |
-| Security Devil's Advocate | `ibmi-security-devils-advocate` | Workflow agent |
-
-Inline workflow agents (researcher, re-scanner, synthesizer) are workflow-internal and don't need tagging — they have no persistent ID or session state.
-
-### Credential Storage
-
-The CLI stores no IBM i credentials. Each instance keeps its own sign-ons in its vault: add them after the instance starts with `ixora --instance <id> connections add --host <host> --user <USER>`. On the host, `~/.ixora/.env` (chmod 600) holds each instance's bootstrap sign-in key (`SYSTEM_<ID>_AGENTOS_KEY`) and `~/.ixora/secrets/<id>.vault.key` its vault key.
-
-The `ixora-systems.yaml` config file contains only non-sensitive data (system IDs, display names, agent selections).
-
-### Known Limitations
-
-- **UI connects to primary system only** — the carbon-ui on port 3000 points to `http://localhost:8000` (the primary system). To interact with other systems, use their API ports directly (e.g., `http://localhost:8001`) or the Agno UI at `os.agno.com` pointed at the desired port.
-- **Port assignments are positional** — ports are assigned in order (8000, 8001, 8002...) based on system configuration order. Removing and re-adding systems changes port assignments. Don't hardcode ports in external load balancers.
-- **The `default` system ID is reserved** — the primary system from `ixora install` always uses ID `default`. The `stack add` command blocks this ID.
-
-## A2A Interface
-
-Ixora instances can expose A2A (Agent-to-Agent) protocol endpoints for interoperability with non-Agno frameworks (Google ADK, LangGraph, etc.).
+`ixora stack install` creates one stack instance, `default`. `ixora stack add` adds another to the same stack. A stack instance is a separate API container; it is not one of the instances `app.multi_main` mounts in one process ([instances.md](instances.md)).
 
 ```bash
-# Enable on any instance
-A2A_INTERFACE=true
+ixora stack add --id prod --name 'Production'
+ixora --instance prod connections add --host <ibmi-host> --user <USER>
 ```
 
-This adds endpoints:
-- `GET /a2a/agents/{id}/.well-known/agent-card.json` — agent discovery
-- `POST /a2a/agents/{id}/v1/message:send` — synchronous message
-- `POST /a2a/agents/{id}/v1/message:stream` — streaming message
+Each stack instance gets:
 
-A2A is for **inbound** calls from external platforms. Ixora's internal federation uses Agno's native `agentos` protocol.
+- its own API container, `api-<id>`, on the next API port: 18000, 18001, and so on;
+- its own database, `ai_<id>`, in the shared `agentos-db` container (set `IXORA_DB_ISOLATION=shared` for one shared `ai` database);
+- its own `/data` volume (one shared volume under `IXORA_DB_ISOLATION=shared`);
+- its own vault key, `~/.ixora/secrets/<id>.vault.key` (one `shared.vault.key` under `IXORA_DB_ISOLATION=shared`);
+- its own bootstrap `admin` sign-in key, `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (mode 0600). The container sees only its SHA-256.
 
-## Gateway (Planned)
+A new instance has no IBM i connection until you add one. The CLI stores no IBM i credentials: each instance keeps its passwords in its own vault.
 
-A federation gateway that sits in front of multiple Ixora instances and provides:
+| Command | Effect |
+|---|---|
+| `ixora stack list` | List stack instances (`ixora instances` lists every kind) |
+| `ixora stack remove <id>` | Remove a stack instance and regenerate the compose file; `ixora stack restart` applies it. The instance's database and vault key file are kept. |
+| `ixora stack packs select <id>` | Choose the packs an instance deploys (`~/.ixora/profiles/<id>.yaml`) |
+| `ixora stack restart` | Regenerate `~/.ixora/docker-compose.yml` and restart the stack |
+| `ixora --instance <id> ui` | Open the web UI (`http://localhost:13000`) signed in to that instance |
 
-- **Unified endpoint** — single port for all systems
-- **Namespaced agents** — each system's agents accessible through one API
-- **Fleet teams** — auto-generated coordinator teams that fan out queries across systems and synthesize cross-system reports
+`~/.ixora/ixora-systems.yaml` lists the instances: id, display name, and kind. It holds no secrets.
 
-### Architecture
+Limits:
 
-```
-os.agno.com  →  :8000 Fleet Gateway
-                  ├── RemoteAgent → api-default:8000 (System A)
-                  ├── RemoteAgent → api-oss:8000    (System B)
-                  └── Fleet Teams (coordinate across systems)
-```
+- Ports are positional. An instance's port is `IXORA_API_PORT` (default 18000) plus its position among stack instances, so removing one shifts the ports of the ones after it. Do not hard-code these ports in a load balancer.
+- The `default` id belongs to the instance `ixora stack install` creates.
 
-### Key Components
+### Component ids per instance
 
-| Component | Purpose |
-|-----------|---------|
-| `NamespacedRemoteAgent` | RemoteAgent subclass that decouples gateway-facing ID from remote routing ID |
-| `FleetConfig` | YAML configuration defining instances and fleet team definitions |
-| Fleet Teams | Team objects with callable members that create RemoteAgents per system |
+The stack sets two variables on each `api-<id>` container, and code-defined agents, teams, and workflows add them to their id and name:
 
-### Design Decisions
+| Variable | Value | Effect |
+|---|---|---|
+| `IXORA_SYSTEM_ID` | The instance id | Appended to the component id: `ibmi-agent--prod` |
+| `IXORA_SYSTEM_NAME` | The instance display name | Appended to the display name: `IBM i Agent (Production)` |
 
-| Decision | Choice | Rationale |
-|----------|--------|-----------|
-| Gateway protocol | `agentos` (default) | Full feature support (sessions, streaming, knowledge) |
-| Agent ID namespacing | `{agent_id}--{system_id}` | URL-safe, unique per system, does not break remote routing |
-| Fleet team members | Callable returning RemoteAgents | Members are built at invocation time from the registered instances |
-| Per-system isolation | Separate Docker containers | Clean credential isolation, no CORS issues |
+The helpers are `system_agent_id()` and `system_agent_name()` in `agents/config.py`. Without the variables (plain `docker compose`, the dev sandbox) components keep their base ids. Agents applied from a manifest keep the id their manifest names.
 
-### Relationship to bindings
+The `ibmi-core` pack ships `ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`, `ibmi-knowledge-agent`, and the team `ibmi-team`. On a default install their ids end in `--default`.
 
-Two ways to reach several systems solve different problems:
+## A2A interface
 
-| Pattern | Scope | Mechanism |
-|---------|-------|-----------|
-| Bindings on one instance | N systems through 1 instance | Each agent's profile slots are bound to stored connections, which may be on different systems; the toolkit runs each call on the calling agent's bound connection |
-| Multi-System Deployment | N instances, 1 per system | Separate API containers, one per system |
-| Fleet Gateway (planned) | Unified access across N instances | RemoteAgent proxies + coordinator teams |
+Set `A2A_INTERFACE=true` to serve Agno's A2A (Agent-to-Agent) routes, for inbound calls from other frameworks such as Google ADK or LangGraph. Under `app.multi_main:app`, set `a2a_interface: true` on the instance in `app/config/instances.yaml` instead ([instances.md](instances.md)).
 
-## Files
+The routes, for agents (and the same under `/a2a/teams/{id}/` and `/a2a/workflows/{id}/`):
 
-| File | Purpose |
-|------|---------|
-| `../ixora-cli` (`@ibm/ixora`) | CLI that provisions and lists stack instances (`ixora stack add`/`list`/`remove`) and generates the multi-system compose |
-| `agents/config.py` | `system_agent_id()` and `system_agent_name()` helpers |
-| `docs/a2a-federation-review.md` | Original 3-track architecture review |
+- `GET /a2a/agents/{id}/.well-known/agent-card.json`: agent card
+- `POST /a2a/agents/{id}/v1/message:send`: one reply
+- `POST /a2a/agents/{id}/v1/message:stream`: streamed reply
+- `POST /a2a/agents/{id}/v1/tasks:get` and `tasks:cancel`: agents and teams only
+
+Under `IXORA_AUTH=token` every A2A call needs a credential. No scope maps to the A2A routes, so only admins (callers holding `agent_os:admin`) can call them; members get `403 route_unmapped` (`auth/scopes.py`).
+
+## Fleet gateway (not built)
+
+A proposed gateway AgentOS would sit in front of several instances and offer:
+
+- one endpoint for every instance;
+- each instance's agents behind `RemoteAgent` proxies, namespaced `{agent_id}--{system_id}`;
+- coordinator teams that fan a question out across instances and merge the answers.
+
+It would use Agno's `agentos` remote protocol, which keeps sessions, streaming, and knowledge filters; A2A drops them. None of this exists in the repo. For several systems today, use connections on one instance or several stack instances.

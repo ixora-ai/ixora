@@ -1,150 +1,104 @@
-# Deployment Configuration
+# Deployment configuration
 
-This document is the deployment reference for Ixora. It indexes all deployable artifacts and explains how to control what is loaded into AgentOS.
+How the API decides which agents, teams, workflows and knowledge bases to load, and the index of every deployable component.
 
-## Files and Runtime Inputs
+## Files
 
-| Artifact | Path | Purpose |
-|---|---|---|
-| Component registry | `app/packs/` | Single source of truth: components declared as packs (catalog in `app/packs/catalog/`) |
-| Deployment loader | `app/packs` | `load_deployment()` — reads the `packs:` selection, resolves dependencies, and builds components |
-| Deployment config | `app/config/deployments/full.yaml` | Admin-controlled selection of agents, teams, workflows, and knowledge |
-| AgentOS bootstrap | `app/main.py` | Loads resolved deployment selection and registers with AgentOS |
-| AgentOS factory | `app/factory.py` | `create_agent_os()` — builds AgentOS instance from deployment config |
-| Multi-instance bootstrap | `app/multi_main.py` | Mounts multiple AgentOS apps in one FastAPI parent app |
-| Multi-instance config | `app/config/instances.yaml` | Defines mounted instances and per-instance deployment config paths |
-| Config override env var | `IAASSIST_DEPLOYMENT_CONFIG` | Optional path to an alternate deployment YAML |
-| Multi-config override env var | `IAASSIST_INSTANCES_CONFIG` | Optional path to an alternate instances YAML |
+| File | Purpose |
+|---|---|
+| `app/packs/__init__.py` | Pack model and loader: `read_selection()`, `resolve_selection()`, `load_deployment()` |
+| `app/packs/catalog/` | The packs. `ALL_PACKS` in `__init__.py` is the roster; `template.py` is a worked example, not in the roster |
+| `app/config/deployments/full.yaml` | Default selection: `packs: all` |
+| `app/config/deployments/manifest.json` | Pack manifest the ixora CLI reads for its pack picker. Regenerate with `make manifest` |
+| `app/factory.py` | `create_agent_os()`: loads the selection and builds the AgentOS app |
+| `app/main.py` | Single-app entry point |
+| `app/multi_main.py` | Several apps under one server. See [instances.md](instances.md) |
 
-## How Selection Works
+Override the selection file with `IAASSIST_DEPLOYMENT_CONFIG`.
 
-1. `app/main.py` calls `create_agent_os()` from `app/factory.py`.
-2. Factory calls `load_deployment(...)` from `app/packs`.
-3. Resolver reads `app/config/deployments/full.yaml` (or the path in `IAASSIST_DEPLOYMENT_CONFIG`).
-4. Selected pack ids are validated against the pack catalog in `app/packs/`.
-5. Each selected pack's dependency closure is pulled in automatically.
-6. Resolved objects are loaded via `importlib` and registered into AgentOS.
+## How selection works
 
-## Single Source of Truth for Agent IDs
+1. `app/main.py` calls `create_agent_os()`.
+2. The factory calls `load_deployment()` with the selection file.
+3. The loader reads the `packs:` key and validates each pack ID against the catalog. An unknown ID stops the boot and lists the available IDs.
+4. A pack or component with `gated_by` is kept only when that feature flag (a field of `config/features.py`) is true.
+5. Each selected pack's `depends_on` packs are added.
+6. Each component's `needs` must name a component in the selection, or the boot stops.
+7. Components are imported and registered with AgentOS.
 
-Each agent module declares a plain module-level `AGENT_ID` string — it names the agent and selects its instruction file. A pack entry in `app/packs/catalog/` binds that agent to a deployment key by declaring it (with a matching id) in the pack; team, workflow, and knowledge keys are declared the same way. Copy the shape of an existing entry (`app/packs/catalog/ibmi_core.py`) when adding one.
+Changing the selection needs an API restart.
 
-Keep an agent's `AGENT_ID` and its pack entry id in sync.
+## Selection file
 
-## Deployment YAML Schema
-
-`app/config/deployments/full.yaml` selects by pack under a single top-level key:
-
-- `packs`: a list of pack ids, or `all`
-
-`all` (or an absent `packs` key) selects every pack in the catalog. Each selected pack's `depends_on` is pulled in automatically.
-
-Current default:
+One top-level key, `packs`:
 
 ```yaml
 packs: all
 ```
 
-## Artifact Index
+- `all`, a missing `packs` key, or a missing file selects every pack in `ALL_PACKS`.
+- A list selects those packs, in order:
 
-<!-- When adding components, update the tables below and the pack catalog in app/packs/catalog/ (copy an existing entry) -->
+  ```yaml
+  packs:
+    - ibmi-core
+  ```
+
+A stack installed by the ixora CLI keeps a per-instance selection in `~/.ixora/profiles/<id>.yaml` (`ixora stack packs`). The CLI mounts it at `app/config/deployments/_user/<id>.yaml` and sets `IAASSIST_DEPLOYMENT_CONFIG` to it.
+
+## Component IDs
+
+- An agent module declares a plain module-level `AGENT_ID` string. It names the agent and selects its instruction file `agents/instructions/<AGENT_ID>.md`.
+- The pack entry declares the same ID and points at the object as `"module:attr"`.
+- Keep the two in sync. Copy an entry in `app/packs/catalog/ibmi_core.py` when you add one.
+- When `IXORA_SYSTEM_ID` is set, a built-in agent's runtime ID gets the suffix `--<system-id>` (see [config.md](config.md#multi-system-identity)).
+
+## Artifact index
+
+<!-- When you add a component, update these tables and its pack in app/packs/catalog/. -->
+
+All built-in components are in the `ibmi-core` pack.
 
 ### Agents
 
-| Key | Module | Object | Dependencies |
-|---|---|---|---|
-| `ibmi-agent` | `agents.ibmi_agent` | `ibmi_assistant` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `ibmi-security-agent` | `agents.ibmi_security_agent` | `security_assistant` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `ibmi-sysadmin-agent` | `agents.ibmi_sysadmin_agent` | `sysadmin_agent` | `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
-| `ibmi-knowledge-agent` | `agents.ibmi_knowledge_agent` | `knowledge_agent` | — |
-| `ibmi-agent-builder` | `agents.ibmi_studio_agent` | `ibmi_studio_agent` | — (env-gated by `IXORA_ENABLE_BUILDER`) |
+| ID | Object |
+|---|---|
+| `ibmi-agent` | `agents.ibmi_agent:ibmi_assistant` |
+| `ibmi-security-agent` | `agents.ibmi_security_agent:security_assistant` |
+| `ibmi-sysadmin-agent` | `agents.ibmi_sysadmin_agent:sysadmin_agent` |
+| `ibmi-knowledge-agent` | `agents.ibmi_knowledge_agent:knowledge_agent` |
 
 ### Teams
 
-| Key | Module | Object | Dependencies |
-|---|---|---|---|
-| `ibmi-team` | `teams.ibmi_team` | `ibmi_team` | `agents:ibmi-agent`, `agents:ibmi-security-agent`, `agents:ibmi-sysadmin-agent`, `agents:ibmi-knowledge-agent`, `knowledge:ibmi-knowledge`, `knowledge:security-knowledge` |
+| ID | Object |
+|---|---|
+| `ibmi-team` | `teams.ibmi_team:ibmi_team` |
 
 ### Workflows
 
-| Key | Module | Object |
-|---|---|---|
-| `security-assessment-v2` | `workflows.security_assessment` | `security_assessment` |
+None deployed. `security-assessment-v2` (`workflows.security_assessment:security_assessment`) is commented out in `ibmi_core.py`; uncomment its entry to deploy it.
 
 ### Knowledge
 
-| Key | Module | Object |
-|---|---|---|
-| `ibmi-knowledge` | `learning` | `ibmi_knowledge` |
-| `security-knowledge` | `knowledge.security.knowledge_base` | `security_knowledge` |
-| `user-knowledge` | `knowledge.user.knowledge_base` | `user_knowledge` |
+| ID | Object |
+|---|---|
+| `ibmi-knowledge` | `learning:ibmi_knowledge` |
+| `security-knowledge` | `knowledge.security.knowledge_base:security_knowledge` |
+| `user-knowledge` | `knowledge.user.knowledge_base:user_knowledge` |
 
-## Configuration Examples
+## Check the effective selection
 
-### Deploy everything (the default)
-
-```yaml
-packs: all
-```
-
-### Deploy specific packs
-
-```yaml
-packs:
-  - ibmi-core
-```
-
-Each selected pack pulls in the packs it declares in `depends_on` automatically. Pack ids come from the catalog in `app/packs/catalog/`.
-
-## Multi-Instance Deployment
-
-The multi-instance system mounts several AgentOS apps under one FastAPI parent. Each instance has its own deployment config and mount path.
-
-Currently one instance is configured in `app/config/instances.yaml`:
-
-```yaml
-instances:
-  - id: full
-    name: Ixora
-    mount_path: /full
-    deployment_config: app/config/deployments/full.yaml
-```
-
-Additional instances can be added by creating a deployment YAML and adding an entry to `instances.yaml`.
-
-Start command:
-
-```bash
-uvicorn app.multi_main:app --host 0.0.0.0 --port 8100 --reload
-```
-
-## Storage Architecture (Shared Across Instances)
-
-All instances share the same storage backend:
-
-- Same Postgres connection (`DB_*` env vars via `db/url.py`)
-- Same AgentOS DB identity (`db/session.py` uses `DB_ID = "agentos-db"`)
-- Same shared knowledge tables for IBM i learned knowledge
-
-Instance boundaries are logical routing/deployment boundaries, not storage boundaries.
-
-## Operational Notes
-
-- If deployment config file is missing, resolver falls back to built-in defaults.
-- Unknown keys fail fast at startup with available-key hints.
-- `all` is resolved using stable deployment order from the registry.
-- Changing deployment config requires restarting the API service.
-
-## Verify Effective Deployment
+This resolves IDs without importing or building any component:
 
 ```bash
 uv run python - <<'PY'
-from app.packs import load_deployment
-deployment = load_deployment("app/config/deployments/full.yaml")
-print("packs:", ", ".join(deployment.selected_packs))
-for kind, keys in deployment.selected_keys.items():
-    print(kind, len(keys))
-    for key in keys:
-        print(f"  - {key}")
+from app.packs import read_selection, resolve_selection
+ids, _ = read_selection("app/config/deployments/full.yaml")
+plan = resolve_selection(ids)
+print("packs:", ", ".join(plan.selected_packs))
+for kind, keys in plan.selected_keys.items():
+    print(f"{kind}: {', '.join(keys) or '-'}")
 PY
 ```
+
+Under `app.multi_main`, `GET /instances` returns each instance's resolved packs and components.

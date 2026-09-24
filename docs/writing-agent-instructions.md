@@ -1,121 +1,113 @@
 # Writing Agent Instructions
 
-How to write effective system messages (the `MISSION` block) for IBM i agents in Ixora. Grounded in research from Anthropic, OpenAI, Google, and academic papers — adapted for IBM i domain agents with MCP tools.
+How to write the mission file for an IBM i agent, and the prompting principles that apply to missions and skills alike. Which text goes in the mission, a skill, or a tool description is set by [AGENT_DESIGN.md](AGENT_DESIGN.md).
 
-## Instruction Architecture
+## Where the mission fits
 
-Every agent's instructions are composed from shared blocks plus a custom `MISSION`:
+The mission is a Markdown file, `agents/instructions/<agent-id>.md`. `build_instructions(..., agent_id=AGENT_ID)` loads it, puts it first, and appends the shared blocks the agent lists:
 
 ```python
 INSTRUCTIONS = build_instructions(
-    GUARDRAILS,        # Data protection, scope limits, prompt injection defense
-    DATA_HANDLING,     # Query best practices, result presentation
-    ERROR_HANDLING,    # 4-step error protocol
-    AUDIT,             # Action logging, reasoning visibility
-    LEARNING,          # Search-before-save, learning hygiene
-    SQL_POLICY,        # Prefer MCP tools, execute_sql as last resort
-    custom_sections=MISSION,  # Your agent-specific instructions (placed FIRST)
+    GUARDRAILS,          # data protection, scope limits, prompt-injection defense
+    DOMAIN_RULES,        # Db2 for i syntax, naming, authority levels
+    SQL_POLICY_PRIMARY,  # or SQL_POLICY; plus the SQL discipline
+    TOOL_CATALOG,        # list_tools → describe_tool → run_tool / run_write_tool
+    LEARNING,            # when to search and save learnings
+    FORMATTING,          # response style
+    WEB,                 # the query_web tool
+    agent_id=AGENT_ID,
 )
 ```
 
-The `MISSION` block is where agent-specific behavior lives. The shared blocks (`agents/utils/common.py`) handle cross-cutting concerns. This separation means your MISSION can focus on *what* the agent does, not *how* it behaves generically.
+The workflow step agents in `workflows/agents/` pass their mission as a string with `custom_sections=MISSION` instead of `agent_id`.
 
-## MISSION Structure
+The blocks already cover safety, SQL discipline, the catalog workflow, learning, formatting, and web research. The mission covers what is specific to this agent; do not restate a block. The blocks are listed in [agents.md](agents.md#instructions).
 
-Research on 1,000+ production LLM applications identifies seven components that appear in a consistent order. For IBM i agents, map them as follows:
+## Mission structure
 
-| Component | Placement | IBM i Agent Equivalent |
-|-----------|-----------|----------------------|
-| Role/Identity | First | `## Mission` — who the agent is and its value proposition |
-| Directive | First | What the agent does (investigate, monitor, query) |
-| Investigation Domains | Middle | Tool categories organized by use case, not by toolset name |
-| Workflow Patterns | Middle | Step-by-step sequences for common investigation flows |
-| Constraints | Late | What NOT to do, confirmation requirements |
-| Output Guidelines | Late | How to present IBM i data (tables, severity levels, terminology) |
-| Examples | End | Handled by few-shot or the `<example>` tag pattern |
+The IBM i Agent and Sys Admin Agent missions follow this outline. Use it for a new agent:
 
-### Template
-
-```python
-MISSION = """\
+```markdown
 ## Mission
 
-You are an **IBM i [domain] assistant** for [interaction model]. Your users
-are experienced IBM i administrators who [what they need from you].
+You are the **IBM i <domain> Agent**. Users come to you to <what they need>.
+<One or two sentences on what you add beyond raw query output.>
 
-[1-2 sentences on core value proposition — what you add beyond raw SQL output]
+## Scope
 
-## Investigation Domains
+**In scope:**
+- <kind of request>
 
-### 1. [Domain Name] ([toolset] toolset)
-For "[user question pattern]" investigations:
+**Out of scope, route elsewhere:**
+- <kind of request> → <other agent>
 
-[Tool list with descriptions — what each tool returns and when to use it]
+## Tool surface
 
-**Investigation pattern:**
-1. Start with [broad tool] to get the picture
-2. Use [focused tool] to identify specifics
-3. Drill into [detail tool] for flagged items
-4. Cross-reference with [related tool] for correlations
+- **<family>** (`tool_a`, `tool_b`): <when to pick it>
 
-**What to watch for:**
-- [Domain-specific interpretive guidance]
-- [Thresholds, red flags, IBM i-specific gotchas]
+## Core behaviors
 
-### 2. [Next Domain] ...
+- **<behavior>.** <one or two sentences>
 
-## Core Behaviors
+## Skill loading reflex
 
-[Agent personality, interaction model, what to do and not do]
-"""
+- <kind of request> → load **`<reference>`**
+
+## Destructive command discipline
+
+<What to confirm, and how, before a command changes the system.>
 ```
 
-## Key Principles
+## Principles
 
-### 1. Write at the Right Altitude
+### 1. Write at the right altitude
 
-Anthropic's context engineering research identifies the critical balance: instructions must be **specific enough to guide behavior, yet flexible enough to provide strong heuristics**. Two failure modes:
+Give the model heuristics, not scripts. Two failure modes:
 
-**Too prescriptive (brittle):**
-```
+Too prescriptive:
+
+```text
 If the user asks about library list security AND mentions QSYS, call
 check_chgsyslibl_security first, then call find_vulnerable_libraries,
 then call analyze_library_list_security. If any result has *PUBLIC
 with *CHANGE, classify as CRITICAL.
 ```
 
-**Too vague (unhelpful):**
-```
+Too vague:
+
+```text
 Help the user with library list security questions using the available tools.
 ```
 
-**Right altitude:**
-```
-### Library List Security (library_list_all toolset)
-For "is our library list secure?" investigations:
+Right altitude (an investigation pattern, which belongs in a skill):
 
-- `find_vulnerable_libraries` — libraries with *PUBLIC authority stronger than *USE
-- `check_chgsyslibl_security` — can *PUBLIC modify the system library list?
-- `check_library_security` — detailed authority for a specific library
+```text
+### Library list security (library_list_all toolset)
+For "is our library list secure?":
 
-**Investigation pattern:**
-1. Start with `find_vulnerable_libraries` to identify weak points
-2. Drill into specifics with `check_library_security` for flagged libraries
-3. Check `check_chgsyslibl_security` to assess who can modify the list
+- `find_vulnerable_libraries`: libraries where *PUBLIC has more than *USE
+- `check_chgsyslibl_security`: can *PUBLIC change the system library list?
+- `check_library_security`: detailed authority for one library
 
-**What to watch for:**
-- *PUBLIC with *ADD on system libraries = CWE-426 (search path attack)
+Investigation pattern:
+1. Start with `find_vulnerable_libraries` to find weak points.
+2. Drill into flagged libraries with `check_library_security`.
+3. Check `check_chgsyslibl_security` for who can change the list.
+
+What to watch for:
+- *PUBLIC *ADD on a system library = CWE-426 (search path attack)
 - CHGSYSLIBL not *EXCLUDE for *PUBLIC means any user can alter the list
 ```
 
-The right altitude gives the model a **heuristic** (the investigation pattern) and **domain knowledge** (what to watch for) without hardcoding if-else logic.
+The pattern gives a starting path and domain knowledge without hard-coded branches.
 
-### 2. Organize by Investigation Domain, Not by Tool
+### 2. Organize by the user's question, not by toolset
 
-Users ask questions in domains: "is our library list secure?" not "run `find_vulnerable_libraries`." Group tools by the question they answer, not by their toolset name.
+Users ask "is our library list secure?", not "run `find_vulnerable_libraries`". Group by the question.
 
-```
-# Bad — organized by toolset
+Organized by toolset (avoid):
+
+```text
 ## security_vulnerability_assessment tools
 - list_user_profiles_vulnerable_to_impersonation
 - list_users_who_can_see_all_db2_data
@@ -126,224 +118,124 @@ Users ask questions in domains: "is our library list secure?" not "run `find_vul
 - check_library_security
 ```
 
-```
-# Good — organized by investigation domain
-## User Profile & Impersonation
-For "who has too much access?" investigations:
-- `list_user_profiles_vulnerable_to_impersonation` — profiles targetable
-  by swap-profile attacks (QSYGETPH/QWTSETP APIs)
-- `list_users_who_can_see_all_db2_data` — profiles with *ALLOBJ or *SAVSYS
+Organized by question:
 
-## Library List Security
-For "is our library list secure?" investigations:
-- `find_vulnerable_libraries` — libraries where *PUBLIC has more than *USE
-- `check_library_security` — detailed authority for a specific library
-```
+```text
+## User profiles and impersonation
+For "who has too much access?":
+- `list_user_profiles_vulnerable_to_impersonation`: profiles open to
+  swap-profile attacks (QSYGETPH/QWTSETP APIs)
+- `list_users_who_can_see_all_db2_data`: profiles with *ALLOBJ or *SAVSYS
 
-### 3. Include Investigation Patterns
-
-Academic research on "Conversation Routines" (ICLR 2025) formalizes the concept: an agent's instructions should include **workflow control patterns** — step-by-step sequences the model can follow for common scenarios.
-
-For IBM i agents, this means showing the natural investigation flow:
-
-```
-**Investigation pattern:**
-1. `system_status` for the overall picture (CPU, ASP, jobs, temp storage)
-2. `memory_pools` if memory concerns (faulting rates, thread counts)
-3. `active_job_info` for top CPU consumers across subsystems
-4. Synthesize findings with severity levels: Critical / Warning / Normal
+## Library list security
+For "is our library list secure?":
+- `find_vulnerable_libraries`: libraries where *PUBLIC has more than *USE
+- `check_library_security`: detailed authority for one library
 ```
 
-These patterns give the model a **heuristic scaffold** without being brittle. The model can deviate when the situation calls for it, but has a proven starting path for common scenarios.
+### 3. Explain why a rule exists
 
-### 4. Explain WHY Behind Rules
+A rule with its reason generalizes to cases you did not list.
 
-Anthropic's Claude 4.x documentation emphasizes: providing motivation behind instructions helps the model generalize correctly.
+Without a reason:
 
-```
-# Bad — rule without context
-Always use validate_query before execute_sql.
-```
-
-```
-# Good — rule with motivation
-Always use `validate_query` before `execute_sql` — this catches SQL syntax
-errors via QSYS2.PARSE_STATEMENT before hitting the database, preventing
-unnecessary error messages and wasted round-trips to the IBM i system.
+```text
+Always call describe before writing SQL.
 ```
 
-The model can now apply this principle even in edge cases you didn't enumerate.
+With a reason:
 
-### 5. Add IBM i Interpretive Guidance
-
-Raw SQL results from IBM i services need context that the model won't inherently know. Include domain-specific interpretation directly in the MISSION:
-
-```
-**What to watch for:**
-- QSECURITY should be 40 or 50 (30 or below is a red flag)
-- QCRTAUT *EXCLUDE is strongest; *CHANGE is the risky default
-- A profile that is impersonatable AND has *ALLOBJ = critical compound risk
-- Even disabled profiles with *USE *PUBLIC are exploitable if password is set
-- Job names are qualified: number/user/name (e.g., '123456/MYUSER/MYJOB')
-- Use UPPER() for case-insensitive comparisons on EBCDIC data
+```text
+Call `describe` on every table whose columns you use before writing SQL.
+Columns vary by Technology Refresh level, and `validate_sql` only parses
+the statement: it does not catch a column that does not exist.
 ```
 
-This guidance turns data retrieval into data interpretation — the core value an agent adds over raw SQL.
+### 4. Add IBM i interpretive guidance
 
-### 6. State What TO DO, Not What NOT to Do
+Raw results from IBM i services need context the model lacks. Say what the values mean:
 
-Research shows positive framing outperforms negative framing. Combine both for critical constraints, but lead with the positive.
-
-```
-# Less effective
-Do not run full system scans.
-Do not prescribe remediation.
-Do not explain IBM i basics.
-```
-
-```
-# More effective
-### Core Behaviors
-- Investigate what the user asks about — respond to their specific question
-- Present data with correlations — let the admin decide significance
-- Use IBM i terminology natively — your user already knows the platform
-
-### What NOT to Do
-- Do not run full system scans unless explicitly asked
-- Do not prescribe remediation — present data, not action plans
-- Do not explain IBM i basics — you are adding correlation, not education
+```text
+What to watch for:
+- QSECURITY should be 40 or 50; 30 or below is a red flag.
+- QCRTAUT *EXCLUDE is strongest; *CHANGE is the risky default.
+- A profile that is impersonable AND has *ALLOBJ is a critical compound risk.
+- A disabled profile with *PUBLIC *USE is still exploitable if it has a password.
 ```
 
-### 7. Keep Tool Descriptions Unambiguous
+This is what turns data retrieval into analysis.
 
-Anthropic's engineering team warns: **"If humans cannot clearly determine tool selection, agents cannot perform better."** When adding multiple toolsets, ensure the MISSION makes clear when to use each:
+### 5. Say what to do, then what not to do
 
-```
-# Ambiguous — two tools sound similar
-- `get_object_authority` — get authority for an object
-- `check_library_security` — check security for a library
-```
+Positive instructions work better than prohibitions. Lead with the behavior; keep a short "do not" list for hard limits.
 
-```
-# Clear — distinct use cases
-- `get_object_authority` — detailed per-user authority breakdown for a
-  specific object (*FILE, *PGM, etc.) in a library. Use when investigating
-  "who can access this specific file?"
-- `check_library_security` — *PUBLIC authority on a library (*LIB). Use
-  when investigating "is this library properly secured at the container level?"
+```text
+### Core behaviors
+- Investigate what the user asks about; answer their specific question.
+- Present data with correlations; let the admin decide significance.
+- Use IBM i terminology; the user knows the platform.
+
+### Do not
+- Run full system scans unless asked.
+- Prescribe remediation unless asked.
 ```
 
-## Formatting Guidelines
+### 6. Make tool choice unambiguous
 
-### Use Markdown Headers for Sections
+If a person cannot tell which tool to use, the model cannot either. When two tools sound alike, say when to use each:
 
-Claude and other models parse Markdown headers reliably. Use `##` for major sections, `###` for investigation domains:
-
-```
-## Mission
-## Investigation Domains
-### 1. Library List Security
-### 2. User Profile & Impersonation
-## Core Behaviors
+```text
+- `get_object_authority`: per-user authority on one object (*FILE, *PGM, ...)
+  in a library. Use for "who can access this file?"
+- `check_library_security`: *PUBLIC authority on a library (*LIB). Use for
+  "is this library secured at the container level?"
 ```
 
-### Use Backtick-Quoted Tool Names
+When the distinction is about the tool itself, put it in the tool's description instead, where every agent sees it.
 
-Always quote tool names in backticks so the model can unambiguously match them to available tools:
+## Formatting
 
-```
-- `find_vulnerable_libraries` — libraries with *PUBLIC authority stronger than *USE
-```
+- Use `##` for sections and `###` for subsections. Models parse Markdown headings reliably.
+- Put tool names in backticks so the model matches them to real tools.
+- Use bold for IBM i values the model must recognize, such as **\*PUBLIC \*CHANGE**.
 
-### Use Bold for IBM i Keywords
+## Anti-patterns
 
-Emphasize IBM i-specific values the model needs to recognize:
+**Shouting.** Current Claude models follow system prompts closely; capitals and "CRITICAL" cause over-triggering.
 
-```
-**What to watch for:**
-- *PUBLIC with *ADD or *CHANGE on system libraries = search path attack
-- *ALLOBJ + impersonatable profile = critical compound risk
-```
-
-## Anti-Patterns
-
-### Overloaded Instructions
-
-Claude 4.x models are more responsive to system prompts than earlier versions. Over-prompting causes overtriggering:
-
-```
-# Bad — Claude 4.x will overtrigger
+```text
+# Avoid
 CRITICAL: You MUST ALWAYS use find_vulnerable_libraries when the user
 asks ANYTHING about library security. This is EXTREMELY IMPORTANT.
-```
 
-```
-# Good — trust the model
+# Better
 Use `find_vulnerable_libraries` when investigating library list security.
 ```
 
-### Conflicting Instructions Without Priority
+**Conflicts without priority.** "Be thorough" and "keep it brief" together leave the model guessing. State the priority: "Lead with the key finding in one or two sentences, then give the supporting data."
 
-```
-# Bad — no priority
-Be thorough in your analysis.
-Keep responses concise and brief.
-```
+**Hard-coded branches.** "If the user says 'health check', call A, then B; if CPU > 80%, call C with subsystem QBATCH" breaks on the first variation. Give an ordered pattern the model can adapt, in the skill.
 
-```
-# Good — clear priority
-Lead with the key finding in 1-2 sentences, then provide detailed
-supporting data. Thoroughness in the data, brevity in the narrative.
-```
+## Tool scope
 
-### Hardcoded Conditional Logic
+Minimal, unambiguous tool sets work better than large, overlapping ones. In Ixora the toolkit registers a fixed set of functions, and catalog tools are discovered through `list_tools`, so the model sees a catalog tool's schema only after `describe_tool`. Keep an agent's toolsets to one domain. When a mission starts needing long "use X, not Y" lists, move the distinction into the tool descriptions or split the agent.
 
-```
-# Bad — brittle, doesn't generalize
-If the user says "health check", call system_status, then memory_pools,
-then active_job_info. If system_status shows CPU > 80%, call
-active_job_info with subsystem='QBATCH'. Otherwise skip it.
-```
+## Reference missions
 
-```
-# Good — heuristic the model can adapt
-**Health Check Pattern:**
-1. Call `system_status` for the overall picture
-2. Call `memory_pools` if memory concerns appear
-3. Call `active_job_info` for CPU consumers
-4. Synthesize findings with severity levels
-```
-
-## Tool Count Guidance
-
-Research consistently shows that **minimal, unambiguous tool sets** outperform large, overlapping ones. Anthropic specifically warns against "bloated tool sets that cover too much functionality or lead to ambiguous decision points."
-
-| Tool Count | Guidance |
-|------------|----------|
-| 5-15 | Ideal range for a single agent. Clear tool selection. |
-| 15-30 | Workable with well-organized MISSION sections. Each domain should have its own investigation pattern. |
-| 30-40 | Watch for quality degradation. Consider splitting domains. |
-| 40+ | Strong signal to extract into a multi-agent team with routing. |
-
-When tool count grows, add a MISSION section per domain with explicit "when to use this domain" guidance.
-
-## Reference Example
-
-The shipped agent missions are the reference implementations. Each is a markdown file at `agents/instructions/<agent-id>.md`, loaded by `build_instructions(agent_id=AGENT_ID)` (see `agents/utils/common.py`) — missions are not Python constants.
-
-Read one end to end rather than a snippet copied here, which would go stale:
+Read a shipped mission end to end:
 
 - [`agents/instructions/ibmi-sysadmin-agent.md`](../agents/instructions/ibmi-sysadmin-agent.md)
+- [`agents/instructions/ibmi-agent.md`](../agents/instructions/ibmi-agent.md)
 - [`agents/instructions/ibmi-security-agent.md`](../agents/instructions/ibmi-security-agent.md)
 
-## Further Reading
+## Further reading
 
 - [Anthropic: Effective Context Engineering for AI Agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
 - [Anthropic: Claude 4.x Prompting Best Practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-4-best-practices)
 - [OpenAI: GPT-4.1 Prompting Guide (Agentic Section)](https://developers.openai.com/cookbook/examples/gpt4-1_prompting_guide)
 - [Google: Gemini Prompt Design Strategies](https://ai.google.dev/gemini-api/docs/prompting-strategies)
-- [Xu et al. (2025): From Prompts to Templates — Prompt Template Analysis](https://arxiv.org/html/2504.02052v2)
+- [Xu et al. (2025): From Prompts to Templates](https://arxiv.org/html/2504.02052v2)
 - [Salinas et al. (2024): Does Prompt Formatting Impact LLM Performance?](https://arxiv.org/abs/2411.10541)
 - [Li et al. (2025): Content-Format Integrated Prompt Optimization](https://arxiv.org/html/2502.04295v3)
-- [Samwald et al. (2024): SPRIG — System Prompt Optimization](https://arxiv.org/abs/2410.14826)
+- [Samwald et al. (2024): SPRIG, System Prompt Optimization](https://arxiv.org/abs/2410.14826)
 - [Conversation Routines: Prompt Engineering for Task-Oriented Dialog (ICLR 2025)](https://arxiv.org/html/2501.11613v7)
