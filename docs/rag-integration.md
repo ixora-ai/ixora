@@ -113,25 +113,6 @@ Troubleshoot:
 - The RAG API has no authentication.
 - Compose publishes ports 9200, 9600, and 8003 on the host. Remove those mappings, enable the security plugin, add authentication, and use TLS before exposing the host.
 
-## Embedding model: PyTorch and ONNX
+## Embedding model
 
-The RAG API embeds queries with `all-MiniLM-L6-v2` (384 dimensions). Two implementations share one interface:
-
-| | PyTorch (`app/embeddings.py`) | ONNX (`app/embeddings_onnx.py`) |
-|---|---|---|
-| Dependencies | `torch`, `sentence-transformers` (`requirements.txt`) | `onnxruntime`, `tokenizers` (`requirements-railway.txt`) |
-| Model files | `artifacts/models/`, from `download-models.sh` | `services/rag-api/model-onnx/`, baked into the image |
-| Image | `services/rag-api/Dockerfile` (Docker Compose) | `Dockerfile.rag` (Railway, internal testing only) |
-
-`Dockerfile.rag` copies `embeddings_onnx.py` over `app/embeddings.py`, so `main.py` imports the ONNX version unchanged. The ONNX image is much smaller, which leaves memory for OpenSearch on Railway.
-
-The ONNX model is not generated automatically, and `services/rag-api/model-onnx/` is gitignored. Export it before building `Dockerfile.rag`:
-
-```bash
-uv pip install 'optimum[exporters]' sentence-transformers
-uv run python scripts/export_onnx_model.py \
-    --model sentence-transformers/all-MiniLM-L6-v2 \
-    --output services/rag-api/model-onnx
-```
-
-Re-export after changing the embedding model, and update `embedding_dimension` in `services/rag-api/app/config.py` and the OpenSearch index mapping to match.
+The RAG API embeds queries with `all-MiniLM-L6-v2` (384 dimensions) through PyTorch (`services/rag-api/app/embeddings.py`, dependencies `torch` and `sentence-transformers`). The model files come from `scripts/download-models.sh` into `artifacts/models/`. After changing the embedding model, update `embedding_dimension` in `services/rag-api/app/config.py` and the OpenSearch index mapping to match.

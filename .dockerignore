@@ -21,7 +21,6 @@ deploy/
 .github/
 compose*.yaml
 Dockerfile*
-railway.json
 
 # --- Development & docs ---
 dev/

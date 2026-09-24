@@ -223,5 +223,5 @@ pnpm test                                  # vitest
 | `scripts/build_image.sh` | Build the API image |
 | `scripts/entrypoint.sh` | API container entrypoint |
 | `scripts/wait_for_db.py` | `WAIT_FOR_DB` probe: blocks until Postgres accepts connections |
-| `scripts/entrypoint.railway.sh`, `scripts/railway_*.sh` | Railway deployment (internal testing only) |
+| `scripts/railway_up.sh` | Railway test deployment (internal testing only) |
 | `scripts/rag_export_opensearch.py` | Export the OpenSearch index to JSONL |

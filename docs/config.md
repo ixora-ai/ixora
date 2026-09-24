@@ -12,7 +12,7 @@ Every environment variable the API reads, and how a model is chosen.
 |---|---|---|
 | Repo compose stack | `.env` in the repo root (copy `example.env`) | `env_file: .env`. `compose.yaml` also sets some variables itself |
 | Stack installed by the ixora CLI | `~/.ixora/.env` | Regenerated into `~/.ixora/api.env` on every start. See [ixora CLI stacks](#ixora-cli-stacks) |
-| Railway | `.env.railway` (template `example.env.railway`) | `scripts/railway_env.sh`. Internal testing only; see [railway.md](railway.md) |
+| Railway | `.env.railway` (template `example.env.railway`) | `scripts/railway_up.sh`. Internal testing only; see [railway.md](railway.md) |
 
 Instance secrets stored in the vault (`ixora secrets set ANTHROPIC_API_KEY`) are exported at boot when the variable is unset or empty. An explicit environment value wins. See [vault.md](agent-runtime/vault.md#instance-secrets).
 

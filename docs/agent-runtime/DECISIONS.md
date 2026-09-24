@@ -147,7 +147,6 @@ works today: [README.md](README.md).
 ## Deferred
 
 - Members see full connection records of other principals in bindings views (F6).
-- Railway scripts still set the removed variables (internal test only).
 - Studio tools other than `edit_agent` (publish, set-current, archive) do not check the
   manifest stamp. Binding consent still protects connections.
 - Creating a stored component with a team member's id is refused only when it runs.
