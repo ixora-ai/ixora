@@ -1,0 +1,38 @@
+"""The boot both entry points run before their first ``create_agent_os``:
+schema → vault → auth → builtin skills.
+
+It must precede ``create_agent_os``: AgentOS creates its tables on construction
+and a 3.0 PostgresDb refuses to open a table still in the 2.x shape. The schema
+step also creates the ``ixora`` schema the vault and auth read next.
+
+Under ``IXORA_DB_ISOLATION=shared`` several API containers boot against one
+database at once, and concurrent ``CREATE SCHEMA``/``create_all``/``ALTER`` and
+builtin-skill inserts collide. A transaction-scoped Postgres advisory lock runs
+the boots one at a time: the first does the work, the others find it done.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import text
+
+from agents.config import SKILLS_DIR
+from auth.bootstrap import bootstrap_auth
+from db import migrate_databases
+from db.engine import get_engine
+from skills import get_skills_store
+from vault import check_vault_on_boot
+
+# The advisory lock key every ixora process takes around its boot ("ixora").
+BOOT_LOCK_KEY = 0x69786F7261
+
+
+def boot() -> None:
+    """Migrate the schema, load the vault, set up auth, and register the baked-in
+    ``.skills/`` tree as builtin shared platform skills (idempotent by content
+    hash) so manifests can reference them by name, holding the boot lock."""
+    with get_engine().begin() as conn:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": BOOT_LOCK_KEY})
+        migrate_databases()
+        check_vault_on_boot()
+        bootstrap_auth()
+        get_skills_store().seed_builtin(SKILLS_DIR)

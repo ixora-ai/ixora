@@ -85,6 +85,7 @@ def _routes(app: FastAPI) -> None:
         ("GET", "/agents"),
         ("POST", "/agents/{agent_id}/runs"),
         ("POST", "/agents/{agent_id}/runs/{run_id}/resume"),
+        ("POST", "/a2a/agents/{agent_id}/v1/message:send"),
         ("GET", "/connections"),
         ("POST", "/connections/{ref:path}/explore"),
         ("GET", "/test-only/unmapped"),
@@ -214,6 +215,8 @@ def test_the_member_bundle_reaches_run_read_and_connection_routes(
     assert client.get("/connections", headers=headers).status_code == 200
     explore = client.post("/connections/bob/prod-ro/explore", headers=headers)
     assert explore.status_code == 200
+    a2a = client.post("/a2a/agents/a/v1/message:send", headers=headers)
+    assert a2a.status_code == 200
 
 
 def test_a_revoked_or_expired_sign_in_key_ends_the_session(

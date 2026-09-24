@@ -9,7 +9,8 @@ Every route has exactly one policy, looked up in this order:
 1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths): no caller;
 2. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
    the scopes, since agno's ``AuthorizationConfig`` takes no extra mappings;
-3. **agno** (agno's default map): agno's ``AuthMiddleware`` checked them;
+3. **agno** (agno's default map and the A2A interface's): agno's
+   ``AuthMiddleware`` checked them;
 4. **any caller** (:data:`ANY_CALLER`): authenticated, no scope;
 5. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
 
@@ -26,6 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from agno.os.config import MCP_SERVER_CARD_PATH
+from agno.os.interfaces.a2a.scopes import get_a2a_scope_mappings
 from agno.os.scopes import (
     get_default_scope_mappings,
     get_required_scopes_for_route,
@@ -170,7 +172,9 @@ ANY_CALLER: tuple[tuple[str, str], ...] = (
     ("*", "/mcp/*"),
 )
 
-_AGNO_SCOPE_MAPPINGS = get_default_scope_mappings()
+# agno's default map plus the A2A interface's, which agno merges into its
+# AuthMiddleware when the interface is on (an ``/a2a`` route exists only then).
+_AGNO_SCOPE_MAPPINGS = {**get_default_scope_mappings(), **get_a2a_scope_mappings()}
 
 # The rows of the scope matrix (``ixora sa scopes``), in order.
 CATALOG_RESOURCES: tuple[str, ...] = (

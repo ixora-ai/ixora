@@ -21,6 +21,15 @@ class RuntimeSettings(BaseSettings):
     port: int = Field(default=8000, alias="PORT")
     cors_origins_raw: str = Field(default="*", alias="CORS_ORIGINS")
     data_dir: str = Field(default="/data", alias="DATA_DIR")
+    # The image's release, baked in from the IXORA_VERSION build-arg; GET /info
+    # reports it as os_version.
+    version: str = Field(default="dev", alias="IXORA_VERSION")
+    # Hosts /mcp answers to (agno's DNS-rebinding guard); localhost is always
+    # allowed. Add the name remote MCP clients or a reverse proxy use;
+    # ``*.example.com`` matches subdomains.
+    mcp_allowed_hosts_raw: str = Field(
+        default="agentos-api", alias="IXORA_MCP_ALLOWED_HOSTS"
+    )
 
     # AgentOS scheduler dispatches via an in-process loopback HTTP call to the
     # server's own API, so this must point at the *internal* uvicorn port
@@ -46,6 +55,15 @@ class RuntimeSettings(BaseSettings):
         if not raw:
             return ["*"]
         return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+    @property
+    def mcp_allowed_hosts(self) -> list[str]:
+        """Parse IXORA_MCP_ALLOWED_HOSTS into a list."""
+        return [
+            host.strip()
+            for host in self.mcp_allowed_hosts_raw.split(",")
+            if host.strip()
+        ]
 
     @property
     def reload(self) -> bool:

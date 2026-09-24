@@ -11,17 +11,15 @@ from fastapi.responses import RedirectResponse
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
+from app._boot import boot
 from app.cors import add_cors
 from app.factory import create_agent_os, ixora_base_app
 from app.instances import InstancesConfigError, load_multi_instance_config
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
-from auth.bootstrap import bootstrap_auth
 from auth.caller import CallerMiddleware
 from config import settings
-from db import migrate_databases
 from runtime.guard import RunGuardMiddleware
-from vault import check_vault_on_boot
 
 multi_config_path = settings.runtime.instances_config
 try:
@@ -32,8 +30,8 @@ except InstancesConfigError as exc:
     ) from exc
 
 app = FastAPI(
-    title="iAssist Multi-Instance AgentOS",
-    version="1.0.0",
+    title="Ixora Multi-Instance AgentOS",
+    version=settings.runtime.version,
     description="Parent app that mounts multiple AgentOS instances.",
 )
 
@@ -43,13 +41,10 @@ app = FastAPI(
 # verifier cache to reach the other mounts.
 add_cors(app, settings.runtime.cors_origins)
 
-# Boot: schema → vault → auth (instance secrets were exported on import above).
-# Must precede the instance loop: AgentOS creates its tables on construction and
-# a 3.0 PostgresDb refuses to open a table still in the 2.x shape. Every instance
+# Boot: schema → vault → auth → builtin skills (instance secrets were exported
+# on import above). Must precede the instance loop (app/_boot.py). Every instance
 # shares one database, so one call covers them all.
-migrate_databases()
-check_vault_on_boot()
-bootstrap_auth()
+boot()
 
 instance_index: list[dict[str, object]] = []
 _mounted_apps: list[object] = []

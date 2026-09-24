@@ -139,11 +139,14 @@ def ixora_base_app() -> FastAPI:
     """A FastAPI app with ixora's own routes and error handlers, to pass to
     :func:`create_agent_os` as ``base_app``.
 
-    AgentOS merges its routes in after these, so ixora's win on an exact match,
-    and they sit beside ``/agents`` under whatever prefix the app is mounted at
-    (``app.multi_main`` mounts one per instance): a client uses one base URL
-    for both. AgentOS installs its error-body handlers only on an app it built
-    itself, so they are installed here.
+    AgentOS merges its routes in after these and, on an exact method and path
+    match, drops ixora's route for its own (agno's default
+    ``on_route_conflict="preserve_agentos"``): a route that must replace one of
+    agno's is spliced in after ``get_app()`` instead (``app.models_router``).
+    ixora's routes sit beside ``/agents`` under whatever prefix the app is
+    mounted at (``app.multi_main`` mounts one per instance): a client uses one
+    base URL for both. AgentOS installs its error-body handlers only on an app
+    it built itself, so they are installed here.
     """
     from app.agents_builder_router import agents_builder_router
     from app.errors import install_error_handlers
@@ -211,7 +214,7 @@ def create_agent_os(
         deployment = load_deployment(deployment_config_path)
     except PackConfigError as exc:
         raise RuntimeError(
-            f"Failed to load iAssist deployment config at '{deployment_config_path}': {exc}"
+            f"Failed to load deployment config at '{deployment_config_path}': {exc}"
         ) from exc
 
     logger.info(
@@ -250,14 +253,14 @@ def create_agent_os(
         async_tools, bind_async_tools = build_async_tools()
         mcp_config = MCPConfig(
             tools=async_tools,
-            # Container-to-container MCP clients arrive with Host
-            # "agentos-api:8000"; the open-server default is localhost-only
-            # (DNS-rebinding guard). Localhost stays allowed implicitly.
-            allowed_hosts=["agentos-api"],
+            # Setting allowed_hosts turns on agno's DNS-rebinding guard: /mcp
+            # refuses (400 invalid_host) any Host not listed here or localhost.
+            allowed_hosts=settings.runtime.mcp_allowed_hosts,
         )
 
     kwargs: dict[str, object] = {
         "name": name,
+        "version": settings.runtime.version,
         "tracing": tracing,
         "db": get_postgres_db(),
         "registry": create_registry(),

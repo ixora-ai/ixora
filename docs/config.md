@@ -114,7 +114,7 @@ Read by `config/features.py` at startup. A change needs a container restart.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SCHEDULER` | `false` | Starts the schedule poller so schedules fire. `app.main` only; `app.multi_main` never starts it. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
+| `IXORA_SCHEDULER` | `false` | Starts the schedule poller so schedules fire. `app.main` only; `app.multi_main` never starts it. A CLI stack defaults it to `true`. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls to run a due schedule. Must be the internal uvicorn port, not a published port. Read by `config/runtime.py` |
 | `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main`. Under `app.multi_main`, set `a2a_interface` per instance in `instances.yaml` instead |
 | `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
@@ -155,7 +155,7 @@ Read by `config/database.py`. The defaults match the compose `agentos-db` servic
 | `DB_PORT` | `5432` | Postgres port |
 | `DB_DATABASE` | `ai` | Database name. A CLI stack uses `ai_<instance-id>` per instance unless `IXORA_DB_ISOLATION=shared` |
 | `WAIT_FOR_DB` | unset | Read by `scripts/entrypoint.sh`. When `true`, the container waits until Postgres at `DB_HOST:DB_PORT` answers before it starts the API, and exits after 300 s. Compose and CLI stacks set it |
-| `IXORA_DB_IMAGE` | `agnohq/pgvector:18` | Read by compose: the Postgres image. Set `ghcr.io/ibmi-agi/ixora-db:latest` on ppc64le |
+| `IXORA_DB_IMAGE` | `agnohq/pgvector:18` | Read by compose: the Postgres image. On ppc64le, set `ghcr.io/ibmi-agi/ixora-db:<release>`, for example `v1.0.0`; the `latest` tag no longer moves |
 
 ## Multi-system identity
 
@@ -174,8 +174,10 @@ Read by `config/runtime.py` unless a row says otherwise.
 |---|---|---|
 | `LOG_LEVEL` | `INFO` | Level for agno, uvicorn, httpx and ixora's own loggers (`connections`, `agents.tools.ibmi`, `mapepire`) |
 | `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins; `app.main` adds agno's default origins, `app.multi_main` does not |
-| `RUNTIME_ENV` | `prd` | `dev` turns on reload for `python -m app.main` and `python -m app.multi_main`. Compose starts uvicorn directly, so there it has no effect; use `UVICORN_RELOAD` |
+| `RUNTIME_ENV` | `prd` | `dev` turns on reload for `python -m app.multi_main`. Compose starts uvicorn directly, so there it has no effect; use `UVICORN_RELOAD` |
 | `PORT` | `8000` | Port for `python -m app.multi_main` |
+| `IXORA_VERSION` | `dev` | The image's release, baked in by the `IXORA_VERSION` build-arg. `GET /info` reports it as `os_version` |
+| `IXORA_MCP_ALLOWED_HOSTS` | `agentos-api` | Comma-separated hosts `/mcp` answers to; `localhost`, `127.0.0.1` and `[::1]` are always allowed, and `*.example.com` matches subdomains. Any other `Host` gets `400 invalid_host` (agno's DNS-rebinding guard). Add the name remote MCP clients or a reverse proxy use |
 | `DATA_DIR` | `/data` | Declared; no code reads it today. Compose sets it to `/data` |
 | `IAASSIST_DEPLOYMENT_CONFIG` | `app/config/deployments/full.yaml` | Pack selection for `app.main`. See [deployment.md](deployment.md) |
 | `IAASSIST_INSTANCES_CONFIG` | `app/config/instances.yaml` | Instance list for `app.multi_main`. See [instances.md](instances.md) |
@@ -203,8 +205,9 @@ A stack installed with `ixora stack install` keeps its settings in `~/.ixora/.en
 
 What the API container receives:
 
-- Every key in `~/.ixora/.env`, through the generated `~/.ixora/api.env`, except the `SYSTEM_<ID>_AGENTOS_KEY` credentials and keys only the CLI uses (`IXORA_VERSION`, `IXORA_PREVIOUS_VERSION`, `IXORA_PROFILE`, `IXORA_API_PORT`, `IXORA_DB_ISOLATION`, `IXORA_DB_IMAGE`, `GHCR_TOKEN`, `GHCR_TOKEN_EXPIRES`). A value stored as a secret reference never enters `api.env`; the CLI resolves it and passes it through compose interpolation. A new variable needs no template change.
+- Every key in `~/.ixora/.env`, through the generated `~/.ixora/api.env`, except the `SYSTEM_<ID>_AGENTOS_KEY` credentials and keys only the CLI uses (`IXORA_VERSION`, `IXORA_PREVIOUS_VERSION`, `IXORA_PROFILE`, `IXORA_API_PORT`, `IXORA_DB_ISOLATION`, `IXORA_DB_IMAGE`, `GHCR_TOKEN`, `GHCR_TOKEN_EXPIRES`, `IXORA_DEFAULT_INSTANCE`, `IXORA_DEFAULT_SYSTEM`, `IXORA_RUNTIME`). A value stored as a secret reference never enters `api.env`; the CLI resolves it and passes it through compose interpolation. A new variable needs no template change.
 - Values the generated compose file sets, which win over `api.env`: `DB_*`, `IXORA_SYSTEM_ID`, `IXORA_SYSTEM_NAME`, `IAASSIST_DEPLOYMENT_CONFIG`, `DATA_DIR`, `RUNTIME_ENV=docker`, `WAIT_FOR_DB`, `OLLAMA_HOST`, `IXORA_AUTH=token`, `IXORA_ADMIN_TOKEN_SHA256` and `IXORA_VAULT_KEY_FILE=/run/secrets/ixora-vault.key`. A CLI stack always runs token auth.
+- `IXORA_SCHEDULER=true` unless `~/.ixora/.env` sets it, so schedules fire on a CLI stack. `ixora stack config set IXORA_SCHEDULER false` turns them off.
 
 Credentials on the host:
 

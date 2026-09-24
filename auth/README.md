@@ -79,7 +79,8 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
    override, versions, manifests, toolsets, skills, the vault, users, and agno
    routes that agno's map leaves out (resume, fork, knowledge refresh, the
    disabled `/queue`). `CallerMiddleware` checks these scopes.
-3. **agno's default map**: agno's `AuthMiddleware` has already checked it.
+3. **agno's default map and the A2A interface's**: agno's `AuthMiddleware` has
+   already checked it.
 4. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `POST /auth/login-links`,
    and `/mcp` (agno checks each MCP tool's scope itself).
 5. **Unmapped**: admins only; everyone else gets `403 route_unmapped`.

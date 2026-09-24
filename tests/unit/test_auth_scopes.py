@@ -115,6 +115,8 @@ def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
         ("POST", "/knowledge/content/c/refresh", "ixora", ("knowledge:write",)),
         ("GET", "/queue/jobs", "ixora", (ADMIN_SCOPE,)),
         ("GET", "/models", "agno", ("config:read",)),
+        ("POST", "/a2a/agents/a/v1/message:send", "agno", ("agents:run",)),
+        ("GET", "/a2a/teams/t/.well-known/agent-card.json", "agno", ("teams:read",)),
         ("GET", "/auth/me", "any_caller", ()),
         ("POST", "/auth/login-links", "any_caller", ()),
         ("POST", "/mcp", "any_caller", ()),
