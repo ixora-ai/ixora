@@ -4,9 +4,9 @@ Decisions made while building the agent runtime: manifest v2, connections, bindi
 default connections, sign-in, and a Postgres-backed vault. Each row gives the decision
 and one line of rationale. The spec they implement is
 `.project/agent-runtime/checkpoint-2026-09-22.md` (local planning notes, not in the
-repo). The SKILLS, TOOLKITS and SCOPES rows record the owner decisions of 2026-09-24;
-a SCOPES row supersedes the rows it names. How the runtime works today:
-[README.md](README.md).
+repo). The SKILLS, TOOLKITS, SCOPES, OPEN SKILLS and OVERRIDE rows record the owner
+decisions of 2026-09-24; a SCOPES or OPEN SKILLS row supersedes the rows it names. How the runtime
+works today: [README.md](README.md).
 
 | # | Decision | Why |
 |---|---|---|
@@ -128,6 +128,8 @@ a SCOPES row supersedes the rows it names. How the runtime works today:
 | SCOPES | The definition names each skill's and toolkit's resolved scope (and the person, for a personal one), so the same manifest applied by someone who resolves a name differently is a new version; the toolkit marker carries it too, so switching which `github` an agent uses changes its binding surface. | A digest that ignored the scope would call the apply unchanged and leave the other person's item pinned. |
 | SCOPES | Boot moves an existing database: a builtin skill row to `builtin`, a row with an owner to that owner's `personal` scope, a row with no owner (pushed under `IXORA_AUTH=none`) to `instance`; a shared toolkit to `instance`, every other to its owner's `personal`. Nothing is deleted. | Unreleased: dev databases need only the column add and backfill. A skill row with no owner was visible to all and writable by admins, which is the instance scope. |
 | SCOPES | A toolkit's vault audit rows name the agent (the compiler writes the agent id into the config, so the load hook has it before agno sets `agent.id`), but not the run: agno opens the MCP handshake, which needs the header values, before a run context reaches the toolkit. | Moving the reveal to the first tool call would need a second reveal per run, or a handshake without credentials. |
+| OPEN SKILLS | Every member lists and reads every skill, personal ones included: `GET /skills` returns every scope, `?owner=` works for any member, `?all=` is gone. A manifest names another member's personal skill as `owner/name` or `{name, owner}` (`owner` implies `scope: personal`). A bare name still resolves the applier's personal, then instance, then builtin. Pushes, deletes (owner or admin, else `403 not_skill_owner`), pinning by id, and `skill_in_use` are unchanged. Supersedes the SCOPES rule that only the owner and admins see a personal skill, for skills only; toolkits keep it. | User decision. Skills carry no credentials (a key-shaped push is refused), so hiding them protected nothing and stopped people building on each other's work. A bare name that never reaches another member's skill keeps one person's push from changing another person's agent. |
+| OVERRIDE | A binding may allow override: `allow_override` per slot (`ixora.agent_bindings`), set by `PUT /agents/{id}/bindings` for the slots in that request; binding them again without it turns it off. A tool call on a slot whose binding is current and allows override runs on the caller's default connection (`meta.via: default`) when the caller is a person (not a schedule, not a service account), has a default, and the running config uses no personal toolkit; otherwise on the binding. A lapsed binding takes its override with it. Bind refuses override while the current config uses a personal toolkit (`400 override_personal_toolkit`); when a later apply adds one, override is ignored (`override_ignored` on the runtime view). Binding rows carry `allow_override`, and the runtime view carries `can_bind` (the agent's owner or an admin), so `agents get` shows those who manage the binding `(override allowed)` and a person override moves `(your default)`. | User decision. One definition, bound once, runs under each person's own IBM i authority, while schedules and service accounts keep the binder's. A personal toolkit would carry a caller's IBM i data to a host only its owner approved. |
 
 ## Verification (2026-09-23)
 

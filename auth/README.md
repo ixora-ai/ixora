@@ -39,10 +39,10 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
   - read on traces, knowledge and learnings;
   - `components:read` and `components:write` (manifest apply);
   - connections: read, write, delete, and `connections:run` (explore);
-  - skills and service accounts: read, write, delete. The handlers keep a
-    member to their own personal skills and the builtin and instance ones;
-    only admins push or delete instance skills, and only admins address
-    another person's (`?owner=`, `?all=`) ([docs/skills.md](../docs/skills.md));
+  - skills and service accounts: read, write, delete. Every member reads
+    every skill; the handlers keep writes to a member's own personal skills,
+    only admins push or delete instance skills, and an admin may delete
+    another person's ([docs/skills.md](../docs/skills.md));
   - toolkits (external MCP servers): read, write, delete. The handlers keep a
     member to their own personal toolkits, the built-in and instance ones; only
     admins add, change or remove instance toolkits or reach private addresses

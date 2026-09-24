@@ -91,8 +91,8 @@ Rules:
 - **Writes.** A tool with `security.readOnly: false` runs only through `run_write_tool`, which asks the user to confirm.
 - **Tool files** hold a `tools:` mapping and carry no host or credentials: no `sources:` block and no `source:` key.
 - **`tools.toolsets` and `tools.toolkits`** are different things. `toolsets` are curated IBM i SQL bundles that run on the IBM i through the slot's connection. `toolkits` are external MCP servers stored on the instance (`ixora toolkits add`): every call sends data to the toolkit's host, outside the instance, with the toolkit's stored credentials. A toolkit reference only narrows (`include_tools` within the toolkit's, extra `exclude_tools` and `confirm`). See [toolkits.md](toolkits.md).
-- **Scopes.** Skills and toolkits live in a scope: `builtin`, `instance` (shared, written by admins), or `personal` (one person's). A name resolves for the person who applies: their personal item, then the instance one, then the builtin one. `scope:` on a reference picks one. Nobody else's personal items are candidates, admins included. See [skills.md](skills.md#scopes) and [toolkits.md](toolkits.md#scopes).
-- **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
+- **Scopes.** Skills and toolkits live in a scope: `builtin`, `instance` (shared, written by admins), or `personal` (one person's). A name resolves for the person who applies: their personal item, then the instance one, then the builtin one. `scope:` on a reference picks one. A bare name never reaches anyone else's personal item, admins included. See [skills.md](skills.md#scopes) and [toolkits.md](toolkits.md#scopes).
+- **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `owner/name` or `{name, owner}` names another member's personal skill (every member can read every skill); `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
 - **`knowledge`** is a display name from `ixora knowledge bases`. An unknown name is a 400 that lists the available ones. See [knowledge.md](knowledge.md).
 - **`options`** refuses keys that have a top-level field of their own (`name`, `description`, `instructions`, `model`, `knowledge`, `metadata`), the learning keys (`learning`, `learning_name`, `enable_learning`), and the keys the compiler sets (`tools`, `dependencies`, `db`, `ixora_definition`). With `learning: true`, it also refuses `enable_agentic_memory` and `update_memory_on_run`.
 - **`metadata.ixora`** is reserved for the apply stamp.
@@ -156,13 +156,14 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 |---|---|---|
 | List versions with stage and git source | `GET /agents/{id}/versions` | `ixora agents versions <id>` |
 | Make a published version current | `POST /agents/{id}/versions/{version}/current` | `ixora agents rollback <id> <version>` |
-| Fill profile slots with connections | `PUT /agents/{id}/bindings` | `ixora agents bind <id> <slot>=<connection> ...` |
+| Fill profile slots with connections | `PUT /agents/{id}/bindings` | `ixora agents bind <id> <slot>=<connection> ... [--allow-override]` |
 | Set or clear the default model | `PUT /agents/{id}/model` (`{"model": null}` clears) | `ixora agents set-model <id> <provider:model-id>` or `--clear` |
 | Pick a model for one run | `model` form field on the run | `ixora agents run <id> '<message>' --model <provider:model-id>` |
 | Archive | `DELETE /agents/{id}` | `ixora agents delete <id>` |
 
 - Rollback leaves bindings in place. It answers 400 `invalid_version` for a version that is not published or that pins an archived member, and 404 `agent_not_found` or `version_not_found`.
 - Only a connection's owner can bind it. A binding covers the definition its owner consented to: when someone else changes the tool surface (tools, toolsets, toolkits with their scope and filters), the slot reads as unbound until the owner binds again.
+- `--allow-override` lets each person run the bound slots on their own default connection; schedules and service accounts keep the binding. It is refused while the agent uses a personal toolkit. See [agent-runtime](agent-runtime/README.md#runs-and-schedules).
 - Bindings and the model override are instance wiring. They persist across applies and restarts.
 - Delete archives the agent, disables its schedules, and forgets its bindings. The id stays reserved. `ixora components restore <id>` brings the agent and its schedules back; bind it again after a restore. A delete is refused with 409 while a live team still includes the agent.
 - agno's routes that edit a definition directly (`PATCH /components/{id}`, `POST /components/{id}/configs`, `PATCH /components/{id}/configs/{version}`) answer 409 `definition_managed` for a manifest agent.

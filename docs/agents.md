@@ -138,7 +138,7 @@ How to write a mission: [writing-agent-instructions.md](writing-agent-instructio
 
 Tool calls run in-process over Mapepire, as the connection that fills the agent's `default` profile slot:
 
-1. The connection bound to the slot: `ixora agents bind <agent_id> <connection>`. A binding applies to every user and to schedules. Only an admin binds a code-defined agent, and only with a connection the admin owns.
+1. The connection bound to the slot: `ixora agents bind <agent_id> <connection>`. A binding applies to every user and to schedules. Only an admin binds a code-defined agent, and only with a connection the admin owns. A binding made with `--allow-override` runs a person who has a default connection on that default instead.
 2. Otherwise, the caller's default connection (`ixora connections default <name>`). This applies to code-defined agents for every caller.
 
 Scheduled runs use bindings only. A connection opens jobs with `access=read call` by default, so write SQL and write tools fail on it. Its owner allows writes with `ixora connections update <name> --option access=all`. Design and threat model: [agent-runtime/DECISIONS.md](agent-runtime/DECISIONS.md).

@@ -112,7 +112,7 @@ MCPRouting → TrailingSlash → agno AuthMiddleware → CORS → CallerMiddlewa
 - `restore_wildcard_cors` moves CORS outermost when `CORS_ORIGINS=*`.
 - Under `app/multi_main.py`, the caller middleware and both guards sit on each mounted instance. The parent app keeps only CORS.
 
-IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`). A principal's default connection (their first, or the one set with `ixora connections default <name>`) fills unbound slots of code-defined agents and of agents they applied, for them only. Refusals:
+IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`). A principal's default connection (their first, or the one set with `ixora connections default <name>`) fills unbound slots of code-defined agents and of agents they applied, for them only, and any slot whose binding allows override. Refusals:
 
 - `POST /agents/{id}/runs` for an agent with a slot that neither a binding nor the caller's default fills: `409 profile_unbound`.
 - A schedule, or a scheduled run, for an agent with an unbound slot: `409 bindings_required`. Scheduled runs use bindings only.

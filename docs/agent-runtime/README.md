@@ -23,9 +23,10 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | service account | An agno machine identity (`agno_pat_…`), minted by a principal with scopes that principal holds. It runs as `sa:<name>` (its own sessions and traces) and acts for its owner on IBM i | agno `agno_service_accounts` |
 | owner | The principal (or `sa:<name>`) that first applied a stored agent: agno's `components.user_id`. Only the owner or an admin changes the agent. Code agents have no owner | agno `components` |
 | connection | One IBM i system, user profile, stored password, JDBC options and pinned certificate, owned by a principal | `ixora.connections`; password in `ixora.vault_secrets` |
-| default connection | At most one per principal, never shared. It runs that principal's own agents (versions they applied) and code-defined agents, on slots no binding fills. A principal's first connection becomes it | `ixora.connections.is_default` |
+| default connection | At most one per principal, never shared. It runs that principal's own agents (versions they applied) and code-defined agents, on slots no binding fills, and any agent's slot whose binding allows override. A principal's first connection becomes it | `ixora.connections.is_default` |
 | profile slot | The authority a set of an agent's tools needs, declared in the manifest. `requires` is optional guidance | the component config |
 | binding | Slot → connection, for every user and every schedule, plus the tool surface (tools, statements, the slot of each) its owner agreed to run. Only the connection's owner can bind it or replace it (or an admin, with their own connection) | `ixora.agent_bindings` |
+| override | A property of a binding, set when binding (`--allow-override`). A person who runs the agent uses their own default connection instead of the binding's, when they have one | `ixora.agent_bindings.allow_override` |
 | wiring | Bindings and the model override: instance state that survives applies. A binding survives an apply by its owner and any apply that keeps the tool surface. After anyone else changes the tools, the slot reads unbound until the owner binds it again | `ixora.agent_bindings`, `ixora.agent_wiring` |
 | toolkit | An external MCP server stored on the instance, in a scope: `personal` (the principal who added it) or `instance` (added by an admin, for everyone). Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
 | version | An agno component version. Apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
@@ -36,6 +37,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 2. The tool's slot comes from the stored definition on that agent: `ibmi_tool_profiles`, else `tools.profile`, else the single slot. Caller-supplied run `dependencies` cannot change it.
 3. The slot runs on the first of these that applies:
    - **Its binding**, when the binding covers the calling object. A stored agent must run the surface the binding's owner bound, not another version. A code agent's ID must not also name a stored component.
+     - **The caller's default connection instead**, when the binding allows override, the caller is a person (not a schedule, not a service account), the caller has a default, and the running version uses no personal toolkit.
    - **The caller's default connection**, when the agent is covered for the caller: code-defined, or its running version was applied by the caller.
    - Otherwise the call is refused. The message names `ixora agents bind …` and, when the caller's default would cover the agent, `ixora connections default <name>`.
 4. Who the caller is:
@@ -43,10 +45,10 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
    - For a service account's run (`user_id` `sa:<name>`), its owner.
    - No caller for a run without such a principal (for example, a WebSocket run): bindings only.
    - No caller for a scheduled run: bindings only.
-5. A binding whose connection's owner is disabled refuses the call: `RUNTIME_PROFILE_UNBOUND`, naming `connection_owner_disabled` and the rebind command.
+5. A binding whose connection's owner is disabled refuses the call: `RUNTIME_PROFILE_UNBOUND`, naming `connection_owner_disabled` and the rebind command. A binding that no longer covers the calling object takes its override with it: the slot is unbound, and override never falls back to the caller's default.
 6. The connections service returns a cached target: pinned TLS server, JDBC options, pool key `conn:<id>:v<credential_version>`. A cache miss decrypts the password and writes an audit row naming the principal, what acted for them (`via`: `sa:<name>` or `__scheduler__`), the agent and the run.
 7. The statement gate follows the connection's `access`: `read only` allows SELECT, WITH and VALUES; `read call` adds CALL; `all` has no lexical gate.
-8. The result envelope records `ran_as: USER@SYSTEM`, the connection name, and `via` (`binding` or `default`).
+8. The result envelope records `ran_as: USER@SYSTEM`, the connection name, and `via` (`binding`, or `default` for the caller's default, override included).
 
 Tools declared `security.readOnly: false` run only through `run_write_tool`, which pauses the run for approval. List paused runs with `ixora agents pending`; approve with `ixora agents continue <run> --confirm`.
 
@@ -67,9 +69,11 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 - `POST /agents/{id}/runs` is refused before the agent loads when a slot has neither a binding nor the caller's default (`409 profile_unbound`). A run pinned to a version is left to its tool calls, which judge that version.
 - A single user needs no bind for the agents they apply or those shipped with the instance: their first connection is their default.
 - Bind a slot for other users, for a service profile, and for schedules.
+- Override (`ixora agents bind <agent> <connection> --allow-override`, `"allow_override": true` in `PUT /agents/{id}/bindings`) lets each person run the bound slots on their own default connection, under their own authority. People without a default, service accounts, and schedules still run on the binding. It applies to the slots in that request; binding them again without it turns it off.
+- Bind refuses override (`400 override_personal_toolkit`) while the agent's current version uses a personal toolkit: a caller's IBM i data would reach a host only the toolkit's owner approved. When a later apply by the binder adds one, override is ignored at run time and `ixora agents get` says so.
 - Scheduled runs use bindings only. Creating a schedule (`POST /schedules`, or a `PATCH` of its endpoint or method) for an agent with an unbound slot is refused (`409 bindings_required`). So is the scheduler's own run of it.
 - A code-defined team or workflow is checked through every IBM i agent it runs. A stored team's members are known only when it runs, so each tool call refuses its unbound slots.
-- `ixora agents get` shows each slot's effective connection for you, and whether the agent can be scheduled.
+- `ixora agents get` shows each slot's effective connection for you, and whether the agent can be scheduled. The agent's owner and admins see the binding marked `(override allowed)`; a person override runs on their own default sees `(your default)`.
 
 ## Owners and models
 
@@ -90,9 +94,9 @@ A toolkit is an external MCP server stored on the instance (`ixora toolkits add`
 |---|---|---|---|
 | `builtin` | The image's `.skills/`; the `web` toolkit, and `slack` while `SLACK_TOKEN` is set | The image | Everyone |
 | `instance` | Shared skills and toolkits | Admins | Everyone |
-| `personal` | One person's skills and toolkits | That person | That person; admins list and delete them |
+| `personal` | One person's skills and toolkits | That person | Skills: everyone reads them. Toolkits: that person; admins list and delete them |
 
-Names are unique within a scope: `builtin`, `instance`, and each person's `personal` scope are separate namespaces. A name resolves for the caller, or at apply for the applier: their personal item, then the instance one, then the builtin one. Nobody else's personal items are candidates, admins included. `IXORA_MEMBER_TOOLKITS=false` stops members adding personal toolkits; instance toolkits stay usable.
+Names are unique within a scope: `builtin`, `instance`, and each person's `personal` scope are separate namespaces. A name resolves for the caller, or at apply for the applier: their personal item, then the instance one, then the builtin one. A bare name never reaches anyone else's personal item, admins included. Skills carry no credentials, so a manifest may name another member's personal skill as `owner/name`; a manifest can never name another person's personal toolkit. `IXORA_MEMBER_TOOLKITS=false` stops members adding personal toolkits; instance toolkits stay usable.
 
 - **Credentials.** Header values live in the vault, under the toolkit row's owner (for an instance toolkit, the admin who added it). Every run sends the stored values, whoever calls the agent. A personal toolkit is usable only by agents its owner applied, so it lends its owner's credential to the people who run those agents, as a binding does. A disabled owner's personal toolkit does not run: agents load without it and `test` refuses (`toolkit_owner_disabled`). An instance toolkit's values belong to the instance: disabling the admin who added it does not stop it.
 - **Who.** Anyone adds a personal toolkit; only its owner changes it, the owner or an admin removes it. Admins add, change, and remove instance toolkits.
@@ -110,7 +114,7 @@ Platform skills (`ixora agents skills push`) go to your personal scope, or with 
 | `ixora connections default [<name> \| --clear]` | Show, set or clear your default connection |
 | `ixora agents init <dir>` | Create a starter agent folder: `agent.yaml`, `instructions.md`, `tools/system.yaml` |
 | `ixora agents apply \| diff <manifest \| dir>` | Send the definition; a new version only if it changed. Reports change classes and authority findings |
-| `ixora agents bind <agent> [slot=]<connection>…` | Fill profile slots for every user and schedule |
+| `ixora agents bind <agent> [slot=]<connection>… [--allow-override]` | Fill profile slots for every user and schedule; with override, people run them on their own default connection |
 | `ixora agents get \| versions \| rollback \| set-model` | Bindings, resolved model, version history |
 | `ixora agents run <agent> '<message>' [--model <provider:id>]` | Run an agent, optionally on another catalog model |
 | `ixora agents pending \| continue` | Paused runs awaiting approval, and approving them |

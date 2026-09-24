@@ -12,19 +12,19 @@ Every skill lives in one scope:
 |---|---|---|---|
 | `builtin` | Each folder in the repo's `.skills/`, seeded at API boot (`app.main` and `app.multi_main`). A folder whose content hash changed becomes the next version | Nobody (the image) | Everyone |
 | `instance` | `POST /skills` with `scope: "instance"` (`ixora agents skills push <dir> --scope instance`) | Admins | Everyone |
-| `personal` | `POST /skills` (the default scope) | Its owner pushes; the owner or an admin deletes | Its owner; admins list and delete it |
+| `personal` | `POST /skills` (the default scope) | Its owner pushes; the owner or an admin deletes | Everyone reads it; a bare name resolves to it only for its owner |
 
 - **Names are unique within a scope**, never across scopes. `builtin`, `instance`, and each person's `personal` scope are separate namespaces, so seeding never clashes with user content and two people can both have an `ops-runbook`.
 - **A name resolves for the caller**, most specific first: their personal skill, then the instance one, then the builtin one. An instance skill may take a builtin's name; it then wins for everyone without a personal skill of that name (an admin can customise `ibmi` for the shop).
 - **The owner** of a personal skill is the principal who pushed it. A service account pushes into its person's scope.
-- **Another person's personal skill is 404 to a member**, never 403, so its existence does not leak. Admins address it with `?owner=<person>`.
+- **Every member lists and reads every skill**, personal ones included. Skills carry no credentials (a push with a key-shaped secret is refused), so the instance is one workspace for them. Another member's personal skill is addressed by its owner: `?owner=<person>` on the routes, `owner/name` in a manifest. A bare name never reaches it.
 - Only the definition is shared: runs that use a skill keep their sessions and memories per user, like every other run.
 
 **Scripts are stored and readable, never executed.** The platform refuses `execute=True`: running uploaded code inside `agentos-api` is not acceptable on a shared instance.
 
 ## Secret scan
 
-Instance skills are read by everyone and personal ones by admins, so a push is refused when a line in the bundle looks like a credential. `skills/secret_scan.py` checks each line of each file against these shapes:
+Every member reads every skill, so a push is refused when a line in the bundle looks like a credential. `skills/secret_scan.py` checks each line of each file against these shapes:
 
 | Kind | What it matches |
 |---|---|
@@ -50,10 +50,14 @@ skills:
   - ibmi                              # the latest version, pinned at apply
   - {name: ops-runbook, version: 3}   # a specific version
   - {name: ibmi, scope: builtin}      # only this scope
+  - alice/order-rules                 # alice's personal skill; same as {name: order-rules, owner: alice}
   - {path: ./skills/my-skill}         # the CLI pushes this folder to your personal scope first, then sends its name and version
 ```
 
-`POST /manifests:apply` and `POST /manifests:diff` resolve each name for the applier (their personal skill, then the instance one, then the builtin one, or only `scope`) and pin the latest version in that scope, or the version named. Nobody else's personal skills are candidates, admins included. The agent keeps that version until its manifest is applied again. An unknown name is a 400 that says how to fix it.
+`POST /manifests:apply` and `POST /manifests:diff` resolve each name for the applier (their personal skill, then the instance one, then the builtin one, or only `scope`) and pin the latest version in that scope, or the version named. The agent keeps that version until its manifest is applied again. An unknown name is a 400 that says how to fix it.
+
+- **Another member's skill.** A bare name never resolves to another member's personal skill. Name it `owner/name` (string form) or `{name, owner}` (object form, which also takes `version`). `owner` implies `scope: personal`; `owner` with `scope: instance` or `builtin`, or with `path`, is refused. Skill names cannot contain `/`, so the string form is unambiguous.
+- **The owner's later pushes** do not reach your agent until you apply again: apply pins by id.
 
 - The compiled config stores the pins in `dependencies.skills: [{id, name, version}]`. `dependencies` survives `Agent.from_dict` and is a protected key, so `options:` cannot overwrite it.
 - The definition records each skill's scope (and the person, for a personal one). The same manifest applied by someone whose name resolves to another scope is a new version, and diff says so: `skill ibmi (builtin) v1 → (personal: alice) v1`.
@@ -78,16 +82,16 @@ When agno resolves `skills` through the registry in `from_dict`, as it does `lea
 
 ## Routes
 
-Every route that takes a name resolves it for the caller. `?scope=personal|instance|builtin` picks a scope; `?owner=<person>` (admin only, implies `scope=personal`) addresses another person's personal skill.
+Every route that takes a name resolves it for the caller. `?scope=personal|instance|builtin` picks a scope; `?owner=<person>` (implies `scope=personal`) addresses that person's personal skill. `owner` with `scope=instance` or `builtin` is 422 `invalid_request`.
 
 | Route | Behavior |
 |---|---|
 | `POST /skills` | Body: `{name?, files: {"SKILL.md": ..., "references/x.md": ..., "scripts/y.py": ...}, scope?: "personal" \| "instance"}` (default `personal`). Validates with agno's frontmatter rules (`agno.skills.validator`), scans for secrets, and stores the next version of the name in that scope. Idempotent by content hash: an identical bundle answers `action: "unchanged"` with the existing version. `name` is used only when the frontmatter has none. Returns 201 with `action` and `referenced_by`. Refusals: 400 `skill_invalid` (the errors joined with `; `), 400 `skill_secret_detected`, 403 `admin_required` (a member pushing `instance`), 422 `invalid_request` (`scope: "builtin"`). |
-| `GET /skills?scope=&owner=&all=` | The latest version of each skill the caller sees: builtin, instance, and their own personal ones, sorted by name, then scope (most specific first). `all=true` (admin) adds everyone's personal skills. 403 `admin_required` for `owner` or `all` as a member. |
-| `GET /skills/{name}?scope=&owner=&version=&files=` | One version (latest by default) and `versions`, the version numbers in its scope. `files=true` adds file contents. 404 `skill_not_found`; 403 `admin_required` for `owner` as a member. |
-| `DELETE /skills/{name}?scope=&owner=` | Deletes every version in the resolved scope. Refusals, checked in this order: 403 `admin_required` (`owner` as a member), 404 `skill_not_found`, 409 `skill_builtin`, 403 `admin_required` (a member deleting an instance skill), 409 `skill_in_use`. |
+| `GET /skills?scope=&owner=` | The latest version of every skill: builtin, instance, and every person's personal ones, sorted by name, then scope (most specific first), then owner. `scope` and `owner` filter. |
+| `GET /skills/{name}?scope=&owner=&version=&files=` | One version (latest by default) and `versions`, the version numbers in its scope. `files=true` adds file contents. 404 `skill_not_found`. |
+| `DELETE /skills/{name}?scope=&owner=` | Deletes every version in the resolved scope. Refusals, checked in this order: 404 `skill_not_found`, 409 `skill_builtin`, 403 `admin_required` (a member deleting an instance skill), 403 `not_skill_owner` (a member deleting another member's personal skill), 409 `skill_in_use` (whoever owns the agents that pin it). |
 
-A skill in a response is `{id, name, version, scope, owner, builtin, description, frontmatter, scripts, references, content_hash, created_at, files?}`. `owner` is the person for a personal skill and `null` otherwise; `builtin` is `scope == "builtin"`. Refusal details name the scope, for example `Skill 'ibmi' (instance) — only an admin can delete it.`
+A skill in a response is `{id, name, version, scope, owner, builtin, description, frontmatter, scripts, references, content_hash, created_at, files?}`. `owner` is the person for a personal skill and `null` otherwise; `builtin` is `scope == "builtin"`. Refusal details name the scope, for example `Skill 'ibmi' (instance) — only an admin can delete it.` or `Skill 'order-rules' (personal: alice) — only its owner or an admin can delete it.`
 
 Members hold `skills:read`, `skills:write`, and `skills:delete`; the handlers enforce the scope rules. Files travel in the request body, so `ixora agents skills push ./my-skill` works against a remote instance.
 
@@ -118,6 +122,6 @@ Earlier builds had a `builtin` flag instead of `scope`, and either one owner per
 1. A builtin row goes to `builtin`, a row with an owner to that owner's `personal` scope, and a row with no owner (pushed under `IXORA_AUTH=none`, where agno recorded no caller) to `instance`.
 2. It drops the `builtin` column and the old indexes (`uq_ixora_skills_name_version`, `uq_ixora_skills_name_version_owner`) and creates the per-namespace one.
 
-A second run changes nothing. A row owned by a service account (`sa:<name>`, how earlier builds recorded a service account's push) stays in that name's personal scope; admins see it with `?all=true`.
+A second run changes nothing. A row owned by a service account (`sa:<name>`, how earlier builds recorded a service account's push) stays in that name's personal scope and is listed like any other.
 
 Code: `skills/store.py`, `skills/router.py`, `skills/secret_scan.py`, `skills/loader.py`, `app/_agent_load.py`. Tests: `tests/unit/test_skills_parse.py`, `tests/unit/test_skills_secret_scan.py`, `tests/unit/test_skills_loader.py`, `tests/http/test_skills_router.py`, `tests/integration/test_skills_store.py`, `tests/integration/test_skills_attach.py`.
