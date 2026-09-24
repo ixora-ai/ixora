@@ -2,9 +2,9 @@
 and that header values never come back.
 
 Refusals the service raises before it touches the database (the member switch,
-sharing, names, URLs, headers) run on the real service with no engine; the
-rest run on a fake. Each request authenticates as in token mode (the
-``callers`` fixture).
+instance scope, ``owner`` and ``all``, names, URLs, headers) run on the real
+service with no engine; the rest run on a fake. Each request authenticates as
+in token mode (the ``callers`` fixture).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from tests.http.conftest import Callers
 from toolkits import ssrf
 from toolkits.service import (
     WEB_TOOLKIT,
+    AdminRequired,
     HeadersRequired,
     NotToolkitOwner,
     TestedTool,
@@ -52,22 +53,21 @@ TOKEN = "ghp_" + "x" * 36
 
 
 def _github(**fields: Any) -> Toolkit:
-    return replace(
-        WEB_TOOLKIT,
-        id=uuid4(),
-        name="github",
-        owner="alice",
-        builtin=False,
-        url="https://api.githubcopilot.com/mcp/",
-        host="api.githubcopilot.com",
-        tool_name_prefix="github",
-        timeout_seconds=30,
-        shared=False,
-        header_names=["Authorization"],
-        created_at=NOW,
-        updated_at=NOW,
-        **fields,
-    )
+    values: dict[str, Any] = {
+        "id": uuid4(),
+        "name": "github",
+        "scope": "personal",
+        "owner": "alice",
+        "builtin": False,
+        "url": "https://api.githubcopilot.com/mcp/",
+        "host": "api.githubcopilot.com",
+        "tool_name_prefix": "github",
+        "timeout_seconds": 30,
+        "header_names": ["Authorization"],
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return replace(WEB_TOOLKIT, **(values | fields))
 
 
 @dataclass
@@ -83,12 +83,12 @@ class FakeService:
         if self.error is not None:
             raise self.error
 
-    def list(self) -> list[Toolkit]:
-        self._record("list")
+    def list(self, principal: Principal, **kwargs: Any) -> list[Toolkit]:
+        self._record("list", principal, **kwargs)
         return [WEB_TOOLKIT, self.toolkit]
 
-    def get(self, name: str) -> Toolkit:
-        self._record("get", name)
+    def get(self, principal: Principal, name: str, **kwargs: Any) -> Toolkit:
+        self._record("get", principal, name, **kwargs)
         return WEB_TOOLKIT if name == "web" else self.toolkit
 
     def used_by(self, toolkit_id: Any) -> builtins.list[str]:
@@ -104,11 +104,11 @@ class FakeService:
         self._record("update", principal, name, **kwargs)
         return self.toolkit
 
-    def remove(self, principal: Principal, name: str) -> None:
-        self._record("remove", principal, name)
+    def remove(self, principal: Principal, name: str, **kwargs: Any) -> None:
+        self._record("remove", principal, name, **kwargs)
 
-    async def test(self, principal: Principal, name: str) -> TestResult:
-        self._record("test", principal, name)
+    async def test(self, principal: Principal, name: str, **kwargs: Any) -> TestResult:
+        self._record("test", principal, name, **kwargs)
         return TestResult(
             name=name,
             host="api.githubcopilot.com",
@@ -169,7 +169,9 @@ def test_list_puts_web_first_and_shows_header_names_only(client_as, fake) -> Non
     assert web == {
         "id": None,
         "name": "web",
+        "scope": "builtin",
         "owner": None,
+        "added_by": None,
         "builtin": True,
         "url": "https://search.parallel.ai/mcp",
         "host": "search.parallel.ai",
@@ -179,14 +181,65 @@ def test_list_puts_web_first_and_shows_header_names_only(client_as, fake) -> Non
         "confirm": [],
         "tool_name_prefix": None,
         "timeout_seconds": None,
-        "shared": True,
         "header_names": [],
         "created_at": None,
         "updated_at": None,
     }
-    assert github["owner"] == "alice"
+    assert (github["scope"], github["owner"], github["added_by"]) == (
+        "personal",
+        "alice",
+        None,
+    )
+    assert "shared" not in github
     assert github["header_names"] == ["Authorization"]
     assert "agents" not in github
+    assert fake.calls == [
+        ("list", (ALICE,), {"scope": None, "owner": None, "everyone": False})
+    ]
+
+
+def test_an_instance_toolkit_names_who_added_it(client_as, fake) -> None:
+    fake.toolkit = _github(scope="instance", owner=None, added_by="admin")
+    body = client_as(ALICE).get("/toolkits/github").json()
+    assert (body["scope"], body["owner"], body["added_by"]) == (
+        "instance",
+        None,
+        "admin",
+    )
+
+
+def test_scope_owner_and_all_reach_the_service(client_as, fake) -> None:
+    admin = client_as(ADMIN)
+    admin.get("/toolkits", params={"all": "true", "scope": "personal"})
+    admin.get("/toolkits/github", params={"owner": "bob"})
+    admin.patch(
+        "/toolkits/github", params={"scope": "instance"}, json={"timeout_seconds": 5}
+    )
+    admin.delete("/toolkits/github", params={"owner": "bob"})
+    admin.post("/toolkits/github/test", params={"scope": "personal"})
+    assert [(method, kwargs) for method, _, kwargs in fake.calls] == [
+        ("list", {"scope": "personal", "owner": None, "everyone": True}),
+        ("get", {"scope": None, "owner": "bob"}),
+        (
+            "update",
+            {
+                "scope": "instance",
+                "owner": None,
+                "changes": {"timeout_seconds": 5},
+                "headers": {},
+                "remove_headers": [],
+            },
+        ),
+        ("remove", {"scope": None, "owner": "bob"}),
+        ("test", {"scope": "personal", "owner": None}),
+    ]
+
+
+def test_an_unknown_scope_is_refused(client_as, fake) -> None:
+    response = client_as(ALICE).get("/toolkits", params={"scope": "team"})
+    assert response.status_code == 422
+    assert response.json()["error_id"] == "invalid_request"
+    assert fake.calls == []
 
 
 def test_get_names_the_agents_using_it(client_as, fake) -> None:
@@ -218,12 +271,12 @@ def test_add_passes_header_values_as_secrets_and_never_returns_them(
         "name": "github",
         "url": "https://api.githubcopilot.com/mcp/",
         "transport": "streamable-http",
+        "scope": "personal",
         "include_tools": ["search_issues", "create_issue"],
         "exclude_tools": [],
         "confirm": ["create_issue"],
         "tool_name_prefix": None,
         "timeout_seconds": 30,
-        "shared": False,
     }
 
 
@@ -241,6 +294,7 @@ def test_update_sends_only_the_fields_given(client_as, fake) -> None:
     assert "new-token-value" not in response.text
     [(method, (principal, name), kwargs)] = fake.calls
     assert (method, principal, name) == ("update", ALICE, "github")
+    assert (kwargs["scope"], kwargs["owner"]) == (None, None)
     assert kwargs["changes"] == {"include_tools": None, "timeout_seconds": 60}
     assert kwargs["remove_headers"] == ["X-Org"]
     assert kwargs["headers"]["Authorization"].get_secret_value() == (
@@ -251,7 +305,7 @@ def test_update_sends_only_the_fields_given(client_as, fake) -> None:
 def test_remove_answers_204(client_as, fake) -> None:
     response = client_as(ALICE).delete("/toolkits/github")
     assert response.status_code == 204
-    assert fake.calls == [("remove", (ALICE, "github"), {})]
+    assert fake.calls == [("remove", (ALICE, "github"), {"scope": None, "owner": None})]
 
 
 def test_test_lists_tools_and_missing_names(client_as, fake) -> None:
@@ -292,13 +346,59 @@ def test_members_cannot_add_when_member_toolkits_is_off(
     assert "IXORA_MEMBER_TOOLKITS" in response.json()["detail"]
 
 
-def test_sharing_needs_an_admin(client_as, real) -> None:
-    response = client_as(ALICE).post("/toolkits", json=_add(shared=True))
+def test_instance_toolkits_need_an_admin(client_as, real) -> None:
+    response = client_as(ALICE).post("/toolkits", json=_add(scope="instance"))
     assert response.status_code == 403
     assert response.json() == {
-        "detail": "Only an admin may share a toolkit.",
+        "detail": "Only an admin may add an instance toolkit.",
         "error_id": "admin_required",
     }
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.get("/toolkits", params={"all": "true"}),
+        lambda c: c.get("/toolkits", params={"owner": "bob"}),
+        lambda c: c.get("/toolkits/github", params={"owner": "bob"}),
+        lambda c: c.patch(
+            "/toolkits/github", params={"owner": "bob"}, json={"timeout_seconds": 5}
+        ),
+        lambda c: c.delete("/toolkits/github", params={"owner": "bob"}),
+        lambda c: c.post("/toolkits/github/test", params={"owner": "bob"}),
+    ],
+    ids=["list-all", "list-owner", "get", "update", "remove", "test"],
+)
+def test_owner_and_all_need_an_admin(client_as, real, call) -> None:
+    response = call(client_as(ALICE))
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Only an admin may address another person's toolkits (owner, all).",
+        "error_id": "admin_required",
+    }
+
+
+def test_owner_goes_with_the_personal_scope_only(client_as, real) -> None:
+    response = client_as(ADMIN).get(
+        "/toolkits/github", params={"owner": "bob", "scope": "instance"}
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "owner applies to scope=personal only",
+        "error_id": "invalid_request",
+    }
+
+
+def test_shared_is_gone(client_as, real) -> None:
+    response = client_as(ADMIN).post("/toolkits", json=_add(shared=True))
+    assert response.status_code == 422
+    assert response.json()["error_id"] == "invalid_request"
+
+
+def test_a_scope_of_builtin_cannot_be_added(client_as, real) -> None:
+    response = client_as(ADMIN).post("/toolkits", json=_add(scope="builtin"))
+    assert response.status_code == 422
+    assert response.json()["error_id"] == "invalid_request"
 
 
 @pytest.mark.parametrize(
@@ -364,11 +464,12 @@ def test_members_cannot_reach_private_urls(client_as, real, url, detail) -> None
     [
         (ToolkitNotFound("Toolkit 'x' not found"), 404, "toolkit_not_found", {}),
         (
-            ToolkitNameTaken("github", "bob"),
+            ToolkitNameTaken("github", "personal", "alice"),
             409,
             "toolkit_name_taken",
-            {"owner": "bob"},
+            {"owner": "alice"},
         ),
+        (AdminRequired("only an admin"), 403, "admin_required", {}),
         (ToolkitBuiltin("built in"), 409, "toolkit_builtin", {}),
         (NotToolkitOwner("belongs to bob"), 403, "not_toolkit_owner", {}),
         (HeadersRequired("Authorization"), 400, "toolkit_headers_required", {}),
@@ -417,12 +518,19 @@ def test_in_use_detail_names_the_agents(client_as, fake) -> None:
     )
 
 
-def test_name_taken_detail_names_the_owner(client_as, fake) -> None:
-    fake.error = ToolkitNameTaken("github", "bob")
+def test_name_taken_detail_names_the_scope(client_as, fake) -> None:
+    fake.error = ToolkitNameTaken("github", "personal", "alice")
     response = client_as(ALICE).post("/toolkits", json=_add())
     assert response.json()["detail"] == (
-        "Toolkit 'github' belongs to bob; choose another name."
+        "Toolkit 'github' (personal: alice) already exists; choose another name."
     )
+    fake.error = ToolkitNameTaken("github", "instance", None)
+    response = client_as(ADMIN).post("/toolkits", json=_add(scope="instance"))
+    assert response.json() == {
+        "detail": "Toolkit 'github' (instance) already exists; choose another name.",
+        "error_id": "toolkit_name_taken",
+        "owner": None,
+    }
 
 
 def test_unknown_body_keys_are_refused(client_as, fake) -> None:

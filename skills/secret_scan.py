@@ -1,7 +1,7 @@
 """Refuse a skill bundle that carries a credential.
 
-Skills are visible to everyone on the instance, so a pasted token would leak to
-every user. :func:`scan` checks each line against a short list of well-known
+An instance skill is visible to every user and a personal one to its owner and
+the admins, so a pasted token would leak to them. :func:`scan` checks each line against a short list of well-known
 credential shapes. A finding names the file, the line and the kind, never the
 matched value. There is no generic ``password=`` heuristic: it matches prose in
 docs far more often than secrets. Nor does it compare lines with the values the

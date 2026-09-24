@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from agno.agent.agent import get_agent_by_id
@@ -19,6 +20,7 @@ from agno.db.base import ComponentType
 import app._agent_load  # noqa: F401  — installs the from_dict patch
 import skills.loader as loader_mod
 from app.manifest import Bundle, compile_bundle
+from auth.principals import Principal
 from skills.loader import clear_cache
 from skills.store import SkillsStore
 
@@ -28,9 +30,16 @@ SKILL_MD = (
 )
 
 
-def _config(agent_id: str, name: str, skills: list[str]) -> dict:
+ALICE = Principal(uuid4(), "alice", "member", False)
+BOB = Principal(uuid4(), "bob", "member", False)
+
+
+def _config(
+    agent_id: str, name: str, skills: list[str], applier: Principal | None = None
+) -> dict:
     manifest = {"kind": "Agent", "id": agent_id, "name": name, "skills": skills}
-    return compile_bundle(Bundle.model_validate({"manifest": manifest})).config
+    bundle = Bundle.model_validate({"manifest": manifest})
+    return compile_bundle(bundle, principal=applier).config
 
 
 @pytest.fixture
@@ -71,10 +80,17 @@ def test_round_trip_attaches_skills_to_db_backed_agent(store, agno_db, created):
             "references/jobs.md": "# Jobs\n",
             "scripts/x.py": "print(1)\n",
         },
+        scope="personal",
         owner="alice",
-        is_admin=False,
     )
-    config = _config("skills-rt", "Skills RT", ["ops-runbook"])
+    # An instance skill of the same name: alice's own wins for her, bob gets it.
+    shared, _ = store.push(
+        {"SKILL.md": SKILL_MD + "\nShared.\n"}, scope="instance", pushed_by="admin"
+    )
+    assert _config("skills-rt", "Skills RT", ["ops-runbook"], BOB)["dependencies"][
+        "skills"
+    ] == [{"id": shared.id, "name": "ops-runbook", "version": 1}]
+    config = _config("skills-rt", "Skills RT", ["ops-runbook"], ALICE)
     assert config["dependencies"]["skills"] == [
         {"id": rec.id, "name": "ops-runbook", "version": 1}
     ]
@@ -110,7 +126,7 @@ def test_round_trip_attaches_skills_to_db_backed_agent(store, agno_db, created):
 
 
 def test_referenced_by_ignores_archived_and_old_versions(store, agno_db, created):
-    rec, _ = store.push({"SKILL.md": SKILL_MD}, owner=None, is_admin=True)
+    rec, _ = store.push({"SKILL.md": SKILL_MD}, scope="instance", pushed_by="admin")
     cfg = _config("skills-old", "Old", ["ops-runbook"])
     agno_db.create_component_with_config(
         component_id="skills-old",
@@ -124,10 +140,12 @@ def test_referenced_by_ignores_archived_and_old_versions(store, agno_db, created
 
     # A newer skill version does not move the pin: the row still says version 1.
     newer, _ = store.push(
-        {"SKILL.md": SKILL_MD, "references/x.md": "x"}, owner=None, is_admin=True
+        {"SKILL.md": SKILL_MD, "references/x.md": "x"},
+        scope="instance",
+        pushed_by="admin",
     )
     assert newer.version == 2
-    refs = store.referenced_by(store.version_ids("ops-runbook"))
+    refs = store.referenced_by(store.version_ids("ops-runbook", scope="instance"))
     assert refs == [{"component_id": "skills-old", "name": "Old", "version": 1}]
 
     # A new current version without the skill releases it.

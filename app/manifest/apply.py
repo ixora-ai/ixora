@@ -46,8 +46,10 @@ do.
 Nothing here blocks on authority: ``requires`` is optional guidance (warn only).
 
 The result names each toolkit of the definition that runs (a diff's would-be
-one) with its owner and host: every call through it sends data to that host,
-outside the instance.
+one) with the scope its name resolved to for the applier (and the person, for
+a personal one) and its host: every call through it sends data to that host,
+outside the instance. It names each skill the same way, with its pinned
+version.
 """
 
 from __future__ import annotations
@@ -487,4 +489,5 @@ async def run(
         suggested_requires=result.suggested,
         references=result.references,
         toolkits=compiled.toolkits,
+        skills=compiled.skills,
     )

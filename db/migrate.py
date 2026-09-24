@@ -19,8 +19,9 @@ vector DDL is ``IF NOT EXISTS``, so the call is a no-op on an already-migrated
 stack and re-runs only what previously failed. Ixora's own tables — the
 ``ixora_skills`` store and the ``ixora`` schema (:mod:`db.tables`) — are created
 here too, only where missing; the ``ixora`` schema's later columns are
-added to existing tables in place, and a skills table from before names were
-instance-wide is reduced to one owner per name.
+added to existing tables in place, and skills and toolkits from before scopes
+move to them (``skills.store.migrate_skills_table``,
+``db.tables.ensure_ixora_tables``).
 
 Not done here: ``PostgresDb.cleanup_legacy_runs_column()``. The v3.0.0 migration
 keeps the legacy ``agno_sessions.runs`` column as a backup on purpose — drop it

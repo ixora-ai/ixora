@@ -1,15 +1,16 @@
 """Integration tests for ``skills.store.SkillsStore`` on real Postgres.
 
-Covers the append-only versioning, content-hash idempotency, one owner per
-name (claim, admin append, the race to the unique index), the boot-time
-dedupe of names held by several owners, builtin seeding from a folder tree
-and the reserved-name guard.
+Covers the append-only versioning and content-hash idempotency per namespace,
+scopes (one name in builtin, instance and several people's personal scopes at
+once, resolved most specific first), the race of two pushes into one
+namespace, the boot upgrade of a table from before scopes, and builtin
+seeding from a folder tree.
 """
 
 from __future__ import annotations
 
-import logging
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -17,58 +18,56 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from skills.store import (
-    SkillNameReservedError,
-    SkillNameTakenError,
     SkillSecretError,
     SkillsStore,
     migrate_skills_table,
 )
 
 SKILL_MD = "---\nname: ops-runbook\ndescription: Ops triage.\n---\n# Runbook\n"
+IBMI_MD = "---\nname: ibmi\ndescription: {who}.\n---\nBody\n"
 
 
 def _bundle(md: str = SKILL_MD, **extra: str) -> dict[str, str]:
     return {"SKILL.md": md, **extra}
 
 
-def _as(who: str) -> dict:
-    return {"owner": who, "is_admin": False}
+def _alice() -> dict:
+    return {"scope": "personal", "owner": "alice"}
 
 
 class TestVersions:
     def test_push_versions_and_is_idempotent(self, bound_engine: Engine) -> None:
         store = SkillsStore(engine=bound_engine)
-        rec1, action = store.push(_bundle(), **_as("alice"))
+        rec1, action = store.push(_bundle(), **_alice())
         assert action == "created"
-        assert (rec1.name, rec1.version, rec1.owner, rec1.builtin) == (
+        assert (rec1.name, rec1.version, rec1.scope, rec1.owner, rec1.builtin) == (
             "ops-runbook",
             1,
+            "personal",
             "alice",
             False,
         )
         assert rec1.instructions == "# Runbook"
 
-        same, action = store.push(_bundle(), **_as("alice"))
+        same, action = store.push(_bundle(), **_alice())
         assert action == "unchanged"
         assert same.id == rec1.id
 
         rec2, action = store.push(
-            _bundle(**{"references/jobs.md": "# Jobs\n"}), **_as("alice")
+            _bundle(**{"references/jobs.md": "# Jobs\n"}), **_alice()
         )
-        assert action == "created"
-        assert rec2.version == 2
-        assert rec2.references == ["jobs.md"]
-        assert store.versions("ops-runbook") == [1, 2]
-        assert sorted(store.version_ids("ops-runbook")) == sorted([rec1.id, rec2.id])
+        assert (action, rec2.version, rec2.references) == ("created", 2, ["jobs.md"])
+        assert store.versions("ops-runbook", **_alice()) == [1, 2]
+        assert sorted(store.version_ids("ops-runbook", **_alice())) == sorted(
+            [rec1.id, rec2.id]
+        )
 
-        latest = store.get("ops-runbook")
+        latest = store.get("ops-runbook", **_alice())
         assert latest is not None and latest.version == 2
-        pinned = store.get("ops-runbook", version=1)
+        pinned = store.get("ops-runbook", version=1, **_alice())
         assert pinned is not None and pinned.id == rec1.id
         assert store.get_by_id(rec1.id) is not None
-        assert store.get("missing") is None
-        assert store.owner_of("ops-runbook") == (True, "alice", False)
-        assert store.owner_of("missing") == (False, None, False)
+        assert store.get("ops-runbook", scope="instance") is None
 
     def test_json_columns_round_trip(self, bound_engine: Engine) -> None:
         store = SkillsStore(engine=bound_engine)
@@ -77,7 +76,7 @@ class TestVersions:
             "metadata:\n  team: ops\n---\nbody\n"
         )
         rec, _ = store.push(
-            _bundle(md, **{"scripts/check.py": "print(1)\n"}), **_as("alice")
+            _bundle(md, **{"scripts/check.py": "print(1)\n"}), **_alice()
         )
         fetched = store.get_by_id(rec.id)
         assert fetched is not None
@@ -85,49 +84,124 @@ class TestVersions:
         assert fetched.files["scripts/check.py"] == "print(1)\n"
         assert fetched.scripts == ["check.py"]
 
-
-class TestOwnership:
-    def test_everyone_sees_every_name(self, bound_engine: Engine) -> None:
+    def test_secret_refused_before_anything_is_stored(
+        self, bound_engine: Engine
+    ) -> None:
         store = SkillsStore(engine=bound_engine)
-        store.push(_bundle(), **_as("alice"))
-        store.push(_bundle(SKILL_MD.replace("ops-runbook", "db-tips")), **_as("bob"))
-        assert [(r.name, r.owner) for r in store.list_skills()] == [
-            ("db-tips", "bob"),
-            ("ops-runbook", "alice"),
+        token = "ghp_" + "a1B2" * 9
+        with pytest.raises(SkillSecretError) as caught:
+            store.push(_bundle(**{"references/x.md": f"t={token}\n"}), **_alice())
+        assert str(caught.value) == "references/x.md:1 (GitHub token)"
+        # Admins' instance pushes are scanned too.
+        with pytest.raises(SkillSecretError):
+            store.push(
+                _bundle(**{"references/x.md": f"t={token}\n"}),
+                scope="instance",
+                pushed_by="admin",
+            )
+        assert store.list_skills(person="alice", everyone=True) == []
+
+
+class TestScopes:
+    @staticmethod
+    def _ibmi_everywhere(store: SkillsStore) -> None:
+        store.push(_bundle(IBMI_MD.format(who="Builtin")), scope="builtin")
+        store.push(
+            _bundle(IBMI_MD.format(who="Shop")), scope="instance", pushed_by="admin"
+        )
+        store.push(_bundle(IBMI_MD.format(who="Alice")), **_alice())
+        store.push(_bundle(IBMI_MD.format(who="Bob")), scope="personal", owner="bob")
+
+    def test_one_name_lives_in_every_namespace(self, bound_engine: Engine) -> None:
+        store = SkillsStore(engine=bound_engine)
+        self._ibmi_everywhere(store)
+        everyone = store.list_skills(person=None, everyone=True)
+        assert [(r.scope, r.owner, r.version) for r in everyone] == [
+            ("personal", "alice", 1),
+            ("personal", "bob", 1),
+            ("instance", None, 1),
+            ("builtin", None, 1),
+        ]
+        with bound_engine.connect() as conn:
+            pushed_by = conn.execute(
+                text("SELECT scope, pushed_by FROM ixora_skills ORDER BY scope")
+            ).all()
+        assert [tuple(r) for r in pushed_by] == [
+            ("builtin", None),
+            ("instance", "admin"),
+            ("personal", None),
+            ("personal", None),
         ]
 
-    def test_first_push_claims_the_name(self, bound_engine: Engine) -> None:
+    @pytest.mark.parametrize(
+        ("person", "expected"),
+        [
+            ("alice", ("personal", "alice")),
+            ("bob", ("personal", "bob")),
+            ("carol", ("instance", None)),
+            (None, ("instance", None)),
+        ],
+    )
+    def test_a_name_resolves_most_specific_first(
+        self, bound_engine: Engine, person, expected
+    ) -> None:
         store = SkillsStore(engine=bound_engine)
-        store.push(_bundle(), **_as("alice"))
-        with pytest.raises(SkillNameTakenError) as caught:
-            store.push(_bundle(SKILL_MD.replace("Ops", "Bob")), **_as("bob"))
-        assert caught.value.owner == "alice"
-        assert "belongs to alice" in str(caught.value)
-        # An unchanged push by a non-owner is refused too, not reported unchanged.
-        with pytest.raises(SkillNameTakenError):
-            store.push(_bundle(), **_as("sa:ci-nightly"))
-        assert store.versions("ops-runbook") == [1]
-
-    def test_admin_appends_under_the_existing_owner(self, bound_engine: Engine) -> None:
-        store = SkillsStore(engine=bound_engine)
-        store.push(_bundle(), **_as("alice"))
-        rec, action = store.push(
-            _bundle(SKILL_MD.replace("Ops", "Admin")), owner="admin", is_admin=True
+        self._ibmi_everywhere(store)
+        assert store.resolve("ibmi", person=person) == expected
+        assert store.resolve("ibmi", person=person, scope="builtin") == (
+            "builtin",
+            None,
         )
-        assert (action, rec.version, rec.owner) == ("created", 2, "alice")
-        assert store.owner_of("ops-runbook") == (True, "alice", False)
+        assert store.resolve("nope", person=person) is None
 
-    def test_racing_first_pushes_become_name_taken(
+        store.delete("ibmi", scope="instance")
+        fallback = ("builtin", None) if expected[0] == "instance" else expected
+        assert store.resolve("ibmi", person=person) == fallback
+
+    def test_a_list_shows_the_callers_own_and_everything_shared(
+        self, bound_engine: Engine
+    ) -> None:
+        store = SkillsStore(engine=bound_engine)
+        self._ibmi_everywhere(store)
+        store.push(_bundle(IBMI_MD.format(who="Alice v2")), **_alice())
+        assert [
+            (r.scope, r.owner, r.version) for r in store.list_skills(person="alice")
+        ] == [("personal", "alice", 2), ("instance", None, 1), ("builtin", None, 1)]
+        assert [r.scope for r in store.list_skills(person="carol")] == [
+            "instance",
+            "builtin",
+        ]
+        assert [
+            r.owner
+            for r in store.list_skills(person="alice", everyone=True, scope="personal")
+        ] == ["alice", "bob"]
+
+    def test_delete_removes_one_namespace(self, bound_engine: Engine) -> None:
+        store = SkillsStore(engine=bound_engine)
+        self._ibmi_everywhere(store)
+        store.push(_bundle(IBMI_MD.format(who="Alice v2")), **_alice())
+        assert store.delete("ibmi", **_alice()) == 2
+        assert store.versions("ibmi", **_alice()) == []
+        assert store.versions("ibmi", scope="personal", owner="bob") == [1]
+        assert store.versions("ibmi", scope="instance") == [1]
+        assert store.versions("ibmi", scope="builtin") == [1]
+
+    def test_racing_pushes_into_one_namespace_both_land(
         self, bound_engine: Engine, monkeypatch
     ) -> None:
-        """Both pushers see a free name; the unique index lets one through."""
+        """Both pushers read no version; the unique index lets one insert v1
+        and the other retries as v2."""
         store = SkillsStore(engine=bound_engine)
         real_get = store.get
         barrier = threading.Barrier(2)
+        first_reads: set[str] = set()
 
-        def get(name: str, version: int | None = None):
-            result = real_get(name, version)
-            barrier.wait(timeout=10)  # both have read before either inserts
+        def get(name: str, **kwargs):
+            result = real_get(name, **kwargs)
+            who = threading.current_thread().name
+            if who not in first_reads:
+                first_reads.add(who)
+                barrier.wait(timeout=10)  # both have read before either inserts
             return result
 
         monkeypatch.setattr(store, "get", get)
@@ -136,95 +210,115 @@ class TestOwnership:
         def run(who: str) -> None:
             md = SKILL_MD.replace("Ops", who)
             try:
-                outcomes[who] = store.push(_bundle(md), **_as(who))[0].owner
-            except SkillNameTakenError as exc:
+                outcomes[who] = store.push(_bundle(md), **_alice())[0].version
+            except Exception as exc:  # noqa: BLE001 — recorded for the assert
                 outcomes[who] = exc
 
-        threads = [threading.Thread(target=run, args=(w,)) for w in ("alice", "bob")]
+        threads = [threading.Thread(target=run, args=(w,), name=w) for w in "ab"]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
 
-        winners = [w for w, o in outcomes.items() if o == w]
-        losers = [o for o in outcomes.values() if isinstance(o, SkillNameTakenError)]
-        assert len(winners) == 1 and len(losers) == 1
-        assert losers[0].owner == winners[0]
-        assert store.versions("ops-runbook") == [1]
-
-    def test_delete_removes_every_version_and_spares_builtin(
-        self, bound_engine: Engine
-    ) -> None:
-        store = SkillsStore(engine=bound_engine)
-        store.push(_bundle(), **_as("alice"))
-        store.push(_bundle(**{"references/a.md": "a"}), **_as("alice"))
-        assert store.delete("ops-runbook") == 2
-        assert store.get("ops-runbook") is None
-
-        store.push(_bundle(), owner=None, is_admin=False, builtin=True)
-        assert store.delete("ops-runbook") == 0
-
-    def test_secret_refused_before_anything_is_stored(
-        self, bound_engine: Engine
-    ) -> None:
-        store = SkillsStore(engine=bound_engine)
-        token = "ghp_" + "a1B2" * 9
-        with pytest.raises(SkillSecretError) as caught:
-            store.push(_bundle(**{"references/x.md": f"t={token}\n"}), **_as("alice"))
-        assert str(caught.value) == "references/x.md:1 (GitHub token)"
-        assert store.get("ops-runbook") is None
+        assert sorted(outcomes.values()) == [1, 2]  # type: ignore[type-var]
+        assert store.versions("ops-runbook", **_alice()) == [1, 2]
 
 
-class TestBootDedupe:
-    """A database from before names were instance-wide."""
+class TestBootMigration:
+    """A table from before scopes: a ``builtin`` flag, owners in ``user_id``,
+    one name under several owners (the per-owner index of the first builds),
+    and a row pushed where agno recorded no caller."""
 
-    @staticmethod
-    def _legacy(engine: Engine, rows: list[tuple[str, int, str | None, bool, str]]):
-        with engine.begin() as conn:
-            conn.execute(text("DROP INDEX IF EXISTS uq_ixora_skills_name_version"))
+    @pytest.fixture
+    def legacy(self, bound_engine: Engine) -> Iterator[Engine]:
+        rows = [
+            # name, version, owner, builtin
+            ("ibmi", 1, None, True),
+            ("ibmi", 2, None, True),
+            ("ibmi", 1, "bob", False),  # a builtin name pushed before reservation
+            ("ops", 1, "alice", False),
+            ("ops", 2, "alice", False),
+            ("ops", 1, "bob", False),
+            ("notes", 1, None, False),  # IXORA_AUTH=none: no owner recorded
+        ]
+        with bound_engine.begin() as conn:
+            conn.execute(text("DROP TABLE ixora_skills"))
+            conn.execute(
+                text("""
+                    CREATE TABLE ixora_skills (
+                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                        name VARCHAR(64) NOT NULL,
+                        version INTEGER NOT NULL,
+                        user_id VARCHAR,
+                        builtin BOOLEAN NOT NULL DEFAULT FALSE,
+                        description TEXT NOT NULL,
+                        instructions TEXT NOT NULL,
+                        frontmatter JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        files JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        content_hash VARCHAR(64) NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )
+                """)
+            )
             conn.execute(
                 text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS "
-                    "uq_ixora_skills_name_version_owner ON ixora_skills "
-                    "(name, version, COALESCE(user_id, ''))"
+                    "CREATE UNIQUE INDEX uq_ixora_skills_name_version_owner "
+                    "ON ixora_skills (name, version, COALESCE(user_id, ''))"
                 )
             )
-            for name, version, owner, builtin, created_at in rows:
+            for name, version, owner, builtin in rows:
                 conn.execute(
                     text("""
-                        INSERT INTO ixora_skills
-                          (name, version, user_id, builtin, description,
-                           instructions, content_hash, created_at)
-                        VALUES (:name, :version, :owner, :builtin, 'd', 'i',
-                                :hash, CAST(:created_at AS timestamptz))
+                        INSERT INTO ixora_skills (name, version, user_id, builtin,
+                          description, instructions, content_hash, files)
+                        VALUES (:name, :version, :owner, :builtin, :owner_d, 'i',
+                          :hash, CAST(:files AS jsonb))
                     """),
                     {
                         "name": name,
                         "version": version,
                         "owner": owner,
                         "builtin": builtin,
+                        "owner_d": f"{owner}'s",
                         "hash": f"{name}-{owner}-{version}",
-                        "created_at": created_at,
+                        "files": '{"SKILL.md": "x"}',
                     },
                 )
+        try:
+            yield bound_engine
+        finally:
+            # Never leave the shared test database in the old shape.
+            with bound_engine.begin() as conn:
+                conn.execute(text("DROP TABLE IF EXISTS ixora_skills"))
+            migrate_skills_table(bound_engine)
 
     @staticmethod
-    def _owners(engine: Engine) -> list[tuple[str, int, str | None]]:
+    def _rows(engine: Engine) -> list[tuple]:
         with engine.connect() as conn:
             return [
-                (r[0], r[1], r[2])
+                tuple(r)
                 for r in conn.execute(
                     text(
-                        "SELECT name, version, user_id FROM ixora_skills "
-                        "ORDER BY name, version"
+                        "SELECT name, version, scope, user_id FROM ixora_skills "
+                        "ORDER BY name, scope, user_id NULLS FIRST, version"
                     )
                 )
             ]
 
     @staticmethod
-    def _indexes(engine: Engine) -> set[str]:
+    def _schema(engine: Engine) -> tuple[set[str], set[str]]:
         with engine.connect() as conn:
-            return {
+            columns = {
+                r[0]
+                for r in conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name = 'ixora_skills' "
+                        "AND table_schema = current_schema()"
+                    )
+                )
+            }
+            indexes = {
                 r[0]
                 for r in conn.execute(
                     text(
@@ -233,74 +327,43 @@ class TestBootDedupe:
                     )
                 )
             }
+        return columns, indexes
 
-    def test_keeps_builtin_else_oldest_owner_and_logs(
-        self, bound_engine: Engine, caplog
-    ) -> None:
-        self._legacy(
-            bound_engine,
-            [
-                # builtin wins even though bob pushed first
-                ("ibmi", 1, "bob", False, "2026-01-01"),
-                ("ibmi", 1, None, True, "2026-02-01"),
-                # oldest first row wins: alice (Jan) over carol (Mar) and bob
-                ("ops", 1, "carol", False, "2026-03-01"),
-                ("ops", 1, "alice", False, "2026-01-15"),
-                ("ops", 2, "alice", False, "2026-04-01"),
-                ("ops", 1, "bob", False, "2026-02-01"),
-                ("ops", 2, "bob", False, "2026-02-02"),
-                # a single owner is untouched
-                ("solo", 1, "dave", False, "2026-01-01"),
-            ],
-        )
-        with caplog.at_level(logging.WARNING, logger="skills.store"):
-            migrate_skills_table(bound_engine)
+    def test_rows_move_to_scopes_and_nothing_is_deleted(self, legacy: Engine) -> None:
+        migrate_skills_table(legacy)
 
-        assert self._owners(bound_engine) == [
-            ("ibmi", 1, None),
-            ("ops", 1, "alice"),
-            ("ops", 2, "alice"),
-            ("solo", 1, "dave"),
+        assert self._rows(legacy) == [
+            ("ibmi", 1, "builtin", None),
+            ("ibmi", 2, "builtin", None),
+            ("ibmi", 1, "personal", "bob"),
+            ("notes", 1, "instance", None),
+            ("ops", 1, "personal", "alice"),
+            ("ops", 2, "personal", "alice"),
+            ("ops", 1, "personal", "bob"),
         ]
-        indexes = self._indexes(bound_engine)
-        assert "uq_ixora_skills_name_version" in indexes
+        columns, indexes = self._schema(legacy)
+        assert {"scope", "pushed_by"} <= columns
+        assert "builtin" not in columns
+        assert "uq_ixora_skills_scope_owner_name_version" in indexes
         assert "uq_ixora_skills_name_version_owner" not in indexes
+        assert "uq_ixora_skills_name_version" not in indexes
 
-        messages = [r.getMessage() for r in caplog.records]
-        assert len(messages) == 3
-        assert any("'ibmi'" in m and "those of bob " in m for m in messages)
-        assert any(
-            "'ops'" in m and "rows of alice," in m and "carol" in m for m in messages
-        )
-        bob_ops = next(m for m in messages if "'ops'" in m and "those of bob " in m)
-        assert "versions [1, 2]" in bob_ops
+        # Idempotent: a second boot changes nothing.
+        migrate_skills_table(legacy)
+        assert len(self._rows(legacy)) == 7
 
-        # Idempotent: a second boot changes nothing and logs nothing.
-        caplog.clear()
-        with caplog.at_level(logging.WARNING, logger="skills.store"):
-            migrate_skills_table(bound_engine)
-        assert caplog.records == []
-        assert len(self._owners(bound_engine)) == 4
-
-    def test_building_a_store_does_not_dedupe(
-        self, bound_engine: Engine, caplog
-    ) -> None:
-        """The dedupe is a boot step; a store (built per request) only
-        creates what is missing."""
-        self._legacy(
-            bound_engine,
-            [
-                ("ops", 1, "alice", False, "2026-01-15"),
-                ("ops", 2, "bob", False, "2026-02-01"),
-            ],
-        )
-        with caplog.at_level(logging.WARNING, logger="skills.store"):
-            SkillsStore(engine=bound_engine)
-        assert caplog.records == []
-        assert self._owners(bound_engine) == [("ops", 1, "alice"), ("ops", 2, "bob")]
-
-        migrate_skills_table(bound_engine)
-        assert self._owners(bound_engine) == [("ops", 1, "alice")]
+        # The store works on the upgraded table: bob keeps his ibmi, alice
+        # gets the builtin one, and a new push lands in its own namespace.
+        store = SkillsStore(engine=legacy)
+        assert store.resolve("ibmi", person="bob") == ("personal", "bob")
+        assert store.resolve("ibmi", person="alice") == ("builtin", None)
+        builtin = store.get("ibmi", scope="builtin")
+        assert builtin is not None and builtin.version == 2
+        rec, _ = store.push(_bundle(), scope="personal", owner="carol")
+        assert rec.version == 1
+        with pytest.raises(Exception, match="ixora_skills_scope_check"):
+            with legacy.begin() as conn:
+                conn.execute(text("UPDATE ixora_skills SET scope = 'team'"))
 
 
 class TestBuiltin:
@@ -319,33 +382,32 @@ class TestBuiltin:
         (root / "not-a-skill").mkdir()
 
         assert store.seed_builtin(root) == 1
-        rec = store.get("ops-runbook")
+        rec = store.get("ops-runbook", scope="builtin")
         assert rec is not None
-        assert rec.builtin is True and rec.owner is None
+        assert (rec.builtin, rec.scope, rec.owner) == (True, "builtin", None)
         assert rec.references == ["a.md"]
 
         # Unchanged tree → no new version; changed SKILL.md → version 2.
         assert store.seed_builtin(root) == 0
         (good / "SKILL.md").write_text(SKILL_MD + "\nMore.\n")
         assert store.seed_builtin(root) == 1
-        assert store.versions("ops-runbook") == [1, 2]
+        assert store.versions("ops-runbook", scope="builtin") == [1, 2]
 
-        with pytest.raises(SkillNameReservedError):
-            store.push(_bundle(), owner="admin", is_admin=True)
-        assert store.owner_of("ops-runbook") == (True, None, True)
-
-    def test_seed_skips_a_name_a_user_already_owns(
-        self, bound_engine: Engine, tmp_path: Path, caplog
+    def test_seeding_never_clashes_with_user_skills(
+        self, bound_engine: Engine, tmp_path: Path
     ) -> None:
         store = SkillsStore(engine=bound_engine)
-        store.push(_bundle(), **_as("alice"))
+        store.push(_bundle(), **_alice())
+        store.push(_bundle(), scope="instance", pushed_by="admin")
         folder = tmp_path / "ops-runbook"
         folder.mkdir()
         (folder / "SKILL.md").write_text(SKILL_MD + "\nBuiltin.\n")
-        with caplog.at_level(logging.WARNING, logger="skills.store"):
-            assert store.seed_builtin(tmp_path) == 0
-        assert "belongs to alice" in caplog.text
-        assert store.owner_of("ops-runbook") == (True, "alice", False)
+        assert store.seed_builtin(tmp_path) == 1
+        assert [r.scope for r in store.list_skills(person="alice")] == [
+            "personal",
+            "instance",
+            "builtin",
+        ]
 
     def test_seed_real_builtin_tree(self, bound_engine: Engine) -> None:
         """The repo's own ``.skills/`` must load: it is what boot seeds."""
@@ -353,6 +415,6 @@ class TestBuiltin:
 
         store = SkillsStore(engine=bound_engine)
         assert store.seed_builtin(SKILLS_DIR) >= 1
-        names = {r.name for r in store.list_skills()}
-        assert {"ibmi", "sysadmin"} <= names
-        assert all(r.builtin for r in store.list_skills())
+        listed = store.list_skills(person=None)
+        assert {"ibmi", "sysadmin"} <= {r.name for r in listed}
+        assert all(r.builtin for r in listed)

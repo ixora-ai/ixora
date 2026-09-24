@@ -1,75 +1,115 @@
 """HTTP-tier tests for ``/skills`` with an in-memory stand-in for the store.
 
 The real store is exercised against Postgres in
-``tests/integration/test_skills_store.py``; here the routes' identity split
-(caller, admin), status codes, error ids and response shapes are the subject.
+``tests/integration/test_skills_store.py``; here the routes' scope rules
+(who pushes and deletes where, what a name resolves to for each caller, what
+``?scope``, ``?owner`` and ``?all`` address), status codes, error ids and
+response shapes are the subject. Each request authenticates as in token mode
+(the ``callers`` fixture).
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import skills.router as router_mod
+from auth.principals import Principal
 from skills import secret_scan
 from skills.router import skills_router
 from skills.store import (
-    SkillNameReservedError,
-    SkillNameTakenError,
+    PERSONAL,
+    SCOPES,
     SkillRecord,
     SkillSecretError,
     parse_skill_files,
 )
+from tests.http.conftest import Callers
 
 SKILL_MD = "---\nname: ops-runbook\ndescription: Ops triage.\n---\nBody\n"
-BUILTIN_MD = "---\nname: ibmi\ndescription: Builtin.\n---\nBody\n"
+IBMI_MD = "---\nname: ibmi\ndescription: {who}.\n---\nBody\n"
 GITHUB_TOKEN = "ghp_" + "a1B2" * 9
+
+ALICE = Principal(uuid4(), "alice", "member", False, credential_id=str(uuid4()))
+BOB = Principal(uuid4(), "bob", "member", False, credential_id=str(uuid4()))
+CAROL = Principal(uuid4(), "carol", "member", False, credential_id=str(uuid4()))
+ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+# A service account alice minted: it acts for her.
+ALICE_SA = Principal(
+    ALICE.id, "alice", "member", False, via="sa:ci-nightly", credential_id=str(uuid4())
+)
 
 
 class FakeStore:
-    """Enough of ``SkillsStore`` for the routes, with the same push rules."""
+    """Enough of ``SkillsStore`` for the routes: one list of rows, each in a
+    namespace ``(scope, owner)``."""
 
     def __init__(self) -> None:
         self.rows: list[SkillRecord] = []
+        self.referenced: dict[str, list[str]] = {}  # skill id -> component ids
 
-    def _named(self, name: str) -> list[SkillRecord]:
+    def _named(self, name: str, scope: str, owner: str | None) -> list[SkillRecord]:
         return sorted(
-            (r for r in self.rows if r.name == name), key=lambda r: -r.version
+            (
+                r
+                for r in self.rows
+                if (r.name, r.scope, r.owner) == (name, scope, owner)
+            ),
+            key=lambda r: -r.version,
         )
 
-    def list_skills(self) -> list[SkillRecord]:
+    def list_skills(self, *, person, everyone=False, scope=None):
+        latest: dict[tuple[str, str, str | None], SkillRecord] = {}
+        for r in self.rows:
+            if r.scope == PERSONAL and not everyone and r.owner != person:
+                continue
+            if scope is not None and r.scope != scope:
+                continue
+            key = (r.name, r.scope, r.owner)
+            if key not in latest or latest[key].version < r.version:
+                latest[key] = r
         return sorted(
-            (self._named(n)[0] for n in {r.name for r in self.rows}),
-            key=lambda r: r.name,
+            latest.values(),
+            key=lambda r: (r.name, SCOPES.index(r.scope), r.owner or ""),
         )
 
-    def get(self, name: str, version: int | None = None) -> SkillRecord | None:
-        rows = [r for r in self._named(name) if version in (None, r.version)]
+    def resolve(self, name, *, person, scope=None):
+        for candidate in SCOPES:
+            if scope is not None and candidate != scope:
+                continue
+            owner = person if candidate == PERSONAL else None
+            if candidate == PERSONAL and person is None:
+                continue
+            if self._named(name, candidate, owner):
+                return candidate, owner
+        return None
+
+    def get(self, name, *, scope, owner=None, version=None):
+        rows = [
+            r for r in self._named(name, scope, owner) if version in (None, r.version)
+        ]
         return rows[0] if rows else None
 
-    def versions(self, name: str) -> list[int]:
-        return sorted(r.version for r in self._named(name))
+    def versions(self, name, *, scope, owner=None):
+        return sorted(r.version for r in self._named(name, scope, owner))
 
-    def version_ids(self, name: str) -> list[str]:
-        return [r.id for r in self._named(name)]
+    def version_ids(self, name, *, scope, owner=None):
+        return [r.id for r in self._named(name, scope, owner)]
 
-    def push(self, files, *, owner, is_admin, fallback_name=None, builtin=False):
+    def push(self, files, *, scope, owner=None, pushed_by=None, fallback_name=None):
         parsed = parse_skill_files(files, fallback_name=fallback_name)
-        rows = self._named(parsed.name)
-        if not builtin:
+        if scope != "builtin":
             findings = secret_scan.scan(parsed.files)
             if findings:
                 raise SkillSecretError(findings)
-            if any(r.builtin for r in rows):
-                raise SkillNameReservedError(parsed.name)
-        if rows:
-            if rows[0].owner != owner and not is_admin:
-                raise SkillNameTakenError(parsed.name, rows[0].owner)
-            owner = rows[0].owner
+        owner = owner if scope == PERSONAL else None
+        rows = self._named(parsed.name, scope, owner)
         latest = rows[0] if rows else None
         if latest and latest.content_hash == parsed.content_hash:
             return latest, "unchanged"
@@ -77,19 +117,17 @@ class FakeStore:
             id=f"id-{len(self.rows) + 1}",
             name=parsed.name,
             version=(latest.version + 1) if latest else 1,
+            scope=scope,
             owner=owner,
-            builtin=builtin,
             description=parsed.description,
             instructions=parsed.instructions,
             frontmatter=parsed.frontmatter,
             files=parsed.files,
             content_hash=parsed.content_hash,
-            created_at=datetime(2026, 9, 17, tzinfo=timezone.utc),
+            created_at=datetime(2026, 9, 17, tzinfo=UTC),
         )
         self.rows.append(rec)
         return rec, "created"
-
-    referenced: dict[str, list[str]] = {}  # skill id -> component ids pinning it
 
     def referenced_by(self, skill_ids: list[str]) -> list[dict]:
         by_id = {r.id: r for r in self.rows}
@@ -102,95 +140,80 @@ class FakeStore:
             key=lambda r: (r["component_id"], r["version"]),
         )
 
-    def delete(self, name: str) -> int:
+    def delete(self, name, *, scope, owner=None):
         before = len(self.rows)
-        self.rows = [r for r in self.rows if not (r.name == name and not r.builtin)]
+        self.rows = [
+            r for r in self.rows if (r.name, r.scope, r.owner) != (name, scope, owner)
+        ]
         return before - len(self.rows)
 
 
 @pytest.fixture
-def store(monkeypatch) -> FakeStore:
+def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     fake = FakeStore()
     monkeypatch.setattr(router_mod, "get_skills_store", lambda: fake)
     return fake
 
 
-def _client(identity: dict[str, Any] | None) -> TestClient:
-    """Mount the router behind a stub middleware that sets request.state like auth does."""
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def _stamp(request: Request, call_next):  # type: ignore[no-untyped-def]
-        for key, val in (identity or {}).items():
-            setattr(request.state, key, val)
-        return await call_next(request)
-
-    app.include_router(skills_router)
-    return TestClient(app)
-
-
-def _member(name: str) -> TestClient:
-    """A member with agno user isolation on (as ``app.factory`` configures it)."""
-    return _client(
-        {"user_id": name, "scopes": ["agents:run"], "user_isolation_enabled": True}
-    )
-
-
 @pytest.fixture
-def anon(store) -> TestClient:
-    """The unauthenticated local stack: no identity, unscoped (admin)."""
-    return _client(None)
+def as_(callers: Callers, store: FakeStore) -> Callable[..., TestClient]:
+    def _client(principal: Principal, scopes: list[str] | None = None) -> TestClient:
+        app = FastAPI()
+        app.include_router(skills_router)
+        return callers.client(app, principal, scopes)
+
+    return _client
 
 
-@pytest.fixture
-def admin(store) -> TestClient:
-    return _client(
-        {
-            "user_id": "admin",
-            "scopes": ["agent_os:admin"],
-            "user_isolation_enabled": True,
-        }
-    )
+def push(client: TestClient, md: str = SKILL_MD, scope: str | None = None, **extra):
+    body: dict[str, Any] = {"files": {"SKILL.md": md, **extra}}
+    if scope is not None:
+        body["scope"] = scope
+    return client.post("/skills", json=body)
 
 
-@pytest.fixture
-def alice(store) -> TestClient:
-    return _member("alice")
-
-
-@pytest.fixture
-def bob(store) -> TestClient:
-    return _member("bob")
-
-
-def push(client: TestClient, md: str = SKILL_MD, **extra: Any):
-    return client.post("/skills", json={"files": {"SKILL.md": md, **extra}})
+def _seed_ibmi_everywhere(store: FakeStore) -> None:
+    """``ibmi`` in every namespace: builtin, instance, alice's and bob's."""
+    store.push({"SKILL.md": IBMI_MD.format(who="Builtin")}, scope="builtin")
+    store.push({"SKILL.md": IBMI_MD.format(who="Shop")}, scope="instance")
+    store.push({"SKILL.md": IBMI_MD.format(who="Alice")}, scope=PERSONAL, owner="alice")
+    store.push({"SKILL.md": IBMI_MD.format(who="Bob")}, scope=PERSONAL, owner="bob")
 
 
 # --------------------------------------------------------------------------
+# push
+# --------------------------------------------------------------------------
 
 
-def test_push_creates_then_reports_unchanged(alice, store):
+def test_push_creates_a_personal_skill_then_reports_unchanged(as_, store):
+    alice = as_(ALICE)
     resp = push(alice)
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["action"] == "created"
-    assert (body["name"], body["version"], body["owner"]) == ("ops-runbook", 1, "alice")
+    assert (body["name"], body["version"], body["scope"], body["owner"]) == (
+        "ops-runbook",
+        1,
+        "personal",
+        "alice",
+    )
+    assert body["builtin"] is False
     assert "user_id" not in body
-    assert body["scripts"] == [] and body["references"] == []
-    assert "files" not in body or body["files"] is None
+    assert body["files"] is None
 
-    again = push(alice)
-    assert again.status_code == 201
-    assert (again.json()["action"], again.json()["version"]) == ("unchanged", 1)
-    assert again.json()["referenced_by"] == []
-
+    again = push(alice).json()
+    assert (again["action"], again["version"], again["referenced_by"]) == (
+        "unchanged",
+        1,
+        [],
+    )
     changed = push(alice, **{"references/x.md": "ref"}).json()
     assert (changed["action"], changed["version"]) == ("created", 2)
     assert changed["references"] == ["x.md"]
 
 
-def test_push_reports_components_pinning_older_versions(alice, store):
+def test_push_reports_components_pinning_older_versions(as_, store):
+    alice = as_(ALICE)
     first = push(alice).json()
     store.referenced = {first["id"]: ["jobs-agent", "sql-helper"]}
 
@@ -202,50 +225,54 @@ def test_push_reports_components_pinning_older_versions(alice, store):
     ]
 
 
-def test_service_account_owns_what_it_pushes(store):
-    # A service account self-scopes even with isolation off.
-    sa = _client({"user_id": "sa:ci-nightly", "scopes": ["agents:run"]})
-    assert push(sa).json()["owner"] == "sa:ci-nightly"
+def test_a_service_account_pushes_into_its_persons_scope(as_, store):
+    body = push(as_(ALICE_SA, ["skills:read", "skills:write"])).json()
+    assert (body["scope"], body["owner"]) == ("personal", "alice")
 
 
-def test_name_taken_names_the_owner(alice, bob, store):
-    push(alice)
-    resp = push(bob, SKILL_MD.replace("Ops triage.", "Bob's."))
-    assert resp.status_code == 409
-    body = resp.json()
-    assert body["error_id"] == "skill_name_taken"
-    assert body["owner"] == "alice"
-    assert body["detail"] == (
-        "Skill 'ops-runbook' belongs to alice; only its owner or an admin may push it."
-    )
-    assert store.versions("ops-runbook") == [1]
+def test_two_people_push_the_same_name_into_their_own_scopes(as_, store):
+    assert push(as_(ALICE)).json()["owner"] == "alice"
+    bob = push(as_(BOB), SKILL_MD.replace("Ops triage.", "Bob's.")).json()
+    assert (bob["action"], bob["version"], bob["owner"]) == ("created", 1, "bob")
 
 
-def test_admin_push_appends_under_the_existing_owner(alice, admin, store):
-    push(alice)
-    resp = push(admin, SKILL_MD.replace("Ops triage.", "Fixed by admin."))
+def test_instance_pushes_need_an_admin(as_, store):
+    refused = push(as_(ALICE), scope="instance")
+    assert refused.status_code == 403
+    assert refused.json() == {
+        "detail": "Only an admin may push an instance skill.",
+        "error_id": "admin_required",
+    }
+    assert store.rows == []
+
+    body = push(as_(ADMIN), scope="instance").json()
+    assert (body["scope"], body["owner"], body["version"]) == ("instance", None, 1)
+
+
+def test_an_instance_skill_may_take_a_builtin_name(as_, store):
+    store.push({"SKILL.md": IBMI_MD.format(who="Builtin")}, scope="builtin")
+    resp = push(as_(ADMIN), IBMI_MD.format(who="Shop"), scope="instance")
     assert resp.status_code == 201
-    assert (resp.json()["version"], resp.json()["owner"]) == (2, "alice")
+    assert (resp.json()["scope"], resp.json()["version"]) == ("instance", 1)
 
 
-def test_push_refusals(anon, store):
-    bad = anon.post("/skills", json={"files": {"references/a.md": "x"}})
-    assert bad.status_code == 400
-    assert bad.json()["error_id"] == "skill_invalid"
+def test_push_refusals(as_, store):
+    admin = as_(ADMIN)
+    bad = admin.post("/skills", json={"files": {"references/a.md": "x"}})
+    assert (bad.status_code, bad.json()["error_id"]) == (400, "skill_invalid")
     assert "SKILL.md" in bad.json()["detail"]
 
-    extra = anon.post("/skills", json={"files": {"SKILL.md": SKILL_MD}, "extra": 1})
-    assert extra.status_code == 422
-    assert extra.json()["error_id"] == "invalid_request"
+    extra = admin.post("/skills", json={"files": {"SKILL.md": SKILL_MD}, "extra": 1})
+    assert (extra.status_code, extra.json()["error_id"]) == (422, "invalid_request")
 
-    store.push({"SKILL.md": BUILTIN_MD}, owner=None, is_admin=False, builtin=True)
-    reserved = push(anon, BUILTIN_MD)
-    assert reserved.status_code == 409
-    assert reserved.json()["error_id"] == "skill_name_reserved"
+    builtin = push(admin, scope="builtin")
+    assert (builtin.status_code, builtin.json()["error_id"]) == (422, "invalid_request")
 
 
-def test_push_refuses_a_secret_naming_file_and_line(alice, store):
-    resp = push(alice, **{"references/x.md": f"# Setup\n\ntoken: {GITHUB_TOKEN}\n"})
+def test_push_refuses_a_secret_naming_file_and_line(as_, store):
+    resp = push(
+        as_(ALICE), **{"references/x.md": f"# Setup\n\ntoken: {GITHUB_TOKEN}\n"}
+    )
     assert resp.status_code == 400
     body = resp.json()
     assert body["error_id"] == "skill_secret_detected"
@@ -254,58 +281,162 @@ def test_push_refuses_a_secret_naming_file_and_line(alice, store):
     assert store.rows == []
 
 
-def test_everyone_sees_every_skill_sorted_with_owner(alice, bob, store):
-    push(bob, SKILL_MD.replace("ops-runbook", "zeta"))
+# --------------------------------------------------------------------------
+# list and get: what a name resolves to for each caller
+# --------------------------------------------------------------------------
+
+
+def test_a_list_shows_builtin_instance_and_the_callers_own(as_, store):
+    _seed_ibmi_everywhere(store)
+    rows = as_(ALICE).get("/skills").json()
+    assert [(s["name"], s["scope"], s["owner"], s["builtin"]) for s in rows] == [
+        ("ibmi", "personal", "alice", False),
+        ("ibmi", "instance", None, False),
+        ("ibmi", "builtin", None, True),
+    ]
+    carol = as_(CAROL).get("/skills").json()
+    assert [s["scope"] for s in carol] == ["instance", "builtin"]
+
+    instance = as_(ALICE).get("/skills", params={"scope": "instance"}).json()
+    assert [s["scope"] for s in instance] == ["instance"]
+
+
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        (ALICE, ("personal", "alice")),
+        (BOB, ("personal", "bob")),
+        (CAROL, ("instance", None)),
+    ],
+    ids=["alice", "bob", "carol"],
+)
+def test_a_name_resolves_personal_then_instance_then_builtin(
+    as_, store, caller, expected
+):
+    _seed_ibmi_everywhere(store)
+    got = as_(caller).get("/skills/ibmi").json()
+    assert (got["scope"], got["owner"]) == expected
+    assert got["versions"] == [1]
+
+    builtin = as_(caller).get("/skills/ibmi", params={"scope": "builtin"}).json()
+    assert (builtin["scope"], builtin["description"]) == ("builtin", "Builtin.")
+
+
+def test_without_an_instance_skill_carol_gets_the_builtin(as_, store):
+    _seed_ibmi_everywhere(store)
+    assert (
+        as_(ADMIN).delete("/skills/ibmi", params={"scope": "instance"}).status_code
+        == 204
+    )
+    assert as_(CAROL).get("/skills/ibmi").json()["scope"] == "builtin"
+    assert as_(ALICE).get("/skills/ibmi").json()["scope"] == "personal"
+
+
+def test_get_versions_and_files(as_, store):
+    alice = as_(ALICE)
     push(alice)
     push(alice, **{"references/x.md": "ref"})
-    store.push({"SKILL.md": BUILTIN_MD}, owner=None, is_admin=False, builtin=True)
-
-    listed = bob.get("/skills").json()
-    assert [(s["name"], s["version"], s["owner"], s["builtin"]) for s in listed] == [
-        ("ibmi", 1, None, True),
-        ("ops-runbook", 2, "alice", False),
-        ("zeta", 1, "bob", False),
-    ]
-    got = bob.get("/skills/ops-runbook").json()
-    assert (got["version"], got["owner"], got["versions"]) == (2, "alice", [1, 2])
-    assert "files" not in got or got["files"] is None
-    v1 = bob.get("/skills/ops-runbook", params={"version": 1, "files": "true"}).json()
+    got = alice.get("/skills/ops-runbook").json()
+    assert (got["version"], got["versions"]) == (2, [1, 2])
+    v1 = alice.get("/skills/ops-runbook", params={"version": 1, "files": "true"}).json()
     assert v1["version"] == 1
     assert v1["files"] == {"SKILL.md": SKILL_MD}
 
-    missing = bob.get("/skills/nope")
-    assert missing.status_code == 404
-    assert missing.json()["error_id"] == "skill_not_found"
-
-
-def test_delete_rules(alice, bob, admin, store):
-    store.push({"SKILL.md": BUILTIN_MD}, owner=None, is_admin=False, builtin=True)
-    builtin = admin.delete("/skills/ibmi")
-    assert (builtin.status_code, builtin.json()["error_id"]) == (409, "skill_builtin")
-
-    first = push(alice).json()
-    push(alice, **{"references/x.md": "ref"})
-
-    not_owner = bob.delete("/skills/ops-runbook")
-    assert not_owner.status_code == 403
-    assert not_owner.json()["error_id"] == "not_skill_owner"
-    assert not_owner.json()["detail"] == (
-        "Skill 'ops-runbook' belongs to alice; only its owner or an admin may "
-        "delete it."
+    no_version = alice.get("/skills/ops-runbook", params={"version": 9})
+    assert (no_version.status_code, no_version.json()["error_id"]) == (
+        404,
+        "skill_not_found",
     )
 
+
+def test_another_persons_skill_is_404_to_a_member_never_403(as_, store):
+    push(as_(BOB))
+    for resp in (
+        as_(ALICE).get("/skills/ops-runbook"),
+        as_(ALICE).get("/skills/ops-runbook", params={"scope": "personal"}),
+        as_(ALICE).delete("/skills/ops-runbook"),
+    ):
+        assert resp.status_code == 404
+        assert resp.json()["error_id"] == "skill_not_found"
+        assert "bob" not in resp.json()["detail"]
+    assert as_(ALICE).get("/skills").json() == []
+
+
+def test_owner_and_all_need_an_admin(as_, store):
+    _seed_ibmi_everywhere(store)
+    alice = as_(ALICE)
+    for resp in (
+        alice.get("/skills", params={"all": "true"}),
+        alice.get("/skills", params={"owner": "bob"}),
+        alice.get("/skills/ibmi", params={"owner": "bob"}),
+        alice.delete("/skills/ibmi", params={"owner": "bob"}),
+    ):
+        assert resp.status_code == 403
+        assert resp.json()["error_id"] == "admin_required"
+
+    admin = as_(ADMIN)
+    everyone = admin.get("/skills", params={"all": "true"}).json()
+    assert [(s["scope"], s["owner"]) for s in everyone] == [
+        ("personal", "alice"),
+        ("personal", "bob"),
+        ("instance", None),
+        ("builtin", None),
+    ]
+    bobs = admin.get("/skills", params={"owner": "bob"}).json()
+    assert [(s["scope"], s["owner"]) for s in bobs] == [("personal", "bob")]
+    got = admin.get("/skills/ibmi", params={"owner": "bob"}).json()
+    assert (got["owner"], got["description"]) == ("bob", "Bob.")
+    wrong = admin.get("/skills/ibmi", params={"owner": "bob", "scope": "instance"})
+    assert (wrong.status_code, wrong.json()["error_id"]) == (422, "invalid_request")
+    missing = admin.get("/skills/ibmi", params={"owner": "carol"})
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "Skill 'ibmi' (personal: carol) not found"
+
+
+# --------------------------------------------------------------------------
+# delete
+# --------------------------------------------------------------------------
+
+
+def test_delete_rules(as_, store):
+    _seed_ibmi_everywhere(store)
+    alice, admin = as_(ALICE), as_(ADMIN)
+
+    builtin = admin.delete("/skills/ibmi", params={"scope": "builtin"})
+    assert builtin.status_code == 409
+    assert builtin.json() == {
+        "detail": "Skill 'ibmi' (builtin) is builtin and cannot be deleted",
+        "error_id": "skill_builtin",
+    }
+    instance = alice.delete("/skills/ibmi", params={"scope": "instance"})
+    assert instance.status_code == 403
+    assert instance.json() == {
+        "detail": "Skill 'ibmi' (instance) — only an admin can delete it.",
+        "error_id": "admin_required",
+    }
+
+    # A bare name deletes the caller's own skill, not the instance one.
+    assert alice.delete("/skills/ibmi").status_code == 204
+    assert store.versions("ibmi", scope="personal", owner="alice") == []
+    assert store.versions("ibmi", scope="instance") == [1]
+
+    # An admin removes someone's personal skill by naming them.
+    assert admin.delete("/skills/ibmi", params={"owner": "bob"}).status_code == 204
+    assert store.versions("ibmi", scope="personal", owner="bob") == []
+
     # A pin on any version guards the delete.
-    store.referenced = {first["id"]: ["jobs-agent"]}
-    in_use = alice.delete("/skills/ops-runbook")
+    [instance_row] = [r for r in store.rows if r.scope == "instance"]
+    store.referenced = {instance_row.id: ["jobs-agent"]}
+    in_use = admin.delete("/skills/ibmi", params={"scope": "instance"})
     assert in_use.status_code == 409
     assert in_use.json()["error_id"] == "skill_in_use"
-    assert "jobs-agent" in in_use.json()["detail"]
+    assert in_use.json()["detail"].startswith(
+        "Skill 'ibmi' (instance) is referenced by the current config of: jobs-agent."
+    )
     store.referenced = {}
-
-    assert alice.delete("/skills/ops-runbook").status_code == 204
-    gone = alice.delete("/skills/ops-runbook")
-    assert (gone.status_code, gone.json()["error_id"]) == (404, "skill_not_found")
-
-    # An admin may delete anyone's skill.
-    push(bob)
-    assert admin.delete("/skills/ops-runbook").status_code == 204
+    assert admin.delete("/skills/ibmi", params={"scope": "instance"}).status_code == 204
+    gone = alice.delete("/skills/ibmi", params={"scope": "instance"})
+    assert gone.json() == {
+        "detail": "Skill 'ibmi' (instance) not found",
+        "error_id": "skill_not_found",
+    }

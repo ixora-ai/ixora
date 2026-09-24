@@ -118,7 +118,7 @@ Read by `config/features.py` at startup. A change needs a container restart.
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls to run a due schedule. Must be the internal uvicorn port, not a published port. Read by `config/runtime.py` |
 | `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main`. Under `app.multi_main`, set `a2a_interface` per instance in `instances.yaml` instead |
 | `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
-| `IXORA_MEMBER_TOOLKITS` | `true` | `false`: only admins add toolkits (external MCP servers, [toolkits.md](toolkits.md)); members get 403 `member_toolkits_disabled`. Toolkits members already added keep working |
+| `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (external MCP servers, [toolkits.md](toolkits.md)) and get 403 `member_toolkits_disabled`; only admins add toolkits. Instance toolkits and members' existing personal ones keep working |
 | `AGNO_TRACING` | `true` | Available to gate a pack (`gated_by="agno_tracing"`). No built-in pack uses it, and `app.main` always enables tracing |
 
 ## Authentication

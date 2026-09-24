@@ -4,8 +4,10 @@ DNS is a table (``getaddrinfo`` replaced). What is pinned: header values are
 sealed in the vault bound to the toolkit, the header, and the URL, and never
 stored in the clear; a row moved to another URL outside ixora fails to
 decrypt; a new URL needs every value again; removing a toolkit removes its
-values; ownership, sharing, and the URL guard use the right principal; test
-lists the server's tools through the stored filters (the MCP client faked).
+values; names are unique per scope and resolve personal → instance → web for
+each caller; who writes which scope; the URL guard and the disabled-owner rule
+use the right principal; test lists the server's tools through the stored
+filters (the MCP client faked).
 """
 
 from __future__ import annotations
@@ -16,14 +18,15 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+import agno.tools.mcp.mcp as agno_mcp
 import pytest
 from mcp.types import Tool
 from pydantic import SecretStr
 from sqlalchemy import insert, select, text, update
 from sqlalchemy.engine import Engine
 
-import agno.tools.mcp.mcp as agno_mcp
 from auth.principals import Principal
+from config import settings
 from db.tables import principals, toolkits, vault_audit, vault_secrets
 from toolkits import ssrf
 from toolkits.service import (
@@ -31,6 +34,7 @@ from toolkits.service import (
     AdminRequired,
     HeadersRequired,
     InvalidToolkit,
+    MemberToolkitsDisabled,
     NotToolkitOwner,
     ToolkitNameTaken,
     ToolkitNotFound,
@@ -70,7 +74,9 @@ def people(bound_engine: Engine) -> dict[str, Principal]:
     people = {
         "alice": Principal(uuid4(), "alice", "member", False),
         "bob": Principal(uuid4(), "bob", "member", False),
+        "carol": Principal(uuid4(), "carol", "member", False),
         "admin": Principal(uuid4(), "admin", "admin", True),
+        "root": Principal(uuid4(), "root", "admin", True),
     }
     with bound_engine.begin() as conn:
         for p in people.values():
@@ -98,11 +104,23 @@ def _add(service: ToolkitsService, owner: Principal, **fields: Any) -> Any:
 
 
 def _stored(service: ToolkitsService, name: str = "github") -> Any:
-    toolkit_id = service.get(name).id
-    assert toolkit_id is not None
+    """The only stored toolkit named ``name``."""
+    with service._db().connect() as conn:
+        [toolkit_id] = conn.execute(
+            select(toolkits.c.id).where(toolkits.c.name == name)
+        ).scalars()
     stored = service.by_id(toolkit_id)
     assert stored is not None
     return stored
+
+
+def _disable(engine: Engine, name: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(principals)
+            .where(principals.c.name == name)
+            .values(disabled_at=text("now()"))
+        )
 
 
 def _secrets(engine: Engine) -> list[Any]:
@@ -119,12 +137,18 @@ def test_add_seals_header_values_and_lists_web_first(
 ) -> None:
     toolkit = _add(service, people["alice"], confirm=["create_issue"])
 
-    assert toolkit.owner == "alice"
+    assert (toolkit.scope, toolkit.owner, toolkit.added_by) == (
+        "personal",
+        "alice",
+        None,
+    )
     assert toolkit.host == "mcp.acmedev.example.com"
     assert toolkit.tool_name_prefix == "github"  # the name, by default
     assert toolkit.header_names == ["Authorization"]
     assert toolkit.confirm == ["create_issue"]
-    assert [t.name for t in service.list()] == ["web", "github"]
+    assert [t.name for t in service.list(people["alice"])] == ["web", "github"]
+    # Only its owner and admins read a personal toolkit at all.
+    assert [t.name for t in service.list(people["bob"])] == ["web"]
 
     [secret] = _secrets(bound_engine)
     assert secret.owner_id == people["alice"].id
@@ -235,77 +259,167 @@ def test_remove_deletes_the_header_values(service, people, bound_engine) -> None
     _add(service, people["alice"])
     service.remove(people["alice"], "github")
 
-    assert [t.name for t in service.list()] == ["web"]
+    assert [t.name for t in service.list(people["alice"])] == ["web"]
     assert _secrets(bound_engine) == []
     with pytest.raises(ToolkitNotFound):
-        service.get("github")
+        service.get(people["alice"], "github")
 
 
-def test_a_name_belongs_to_one_toolkit(service, people) -> None:
-    _add(service, people["alice"])
+def test_names_are_unique_per_scope_and_resolve_for_each_caller(
+    service, people
+) -> None:
+    alice, bob, carol, admin = (people[n] for n in ("alice", "bob", "carol", "admin"))
+    _add(service, alice)
     with pytest.raises(ToolkitNameTaken) as taken:
-        _add(service, people["bob"], headers={})
-    assert taken.value.owner == "alice"
-
-
-def test_only_the_owner_or_an_admin_changes_it(service, people) -> None:
-    _add(service, people["alice"])
-    with pytest.raises(NotToolkitOwner, match="belongs to alice"):
-        service.update(people["bob"], "github", changes={"timeout_seconds": 5})
-    _add(service, people["admin"], name="ops", headers={})
-    with pytest.raises(NotToolkitOwner) as refused:
-        service.remove(people["bob"], "ops")
-    assert str(refused.value) == (
-        "Toolkit 'ops' belongs to admin; only its owner or an admin may remove it."
+        _add(service, alice, headers={})
+    assert str(taken.value) == (
+        "Toolkit 'github' (personal: alice) already exists; choose another name."
     )
-    with pytest.raises(NotToolkitOwner):
-        service.remove(people["bob"], "github")
+    _add(service, bob, headers={})
+    _add(service, admin, scope="instance", headers={})
+    with pytest.raises(ToolkitNameTaken) as taken:
+        _add(service, people["root"], scope="instance", headers={})
+    assert (str(taken.value), taken.value.owner) == (
+        "Toolkit 'github' (instance) already exists; choose another name.",
+        None,
+    )
 
-    shared = service.update(people["admin"], "github", changes={"shared": True})
-    assert shared.shared and shared.owner == "alice"  # the owner stays
+    def resolved(principal: Principal, **kwargs: Any) -> tuple:
+        toolkit = service.get(principal, "github", **kwargs)
+        return toolkit.scope, toolkit.owner, toolkit.added_by
+
+    assert resolved(alice) == ("personal", "alice", None)
+    assert resolved(bob) == ("personal", "bob", None)
+    assert resolved(carol) == ("instance", None, "admin")
+    assert resolved(admin) == ("instance", None, "admin")
+    assert resolved(alice, scope="instance") == ("instance", None, "admin")
+    assert resolved(admin, owner="bob") == ("personal", "bob", None)
+    assert service.get(carol, "web").builtin
+    with pytest.raises(ToolkitNotFound, match=r"'github' \(personal: carol\)"):
+        service.get(carol, "github", scope="personal")
     with pytest.raises(AdminRequired):
-        service.update(people["alice"], "github", changes={"shared": True})
-    service.remove(people["admin"], "github")
+        service.get(alice, "github", owner="bob")
+
+    def listed(principal: Principal, **kwargs: Any) -> list[tuple]:
+        return [(t.name, t.scope, t.owner) for t in service.list(principal, **kwargs)]
+
+    assert listed(alice) == [
+        ("web", "builtin", None),
+        ("github", "personal", "alice"),
+        ("github", "instance", None),
+    ]
+    assert listed(carol) == [("web", "builtin", None), ("github", "instance", None)]
+    assert listed(admin, everyone=True) == [
+        ("web", "builtin", None),
+        ("github", "personal", "alice"),
+        ("github", "personal", "bob"),
+        ("github", "instance", None),
+    ]
+    assert listed(admin, owner="bob") == [("github", "personal", "bob")]
+    assert listed(alice, scope="instance") == [("github", "instance", None)]
+    with pytest.raises(AdminRequired):
+        service.list(alice, everyone=True)
 
 
-def test_private_urls_follow_the_owners_role(service, people, dns) -> None:
+def test_who_writes_which_scope(service, people) -> None:
+    alice, bob, admin = people["alice"], people["bob"], people["admin"]
+    _add(service, alice)
+
+    # Another member never sees alice's toolkit: 404, not 403.
+    with pytest.raises(ToolkitNotFound):
+        service.update(bob, "github", changes={"timeout_seconds": 5})
+    with pytest.raises(ToolkitNotFound):
+        service.remove(bob, "github")
+    # An admin may remove it but not change it.
+    with pytest.raises(NotToolkitOwner) as refused:
+        service.update(admin, "github", owner="alice", changes={"timeout_seconds": 5})
+    assert str(refused.value) == (
+        "Toolkit 'github' (personal: alice) — only its owner can change it."
+    )
+    assert service.update(alice, "github", changes={"timeout_seconds": 5})
+
+    # Instance toolkits: admins add, change, and remove them; the adder stays.
+    with pytest.raises(AdminRequired, match="Only an admin may add an instance"):
+        _add(service, alice, name="ops", scope="instance", headers={})
+    _add(service, admin, name="ops", scope="instance", headers={})
+    with pytest.raises(AdminRequired) as refused_admin:
+        service.update(alice, "ops", changes={"timeout_seconds": 5})
+    assert str(refused_admin.value) == (
+        "Toolkit 'ops' (instance) — only an admin can change it."
+    )
+    with pytest.raises(AdminRequired):
+        service.remove(bob, "ops")
+    changed = service.update(people["root"], "ops", changes={"timeout_seconds": 9})
+    assert (changed.timeout_seconds, changed.added_by) == (9, "admin")
+    service.remove(people["root"], "ops")
+
+    service.remove(admin, "github", owner="alice")
+    assert [t.name for t in service.list(alice)] == ["web"]
+
+
+def test_member_toolkits_off_blocks_members_adding_personal_ones(
+    service, people, monkeypatch
+) -> None:
+    _add(service, people["alice"])
+    _add(service, people["admin"], name="ops", scope="instance", headers={})
+    monkeypatch.setattr(settings.features, "member_toolkits", False)
+
+    with pytest.raises(MemberToolkitsDisabled):
+        _add(service, people["bob"], headers={})
+    # Admins still add both; existing toolkits stay usable and writable.
+    assert _add(service, people["admin"], headers={}).scope == "personal"
+    assert service.update(people["alice"], "github", changes={"timeout_seconds": 5})
+    assert service.get(people["bob"], "ops").scope == "instance"
+
+
+def test_private_urls_follow_the_scope_and_the_owners_role(
+    service, people, dns
+) -> None:
     internal = "https://internal.acmedev.example.com/mcp"
     with pytest.raises(UrlRefused, match="private address"):
         _add(service, people["alice"], url=internal)
 
-    # An admin's own toolkit may; an admin cannot put one on a member's.
+    # An admin's own toolkit may, and so may an instance toolkit.
     assert _add(service, people["admin"], name="ops", url=internal, headers={})
+    assert _add(
+        service,
+        people["admin"],
+        name="wiki",
+        scope="instance",
+        url=internal,
+        headers={},
+    )
+    # The toolkit decides, not the caller: alice cannot move hers inside.
     _add(service, people["alice"])
     with pytest.raises(UrlRefused, match="private address"):
         service.update(
-            people["admin"],
+            people["alice"],
             "github",
             changes={"url": internal},
             headers={"Authorization": SecretStr("x" * 8)},
         )
 
 
-def test_is_admin_reads_the_current_role(service, people, bound_engine) -> None:
-    ops = _add(
+def test_private_addresses_follow_the_owners_current_role(
+    service, people, bound_engine
+) -> None:
+    internal = "https://internal.acmedev.example.com/mcp"
+    ops = _add(service, people["admin"], name="ops", url=internal, headers={})
+    wiki = _add(
         service,
         people["admin"],
-        name="ops",
-        url="https://internal.acmedev.example.com/mcp",
+        name="wiki",
+        scope="instance",
+        url=internal,
         headers={},
     )
-    assert service.is_admin("admin")
-    assert not service.is_admin("alice")
-    assert not service.is_admin("nobody")
-    with bound_engine.begin() as conn:
-        conn.execute(
-            update(principals)
-            .where(principals.c.name == "admin")
-            .values(disabled_at=text("now()"))
-        )
-    assert not service.is_admin("admin")
-    # A disabled admin's toolkit loses private addresses too.
+    _disable(bound_engine, "admin")
+    # A disabled admin's personal toolkit loses private addresses; an instance
+    # toolkit does not depend on who added it.
     stored = service.by_id(ops.id)
-    assert stored is not None and not stored.owner_is_admin
+    assert stored is not None and not stored.allow_private and stored.suspended
+    shared = service.by_id(wiki.id)
+    assert shared is not None and shared.allow_private and not shared.suspended
 
 
 class FakeClient:
@@ -380,13 +494,19 @@ async def test_test_needs_a_toolkit_the_caller_may_use(
     service, people, mcp_server
 ) -> None:
     _add(service, people["alice"])
-    with pytest.raises(NotToolkitOwner, match="not shared"):
+    with pytest.raises(ToolkitNotFound):
         await service.test(people["bob"], "github")
+    # Admins no longer use another person's personal toolkit.
+    with pytest.raises(NotToolkitOwner) as refused:
+        await service.test(people["admin"], "github", owner="alice")
+    assert str(refused.value) == (
+        "Toolkit 'github' (personal: alice) — only its owner can use it."
+    )
     assert mcp_server == []
 
-    service.update(people["admin"], "github", changes={"shared": True})
-    assert (await service.test(people["bob"], "github")).tools
-    assert (await service.test(people["admin"], "github")).tools
+    _add(service, people["admin"], name="ops", scope="instance")
+    assert (await service.test(people["bob"], "ops")).tools
+    assert (await service.test(people["alice"], "github")).tools
 
 
 async def test_test_checks_the_url_again(service, people, dns, mcp_server) -> None:
@@ -402,16 +522,11 @@ async def test_a_disabled_owners_toolkit_is_not_revealed_or_tested(
 ) -> None:
     _add(service, people["alice"])
     _add(service, people["alice"], name="plain", headers={})
-    with bound_engine.begin() as conn:
-        conn.execute(
-            update(principals)
-            .where(principals.c.name == "alice")
-            .values(disabled_at=text("now()"))
-        )
+    _disable(bound_engine, "alice")
 
     for name in ("github", "plain"):
         with pytest.raises(ToolkitOwnerDisabled) as refused:
-            await service.test(people["admin"], name)
+            await service.test(people["alice"], name)
         assert str(refused.value) == (
             f"Toolkit '{name}' belongs to alice, who is disabled; it does not run "
             "until alice is enabled again."
@@ -424,6 +539,18 @@ async def test_a_disabled_owners_toolkit_is_not_revealed_or_tested(
             select(vault_audit).where(vault_audit.c.purpose == HEADER_KIND)
         ).all()
     assert reveals == []
+
+
+async def test_an_instance_toolkit_outlives_its_adders_account(
+    service, people, bound_engine, mcp_server
+) -> None:
+    _add(service, people["root"], name="ops", scope="instance")
+    _disable(bound_engine, "root")
+
+    result = await service.test(people["bob"], "ops")
+    assert result.tools
+    [client] = mcp_server
+    assert client.headers == {"Authorization": f"Bearer {TOKEN}"}
 
 
 async def test_a_server_that_fails_is_unreachable(service, people, monkeypatch) -> None:

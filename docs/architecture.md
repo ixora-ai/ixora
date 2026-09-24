@@ -81,7 +81,7 @@ The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.
 1. agno's `MigrationManager` over the main database.
 2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
 3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
-4. ixora's own tables: `ixora_skills` (`skills/store.py`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`). Missing tables are created. Columns added after a table's first release are added in place (`ADD COLUMN IF NOT EXISTS`), so existing rows stay.
+4. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`). Missing tables are created. Columns added after a table's first release are added in place (`ADD COLUMN IF NOT EXISTS`), so existing rows stay. Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
 
 Migrated metadata tables are stamped in `ai.agno_schema_versions`, and the vector DDL is `IF NOT EXISTS`, so the call is a no-op on a migrated or fresh database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 

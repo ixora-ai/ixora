@@ -1,11 +1,13 @@
 """Classify what changed between two manifest definitions.
 
 - ``content`` — what the agent reads: name, description, instructions, model
-  preference, tool statements and descriptions, skills, knowledge, learning,
-  options, metadata. Needs nothing.
+  preference, tool statements and descriptions, skills (their version or the
+  scope the name resolved to), knowledge, learning, options, metadata. Needs
+  nothing.
 - ``surface`` — what the agent can call: a tool added, removed, or moved to
   another slot, its parameters or ``readOnly``, the toolsets, the default slot,
-  a toolkit added or removed or its filters changed. Needs review.
+  a toolkit added or removed, resolved to another scope, or its filters
+  changed. Needs review.
 - ``authority`` — a profile added or removed, a ``requires`` entry added or
   removed. Needs a grant on each bound connection.
 
@@ -65,6 +67,15 @@ def requirement_items(requires: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _scope(item: Mapping[str, Any]) -> str:
+    """`` (personal: alice)``, `` (instance)``, `` (builtin)``; ``""`` for a
+    definition from before scopes."""
+    scope = item.get("scope")
+    if scope is None:
+        return ""
+    return f" ({scope}: {item.get('owner')})" if scope == "personal" else f" ({scope})"
+
+
 def _content(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     out: list[Change] = []
     for key in _SIMPLE_CONTENT:
@@ -79,18 +90,29 @@ def _content(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
             out.append(
                 _change("content", f"{key} {_lines(old.get(key), new.get(key))}")
             )
-    old_skills = {s["name"]: s["version"] for s in old.get("skills", [])}
-    new_skills = {s["name"]: s["version"] for s in new.get("skills", [])}
+    old_skills = {s["name"]: s for s in old.get("skills", [])}
+    new_skills = {s["name"]: s for s in new.get("skills", [])}
     for name in sorted(new_skills.keys() - old_skills.keys()):
-        out.append(_change("content", f"+ skill {name} v{new_skills[name]}"))
+        skill = new_skills[name]
+        out.append(
+            _change("content", f"+ skill {name}{_scope(skill)} v{skill['version']}")
+        )
     for name in sorted(old_skills.keys() - new_skills.keys()):
-        out.append(_change("content", f"− skill {name}"))
+        out.append(_change("content", f"− skill {name}{_scope(old_skills[name])}"))
     for name in sorted(old_skills.keys() & new_skills.keys()):
-        if old_skills[name] != new_skills[name]:
+        was, now = old_skills[name], new_skills[name]
+        if _scope(was) != _scope(now):
             out.append(
                 _change(
                     "content",
-                    f"skill {name} v{old_skills[name]} → v{new_skills[name]}",
+                    f"skill {name}{_scope(was)} v{was['version']} →"
+                    f"{_scope(now)} v{now['version']}",
+                )
+            )
+        elif was["version"] != now["version"]:
+            out.append(
+                _change(
+                    "content", f"skill {name} v{was['version']} → v{now['version']}"
                 )
             )
     for key in ("options", "metadata"):
@@ -120,9 +142,20 @@ def _tools(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
 
     old_kits = {t["name"]: t for t in before.get("toolkits") or []}
     new_kits = {t["name"]: t for t in after.get("toolkits") or []}
-    out += [_change("surface", f"+ toolkit {n}") for n in new_kits if n not in old_kits]
-    out += [_change("surface", f"− toolkit {n}") for n in old_kits if n not in new_kits]
+    out += [
+        _change("surface", f"+ toolkit {n}{_scope(t)}")
+        for n, t in new_kits.items()
+        if n not in old_kits
+    ]
+    out += [
+        _change("surface", f"− toolkit {n}{_scope(t)}")
+        for n, t in old_kits.items()
+        if n not in new_kits
+    ]
     for name in (n for n in new_kits if n in old_kits):
+        was, now = _scope(old_kits[name]), _scope(new_kits[name])
+        if was != now:
+            out.append(_change("surface", f"toolkit {name}{was} →{now}"))
         out += [
             _change("surface", f"toolkit {name} {key}")
             for key in ("include_tools", "exclude_tools", "confirm")

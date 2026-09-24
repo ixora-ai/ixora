@@ -87,8 +87,8 @@ class SlotHeld(PermissionError):
         self.owner = connection.owner
         super().__init__(
             f"{agent_id}: profile '{slot}' is bound to {connection.owner}'s "
-            f"connection {connection.name}; only {connection.owner} or an admin "
-            "may bind it to another connection"
+            f"connection {connection.name}; only its owner or an admin may bind "
+            "it to another connection"
         )
 
 

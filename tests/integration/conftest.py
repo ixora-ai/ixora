@@ -166,10 +166,12 @@ def _bootstrap_ddl(engine: Engine) -> None:
     from agno.db.postgres import PostgresDb
 
     from db.tables import ensure_ixora_tables
-    from skills.store import ensure_skills_table
+    from skills.store import migrate_skills_table
 
+    # The boot's own upgrade steps, so a test database carried over from an
+    # older shape is brought current as a stack's would be.
     ensure_ixora_tables(engine)
-    ensure_skills_table(engine)
+    migrate_skills_table(engine)
 
     # Bring agno's own tables up to the running agno version. Bound to
     # ``engine`` explicitly, never ``get_postgres_db()`` — the test tier must

@@ -136,11 +136,28 @@ def test_the_surface_covers_what_runs_not_what_is_said() -> None:
     assert changed(tools=[*config["tools"], {"name": "run_cl"}]) != surface
     # A toolkit is another place results can go: adding one or changing its
     # filters needs the binding's owner to bind again.
-    kit = {"id": "t1", "name": "github", "include_tools": None}
+    kit = {
+        "id": "t1",
+        "name": "github",
+        "scope": "personal",
+        "owner": "alice",
+        "include_tools": None,
+    }
     with_kit = changed(dependencies={**deps, "skills": [], "toolkits": [kit]})
     assert with_kit != surface
     narrowed = {**kit, "include_tools": ["search_issues"]}
     assert changed(dependencies={**deps, "toolkits": [narrowed]}) != with_kit
+    # Switching which ``github`` the agent uses changes it too.
+    instance = {
+        "id": "t2",
+        "name": "github",
+        "scope": "instance",
+        "include_tools": None,
+    }
+    assert changed(dependencies={**deps, "skills": [], "toolkits": [instance]}) not in (
+        surface,
+        with_kit,
+    )
 
 
 def test_is_manifest_managed_reads_the_stamp() -> None:

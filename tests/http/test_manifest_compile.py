@@ -71,6 +71,8 @@ def test_folder_agent_compiles_with_two_slots() -> None:
 
     assert compiled.agent_id == "order-holds"
     assert compiled.slots == ["inspect", "release"]
+    # The load hook reads the id before agno sets it on the agent.
+    assert config["id"] == "order-holds"
     assert config["name"] == "Order Holds"
     assert config["instructions"].startswith("You manage order holds")
     assert config["model"]["id"] == DEFAULT_MODEL_ID.split(":", 1)[1]
@@ -237,16 +239,19 @@ def test_options_knowledge_learning_and_metadata() -> None:
 
 
 class _FakeSkillsStore:
+    """``ibmi`` in the builtin, instance and alice's scopes; bob's own
+    ``ops-runbook``."""
+
     def __init__(self) -> None:
         from skills.store import SkillRecord
 
-        def rec(id_: str, name: str, version: int) -> SkillRecord:
+        def rec(id_: str, name: str, version: int, scope: str, owner=None):
             return SkillRecord(
                 id=id_,
                 name=name,
                 version=version,
-                owner="bob",
-                builtin=False,
+                scope=scope,  # type: ignore[arg-type]
+                owner=owner,
                 description="d",
                 instructions="i",
                 frontmatter={},
@@ -255,13 +260,32 @@ class _FakeSkillsStore:
                 created_at=datetime(2026, 9, 17, tzinfo=UTC),
             )
 
-        self.rows = [rec("r1", "ops-runbook", 1), rec("r2", "ops-runbook", 2)]
+        self.rows = [
+            rec("b1", "ibmi", 1, "builtin"),
+            rec("i1", "ibmi", 1, "instance"),
+            rec("a1", "ibmi", 1, "personal", "alice"),
+            rec("a2", "ibmi", 2, "personal", "alice"),
+            rec("r1", "ops-runbook", 1, "personal", "bob"),
+            rec("r2", "ops-runbook", 2, "personal", "bob"),
+        ]
 
-    def get(self, name, version=None):
+    def resolve(self, name, *, person, scope=None):
+        for candidate in ("personal", "instance", "builtin"):
+            owner = person if candidate == "personal" else None
+            if scope in (None, candidate) and any(
+                (r.name, r.scope, r.owner) == (name, candidate, owner)
+                for r in self.rows
+            ):
+                if candidate != "personal" or person is not None:
+                    return candidate, owner
+        return None
+
+    def get(self, name, *, scope, owner=None, version=None):
         rows = [
             r
             for r in self.rows
-            if r.name == name and (version is None or r.version == version)
+            if (r.name, r.scope, r.owner) == (name, scope, owner)
+            and (version is None or r.version == version)
         ]
         return max(rows, key=lambda r: r.version, default=None)
 
@@ -273,34 +297,75 @@ def skills_store(monkeypatch) -> _FakeSkillsStore:
     return store
 
 
-def test_skills_resolve_to_pinned_markers(skills_store) -> None:
-    # Skills are instance-wide: alice's apply resolves bob's skill.
-    compiled = compile_bundle(
-        Bundle.model_validate({"manifest": manifest(skills=["ops-runbook"])}),
-        principal=ALICE,
-    )
-    assert compiled.config["dependencies"]["skills"] == [
-        {"id": "r2", "name": "ops-runbook", "version": 2}
-    ]
-    assert compiled.definition["skills"] == [{"name": "ops-runbook", "version": 2}]
+def _with_skills(refs: list[Any], principal: Principal | None = ALICE) -> Any:
+    body = {"manifest": manifest(skills=refs)}
+    return compile_bundle(Bundle.model_validate(body), principal=principal)
 
-    pinned = compile_manifest(skills=[{"name": "ops-runbook", "version": 1}])
-    assert pinned.config["dependencies"]["skills"][0]["id"] == "r1"
-    assert pinned.digest != compiled.digest
+
+def test_a_skill_name_resolves_for_the_applier_and_is_pinned(skills_store) -> None:
+    alice = _with_skills(["ibmi"])
+    assert alice.config["dependencies"]["skills"] == [
+        {"id": "a2", "name": "ibmi", "version": 2}
+    ]
+    assert alice.definition["skills"] == [
+        {"name": "ibmi", "version": 2, "scope": "personal", "owner": "alice"}
+    ]
+    assert [s.model_dump() for s in alice.skills] == [
+        {"name": "ibmi", "scope": "personal", "owner": "alice", "version": 2}
+    ]
+
+    # Bob has no ibmi of his own: the instance one; without an applier too.
+    for principal in (BOB, ROOT, None):
+        other = _with_skills(["ibmi"], principal)
+        assert other.config["dependencies"]["skills"][0]["id"] == "i1"
+        assert other.definition["skills"] == [
+            {"name": "ibmi", "version": 1, "scope": "instance"}
+        ]
+    # The same manifest resolved to another scope is another definition.
+    assert _with_skills(["ibmi"], BOB).digest != alice.digest
+
+
+def test_a_skill_reference_may_pick_a_scope_and_a_version(skills_store) -> None:
+    builtin = _with_skills([{"name": "ibmi", "scope": "builtin"}])
+    assert builtin.config["dependencies"]["skills"][0]["id"] == "b1"
+    assert builtin.skills[0].scope == "builtin"
+
+    pinned = _with_skills([{"name": "ibmi", "version": 1}])
+    assert pinned.config["dependencies"]["skills"][0]["id"] == "a1"
+    assert pinned.digest != _with_skills(["ibmi"]).digest
 
 
 @pytest.mark.parametrize(
-    ("skills", "fragment"),
+    ("skills", "principal", "fragment"),
     [
-        (["nope"], "skills: unknown skill 'nope'"),
-        ([{"name": "ops-runbook", "version": 9}], "version 9"),
-        ([{"path": "./skills/x"}], "skills: unresolved path"),
-        (["ops-runbook", {"name": "ops-runbook"}], "listed twice"),
+        (["nope"], ALICE, "skills: unknown skill 'nope';"),
+        # Another person's personal skill is never a candidate.
+        (["ops-runbook"], ALICE, "skills: unknown skill 'ops-runbook';"),
+        (["ops-runbook"], ROOT, "skills: unknown skill 'ops-runbook';"),
+        (
+            [{"name": "ibmi", "version": 9}],
+            ALICE,
+            "unknown skill 'ibmi' version 9 (personal: alice)",
+        ),
+        (
+            [{"name": "ops-runbook", "scope": "instance"}],
+            BOB,
+            "unknown skill 'ops-runbook' (instance)",
+        ),
+        ([{"path": "./skills/x"}], ALICE, "skills: unresolved path"),
+        (["ibmi", {"name": "ibmi", "scope": "builtin"}], ALICE, "listed twice"),
     ],
 )
-def test_bad_skill_references(skills_store, skills, fragment) -> None:
-    with pytest.raises(ManifestError, match=fragment):
-        compile_manifest(skills=skills)
+def test_bad_skill_references(skills_store, skills, principal, fragment) -> None:
+    with pytest.raises(ManifestError) as exc:
+        _with_skills(skills, principal)
+    assert fragment in exc.value.detail
+
+
+def test_bob_resolves_his_own_personal_skill(skills_store) -> None:
+    compiled = _with_skills([{"name": "ops-runbook", "version": 1}], BOB)
+    assert compiled.config["dependencies"]["skills"][0]["id"] == "r1"
+    assert compiled.skills[0].owner == "bob"
 
 
 # --------------------------------------------------------------------------
@@ -308,16 +373,19 @@ def test_bad_skill_references(skills_store, skills, fragment) -> None:
 # --------------------------------------------------------------------------
 
 GITHUB_ID = uuid4()
+INSTANCE_GITHUB_ID = uuid4()
 
 
-def _toolkit(name: str, owner: str, **fields: Any) -> Any:
+def _toolkit(name: str, scope: str, owner: str | None, **fields: Any) -> Any:
     from toolkits.service import Toolkit
 
     return Toolkit(
         **{
-            "id": GITHUB_ID if name == "github" else uuid4(),
+            "id": uuid4(),
             "name": name,
-            "owner": owner,
+            "scope": scope,
+            "owner": owner if scope == "personal" else None,
+            "added_by": owner if scope == "instance" else None,
             "builtin": False,
             "url": f"https://{name}.example.com/mcp",
             "host": f"{name}.example.com",
@@ -327,7 +395,6 @@ def _toolkit(name: str, owner: str, **fields: Any) -> Any:
             "confirm": [],
             "tool_name_prefix": name,
             "timeout_seconds": 30,
-            "shared": False,
             "header_names": ["Authorization"],
             "created_at": None,
             "updated_at": None,
@@ -337,26 +404,46 @@ def _toolkit(name: str, owner: str, **fields: Any) -> Any:
 
 
 class _FakeToolkits:
+    """alice's own ``github``, an instance ``github`` and ``wiki``, bob's own
+    ``jira``."""
+
     def __init__(self) -> None:
-        self.rows = {
-            "github": _toolkit(
+        self.rows = [
+            _toolkit(
                 "github",
+                "personal",
                 "alice",
+                id=GITHUB_ID,
                 include_tools=["search_issues", "create_issue", "delete_repo"],
                 exclude_tools=["delete_repo"],
             ),
-            "jira": _toolkit("jira", "bob"),
-            "wiki": _toolkit("wiki", "bob", shared=True),
-        }
+            _toolkit(
+                "github",
+                "instance",
+                "root",
+                id=INSTANCE_GITHUB_ID,
+                host="ghe.acmedev.example.com",
+            ),
+            _toolkit("wiki", "instance", "root"),
+            _toolkit("jira", "personal", "bob"),
+        ]
 
-    def get(self, name: str) -> Any:
+    def get(self, principal: Principal | None, name: str, *, scope=None) -> Any:
         from toolkits.service import WEB, WEB_TOOLKIT, ToolkitNotFound
 
-        if name == WEB:
+        if name == WEB and scope in (None, "builtin"):
             return WEB_TOOLKIT
-        if name not in self.rows:
-            raise ToolkitNotFound(name)
-        return self.rows[name]
+        person = None if principal is None else principal.name
+        for candidate in ("personal", "instance"):
+            for row in self.rows:
+                if (
+                    row.name == name
+                    and row.scope == candidate
+                    and scope in (None, candidate)
+                    and (candidate == "instance" or row.owner == person)
+                ):
+                    return row
+        raise ToolkitNotFound(name)
 
 
 @pytest.fixture
@@ -369,6 +456,10 @@ def toolkits(monkeypatch) -> _FakeToolkits:
 def _with_toolkits(refs: list[Any], principal: Principal | None = ALICE) -> Any:
     body = {"manifest": manifest(tools={"toolkits": refs})}
     return compile_bundle(Bundle.model_validate(body), principal=principal)
+
+
+def _row(toolkits: _FakeToolkits, name: str, scope: str) -> Any:
+    return next(r for r in toolkits.rows if (r.name, r.scope) == (name, scope))
 
 
 def test_toolkits_compile_to_markers_in_manifest_order(toolkits) -> None:
@@ -387,35 +478,71 @@ def test_toolkits_compile_to_markers_in_manifest_order(toolkits) -> None:
         {
             "id": str(GITHUB_ID),
             "name": "github",
+            "scope": "personal",
+            "owner": "alice",
             "include_tools": ["search_issues", "create_issue"],
             "exclude_tools": [],
             "confirm": ["create_issue"],
         },
-        {"id": "builtin:web", "name": "web"},
+        {"id": "builtin:web", "name": "web", "scope": "builtin"},
         {
-            "id": str(toolkits.rows["wiki"].id),
+            "id": str(_row(toolkits, "wiki", "instance").id),
             "name": "wiki",
+            "scope": "instance",
             "include_tools": None,
             "exclude_tools": [],
             "confirm": [],
         },
     ]
-    # The definition holds the narrowing with sorted lists, never a URL.
+    # The definition holds the scope and the narrowing with sorted lists,
+    # never a URL.
     assert compiled.definition["tools"]["toolkits"] == [
         {
             "name": "github",
+            "scope": "personal",
+            "owner": "alice",
             "include_tools": ["create_issue", "search_issues"],
             "exclude_tools": [],
             "confirm": ["create_issue"],
         },
-        {"name": "web", "include_tools": None, "exclude_tools": [], "confirm": []},
-        {"name": "wiki", "include_tools": None, "exclude_tools": [], "confirm": []},
+        {
+            "name": "web",
+            "scope": "builtin",
+            "include_tools": None,
+            "exclude_tools": [],
+            "confirm": [],
+        },
+        {
+            "name": "wiki",
+            "scope": "instance",
+            "include_tools": None,
+            "exclude_tools": [],
+            "confirm": [],
+        },
     ]
     assert "example.com" not in json.dumps(compiled.config["dependencies"])
-    assert [(t.name, t.owner, t.host, t.builtin) for t in compiled.toolkits] == [
-        ("github", "alice", "github.example.com", False),
-        ("web", None, "search.parallel.ai", True),
-        ("wiki", "bob", "wiki.example.com", False),
+    assert [t.model_dump() for t in compiled.toolkits] == [
+        {
+            "name": "github",
+            "scope": "personal",
+            "owner": "alice",
+            "host": "github.example.com",
+            "builtin": False,
+        },
+        {
+            "name": "web",
+            "scope": "builtin",
+            "owner": None,
+            "host": "search.parallel.ai",
+            "builtin": True,
+        },
+        {
+            "name": "wiki",
+            "scope": "instance",
+            "owner": None,
+            "host": "wiki.example.com",
+            "builtin": False,
+        },
     ]
 
 
@@ -424,45 +551,69 @@ def test_toolkits_are_part_of_the_digest(toolkits) -> None:
     web = _with_toolkits(["web"])
     narrowed = _with_toolkits([{"name": "github", "include_tools": ["search_issues"]}])
     widened = _with_toolkits(["github"])
-    assert len({none.digest, web.digest, narrowed.digest, widened.digest}) == 4
+    instance = _with_toolkits(["github"], BOB)
+    assert (
+        len({none.digest, web.digest, narrowed.digest, widened.digest, instance.digest})
+        == 5
+    )
     assert "toolkits" not in none.config["dependencies"]
     assert none.definition["tools"]["toolkits"] == []
 
 
 @pytest.mark.parametrize(
-    ("principal", "allowed"),
-    [(ALICE, False), (BOB, True), (ROOT, True), (None, False)],
+    ("principal", "expected"),
+    [
+        (ALICE, ("personal", GITHUB_ID)),
+        (BOB, ("instance", INSTANCE_GITHUB_ID)),
+        # Admins no longer use another person's personal toolkit.
+        (ROOT, ("instance", INSTANCE_GITHUB_ID)),
+        (None, ("instance", INSTANCE_GITHUB_ID)),
+    ],
+    ids=["alice", "bob", "admin", "nobody"],
 )
-def test_an_unshared_toolkit_needs_its_owner_or_an_admin(
-    toolkits, principal, allowed
-) -> None:
-    if allowed:
-        assert _with_toolkits(["jira"], principal).config["dependencies"]["toolkits"]
-    else:
-        with pytest.raises(
-            ManifestError, match="toolkits: 'jira' belongs to bob and is not shared"
-        ):
-            _with_toolkits(["jira"], principal)
+def test_a_toolkit_name_resolves_for_the_applier(toolkits, principal, expected) -> None:
+    (marker,) = _with_toolkits(["github"], principal).config["dependencies"]["toolkits"]
+    assert (marker["scope"], marker["id"]) == (expected[0], str(expected[1]))
 
 
-def test_shared_and_builtin_toolkits_need_no_ownership(toolkits) -> None:
-    compiled = _with_toolkits(["wiki", "web"], None)
-    assert [m["name"] for m in compiled.config["dependencies"]["toolkits"]] == [
-        "wiki",
-        "web",
-    ]
+def test_a_toolkit_reference_may_pick_a_scope(toolkits) -> None:
+    (marker,) = _with_toolkits([{"name": "github", "scope": "instance"}]).config[
+        "dependencies"
+    ]["toolkits"]
+    assert (marker["scope"], marker["id"]) == ("instance", str(INSTANCE_GITHUB_ID))
+    (web,) = _with_toolkits([{"name": "web", "scope": "builtin"}]).config[
+        "dependencies"
+    ]["toolkits"]
+    assert web == {"id": "builtin:web", "name": "web", "scope": "builtin"}
+
+
+@pytest.mark.parametrize(
+    "principal", [ALICE, ROOT, None], ids=["alice", "admin", "nobody"]
+)
+def test_another_persons_toolkit_is_unknown(toolkits, principal) -> None:
+    with pytest.raises(ManifestError, match="toolkits: unknown toolkit 'jira'"):
+        _with_toolkits(["jira"], principal)
+    assert _with_toolkits(["jira"], BOB).toolkits[0].owner == "bob"
 
 
 @pytest.mark.parametrize(
     ("refs", "fragment"),
     [
-        (["nope"], "toolkits: unknown toolkit 'nope'"),
+        (["nope"], "toolkits: unknown toolkit 'nope';"),
+        (
+            [{"name": "wiki", "scope": "personal"}],
+            "toolkits: unknown toolkit 'wiki' (personal: alice)",
+        ),
+        (
+            [{"name": "web", "scope": "instance"}],
+            "toolkits: unknown toolkit 'web' (instance)",
+        ),
         (["github", {"name": "github"}], "toolkits: 'github' is listed twice"),
         ([{"name": "web", "confirm": ["query_web"]}], "'web' is built in and takes no"),
         ([{"name": "web", "include_tools": None}], "'web' is built in and takes no"),
         (
             [{"name": "github", "include_tools": ["list_repos"]}],
-            "toolkits: 'github' does not offer 'list_repos' \\(include_tools may only",
+            "toolkits: 'github' does not offer 'list_repos' (include_tools may only",
         ),
         (
             [{"name": "github", "include_tools": ["delete_repo"]}],
@@ -471,8 +622,9 @@ def test_shared_and_builtin_toolkits_need_no_ownership(toolkits) -> None:
     ],
 )
 def test_toolkit_refusals(toolkits, refs, fragment) -> None:
-    with pytest.raises(ManifestError, match=fragment):
+    with pytest.raises(ManifestError) as exc:
         _with_toolkits(refs)
+    assert fragment in exc.value.detail
 
 
 def test_a_manifest_may_add_exclusions_and_confirmations(toolkits) -> None:

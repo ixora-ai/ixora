@@ -13,9 +13,12 @@ the manifest against its own profile slots and the platform catalogs
   toolkit markers the load hook attaches (``skills``, ``toolkits``), and
   ``metadata.ixora`` stamps the version (manifest, digest, git source, model
   preference). agno projects that metadata onto the component row, which is
-  where the definition guard reads ``managed_by``.
+  where the definition guard reads ``managed_by``. ``id`` is the agent's id,
+  so the load hook knows it before agno sets it on the loaded agent.
 - ``definition`` — the canonical normalized manifest: instructions inlined,
-  tools merged with every tool's slot explicit, skills pinned to a version.
+  tools merged with every tool's slot explicit, skills pinned to a version,
+  and every skill and toolkit named with the scope (and, for a personal one,
+  the person) its name resolved to for the applier.
   It is stored beside the config as ``ixora_definition`` (not in
   ``metadata``, which agno copies into every session and run) and is what the
   next apply compares against.
@@ -49,6 +52,7 @@ from app.manifest.schema import (
     ManifestError,
     Profile,
     SkillRef,
+    SkillUse,
     ToolkitRef,
     ToolkitUse,
 )
@@ -97,8 +101,10 @@ class Compiled:
     # Profile slots in the manifest's order (``definition`` sorts its keys).
     slots: list[str]
     warnings: list[str] = field(default_factory=list)
-    # The toolkits the agent calls, in the manifest's order.
+    # The toolkits the agent calls and the skills it reads, in the manifest's
+    # order, with the scope each name resolved to.
     toolkits: list[ToolkitUse] = field(default_factory=list)
+    skills: list[SkillUse] = field(default_factory=list)
 
 
 def canonical_json(value: Any) -> str:
@@ -135,31 +141,56 @@ def _validate_knowledge(name: str) -> None:
         )
 
 
-def _resolve_skills(refs: list[str | SkillRef]) -> list[dict[str, Any]]:
-    """Resolve skill references to stored ``{id, name, version}`` markers.
+def _scoped(scope: str, owner: str | None) -> dict[str, Any]:
+    """``{"scope"}``, with ``"owner"`` for a personal item."""
+    return {"scope": scope, **({"owner": owner} if scope == "personal" else {})}
 
-    Every skill on the instance is visible to every applier. A bare name
-    resolves to its latest version and is pinned, so the agent keeps that
-    version until a later apply moves it.
+
+def _where(scope: str | None, person: str | None) -> str:
+    """`` (personal: alice)``, `` (instance)``; ``""`` for no scope."""
+    if scope is None:
+        return ""
+    return f" ({scope}: {person})" if scope == "personal" else f" ({scope})"
+
+
+def _resolve_skills(
+    refs: list[str | SkillRef], principal: Principal | None
+) -> tuple[list[dict[str, Any]], list[SkillUse]]:
+    """Resolve skill references to stored ``{id, name, version}`` markers and
+    the scope each resolved to.
+
+    A name resolves for the applier: their personal skill, else the instance
+    one, else the builtin one, or only the reference's ``scope`` (without a
+    principal: instance and builtin only). A bare name is pinned to its latest
+    version, so the agent keeps that version until a later apply moves it.
     """
     if not refs:
-        return []
+        return [], []
     from skills.router import get_skills_store
 
     store = get_skills_store()
+    person = None if principal is None else principal.name
     markers: list[dict[str, Any]] = []
+    uses: list[SkillUse] = []
     for ref in refs:
         if isinstance(ref, SkillRef) and ref.path:
             raise ManifestError(
                 f"skills: unresolved path {ref.path!r}; the CLI pushes it with "
                 "`ixora agents skills push` and sends the name instead."
             )
-        name, version = (ref, None) if isinstance(ref, str) else (ref.name, ref.version)
-        record = store.get(str(name), version=version)
+        ref = SkillRef(name=ref) if isinstance(ref, str) else ref
+        name = str(ref.name)
+        found = store.resolve(name, person=person, scope=ref.scope)
+        record = (
+            None
+            if found is None
+            else store.get(name, scope=found[0], owner=found[1], version=ref.version)
+        )
         if record is None:
-            pin = f" version {version}" if version is not None else ""
+            pin = f" version {ref.version}" if ref.version is not None else ""
+            where = _where(*found) if found else _where(ref.scope, person)
             raise ManifestError(
-                f"skills: unknown skill {name!r}{pin}; push it with "
+                f"skills: unknown skill {name!r}{pin}{where}; push it with "
                 "`ixora agents skills push <dir>` or check `ixora agents skills list`."
             )
         if any(m["name"] == record.name for m in markers):
@@ -167,7 +198,15 @@ def _resolve_skills(refs: list[str | SkillRef]) -> list[dict[str, Any]]:
         markers.append(
             {"id": record.id, "name": record.name, "version": record.version}
         )
-    return markers
+        uses.append(
+            SkillUse(
+                name=record.name,
+                scope=record.scope,
+                owner=record.owner,
+                version=record.version,
+            )
+        )
+    return markers, uses
 
 
 def _resolve_toolkits(
@@ -176,20 +215,20 @@ def _resolve_toolkits(
     """Resolve toolkit references to ``dependencies.toolkits`` markers and
     what each sends where.
 
-    The applier may use a toolkit they own, a shared one, or any as an admin
-    (without a principal: shared and built-in ones only). A reference only
-    narrows: its ``include_tools`` stay within the toolkit's. The marker holds
-    the narrowing alone, never the URL or credentials.
+    A name resolves for the applier: their personal toolkit, else the
+    instance one, else ``web``, or only the reference's ``scope`` (without a
+    principal: instance and ``web`` only). Nobody else's personal toolkit is
+    ever a candidate. A reference only narrows: its ``include_tools`` stay
+    within the toolkit's. The marker holds the toolkit's id, scope, and (for
+    a personal one) owner, and the narrowing — never the URL or credentials.
     """
     if not refs:
         return [], []
     from toolkits.service import (
         WEB,
         WEB_ID,
-        WEB_TOOLKIT,
         ToolkitNotFound,
         get_toolkits_service,
-        usable,
     )
 
     service = get_toolkits_service()
@@ -199,31 +238,31 @@ def _resolve_toolkits(
         ref = ToolkitRef(name=ref) if isinstance(ref, str) else ref
         if any(m["name"] == ref.name for m in markers):
             raise ManifestError(f"toolkits: {ref.name!r} is listed twice.")
-        if ref.name == WEB:
-            if ref.model_fields_set - {"name"}:
+        try:
+            toolkit = service.get(principal, ref.name, scope=ref.scope)
+        except ToolkitNotFound:
+            raise ManifestError(
+                f"toolkits: unknown toolkit {ref.name!r}"
+                f"{_where(ref.scope, None if principal is None else principal.name)}; "
+                "add it with `ixora toolkits add` "
+                "or check `ixora toolkits list`."
+            ) from None
+        scoped = _scoped(toolkit.scope, toolkit.owner)
+        use = ToolkitUse(
+            name=ref.name,
+            scope=toolkit.scope,
+            owner=toolkit.owner,
+            host=toolkit.host,
+            builtin=toolkit.builtin,
+        )
+        if ref.name == WEB and toolkit.builtin:
+            if ref.model_fields_set - {"name", "scope"}:
                 raise ManifestError(
                     f"toolkits: {WEB!r} is built in and takes no options."
                 )
-            markers.append({"id": WEB_ID, "name": WEB})
-            uses.append(
-                ToolkitUse(name=WEB, owner=None, host=WEB_TOOLKIT.host, builtin=True)
-            )
+            markers.append({"id": WEB_ID, "name": WEB, **scoped})
+            uses.append(use)
             continue
-        try:
-            toolkit = service.get(ref.name)
-        except ToolkitNotFound:
-            raise ManifestError(
-                f"toolkits: unknown toolkit {ref.name!r}; add it with `ixora "
-                "toolkits add` or check `ixora toolkits list`."
-            ) from None
-        if not usable(
-            toolkit,
-            None if principal is None else principal.name,
-            principal is not None and principal.is_admin,
-        ):
-            raise ManifestError(
-                f"toolkits: {ref.name!r} belongs to {toolkit.owner} and is not shared."
-            )
         for tool in ref.include_tools or []:
             if (
                 toolkit.include_tools is not None and tool not in toolkit.include_tools
@@ -236,16 +275,13 @@ def _resolve_toolkits(
             {
                 "id": str(toolkit.id),
                 "name": ref.name,
+                **scoped,
                 "include_tools": ref.include_tools,
                 "exclude_tools": ref.exclude_tools,
                 "confirm": ref.confirm,
             }
         )
-        uses.append(
-            ToolkitUse(
-                name=ref.name, owner=toolkit.owner, host=toolkit.host, builtin=False
-            )
-        )
+        uses.append(use)
     return markers, uses
 
 
@@ -382,7 +418,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     _validate_toolsets(toolsets)
     if manifest.knowledge:
         _validate_knowledge(manifest.knowledge)
-    skills = _resolve_skills(manifest.skills)
+    skills, skill_uses = _resolve_skills(manifest.skills, principal)
     toolkits, toolkit_uses = _resolve_toolkits(manifest.tools.toolkits, principal)
     known, overrides = _split_options(manifest.options, manifest.learning)
     if "ixora" in manifest.metadata:
@@ -406,6 +442,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                     "toolkits": [
                         {
                             "name": t["name"],
+                            **_scoped(t["scope"], t.get("owner")),
                             "include_tools": (
                                 None
                                 if t.get("include_tools") is None
@@ -418,7 +455,12 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                     ],
                 },
                 "skills": [
-                    {"name": s["name"], "version": s["version"]} for s in skills
+                    {
+                        "name": use.name,
+                        "version": use.version,
+                        **_scoped(use.scope, use.owner),
+                    }
+                    for use in skill_uses
                 ],
                 "knowledge": manifest.knowledge,
                 "learning": manifest.learning,
@@ -476,6 +518,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         config_overrides=overrides,
     )
     config = _resolve_db_in_config(config, get_postgres_db(), None)
+    config["id"] = manifest.id
     if manifest.knowledge:
         config["knowledge"] = {"name": manifest.knowledge}
     config[DEFINITION_KEY] = definition
@@ -487,4 +530,5 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         slots=list(profiles),
         warnings=warnings,
         toolkits=toolkit_uses,
+        skills=skill_uses,
     )

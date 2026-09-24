@@ -262,6 +262,7 @@ def test_apply_creates_the_folder_agent(client, db) -> None:
         "suggested_requires": {},
         "references": [],
         "toolkits": [],
+        "skills": [],
     }
     kwargs = db.create_component_with_config.call_args.kwargs
     assert kwargs["component_id"] == "order-holds"
@@ -352,7 +353,7 @@ def test_a_refusal_names_the_owner(client, db, callers: Callers) -> None:
     _call_as(client, callers, EVE)
     resp = client.post("/manifests:apply", json=load_bundle(ORDER_HOLDS_DIR))
     assert resp.json() == {
-        "detail": "order-holds is owned by adam: only adam or an admin may change it",
+        "detail": "order-holds is owned by adam: only its owner or an admin may change it",
         "error_id": "not_agent_owner",
     }
 
@@ -366,6 +367,101 @@ def test_diff_answers_like_apply_without_writing(client, db) -> None:
     assert body["bind_command"] == "ixora agents bind order-holds <connection>"
     db.create_component_with_config.assert_not_called()
     db.upsert_config.assert_not_called()
+
+
+def test_diff_names_the_scope_each_skill_and_toolkit_resolved_to(
+    client, db, callers: Callers, monkeypatch
+) -> None:
+    """adam has his own ``ops`` skill and ``github`` toolkit; eve gets the
+    instance ones."""
+    from datetime import UTC, datetime
+
+    from skills.store import SkillRecord
+    from toolkits.service import WEB_TOOLKIT
+
+    def skill(scope: str, owner: str | None, version: int) -> SkillRecord:
+        return SkillRecord(
+            id=f"{scope}-{version}",
+            name="ops",
+            version=version,
+            scope=scope,  # type: ignore[arg-type]
+            owner=owner,
+            description="d",
+            instructions="i",
+            frontmatter={},
+            files={"SKILL.md": "x"},
+            content_hash="h",
+            created_at=datetime(2026, 9, 24, tzinfo=UTC),
+        )
+
+    skills = {("personal", "adam"): skill("personal", "adam", 2)}
+    skills[("instance", None)] = skill("instance", None, 1)
+
+    class Store:
+        def resolve(self, name, *, person, scope=None):
+            for key in (("personal", person), ("instance", None)):
+                if scope in (None, key[0]) and key in skills:
+                    return key
+            return None
+
+        def get(self, name, *, scope, owner=None, version=None):
+            return skills.get((scope, owner))
+
+    def toolkit(scope: str, owner: str | None, host: str) -> Any:
+        return replace(
+            WEB_TOOLKIT,
+            id=uuid4(),
+            name="github",
+            scope=scope,
+            owner=owner,
+            builtin=False,
+            host=host,
+        )
+
+    class Toolkits:
+        def get(self, principal, name, *, scope=None):
+            if name == "web":
+                return WEB_TOOLKIT
+            if principal.name == "adam" and scope in (None, "personal"):
+                return toolkit("personal", "adam", "api.githubcopilot.com")
+            return toolkit("instance", None, "ghe.acmedev.example.com")
+
+    monkeypatch.setattr("skills.router.get_skills_store", Store)
+    monkeypatch.setattr("toolkits.service.get_toolkits_service", Toolkits)
+    body = load_bundle(ORDER_HOLDS_FILE)
+    body["manifest"]["skills"] = ["ops"]
+    body["manifest"]["tools"]["toolkits"] = ["github", "web"]
+
+    adam = client.post("/manifests:diff", json=body).json()
+    assert adam["skills"] == [
+        {"name": "ops", "scope": "personal", "owner": "adam", "version": 2}
+    ]
+    assert adam["toolkits"] == [
+        {
+            "name": "github",
+            "scope": "personal",
+            "owner": "adam",
+            "host": "api.githubcopilot.com",
+            "builtin": False,
+        },
+        {
+            "name": "web",
+            "scope": "builtin",
+            "owner": None,
+            "host": "search.parallel.ai",
+            "builtin": True,
+        },
+    ]
+
+    _call_as(client, callers, EVE)
+    eve = client.post("/manifests:diff", json=body).json()
+    assert eve["skills"] == [
+        {"name": "ops", "scope": "instance", "owner": None, "version": 1}
+    ]
+    assert [(t["scope"], t["owner"], t["host"]) for t in eve["toolkits"]] == [
+        ("instance", None, "ghe.acmedev.example.com"),
+        ("builtin", None, "search.parallel.ai"),
+    ]
 
 
 def test_reapply_of_the_same_definition_is_unchanged(client, db, wiring) -> None:

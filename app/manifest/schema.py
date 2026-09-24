@@ -40,6 +40,8 @@ from runtime.authority import Finding
 API_VERSION: Literal["ixora/v2"] = "ixora/v2"
 
 SlotName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+# Where a skill or toolkit lives; a bare name resolves personal → instance → builtin.
+Scope = Literal["personal", "instance", "builtin"]
 
 
 class ManifestError(ValueError):
@@ -67,6 +69,13 @@ class SkillRef(_Strict):
     reference to ``{name, version}`` before sending the bundle."""
 
     name: str | None = Field(default=None, description="Skill name in the store.")
+    scope: Scope | None = Field(
+        default=None,
+        description=(
+            "Only this scope. Default: the applier's personal skill, else the "
+            "instance one, else the builtin one."
+        ),
+    )
     version: int | None = Field(default=None, description="Pin a version.")
     path: str | None = Field(
         default=None, description="Local skill folder the CLI pushes first."
@@ -86,6 +95,13 @@ class ToolkitRef(_Strict):
     stored toolkit offers; its URL and credentials are never the manifest's."""
 
     name: str = Field(description="Toolkit name (see `ixora toolkits list`).")
+    scope: Scope | None = Field(
+        default=None,
+        description=(
+            "Only this scope. Default: the applier's personal toolkit, else the "
+            "instance one, else the builtin one."
+        ),
+    )
     include_tools: list[str] | None = Field(
         default=None,
         description="Only these of the toolkit's tools (narrows its include_tools).",
@@ -208,7 +224,8 @@ class AgentManifest(_Strict):
         default_factory=list,
         description=(
             "Platform skills: a name (its latest version), {name, version} "
-            "to pin, or {path} for the CLI to push."
+            "to pin, {name, scope} to pick a scope, or {path} for the CLI to "
+            "push."
         ),
     )
     knowledge: str | None = Field(
@@ -305,9 +322,19 @@ class ToolkitUse(BaseModel):
     """A toolkit the agent calls: every call sends data to ``host``."""
 
     name: str
-    owner: str | None = Field(description="null for a built-in toolkit")
+    scope: Scope = Field(description="The scope the name resolved to")
+    owner: str | None = Field(description="The person, for a personal toolkit")
     host: str
     builtin: bool
+
+
+class SkillUse(BaseModel):
+    """A skill the agent reads, pinned to one version."""
+
+    name: str
+    scope: Scope = Field(description="The scope the name resolved to")
+    owner: str | None = Field(description="The person, for a personal skill")
+    version: int
 
 
 class ApplyResult(BaseModel):
@@ -362,6 +389,12 @@ class ApplyResult(BaseModel):
         description=(
             "The toolkits of the definition that runs (a diff's would-be one): "
             "each sends data to its host, outside this instance."
+        )
+    )
+    skills: list[SkillUse] = Field(
+        description=(
+            "The skills of the definition that runs (a diff's would-be one), "
+            "each with the scope its name resolved to for the applier."
         )
     )
 

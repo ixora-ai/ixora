@@ -37,7 +37,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.schema import CreateColumn, CreateIndex, CreateSchema
 
 SCHEMA = "ixora"
@@ -226,7 +226,20 @@ toolkits = Table(
     "toolkits",
     ixora_metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
-    Column("name", Text, nullable=False, unique=True),
+    # Unique per scope: once among instance toolkits, once per owner among
+    # personal ones (the partial indexes below).
+    Column("name", Text, nullable=False),
+    # ``instance``: admins write it, everyone uses it. ``personal``: its owner's.
+    Column(
+        "scope",
+        Text,
+        CheckConstraint(
+            "scope IN ('instance', 'personal')", name="toolkits_scope_check"
+        ),
+        nullable=False,
+        server_default="personal",
+    ),
+    # The personal toolkit's owner; for an instance toolkit, who added it.
     Column("owner_id", ForeignKey(principals.c.id), nullable=False),
     Column("url", Text, nullable=False),
     Column("transport", Text, nullable=False, server_default="streamable-http"),
@@ -237,7 +250,6 @@ toolkits = Table(
     # NULL = the tools keep the server's names.
     Column("tool_name_prefix", Text),
     Column("timeout_seconds", Integer, nullable=False, server_default=text("30")),
-    Column("shared", Boolean, nullable=False, server_default=false()),
     # The values are vault secrets (kind ``toolkit.header``).
     Column("header_names", ARRAY(Text), nullable=False, server_default=text("'{}'")),
     _created_at(),
@@ -245,6 +257,21 @@ toolkits = Table(
     CheckConstraint(
         "transport IN ('streamable-http', 'sse')", name="toolkits_transport_check"
     ),
+)
+
+toolkits_instance_name = Index(
+    "toolkits_instance_name_key",
+    toolkits.c.name,
+    unique=True,
+    postgresql_where=toolkits.c.scope == "instance",
+)
+
+toolkits_personal_name = Index(
+    "toolkits_personal_name_key",
+    toolkits.c.owner_id,
+    toolkits.c.name,
+    unique=True,
+    postgresql_where=toolkits.c.scope == "personal",
 )
 
 agent_wiring = Table(
@@ -267,8 +294,13 @@ _LATE_COLUMNS = (
     principals.c.activated_at,
     principals.c.created_by,
     vault_audit.c.via,
+    toolkits.c.scope,
 )
-_LATE_INDEXES = (connections_owner_default,)
+_LATE_INDEXES = (
+    connections_owner_default,
+    toolkits_instance_name,
+    toolkits_personal_name,
+)
 
 
 def ensure_ixora_tables(engine: Engine) -> None:
@@ -276,7 +308,8 @@ def ensure_ixora_tables(engine: Engine) -> None:
     then add the late columns and indexes an older database lacks.
 
     ``access_tokens`` held the ``ixp_`` bearers that ``sign_in_keys`` replace;
-    it is dropped (the branch that created it never shipped).
+    it is dropped (the branch that created it never shipped). Toolkits from
+    before scopes move to them (:func:`_scope_toolkits`).
     """
     with engine.begin() as conn:
         conn.execute(CreateSchema(SCHEMA, if_not_exists=True))
@@ -291,5 +324,30 @@ def ensure_ixora_tables(engine: Engine) -> None:
                     f"ADD COLUMN IF NOT EXISTS {spec}"
                 )
             )
+        _scope_toolkits(conn)
         for index in _LATE_INDEXES:
             conn.execute(CreateIndex(index, if_not_exists=True))
+
+
+def _scope_toolkits(conn: Connection) -> None:
+    """Toolkits from before scopes had a ``shared`` flag and one name per
+    instance: a shared toolkit becomes an instance toolkit (``owner_id`` keeps
+    who added it), every other one its owner's personal toolkit (the late
+    column's default). Runs after the late columns: their ``ALTER TABLE`` locks
+    the table, so a concurrent boot waits and then finds ``shared`` gone."""
+    shared = conn.execute(
+        text(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = :schema "
+            "AND table_name = 'toolkits' AND column_name = 'shared'"
+        ),
+        {"schema": SCHEMA},
+    ).first()
+    if shared is None:
+        return
+    conn.execute(text(f"UPDATE {SCHEMA}.toolkits SET scope = 'instance' WHERE shared"))
+    conn.execute(text(f"ALTER TABLE {SCHEMA}.toolkits DROP COLUMN shared"))
+    conn.execute(
+        text(
+            f"ALTER TABLE {SCHEMA}.toolkits DROP CONSTRAINT IF EXISTS toolkits_name_key"
+        )
+    )

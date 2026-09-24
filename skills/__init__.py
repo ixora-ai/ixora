@@ -1,9 +1,7 @@
-"""Platform skills: a versioned, instance-wide store for SKILL.md bundles."""
+"""Platform skills: a versioned store for SKILL.md bundles, in scopes."""
 
 from skills.router import get_skills_store, skills_router
 from skills.store import (
-    SkillNameReservedError,
-    SkillNameTakenError,
     SkillParseError,
     SkillRecord,
     SkillSecretError,
@@ -14,8 +12,6 @@ from skills.store import (
 )
 
 __all__ = [
-    "SkillNameReservedError",
-    "SkillNameTakenError",
     "SkillParseError",
     "SkillRecord",
     "SkillSecretError",

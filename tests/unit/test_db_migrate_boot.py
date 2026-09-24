@@ -145,7 +145,7 @@ def test_contents_db_is_migrated_as_knowledge(
 
 
 def test_skills_table_is_migrated_at_boot(patched, monkeypatch) -> None:
-    """The one-time skills upgrade (one owner per name, the per-name unique
+    """The one-time skills upgrade (rows to scopes, the per-namespace unique
     index) runs here, under the boot lock, not each time a store is built."""
     import db.migrate as migrate
     import skills.store

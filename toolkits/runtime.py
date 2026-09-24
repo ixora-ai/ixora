@@ -8,13 +8,22 @@ in ``app._agent_load`` calls it). Each stored toolkit becomes a fresh
 the per-run sessions its header provider opened, when the run ends
 (``disconnect_mcp_tools``). ``builtin:web`` becomes the web provider's tools.
 
+A personal toolkit attaches only while its owner is enabled and applied the
+config the agent was built from; an instance toolkit and ``web`` always
+attach.
+
 Before connecting, :class:`IxoraMCPTools` checks the URL again
-(:func:`toolkits.ssrf.check_url`, private addresses only for an admin's
-toolkit) and reveals the owner's header values once. A refusal raises from
-``connect``; agno logs it and the run goes on without the toolkit. The values
-are cached on the instance for its one run: every session it opens (the
-handshake and agno's per-run sessions) sends them to the same checked URL.
-Loading an agent never connects, so a listing never reveals a value.
+(:func:`toolkits.ssrf.check_url`, private addresses only for an instance
+toolkit or an enabled admin's own) and reveals the header values once. A
+refusal raises from ``connect``; agno logs it and the run goes on without the
+toolkit. The values are cached on the instance for its one run: every session
+it opens (the handshake and agno's per-run sessions) sends them to the same
+checked URL. Loading an agent never connects, so a listing never reveals a
+value.
+
+The reveal happens in ``connect``, which agno calls with no run context
+(``connect_mcp_tools``), and the handshake needs the values, so its vault
+audit row names the agent but not the run.
 """
 
 from __future__ import annotations
@@ -28,10 +37,10 @@ from uuid import UUID
 from agno.tools.mcp import MCPTools
 
 from toolkits.service import (
+    PERSONAL,
     WEB_ID,
     StoredToolkit,
     get_toolkits_service,
-    usable,
 )
 from toolkits.ssrf import check_url
 
@@ -55,7 +64,7 @@ class IxoraMCPTools(MCPTools):
         headers: HeaderSource | None,
     ) -> None:
         toolkit = stored.toolkit
-        self._allow_private = stored.owner_is_admin
+        self._allow_private = stored.allow_private
         self._headers = headers
         self._header_values: dict[str, str] | None = None
         super().__init__(
@@ -73,7 +82,7 @@ class IxoraMCPTools(MCPTools):
     def _provide_headers(
         self, run_context: Any = None, agent: Any = None
     ) -> dict[str, str]:
-        """agno's ``header_provider``: the owner's values, revealed once."""
+        """agno's ``header_provider``: the stored values, revealed once."""
         if self._header_values is None:
             assert self._headers is not None
             self._header_values = self._headers(getattr(run_context, "run_id", None))
@@ -119,7 +128,7 @@ def _build(
         logger.warning("Agent %r: toolkit %r no longer exists; skipped", agent_id, name)
         return []
     toolkit = stored.toolkit
-    if stored.owner_disabled:
+    if stored.suspended:
         # As a binding on a disabled owner's connection refuses: the owner's
         # credential is not lent while they are disabled.
         logger.warning(
@@ -129,15 +138,14 @@ def _build(
             toolkit.owner,
         )
         return []
-    admin = applied_by is not None and service.is_admin(applied_by)
-    if not usable(toolkit, applied_by, admin):
+    if toolkit.scope == PERSONAL and toolkit.owner != applied_by:
         logger.warning(
-            "Agent %r: toolkit %r belongs to %s, is not shared, and %s may not "
-            "use it; skipped",
+            "Agent %r: toolkit %r is %s's personal toolkit and the config was "
+            "applied by %s; skipped",
             agent_id,
             toolkit.name,
             toolkit.owner,
-            applied_by or "no applier",
+            applied_by or "no one",
         )
         return []
 
@@ -166,8 +174,9 @@ def toolkits_for_refs(
     refs: list[dict[str, Any]], *, applied_by: str | None, agent_id: str | None
 ) -> list[Any]:
     """The tools of every toolkit in a compiled ``dependencies.toolkits``
-    marker that ``applied_by`` may still use and whose owner is enabled; a
-    failing entry is logged and skipped."""
+    marker that still exists: instance toolkits, ``web``, and ``applied_by``'s
+    own personal toolkits while they are enabled. A failing entry is logged
+    and skipped."""
     tools: list[Any] = []
     for entry in refs:
         try:

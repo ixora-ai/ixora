@@ -5,9 +5,10 @@ column added after a table's first release is added by an idempotent
 ``ALTER TABLE … ADD COLUMN IF NOT EXISTS`` (and its index by ``CREATE INDEX IF
 NOT EXISTS``). Here the test database is put back into the older shape — no
 ``agent_bindings.surface``, no ``connections.is_default``, none of the
-principals' sign-in columns, and the ``access_tokens`` table sign-in keys
-replaced — with rows in it, and boot's call must bring it current without
-losing them.
+principals' sign-in columns, the ``access_tokens`` table sign-in keys
+replaced, and toolkits with a ``shared`` flag and one name per instance
+instead of scopes — with rows in it, and boot's call must bring it current
+without losing them.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from db.tables import (
     connections,
     ensure_ixora_tables,
     principals,
+    toolkits,
     vault_secrets,
 )
 
@@ -109,3 +111,85 @@ def test_late_columns_are_added_in_place(older_schema: Engine) -> None:
     ]
     assert (index["column_names"], index["unique"]) == (["owner_id"], True)
     assert "is_default" in str(index["dialect_options"]["postgresql_where"])
+
+
+@pytest.fixture
+def unscoped_toolkits(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
+    """``ixora.toolkits`` as the first toolkits build created it: a ``shared``
+    flag and a name unique on the instance; alice's toolkit and a shared one
+    an admin added."""
+    alice, admin = uuid4(), uuid4()
+    with test_engine.begin() as tx:
+        tx.execute(insert(principals).values(id=alice, name="alice", role="member"))
+        tx.execute(insert(principals).values(id=admin, name="admin", role="admin"))
+        # Drops the partial unique indexes and the check with it.
+        tx.execute(text("ALTER TABLE ixora.toolkits DROP COLUMN scope"))
+        tx.execute(
+            text(
+                "ALTER TABLE ixora.toolkits "
+                "ADD COLUMN shared BOOLEAN NOT NULL DEFAULT false, "
+                "ADD CONSTRAINT toolkits_name_key UNIQUE (name)"
+            )
+        )
+        for name, owner, shared in (("github", alice, False), ("wiki", admin, True)):
+            tx.execute(
+                text(
+                    "INSERT INTO ixora.toolkits (id, name, owner_id, url, shared) "
+                    "VALUES (:id, :name, :owner, :url, :shared)"
+                ),
+                {
+                    "id": uuid4(),
+                    "name": name,
+                    "owner": owner,
+                    "url": f"https://{name}.acmedev.example.com/mcp",
+                    "shared": shared,
+                },
+            )
+    try:
+        yield test_engine
+    finally:
+        ensure_ixora_tables(test_engine)  # never leave the shared schema behind
+
+
+def test_toolkits_move_to_scopes(unscoped_toolkits: Engine) -> None:
+    ensure_ixora_tables(unscoped_toolkits)
+    ensure_ixora_tables(unscoped_toolkits)  # idempotent
+
+    columns = _columns(unscoped_toolkits, "toolkits")
+    assert "scope" in columns and "shared" not in columns
+    with unscoped_toolkits.connect() as db:
+        rows = db.execute(
+            select(toolkits.c.name, toolkits.c.scope, principals.c.name)
+            .join(principals, toolkits.c.owner_id == principals.c.id)
+            .order_by(toolkits.c.name)
+        ).all()
+    # A shared toolkit is an instance one; owner_id keeps who added it.
+    assert [tuple(r) for r in rows] == [
+        ("github", "personal", "alice"),
+        ("wiki", "instance", "admin"),
+    ]
+    inspector = inspect(unscoped_toolkits)
+    assert "toolkits_name_key" not in {
+        c["name"] for c in inspector.get_unique_constraints("toolkits", schema="ixora")
+    }
+    indexes = {i["name"]: i for i in inspector.get_indexes("toolkits", schema="ixora")}
+    assert indexes["toolkits_instance_name_key"]["column_names"] == ["name"]
+    assert indexes["toolkits_personal_name_key"]["column_names"] == [
+        "owner_id",
+        "name",
+    ]
+
+    # Names are unique per scope now: alice may have her own wiki.
+    with unscoped_toolkits.begin() as db:
+        [alice] = db.execute(
+            select(principals.c.id).where(principals.c.name == "alice")
+        ).scalars()
+        db.execute(
+            insert(toolkits).values(
+                id=uuid4(),
+                name="wiki",
+                scope="personal",
+                owner_id=alice,
+                url="https://mywiki.acmedev.example.com/mcp",
+            )
+        )

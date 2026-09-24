@@ -1,32 +1,40 @@
 """Toolkits: external MCP servers stored on the instance, like ``claude mcp add``.
 
 A toolkit is a URL, a transport, tool filters, and the names of the HTTP
-headers sent to the server. Its name is unique on the instance and it has one
-owner, the principal who added it (a service account adds for its person).
-Everyone sees every definition; nobody sees a header value.
+headers sent to the server. It lives in one scope:
+
+- ``personal``: its owner's (the principal who added it; a service account
+  adds for its person). Only the owner and admins see it, URL included.
+- ``instance``: added by an admin (``owner_id`` records who, returned as
+  ``added_by``); everyone sees and may use it.
+- ``builtin``: ``web``, the Parallel web search provider
+  (:mod:`agents.utils.web_context`). Its name is reserved.
+
+A name is unique within its scope: once among instance toolkits, once per
+person among personal ones. A bare name resolves for a person to their
+personal toolkit, then the instance one, then ``web``. Nobody sees a header
+value.
 
 Header values are vault secrets of kind ``toolkit.header``, owned by the
-toolkit's owner, named ``<toolkit id>/<header name, lower case>``, and bound to
-the toolkit id, the header name, and the URL. They are revealed with those
-fields rebuilt from the toolkit row, so a row moved to another URL outside
-ixora fails to decrypt instead of sending the credential there.
+toolkit row's ``owner_id``, named ``<toolkit id>/<header name, lower case>``,
+and bound to the toolkit id, the header name, and the URL. They are revealed
+with those fields rebuilt from the toolkit row, so a row moved to another URL
+outside ixora fails to decrypt instead of sending the credential there.
 
 Rules:
 
-- Anyone adds a toolkit and owns it; with ``IXORA_MEMBER_TOOLKITS`` off only
-  admins add. Only an admin sets ``shared``.
-- The owner or an admin updates or removes it.
-- An agent may use a toolkit its applier owns, a shared one, or any when the
-  applier is an admin. Every run sends the owner's header values, whoever
-  calls: sharing a toolkit lends its credential.
-- A disabled owner's toolkit does not run: its values are never revealed,
-  agents leave it out, and ``test`` refuses, as a binding on a disabled
-  owner's connection refuses.
+- Anyone adds a personal toolkit (with ``IXORA_MEMBER_TOOLKITS`` off, only
+  admins); only its owner updates it, the owner or an admin removes it. Admins
+  add, update and remove instance toolkits.
+- An agent may use its applier's personal toolkits, instance toolkits, and
+  ``web``. Every run sends the toolkit's stored header values, whoever calls:
+  a personal toolkit lends its owner's credential to the agents they apply.
+- A disabled owner's personal toolkit does not run: its values are never
+  revealed, agents leave it out, and ``test`` refuses, as a binding on a
+  disabled owner's connection refuses. An instance toolkit does not depend on
+  who added it.
 - The URL passes :func:`toolkits.ssrf.check_url`, with private addresses
-  allowed only when the toolkit's owner is an admin.
-
-``web`` is built in: the Parallel web search provider
-(:mod:`agents.utils.web_context`). Its name is reserved.
+  allowed for an instance toolkit and for an enabled admin's personal one.
 """
 
 from __future__ import annotations
@@ -58,6 +66,11 @@ if TYPE_CHECKING:
     from toolkits.runtime import IxoraMCPTools
 
 HEADER_KIND = "toolkit.header"
+PERSONAL = "personal"
+INSTANCE = "instance"
+BUILTIN = "builtin"
+# Most specific first: the order a bare name resolves in.
+SCOPES: tuple[str, ...] = (PERSONAL, INSTANCE, BUILTIN)
 WEB = "web"
 WEB_ID = "builtin:web"
 WEB_URL = "https://search.parallel.ai/mcp"
@@ -94,13 +107,22 @@ class ToolkitNotFound(ToolkitsError):
     """No toolkit has that name (404)."""
 
 
-class ToolkitNameTaken(ToolkitsError):
-    """Another toolkit has that name (409, ``owner``)."""
+class OwnerNeedsPersonal(ToolkitsError, ValueError):
+    """``owner`` names a person's personal toolkit; it goes with no scope or
+    ``personal`` (422 ``invalid_request``)."""
 
-    def __init__(self, name: str, owner: str | None) -> None:
+    def __init__(self) -> None:
+        super().__init__("owner applies to scope=personal only")
+
+
+class ToolkitNameTaken(ToolkitsError):
+    """The scope already has a toolkit of that name (409, ``owner``)."""
+
+    def __init__(self, name: str, scope: str, owner: str | None) -> None:
         self.owner = owner
         super().__init__(
-            f"Toolkit '{name}' belongs to {owner or 'someone else'}; choose another name."
+            f"Toolkit '{name}' ({scope_label(scope, owner)}) already exists; "
+            "choose another name."
         )
 
 
@@ -113,11 +135,12 @@ class ToolkitBuiltin(ToolkitsError):
 
 
 class NotToolkitOwner(ToolkitsError, PermissionError):
-    """Only the owner or an admin may do that (403)."""
+    """Only a personal toolkit's owner may do that (403)."""
 
 
 class AdminRequired(ToolkitsError, PermissionError):
-    """Sharing a toolkit needs an admin (403)."""
+    """An instance toolkit's writes, another person's toolkits, and every
+    person's list need an admin (403)."""
 
 
 class MemberToolkitsDisabled(ToolkitsError, PermissionError):
@@ -156,11 +179,15 @@ class ToolkitOwnerDisabled(ToolkitsError):
 
 @dataclass(frozen=True)
 class Toolkit:
-    """A toolkit as anyone may see it: never a header value."""
+    """A toolkit as its readers see it: never a header value."""
 
     id: UUID | None
     name: str
+    scope: str
+    # The person whose personal toolkit it is; ``None`` in the other scopes.
     owner: str | None
+    # Who added an instance toolkit; ``None`` in the other scopes.
+    added_by: str | None
     builtin: bool
     url: str
     host: str
@@ -170,16 +197,22 @@ class Toolkit:
     confirm: list[str]
     tool_name_prefix: str | None
     timeout_seconds: int | None
-    shared: bool
     header_names: list[str]
     created_at: datetime | None
     updated_at: datetime | None
+
+    @property
+    def label(self) -> str:
+        """``'github' (personal: alice)``, ``'github' (instance)``, ``'web' (builtin)``."""
+        return f"'{self.name}' ({scope_label(self.scope, self.owner)})"
 
 
 WEB_TOOLKIT = Toolkit(
     id=None,
     name=WEB,
+    scope=BUILTIN,
     owner=None,
+    added_by=None,
     builtin=True,
     url=WEB_URL,
     host=urlsplit(WEB_URL).hostname or "",
@@ -189,7 +222,6 @@ WEB_TOOLKIT = Toolkit(
     confirm=[],
     tool_name_prefix=None,
     timeout_seconds=None,
-    shared=True,
     header_names=[],
     created_at=None,
     updated_at=None,
@@ -198,15 +230,24 @@ WEB_TOOLKIT = Toolkit(
 
 @dataclass(frozen=True)
 class StoredToolkit:
-    """A stored toolkit with what a check or a run needs about its owner."""
+    """A stored toolkit with what a check or a run needs about its owner (for
+    an instance toolkit, who added it)."""
 
     toolkit: Toolkit
     owner_id: UUID
-    # Whether the owner is currently an enabled admin: private URLs are allowed
-    # for an admin's toolkit.
+    # Whether the owner is currently an enabled admin.
     owner_is_admin: bool
-    # A disabled owner's toolkit does not run.
     owner_disabled: bool
+
+    @property
+    def allow_private(self) -> bool:
+        """Private addresses: an instance toolkit, or an enabled admin's own."""
+        return self.toolkit.scope == INSTANCE or self.owner_is_admin
+
+    @property
+    def suspended(self) -> bool:
+        """A disabled owner's personal toolkit does not run."""
+        return self.toolkit.scope == PERSONAL and self.owner_disabled
 
 
 @dataclass(frozen=True)
@@ -230,15 +271,15 @@ class TestResult:
     missing: list[str]
 
 
-def usable(toolkit: Toolkit, user: str | None, is_admin: bool) -> bool:
-    """Whether ``user`` may put the toolkit in an agent: it is built in or
-    shared, they own it, or they are an admin."""
-    return (
-        toolkit.builtin
-        or toolkit.shared
-        or is_admin
-        or (user is not None and toolkit.owner == user)
-    )
+def scope_label(scope: str, owner: str | None) -> str:
+    """``personal: alice``, ``instance``, ``builtin``."""
+    return f"{scope}: {owner}" if scope == PERSONAL else scope
+
+
+def usable(toolkit: Toolkit, person: str | None) -> bool:
+    """Whether ``person``'s agents may use the toolkit: it is built in, an
+    instance toolkit, or their own personal one."""
+    return toolkit.scope != PERSONAL or (person is not None and toolkit.owner == person)
 
 
 # ---------------------------------------------------------------------------
@@ -334,10 +375,13 @@ _ROWS = select(
 
 
 def _to_stored(row: Row[Any]) -> StoredToolkit:
+    personal = row.scope == PERSONAL
     toolkit = Toolkit(
         id=row.id,
         name=row.name,
-        owner=row.owner,
+        scope=row.scope,
+        owner=row.owner if personal else None,
+        added_by=None if personal else row.owner,
         builtin=False,
         url=row.url,
         host=urlsplit(row.url).hostname or "",
@@ -347,7 +391,6 @@ def _to_stored(row: Row[Any]) -> StoredToolkit:
         confirm=list(row.confirm),
         tool_name_prefix=row.tool_name_prefix,
         timeout_seconds=row.timeout_seconds,
-        shared=row.shared,
         header_names=list(row.header_names),
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -383,25 +426,90 @@ class ToolkitsService:
             row = db.execute(_ROWS.where(where)).one_or_none()
         return None if row is None else _to_stored(row)
 
-    def _find(self, name: str) -> StoredToolkit:
-        """The stored toolkit ``name``; the built-in one cannot be changed."""
-        if name == WEB:
+    @staticmethod
+    def _addressing(principal: Principal, owner: str | None, everyone: bool) -> None:
+        """``owner`` (another person's toolkits) and ``everyone`` need an admin."""
+        if (owner is not None or everyone) and not principal.is_admin:
+            raise AdminRequired(
+                "Only an admin may address another person's toolkits (owner, all)."
+            )
+
+    def _find(
+        self,
+        principal: Principal | None,
+        name: str,
+        scope: str | None = None,
+        owner: str | None = None,
+    ) -> StoredToolkit | None:
+        """The stored toolkit ``name`` resolves to for ``principal``: their
+        personal one, else the instance one — or only ``scope``'s, or
+        ``owner``'s personal one (the caller checked ``owner`` is allowed)."""
+        where = toolkits.c.name == name
+        if owner is not None:
+            if scope not in (None, PERSONAL):
+                raise OwnerNeedsPersonal()
+            where &= (toolkits.c.scope == PERSONAL) & (principals.c.name == owner)
+        else:
+            visible = toolkits.c.scope == INSTANCE
+            if principal is not None:
+                visible |= (toolkits.c.scope == PERSONAL) & (
+                    toolkits.c.owner_id == principal.id
+                )
+            where &= visible
+            if scope is not None:
+                where &= toolkits.c.scope == scope
+        with self._db().connect() as db:
+            rows = [_to_stored(row) for row in db.execute(_ROWS.where(where))]
+        rows.sort(key=lambda stored: SCOPES.index(stored.toolkit.scope))
+        return rows[0] if rows else None
+
+    @staticmethod
+    def _is_web(name: str, scope: str | None, owner: str | None) -> bool:
+        return name == WEB and owner is None and scope in (None, BUILTIN)
+
+    def _not_found(
+        self,
+        principal: Principal | None,
+        name: str,
+        scope: str | None,
+        owner: str | None,
+    ) -> ToolkitNotFound:
+        if scope is None and owner is None:
+            return ToolkitNotFound(f"Toolkit '{name}' not found")
+        person = owner or (None if principal is None else principal.name)
+        return ToolkitNotFound(
+            f"Toolkit '{name}' ({scope_label(scope or PERSONAL, person)}) not found"
+        )
+
+    def _writable(
+        self,
+        principal: Principal,
+        name: str,
+        scope: str | None,
+        owner: str | None,
+        verb: str,
+    ) -> StoredToolkit:
+        """The stored toolkit ``principal`` may ``verb`` ("change" or
+        "remove"): an instance one as an admin; a personal one as its owner,
+        or to remove it, as an admin."""
+        self._addressing(principal, owner, False)
+        if self._is_web(name, scope, owner):
             raise ToolkitBuiltin(
                 f"'{WEB}' is built in; it cannot be changed or removed"
             )
-        stored = self._one(toolkits.c.name == name)
+        stored = None if scope == BUILTIN else self._find(principal, name, scope, owner)
         if stored is None:
-            raise ToolkitNotFound(f"Toolkit '{name}' not found")
+            raise self._not_found(principal, name, scope, owner)
+        label = stored.toolkit.label
+        if stored.toolkit.scope == INSTANCE:
+            if not principal.is_admin:
+                raise AdminRequired(f"Toolkit {label} — only an admin can {verb} it.")
+        elif stored.owner_id != principal.id and not (
+            verb == "remove" and principal.is_admin
+        ):
+            who = "its owner or an admin" if verb == "remove" else "its owner"
+            raise NotToolkitOwner(f"Toolkit {label} — only {who} can {verb} it.")
         return stored
-
-    @staticmethod
-    def _require_owner(stored: StoredToolkit, principal: Principal, verb: str) -> None:
-        if principal.is_admin or stored.owner_id == principal.id:
-            return
-        raise NotToolkitOwner(
-            f"Toolkit '{stored.toolkit.name}' belongs to {stored.toolkit.owner}; "
-            f"only its owner or an admin may {verb} it."
-        )
 
     def _header_secrets(self, stored: StoredToolkit) -> dict[str, SecretRef]:
         """The toolkit's header secrets by lower-case header name."""
@@ -414,33 +522,61 @@ class ToolkitsService:
 
     # -- reads ---------------------------------------------------------------
 
-    def list(self) -> builtins.list[Toolkit]:
-        """``web`` first, then every stored toolkit by name."""
+    def list(
+        self,
+        principal: Principal,
+        *,
+        scope: str | None = None,
+        owner: str | None = None,
+        everyone: bool = False,
+    ) -> builtins.list[Toolkit]:
+        """``web`` first, then the instance toolkits and the caller's personal
+        ones by name (every person's with ``everyone``, only ``owner``'s with
+        ``owner``) — or only ``scope``'s."""
+        self._addressing(principal, owner, everyone)
+        where: ColumnElement[bool]
+        if owner is not None:
+            if scope not in (None, PERSONAL):
+                raise OwnerNeedsPersonal()
+            where = (toolkits.c.scope == PERSONAL) & (principals.c.name == owner)
+        else:
+            where = toolkits.c.scope == INSTANCE
+            if everyone:
+                where |= toolkits.c.scope == PERSONAL
+            else:
+                where |= (toolkits.c.scope == PERSONAL) & (
+                    toolkits.c.owner_id == principal.id
+                )
+            if scope is not None:
+                where &= toolkits.c.scope == scope
         with self._db().connect() as db:
-            rows = db.execute(_ROWS.order_by(toolkits.c.name)).all()
-        return [WEB_TOOLKIT, *(_to_stored(row).toolkit for row in rows)]
+            rows = [_to_stored(row).toolkit for row in db.execute(_ROWS.where(where))]
+        rows.sort(key=lambda t: (t.name, SCOPES.index(t.scope), t.owner or ""))
+        web = owner is None and scope in (None, BUILTIN)
+        return [WEB_TOOLKIT, *rows] if web else rows
 
-    def get(self, name: str) -> Toolkit:
-        if name == WEB:
+    def get(
+        self,
+        principal: Principal | None,
+        name: str,
+        *,
+        scope: str | None = None,
+        owner: str | None = None,
+    ) -> Toolkit:
+        """The toolkit ``name`` resolves to for ``principal`` (``None``: only
+        the instance and built-in ones)."""
+        if principal is not None:
+            self._addressing(principal, owner, False)
+        if self._is_web(name, scope, owner):
             return WEB_TOOLKIT
-        stored = self._one(toolkits.c.name == name)
+        stored = None if scope == BUILTIN else self._find(principal, name, scope, owner)
         if stored is None:
-            raise ToolkitNotFound(f"Toolkit '{name}' not found")
+            raise self._not_found(principal, name, scope, owner)
         return stored.toolkit
 
     def by_id(self, toolkit_id: UUID) -> StoredToolkit | None:
         """The toolkit an agent's compiled config names, whoever owns it."""
         return self._one(toolkits.c.id == toolkit_id)
-
-    def is_admin(self, name: str) -> bool:
-        """Whether the principal ``name`` is currently an enabled admin."""
-        with self._db().connect() as db:
-            role = db.execute(
-                select(principals.c.role).where(
-                    principals.c.name == name, principals.c.disabled_at.is_(None)
-                )
-            ).scalar_one_or_none()
-        return role == "admin"
 
     def used_by(self, toolkit_id: UUID | str) -> builtins.list[str]:
         """Components whose current config names the toolkit in
@@ -472,24 +608,27 @@ class ToolkitsService:
         *,
         name: str,
         url: str,
+        scope: str = PERSONAL,
         transport: str = "streamable-http",
         include_tools: Sequence[str] | None = None,
         exclude_tools: Sequence[str] = (),
         confirm: Sequence[str] = (),
         tool_name_prefix: str | None = None,
         timeout_seconds: int = DEFAULT_TIMEOUT,
-        shared: bool = False,
         headers: Mapping[str, SecretStr] | None = None,
     ) -> Toolkit:
-        """Store a toolkit owned by ``principal``. ``tool_name_prefix`` ``None``
-        means the toolkit's name; ``""`` means no prefix."""
+        """Store a toolkit in ``scope``: the caller's personal one, or an
+        instance one (admin). ``tool_name_prefix`` ``None`` means the
+        toolkit's name; ``""`` means no prefix."""
+        if scope not in (PERSONAL, INSTANCE):
+            raise InvalidToolkit("scope must be personal or instance")
         if not principal.is_admin:
+            if scope == INSTANCE:
+                raise AdminRequired("Only an admin may add an instance toolkit.")
             if not settings.features.member_toolkits:
                 raise MemberToolkitsDisabled(
                     "Only admins add toolkits on this instance (IXORA_MEMBER_TOOLKITS is off)."
                 )
-            if shared:
-                raise AdminRequired("Only an admin may share a toolkit.")
         validate_name(name)
         values = {
             "url": url,
@@ -501,10 +640,9 @@ class ToolkitsService:
                 name if tool_name_prefix is None else tool_name_prefix
             ),
             "timeout_seconds": _timeout(timeout_seconds),
-            "shared": shared,
         }
         header_values = _header_values(headers)
-        check_url(url, allow_private=principal.is_admin)
+        check_url(url, allow_private=scope == INSTANCE or principal.is_admin)
         vault = self._secrets() if header_values else None  # unavailable: refuse first
 
         toolkit_id = uuid4()
@@ -514,6 +652,7 @@ class ToolkitsService:
                     insert(toolkits).values(
                         id=toolkit_id,
                         name=name,
+                        scope=scope,
                         owner_id=principal.id,
                         header_names=[given for given, _ in header_values.values()],
                         **values,
@@ -532,19 +671,24 @@ class ToolkitsService:
                         conn=tx,
                     )
         except IntegrityError as exc:
-            if _violates(exc, "toolkits_name_key"):
-                taken = self._one(toolkits.c.name == name)
+            if _violates(exc, "toolkits_instance_name_key") or _violates(
+                exc, "toolkits_personal_name_key"
+            ):
                 raise ToolkitNameTaken(
-                    name, None if taken is None else taken.toolkit.owner
+                    name, scope, principal.name if scope == PERSONAL else None
                 ) from None
             raise
-        return self.get(name)
+        stored = self.by_id(toolkit_id)
+        assert stored is not None
+        return stored.toolkit
 
     def update(
         self,
         principal: Principal,
         name: str,
         *,
+        scope: str | None = None,
+        owner: str | None = None,
         changes: Mapping[str, Any],
         headers: Mapping[str, SecretStr] | None = None,
         remove_headers: Sequence[str] = (),
@@ -552,12 +696,9 @@ class ToolkitsService:
         """Change the fields in ``changes`` (``url``, ``transport``,
         ``include_tools`` — ``None`` is every tool — ``exclude_tools``,
         ``confirm``, ``tool_name_prefix`` — ``None`` or ``""`` is none —
-        ``timeout_seconds``, ``shared``), set or replace header values, and
-        remove headers. A new URL needs every header value sent again."""
-        stored = self._find(name)
-        self._require_owner(stored, principal, "change")
-        if changes.get("shared") and not principal.is_admin:
-            raise AdminRequired("Only an admin may share a toolkit.")
+        ``timeout_seconds``), set or replace header values, and remove
+        headers. A new URL needs every header value sent again."""
+        stored = self._writable(principal, name, scope, owner, "change")
         current = stored.toolkit
         checks: dict[str, Callable[[Any], Any]] = {
             "url": lambda v: v,
@@ -567,7 +708,6 @@ class ToolkitsService:
             "confirm": lambda v: _tool_names("confirm", v),
             "tool_name_prefix": _prefix,
             "timeout_seconds": _timeout,
-            "shared": bool,
         }
         unknown = sorted(set(changes) - set(checks))
         if unknown:
@@ -584,9 +724,9 @@ class ToolkitsService:
         url = values.get("url", current.url)
         url_changed = url != current.url
         if url_changed:
-            # The owner's role decides, not the caller's: an admin cannot put
-            # a private URL on a member's toolkit.
-            check_url(url, allow_private=stored.owner_is_admin)
+            # The toolkit decides, not the caller: an instance toolkit, or its
+            # owner's current role.
+            check_url(url, allow_private=stored.allow_private)
 
         header_values = _header_values(headers)
         names = {given.lower(): given for given in current.header_names}
@@ -639,13 +779,21 @@ class ToolkitsService:
                     via=principal.via,
                     conn=tx,
                 )
-        return self.get(name)
+        updated = self.by_id(current.id)
+        assert updated is not None
+        return updated.toolkit
 
-    def remove(self, principal: Principal, name: str) -> None:
+    def remove(
+        self,
+        principal: Principal,
+        name: str,
+        *,
+        scope: str | None = None,
+        owner: str | None = None,
+    ) -> None:
         """Delete the toolkit and its header values; refused while a current
         agent config uses it."""
-        stored = self._find(name)
-        self._require_owner(stored, principal, "remove")
+        stored = self._writable(principal, name, scope, owner, "remove")
         assert stored.toolkit.id is not None
         agents = self.used_by(stored.toolkit.id)
         if agents:
@@ -671,11 +819,11 @@ class ToolkitsService:
         """``{header name: value}``, each revealed from the vault with its bound
         fields rebuilt from the toolkit row (vault audit purpose ``toolkit.header``).
 
-        Raises :class:`ToolkitOwnerDisabled` when the owner is disabled, and
-        :class:`~vault.VaultError` when a value is missing or no longer
-        decrypts."""
+        Raises :class:`ToolkitOwnerDisabled` when a personal toolkit's owner
+        is disabled, and :class:`~vault.VaultError` when a value is missing or
+        no longer decrypts."""
         toolkit = stored.toolkit
-        if stored.owner_disabled:
+        if stored.suspended:
             raise ToolkitOwnerDisabled(toolkit.name, toolkit.owner)
         if not toolkit.header_names:
             return {}
@@ -704,26 +852,41 @@ class ToolkitsService:
             )
         return values
 
-    async def test(self, principal: Principal, name: str) -> TestResult:
+    async def test(
+        self,
+        principal: Principal,
+        name: str,
+        *,
+        scope: str | None = None,
+        owner: str | None = None,
+    ) -> TestResult:
         """Connect, list the server's tools, apply the stored filters, close.
 
-        The caller must be able to use the toolkit (owner, shared, or admin),
-        and its owner must be enabled.
-        The connection is built without filters, which agno refuses when they
-        name a tool the server does not offer; ``missing`` reports those.
+        The caller's agents must be able to use the toolkit (their own
+        personal one, an instance one, or ``web``), and a personal toolkit's
+        owner must be enabled. The connection is built without filters, which
+        agno refuses when they name a tool the server does not offer;
+        ``missing`` reports those.
         """
-        if name == WEB:
+        self._addressing(principal, owner, False)
+        if self._is_web(name, scope, owner):
             return _web_test_result()
-        stored = await asyncio.to_thread(self._find, name)
+        stored = (
+            None
+            if scope == BUILTIN
+            else await asyncio.to_thread(self._find, principal, name, scope, owner)
+        )
+        if stored is None:
+            raise self._not_found(principal, name, scope, owner)
         toolkit = stored.toolkit
-        if not usable(toolkit, principal.name, principal.is_admin):
+        if not usable(toolkit, principal.name):
             raise NotToolkitOwner(
-                f"Toolkit '{name}' belongs to {toolkit.owner} and is not shared."
+                f"Toolkit {toolkit.label} — only its owner can use it."
             )
-        if stored.owner_disabled:
+        if stored.suspended:
             raise ToolkitOwnerDisabled(name, toolkit.owner)
         host = await asyncio.to_thread(
-            check_url, toolkit.url, allow_private=stored.owner_is_admin
+            check_url, toolkit.url, allow_private=stored.allow_private
         )
         headers = await asyncio.to_thread(self.reveal_headers, stored, actor=principal)
         offered = await _list_tools(_unfiltered(stored, headers), host)

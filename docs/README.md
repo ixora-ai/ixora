@@ -49,8 +49,8 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Teams](teams.md) | Team coordination and routing |
 | [Workflows](workflows.md) | Multi-step workflow pipelines |
 | [Registry](registry.md) | The Agno registry for DB-backed components |
-| [Platform skills](skills.md) | SKILL.md bundles stored on the instance: visible to everyone, one owner per name, secret scan |
-| [Toolkits](toolkits.md) | External MCP servers stored on the instance: ownership, credential lending, URL rule |
+| [Platform skills](skills.md) | SKILL.md bundles stored on the instance: scopes (builtin, instance, personal), name resolution, secret scan |
+| [Toolkits](toolkits.md) | External MCP servers stored on the instance: scopes, credential lending, URL rule |
 | [Knowledge](knowledge.md) | Curated knowledge bases |
 | [Learning](learning.md) | The shared learning system |
 | [Writing instructions](writing-agent-instructions.md) | How to write an agent's mission file |

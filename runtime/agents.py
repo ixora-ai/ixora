@@ -178,7 +178,7 @@ def require_owner(agent_id: str, owner: str | None, scoped_user_id: str | None) 
         )
     if owner != scoped_user_id:
         raise NotAgentOwner(
-            f"{agent_id} is owned by {owner}: only {owner} or an admin may change it"
+            f"{agent_id} is owned by {owner}: only its owner or an admin may change it"
         )
 
 
@@ -267,7 +267,8 @@ def definition_surface(config: Mapping[str, Any]) -> str:
 
     Its tool names, its ``ibmi_*`` dependencies — the YAML tools with their
     statements, the toolsets, and the slot each tool runs under — and its
-    toolkits (external MCP servers, with the manifest's filters), but not the
+    toolkits (external MCP servers: each one's id, scope, owner for a personal
+    one, and the manifest's filters), but not the
     slot declarations, instructions, or model: changing those changes neither
     what SQL can run on a bound connection nor where its results can go.
     """

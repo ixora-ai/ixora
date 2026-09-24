@@ -74,7 +74,8 @@ tools:
   toolkits:                                 # external MCP servers (ixora toolkits list); calls leave the instance
     - web
     - { name: github, include_tools: [search_issues, create_issue], confirm: [create_issue] }
-skills: [ibmi, {name: ops-runbook, version: 3}, {path: ./skills/my-skill}]
+    - { name: jira, scope: instance }       # scope picks one; default: personal, then instance, then builtin
+skills: [ibmi, {name: ops-runbook, version: 3}, {name: ibmi-shop, scope: instance}, {path: ./skills/my-skill}]
 knowledge: User Documents                   # knowledge base display name
 learning: true                              # the shared learning machine
 options: { num_history_runs: 3 }            # raw agno Agent fields under agno's names
@@ -89,8 +90,9 @@ Rules:
 - **`requires`** is guidance. Apply checks it against the bound user profile and reports what is missing. It never blocks a run.
 - **Writes.** A tool with `security.readOnly: false` runs only through `run_write_tool`, which asks the user to confirm.
 - **Tool files** hold a `tools:` mapping and carry no host or credentials: no `sources:` block and no `source:` key.
-- **`tools.toolsets` and `tools.toolkits`** are different things. `toolsets` are curated IBM i SQL bundles that run on the IBM i through the slot's connection. `toolkits` are external MCP servers stored on the instance (`ixora toolkits add`): every call sends data to the toolkit's host, outside the instance, with the toolkit owner's credentials. A toolkit reference only narrows (`include_tools` within the toolkit's, extra `exclude_tools` and `confirm`); you may use toolkits you own, shared ones, and `web`, or any as an admin. See [toolkits.md](toolkits.md).
-- **`skills`**: every skill on the instance can be referenced. A name pins its latest version; `{path}` folders are pushed by the CLI first. See [skills.md](skills.md).
+- **`tools.toolsets` and `tools.toolkits`** are different things. `toolsets` are curated IBM i SQL bundles that run on the IBM i through the slot's connection. `toolkits` are external MCP servers stored on the instance (`ixora toolkits add`): every call sends data to the toolkit's host, outside the instance, with the toolkit's stored credentials. A toolkit reference only narrows (`include_tools` within the toolkit's, extra `exclude_tools` and `confirm`). See [toolkits.md](toolkits.md).
+- **Scopes.** Skills and toolkits live in a scope: `builtin`, `instance` (shared, written by admins), or `personal` (one person's). A name resolves for the person who applies: their personal item, then the instance one, then the builtin one. `scope:` on a reference picks one. Nobody else's personal items are candidates, admins included. See [skills.md](skills.md#scopes) and [toolkits.md](toolkits.md#scopes).
+- **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
 - **`knowledge`** is a display name from `ixora knowledge bases`. An unknown name is a 400 that lists the available ones. See [knowledge.md](knowledge.md).
 - **`options`** refuses keys that have a top-level field of their own (`name`, `description`, `instructions`, `model`, `knowledge`, `metadata`), the learning keys (`learning`, `learning_name`, `enable_learning`), and the keys the compiler sets (`tools`, `dependencies`, `db`, `ixora_definition`). With `learning: true`, it also refuses `enable_agentic_memory` and `update_memory_on_run`.
 - **`metadata.ixora`** is reserved for the apply stamp.
@@ -111,10 +113,11 @@ Apply compiles the manifest into an agno agent config:
   | `ibmi_tool_profiles` | Each tool's slot |
   | `ibmi_default_profile` | `tools.profile`, when set |
   | `skills` | Pinned skills: `[{id, name, version}]` |
-  | `toolkits` | Toolkits and the manifest's narrowing: `[{id, name, include_tools, exclude_tools, confirm}]`; never a URL or credential |
+  | `toolkits` | Toolkits and the manifest's narrowing: `[{id, name, scope, owner?, include_tools, exclude_tools, confirm}]` (`owner` for a personal toolkit); never a URL or credential |
 
 - **`metadata.ixora`:** the stamp: `managed_by: manifest`, the definition digest, the git source, the model preference, and `applied_by`.
-- **`ixora_definition`:** the normalized manifest, stored beside the config. The next apply compares against it.
+- **`ixora_definition`:** the normalized manifest, stored beside the config. The next apply compares against it. Each skill and toolkit in it carries the scope its name resolved to (and the person, for a personal one), so the same manifest applied by someone who resolves a name differently is a new version.
+- **`id`:** the agent's id, so the load hook knows it before agno sets it on the loaded agent.
 
 The shared `IBMiToolkit` resolves scope, slot, and SQL tools from the calling agent's stored `dependencies`, never from the run's `dependencies`, which a caller can override.
 
@@ -125,12 +128,13 @@ The shared `IBMiToolkit` resolves scope, slot, and SQL tools from the calling ag
 ```text
 {agent_id, action, version, previous_version, source, previous_source, changes,
  warnings, unbound, default_connection, defaulted, covered, bind_command,
- findings, checks, suggested_requires, references, toolkits}
+ findings, checks, suggested_requires, references, toolkits, skills}
 ```
 
 - `action` is `created`, `updated`, or `unchanged`. A definition with the same digest as the current version is `unchanged` and writes nothing. A new version records its git source in the stamp and its commit as the version notes.
-- `changes` are classed `content`, `surface` (tools, parameters, `readOnly`, toolsets, the slot of each tool, toolkits and their filters), or `authority` (profiles, `requires`).
-- `toolkits` lists each toolkit of the definition that runs (diff: the would-be one) as `{name, owner, host, builtin}`: every call through it sends data to `host`, outside the instance.
+- `changes` are classed `content` (skills, named with their scope: `+ skill ibmi (builtin) v1`), `surface` (tools, parameters, `readOnly`, toolsets, the slot of each tool, toolkits, the scope each resolved to, and their filters: `toolkit github (personal: alice) → (instance)`), or `authority` (profiles, `requires`).
+- `toolkits` lists each toolkit of the definition that runs (diff: the would-be one) as `{name, scope, owner, host, builtin}`: every call through it sends data to `host`, outside the instance. `owner` is the person for a personal toolkit, `null` otherwise.
+- `skills` lists each skill the same way, as `{name, scope, owner, version}`.
 - `unbound` lists slots with no binding, and `bind_command` the command that binds them. `default_connection` is your default connection, `defaulted` the unbound slots it runs for you, and `covered` whether it may run them: only the person who applied the version that runs is covered.
 - `findings` check each bound slot's user profile against its `requires` (on the first apply and when `requires` changed) and carry the grant that fixes a gap. `checks` compare each tool's SQL (parsed with `QSYS2.PARSE_STATEMENT`) with its slot's `requires`. `suggested_requires` and `references` say what each slot's tools use. All four are warnings only; diff returns them for an unchanged definition too.
 
@@ -158,7 +162,7 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 | Archive | `DELETE /agents/{id}` | `ixora agents delete <id>` |
 
 - Rollback leaves bindings in place. It answers 400 `invalid_version` for a version that is not published or that pins an archived member, and 404 `agent_not_found` or `version_not_found`.
-- Only a connection's owner can bind it. A binding covers the definition its owner consented to: when someone else changes the tool surface (tools, toolsets, toolkits and their filters), the slot reads as unbound until the owner binds again.
+- Only a connection's owner can bind it. A binding covers the definition its owner consented to: when someone else changes the tool surface (tools, toolsets, toolkits with their scope and filters), the slot reads as unbound until the owner binds again.
 - Bindings and the model override are instance wiring. They persist across applies and restarts.
 - Delete archives the agent, disables its schedules, and forgets its bindings. The id stays reserved. `ixora components restore <id>` brings the agent and its schedules back; bind it again after a restore. A delete is refused with 409 while a live team still includes the agent.
 - agno's routes that edit a definition directly (`PATCH /components/{id}`, `POST /components/{id}/configs`, `PATCH /components/{id}/configs/{version}`) answer 409 `definition_managed` for a manifest agent.

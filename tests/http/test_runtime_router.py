@@ -491,7 +491,7 @@ def test_a_slot_another_principal_holds_is_409(
     assert resp.status_code == 409
     assert resp.json() == {
         "detail": "order-holds: profile 'inspect' is bound to eve's connection "
-        "ohinspect@acmedev; only eve or an admin may bind it to another connection",
+        "ohinspect@acmedev; only its owner or an admin may bind it to another connection",
         "error_id": "profile_bound",
         "owner": "eve",
     }
@@ -679,7 +679,7 @@ def test_a_refusal_names_the_owner(
     _call_as(client, callers, EVE)
     resp = client.put("/agents/order-holds/model", json={"model": "openai:gpt-x"})
     assert resp.json() == {
-        "detail": "order-holds is owned by adam: only adam or an admin may change it",
+        "detail": "order-holds is owned by adam: only its owner or an admin may change it",
         "error_id": "not_agent_owner",
     }
     resp = client.put("/agents/ibmi-agent/model", json={"model": "openai:gpt-x"})

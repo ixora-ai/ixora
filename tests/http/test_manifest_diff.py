@@ -150,7 +150,7 @@ def test_other_content_fields(base) -> None:
         model=OTHER_MODEL,
         knowledge="User Documents",
         learning=True,
-        skills=[{"name": "ops-runbook", "version": 2}],
+        skills=[{"name": "ops-runbook", "version": 2, "scope": "instance"}],
         options={"markdown": True},
         metadata={"team": "ops"},
     )
@@ -160,13 +160,29 @@ def test_other_content_fields(base) -> None:
         ("content", "knowledge (none) → User Documents"),
         ("content", "learning (none) → True"),
         ("content", "description ~2 lines"),
-        ("content", "+ skill ops-runbook v2"),
+        ("content", "+ skill ops-runbook (instance) v2"),
         ("content", "options markdown"),
         ("content", "metadata team"),
     ]
-    moved = dict(new, skills=[{"name": "ops-runbook", "version": 3}])
+    moved = dict(
+        new, skills=[{"name": "ops-runbook", "version": 3, "scope": "instance"}]
+    )
     assert summaries(new, moved) == [("content", "skill ops-runbook v2 → v3")]
-    assert summaries(new, dict(new, skills=[])) == [("content", "− skill ops-runbook")]
+    assert summaries(new, dict(new, skills=[])) == [
+        ("content", "− skill ops-runbook (instance)")
+    ]
+
+
+def test_a_skill_resolved_to_another_scope_is_named(base) -> None:
+    old = definition(base)
+    old["skills"] = [{"name": "ibmi", "version": 1, "scope": "builtin"}]
+    new = definition(base)
+    new["skills"] = [
+        {"name": "ibmi", "version": 1, "scope": "personal", "owner": "alice"}
+    ]
+    assert summaries(old, new) == [
+        ("content", "skill ibmi (builtin) v1 → (personal: alice) v1")
+    ]
 
 
 def _kit(name: str, **fields: Any) -> dict[str, Any]:
@@ -180,8 +196,9 @@ def _kit(name: str, **fields: Any) -> dict[str, Any]:
 
 
 def test_toolkit_changes_are_surface(base) -> None:
+    alice = {"scope": "personal", "owner": "alice"}
     old = definition(base)
-    old["tools"]["toolkits"] = [_kit("github"), _kit("jira")]
+    old["tools"]["toolkits"] = [_kit("github", **alice), _kit("jira", **alice)]
     new = definition(base)
     new["tools"]["toolkits"] = [
         _kit(
@@ -189,14 +206,25 @@ def test_toolkit_changes_are_surface(base) -> None:
             include_tools=["search_issues"],
             exclude_tools=["delete_repo"],
             confirm=["create_issue"],
+            **alice,
         ),
-        _kit("web"),
+        _kit("web", scope="builtin"),
     ]
     assert summaries(old, new) == [
-        ("surface", "+ toolkit web"),
-        ("surface", "− toolkit jira"),
+        ("surface", "+ toolkit web (builtin)"),
+        ("surface", "− toolkit jira (personal: alice)"),
         ("surface", "toolkit github include_tools"),
         ("surface", "toolkit github exclude_tools"),
         ("surface", "toolkit github confirm"),
     ]
     assert summaries(new, new) == []
+
+
+def test_a_toolkit_resolved_to_another_scope_is_surface(base) -> None:
+    old = definition(base)
+    old["tools"]["toolkits"] = [_kit("github", scope="personal", owner="alice")]
+    new = definition(base)
+    new["tools"]["toolkits"] = [_kit("github", scope="instance")]
+    assert summaries(old, new) == [
+        ("surface", "toolkit github (personal: alice) → (instance)")
+    ]

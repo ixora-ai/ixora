@@ -86,20 +86,19 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
 
 
 def _stored(owner_is_admin: bool = False, **fields: Any) -> StoredToolkit:
-    toolkit = replace(
-        WEB_TOOLKIT,
-        id=uuid4(),
-        name="github",
-        owner="alice",
-        builtin=False,
-        url=URL,
-        host="mcp.acmedev.example.com",
-        tool_name_prefix="github",
-        timeout_seconds=30,
-        shared=False,
-        header_names=["Authorization"],
-        **fields,
-    )
+    values: dict[str, Any] = {
+        "id": uuid4(),
+        "name": "github",
+        "scope": "personal",
+        "owner": "alice",
+        "builtin": False,
+        "url": URL,
+        "host": "mcp.acmedev.example.com",
+        "tool_name_prefix": "github",
+        "timeout_seconds": 30,
+        "header_names": ["Authorization"],
+    }
+    toolkit = replace(WEB_TOOLKIT, **(values | fields))
     return StoredToolkit(toolkit, uuid4(), owner_is_admin, owner_disabled=False)
 
 
@@ -142,9 +141,18 @@ async def test_connect_refuses_a_private_url_for_a_member_owner(dns, fake_mcp) -
     assert agent._mcp_tools_initialized_on_run == []
 
 
-async def test_an_admins_toolkit_may_use_a_private_address(dns, fake_mcp) -> None:
+@pytest.mark.parametrize(
+    "stored",
+    [
+        _stored(owner_is_admin=True),
+        # An instance toolkit, whoever added it.
+        _stored(scope="instance", owner=None, added_by="admin"),
+    ],
+    ids=["admins-own", "instance"],
+)
+async def test_a_toolkit_that_may_use_a_private_address(dns, fake_mcp, stored) -> None:
     dns["mcp.acmedev.example.com"] = "10.0.0.5"
-    tools = _tools(_stored(owner_is_admin=True))
+    tools = _tools(stored)
     await tools.connect()
     assert tools.initialized
     await tools.close()

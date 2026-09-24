@@ -17,14 +17,15 @@ original builds the agent:
   resolves ``skills`` in ``from_dict`` through the registry the way it
   resolves ``learning`` (upstream follow-up in ixora#275).
 - **Toolkits.** A manifest agent's ``dependencies.toolkits`` marker names the
-  stored toolkits (external MCP servers) it uses; each that the version's
-  applier may still use, and whose owner is enabled, is appended to
-  ``agent.tools`` as a fresh
-  ``IxoraMCPTools`` (``builtin:web``: the web provider's tools). agno connects
-  them when a run starts and closes them when it ends
-  (:mod:`toolkits.runtime`). Only manifest-managed configs are read: apply
-  alone writes the marker, and the definition guard refuses a forged
-  ``metadata.ixora``.
+  stored toolkits (external MCP servers) it uses; each instance toolkit, and
+  each personal one of the version's applier while they are enabled, is
+  appended to ``agent.tools`` as a fresh ``IxoraMCPTools``
+  (``builtin:web``: the web provider's tools). agno connects them when a run
+  starts and closes them when it ends (:mod:`toolkits.runtime`). Only
+  manifest-managed configs are read: apply alone writes the marker, and the
+  definition guard refuses a forged ``metadata.ixora``. The agent id comes
+  from the config (the compiler writes it), because agno sets ``agent.id``
+  only after ``from_dict`` returns.
 - **Model.** A manifest agent runs the model D8 resolves — override, else its
   manifest's preference when the catalog holds it, else the instance default
   (:func:`runtime.models.stored_model_id`) — not the one frozen into its

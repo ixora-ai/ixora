@@ -22,8 +22,9 @@ One setting, `IXORA_AUTH`:
 
 A principal is a person: a name (`^[a-z0-9][a-z0-9._-]{0,63}$`) and a role,
 `admin` or `member`. A principal owns their sign-in keys, their stored IBM i
-connections and those connections' passwords, their toolkits and those
-toolkits' header values, and the service accounts they mint. Status is
+connections and those connections' passwords, their personal skills and
+toolkits and those toolkits' header values, and the service accounts they
+mint. A service account's skills and toolkits belong to its person. Status is
 derived: `disabled` once disabled, `invited` until the first credential
 exists, otherwise `active`.
 
@@ -38,12 +39,14 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
   - read on traces, knowledge and learnings;
   - `components:read` and `components:write` (manifest apply);
   - connections: read, write, delete, and `connections:run` (explore);
-  - skills and service accounts: read, write, delete. Every skill is visible
-    to everyone; the handlers let only a skill's owner or an admin push a new
-    version or delete it ([docs/skills.md](../docs/skills.md));
-  - toolkits (external MCP servers): read, write, delete. The handlers let
-    only the owner or an admin change a toolkit, and only an admin share one
-    or point it at a private address ([docs/toolkits.md](../docs/toolkits.md)).
+  - skills and service accounts: read, write, delete. The handlers keep a
+    member to their own personal skills and the builtin and instance ones;
+    only admins push or delete instance skills, and only admins address
+    another person's (`?owner=`, `?all=`) ([docs/skills.md](../docs/skills.md));
+  - toolkits (external MCP servers): read, write, delete. The handlers keep a
+    member to their own personal toolkits, `web` and the instance ones; only
+    admins add, change or remove instance toolkits or reach private addresses
+    from a personal one ([docs/toolkits.md](../docs/toolkits.md)).
 
   Members do not hold agent, team or workflow writes, knowledge or learnings
   writes, evals, metrics, `registry:read`, `users:*` or `vault:*`.

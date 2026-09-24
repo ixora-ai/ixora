@@ -27,7 +27,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | profile slot | The authority a set of an agent's tools needs, declared in the manifest. `requires` is optional guidance | the component config |
 | binding | Slot → connection, for every user and every schedule, plus the tool surface (tools, statements, the slot of each) its owner agreed to run. Only the connection's owner can bind it or replace it (or an admin, with their own connection) | `ixora.agent_bindings` |
 | wiring | Bindings and the model override: instance state that survives applies. A binding survives an apply by its owner and any apply that keeps the tool surface. After anyone else changes the tools, the slot reads unbound until the owner binds it again | `ixora.agent_bindings`, `ixora.agent_wiring` |
-| toolkit | An external MCP server stored on the instance, owned by the principal who added it. Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
+| toolkit | An external MCP server stored on the instance, in a scope: `personal` (the principal who added it) or `instance` (added by an admin, for everyone). Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
 | version | An agno component version. Apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
 
 ## One tool call
@@ -84,13 +84,23 @@ Model resolution order: [config.md](../config.md#model-selection).
 
 A toolkit is an external MCP server stored on the instance (`ixora toolkits add`). A manifest lists it under `tools.toolkits`; every call through it sends data to the toolkit's host, outside the instance. Full reference: [toolkits.md](../toolkits.md).
 
-- **Credentials.** Header values live in the vault, owned by the toolkit's owner. Every run sends the owner's values, whoever calls the agent. This is the same model as bindings: sharing a toolkit, or putting it in an agent others run, lends the owner's credential to them. A disabled owner's toolkit does not run: agents load without it and `test` refuses (`toolkit_owner_disabled`), as a binding on a disabled owner's connection refuses.
-- **Who.** Anyone adds a toolkit and owns it; with `IXORA_MEMBER_TOOLKITS=false`, only admins add. The owner or an admin changes or removes it, and only an admin shares one. An agent may use toolkits its applier owns, shared ones, and the built-in `web`; an admin's agents may use any.
-- **Reach.** A toolkit whose owner is not an admin reaches only `https` URLs whose host resolves to public addresses, never this stack's services. An admin's toolkit may use any `http` or `https` URL. The check runs on add, on a URL change, on test, and every time a run connects.
-- **stdio.** Not supported through the API. Run the server as a sidecar that exposes HTTP and add the sidecar's URL.
-- **Surface.** Toolkits and their filters are part of an agent's tool surface. When anyone but a bound connection's owner adds a toolkit or changes its filters, that slot reads as unbound until the connection's owner binds it again.
+**Scopes.** Skills and toolkits each live in one scope, as Claude Code's MCP and settings scopes do:
 
-Platform skills (`ixora agents skills push`) are instance-wide. Everyone sees every skill; the first push of a name makes the pusher its owner, and only the owner or an admin pushes new versions or deletes it. See [skills.md](../skills.md).
+| Scope | Holds | Who writes | Who sees and uses it |
+|---|---|---|---|
+| `builtin` | The image's `.skills/`; the `web` toolkit | The image | Everyone |
+| `instance` | Shared skills and toolkits | Admins | Everyone |
+| `personal` | One person's skills and toolkits | That person | That person; admins list and delete them |
+
+Names are unique within a scope: `builtin`, `instance`, and each person's `personal` scope are separate namespaces. A name resolves for the caller, or at apply for the applier: their personal item, then the instance one, then the builtin one. Nobody else's personal items are candidates, admins included. `IXORA_MEMBER_TOOLKITS=false` stops members adding personal toolkits; instance toolkits stay usable.
+
+- **Credentials.** Header values live in the vault, under the toolkit row's owner (for an instance toolkit, the admin who added it). Every run sends the stored values, whoever calls the agent. A personal toolkit is usable only by agents its owner applied, so it lends its owner's credential to the people who run those agents, as a binding does. A disabled owner's personal toolkit does not run: agents load without it and `test` refuses (`toolkit_owner_disabled`). An instance toolkit's values belong to the instance: disabling the admin who added it does not stop it.
+- **Who.** Anyone adds a personal toolkit; only its owner changes it, the owner or an admin removes it. Admins add, change, and remove instance toolkits.
+- **Reach.** A member's personal toolkit reaches only `https` URLs whose host resolves to public addresses, never this stack's services. An instance toolkit, and an enabled admin's personal one, may use any `http` or `https` URL. The check runs on add, on a URL change, on test, and every time a run connects.
+- **stdio.** Not supported through the API. Run the server as a sidecar that exposes HTTP and add the sidecar's URL.
+- **Surface.** Toolkits, the scope each resolved to, and their filters are part of an agent's tool surface. When anyone but a bound connection's owner adds a toolkit, switches which one a name resolves to, or changes its filters, that slot reads as unbound until the connection's owner binds it again.
+
+Platform skills (`ixora agents skills push`) go to your personal scope, or with `--scope instance` (admin) to the instance scope. See [skills.md](../skills.md).
 
 ## Commands
 

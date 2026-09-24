@@ -1,25 +1,28 @@
-"""Platform skills store — versioned, instance-wide SKILL.md bundles in Postgres.
+"""Platform skills store — versioned SKILL.md bundles in Postgres, in scopes.
 
 A *platform skill* is an Anthropic-style skill folder (``SKILL.md`` plus
 optional ``references/`` and ``scripts/``) uploaded to the stack so DB-backed
 agents can reference it by name. agno 3.0 ships only a filesystem loader and
 no store, so this module owns:
 
-- the ``ixora_skills`` table (created idempotently at boot, see ``db/migrate.py``),
+- the ``ixora_skills`` table (upgraded at boot, see ``db/migrate.py``; created
+  if missing when a store is built),
 - parsing and validation of an uploaded bundle (agno's own frontmatter rules,
   via ``agno.skills.validator``),
-- one owner per name: every skill is visible to everyone on the instance; the
-  first push claims the name (``user_id`` on every row of it: the person's
-  name, or ``sa:<name>`` for a service account), and only that owner or an
-  admin may push it again,
-- append-only versions per name, idempotent by content hash,
+- scopes: every row lives in ``builtin`` (the baked-in ``.skills/`` tree),
+  ``instance`` (shared, admins push) or ``personal`` (``user_id`` is the
+  owner). Names are unique within a scope's namespace — ``builtin``,
+  ``instance``, and each person's ``personal`` — never across them; a bare
+  name resolves for a person to their personal skill, then the instance one,
+  then the builtin one (:meth:`SkillsStore.resolve`),
+- append-only versions per namespace and name, idempotent by content hash,
 - a secret scan that refuses a bundle carrying a credential
   (``skills.secret_scan``),
-- seeding the baked-in ``.skills/`` tree as ``builtin`` rows (``user_id``
-  NULL) whose names are reserved.
+- seeding the baked-in ``.skills/`` tree into the ``builtin`` scope.
 
-Scripts are stored and readable but never executed by the platform (v1).
-Tracking: ixora#275.
+Who may push or delete in which scope is the router's rule
+(``skills.router``). Scripts are stored and readable but never executed by the
+platform (v1). Tracking: ixora#275.
 """
 
 from __future__ import annotations
@@ -32,12 +35,12 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from agno.skills.validator import validate_metadata
 from sqlalchemy import text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from db.engine import get_engine
@@ -50,11 +53,18 @@ ALLOWED_DIRS: tuple[str, ...] = ("references", "scripts")
 MAX_FILES = 64
 MAX_TOTAL_BYTES = 1024 * 1024
 
+Scope = Literal["personal", "instance", "builtin"]
+PERSONAL: Scope = "personal"
+INSTANCE: Scope = "instance"
+BUILTIN: Scope = "builtin"
+# Most specific first: the order a bare name resolves in.
+SCOPES: tuple[Scope, ...] = (PERSONAL, INSTANCE, BUILTIN)
+
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
 
 # ---------------------------------------------------------------------------
-# Table DDL — idempotent: the upgrade runs at boot (db/migrate.py), the create
-# on every store
+# Table DDL — the upgrade runs at boot (db/migrate.py), the create on every
+# store
 # ---------------------------------------------------------------------------
 
 _CREATE_TABLE_SQL = text("""
@@ -62,8 +72,10 @@ CREATE TABLE IF NOT EXISTS ixora_skills (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name          VARCHAR(64) NOT NULL,
     version       INTEGER NOT NULL,
+    scope         VARCHAR(16) NOT NULL
+                  CHECK (scope IN ('builtin', 'instance', 'personal')),
     user_id       VARCHAR,
-    builtin       BOOLEAN NOT NULL DEFAULT FALSE,
+    pushed_by     VARCHAR,
     description   TEXT NOT NULL,
     instructions  TEXT NOT NULL,
     frontmatter   JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -73,30 +85,11 @@ CREATE TABLE IF NOT EXISTS ixora_skills (
 )
 """)
 
-# One version number per name. Two first pushes of a name racing collide here.
+# One version number per namespace and name. Two pushes racing into the same
+# namespace collide here; the loser retries.
 _CREATE_UNIQUE_SQL = text("""
-CREATE UNIQUE INDEX IF NOT EXISTS uq_ixora_skills_name_version
-ON ixora_skills (name, version)
-""")
-
-# The per-owner index from before names were instance-wide.
-_DROP_OWNER_UNIQUE_SQL = text("DROP INDEX IF EXISTS uq_ixora_skills_name_version_owner")
-
-# Every (name, owner) group of a name held by more than one owner (NULL is one
-# owner), the winner first: the builtin owner, else the one that pushed first.
-_SHARED_NAMES_SQL = text("""
-SELECT name, user_id, versions, ids FROM (
-  SELECT name, user_id,
-         bool_or(builtin) AS has_builtin,
-         min(created_at) AS first_at,
-         array_agg(version ORDER BY version) AS versions,
-         array_agg(CAST(id AS text) ORDER BY version) AS ids,
-         count(*) OVER (PARTITION BY name) AS owners
-  FROM ixora_skills
-  GROUP BY name, user_id
-) g
-WHERE owners > 1
-ORDER BY name, has_builtin DESC, first_at, user_id NULLS FIRST
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ixora_skills_scope_owner_name_version
+ON ixora_skills (scope, COALESCE(user_id, ''), name, version)
 """)
 
 _CREATE_INDEX_SQL = text("""
@@ -104,9 +97,10 @@ CREATE INDEX IF NOT EXISTS idx_ixora_skills_name ON ixora_skills (name)
 """)
 
 _COLUMNS = (
-    "id, name, version, user_id, builtin, description, instructions, "
+    "id, name, version, scope, user_id, description, instructions, "
     "frontmatter, files, content_hash, created_at"
 )
+_NAMESPACE = "scope = :scope AND COALESCE(user_id, '') = COALESCE(:owner, '')"
 
 
 def ensure_skills_table(engine: Engine) -> None:
@@ -119,48 +113,55 @@ def ensure_skills_table(engine: Engine) -> None:
 
 def migrate_skills_table(engine: Engine) -> None:
     """Boot (``db.migrate.migrate_databases``, under the boot lock): create
-    ``ixora_skills``, bringing a database from before names were instance-wide
-    to one owner per name.
+    ``ixora_skills``, or bring one from before scopes to them, in one
+    transaction.
 
-    Such a database can hold one name under several owners;
-    :func:`_keep_one_owner_per_name` resolves that, then the per-owner unique
-    index is swapped for the per-name one, in one transaction.
+    Such a table has a ``builtin`` flag and no ``scope``. A builtin row goes
+    to ``builtin``; a row with an owner to that owner's ``personal`` scope; a
+    row with neither (pushed where agno recorded no caller, as under
+    ``IXORA_AUTH=none``) to ``instance``, where it stays visible to everyone
+    and writable by admins, as it was. The per-name (or per-owner) unique
+    index gives way to the per-namespace one. A second run changes nothing.
     """
     with engine.begin() as conn:
         conn.execute(_CREATE_TABLE_SQL)
-        _keep_one_owner_per_name(conn)
-        conn.execute(_DROP_OWNER_UNIQUE_SQL)
+        conn.execute(
+            text("ALTER TABLE ixora_skills ADD COLUMN IF NOT EXISTS scope VARCHAR(16)")
+        )
+        conn.execute(
+            text("ALTER TABLE ixora_skills ADD COLUMN IF NOT EXISTS pushed_by VARCHAR")
+        )
+        legacy = conn.execute(
+            text(
+                "SELECT 1 FROM information_schema.columns WHERE table_name = "
+                "'ixora_skills' AND column_name = 'builtin' "
+                "AND table_schema = current_schema()"
+            )
+        ).first()
+        if legacy is not None:
+            conn.execute(
+                text("""
+                    UPDATE ixora_skills SET scope = CASE
+                      WHEN builtin THEN 'builtin'
+                      WHEN user_id IS NULL THEN 'instance'
+                      ELSE 'personal' END
+                    WHERE scope IS NULL
+                """)
+            )
+            conn.execute(text("ALTER TABLE ixora_skills DROP COLUMN builtin"))
+            conn.execute(
+                text("ALTER TABLE ixora_skills ALTER COLUMN scope SET NOT NULL")
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE ixora_skills ADD CONSTRAINT ixora_skills_scope_check "
+                    "CHECK (scope IN ('builtin', 'instance', 'personal'))"
+                )
+            )
+        conn.execute(text("DROP INDEX IF EXISTS uq_ixora_skills_name_version"))
+        conn.execute(text("DROP INDEX IF EXISTS uq_ixora_skills_name_version_owner"))
         conn.execute(_CREATE_UNIQUE_SQL)
         conn.execute(_CREATE_INDEX_SQL)
-
-
-def _keep_one_owner_per_name(conn: Connection) -> None:
-    """Delete the rows of every owner but the winner of a shared name.
-
-    Agents pinned to a deleted row load without that skill; the loader logs it.
-    """
-    kept: dict[str, str | None] = {}
-    for name, owner, versions, ids in conn.execute(_SHARED_NAMES_SQL):
-        if name not in kept:
-            kept[name] = owner
-            continue
-        conn.execute(
-            text("DELETE FROM ixora_skills WHERE CAST(id AS text) = ANY(:ids)"),
-            {"ids": list(ids)},
-        )
-        logger.warning(
-            "Skill %r had more than one owner: kept the rows of %s, deleted "
-            "those of %s (versions %s, ids %s)",
-            name,
-            _owner_label(kept[name]),
-            _owner_label(owner),
-            list(versions),
-            list(ids),
-        )
-
-
-def _owner_label(owner: str | None) -> str:
-    return owner if owner is not None else "(no owner)"
 
 
 # ---------------------------------------------------------------------------
@@ -173,14 +174,19 @@ class SkillRecord:
     id: str
     name: str
     version: int
+    scope: Scope
+    # The person whose personal skill it is; ``None`` in the other scopes.
     owner: str | None
-    builtin: bool
     description: str
     instructions: str
     frontmatter: dict[str, Any]
     files: dict[str, str]
     content_hash: str
     created_at: datetime
+
+    @property
+    def builtin(self) -> bool:
+        return self.scope == BUILTIN
 
     @property
     def scripts(self) -> list[str]:
@@ -195,6 +201,7 @@ class SkillRecord:
             "id": self.id,
             "name": self.name,
             "version": self.version,
+            "scope": self.scope,
             "owner": self.owner,
             "builtin": self.builtin,
             "description": self.description,
@@ -207,6 +214,11 @@ class SkillRecord:
         if include_files:
             data["files"] = self.files
         return data
+
+
+def scope_label(scope: str, owner: str | None) -> str:
+    """``personal: alice``, ``instance``, ``builtin``."""
+    return f"{scope}: {owner}" if scope == PERSONAL else scope
 
 
 def _under(files: dict[str, str], directory: str) -> list[str]:
@@ -222,8 +234,8 @@ def _row_to_record(row: Any) -> SkillRecord:
         id=str(d["id"]),
         name=d["name"],
         version=int(d["version"]),
+        scope=d["scope"],
         owner=d["user_id"],
-        builtin=bool(d["builtin"]),
         description=d["description"],
         instructions=d["instructions"],
         frontmatter=json.loads(frontmatter)
@@ -362,8 +374,8 @@ def read_skill_folder(folder: Path) -> dict[str, str]:
 
 
 class SkillsStore:
-    """CRUD over ``ixora_skills``: every skill is visible to every caller, and
-    each name has one owner (see :meth:`push`)."""
+    """CRUD over ``ixora_skills``, one namespace at a time: ``(scope, owner)``
+    with ``owner`` the person for ``personal`` and ``None`` otherwise."""
 
     def __init__(self, engine: Engine | None = None) -> None:
         self.engine = engine or get_engine()
@@ -371,28 +383,70 @@ class SkillsStore:
 
     # -- reads ---------------------------------------------------------------
 
-    def list_skills(self) -> list[SkillRecord]:
-        """The latest version of every skill name, sorted by name."""
+    def list_skills(
+        self,
+        *,
+        person: str | None,
+        everyone: bool = False,
+        scope: Scope | None = None,
+    ) -> list[SkillRecord]:
+        """The latest version of every skill ``person`` sees — builtin,
+        instance, and their own personal ones; every person's personal ones
+        with ``everyone`` — or only ``scope``'s. Sorted by name, then scope
+        (most specific first), then owner."""
         sql = text(f"""
-            SELECT DISTINCT ON (name) {_COLUMNS} FROM ixora_skills
-            ORDER BY name, version DESC
+            SELECT DISTINCT ON (scope, COALESCE(user_id, ''), name) {_COLUMNS}
+            FROM ixora_skills
+            WHERE (scope <> 'personal' OR :everyone OR user_id = :person)
+              AND (CAST(:scope AS VARCHAR) IS NULL OR scope = :scope)
+            ORDER BY scope, COALESCE(user_id, ''), name, version DESC
         """)
+        params = {"person": person, "everyone": everyone, "scope": scope}
         with self.engine.connect() as conn:
-            return [_row_to_record(r) for r in conn.execute(sql).mappings()]
+            records = [_row_to_record(r) for r in conn.execute(sql, params).mappings()]
+        return sorted(
+            records, key=lambda r: (r.name, SCOPES.index(r.scope), r.owner or "")
+        )
 
-    def get(self, name: str, version: int | None = None) -> SkillRecord | None:
-        """One version of ``name``: the latest unless ``version``."""
+    def resolve(
+        self, name: str, *, person: str | None, scope: Scope | None = None
+    ) -> tuple[Scope, str | None] | None:
+        """The namespace ``name`` resolves to for ``person``: their personal
+        skill, else the instance one, else the builtin one — or only
+        ``scope``'s. ``None`` when no candidate namespace has the name."""
+        sql = text("""
+            SELECT DISTINCT scope, user_id FROM ixora_skills
+            WHERE name = :name
+              AND (scope <> 'personal' OR user_id = :person)
+              AND (CAST(:scope AS VARCHAR) IS NULL OR scope = :scope)
+        """)
+        params = {"name": name, "person": person, "scope": scope}
+        with self.engine.connect() as conn:
+            found = {row[0]: row[1] for row in conn.execute(sql, params)}
+        for candidate in SCOPES:
+            if candidate in found:
+                return candidate, found[candidate]
+        return None
+
+    def get(
+        self,
+        name: str,
+        *,
+        scope: Scope,
+        owner: str | None = None,
+        version: int | None = None,
+    ) -> SkillRecord | None:
+        """One version of ``name`` in a namespace: the latest unless ``version``."""
         sql = text(f"""
             SELECT {_COLUMNS} FROM ixora_skills
-            WHERE name = :name
+            WHERE name = :name AND {_NAMESPACE}
               AND (CAST(:version AS INTEGER) IS NULL OR version = :version)
             ORDER BY version DESC
             LIMIT 1
         """)
+        params = {"name": name, "scope": scope, "owner": owner, "version": version}
         with self.engine.connect() as conn:
-            row = (
-                conn.execute(sql, {"name": name, "version": version}).mappings().first()
-            )
+            row = conn.execute(sql, params).mappings().first()
         return _row_to_record(row) if row else None
 
     def get_by_id(self, skill_id: str) -> SkillRecord | None:
@@ -401,30 +455,24 @@ class SkillsStore:
             row = conn.execute(sql, {"id": skill_id}).mappings().first()
         return _row_to_record(row) if row else None
 
-    def versions(self, name: str) -> list[int]:
+    def versions(
+        self, name: str, *, scope: Scope, owner: str | None = None
+    ) -> list[int]:
         sql = text(
-            "SELECT version FROM ixora_skills WHERE name = :name ORDER BY version"
+            f"SELECT version FROM ixora_skills WHERE name = :name AND {_NAMESPACE} "
+            "ORDER BY version"
         )
+        params = {"name": name, "scope": scope, "owner": owner}
         with self.engine.connect() as conn:
-            return [int(r[0]) for r in conn.execute(sql, {"name": name})]
+            return [int(r[0]) for r in conn.execute(sql, params)]
 
-    def version_ids(self, name: str) -> list[str]:
-        sql = text("SELECT id FROM ixora_skills WHERE name = :name")
+    def version_ids(
+        self, name: str, *, scope: Scope, owner: str | None = None
+    ) -> list[str]:
+        sql = text(f"SELECT id FROM ixora_skills WHERE name = :name AND {_NAMESPACE}")
+        params = {"name": name, "scope": scope, "owner": owner}
         with self.engine.connect() as conn:
-            return [str(r[0]) for r in conn.execute(sql, {"name": name})]
-
-    def owner_of(self, name: str) -> tuple[bool, str | None, bool]:
-        """``(exists, owner, builtin)`` for ``name``; ``owner`` is ``None`` for
-        a builtin skill."""
-        sql = text("""
-            SELECT user_id, bool_or(builtin) FROM ixora_skills
-            WHERE name = :name GROUP BY user_id LIMIT 1
-        """)
-        with self.engine.connect() as conn:
-            row = conn.execute(sql, {"name": name}).first()
-        if row is None:
-            return False, None, False
-        return True, row[0], bool(row[1])
+            return [str(r[0]) for r in conn.execute(sql, params)]
 
     # -- writes --------------------------------------------------------------
 
@@ -432,82 +480,68 @@ class SkillsStore:
         self,
         files: dict[str, str],
         *,
-        owner: str | None,
-        is_admin: bool,
+        scope: Scope,
+        owner: str | None = None,
+        pushed_by: str | None = None,
         fallback_name: str | None = None,
-        builtin: bool = False,
     ) -> tuple[SkillRecord, str]:
-        """Store a bundle as the next version of its name.
+        """Store a bundle as the next version of its name in a namespace
+        (``owner`` for ``personal``, ``pushed_by`` recorded for ``instance``).
 
-        The first push of a name claims it for ``owner``. A later push by
-        anyone but that owner raises :class:`SkillNameTakenError`, unless the
-        caller is an admin, whose push appends under the existing owner.
         Returns ``(record, action)`` with ``action`` ``"unchanged"`` when the
-        latest version already has this content hash, else ``"created"``.
-
-        Raises :class:`SkillParseError` for an invalid bundle,
-        :class:`SkillSecretError` when a non-builtin bundle looks like it
-        carries a credential, and :class:`SkillNameReservedError` when a
-        non-builtin push targets a builtin name.
+        namespace's latest version already has this content hash, else
+        ``"created"``. Raises :class:`SkillParseError` for an invalid bundle
+        and :class:`SkillSecretError` when a non-builtin bundle looks like it
+        carries a credential.
         """
         parsed = parse_skill_files(files, fallback_name=fallback_name)
-        # One read gives the owner and the next version, so a push that races
-        # another can only collide on the unique (name, version) index.
-        latest = self.get(parsed.name)
-        if not builtin:
+        if scope != BUILTIN:
             findings = secret_scan.scan(parsed.files)
             if findings:
                 raise SkillSecretError(findings)
-            if latest is not None and latest.builtin:
-                raise SkillNameReservedError(parsed.name)
-        if latest is not None:
-            if latest.owner != owner and not is_admin:
-                raise SkillNameTakenError(parsed.name, latest.owner)
-            owner = latest.owner
-            if latest.content_hash == parsed.content_hash:
-                return latest, "unchanged"
-        version = (latest.version + 1) if latest else 1
+        owner = owner if scope == PERSONAL else None
         sql = text(f"""
             INSERT INTO ixora_skills
-              (name, version, user_id, builtin, description, instructions,
+              (name, version, scope, user_id, pushed_by, description, instructions,
                frontmatter, files, content_hash)
             VALUES
-              (:name, :version, :user_id, :builtin, :description, :instructions,
-               CAST(:frontmatter AS jsonb), CAST(:files AS jsonb), :content_hash)
+              (:name, :version, :scope, :user_id, :pushed_by, :description,
+               :instructions, CAST(:frontmatter AS jsonb), CAST(:files AS jsonb),
+               :content_hash)
             RETURNING {_COLUMNS}
         """)
-        try:
-            with self.engine.begin() as conn:
-                row = (
-                    conn.execute(
-                        sql,
-                        {
-                            "name": parsed.name,
-                            "version": version,
-                            "user_id": owner,
-                            "builtin": builtin,
-                            "description": parsed.description,
-                            "instructions": parsed.instructions,
-                            "frontmatter": json.dumps(parsed.frontmatter),
-                            "files": json.dumps(parsed.files),
-                            "content_hash": parsed.content_hash,
-                        },
-                    )
-                    .mappings()
-                    .one()
-                )
-        except IntegrityError as exc:
-            # Another push of this name committed the same version first.
-            raise SkillNameTakenError(
-                parsed.name, self.owner_of(parsed.name)[1]
-            ) from exc
-        return _row_to_record(row), "created"
+        for attempt in range(3):
+            latest = self.get(parsed.name, scope=scope, owner=owner)
+            if latest is not None and latest.content_hash == parsed.content_hash:
+                return latest, "unchanged"
+            params = {
+                "name": parsed.name,
+                "version": (latest.version + 1) if latest else 1,
+                "scope": scope,
+                "user_id": owner,
+                "pushed_by": pushed_by if scope == INSTANCE else None,
+                "description": parsed.description,
+                "instructions": parsed.instructions,
+                "frontmatter": json.dumps(parsed.frontmatter),
+                "files": json.dumps(parsed.files),
+                "content_hash": parsed.content_hash,
+            }
+            try:
+                with self.engine.begin() as conn:
+                    row = conn.execute(sql, params).mappings().one()
+            except IntegrityError:
+                # Another push into this namespace took the version first.
+                if attempt == 2:
+                    raise
+                continue
+            return _row_to_record(row), "created"
+        raise AssertionError("unreachable")
 
-    def delete(self, name: str) -> int:
-        """Delete every non-builtin version of ``name``; returns the count."""
-        sql = text("DELETE FROM ixora_skills WHERE name = :name AND NOT builtin")
+    def delete(self, name: str, *, scope: Scope, owner: str | None = None) -> int:
+        """Delete every version of ``name`` in a namespace; returns the count."""
+        sql = text(f"DELETE FROM ixora_skills WHERE name = :name AND {_NAMESPACE}")
         with self.engine.begin() as conn:
-            result = conn.execute(sql, {"name": name})
+            result = conn.execute(sql, {"name": name, "scope": scope, "owner": owner})
         return int(result.rowcount or 0)
 
     def referenced_by(self, skill_ids: list[str]) -> list[dict[str, Any]]:
@@ -548,7 +582,7 @@ class SkillsStore:
     # -- builtin seeding -----------------------------------------------------
 
     def seed_builtin(self, skills_dir: Path) -> int:
-        """Register every skill folder under ``skills_dir`` as a builtin row.
+        """Register every skill folder under ``skills_dir`` in the builtin scope.
 
         Idempotent by content hash: an unchanged folder is a no-op, a changed
         one becomes the next version. Returns the number of new versions.
@@ -561,14 +595,8 @@ class SkillsStore:
             if SKILL_FILE not in files:
                 continue
             try:
-                _, action = self.push(
-                    files,
-                    owner=None,
-                    is_admin=False,
-                    fallback_name=folder.name,
-                    builtin=True,
-                )
-            except (SkillParseError, SkillNameTakenError) as exc:
+                _, action = self.push(files, scope=BUILTIN, fallback_name=folder.name)
+            except SkillParseError as exc:
                 logger.warning("Builtin skill %s skipped: %s", folder.name, exc)
                 continue
             if action == "created":
@@ -577,28 +605,6 @@ class SkillsStore:
             "Builtin skills seeded from %s: %d new version(s)", skills_dir, created
         )
         return created
-
-
-class SkillNameReservedError(ValueError):
-    def __init__(self, name: str) -> None:
-        super().__init__(f"Skill name {name!r} is reserved for a builtin skill.")
-        self.name = name
-
-
-class SkillNameTakenError(ValueError):
-    """The name belongs to another owner; only they or an admin may push it."""
-
-    def __init__(self, name: str, owner: str | None) -> None:
-        if owner is None:
-            message = f"Skill {name!r} has no owner; only an admin may push it."
-        else:
-            message = (
-                f"Skill {name!r} belongs to {owner}; "
-                "only its owner or an admin may push it."
-            )
-        super().__init__(message)
-        self.name = name
-        self.owner = owner
 
 
 class SkillSecretError(ValueError):

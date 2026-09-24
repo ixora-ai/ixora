@@ -72,7 +72,7 @@ def test_concurrent_boots_create_the_tables_and_seed_once(
 
     with test_engine.begin() as conn:
         conn.execute(text("DROP SCHEMA IF EXISTS ixora CASCADE"))
-        conn.execute(text("DELETE FROM ixora_skills WHERE builtin"))
+        conn.execute(text("DELETE FROM ixora_skills WHERE scope = 'builtin'"))
 
     def migrate() -> None:
         ensure_ixora_tables(boot_module.get_engine())
@@ -91,7 +91,9 @@ def test_concurrent_boots_create_the_tables_and_seed_once(
             text("SELECT count(*) FROM pg_tables WHERE schemaname = 'ixora'")
         ).scalar_one()
         seeded = conn.execute(
-            text("SELECT name, count(*) FROM ixora_skills WHERE builtin GROUP BY name")
+            text(
+                "SELECT name, count(*) FROM ixora_skills WHERE scope = 'builtin' GROUP BY name"
+            )
         ).all()
     assert tables > 0
     assert seeded
