@@ -155,6 +155,7 @@ def ixora_base_app() -> FastAPI:
     from connections.router import connections_router
     from runtime.router import runtime_router
     from skills import skills_router
+    from toolkits import toolkits_router
     from vault.router import vault_router
 
     base_app = FastAPI()
@@ -166,6 +167,7 @@ def ixora_base_app() -> FastAPI:
         runtime_router,
         manifest_router,
         skills_router,
+        toolkits_router,
         agents_builder_router,
     ):
         base_app.include_router(router)
@@ -234,6 +236,11 @@ def create_agent_os(
     # overrides.
     register_code_components(deployment.agents, deployment.teams, deployment.workflows)
     get_model_wiring().apply_overrides()
+    # The built-in ``web`` toolkit: its backend must be in the context registry
+    # before the lifespan sets the registry up, whichever packs are deployed.
+    from agents.utils.web_context import web_context_provider
+
+    web_context_provider()
 
     config_path = (
         str(Path(app_config_path))

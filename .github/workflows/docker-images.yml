@@ -110,6 +110,7 @@ jobs:
               - 'skills/**'
               - '.skills/**'
               - 'teams/**'
+              - 'toolkits/**'
               - 'workflows/**'
               - 'scripts/**'
               - 'tools/**'

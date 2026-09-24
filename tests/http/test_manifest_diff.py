@@ -167,3 +167,36 @@ def test_other_content_fields(base) -> None:
     moved = dict(new, skills=[{"name": "ops-runbook", "version": 3}])
     assert summaries(new, moved) == [("content", "skill ops-runbook v2 → v3")]
     assert summaries(new, dict(new, skills=[])) == [("content", "− skill ops-runbook")]
+
+
+def _kit(name: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "name": name,
+        "include_tools": None,
+        "exclude_tools": [],
+        "confirm": [],
+        **fields,
+    }
+
+
+def test_toolkit_changes_are_surface(base) -> None:
+    old = definition(base)
+    old["tools"]["toolkits"] = [_kit("github"), _kit("jira")]
+    new = definition(base)
+    new["tools"]["toolkits"] = [
+        _kit(
+            "github",
+            include_tools=["search_issues"],
+            exclude_tools=["delete_repo"],
+            confirm=["create_issue"],
+        ),
+        _kit("web"),
+    ]
+    assert summaries(old, new) == [
+        ("surface", "+ toolkit web"),
+        ("surface", "− toolkit jira"),
+        ("surface", "toolkit github include_tools"),
+        ("surface", "toolkit github exclude_tools"),
+        ("surface", "toolkit github confirm"),
+    ]
+    assert summaries(new, new) == []

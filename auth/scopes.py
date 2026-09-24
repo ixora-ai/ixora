@@ -78,6 +78,9 @@ ROLE_SCOPES: dict[Role, list[str]] = {
         "skills:read",
         "skills:write",
         "skills:delete",
+        "toolkits:read",
+        "toolkits:write",
+        "toolkits:delete",
     ],
 }
 
@@ -134,6 +137,14 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /skills/*": ["skills:read"],
     "POST /skills": ["skills:write"],
     "DELETE /skills/*": ["skills:delete"],
+    # External MCP servers. The handlers enforce ownership, and that only an
+    # admin shares one or points it at a private address.
+    "GET /toolkits": ["toolkits:read"],
+    "POST /toolkits/*/test": ["toolkits:write"],
+    "GET /toolkits/*": ["toolkits:read"],
+    "POST /toolkits": ["toolkits:write"],
+    "PATCH /toolkits/*": ["toolkits:write"],
+    "DELETE /toolkits/*": ["toolkits:delete"],
     "GET /secrets": ["vault:read"],
     "GET /vault/status": ["vault:read"],
     "PUT /secrets/*": ["vault:write"],
@@ -196,6 +207,7 @@ CATALOG_RESOURCES: tuple[str, ...] = (
     "workflows",
     "connections",
     "skills",
+    "toolkits",
     "users",
     "vault",
 )

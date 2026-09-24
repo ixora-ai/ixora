@@ -134,6 +134,13 @@ def test_the_surface_covers_what_runs_not_what_is_said() -> None:
     assert changed(dependencies={**deps, "ibmi_tools": "tools: {x: {}}"}) != surface
     assert changed(dependencies={**deps, "ibmi_default_profile": "w"}) != surface
     assert changed(tools=[*config["tools"], {"name": "run_cl"}]) != surface
+    # A toolkit is another place results can go: adding one or changing its
+    # filters needs the binding's owner to bind again.
+    kit = {"id": "t1", "name": "github", "include_tools": None}
+    with_kit = changed(dependencies={**deps, "skills": [], "toolkits": [kit]})
+    assert with_kit != surface
+    narrowed = {**kit, "include_tools": ["search_issues"]}
+    assert changed(dependencies={**deps, "toolkits": [narrowed]}) != with_kit
 
 
 def test_is_manifest_managed_reads_the_stamp() -> None:

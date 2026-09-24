@@ -103,6 +103,8 @@ services:
       PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
       RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
+      # "false": only admins add toolkits (external MCP servers).
+      IXORA_MEMBER_TOOLKITS: "${IXORA_MEMBER_TOOLKITS:-true}"
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
       A2A_INTERFACE: "${A2A_INTERFACE:-false}"
       # Agent builder feature flag (local only). Enabled by default; set to
@@ -179,6 +181,8 @@ services:
       PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
       RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
       RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
+      # "false": only admins add toolkits (external MCP servers).
+      IXORA_MEMBER_TOOLKITS: "${IXORA_MEMBER_TOOLKITS:-true}"
     depends_on:
       agentos-db:
         condition: service_started

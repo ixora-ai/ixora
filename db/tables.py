@@ -1,8 +1,9 @@
 """Ixora-owned tables in the Postgres schema ``ixora`` (agno keeps its own).
 
 Principals (people) with their sign-in keys and one-time codes, the vault
-(encrypted secrets and their audit trail), stored IBM i connections, and
-per-agent wiring (profile-slot bindings and model overrides). UUID primary keys are generated in Python so a
+(encrypted secrets and their audit trail), stored IBM i connections, toolkits
+(external MCP servers), and per-agent wiring (profile-slot bindings and model
+overrides). UUID primary keys are generated in Python so a
 row's id is known before its INSERT: the vault binds each ciphertext to its
 row id.
 
@@ -219,6 +220,31 @@ agent_bindings = Table(
         "bound_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
     PrimaryKeyConstraint("agent_id", "slot", name="agent_bindings_pkey"),
+)
+
+toolkits = Table(
+    "toolkits",
+    ixora_metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column("name", Text, nullable=False, unique=True),
+    Column("owner_id", ForeignKey(principals.c.id), nullable=False),
+    Column("url", Text, nullable=False),
+    Column("transport", Text, nullable=False, server_default="streamable-http"),
+    # NULL = every tool the server offers.
+    Column("include_tools", ARRAY(Text)),
+    Column("exclude_tools", ARRAY(Text), nullable=False, server_default=text("'{}'")),
+    Column("confirm", ARRAY(Text), nullable=False, server_default=text("'{}'")),
+    # NULL = the tools keep the server's names.
+    Column("tool_name_prefix", Text),
+    Column("timeout_seconds", Integer, nullable=False, server_default=text("30")),
+    Column("shared", Boolean, nullable=False, server_default=false()),
+    # The values are vault secrets (kind ``toolkit.header``).
+    Column("header_names", ARRAY(Text), nullable=False, server_default=text("'{}'")),
+    _created_at(),
+    _updated_at(),
+    CheckConstraint(
+        "transport IN ('streamable-http', 'sse')", name="toolkits_transport_check"
+    ),
 )
 
 agent_wiring = Table(

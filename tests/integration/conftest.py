@@ -152,6 +152,7 @@ _TRUNCATE_TABLES = (
     "ixora.vault_secrets",
     "ixora.vault_audit",
     "ixora.connections",
+    "ixora.toolkits",
     "ixora.agent_bindings",
     "ixora.agent_wiring",
 )

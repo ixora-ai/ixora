@@ -4,8 +4,8 @@
   preference, tool statements and descriptions, skills, knowledge, learning,
   options, metadata. Needs nothing.
 - ``surface`` — what the agent can call: a tool added, removed, or moved to
-  another slot, its parameters or ``readOnly``, the toolsets, the default slot.
-  Needs review.
+  another slot, its parameters or ``readOnly``, the toolsets, the default slot,
+  a toolkit added or removed or its filters changed. Needs review.
 - ``authority`` — a profile added or removed, a ``requires`` entry added or
   removed. Needs a grant on each bound connection.
 
@@ -117,6 +117,17 @@ def _tools(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     old_sets, new_sets = before.get("toolsets", []), after.get("toolsets", [])
     out += [_change("surface", f"+ toolset {s}") for s in new_sets if s not in old_sets]
     out += [_change("surface", f"− toolset {s}") for s in old_sets if s not in new_sets]
+
+    old_kits = {t["name"]: t for t in before.get("toolkits") or []}
+    new_kits = {t["name"]: t for t in after.get("toolkits") or []}
+    out += [_change("surface", f"+ toolkit {n}") for n in new_kits if n not in old_kits]
+    out += [_change("surface", f"− toolkit {n}") for n in old_kits if n not in new_kits]
+    for name in (n for n in new_kits if n in old_kits):
+        out += [
+            _change("surface", f"toolkit {name} {key}")
+            for key in ("include_tools", "exclude_tools", "confirm")
+            if old_kits[name].get(key) != new_kits[name].get(key)
+        ]
 
     old_tools, new_tools = before.get("ibmi") or {}, after.get("ibmi") or {}
     for name in sorted(new_tools.keys() - old_tools.keys()):

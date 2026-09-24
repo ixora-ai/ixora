@@ -1,0 +1,214 @@
+"""``IxoraMCPTools`` through agno's real MCP lifecycle, with no server.
+
+agno builds every connection with ``_build_fastmcp_client``; a fake stands in
+for it and records the URL and headers each session opened with and whether it
+was closed. What is pinned: ``connect`` refuses a URL the owner may not reach
+before anything is sent (agno then runs without the toolkit); the owner's
+header values are revealed once per run and reach both the handshake session
+and agno's per-run session, both to the checked URL and both closed at run end;
+filters, confirmation, and the prefix become agno's.
+"""
+
+from __future__ import annotations
+
+import socket
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from agno.agent import _init
+from mcp.types import Tool
+
+import agno.tools.mcp.mcp as agno_mcp
+from toolkits import ssrf
+from toolkits.runtime import IxoraMCPTools
+from toolkits.service import WEB_TOOLKIT, StoredToolkit
+from toolkits.ssrf import UrlRefused
+
+URL = "https://mcp.acmedev.example.com/mcp"
+_TOOLS = [
+    Tool(name=name, description=f"{name} tool", input_schema={"type": "object"})
+    for name in ("search_issues", "create_issue", "delete_repo")
+]
+
+
+class FakeClient:
+    """One fastmcp ``Client``: its own session."""
+
+    opened: list[FakeClient] = []
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        self.url = params["url"]
+        self.headers = dict(params.get("headers") or {})
+        self.closed = False
+
+    async def __aenter__(self) -> FakeClient:
+        FakeClient.opened.append(self)
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.closed = True
+
+    async def initialize(self) -> None:
+        pass
+
+    async def list_tools(self) -> list[Tool]:
+        return list(_TOOLS)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], **_: Any) -> Any:
+        return SimpleNamespace(content=[], structured_content=None, is_error=False)
+
+
+@pytest.fixture(autouse=True)
+def fake_mcp(monkeypatch: pytest.MonkeyPatch) -> list[FakeClient]:
+    FakeClient.opened = []
+    monkeypatch.setattr(
+        agno_mcp,
+        "_build_fastmcp_client",
+        lambda transport, params, *args, **kwargs: FakeClient(params),
+    )
+    return FakeClient.opened
+
+
+@pytest.fixture
+def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    table = {"mcp.acmedev.example.com": "93.184.216.34"}
+    monkeypatch.setattr(
+        ssrf.socket,
+        "getaddrinfo",
+        lambda host, port, *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], port))
+        ],
+    )
+    return table
+
+
+def _stored(owner_is_admin: bool = False, **fields: Any) -> StoredToolkit:
+    toolkit = replace(
+        WEB_TOOLKIT,
+        id=uuid4(),
+        name="github",
+        owner="alice",
+        builtin=False,
+        url=URL,
+        host="mcp.acmedev.example.com",
+        tool_name_prefix="github",
+        timeout_seconds=30,
+        shared=False,
+        header_names=["Authorization"],
+        **fields,
+    )
+    return StoredToolkit(toolkit, uuid4(), owner_is_admin)
+
+
+class Reveals:
+    """A header source that counts its calls (each would be one vault reveal)."""
+
+    def __init__(self) -> None:
+        self.run_ids: list[str | None] = []
+
+    def __call__(self, run_id: str | None) -> dict[str, str]:
+        self.run_ids.append(run_id)
+        return {"Authorization": "Bearer canary-token"}
+
+
+def _tools(stored: StoredToolkit, headers: Reveals | None = None, **kw: Any) -> Any:
+    return IxoraMCPTools(
+        stored,
+        include_tools=kw.get("include_tools"),
+        exclude_tools=kw.get("exclude_tools", []),
+        confirm=kw.get("confirm", []),
+        tool_name_prefix=stored.toolkit.tool_name_prefix,
+        headers=headers,
+    )
+
+
+async def test_connect_refuses_a_private_url_for_a_member_owner(dns, fake_mcp) -> None:
+    dns["mcp.acmedev.example.com"] = "10.0.0.5"  # re-pointed after the add
+    headers = Reveals()
+    tools = _tools(_stored(owner_is_admin=False), headers)
+
+    with pytest.raises(UrlRefused, match="resolves to a private address"):
+        await tools.connect()
+    assert not tools.initialized
+    assert fake_mcp == []  # nothing was sent
+    assert headers.run_ids == []  # nothing was revealed
+
+    # agno logs the refusal and the run goes on without the toolkit.
+    agent = SimpleNamespace(tools=[tools], _mcp_tools_initialized_on_run=[])
+    await _init.connect_mcp_tools(agent)  # type: ignore[arg-type]
+    assert agent._mcp_tools_initialized_on_run == []
+
+
+async def test_an_admins_toolkit_may_use_a_private_address(dns, fake_mcp) -> None:
+    dns["mcp.acmedev.example.com"] = "10.0.0.5"
+    tools = _tools(_stored(owner_is_admin=True))
+    await tools.connect()
+    assert tools.initialized
+    await tools.close()
+
+
+async def test_one_reveal_per_run_reaches_every_session_and_all_close(
+    dns, fake_mcp
+) -> None:
+    headers = Reveals()
+    tools = _tools(_stored(), headers)
+    agent = SimpleNamespace(tools=[tools], _mcp_tools_initialized_on_run=[])
+
+    await _init.connect_mcp_tools(agent)  # type: ignore[arg-type]
+    assert agent._mcp_tools_initialized_on_run == [tools]
+    run = SimpleNamespace(run_id="run-1")
+    session = await tools.get_session_for_run(run_context=run)  # a tool call
+    assert await tools.get_session_for_run(run_context=run) is session
+    await _init.disconnect_mcp_tools(agent)  # type: ignore[arg-type]
+
+    assert headers.run_ids == [None]  # revealed once, at connect
+    assert len(fake_mcp) == 2  # the handshake session and the run's session
+    for client in fake_mcp:
+        assert client.url == URL
+        assert client.headers == {"Authorization": "Bearer canary-token"}
+        assert client.closed
+
+
+async def test_a_failed_reveal_fails_the_connect_instead_of_sending_nothing(
+    dns, fake_mcp
+) -> None:
+    def broken(run_id: str | None) -> dict[str, str]:
+        raise RuntimeError("failed to decrypt")
+
+    tools = IxoraMCPTools(
+        _stored(),
+        include_tools=None,
+        exclude_tools=[],
+        confirm=[],
+        tool_name_prefix=None,
+        headers=broken,
+    )
+    with pytest.raises(RuntimeError, match="failed to decrypt"):
+        await tools.connect()
+    assert fake_mcp == []
+
+
+async def test_filters_confirmation_and_prefix_become_agnos(dns, fake_mcp) -> None:
+    tools = _tools(
+        _stored(),
+        include_tools=["search_issues", "create_issue"],
+        confirm=["create_issue"],
+    )
+    await tools.connect()
+    functions = tools.functions
+    assert sorted(functions) == ["github_create_issue", "github_search_issues"]
+    assert functions["github_create_issue"].requires_confirmation is True
+    assert not functions["github_search_issues"].requires_confirmation
+    await tools.close()
+
+
+async def test_a_filter_naming_a_missing_tool_leaves_the_toolkit_out(
+    dns, fake_mcp
+) -> None:
+    tools = _tools(_stored(), exclude_tools=["no_such_tool"])
+    agent = SimpleNamespace(tools=[tools], _mcp_tools_initialized_on_run=[])
+    await _init.connect_mcp_tools(agent)  # type: ignore[arg-type]
+    assert not tools.initialized

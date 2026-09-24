@@ -70,7 +70,9 @@ def test_round_trip_attaches_skills_to_db_backed_agent(store, agno_db, created):
             "SKILL.md": SKILL_MD,
             "references/jobs.md": "# Jobs\n",
             "scripts/x.py": "print(1)\n",
-        }
+        },
+        owner="alice",
+        is_admin=False,
     )
     config = _config("skills-rt", "Skills RT", ["ops-runbook"])
     assert config["dependencies"]["skills"] == [
@@ -108,7 +110,7 @@ def test_round_trip_attaches_skills_to_db_backed_agent(store, agno_db, created):
 
 
 def test_referenced_by_ignores_archived_and_old_versions(store, agno_db, created):
-    rec, _ = store.push({"SKILL.md": SKILL_MD})
+    rec, _ = store.push({"SKILL.md": SKILL_MD}, owner=None, is_admin=True)
     cfg = _config("skills-old", "Old", ["ops-runbook"])
     agno_db.create_component_with_config(
         component_id="skills-old",
@@ -121,9 +123,11 @@ def test_referenced_by_ignores_archived_and_old_versions(store, agno_db, created
     assert [r["component_id"] for r in store.referenced_by([rec.id])] == ["skills-old"]
 
     # A newer skill version does not move the pin: the row still says version 1.
-    newer, _ = store.push({"SKILL.md": SKILL_MD, "references/x.md": "x"})
+    newer, _ = store.push(
+        {"SKILL.md": SKILL_MD, "references/x.md": "x"}, owner=None, is_admin=True
+    )
     assert newer.version == 2
-    refs = store.referenced_by(store.version_ids("ops-runbook", user_id=None))
+    refs = store.referenced_by(store.version_ids("ops-runbook"))
     assert refs == [{"component_id": "skills-old", "name": "Old", "version": 1}]
 
     # A new current version without the skill releases it.

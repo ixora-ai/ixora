@@ -1,4 +1,4 @@
-"""Platform skills store — versioned, user-scoped SKILL.md bundles in Postgres.
+"""Platform skills store — versioned, instance-wide SKILL.md bundles in Postgres.
 
 A *platform skill* is an Anthropic-style skill folder (``SKILL.md`` plus
 optional ``references/`` and ``scripts/``) uploaded to the stack so DB-backed
@@ -8,12 +8,15 @@ no store, so this module owns:
 - the ``ixora_skills`` table (created idempotently at boot, see ``db/migrate.py``),
 - parsing and validation of an uploaded bundle (agno's own frontmatter rules,
   via ``agno.skills.validator``),
-- append-only versions per ``(name, owner)``, idempotent by content hash,
-- visibility that copies agno components: ``user_id IS NULL`` is shared,
-  otherwise owner-only, with an owned row shadowing a shared one of the
-  same name,
-- seeding the baked-in ``.skills/`` tree as ``builtin`` shared rows whose
-  names are reserved.
+- one owner per name: every skill is visible to everyone on the instance; the
+  first push claims the name (``user_id`` on every row of it: the person's
+  name, or ``sa:<name>`` for a service account), and only that owner or an
+  admin may push it again,
+- append-only versions per name, idempotent by content hash,
+- a secret scan that refuses a bundle carrying a credential
+  (``skills.secret_scan``),
+- seeding the baked-in ``.skills/`` tree as ``builtin`` rows (``user_id``
+  NULL) whose names are reserved.
 
 Scripts are stored and readable but never executed by the platform (v1).
 Tracking: ixora#275.
@@ -34,9 +37,11 @@ from typing import Any
 import yaml
 from agno.skills.validator import validate_metadata
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
 
 from db.engine import get_engine
+from skills import secret_scan
 
 logger = logging.getLogger(__name__)
 
@@ -67,11 +72,30 @@ CREATE TABLE IF NOT EXISTS ixora_skills (
 )
 """)
 
-# One version number per (name, owner); NULL owners collapse to '' so the
-# shared tier is unique too.
+# One version number per name. Two first pushes of a name racing collide here.
 _CREATE_UNIQUE_SQL = text("""
-CREATE UNIQUE INDEX IF NOT EXISTS uq_ixora_skills_name_version_owner
-ON ixora_skills (name, version, COALESCE(user_id, ''))
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ixora_skills_name_version
+ON ixora_skills (name, version)
+""")
+
+# The per-owner index from before names were instance-wide.
+_DROP_OWNER_UNIQUE_SQL = text("DROP INDEX IF EXISTS uq_ixora_skills_name_version_owner")
+
+# Every (name, owner) group of a name held by more than one owner (NULL is one
+# owner), the winner first: the builtin owner, else the one that pushed first.
+_SHARED_NAMES_SQL = text("""
+SELECT name, user_id, versions, ids FROM (
+  SELECT name, user_id,
+         bool_or(builtin) AS has_builtin,
+         min(created_at) AS first_at,
+         array_agg(version ORDER BY version) AS versions,
+         array_agg(CAST(id AS text) ORDER BY version) AS ids,
+         count(*) OVER (PARTITION BY name) AS owners
+  FROM ixora_skills
+  GROUP BY name, user_id
+) g
+WHERE owners > 1
+ORDER BY name, has_builtin DESC, first_at, user_id NULLS FIRST
 """)
 
 _CREATE_INDEX_SQL = text("""
@@ -85,11 +109,47 @@ _COLUMNS = (
 
 
 def ensure_skills_table(engine: Engine) -> None:
-    """Create ``ixora_skills`` and its indexes if they do not exist."""
+    """Create ``ixora_skills`` and its indexes if they do not exist.
+
+    A database from before names were instance-wide can hold one name under
+    several owners; :func:`_keep_one_owner_per_name` resolves that before the
+    per-name unique index is built.
+    """
     with engine.begin() as conn:
         conn.execute(_CREATE_TABLE_SQL)
+        _keep_one_owner_per_name(conn)
+        conn.execute(_DROP_OWNER_UNIQUE_SQL)
         conn.execute(_CREATE_UNIQUE_SQL)
         conn.execute(_CREATE_INDEX_SQL)
+
+
+def _keep_one_owner_per_name(conn: Connection) -> None:
+    """Delete the rows of every owner but the winner of a shared name.
+
+    Agents pinned to a deleted row load without that skill; the loader logs it.
+    """
+    kept: dict[str, str | None] = {}
+    for name, owner, versions, ids in conn.execute(_SHARED_NAMES_SQL):
+        if name not in kept:
+            kept[name] = owner
+            continue
+        conn.execute(
+            text("DELETE FROM ixora_skills WHERE CAST(id AS text) = ANY(:ids)"),
+            {"ids": list(ids)},
+        )
+        logger.warning(
+            "Skill %r had more than one owner: kept the rows of %s, deleted "
+            "those of %s (versions %s, ids %s)",
+            name,
+            _owner_label(kept[name]),
+            _owner_label(owner),
+            list(versions),
+            list(ids),
+        )
+
+
+def _owner_label(owner: str | None) -> str:
+    return owner if owner is not None else "(no owner)"
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +162,7 @@ class SkillRecord:
     id: str
     name: str
     version: int
-    user_id: str | None
+    owner: str | None
     builtin: bool
     description: str
     instructions: str
@@ -124,7 +184,7 @@ class SkillRecord:
             "id": self.id,
             "name": self.name,
             "version": self.version,
-            "user_id": self.user_id,
+            "owner": self.owner,
             "builtin": self.builtin,
             "description": self.description,
             "frontmatter": self.frontmatter,
@@ -151,7 +211,7 @@ def _row_to_record(row: Any) -> SkillRecord:
         id=str(d["id"]),
         name=d["name"],
         version=int(d["version"]),
-        user_id=d["user_id"],
+        owner=d["user_id"],
         builtin=bool(d["builtin"]),
         description=d["description"],
         instructions=d["instructions"],
@@ -291,12 +351,8 @@ def read_skill_folder(folder: Path) -> dict[str, str]:
 
 
 class SkillsStore:
-    """CRUD over ``ixora_skills`` with agno-components visibility semantics.
-
-    ``scoped_user_id`` follows agno's ``get_scoped_user_id``: ``None`` means an
-    unscoped caller that sees and may write every row; a string restricts reads
-    to ``user_id IS NULL OR user_id = scoped`` and writes to owned rows.
-    """
+    """CRUD over ``ixora_skills``: every skill is visible to every caller, and
+    each name has one owner (see :meth:`push`)."""
 
     def __init__(self, engine: Engine | None = None) -> None:
         self.engine = engine or get_engine()
@@ -304,50 +360,27 @@ class SkillsStore:
 
     # -- reads ---------------------------------------------------------------
 
-    @staticmethod
-    def _visible_clause(scoped_user_id: str | None) -> str:
-        if scoped_user_id is None:
-            return "TRUE"
-        return "(user_id IS NULL OR user_id = :scoped)"
-
-    def list_skills(self, *, scoped_user_id: str | None = None) -> list[SkillRecord]:
-        """Latest visible version of every skill name, owned rows shadowing shared."""
+    def list_skills(self) -> list[SkillRecord]:
+        """The latest version of every skill name, sorted by name."""
         sql = text(f"""
-            SELECT {_COLUMNS} FROM ixora_skills
-            WHERE {self._visible_clause(scoped_user_id)}
-            ORDER BY name, (user_id IS NULL), version DESC
+            SELECT DISTINCT ON (name) {_COLUMNS} FROM ixora_skills
+            ORDER BY name, version DESC
         """)
         with self.engine.connect() as conn:
-            rows = conn.execute(sql, {"scoped": scoped_user_id}).mappings().all()
-        seen: dict[str, SkillRecord] = {}
-        for row in rows:
-            rec = _row_to_record(row)
-            if rec.name not in seen:
-                seen[rec.name] = rec
-        return list(seen.values())
+            return [_row_to_record(r) for r in conn.execute(sql).mappings()]
 
-    def get(
-        self,
-        name: str,
-        *,
-        scoped_user_id: str | None = None,
-        version: int | None = None,
-    ) -> SkillRecord | None:
-        """One visible version of ``name`` (latest unless ``version``), owned first."""
+    def get(self, name: str, version: int | None = None) -> SkillRecord | None:
+        """One version of ``name``: the latest unless ``version``."""
         sql = text(f"""
             SELECT {_COLUMNS} FROM ixora_skills
-            WHERE name = :name AND {self._visible_clause(scoped_user_id)}
+            WHERE name = :name
               AND (CAST(:version AS INTEGER) IS NULL OR version = :version)
-            ORDER BY (user_id IS NULL), version DESC
+            ORDER BY version DESC
             LIMIT 1
         """)
         with self.engine.connect() as conn:
             row = (
-                conn.execute(
-                    sql, {"name": name, "scoped": scoped_user_id, "version": version}
-                )
-                .mappings()
-                .first()
+                conn.execute(sql, {"name": name, "version": version}).mappings().first()
             )
         return _row_to_record(row) if row else None
 
@@ -357,41 +390,30 @@ class SkillsStore:
             row = conn.execute(sql, {"id": skill_id}).mappings().first()
         return _row_to_record(row) if row else None
 
-    def versions(self, name: str, *, user_id: str | None) -> list[int]:
+    def versions(self, name: str) -> list[int]:
+        sql = text(
+            "SELECT version FROM ixora_skills WHERE name = :name ORDER BY version"
+        )
+        with self.engine.connect() as conn:
+            return [int(r[0]) for r in conn.execute(sql, {"name": name})]
+
+    def version_ids(self, name: str) -> list[str]:
+        sql = text("SELECT id FROM ixora_skills WHERE name = :name")
+        with self.engine.connect() as conn:
+            return [str(r[0]) for r in conn.execute(sql, {"name": name})]
+
+    def owner_of(self, name: str) -> tuple[bool, str | None, bool]:
+        """``(exists, owner, builtin)`` for ``name``; ``owner`` is ``None`` for
+        a builtin skill."""
         sql = text("""
-            SELECT version FROM ixora_skills
-            WHERE name = :name AND user_id IS NOT DISTINCT FROM :owner
-            ORDER BY version
+            SELECT user_id, bool_or(builtin) FROM ixora_skills
+            WHERE name = :name GROUP BY user_id LIMIT 1
         """)
         with self.engine.connect() as conn:
-            return [
-                int(r[0]) for r in conn.execute(sql, {"name": name, "owner": user_id})
-            ]
-
-    def version_ids(self, name: str, *, user_id: str | None) -> list[str]:
-        sql = text("""
-            SELECT id FROM ixora_skills
-            WHERE name = :name AND user_id IS NOT DISTINCT FROM :owner
-        """)
-        with self.engine.connect() as conn:
-            return [
-                str(r[0]) for r in conn.execute(sql, {"name": name, "owner": user_id})
-            ]
-
-    def _latest_owned(self, name: str, user_id: str | None) -> SkillRecord | None:
-        sql = text(f"""
-            SELECT {_COLUMNS} FROM ixora_skills
-            WHERE name = :name AND user_id IS NOT DISTINCT FROM :owner
-            ORDER BY version DESC LIMIT 1
-        """)
-        with self.engine.connect() as conn:
-            row = conn.execute(sql, {"name": name, "owner": user_id}).mappings().first()
-        return _row_to_record(row) if row else None
-
-    def is_builtin_name(self, name: str) -> bool:
-        sql = text("SELECT 1 FROM ixora_skills WHERE name = :name AND builtin LIMIT 1")
-        with self.engine.connect() as conn:
-            return conn.execute(sql, {"name": name}).first() is not None
+            row = conn.execute(sql, {"name": name}).first()
+        if row is None:
+            return False, None, False
+        return True, row[0], bool(row[1])
 
     # -- writes --------------------------------------------------------------
 
@@ -399,24 +421,40 @@ class SkillsStore:
         self,
         files: dict[str, str],
         *,
-        user_id: str | None = None,
+        owner: str | None,
+        is_admin: bool,
         fallback_name: str | None = None,
         builtin: bool = False,
     ) -> tuple[SkillRecord, str]:
-        """Store a bundle as the next version of ``(name, owner)``.
+        """Store a bundle as the next version of its name.
 
+        The first push of a name claims it for ``owner``. A later push by
+        anyone but that owner raises :class:`SkillNameTakenError`, unless the
+        caller is an admin, whose push appends under the existing owner.
         Returns ``(record, action)`` with ``action`` ``"unchanged"`` when the
-        latest owned version already has this content hash, else
-        ``"created"``. Raises :class:`SkillParseError` for an invalid bundle
-        and :class:`SkillNameReservedError` when a non-builtin push targets a
-        builtin name.
+        latest version already has this content hash, else ``"created"``.
+
+        Raises :class:`SkillParseError` for an invalid bundle,
+        :class:`SkillSecretError` when a non-builtin bundle looks like it
+        carries a credential, and :class:`SkillNameReservedError` when a
+        non-builtin push targets a builtin name.
         """
         parsed = parse_skill_files(files, fallback_name=fallback_name)
-        if not builtin and self.is_builtin_name(parsed.name):
-            raise SkillNameReservedError(parsed.name)
-        latest = self._latest_owned(parsed.name, user_id)
-        if latest is not None and latest.content_hash == parsed.content_hash:
-            return latest, "unchanged"
+        # One read gives the owner and the next version, so a push that races
+        # another can only collide on the unique (name, version) index.
+        latest = self.get(parsed.name)
+        if not builtin:
+            findings = secret_scan.scan(parsed.files)
+            if findings:
+                raise SkillSecretError(findings)
+            if latest is not None and latest.builtin:
+                raise SkillNameReservedError(parsed.name)
+        if latest is not None:
+            if latest.owner != owner and not is_admin:
+                raise SkillNameTakenError(parsed.name, latest.owner)
+            owner = latest.owner
+            if latest.content_hash == parsed.content_hash:
+                return latest, "unchanged"
         version = (latest.version + 1) if latest else 1
         sql = text(f"""
             INSERT INTO ixora_skills
@@ -427,35 +465,38 @@ class SkillsStore:
                CAST(:frontmatter AS jsonb), CAST(:files AS jsonb), :content_hash)
             RETURNING {_COLUMNS}
         """)
-        with self.engine.begin() as conn:
-            row = (
-                conn.execute(
-                    sql,
-                    {
-                        "name": parsed.name,
-                        "version": version,
-                        "user_id": user_id,
-                        "builtin": builtin,
-                        "description": parsed.description,
-                        "instructions": parsed.instructions,
-                        "frontmatter": json.dumps(parsed.frontmatter),
-                        "files": json.dumps(parsed.files),
-                        "content_hash": parsed.content_hash,
-                    },
+        try:
+            with self.engine.begin() as conn:
+                row = (
+                    conn.execute(
+                        sql,
+                        {
+                            "name": parsed.name,
+                            "version": version,
+                            "user_id": owner,
+                            "builtin": builtin,
+                            "description": parsed.description,
+                            "instructions": parsed.instructions,
+                            "frontmatter": json.dumps(parsed.frontmatter),
+                            "files": json.dumps(parsed.files),
+                            "content_hash": parsed.content_hash,
+                        },
+                    )
+                    .mappings()
+                    .one()
                 )
-                .mappings()
-                .one()
-            )
+        except IntegrityError as exc:
+            # Another push of this name committed the same version first.
+            raise SkillNameTakenError(
+                parsed.name, self.owner_of(parsed.name)[1]
+            ) from exc
         return _row_to_record(row), "created"
 
-    def delete(self, name: str, *, user_id: str | None) -> int:
-        """Delete every version of ``name`` owned by ``user_id``; returns the count."""
-        sql = text("""
-            DELETE FROM ixora_skills
-            WHERE name = :name AND user_id IS NOT DISTINCT FROM :owner AND NOT builtin
-        """)
+    def delete(self, name: str) -> int:
+        """Delete every non-builtin version of ``name``; returns the count."""
+        sql = text("DELETE FROM ixora_skills WHERE name = :name AND NOT builtin")
         with self.engine.begin() as conn:
-            result = conn.execute(sql, {"name": name, "owner": user_id})
+            result = conn.execute(sql, {"name": name})
         return int(result.rowcount or 0)
 
     def referenced_by(self, skill_ids: list[str]) -> list[dict[str, Any]]:
@@ -496,7 +537,7 @@ class SkillsStore:
     # -- builtin seeding -----------------------------------------------------
 
     def seed_builtin(self, skills_dir: Path) -> int:
-        """Register every skill folder under ``skills_dir`` as a builtin shared row.
+        """Register every skill folder under ``skills_dir`` as a builtin row.
 
         Idempotent by content hash: an unchanged folder is a no-op, a changed
         one becomes the next version. Returns the number of new versions.
@@ -510,9 +551,13 @@ class SkillsStore:
                 continue
             try:
                 _, action = self.push(
-                    files, user_id=None, fallback_name=folder.name, builtin=True
+                    files,
+                    owner=None,
+                    is_admin=False,
+                    fallback_name=folder.name,
+                    builtin=True,
                 )
-            except SkillParseError as exc:
+            except (SkillParseError, SkillNameTakenError) as exc:
                 logger.warning("Builtin skill %s skipped: %s", folder.name, exc)
                 continue
             if action == "created":
@@ -527,3 +572,27 @@ class SkillNameReservedError(ValueError):
     def __init__(self, name: str) -> None:
         super().__init__(f"Skill name {name!r} is reserved for a builtin skill.")
         self.name = name
+
+
+class SkillNameTakenError(ValueError):
+    """The name belongs to another owner; only they or an admin may push it."""
+
+    def __init__(self, name: str, owner: str | None) -> None:
+        if owner is None:
+            message = f"Skill {name!r} has no owner; only an admin may push it."
+        else:
+            message = (
+                f"Skill {name!r} belongs to {owner}; "
+                f"only {owner} or an admin may push it."
+            )
+        super().__init__(message)
+        self.name = name
+        self.owner = owner
+
+
+class SkillSecretError(ValueError):
+    """The bundle looks like it carries a credential; findings say where."""
+
+    def __init__(self, findings: list[secret_scan.Finding]) -> None:
+        super().__init__("; ".join(str(f) for f in findings))
+        self.findings = findings

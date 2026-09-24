@@ -62,7 +62,7 @@ class FileRef(_Strict):
 
 
 class SkillRef(_Strict):
-    """A platform skill by name (latest visible version unless pinned) or, on
+    """A platform skill by name (its latest version unless pinned) or, on
     the client only, by local folder path — the CLI pushes it and rewrites the
     reference to ``{name, version}`` before sending the bundle."""
 
@@ -79,6 +79,24 @@ class SkillRef(_Strict):
         if self.path and self.version is not None:
             raise ValueError("version applies to a named skill, not a path")
         return self
+
+
+class ToolkitRef(_Strict):
+    """A toolkit by name, narrowed for this agent. Options only narrow what the
+    stored toolkit offers; its URL and credentials are never the manifest's."""
+
+    name: str = Field(description="Toolkit name (see `ixora toolkits list`).")
+    include_tools: list[str] | None = Field(
+        default=None,
+        description="Only these of the toolkit's tools (narrows its include_tools).",
+    )
+    exclude_tools: list[str] = Field(
+        default_factory=list, description="Tools to leave out, besides the toolkit's."
+    )
+    confirm: list[str] = Field(
+        default_factory=list,
+        description="Tools that pause the run for approval, besides the toolkit's.",
+    )
 
 
 class RequiredObject(_Strict):
@@ -149,6 +167,14 @@ class ManifestTools(_Strict):
             "are relative to the manifest."
         ),
     )
+    toolkits: list[str | ToolkitRef] = Field(
+        default_factory=list,
+        description=(
+            "External MCP servers stored on the instance (ixora toolkits add); "
+            "tools.toolsets are curated IBM i SQL bundles. Every call sends "
+            "data to the toolkit's host, outside the instance."
+        ),
+    )
 
 
 class AgentManifest(_Strict):
@@ -181,7 +207,7 @@ class AgentManifest(_Strict):
     skills: list[str | SkillRef] = Field(
         default_factory=list,
         description=(
-            "Platform skills: a name (latest visible version), {name, version} "
+            "Platform skills: a name (its latest version), {name, version} "
             "to pin, or {path} for the CLI to push."
         ),
     )
@@ -275,6 +301,15 @@ class Reference(BaseModel):
     note: str | None = None
 
 
+class ToolkitUse(BaseModel):
+    """A toolkit the agent calls: every call sends data to ``host``."""
+
+    name: str
+    owner: str | None = Field(description="null for a built-in toolkit")
+    host: str
+    builtin: bool
+
+
 class ApplyResult(BaseModel):
     agent_id: str
     action: Literal["created", "updated", "unchanged"]
@@ -322,6 +357,12 @@ class ApplyResult(BaseModel):
     )
     references: list[Reference] = Field(
         description="Each object a checked tool references, and what it needs."
+    )
+    toolkits: list[ToolkitUse] = Field(
+        description=(
+            "The toolkits of the definition that runs (a diff's would-be one): "
+            "each sends data to its host, outside this instance."
+        )
     )
 
 

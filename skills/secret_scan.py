@@ -1,0 +1,65 @@
+"""Refuse a skill bundle that carries a credential.
+
+Skills are visible to everyone on the instance, so a pasted token would leak to
+every user. :func:`scan` checks each line against a short list of well-known
+credential shapes and against every value the vault has handled in this
+process (``vault.redact``). A finding names the file, the line and the kind,
+never the matched value. There is no generic ``password=`` heuristic: it
+matches prose in docs far more often than secrets.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from vault import redact
+
+# A token shape must not continue a longer word: "task-management-…" is not an
+# OpenAI key. Anthropic comes before OpenAI, whose pattern also matches it.
+_B = r"(?<![\w-])"
+_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (kind, re.compile(pattern))
+    for kind, pattern in (
+        ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+        ("AWS access key", _B + r"(AKIA|ASIA)[0-9A-Z]{16}"),
+        ("GitHub token", _B + r"gh[pousr]_[A-Za-z0-9]{36,}"),
+        ("GitHub token", _B + r"github_pat_\w{20,}"),
+        ("Anthropic key", _B + r"sk-ant-[\w-]{20,}"),
+        ("OpenAI key", _B + r"sk-(proj-)?[\w-]{20,}"),
+        ("Slack token", _B + r"xox[abprs]-[\w-]{10,}"),
+        ("Google API key", _B + r"AIza[\w-]{35}"),
+        ("JWT", _B + r"eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}"),
+        ("ixora key", _B + r"ix[pc]_[0-9A-Za-z]{49}"),
+    )
+)
+
+
+@dataclass(frozen=True)
+class Finding:
+    file: str
+    line: int
+    kind: str
+
+    def __str__(self) -> str:
+        return f"{self.file}:{self.line} ({self.kind})"
+
+
+def _kind(line: str) -> str | None:
+    for kind, pattern in _PATTERNS:
+        if pattern.search(line):
+            return kind
+    if redact.redact(line) != line:
+        return "vault secret"
+    return None
+
+
+def scan(files: dict[str, str]) -> list[Finding]:
+    """One finding per line that looks like a secret, in path then line order."""
+    findings: list[Finding] = []
+    for path in sorted(files):
+        for number, line in enumerate(files[path].splitlines(), start=1):
+            kind = _kind(line)
+            if kind is not None:
+                findings.append(Finding(path, number, kind))
+    return findings

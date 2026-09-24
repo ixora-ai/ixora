@@ -262,12 +262,14 @@ def stored_component_exists(component_id: str) -> bool:
 
 
 def definition_surface(config: Mapping[str, Any]) -> str:
-    """Fingerprint of what a stored agent config can run on IBM i.
+    """Fingerprint of what a stored agent config can run on IBM i, and where
+    else it can send what it reads there.
 
-    Its tool names and its ``ibmi_*`` dependencies — the YAML tools with their
-    statements, the toolsets, and the slot each tool runs under — but not the
-    slot declarations, instructions, or model: changing those does not change
-    what SQL can run on a bound connection.
+    Its tool names, its ``ibmi_*`` dependencies — the YAML tools with their
+    statements, the toolsets, and the slot each tool runs under — and its
+    toolkits (external MCP servers, with the manifest's filters), but not the
+    slot declarations, instructions, or model: changing those changes neither
+    what SQL can run on a bound connection nor where its results can go.
     """
     tools = config.get("tools")
     dependencies = config.get("dependencies")
@@ -282,6 +284,7 @@ def definition_surface(config: Mapping[str, Any]) -> str:
             for key, value in deps.items()
             if key.startswith("ibmi_") and key not in _NOT_SURFACE
         },
+        "toolkits": deps.get("toolkits", []),
     }
     canonical = json.dumps(surface, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()

@@ -16,6 +16,14 @@ original builds the agent:
   (system-prompt snippet and the ``get_skill_*`` tools). Remove once agno
   resolves ``skills`` in ``from_dict`` through the registry the way it
   resolves ``learning`` (upstream follow-up in ixora#275).
+- **Toolkits.** A manifest agent's ``dependencies.toolkits`` marker names the
+  stored toolkits (external MCP servers) it uses; each that the version's
+  applier may still use is appended to ``agent.tools`` as a fresh
+  ``IxoraMCPTools`` (``builtin:web``: the web provider's tools). agno connects
+  them when a run starts and closes them when it ends
+  (:mod:`toolkits.runtime`). Only manifest-managed configs are read: apply
+  alone writes the marker, and the definition guard refuses a forged
+  ``metadata.ixora``.
 - **Model.** A manifest agent runs the model D8 resolves — override, else its
   manifest's preference when the catalog holds it, else the instance default
   (:func:`runtime.models.stored_model_id`) — not the one frozen into its
@@ -32,7 +40,8 @@ original builds the agent:
   may run the agent) reads it here, not from ``agent.metadata``: agno merges
   the session's metadata into that on every run.
 
-A failure in the skills or model step is logged and never breaks the load.
+A failure in the skills, toolkits, or model step is logged and never breaks
+the load.
 
 **Per-run model.** A second patch wraps the ``resolve_agent`` the agents
 router calls. It returns a copy of the agent built for the request (a
@@ -62,6 +71,30 @@ def _attach_skills(agent: Any, data: dict[str, Any]) -> None:
         logger.exception(
             "Could not attach platform skills to agent %r", data.get("name")
         )
+
+
+def _attach_toolkits(agent: Any, data: dict[str, Any]) -> None:
+    from runtime.agents import is_manifest_managed, ixora_metadata
+
+    refs = ((data or {}).get("dependencies") or {}).get("toolkits")
+    if not refs or not is_manifest_managed((data or {}).get("metadata")):
+        return
+    try:
+        if agent.tools is not None and not isinstance(agent.tools, list):
+            raise TypeError("the agent's tools are not a list")
+        from toolkits.runtime import toolkits_for_refs
+
+        applied_by = ixora_metadata(data).get("applied_by")
+        agent.tools = [
+            *(agent.tools or []),
+            *toolkits_for_refs(
+                refs,
+                applied_by=applied_by if isinstance(applied_by, str) else None,
+                agent_id=data.get("id") or getattr(agent, "id", None),
+            ),
+        ]
+    except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
+        logger.exception("Could not attach toolkits to agent %r", data.get("name"))
 
 
 def _wire_model(agent: Any, data: dict[str, Any]) -> None:
@@ -96,6 +129,7 @@ def _install() -> None:
         author = ixora_metadata(data or {}).get("applied_by")
         agent = original(cls, data, *args, **kwargs)
         _attach_skills(agent, data)
+        _attach_toolkits(agent, data)
         _wire_model(agent, data)
         dependencies = {
             key: value

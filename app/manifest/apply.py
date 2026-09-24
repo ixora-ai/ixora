@@ -44,6 +44,10 @@ as the connection's user profile, and its answer tells what that profile may
 do.
 
 Nothing here blocks on authority: ``requires`` is optional guidance (warn only).
+
+The result names each toolkit of the definition that runs (a diff's would-be
+one) with its owner and host: every call through it sends data to that host,
+outside the instance.
 """
 
 from __future__ import annotations
@@ -419,9 +423,7 @@ async def run(
     :class:`ApplyConflict` when the agent cannot take this apply, and
     :class:`~runtime.agents.NotAgentOwner` when the caller may not change it.
     """
-    compiled = await asyncio.to_thread(
-        compile_bundle, bundle, scoped_user_id=scoped_user_id
-    )
+    compiled = await asyncio.to_thread(compile_bundle, bundle, principal=principal)
     outcome = await asyncio.to_thread(
         _decide, compiled, bundle, principal, write, scoped_user_id, creator
     )
@@ -484,4 +486,5 @@ async def run(
         checks=checks,
         suggested_requires=result.suggested,
         references=result.references,
+        toolkits=compiled.toolkits,
     )

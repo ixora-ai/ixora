@@ -2,14 +2,15 @@
 
 :func:`compile_bundle` is read-only. It resolves the bundle's files, validates
 the manifest against its own profile slots and the platform catalogs
-(toolsets, knowledge bases, skills), and returns:
+(toolsets, knowledge bases, skills, toolkits), and returns:
 
 - ``config`` — the agno ``Agent`` config :mod:`app.manifest.apply` stores as a
   published component version, assembled by the helpers the Studio agent uses
   (``agents.tools.ibmi_studio_shared``). ``dependencies`` carries the IBM i
   scope plus the slot wiring the toolkit reads at call time
   (``ibmi_profiles`` — a list, so slots keep the manifest's order through
-  JSONB — ``ibmi_tool_profiles``, ``ibmi_default_profile``), and
+  JSONB — ``ibmi_tool_profiles``, ``ibmi_default_profile``), the skill and
+  toolkit markers the load hook attaches (``skills``, ``toolkits``), and
   ``metadata.ixora`` stamps the version (manifest, digest, git source, model
   preference). agno projects that metadata onto the component row, which is
   where the definition guard reads ``managed_by``.
@@ -48,7 +49,10 @@ from app.manifest.schema import (
     ManifestError,
     Profile,
     SkillRef,
+    ToolkitRef,
+    ToolkitUse,
 )
+from auth.principals import Principal
 from db import get_postgres_db
 from runtime.agents import MANAGED_BY
 from runtime.bindings import DEFAULT_SLOT
@@ -93,6 +97,8 @@ class Compiled:
     # Profile slots in the manifest's order (``definition`` sorts its keys).
     slots: list[str]
     warnings: list[str] = field(default_factory=list)
+    # The toolkits the agent calls, in the manifest's order.
+    toolkits: list[ToolkitUse] = field(default_factory=list)
 
 
 def canonical_json(value: Any) -> str:
@@ -129,13 +135,12 @@ def _validate_knowledge(name: str) -> None:
         )
 
 
-def _resolve_skills(
-    refs: list[str | SkillRef], scoped_user_id: str | None
-) -> list[dict[str, Any]]:
+def _resolve_skills(refs: list[str | SkillRef]) -> list[dict[str, Any]]:
     """Resolve skill references to stored ``{id, name, version}`` markers.
 
-    A bare name resolves to the latest version visible to the caller and is
-    pinned, so the agent keeps that version until a later apply moves it.
+    Every skill on the instance is visible to every applier. A bare name
+    resolves to its latest version and is pinned, so the agent keeps that
+    version until a later apply moves it.
     """
     if not refs:
         return []
@@ -150,7 +155,7 @@ def _resolve_skills(
                 "`ixora agents skills push` and sends the name instead."
             )
         name, version = (ref, None) if isinstance(ref, str) else (ref.name, ref.version)
-        record = store.get(str(name), scoped_user_id=scoped_user_id, version=version)
+        record = store.get(str(name), version=version)
         if record is None:
             pin = f" version {version}" if version is not None else ""
             raise ManifestError(
@@ -163,6 +168,85 @@ def _resolve_skills(
             {"id": record.id, "name": record.name, "version": record.version}
         )
     return markers
+
+
+def _resolve_toolkits(
+    refs: list[str | ToolkitRef], principal: Principal | None
+) -> tuple[list[dict[str, Any]], list[ToolkitUse]]:
+    """Resolve toolkit references to ``dependencies.toolkits`` markers and
+    what each sends where.
+
+    The applier may use a toolkit they own, a shared one, or any as an admin
+    (without a principal: shared and built-in ones only). A reference only
+    narrows: its ``include_tools`` stay within the toolkit's. The marker holds
+    the narrowing alone, never the URL or credentials.
+    """
+    if not refs:
+        return [], []
+    from toolkits.service import (
+        WEB,
+        WEB_ID,
+        WEB_TOOLKIT,
+        ToolkitNotFound,
+        get_toolkits_service,
+        usable,
+    )
+
+    service = get_toolkits_service()
+    markers: list[dict[str, Any]] = []
+    uses: list[ToolkitUse] = []
+    for ref in refs:
+        ref = ToolkitRef(name=ref) if isinstance(ref, str) else ref
+        if any(m["name"] == ref.name for m in markers):
+            raise ManifestError(f"toolkits: {ref.name!r} is listed twice.")
+        if ref.name == WEB:
+            if ref.model_fields_set - {"name"}:
+                raise ManifestError(
+                    f"toolkits: {WEB!r} is built in and takes no options."
+                )
+            markers.append({"id": WEB_ID, "name": WEB})
+            uses.append(
+                ToolkitUse(name=WEB, owner=None, host=WEB_TOOLKIT.host, builtin=True)
+            )
+            continue
+        try:
+            toolkit = service.get(ref.name)
+        except ToolkitNotFound:
+            raise ManifestError(
+                f"toolkits: unknown toolkit {ref.name!r}; add it with `ixora "
+                "toolkits add` or check `ixora toolkits list`."
+            ) from None
+        if not usable(
+            toolkit,
+            None if principal is None else principal.name,
+            principal is not None and principal.is_admin,
+        ):
+            raise ManifestError(
+                f"toolkits: {ref.name!r} belongs to {toolkit.owner} and is not shared."
+            )
+        for tool in ref.include_tools or []:
+            if (
+                toolkit.include_tools is not None and tool not in toolkit.include_tools
+            ) or tool in toolkit.exclude_tools:
+                raise ManifestError(
+                    f"toolkits: {ref.name!r} does not offer {tool!r} "
+                    "(include_tools may only narrow)."
+                )
+        markers.append(
+            {
+                "id": str(toolkit.id),
+                "name": ref.name,
+                "include_tools": ref.include_tools,
+                "exclude_tools": ref.exclude_tools,
+                "confirm": ref.confirm,
+            }
+        )
+        uses.append(
+            ToolkitUse(
+                name=ref.name, owner=toolkit.owner, host=toolkit.host, builtin=False
+            )
+        )
+    return markers, uses
 
 
 def _split_options(
@@ -275,10 +359,11 @@ def _slot_tools(
 # ---------------------------------------------------------------------------
 
 
-def compile_bundle(bundle: Bundle, *, scoped_user_id: str | None = None) -> Compiled:
-    """Compile a bundle; raises :class:`ManifestError` for anything the schema
-    cannot catch (a missing file, an undeclared slot, an unknown toolset, skill
-    or knowledge base, conflicting options)."""
+def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Compiled:
+    """Compile a bundle as ``principal`` (the applier); raises
+    :class:`ManifestError` for anything the schema cannot catch (a missing
+    file, an undeclared slot, an unknown toolset, skill, toolkit or knowledge
+    base, a toolkit the applier may not use, conflicting options)."""
     manifest = bundle.manifest
     instructions = resolve_instructions(manifest.instructions, bundle.files)
     profiles = _profiles(manifest)
@@ -297,7 +382,8 @@ def compile_bundle(bundle: Bundle, *, scoped_user_id: str | None = None) -> Comp
     _validate_toolsets(toolsets)
     if manifest.knowledge:
         _validate_knowledge(manifest.knowledge)
-    skills = _resolve_skills(manifest.skills, scoped_user_id)
+    skills = _resolve_skills(manifest.skills)
+    toolkits, toolkit_uses = _resolve_toolkits(manifest.tools.toolkits, principal)
     known, overrides = _split_options(manifest.options, manifest.learning)
     if "ixora" in manifest.metadata:
         raise ManifestError("metadata: the key `ixora` is reserved.")
@@ -317,6 +403,19 @@ def compile_bundle(bundle: Bundle, *, scoped_user_id: str | None = None) -> Comp
                     "profile": default_slot,
                     "toolsets": toolsets,
                     "ibmi": tools,
+                    "toolkits": [
+                        {
+                            "name": t["name"],
+                            "include_tools": (
+                                None
+                                if t.get("include_tools") is None
+                                else sorted(t["include_tools"])
+                            ),
+                            "exclude_tools": sorted(t.get("exclude_tools", [])),
+                            "confirm": sorted(t.get("confirm", [])),
+                        }
+                        for t in toolkits
+                    ],
                 },
                 "skills": [
                     {"name": s["name"], "version": s["version"]} for s in skills
@@ -347,6 +446,8 @@ def compile_bundle(bundle: Bundle, *, scoped_user_id: str | None = None) -> Comp
         dependencies["ibmi_default_profile"] = default_slot
     if skills:
         dependencies["skills"] = skills
+    if toolkits:
+        dependencies["toolkits"] = toolkits
 
     stamp = {
         "manifest": API_VERSION,
@@ -385,4 +486,5 @@ def compile_bundle(bundle: Bundle, *, scoped_user_id: str | None = None) -> Comp
         digest=digest,
         slots=list(profiles),
         warnings=warnings,
+        toolkits=toolkit_uses,
     )

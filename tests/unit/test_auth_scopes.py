@@ -72,6 +72,12 @@ def test_holds_agrees_with_agnos_grant_rule(caller: list[str], scope: str) -> No
     assert holds(caller, scope) == _caller_holds_scope(caller, scope, ADMIN_SCOPE)
 
 
+def test_members_hold_the_toolkit_scopes() -> None:
+    """Anyone adds toolkits; the handlers enforce ownership and the admin parts."""
+    member = ROLE_SCOPES["member"]
+    assert all(holds(member, f"toolkits:{a}") for a in ("read", "write", "delete"))
+
+
 def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
     member = ROLE_SCOPES["member"]
     assert holds(member, "agents:order-status:run")
@@ -102,6 +108,12 @@ def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
         ("POST", "/connections/bob/prod-ro/explore", "ixora", ("connections:run",)),
         ("GET", "/connections/bob/prod-ro", "ixora", ("connections:read",)),
         ("DELETE", "/connections/prod-ro", "ixora", ("connections:delete",)),
+        ("GET", "/toolkits", "ixora", ("toolkits:read",)),
+        ("GET", "/toolkits/github", "ixora", ("toolkits:read",)),
+        ("POST", "/toolkits", "ixora", ("toolkits:write",)),
+        ("POST", "/toolkits/github/test", "ixora", ("toolkits:write",)),
+        ("PATCH", "/toolkits/github", "ixora", ("toolkits:write",)),
+        ("DELETE", "/toolkits/github", "ixora", ("toolkits:delete",)),
         ("PUT", "/agents/a/bindings", "ixora", ("connections:write",)),
         ("GET", "/agents/a/bindings", "agno", ("agents:read",)),
         ("PUT", "/agents/a/model", "ixora", ("components:write",)),

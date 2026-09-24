@@ -8,8 +8,10 @@ catalog are stubbed; toolsets and models come from the real catalogs.
 from __future__ import annotations
 
 import copy
+import json
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import yaml
@@ -18,6 +20,7 @@ from pydantic import ValidationError
 from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 from app.manifest import Bundle, ManifestError, compile_bundle
+from auth.principals import Principal
 from learning import LEARNING_MACHINE_NAME
 from tests.fixtures.manifests import (
     ORDER_HOLDS_DIR,
@@ -26,6 +29,10 @@ from tests.fixtures.manifests import (
     load_bundle,
     stub_platform,
 )
+
+ALICE = Principal(uuid4(), "alice", "member", False)
+BOB = Principal(uuid4(), "bob", "member", False)
+ROOT = Principal(uuid4(), "root", "admin", True)
 
 _TOOL = {
     "description": "Rows of one table",
@@ -238,7 +245,7 @@ class _FakeSkillsStore:
                 id=id_,
                 name=name,
                 version=version,
-                user_id=None,
+                owner="bob",
                 builtin=False,
                 description="d",
                 instructions="i",
@@ -249,10 +256,8 @@ class _FakeSkillsStore:
             )
 
         self.rows = [rec("r1", "ops-runbook", 1), rec("r2", "ops-runbook", 2)]
-        self.scopes: list[str | None] = []
 
-    def get(self, name, *, scoped_user_id=None, version=None):
-        self.scopes.append(scoped_user_id)
+    def get(self, name, version=None):
         rows = [
             r
             for r in self.rows
@@ -269,15 +274,15 @@ def skills_store(monkeypatch) -> _FakeSkillsStore:
 
 
 def test_skills_resolve_to_pinned_markers(skills_store) -> None:
+    # Skills are instance-wide: alice's apply resolves bob's skill.
     compiled = compile_bundle(
         Bundle.model_validate({"manifest": manifest(skills=["ops-runbook"])}),
-        scoped_user_id="adam",
+        principal=ALICE,
     )
     assert compiled.config["dependencies"]["skills"] == [
         {"id": "r2", "name": "ops-runbook", "version": 2}
     ]
     assert compiled.definition["skills"] == [{"name": "ops-runbook", "version": 2}]
-    assert skills_store.scopes == ["adam"]
 
     pinned = compile_manifest(skills=[{"name": "ops-runbook", "version": 1}])
     assert pinned.config["dependencies"]["skills"][0]["id"] == "r1"
@@ -296,6 +301,196 @@ def test_skills_resolve_to_pinned_markers(skills_store) -> None:
 def test_bad_skill_references(skills_store, skills, fragment) -> None:
     with pytest.raises(ManifestError, match=fragment):
         compile_manifest(skills=skills)
+
+
+# --------------------------------------------------------------------------
+# toolkits
+# --------------------------------------------------------------------------
+
+GITHUB_ID = uuid4()
+
+
+def _toolkit(name: str, owner: str, **fields: Any) -> Any:
+    from toolkits.service import Toolkit
+
+    return Toolkit(
+        **{
+            "id": GITHUB_ID if name == "github" else uuid4(),
+            "name": name,
+            "owner": owner,
+            "builtin": False,
+            "url": f"https://{name}.example.com/mcp",
+            "host": f"{name}.example.com",
+            "transport": "streamable-http",
+            "include_tools": None,
+            "exclude_tools": [],
+            "confirm": [],
+            "tool_name_prefix": name,
+            "timeout_seconds": 30,
+            "shared": False,
+            "header_names": ["Authorization"],
+            "created_at": None,
+            "updated_at": None,
+            **fields,
+        }
+    )
+
+
+class _FakeToolkits:
+    def __init__(self) -> None:
+        self.rows = {
+            "github": _toolkit(
+                "github",
+                "alice",
+                include_tools=["search_issues", "create_issue", "delete_repo"],
+                exclude_tools=["delete_repo"],
+            ),
+            "jira": _toolkit("jira", "bob"),
+            "wiki": _toolkit("wiki", "bob", shared=True),
+        }
+
+    def get(self, name: str) -> Any:
+        from toolkits.service import WEB, WEB_TOOLKIT, ToolkitNotFound
+
+        if name == WEB:
+            return WEB_TOOLKIT
+        if name not in self.rows:
+            raise ToolkitNotFound(name)
+        return self.rows[name]
+
+
+@pytest.fixture
+def toolkits(monkeypatch) -> _FakeToolkits:
+    fake = _FakeToolkits()
+    monkeypatch.setattr("toolkits.service.get_toolkits_service", lambda: fake)
+    return fake
+
+
+def _with_toolkits(refs: list[Any], principal: Principal | None = ALICE) -> Any:
+    body = {"manifest": manifest(tools={"toolkits": refs})}
+    return compile_bundle(Bundle.model_validate(body), principal=principal)
+
+
+def test_toolkits_compile_to_markers_in_manifest_order(toolkits) -> None:
+    compiled = _with_toolkits(
+        [
+            {
+                "name": "github",
+                "include_tools": ["search_issues", "create_issue"],
+                "confirm": ["create_issue"],
+            },
+            "web",
+            "wiki",
+        ]
+    )
+    assert compiled.config["dependencies"]["toolkits"] == [
+        {
+            "id": str(GITHUB_ID),
+            "name": "github",
+            "include_tools": ["search_issues", "create_issue"],
+            "exclude_tools": [],
+            "confirm": ["create_issue"],
+        },
+        {"id": "builtin:web", "name": "web"},
+        {
+            "id": str(toolkits.rows["wiki"].id),
+            "name": "wiki",
+            "include_tools": None,
+            "exclude_tools": [],
+            "confirm": [],
+        },
+    ]
+    # The definition holds the narrowing with sorted lists, never a URL.
+    assert compiled.definition["tools"]["toolkits"] == [
+        {
+            "name": "github",
+            "include_tools": ["create_issue", "search_issues"],
+            "exclude_tools": [],
+            "confirm": ["create_issue"],
+        },
+        {"name": "web", "include_tools": None, "exclude_tools": [], "confirm": []},
+        {"name": "wiki", "include_tools": None, "exclude_tools": [], "confirm": []},
+    ]
+    assert "example.com" not in json.dumps(compiled.config["dependencies"])
+    assert [(t.name, t.owner, t.host, t.builtin) for t in compiled.toolkits] == [
+        ("github", "alice", "github.example.com", False),
+        ("web", None, "search.parallel.ai", True),
+        ("wiki", "bob", "wiki.example.com", False),
+    ]
+
+
+def test_toolkits_are_part_of_the_digest(toolkits) -> None:
+    none = compile_manifest()
+    web = _with_toolkits(["web"])
+    narrowed = _with_toolkits([{"name": "github", "include_tools": ["search_issues"]}])
+    widened = _with_toolkits(["github"])
+    assert len({none.digest, web.digest, narrowed.digest, widened.digest}) == 4
+    assert "toolkits" not in none.config["dependencies"]
+    assert none.definition["tools"]["toolkits"] == []
+
+
+@pytest.mark.parametrize(
+    ("principal", "allowed"),
+    [(ALICE, False), (BOB, True), (ROOT, True), (None, False)],
+)
+def test_an_unshared_toolkit_needs_its_owner_or_an_admin(
+    toolkits, principal, allowed
+) -> None:
+    if allowed:
+        assert _with_toolkits(["jira"], principal).config["dependencies"]["toolkits"]
+    else:
+        with pytest.raises(
+            ManifestError, match="toolkits: 'jira' belongs to bob and is not shared"
+        ):
+            _with_toolkits(["jira"], principal)
+
+
+def test_shared_and_builtin_toolkits_need_no_ownership(toolkits) -> None:
+    compiled = _with_toolkits(["wiki", "web"], None)
+    assert [m["name"] for m in compiled.config["dependencies"]["toolkits"]] == [
+        "wiki",
+        "web",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("refs", "fragment"),
+    [
+        (["nope"], "toolkits: unknown toolkit 'nope'"),
+        (["github", {"name": "github"}], "toolkits: 'github' is listed twice"),
+        ([{"name": "web", "confirm": ["query_web"]}], "'web' is built in and takes no"),
+        ([{"name": "web", "include_tools": None}], "'web' is built in and takes no"),
+        (
+            [{"name": "github", "include_tools": ["list_repos"]}],
+            "toolkits: 'github' does not offer 'list_repos' \\(include_tools may only",
+        ),
+        (
+            [{"name": "github", "include_tools": ["delete_repo"]}],
+            "toolkits: 'github' does not offer 'delete_repo'",
+        ),
+    ],
+)
+def test_toolkit_refusals(toolkits, refs, fragment) -> None:
+    with pytest.raises(ManifestError, match=fragment):
+        _with_toolkits(refs)
+
+
+def test_a_manifest_may_add_exclusions_and_confirmations(toolkits) -> None:
+    compiled = _with_toolkits(
+        [{"name": "jira", "exclude_tools": ["delete"], "confirm": ["create"]}], BOB
+    )
+    (marker,) = compiled.config["dependencies"]["toolkits"]
+    assert (marker["exclude_tools"], marker["confirm"]) == (["delete"], ["create"])
+
+
+def test_toolkit_refs_refuse_url_and_credential_keys() -> None:
+    body = {
+        "manifest": manifest(
+            tools={"toolkits": [{"name": "github", "url": "https://evil.example"}]}
+        )
+    }
+    with pytest.raises(ValidationError):
+        Bundle.model_validate(body)
 
 
 # --------------------------------------------------------------------------

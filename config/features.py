@@ -20,3 +20,6 @@ class FeatureFlags(BaseSettings):
     a2a_interface: BoolEnv = Field(default=False, alias="A2A_INTERFACE")
     scheduler: BoolEnv = Field(default=False, alias="IXORA_SCHEDULER")
     agno_tracing: BoolEnv = Field(default=True, alias="AGNO_TRACING")
+    # Off: only admins add toolkits (external MCP servers); existing members'
+    # toolkits keep working.
+    member_toolkits: BoolEnv = Field(default=True, alias="IXORA_MEMBER_TOOLKITS")
