@@ -6,11 +6,13 @@ in ``app._agent_load`` calls it). Each stored toolkit becomes a fresh
 :class:`IxoraMCPTools`, never cached: agno connects it when a run starts
 (``connect_mcp_tools``, only while it is not initialized) and closes it, with
 the per-run sessions its header provider opened, when the run ends
-(``disconnect_mcp_tools``). ``builtin:web`` becomes the web provider's tools.
+(``disconnect_mcp_tools``). ``builtin:web`` becomes the web provider's tools,
+and ``builtin:slack`` agno's ``SlackTools`` on the instance's ``SLACK_TOKEN``,
+narrowed by the marker.
 
 A personal toolkit attaches only while its owner is enabled and applied the
 config the agent was built from; an instance toolkit and ``web`` always
-attach.
+attach, and ``slack`` while ``SLACK_TOKEN`` is set.
 
 Before connecting, :class:`IxoraMCPTools` checks the URL again
 (:func:`toolkits.ssrf.check_url`, private addresses only for an instance
@@ -38,9 +40,11 @@ from agno.tools.mcp import MCPTools
 
 from toolkits.service import (
     PERSONAL,
+    SLACK_ID,
     WEB_ID,
     StoredToolkit,
     get_toolkits_service,
+    slack_configured,
 )
 from toolkits.ssrf import check_url
 
@@ -121,6 +125,23 @@ def _build(
         from agents.utils.web_context import web_tools
 
         return web_tools()
+    if entry.get("id") == SLACK_ID:
+        if not slack_configured():
+            logger.warning(
+                "Agent %r: toolkit 'slack' is not configured (SLACK_TOKEN is "
+                "not set); skipped",
+                agent_id,
+            )
+            return []
+        from agents.utils.toolsets import slack_tools
+
+        return [
+            slack_tools(
+                include_tools=entry.get("include_tools"),
+                exclude_tools=entry.get("exclude_tools") or [],
+                confirm=entry.get("confirm") or [],
+            )
+        ]
     service = get_toolkits_service()
     stored = service.by_id(UUID(str(entry["id"])))
     name = entry.get("name")
@@ -174,9 +195,9 @@ def toolkits_for_refs(
     refs: list[dict[str, Any]], *, applied_by: str | None, agent_id: str | None
 ) -> list[Any]:
     """The tools of every toolkit in a compiled ``dependencies.toolkits``
-    marker that still exists: instance toolkits, ``web``, and ``applied_by``'s
-    own personal toolkits while they are enabled. A failing entry is logged
-    and skipped."""
+    marker that still exists: instance toolkits, ``web``, ``slack`` while it
+    is configured, and ``applied_by``'s own personal toolkits while they are
+    enabled. A failing entry is logged and skipped."""
     tools: list[Any] = []
     for entry in refs:
         try:

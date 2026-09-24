@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 import yaml
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
@@ -429,10 +429,11 @@ class _FakeToolkits:
         ]
 
     def get(self, principal: Principal | None, name: str, *, scope=None) -> Any:
-        from toolkits.service import WEB, WEB_TOOLKIT, ToolkitNotFound
+        from toolkits.service import BUILTIN_IDS, ToolkitNotFound, ToolkitsService
 
-        if name == WEB and scope in (None, "builtin"):
-            return WEB_TOOLKIT
+        if name in BUILTIN_IDS and scope in (None, "builtin"):
+            # The real rule: web, or slack while SLACK_TOKEN is set.
+            return ToolkitsService().get(principal, name, scope=scope)
         person = None if principal is None else principal.name
         for candidate in ("personal", "instance"):
             for row in self.rows:
@@ -633,6 +634,91 @@ def test_a_manifest_may_add_exclusions_and_confirmations(toolkits) -> None:
     )
     (marker,) = compiled.config["dependencies"]["toolkits"]
     assert (marker["exclude_tools"], marker["confirm"]) == (["delete"], ["create"])
+
+
+@pytest.fixture
+def slack_token(monkeypatch) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings.tools, "slack_token", SecretStr("xoxb-test-dummy"))
+
+
+def test_slack_compiles_with_its_narrowing(toolkits, slack_token) -> None:
+    compiled = _with_toolkits(
+        [
+            {
+                "name": "slack",
+                "include_tools": ["send_message", "list_channels"],
+                "confirm": ["send_message"],
+            }
+        ]
+    )
+    assert compiled.config["dependencies"]["toolkits"] == [
+        {
+            "id": "builtin:slack",
+            "name": "slack",
+            "scope": "builtin",
+            "include_tools": ["send_message", "list_channels"],
+            "exclude_tools": [],
+            "confirm": ["send_message"],
+        }
+    ]
+    assert compiled.definition["tools"]["toolkits"] == [
+        {
+            "name": "slack",
+            "scope": "builtin",
+            "include_tools": ["list_channels", "send_message"],
+            "exclude_tools": [],
+            "confirm": ["send_message"],
+        }
+    ]
+    # diff and apply report where it sends data.
+    assert [t.model_dump() for t in compiled.toolkits] == [
+        {
+            "name": "slack",
+            "scope": "builtin",
+            "owner": None,
+            "host": "slack.com",
+            "builtin": True,
+        }
+    ]
+    assert "xoxb" not in json.dumps(compiled.config)
+    assert _with_toolkits(["slack"]).digest != compiled.digest
+
+
+@pytest.mark.parametrize(
+    ("ref", "unknown"),
+    [
+        ({"include_tools": ["post_everywhere"]}, "'post_everywhere'"),
+        ({"exclude_tools": ["list_users"]}, "'list_users'"),
+        (
+            {"confirm": ["send_message", "delete_channel", "search_messages"]},
+            "'delete_channel', 'search_messages'",
+        ),
+    ],
+    ids=["include", "exclude", "confirm"],
+)
+def test_slack_refuses_tools_it_does_not_offer(
+    toolkits, slack_token, ref, unknown
+) -> None:
+    with pytest.raises(ManifestError) as exc:
+        _with_toolkits([{"name": "slack", **ref}])
+    assert exc.value.detail == (
+        f"toolkits: 'slack' does not offer {unknown}; it offers send_message, "
+        "send_message_thread, list_channels, get_channel_history, upload_file, "
+        "download_file."
+    )
+
+
+@pytest.mark.parametrize("principal", [ALICE, None], ids=["alice", "nobody"])
+def test_slack_without_a_token_names_the_fix(toolkits, principal) -> None:
+    with pytest.raises(ManifestError) as exc:
+        _with_toolkits(["slack"], principal)
+    assert exc.value.detail == (
+        "toolkits: Toolkit 'slack' is not configured on this instance: an admin "
+        "stores SLACK_TOKEN with `ixora secrets set SLACK_TOKEN`, then restarts "
+        "the instance."
+    )
 
 
 def test_toolkit_refs_refuse_url_and_credential_keys() -> None:

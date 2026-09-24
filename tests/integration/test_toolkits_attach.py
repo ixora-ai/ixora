@@ -6,7 +6,8 @@ apply does) → load it the way AgentOS does (``get_agent_by_id`` →
 ``Agent.from_dict``). Loading never connects. Also covers the remove guard,
 the loads that leave a toolkit out (a personal toolkit of anyone but the
 applier, or of a disabled owner), and that the agent's id reaches the skip
-log and the vault audit row.
+log and the vault audit row. ``slack`` attaches as agno's ``SlackTools`` while
+``SLACK_TOKEN`` is set, and is left out once it is not.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from uuid import uuid4
 import pytest
 from agno.agent.agent import get_agent_by_id
 from agno.db.base import ComponentType
+from agno.tools.slack import SlackTools
 from pydantic import SecretStr
 from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.engine import Engine
@@ -28,10 +30,11 @@ import app._agent_load  # noqa: F401  — installs the from_dict patch
 import toolkits.runtime as runtime_mod
 from app.manifest import Bundle, compile_bundle
 from auth.principals import Principal
+from config import settings
 from db.tables import principals, toolkits, vault_audit
 from toolkits import ssrf
 from toolkits.runtime import IxoraMCPTools
-from toolkits.service import HEADER_KIND, ToolkitInUse, ToolkitsService
+from toolkits.service import HEADER_KIND, SLACK_ID, ToolkitInUse, ToolkitsService
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
 
@@ -286,4 +289,38 @@ def test_a_disabled_owners_toolkit_is_left_out(
     assert "query_web" in [getattr(t, "name", None) for t in agent.tools]
     assert (
         "Agent 'triage': toolkit 'github' belongs to alice, who is disabled; skipped"
+    ) in caplog.text
+
+
+def test_slack_attaches_while_slack_token_is_set(
+    service, people, agno_db, store, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr(settings.tools, "slack_token", SecretStr("xoxb-test-dummy"))
+    refs = [
+        {
+            "name": "slack",
+            "exclude_tools": ["upload_file", "download_file"],
+            "confirm": ["send_message"],
+        }
+    ]
+    store("notifier", _config("notifier", refs, people["bob"]))
+
+    [slack] = [t for t in _load(agno_db, "notifier").tools if isinstance(t, SlackTools)]
+    assert list(slack.functions) == [
+        "send_message",
+        "send_message_thread",
+        "list_channels",
+        "get_channel_history",
+    ]
+    assert slack.functions["send_message"].requires_confirmation is True
+    assert service.used_by(SLACK_ID) == ["notifier"]
+
+    # SLACK_TOKEN removed since the apply: the agent loads without it.
+    monkeypatch.setattr(settings.tools, "slack_token", None)
+    with caplog.at_level("WARNING", logger="toolkits.runtime"):
+        agent = _load(agno_db, "notifier")
+    assert not [t for t in agent.tools or [] if isinstance(t, SlackTools)]
+    assert (
+        "Agent 'notifier': toolkit 'slack' is not configured (SLACK_TOKEN is not "
+        "set); skipped"
     ) in caplog.text

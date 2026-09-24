@@ -22,7 +22,12 @@ logger = logging.getLogger(__name__)
 ToolType: TypeAlias = Toolkit | Callable[..., Any] | Function | dict[str, Any]
 
 
-def slack_tools() -> Toolkit | None:
+def slack_tools(
+    *,
+    include_tools: list[str] | None = None,
+    exclude_tools: list[str] | None = None,
+    confirm: list[str] | None = None,
+) -> Toolkit | None:
     """Agno SlackTools for Slack workspace integration.
 
     Returns ``None`` when ``SLACK_TOKEN`` is not set so the service can start
@@ -32,6 +37,10 @@ def slack_tools() -> Toolkit | None:
     Slack is a library-only integration with no remote handshake to defer,
     so the cleanest "missing credential" outcome is to omit it entirely
     rather than surface a runtime error later.
+
+    ``include_tools``, ``exclude_tools`` and ``confirm`` narrow the tools the
+    way agno's ``Toolkit`` does (``confirm`` is ``requires_confirmation_tools``);
+    the ``slack`` built-in toolkit passes a manifest's narrowing here.
     """
     secret = settings.tools.slack_token
     if not secret:
@@ -48,6 +57,9 @@ def slack_tools() -> Toolkit | None:
         enable_send_message_thread=True,
         enable_list_channels=True,
         enable_get_channel_history=True,
+        include_tools=include_tools,
+        exclude_tools=exclude_tools,
+        requires_confirmation_tools=confirm,
     )
 
 

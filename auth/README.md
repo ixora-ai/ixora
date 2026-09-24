@@ -44,7 +44,7 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
     only admins push or delete instance skills, and only admins address
     another person's (`?owner=`, `?all=`) ([docs/skills.md](../docs/skills.md));
   - toolkits (external MCP servers): read, write, delete. The handlers keep a
-    member to their own personal toolkits, `web` and the instance ones; only
+    member to their own personal toolkits, the built-in and instance ones; only
     admins add, change or remove instance toolkits or reach private addresses
     from a personal one ([docs/toolkits.md](../docs/toolkits.md)).
 

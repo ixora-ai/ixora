@@ -36,7 +36,9 @@ from toolkits.service import (
     InvalidToolkit,
     MemberToolkitsDisabled,
     NotToolkitOwner,
+    ToolkitNameReserved,
     ToolkitNameTaken,
+    ToolkitNotConfigured,
     ToolkitNotFound,
     ToolkitOwnerDisabled,
     ToolkitsService,
@@ -319,6 +321,36 @@ def test_names_are_unique_per_scope_and_resolve_for_each_caller(
     assert listed(alice, scope="instance") == [("github", "instance", None)]
     with pytest.raises(AdminRequired):
         service.list(alice, everyone=True)
+
+
+def test_slack_exists_only_while_slack_token_is_set(
+    service, people, monkeypatch
+) -> None:
+    alice = people["alice"]
+    _add(service, alice)
+
+    def listed(**kwargs: Any) -> list[tuple]:
+        return [(t.name, t.scope) for t in service.list(alice, **kwargs)]
+
+    assert listed() == [("web", "builtin"), ("github", "personal")]
+    with pytest.raises(ToolkitNotConfigured, match="SLACK_TOKEN"):
+        service.get(alice, "slack")
+
+    monkeypatch.setattr(settings.tools, "slack_token", SecretStr("xoxb-test-dummy"))
+    assert listed() == [
+        ("web", "builtin"),
+        ("slack", "builtin"),
+        ("github", "personal"),
+    ]
+    assert listed(scope="builtin") == [("web", "builtin"), ("slack", "builtin")]
+    assert listed(scope="personal") == [("github", "personal")]
+    slack = service.get(alice, "slack")
+    assert (slack.scope, slack.builtin, slack.host) == ("builtin", True, "slack.com")
+    # No other scope holds the name.
+    with pytest.raises(ToolkitNotFound):
+        service.get(alice, "slack", scope="personal")
+    with pytest.raises(ToolkitNameReserved):
+        _add(service, people["admin"], name="slack", scope="instance", headers={})
 
 
 def test_who_writes_which_scope(service, people) -> None:

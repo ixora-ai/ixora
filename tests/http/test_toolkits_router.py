@@ -28,6 +28,7 @@ from config import settings
 from tests.http.conftest import Callers
 from toolkits import ssrf
 from toolkits.service import (
+    SLACK_TOOLKIT,
     WEB_TOOLKIT,
     AdminRequired,
     HeadersRequired,
@@ -89,12 +90,15 @@ class FakeService:
 
     def get(self, principal: Principal, name: str, **kwargs: Any) -> Toolkit:
         self._record("get", principal, name, **kwargs)
-        return WEB_TOOLKIT if name == "web" else self.toolkit
+        builtin = {"web": WEB_TOOLKIT, "slack": SLACK_TOOLKIT}
+        return builtin.get(name, self.toolkit)
 
     def used_by(self, toolkit_id: Any) -> builtins.list[str]:
-        return {self.toolkit.id: ["triage"], "builtin:web": ["researcher"]}.get(
-            toolkit_id, []
-        )
+        return {
+            self.toolkit.id: ["triage"],
+            "builtin:web": ["researcher"],
+            "builtin:slack": ["notifier"],
+        }.get(toolkit_id, [])
 
     def add(self, principal: Principal, **kwargs: Any) -> Toolkit:
         self._record("add", principal, **kwargs)
@@ -247,6 +251,30 @@ def test_get_names_the_agents_using_it(client_as, fake) -> None:
     assert response.status_code == 200
     assert response.json()["agents"] == ["triage"]
     assert client_as(ALICE).get("/toolkits/web").json()["agents"] == ["researcher"]
+
+
+def test_slack_is_builtin_with_no_transport(client_as, fake) -> None:
+    body = client_as(ALICE).get("/toolkits/slack").json()
+    assert body == {
+        "id": None,
+        "name": "slack",
+        "scope": "builtin",
+        "owner": None,
+        "added_by": None,
+        "builtin": True,
+        "url": "https://slack.com/api",
+        "host": "slack.com",
+        "transport": None,
+        "include_tools": None,
+        "exclude_tools": [],
+        "confirm": [],
+        "tool_name_prefix": None,
+        "timeout_seconds": None,
+        "header_names": [],
+        "created_at": None,
+        "updated_at": None,
+        "agents": ["notifier"],
+    }
 
 
 def test_add_passes_header_values_as_secrets_and_never_returns_them(
@@ -422,22 +450,86 @@ def test_invalid_toolkits(client_as, real, body, fragment) -> None:
     assert fragment in response.json()["detail"]
 
 
-def test_web_is_reserved(client_as, real) -> None:
-    response = client_as(ADMIN).post("/toolkits", json=_add(name="web"))
+@pytest.mark.parametrize("name", ["web", "slack"])
+@pytest.mark.parametrize("scope", ["personal", "instance"])
+def test_builtin_names_are_reserved(client_as, real, name, scope) -> None:
+    # Reserved whether or not the instance has SLACK_TOKEN.
+    response = client_as(ADMIN).post("/toolkits", json=_add(name=name, scope=scope))
     assert response.status_code == 409
-    assert response.json()["error_id"] == "toolkit_name_reserved"
+    assert response.json() == {
+        "detail": f"'{name}' is a built-in toolkit's name",
+        "error_id": "toolkit_name_reserved",
+    }
 
 
+@pytest.mark.parametrize("name", ["web", "slack"])
 @pytest.mark.parametrize("verb", ["patch", "delete"])
-def test_web_cannot_be_changed(client_as, real, verb) -> None:
+def test_builtins_cannot_be_changed(client_as, real, verb, name) -> None:
     client = client_as(ADMIN)
     response = (
-        client.patch("/toolkits/web", json={"timeout_seconds": 5})
+        client.patch(f"/toolkits/{name}", json={"timeout_seconds": 5})
         if verb == "patch"
-        else client.delete("/toolkits/web")
+        else client.delete(f"/toolkits/{name}")
     )
     assert response.status_code == 409
-    assert response.json()["error_id"] == "toolkit_builtin"
+    assert response.json() == {
+        "detail": f"'{name}' is built in; it cannot be changed or removed",
+        "error_id": "toolkit_builtin",
+    }
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.get("/toolkits/slack"),
+        lambda c: c.get("/toolkits/slack", params={"scope": "builtin"}),
+        lambda c: c.post("/toolkits/slack/test"),
+    ],
+    ids=["get", "get-builtin", "test"],
+)
+def test_slack_without_a_token_is_not_configured(client_as, real, call) -> None:
+    response = call(client_as(ALICE))
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": (
+            "Toolkit 'slack' is not configured on this instance: an admin "
+            "stores SLACK_TOKEN with `ixora secrets set SLACK_TOKEN`, then "
+            "restarts the instance."
+        ),
+        "error_id": "toolkit_not_configured",
+    }
+
+
+def test_slack_test_lists_its_tools_without_calling_slack(
+    client_as, real, monkeypatch
+) -> None:
+    from slack_sdk import WebClient
+
+    def no_calls(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("test must not call Slack")
+
+    monkeypatch.setattr(WebClient, "api_call", no_calls)
+    monkeypatch.setattr(settings.tools, "slack_token", SecretStr("xoxb-test-dummy"))
+    response = client_as(ALICE).post("/toolkits/slack/test")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["name"], body["host"], body["missing"]) == ("slack", "slack.com", [])
+    tools = {tool["name"]: tool for tool in body["tools"]}
+    assert list(tools) == [
+        "send_message",
+        "send_message_thread",
+        "list_channels",
+        "get_channel_history",
+        "upload_file",
+        "download_file",
+    ]
+    assert tools["send_message"] == {
+        "name": "send_message",
+        "agent_name": "send_message",
+        "description": "Send a message to a Slack channel.",
+        "confirm": False,
+    }
+    assert "xoxb-test-dummy" not in response.text
 
 
 @pytest.mark.parametrize(

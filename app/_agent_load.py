@@ -20,7 +20,8 @@ original builds the agent:
   stored toolkits (external MCP servers) it uses; each instance toolkit, and
   each personal one of the version's applier while they are enabled, is
   appended to ``agent.tools`` as a fresh ``IxoraMCPTools``
-  (``builtin:web``: the web provider's tools). agno connects them when a run
+  (``builtin:web``: the web provider's tools; ``builtin:slack``: agno's
+  ``SlackTools``, while ``SLACK_TOKEN`` is set). agno connects them when a run
   starts and closes them when it ends (:mod:`toolkits.runtime`). Only
   manifest-managed configs are read: apply alone writes the marker, and the
   definition guard refuses a forged ``metadata.ixora``. The agent id comes

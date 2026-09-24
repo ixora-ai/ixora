@@ -1,6 +1,6 @@
 # Toolkits
 
-A toolkit is an external MCP server stored on the instance, like `claude mcp add`. Manifest agents list toolkits under `tools.toolkits`, and every call an agent makes through one sends data to the toolkit's host, outside the instance.
+A toolkit is an external service an agent calls: an MCP server stored on the instance, like `claude mcp add`, or one of two built-ins: `web`, and `slack` when the instance has a Slack token. Manifest agents list toolkits under `tools.toolkits`, and every call an agent makes through one sends data to the toolkit's host, outside the instance.
 
 Two manifest keys name tools, and they are different things:
 
@@ -27,12 +27,12 @@ Every toolkit lives in one scope:
 
 | Scope | Holds | Who adds, changes, removes | Who sees and uses it |
 |---|---|---|---|
-| `builtin` | `web` | The image | Everyone |
+| `builtin` | `web`, and `slack` while `SLACK_TOKEN` is set | The image | Everyone |
 | `instance` | Toolkits for everyone | Admins | Everyone, URL included |
 | `personal` | One person's toolkits | Anyone adds their own; only the owner changes it; the owner or an admin removes it | The owner; admins list and remove it |
 
-- **Names are unique within a scope**: once among instance toolkits, once per person among personal ones. `web` is reserved.
-- **A name resolves for the caller**, and at apply for the applier: their personal toolkit, then the instance one, then `web`. `?scope=` (API) or `scope:` (manifest) picks one.
+- **Names are unique within a scope**: once among instance toolkits, once per person among personal ones. `web` and `slack` are reserved.
+- **A name resolves for the caller**, and at apply for the applier: their personal toolkit, then the instance one, then the built-in one. `?scope=` (API) or `scope:` (manifest) picks one.
 - **Another person's personal toolkit is 404 to a member**, never 403: its name and URL do not leak. Admins address it with `?owner=<person>`; they may remove it but not change or use it.
 - **`IXORA_MEMBER_TOOLKITS=false`** stops members adding personal toolkits (403 `member_toolkits_disabled`). Instance toolkits, and members' existing personal ones, keep working.
 
@@ -42,12 +42,12 @@ A toolkit has:
 
 | Field | Meaning |
 |---|---|
-| `name` | Unique within its scope: a lower-case letter, then up to 31 lower-case letters, digits, or `_`. `web` is reserved |
-| `scope` | `personal`, `instance`, or `builtin` (`web` only) |
+| `name` | Unique within its scope: a lower-case letter, then up to 31 lower-case letters, digits, or `_`. `web` and `slack` are reserved |
+| `scope` | `personal`, `instance`, or `builtin` (`web` and `slack` only) |
 | `owner` | The person whose personal toolkit it is; `null` otherwise. A toolkit added through a service account belongs to the account's person |
 | `added_by` | The admin who added an instance toolkit; `null` otherwise |
 | `url` | The server's endpoint. Everyone who can read the toolkit reads it (everyone, for an instance toolkit): put credentials in headers, never in the URL. See [URL rule](#url-rule) |
-| `transport` | `streamable-http` (default) or `sse` |
+| `transport` | `streamable-http` (default) or `sse`; `null` for `slack`, which is not an MCP server |
 | `include_tools` | Only these tools; `null` means every tool the server offers |
 | `exclude_tools` | Tools to leave out |
 | `confirm` | Tools that pause the run for approval (agno's `requires_confirmation`) |
@@ -57,7 +57,7 @@ A toolkit has:
 
 `include_tools`, `exclude_tools`, and `confirm` use the server's tool names, without the prefix.
 
-An agent may use its applier's personal toolkits, instance toolkits, and `web`. Admins do not use other people's personal toolkits. The rule is checked when the manifest is applied, and again each time the agent loads: a personal toolkit attaches only while its owner is enabled and applied the version that runs. A toolkit that fails the check at load is left out of the run with a warning.
+An agent may use its applier's personal toolkits, instance toolkits, and the built-in ones. Admins do not use other people's personal toolkits. The rule is checked when the manifest is applied, and again each time the agent loads: a personal toolkit attaches only while its owner is enabled and applied the version that runs. A toolkit that fails the check at load is left out of the run with a warning.
 
 ## Credentials: runs use the stored header values
 
@@ -119,18 +119,36 @@ The API does not run stdio MCP servers: that would start a process on the API se
 - `POST /toolkits/web/test` connects to nothing. It returns `query_web`, the tool agents get.
 - Adding a toolkit named `web` is 409 `toolkit_name_reserved`. Changing or removing it is 409 `toolkit_builtin`.
 
+## Built-in `slack`
+
+`slack` is agno's `SlackTools`, built by `slack_tools()` in `agents/utils/toolsets.py` from the instance's `SLACK_TOKEN`. It exists only while that variable is set. An admin stores the token as an instance secret; it applies at the next restart:
+
+```bash
+ixora secrets set SLACK_TOKEN     # a Slack bot token, xoxb-…
+```
+
+- **The token is an instance credential.** Every agent that lists `slack` reads and posts as the instance's Slack bot, whoever applied or runs the agent. Slack decides where the bot can read and post: its scopes and the channels it was invited to.
+- Its tools: `send_message`, `send_message_thread`, `list_channels`, `get_channel_history`, `upload_file`, `download_file`. A manifest reference may narrow them with `include_tools`, `exclude_tools`, and `confirm`. Compile refuses a name `slack` does not offer.
+- The manifest does not name a channel. Name it in the agent's instructions, for example `Post the summary to #ops`. The `channel` argument takes a name like `#ops` or an ID; `list_channels` finds IDs.
+- Without `SLACK_TOKEN`, `GET /toolkits` does not list it, `GET /toolkits/slack` and `POST /toolkits/slack/test` answer 409 `toolkit_not_configured`, and compile refuses a manifest that names it. Each message names the fix.
+- An agent applied while `SLACK_TOKEN` was set, on an instance restarted without it, loads without `slack`; a WARNING names the agent.
+- `POST /toolkits/slack/test` calls nothing. It returns the tools above.
+- Adding a toolkit named `slack` is 409 `toolkit_name_reserved`, whether or not `SLACK_TOKEN` is set. Changing or removing it is 409 `toolkit_builtin`.
+
+The `ibmi-team` leader uses the same token through its own `SlackTools` ([teams.md](teams.md)).
+
 ## Routes
 
 Every route that takes a name resolves it for the caller. `?scope=personal|instance|builtin` picks a scope; `?owner=<person>` (admin only, implies `scope=personal`) addresses another person's personal toolkit. A member sending `owner` or `all` gets 403 `admin_required`.
 
 | Route | Success | Refusals |
 |---|---|---|
-| `GET /toolkits?scope=&owner=&all=` | 200: `web` first, then the instance toolkits and the caller's personal ones, by name. `all=true` (admin) adds everyone's personal toolkits | 403 `admin_required` |
-| `GET /toolkits/{name}?scope=&owner=` | 200, with `agents`: the agents whose current config uses it | 404 `toolkit_not_found` · 403 `admin_required` |
+| `GET /toolkits?scope=&owner=&all=` | 200: the built-in toolkits first (`web`, then `slack` while `SLACK_TOKEN` is set), then the instance toolkits and the caller's personal ones, by name. `all=true` (admin) adds everyone's personal toolkits | 403 `admin_required` |
+| `GET /toolkits/{name}?scope=&owner=` | 200, with `agents`: the agents whose current config uses it | 404 `toolkit_not_found` · 403 `admin_required` · 409 `toolkit_not_configured` (`slack` without `SLACK_TOKEN`) |
 | `POST /toolkits` | 201. Body: `{name, url, scope?: "personal" \| "instance", transport?, include_tools?, exclude_tools?, confirm?, tool_name_prefix?, timeout_seconds?, headers?}`; `scope` defaults to `personal` | 422 `invalid_toolkit` · 400 `toolkit_url_refused` · 403 `member_toolkits_disabled`, `admin_required` (a member adding `instance`) · 409 `toolkit_name_taken` (within the scope; `owner` names the person for a personal one), `toolkit_name_reserved` · 503 `vault_unavailable` |
 | `PATCH /toolkits/{name}?scope=&owner=` | 200. Only the fields sent change; `include_tools: null` means every tool; `headers` sets or replaces values; `remove_headers` removes them. The scope cannot change | 404 · 403 `not_toolkit_owner` (an admin changing another person's toolkit), `admin_required` (a member changing an instance toolkit) · 409 `toolkit_builtin` · 400 `toolkit_url_refused`, `toolkit_headers_required` · 422 · 503 |
 | `DELETE /toolkits/{name}?scope=&owner=` | 204 | 404 · 403 `admin_required` (a member removing an instance toolkit) · 409 `toolkit_builtin`, `toolkit_in_use` (`detail`: `used by the current config of: a, b`; `agents` lists them) |
-| `POST /toolkits/{name}/test?scope=&owner=` | 200 `{name, host, tools: [{name, agent_name, description, confirm}], missing}` | 404 · 403 `not_toolkit_owner` (another person's toolkit: only its owner uses it) · 400 `toolkit_url_refused`, `toolkit_unreachable` · 409 `credential_unreadable`, `toolkit_owner_disabled` |
+| `POST /toolkits/{name}/test?scope=&owner=` | 200 `{name, host, tools: [{name, agent_name, description, confirm}], missing}` | 404 · 403 `not_toolkit_owner` (another person's toolkit: only its owner uses it) · 400 `toolkit_url_refused`, `toolkit_unreachable` · 409 `credential_unreadable`, `toolkit_owner_disabled`, `toolkit_not_configured` |
 
 A toolkit in a response is `{id, name, scope, owner, added_by, builtin, url, host, transport, include_tools, exclude_tools, confirm, tool_name_prefix, timeout_seconds, header_names, created_at, updated_at}`. Refusal details name the scope, for example `Toolkit 'github' (personal: alice) — only its owner can change it.`
 
@@ -153,21 +171,24 @@ tools:
       include_tools: [search_issues, create_issue]
       confirm: [create_issue]
     - {name: jira, scope: instance}   # only this scope
+    - name: slack                     # needs SLACK_TOKEN on the instance
+      exclude_tools: [upload_file, download_file]
+      confirm: [send_message]
 ```
 
-Each name resolves for the applier: their personal toolkit, then the instance one, then `web`, or only `scope`. A reference only narrows the stored toolkit:
+Each name resolves for the applier: their personal toolkit, then the instance one, then the built-in one, or only `scope`. A reference only narrows the stored toolkit:
 
 - Its `include_tools` must be tools the toolkit offers: inside the toolkit's `include_tools` when set, and never in its `exclude_tools`.
 - Its `exclude_tools` and `confirm` are added to the toolkit's.
 - It never changes the URL or the credentials.
 
-Compile refuses (400 `manifest_invalid`) an unknown name (another person's personal toolkit is unknown), a name listed twice, options on `web`, and an `include_tools` that widens.
+Compile refuses (400 `manifest_invalid`) an unknown name (another person's personal toolkit is unknown), a name listed twice, options on `web`, an `include_tools` that widens, `slack` without `SLACK_TOKEN`, and a `slack` option that names a tool `slack` does not offer.
 
-Apply stores the references as `dependencies.toolkits: [{id, name, scope, owner?, include_tools, exclude_tools, confirm}]`, with `owner` for a personal toolkit (`web` is `{id: "builtin:web", name: "web", scope: "builtin"}`). It never stores the URL or header values there.
+Apply stores the references as `dependencies.toolkits: [{id, name, scope, owner?, include_tools, exclude_tools, confirm}]`, with `owner` for a personal toolkit (`web` is `{id: "builtin:web", name: "web", scope: "builtin"}`; `slack` has `id: "builtin:slack"`). It never stores the URL or header values there.
 
 The toolkits, with the scope each resolved to, are part of the definition's digest and of its tool surface. A binding covers the surface its connection's owner agreed to. When anyone but a bound connection's owner adds a toolkit, switches which one a name resolves to, or changes its filters, that slot reads as unbound until the connection's owner binds it again: the agent could now send what it reads on that connection to another host. Diff classes toolkit changes as `surface`, for example `+ toolkit web (builtin)` or `toolkit github (personal: alice) → (instance)`.
 
-Apply and diff report each toolkit of the definition that runs (diff: the would-be one) as `toolkits: [{name, scope, owner, host, builtin}]`. The CLI prints one line per toolkit, for example `toolkit    github (personal: alice) sends data to api.githubcopilot.com, outside this instance`.
+Apply and diff report each toolkit of the definition that runs (diff: the would-be one) as `toolkits: [{name, scope, owner, host, builtin}]`. The CLI prints one line per toolkit, for example `toolkit    github (personal: alice) sends data to api.githubcopilot.com, outside this instance` or `toolkit    slack (builtin) sends data to slack.com, outside this instance`.
 
 ## At run time
 
@@ -184,6 +205,8 @@ Loading never connects, so listing agents never reveals a header value. agno con
 3. Every session the run opens (the handshake and agno's per-run session for tool calls) sends those values to the checked URL. All of them close when the run ends.
 
 A refused URL, a failed reveal, or an unreachable server leaves the toolkit out of that run; agno logs a warning and the run goes on. A toolkit whose row is gone, or a personal toolkit whose owner is disabled or did not apply the version that runs, is left out with a warning naming the agent; the agent still loads.
+
+`web` attaches the provider's `query_web` tool. `slack` attaches a fresh `SlackTools` with the marker's `include_tools`, `exclude_tools`, and `confirm`, while `SLACK_TOKEN` is set; without it, `slack` is left out with a warning naming the agent.
 
 `confirm` tools pause the run through agno's `requires_confirmation`, the same pause `run_write_tool` uses.
 

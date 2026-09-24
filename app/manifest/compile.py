@@ -216,19 +216,25 @@ def _resolve_toolkits(
     what each sends where.
 
     A name resolves for the applier: their personal toolkit, else the
-    instance one, else ``web``, or only the reference's ``scope`` (without a
-    principal: instance and ``web`` only). Nobody else's personal toolkit is
-    ever a candidate. A reference only narrows: its ``include_tools`` stay
-    within the toolkit's. The marker holds the toolkit's id, scope, and (for
-    a personal one) owner, and the narrowing — never the URL or credentials.
+    instance one, else the built-in one, or only the reference's ``scope``
+    (without a principal: instance and built-in only). Nobody else's personal
+    toolkit is ever a candidate. A reference only narrows: its
+    ``include_tools`` stay within the toolkit's; for ``slack`` every name it
+    lists must be one of the tools ``slack`` offers. The marker holds the
+    toolkit's id, scope, and (for a personal one) owner, and the narrowing —
+    never the URL or credentials.
     """
     if not refs:
         return [], []
     from toolkits.service import (
+        SLACK,
+        SLACK_ID,
         WEB,
         WEB_ID,
+        ToolkitNotConfigured,
         ToolkitNotFound,
         get_toolkits_service,
+        slack_tool_names,
     )
 
     service = get_toolkits_service()
@@ -247,6 +253,8 @@ def _resolve_toolkits(
                 "add it with `ixora toolkits add` "
                 "or check `ixora toolkits list`."
             ) from None
+        except ToolkitNotConfigured as exc:
+            raise ManifestError(f"toolkits: {exc}") from None
         scoped = _scoped(toolkit.scope, toolkit.owner)
         use = ToolkitUse(
             name=ref.name,
@@ -263,6 +271,21 @@ def _resolve_toolkits(
             markers.append({"id": WEB_ID, "name": WEB, **scoped})
             uses.append(use)
             continue
+        if ref.name == SLACK and toolkit.builtin:
+            offered = slack_tool_names()
+            unknown = [
+                tool
+                for tool in dict.fromkeys(
+                    [*(ref.include_tools or []), *ref.exclude_tools, *ref.confirm]
+                )
+                if tool not in offered
+            ]
+            if unknown:
+                raise ManifestError(
+                    f"toolkits: {SLACK!r} does not offer "
+                    f"{', '.join(repr(tool) for tool in unknown)}; "
+                    f"it offers {', '.join(offered)}."
+                )
         for tool in ref.include_tools or []:
             if (
                 toolkit.include_tools is not None and tool not in toolkit.include_tools
@@ -273,7 +296,7 @@ def _resolve_toolkits(
                 )
         markers.append(
             {
-                "id": str(toolkit.id),
+                "id": SLACK_ID if toolkit.builtin else str(toolkit.id),
                 "name": ref.name,
                 **scoped,
                 "include_tools": ref.include_tools,

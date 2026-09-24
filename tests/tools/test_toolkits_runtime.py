@@ -6,7 +6,9 @@ was closed. What is pinned: ``connect`` refuses a URL the owner may not reach
 before anything is sent (agno then runs without the toolkit); the owner's
 header values are revealed once per run and reach both the handshake session
 and agno's per-run session, both to the checked URL and both closed at run end;
-filters, confirmation, and the prefix become agno's.
+filters, confirmation, and the prefix become agno's. ``builtin:slack`` becomes
+agno's ``SlackTools`` narrowed by the marker, and is skipped once
+``SLACK_TOKEN`` is gone.
 """
 
 from __future__ import annotations
@@ -19,11 +21,14 @@ from uuid import uuid4
 
 import pytest
 from agno.agent import _init
+from agno.tools.slack import SlackTools
 from mcp.types import Tool
+from pydantic import SecretStr
 
 import agno.tools.mcp.mcp as agno_mcp
+from config import settings
 from toolkits import ssrf
-from toolkits.runtime import IxoraMCPTools
+from toolkits.runtime import IxoraMCPTools, toolkits_for_refs
 from toolkits.service import WEB_TOOLKIT, StoredToolkit
 from toolkits.ssrf import UrlRefused
 
@@ -220,3 +225,45 @@ async def test_a_filter_naming_a_missing_tool_leaves_the_toolkit_out(
     agent = SimpleNamespace(tools=[tools], _mcp_tools_initialized_on_run=[])
     await _init.connect_mcp_tools(agent)  # type: ignore[arg-type]
     assert not tools.initialized
+
+
+# --------------------------------------------------------------------------
+# builtin:slack
+# --------------------------------------------------------------------------
+
+_SLACK = {
+    "id": "builtin:slack",
+    "name": "slack",
+    "scope": "builtin",
+    "include_tools": None,
+    "exclude_tools": ["upload_file", "download_file"],
+    "confirm": ["send_message"],
+}
+
+
+def test_slack_attaches_narrowed_by_the_marker(monkeypatch) -> None:
+    monkeypatch.setattr(settings.tools, "slack_token", SecretStr("xoxb-test-dummy"))
+    [slack] = toolkits_for_refs([_SLACK], applied_by="alice", agent_id="notifier")
+    assert isinstance(slack, SlackTools)
+    assert list(slack.functions) == [
+        "send_message",
+        "send_message_thread",
+        "list_channels",
+        "get_channel_history",
+    ]
+    assert slack.functions["send_message"].requires_confirmation is True
+    assert not slack.functions["list_channels"].requires_confirmation
+
+    included = {**_SLACK, "include_tools": ["list_channels"], "exclude_tools": []}
+    [slack] = toolkits_for_refs([included], applied_by="alice", agent_id="notifier")
+    assert list(slack.functions) == ["list_channels"]
+
+
+def test_slack_is_skipped_once_its_token_is_gone(caplog) -> None:
+    with caplog.at_level("WARNING", logger="toolkits.runtime"):
+        tools = toolkits_for_refs([_SLACK], applied_by="alice", agent_id="notifier")
+    assert tools == []
+    assert (
+        "Agent 'notifier': toolkit 'slack' is not configured (SLACK_TOKEN is not "
+        "set); skipped"
+    ) in caplog.text

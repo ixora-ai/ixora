@@ -88,7 +88,7 @@ A toolkit is an external MCP server stored on the instance (`ixora toolkits add`
 
 | Scope | Holds | Who writes | Who sees and uses it |
 |---|---|---|---|
-| `builtin` | The image's `.skills/`; the `web` toolkit | The image | Everyone |
+| `builtin` | The image's `.skills/`; the `web` toolkit, and `slack` while `SLACK_TOKEN` is set | The image | Everyone |
 | `instance` | Shared skills and toolkits | Admins | Everyone |
 | `personal` | One person's skills and toolkits | That person | That person; admins list and delete them |
 

@@ -1,19 +1,22 @@
 """``/toolkits`` routes: external MCP servers agents can call.
 
-A toolkit lives in a scope (:mod:`toolkits.service`). A list shows ``web``,
-the instance toolkits, and the caller's personal ones (an admin adds
+A toolkit lives in a scope (:mod:`toolkits.service`). A list shows the
+built-in toolkits (``web``, and ``slack`` while ``SLACK_TOKEN`` is set), the
+instance toolkits, and the caller's personal ones (an admin adds
 ``?all=true`` for everyone's); a name resolves for the caller, their personal
-toolkit first, then the instance one, then ``web``. ``?scope=`` picks a scope
-and ``?owner=`` (admin only) addresses another person's personal toolkit;
-another person's personal toolkit is 404 to a member, never 403.
+toolkit first, then the instance one, then the built-in one. ``?scope=``
+picks a scope and ``?owner=`` (admin only) addresses another person's
+personal toolkit; another person's personal toolkit is 404 to a member, never
+403.
 
 Anyone adds a personal toolkit (403 ``member_toolkits_disabled`` for a member
 when ``IXORA_MEMBER_TOOLKITS`` is off); only admins add, change, or remove an
 instance one (403 ``admin_required``). Only its owner changes a personal
 toolkit, and the owner or an admin removes it (403 ``not_toolkit_owner``).
-Header values go in and never come out. ``web`` is built in: adding that name
-is ``toolkit_name_reserved`` (409), changing or removing it
-``toolkit_builtin`` (409).
+Header values go in and never come out. ``web`` and ``slack`` are built in:
+adding either name is ``toolkit_name_reserved`` (409), changing or removing
+one ``toolkit_builtin`` (409), and reading or testing ``slack`` without
+``SLACK_TOKEN`` ``toolkit_not_configured`` (409).
 
 Other refusals: a URL a toolkit may not reach is ``toolkit_url_refused`` (400);
 a new URL without every header value ``toolkit_headers_required`` (400); a
@@ -39,8 +42,8 @@ from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from toolkits.service import (
+    BUILTIN_IDS,
     DEFAULT_TIMEOUT,
-    WEB_ID,
     AdminRequired,
     HeadersRequired,
     InvalidToolkit,
@@ -53,6 +56,7 @@ from toolkits.service import (
     ToolkitInUse,
     ToolkitNameReserved,
     ToolkitNameTaken,
+    ToolkitNotConfigured,
     ToolkitNotFound,
     ToolkitOwnerDisabled,
     ToolkitUnreachable,
@@ -68,6 +72,7 @@ _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     ToolkitNameTaken: (409, "toolkit_name_taken"),
     ToolkitNameReserved: (409, "toolkit_name_reserved"),
     ToolkitBuiltin: (409, "toolkit_builtin"),
+    ToolkitNotConfigured: (409, "toolkit_not_configured"),
     NotToolkitOwner: (403, "not_toolkit_owner"),
     AdminRequired: (403, "admin_required"),
     MemberToolkitsDisabled: (403, "member_toolkits_disabled"),
@@ -186,7 +191,7 @@ class ToolkitResponse(BaseModel):
     builtin: bool
     url: str
     host: str
-    transport: str
+    transport: str | None = Field(description="null for slack, not an MCP server")
     include_tools: list[str] | None
     exclude_tools: list[str]
     confirm: list[str]
@@ -226,7 +231,7 @@ def _public(toolkit: Toolkit) -> dict[str, Any]:
 
 
 def _detail(toolkit: Toolkit) -> dict[str, Any]:
-    toolkit_id = WEB_ID if toolkit.id is None else toolkit.id
+    toolkit_id = BUILTIN_IDS[toolkit.name] if toolkit.id is None else toolkit.id
     agents = get_toolkits_service().used_by(toolkit_id)
     return {**_public(toolkit), "agents": agents}
 
@@ -240,8 +245,8 @@ def list_toolkits(
         default=False, description="Every person's personal toolkits too (admin only)."
     ),
 ) -> list[dict[str, Any]]:
-    """``web`` first, then the instance toolkits and the caller's personal
-    ones, by name."""
+    """The built-in toolkits first, then the instance toolkits and the
+    caller's personal ones, by name."""
     return [
         _public(t)
         for t in get_toolkits_service().list(

@@ -8,12 +8,14 @@ headers sent to the server. It lives in one scope:
 - ``instance``: added by an admin (``owner_id`` records who, returned as
   ``added_by``); everyone sees and may use it.
 - ``builtin``: ``web``, the Parallel web search provider
-  (:mod:`agents.utils.web_context`). Its name is reserved.
+  (:mod:`agents.utils.web_context`), and ``slack``, agno's ``SlackTools`` on
+  the instance's ``SLACK_TOKEN`` (it exists only while that is set). Their
+  names are reserved.
 
 A name is unique within its scope: once among instance toolkits, once per
 person among personal ones. A bare name resolves for a person to their
-personal toolkit, then the instance one, then ``web``. Nobody sees a header
-value.
+personal toolkit, then the instance one, then the built-in one. Nobody sees a
+header value.
 
 Header values are vault secrets of kind ``toolkit.header``, owned by the
 toolkit row's ``owner_id``, named ``<toolkit id>/<header name, lower case>``,
@@ -27,8 +29,9 @@ Rules:
   admins); only its owner updates it, the owner or an admin removes it. Admins
   add, update and remove instance toolkits.
 - An agent may use its applier's personal toolkits, instance toolkits, and
-  ``web``. Every run sends the toolkit's stored header values, whoever calls:
-  a personal toolkit lends its owner's credential to the agents they apply.
+  the built-in ones. Every run sends the toolkit's stored header values,
+  whoever calls: a personal toolkit lends its owner's credential to the agents
+  they apply, and ``slack`` posts as the instance's Slack bot.
 - A disabled owner's personal toolkit does not run: its values are never
   revealed, agents leave it out, and ``test`` refuses, as a binding on a
   disabled owner's connection refuses. An instance toolkit does not depend on
@@ -43,7 +46,7 @@ import asyncio
 import builtins
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -74,6 +77,11 @@ SCOPES: tuple[str, ...] = (PERSONAL, INSTANCE, BUILTIN)
 WEB = "web"
 WEB_ID = "builtin:web"
 WEB_URL = "https://search.parallel.ai/mcp"
+SLACK = "slack"
+SLACK_ID = "builtin:slack"
+SLACK_URL = "https://slack.com/api"
+# What ``dependencies.toolkits`` and ``used_by`` call each built-in toolkit.
+BUILTIN_IDS: dict[str, str] = {WEB: WEB_ID, SLACK: SLACK_ID}
 TRANSPORTS: tuple[str, ...] = ("streamable-http", "sse")
 DEFAULT_TIMEOUT = 30
 
@@ -134,6 +142,17 @@ class ToolkitBuiltin(ToolkitsError):
     """A built-in toolkit cannot be changed or removed (409)."""
 
 
+class ToolkitNotConfigured(ToolkitsError):
+    """A built-in toolkit whose credential the instance does not have (409)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            f"Toolkit '{SLACK}' is not configured on this instance: an admin "
+            "stores SLACK_TOKEN with `ixora secrets set SLACK_TOKEN`, then "
+            "restarts the instance."
+        )
+
+
 class NotToolkitOwner(ToolkitsError, PermissionError):
     """Only a personal toolkit's owner may do that (403)."""
 
@@ -191,7 +210,8 @@ class Toolkit:
     builtin: bool
     url: str
     host: str
-    transport: str
+    # ``None`` for ``slack``, which is not an MCP server.
+    transport: str | None
     include_tools: list[str] | None
     exclude_tools: list[str]
     confirm: list[str]
@@ -225,6 +245,13 @@ WEB_TOOLKIT = Toolkit(
     header_names=[],
     created_at=None,
     updated_at=None,
+)
+SLACK_TOOLKIT = replace(
+    WEB_TOOLKIT,
+    name=SLACK,
+    url=SLACK_URL,
+    host=urlsplit(SLACK_URL).hostname or "",
+    transport=None,
 )
 
 
@@ -276,6 +303,20 @@ def scope_label(scope: str, owner: str | None) -> str:
     return f"{scope}: {owner}" if scope == PERSONAL else scope
 
 
+def slack_configured() -> bool:
+    """Whether the instance has ``SLACK_TOKEN``: ``slack`` exists only then."""
+    return bool(settings.tools.slack_token)
+
+
+def _builtin_toolkit(name: str) -> Toolkit:
+    """``web``, or ``slack`` while it is configured."""
+    if name == WEB:
+        return WEB_TOOLKIT
+    if not slack_configured():
+        raise ToolkitNotConfigured()
+    return SLACK_TOOLKIT
+
+
 def usable(toolkit: Toolkit, person: str | None) -> bool:
     """Whether ``person``'s agents may use the toolkit: it is built in, an
     instance toolkit, or their own personal one."""
@@ -288,8 +329,8 @@ def usable(toolkit: Toolkit, person: str | None) -> bool:
 
 
 def validate_name(name: str) -> str:
-    if name == WEB:
-        raise ToolkitNameReserved(f"'{WEB}' is the built-in web toolkit's name")
+    if name in BUILTIN_IDS:
+        raise ToolkitNameReserved(f"'{name}' is a built-in toolkit's name")
     if not _NAME.fullmatch(name):
         raise InvalidToolkit(
             f"name: {name!r} is not a toolkit name (a lower-case letter, then up "
@@ -464,8 +505,8 @@ class ToolkitsService:
         return rows[0] if rows else None
 
     @staticmethod
-    def _is_web(name: str, scope: str | None, owner: str | None) -> bool:
-        return name == WEB and owner is None and scope in (None, BUILTIN)
+    def _is_builtin(name: str, scope: str | None, owner: str | None) -> bool:
+        return name in BUILTIN_IDS and owner is None and scope in (None, BUILTIN)
 
     def _not_found(
         self,
@@ -493,9 +534,9 @@ class ToolkitsService:
         "remove"): an instance one as an admin; a personal one as its owner,
         or to remove it, as an admin."""
         self._addressing(principal, owner, False)
-        if self._is_web(name, scope, owner):
+        if self._is_builtin(name, scope, owner):
             raise ToolkitBuiltin(
-                f"'{WEB}' is built in; it cannot be changed or removed"
+                f"'{name}' is built in; it cannot be changed or removed"
             )
         stored = None if scope == BUILTIN else self._find(principal, name, scope, owner)
         if stored is None:
@@ -530,7 +571,8 @@ class ToolkitsService:
         owner: str | None = None,
         everyone: bool = False,
     ) -> builtins.list[Toolkit]:
-        """``web`` first, then the instance toolkits and the caller's personal
+        """The built-in toolkits first (``web``, then ``slack`` while it is
+        configured), then the instance toolkits and the caller's personal
         ones by name (every person's with ``everyone``, only ``owner``'s with
         ``owner``) — or only ``scope``'s."""
         self._addressing(principal, owner, everyone)
@@ -552,8 +594,9 @@ class ToolkitsService:
         with self._db().connect() as db:
             rows = [_to_stored(row).toolkit for row in db.execute(_ROWS.where(where))]
         rows.sort(key=lambda t: (t.name, SCOPES.index(t.scope), t.owner or ""))
-        web = owner is None and scope in (None, BUILTIN)
-        return [WEB_TOOLKIT, *rows] if web else rows
+        if owner is not None or scope not in (None, BUILTIN):
+            return rows
+        return [WEB_TOOLKIT, *([SLACK_TOOLKIT] if slack_configured() else []), *rows]
 
     def get(
         self,
@@ -564,11 +607,12 @@ class ToolkitsService:
         owner: str | None = None,
     ) -> Toolkit:
         """The toolkit ``name`` resolves to for ``principal`` (``None``: only
-        the instance and built-in ones)."""
+        the instance and built-in ones). ``slack`` without ``SLACK_TOKEN``
+        raises :class:`ToolkitNotConfigured`."""
         if principal is not None:
             self._addressing(principal, owner, False)
-        if self._is_web(name, scope, owner):
-            return WEB_TOOLKIT
+        if self._is_builtin(name, scope, owner):
+            return _builtin_toolkit(name)
         stored = None if scope == BUILTIN else self._find(principal, name, scope, owner)
         if stored is None:
             raise self._not_found(principal, name, scope, owner)
@@ -580,8 +624,8 @@ class ToolkitsService:
 
     def used_by(self, toolkit_id: UUID | str) -> builtins.list[str]:
         """Components whose current config names the toolkit in
-        ``dependencies.toolkits`` (live components only); ``web`` is
-        :data:`WEB_ID`."""
+        ``dependencies.toolkits`` (live components only); a built-in one is
+        its :data:`BUILTIN_IDS` entry."""
         from db import get_postgres_db
 
         agno = get_postgres_db()
@@ -863,14 +907,15 @@ class ToolkitsService:
         """Connect, list the server's tools, apply the stored filters, close.
 
         The caller's agents must be able to use the toolkit (their own
-        personal one, an instance one, or ``web``), and a personal toolkit's
-        owner must be enabled. The connection is built without filters, which
-        agno refuses when they name a tool the server does not offer;
-        ``missing`` reports those.
+        personal one, an instance one, or a built-in one), and a personal
+        toolkit's owner must be enabled. The connection is built without
+        filters, which agno refuses when they name a tool the server does not
+        offer; ``missing`` reports those. A built-in toolkit connects to
+        nothing: the result lists the tools agents get.
         """
         self._addressing(principal, owner, False)
-        if self._is_web(name, scope, owner):
-            return _web_test_result()
+        if self._is_builtin(name, scope, owner):
+            return _builtin_test_result(_builtin_toolkit(name))
         stored = (
             None
             if scope == BUILTIN
@@ -948,12 +993,33 @@ async def _list_tools(tools: IxoraMCPTools, host: str) -> dict[str, str]:
         ) from None
 
 
-def _web_test_result() -> TestResult:
-    from agents.utils.web_context import web_tools
+def slack_tool_names() -> builtins.list[str]:
+    """The tools ``slack`` offers (``SLACK_TOKEN`` must be set): what a
+    manifest's ``include_tools``, ``exclude_tools`` and ``confirm`` may name."""
+    return builtins.list(_slack_functions())
 
+
+def _slack_functions() -> dict[str, Any]:
+    from agents.utils.toolsets import slack_tools
+
+    slack = slack_tools()
+    if slack is None:
+        raise ToolkitNotConfigured()
+    return dict(slack.functions)
+
+
+def _builtin_test_result(toolkit: Toolkit) -> TestResult:
+    if toolkit.name == WEB:
+        from agents.utils.web_context import web_tools
+
+        tools = web_tools()
+    else:
+        tools = builtins.list(_slack_functions().values())
+        for tool in tools:
+            tool.process_entrypoint()  # reads the description from the docstring
     return TestResult(
-        name=WEB,
-        host=WEB_TOOLKIT.host,
+        name=toolkit.name,
+        host=toolkit.host,
         tools=[
             TestedTool(
                 name=tool.name,
@@ -961,7 +1027,7 @@ def _web_test_result() -> TestResult:
                 description=getattr(tool, "description", None) or "",
                 confirm=False,
             )
-            for tool in web_tools()
+            for tool in tools
         ],
         missing=[],
     )

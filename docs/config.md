@@ -196,7 +196,7 @@ Read by `config/tools.py`.
 | Variable | Default | Description |
 |---|---|---|
 | `PARALLEL_API_KEY` | unset | Bearer token for the Parallel.ai search used by every agent's `query_web` sub-agent. Without it, the keyless rate-limited endpoint is used |
-| `SLACK_TOKEN` | unset | Slack bot token (`xoxb-…`). Enables the Slack tools |
+| `SLACK_TOKEN` | unset | Slack bot token (`xoxb-…`). Enables the `ibmi-team` leader's Slack tools and the built-in `slack` toolkit that manifest agents list. An instance credential: every agent that uses `slack` posts as this bot. Store it with `ixora secrets set SLACK_TOKEN` (applies at restart). See [toolkits.md](toolkits.md#built-in-slack) |
 | `RAG_API_URL` | `http://rag-api:8000` | Base URL of the RAG retrieval API (compose `rag` profile). From the host, use `http://localhost:8003`. No built-in agent calls it today |
 | `RAG_API_TIMEOUT` | `30` | RAG request timeout in seconds. Compose sets `120` |
 
