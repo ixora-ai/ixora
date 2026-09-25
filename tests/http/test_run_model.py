@@ -8,6 +8,7 @@ before any model call.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from agno.os import AgentOS
 from fastapi.testclient import TestClient
 
 import app._agent_load  # noqa: F401  — installs the run-model patch
+import runtime.guard as guard_mod
 import runtime.models as models_mod
 from runtime.guard import RunGuardMiddleware
 
@@ -46,6 +48,12 @@ def agent(seen: list[tuple[str, list[str]]]) -> Agent:
 @pytest.fixture
 def client(agent: Agent, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("IXORA_AUTH", "none")
+    # No ixora wiring for the probe: the guard leaves the run to agno.
+    monkeypatch.setattr(
+        guard_mod,
+        "get_bindings_service",
+        lambda: SimpleNamespace(for_caller=lambda agent_id, caller: None),
+    )
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["openai:per-run"])
     monkeypatch.setattr(
         models_mod, "build_model", lambda model_id: OpenAIChat(id="per-run")

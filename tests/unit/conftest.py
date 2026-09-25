@@ -12,6 +12,19 @@ from collections.abc import Callable, Iterator
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_vector_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building a knowledge base must not open Postgres.
+
+    agno's ``Knowledge.__post_init__`` creates the vector table unless
+    ``vector_db.exists()``, which connects. Loading an agent or a pack's
+    knowledge target builds one, so the table is reported present.
+    """
+    from agno.vectordb.pgvector import PgVector
+
+    monkeypatch.setattr(PgVector, "exists", lambda self: True)
+
+
 @pytest.fixture
 def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[float], None]]:
     """Replace ``time.time`` and ``time.monotonic`` with a controllable stub.
