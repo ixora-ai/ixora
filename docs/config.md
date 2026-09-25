@@ -44,7 +44,7 @@ The catalog is what agents may run:
 - the environment entries: the configured default models, then `IXORA_MODELS` (`source: "environment"`; the API cannot change them);
 - the models an admin adds with `ixora models add` (`POST /models`, `source: "api"`). An add or remove applies on the next request, with no restart.
 
-`GET /models` returns the catalog. A model is added only when it builds, and a prefix that is not `anthropic`, `openai`, `google`, an environment provider or an agno provider must name a stored [model provider](#model-providers). Catalog rows and stored providers live in the database, so under `IXORA_DB_ISOLATION=shared` one add applies to every instance on it.
+`GET /models` returns the catalog. A model is added only when it builds, and a prefix that is not `anthropic`, `openai`, `google`, a [custom provider](#custom-providers), an environment provider or an agno provider must name a stored [model provider](#model-providers). Catalog rows and stored providers live in the database, so under `IXORA_DB_ISOLATION=shared` one add applies to every instance on it.
 
 If a configured default fails to resolve, the API logs an error and falls back to `anthropic:claude-sonnet-4-6`. A model named per agent or explicitly that fails to resolve raises an error instead.
 
@@ -112,13 +112,14 @@ A model provider is a named sign-on to a model API. Its name is the model-ID pre
 | `anthropic` | anthropic | `https://api.anthropic.com` | required |
 | `openai` | openai | `https://api.openai.com/v1` | required |
 | `google` | google | `https://generativelanguage.googleapis.com` | required |
+| a [custom provider](#custom-providers): `deepseek`, `xai`, `together`, ... | custom | agno's URL for the provider | required |
 | any other allowed name | openai-compatible | its `base_url` (include `/v1`) | optional |
 
 A provider comes from one of two places.
 
 **Stored providers.** An admin adds one with `ixora models providers add <name>` (`POST /model-providers`). The API sends one request with the key to list the provider's models, and stores the provider only when the key is accepted. The key is sealed in the vault. `update` changes the key or URL, and agents use the change on their next model call, with no restart. See [agent-runtime/README.md](agent-runtime/README.md#model-providers-and-the-catalog).
 
-**Environment providers.** A built-in provider is an environment provider when any of its variables is set to a non-empty value. Each `IXORA_ENDPOINTS` entry is one too.
+**Environment providers.** A built-in provider is an environment provider when any of its variables is set to a non-empty value, and a custom provider when its key variable is (`DEEPSEEK_API_KEY` for `deepseek`). Each `IXORA_ENDPOINTS` entry is one too.
 
 | Provider | Variables |
 |---|---|
@@ -130,10 +131,25 @@ Rules:
 
 - **The environment wins.** An environment provider's models read its variables, as the provider SDKs do. A stored provider of the same name is unused and listed with `active: false`.
 - **The API cannot change an environment provider.** Adding, updating or checking one is refused with `provider_from_environment`. Change the variables and restart the instance.
-- **Provider settings cannot be instance secrets.** `ixora secrets set` refuses the variables above, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, and the proxy and CA variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`).
-- **Reserved names.** `custom`, `openai-compatible`, and every name agno resolves to its own model class (`ollama`, `vllm`, `lmstudio`, `litellm`, `openrouter`, `azure`, `ibm`, and others) cannot be provider names. Models on those prefixes use agno's class and its variables (for example `OLLAMA_HOST`). To reach such a server through the API, add an OpenAI-compatible provider under another name at its `/v1` URL.
+- **Provider settings cannot be instance secrets.** `ixora secrets set` refuses the variables above, each custom provider's key variable, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, and the proxy and CA variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`).
+- **Reserved names.** `custom`, `openai-compatible`, and every other name agno resolves to its own model class (`ollama`, `vllm`, `lmstudio`, `litellm`, `azure`, `ibm`, and others) cannot be provider names. Models on those prefixes use agno's class and its variables (for example `OLLAMA_HOST`). To reach such a server through the API, add an OpenAI-compatible provider under another name at its `/v1` URL.
 - **Embeddings need `openai`.** Knowledge search and learned knowledge embed with the `openai` provider, stored or from the environment. The boot logs a warning when there is none.
 - **URLs.** An OpenAI-compatible provider's URL is http or https, with no user info, query or fragment, and its host must not resolve to a link-local address (169.254.0.0/16, fe80::/10, or `fd00:ec2::254`). Loopback and private addresses are allowed.
+
+### Custom providers
+
+A custom provider is one of agno's own model providers that authenticates with one API key, such as `deepseek`, `xai` or `together`. Its name is agno's prefix, so its models are `<name>:<model-id>` (for example `deepseek:deepseek-chat`), and agno's class builds them from agno's URL for the provider.
+
+```bash
+ixora models providers add deepseek      # prompts: API key for deepseek (DEEPSEEK_API_KEY)
+ixora models add deepseek:deepseek-chat
+```
+
+- **Which providers.** `GET /model-providers/supported` (`ixora models providers add`, then "Custom API provider") lists them with their key variable and URL. They are read from agno once per process: its providers other than the built-ins whose class imports in the image, is built on the OpenAI client, and has a fixed URL. That leaves out providers that need more than a key (AWS, Azure, Vertex AI, Cloudflare, LangDB), local servers (Ollama, vLLM, LM Studio) and SDK gateways (LiteLLM, Portkey): add those as an OpenAI-compatible provider. Providers on their own SDKs (Groq, Mistral, Cohere, Cerebras) are not in the image.
+- **Key variable.** The variable agno's class reads the key from: `<NAME>_API_KEY` (`DEEPSEEK_API_KEY`, `XAI_API_KEY`), or agno's own name where it differs (`V0_API_KEY` for `vercel`, `MIMO_API_KEY` for `xiaomi`, `COMETAPI_KEY` for `cometapi`, `RAMP_ROUTER_API_KEY` for `ramp`).
+- **Stored.** Adding one needs the key and takes no URL. The API lists the provider's models at its URL with the key (`Authorization: Bearer`); 401 or 403 is `provider_auth_failed`, and a URL that does not list models stores the provider with a warning that the key was not checked. The key is sealed to the provider and its URL, and a new key applies on the next model call.
+- **From the environment.** With the key variable set in the instance environment, the provider is an environment provider: agno's class reads the variable, and the API cannot add or change it.
+- **agno upgrades.** A stored key is bound to the URL it was added for. If a new agno version moves a provider's URL, its models fail with "its stored key cannot be read" until an admin gives the key again: `ixora models providers update <name> --new-key`.
 
 ## IBM i (Mapepire)
 

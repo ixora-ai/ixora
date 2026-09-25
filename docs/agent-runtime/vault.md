@@ -81,7 +81,7 @@ Losing the key file loses every stored secret, and nothing can recover them. Rem
 A model provider's key (`ixora models providers add`, [config.md](../config.md#model-providers)) is a secret of kind `model.credential`:
 
 - **Identity.** Instance scope (no owner), named by the provider ID.
-- **Binding.** `{"provider": <id>, "name": <name>, "base_url": <effective URL>}`. The effective URL is the provider's `base_url` for an OpenAI-compatible provider, and the fixed URL for `anthropic`, `openai` or `google`. Every reveal rebuilds the binding from the provider row, so a row edited outside ixora to point at another host fails to decrypt.
+- **Binding.** `{"provider": <id>, "name": <name>, "base_url": <effective URL>}`. The effective URL is the provider's `base_url` for an OpenAI-compatible provider, the fixed URL for `anthropic`, `openai` or `google`, and agno's URL for a custom provider. Every reveal rebuilds the binding from the provider row, so a row edited outside ixora to point at another host fails to decrypt.
 - **Writes.** Add and update store the key in the same transaction as the provider row. A new URL needs the key again, which is sealed to the new URL. Remove deletes the key with the row.
 - **Reveal purposes.** `model.build`: a model's client getter, with no principal, once per credential version per process. `provider.check`: `POST /model-providers/{name}/check`, with the caller as principal.
 - `GET /secrets` lists only instance secrets, so provider keys never appear there.

@@ -26,7 +26,7 @@ Model entries are built with `agents.base.get_model`, so a model on a named endp
 A stored agent's model does not depend on this list. Before agno rehydrates a stored agent, `app/_agent_load.py` replaces its model with a live one (`runtime/models.py:stored_model`), and agno keeps a model instance as it is:
 
 - a manifest agent: its override, else its manifest's model while the catalog holds it, else the instance default; the first that builds;
-- another stored agent whose model names `anthropic`, `openai` or `google`, an `IXORA_ENDPOINTS` name, or a name agno does not know: built through `agents.base.get_model`, so it gets its endpoint URL or stored provider;
+- another stored agent whose model names `anthropic`, `openai` or `google`, a custom provider (resolved from agno's provider and name, so `xiaomi mimo` is `xiaomi`), an `IXORA_ENDPOINTS` name, or a name agno does not know: built through `agents.base.get_model`, so it gets its endpoint URL or stored provider;
 - a model of another agno provider (for example `ollama`) is left to agno.
 
 So a model added or removed through the API applies on the next load in every process on the database, and a removed model never leaves a stored agent unable to load.

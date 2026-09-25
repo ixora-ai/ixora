@@ -30,7 +30,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | override | A property of a binding, set when binding (`--allow-override`). A person who runs the agent uses their own default connection instead of the binding's, when they have one | `ixora.agent_bindings.allow_override` |
 | wiring | Bindings and the model override: instance state that survives applies. A binding survives an apply by its owner and any apply that keeps the tool surface. After anyone else changes the tools, the slot reads unbound until the owner binds it again | `ixora.agent_bindings`, `ixora.agent_wiring` |
 | toolkit | An external MCP server stored on the instance, in a scope: `personal` (the principal who added it) or `instance` (added by an admin, for everyone). Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
-| model provider | A named sign-on to a model API. Its name is the model-ID prefix; `anthropic`, `openai` and `google` are built in, any other name is an OpenAI-compatible server. Admin-only | `ixora.model_providers`; key in `ixora.vault_secrets` |
+| model provider | A named sign-on to a model API. Its name is the model-ID prefix; `anthropic`, `openai` and `google` are built in, agno's providers that take one API key (`deepseek`, `xai`, ...) are custom, any other name is an OpenAI-compatible server. Admin-only | `ixora.model_providers`; key in `ixora.vault_secrets` |
 | catalog | The models agents may run: the environment's entries, then the ones admins add | `IXORA_MODELS` and the defaults; `ixora.model_catalog` |
 | default model | The catalog model agents run on when nothing else sets one. An admin stores it; unset, the environment default applies | `ixora.runtime_settings` (`default_model`); `IXORA_AGENT_MODEL` |
 | version | An agno component version. Apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
@@ -105,13 +105,14 @@ Changes are admin-only, by the scope `config:write`, which members do not hold. 
 
 A default model change applies at once in the API process that takes it, and within 5 seconds in every other process on the database. It reaches every agent, team member and team leader on the default, the learning stores and the `query_web` sub-agent, unless a `set-model` override or an environment pin sets their model ([config.md](../config.md#default-model)). A run in flight finishes on its model.
 
-A prefix that is not `anthropic`, `openai`, `google`, an environment provider or an agno provider needs a stored provider. A built-in prefix with no provider is accepted; runs on it fail until an admin adds the provider. A manifest agent that prefers a removed model runs the default on its next load. A schedule that pins a removed model fails with `model_not_in_catalog`.
+A prefix that is not `anthropic`, `openai`, `google`, a custom provider, an environment provider or an agno provider needs a stored provider. A built-in or custom prefix with no provider is accepted; runs on it fail until an admin adds the provider. A manifest agent that prefers a removed model runs the default on its next load. A schedule that pins a removed model fails with `model_not_in_catalog`.
 
 **Providers** (`providers/`):
 
 | Route | Body | Success |
 |---|---|---|
 | `GET /model-providers` | none | 200: the environment providers (`source: "environment"`), then the stored ones |
+| `GET /model-providers/supported` | none | 200: the custom providers this image can add, by name: `[{name, kind: "custom", key_variable, checks_key, base_url}]` |
 | `POST /model-providers` | `{"name", "base_url"?, "api_key"?}` | 201, with `served_models` and `warning` |
 | `PATCH /model-providers/{name}` | `{"base_url"?, "api_key"?}` | 200; `credential_version` goes up |
 | `POST /model-providers/{name}/check` | none | 200; sets `last_checked_at` |
@@ -121,9 +122,9 @@ Add and update send one request with the key that lists the provider's models, a
 
 | `error_id` | HTTP | When |
 |---|---|---|
-| `invalid_provider` | 422 | A bad name, a URL on a built-in, no URL for an OpenAI-compatible provider, no key for a built-in, nothing to change |
+| `invalid_provider` | 422 | A bad name, a URL on a built-in or custom provider, no URL for an OpenAI-compatible provider, no key for a built-in or custom provider, nothing to change |
 | `provider_not_found` | 404 | No stored provider has the name |
-| `provider_name_reserved` | 409 | `custom`, `openai-compatible`, or a name agno resolves (`ollama`, `vllm`, ...) |
+| `provider_name_reserved` | 409 | `custom`, `openai-compatible`, or another name agno resolves (`ollama`, `vllm`, ...) |
 | `provider_from_environment` | 409 | The environment holds the name |
 | `provider_name_taken` | 409 | A stored provider has the name |
 | `provider_in_use` | 409 | Models name the provider (`models: [{model, source}]`) |
