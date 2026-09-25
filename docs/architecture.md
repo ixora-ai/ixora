@@ -120,13 +120,13 @@ What a sync applies:
 |---|---|
 | Missing schema or table | Created, with its indexes and constraints |
 | Missing column | `ADD COLUMN`; existing rows get the server default, or NULL |
-| Missing index, named unique constraint, or foreign key | Created |
+| Missing index, unique constraint, or foreign key | Created |
 | Check constraints | Every check on an existing `ixora` table is dropped and the defined ones are added. Postgres keeps its own rewrite of a check's SQL, so a changed check cannot be told from an unchanged one. |
 | Explicit steps (`db/tables.py:_plan`) | `access_tokens` is dropped; toolkits move from the `shared` flag to scopes |
 
 What needs an explicit step in `_plan`, with `SYNC_STEPS` bumped:
 
-- Renaming a table, column, index, or constraint. The sync would add the new name and keep the old one.
+- Renaming a table, column, or index. The sync would add the new name and keep the old one.
 - Changing a column's type, nullability, or default, or an existing index, unique constraint, or foreign key.
 - A NOT NULL column without a server default, added to a table that has rows. The sync stops with an error naming the column. Give the column a server default, or backfill it in a step.
 - Dropping a column or table, and moving data.

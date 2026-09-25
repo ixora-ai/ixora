@@ -65,3 +65,15 @@ def test_planning_a_constraint_leaves_the_definitions_alone() -> None:
     for constraint in tables.model_providers.constraints:
         tables._add_constraint(constraint)
     assert tables.schema_fingerprint() == before
+
+
+def test_every_check_is_table_level() -> None:
+    """A sync drops every check and re-creates the ones in ``table.constraints``.
+    A check attached to a column is not there: the next sync would drop it."""
+    attached = [
+        f"{table.name}.{column.name}"
+        for table in tables.ixora_metadata.sorted_tables
+        for column in table.columns
+        if any(isinstance(c, CheckConstraint) for c in column.constraints)
+    ]
+    assert attached == []

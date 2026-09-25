@@ -480,7 +480,7 @@ def _sync(conn: Connection, stored: str | None) -> None:
 def _plan(conn: Connection, *, full: bool) -> list[_Change]:
     """The steps that bring the database to the definitions, in order.
 
-    Missing tables, columns, indexes, named unique constraints and foreign keys
+    Missing tables, columns, indexes, unique constraints and foreign keys
     are added. Nothing is renamed, retyped or dropped except by the explicit
     steps. Check constraints are dropped and re-created from the definitions:
     Postgres keeps only its own rewrite of a check's SQL, so a changed one
@@ -529,14 +529,16 @@ def _plan(conn: Connection, *, full: bool) -> list[_Change]:
             if index.name not in index_names:
                 summary = f"created index {index.name} on {table.fullname}"
                 changes.append((summary, [CreateIndex(index)]))
-        unique_names = {u["name"] for u in uniques[key]}
+        # By columns, like foreign keys: a column's unique=True has no name.
+        unique_columns = [u["column_names"] for u in uniques[key]]
         for unique in _by_name(table.constraints):
-            if (
-                isinstance(unique, UniqueConstraint)
-                and unique.name is not None  # unnamed ones came with the table
-                and unique.name not in unique_names
-            ):
-                summary = f"added unique constraint {unique.name} on {table.fullname}"
+            if not isinstance(unique, UniqueConstraint):
+                continue
+            names = [c.name for c in unique.columns]
+            if names not in unique_columns:
+                summary = (
+                    f"added unique constraint ({', '.join(names)}) on {table.fullname}"
+                )
                 changes.append((summary, [_add_constraint(unique)]))
         fk_columns = [fk["constrained_columns"] for fk in foreign_keys[key]]
         for fk in _by_name(table.foreign_key_constraints):
