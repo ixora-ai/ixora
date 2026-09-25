@@ -14,12 +14,12 @@ tables to the operator entirely.
 :func:`migrate_databases` closes both gaps. Entry points call it once, before the
 first ``create_agent_os``, so every table is current before AgentOS opens it.
 
-Every metadata table migrated is stamped in ``ai.agno_schema_versions`` and the
-vector DDL is ``IF NOT EXISTS``, so the call is a no-op on an already-migrated
-stack and re-runs only what previously failed. Ixora's own tables are brought
-current here too: the ``ixora_skills`` store (``skills.store.migrate_skills_table``)
-and the ``ixora`` schema, which syncs only when its stored fingerprint is stale
-(``db.tables.ensure_ixora_tables``).
+Every metadata table migrated is stamped in ``ai.agno_schema_versions``, so the
+call re-runs only what previously failed. Ixora's own tables are brought current
+here too: the ``ixora_skills`` store (``skills.store.migrate_skills_table``) and
+the ``ixora`` schema, which syncs only when its stored fingerprint is stale
+(``db.tables.ensure_ixora_tables``). The vector and skills steps read the
+catalog first, so an already-migrated stack boots without DDL.
 
 ``python -m db.migrate`` syncs the ``ixora`` schema by hand, whatever its
 fingerprint; ``--check`` prints the statements a sync would run and exits 1 if
@@ -102,6 +102,7 @@ def migrate_vector_user_id(vector_db: PgVector) -> None:
     a scoped search or insert against a table without it raises ``ValueError``
     instead of falling back to unscoped results. Existing rows are left
     ``user_id IS NULL`` — the shared bucket, which every scoped search matches.
+    A table that has both gets no DDL.
 
     Ported from ``libs/agno/migrations/v2_to_v3/migrate_sql_vectordbs.py``.
     """
@@ -112,6 +113,17 @@ def migrate_vector_user_id(vector_db: PgVector) -> None:
     table = vector_db.table_name
     index = f"idx_{table}_user_id"
     with vector_db.Session() as sess, sess.begin():
+        current = sess.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = :schema AND table_name = :table "
+                "AND column_name = 'user_id') AND EXISTS (SELECT 1 FROM pg_indexes "
+                "WHERE schemaname = :schema AND indexname = :index)"
+            ),
+            {"schema": schema, "table": table, "index": index},
+        ).scalar_one()
+        if current:
+            return
         log_info(f"Ensuring user_id column and index on vector table {schema}.{table}")
         sess.execute(
             text(

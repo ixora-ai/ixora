@@ -93,7 +93,7 @@ The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.
 3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
 4. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
 
-Migrated metadata tables are stamped in `ai.agno_schema_versions`, and the vector DDL is `IF NOT EXISTS`, so the call is a no-op on a migrated or fresh database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
+Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 and 4 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
 The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider) → register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
 

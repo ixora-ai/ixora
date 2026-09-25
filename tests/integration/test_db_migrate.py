@@ -18,8 +18,11 @@ booting the API against a cloned pre-3.0 volume.
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
 
 PROBE_TABLE = "migrate_probe_knowledge"
@@ -94,6 +97,30 @@ def test_is_idempotent(test_engine: Engine, legacy_vector_table: str) -> None:
     migrate_vector_user_id(_pgvector(test_engine))
 
     assert "user_id" in _columns(test_engine, legacy_vector_table)
+
+
+def test_a_current_table_gets_no_ddl(
+    test_engine: Engine, legacy_vector_table: str
+) -> None:
+    """A no-op ALTER or CREATE INDEX still locks the table, on every boot."""
+    from db.migrate import migrate_vector_user_id
+
+    migrate_vector_user_id(_pgvector(test_engine))
+    vector_db = _pgvector(test_engine)
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", record)
+    try:
+        migrate_vector_user_id(vector_db)
+    finally:
+        event.remove(test_engine, "before_cursor_execute", record)
+
+    assert statements
+    ddl = re.compile(r"\s*(CREATE|ALTER|DROP)\b", re.IGNORECASE)
+    assert [s for s in statements if ddl.match(s)] == []
 
 
 def test_missing_table_is_a_noop(test_engine: Engine) -> None:

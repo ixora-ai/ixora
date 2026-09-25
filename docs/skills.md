@@ -103,7 +103,7 @@ Limits:
 
 ## Storage
 
-Table `ixora_skills` in the main database's `public` schema. `db/migrate.py:migrate_databases()` creates or upgrades it at boot (`skills.store.migrate_skills_table`), under the boot lock. Each store the API builds (one per request) runs only the `IF NOT EXISTS` DDL (`skills.store.ensure_skills_table`).
+Table `ixora_skills` in the main database's `public` schema. `db/migrate.py:migrate_databases()` creates or upgrades it at boot (`skills.store.migrate_skills_table`), under the boot lock, and runs no DDL when the table is already current. The store the API builds for each request runs none.
 
 | Column | Notes |
 |---|---|

@@ -9,12 +9,14 @@ seeding from a folder tree.
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 
 from skills.store import (
@@ -360,6 +362,25 @@ class TestBootMigration:
         with pytest.raises(Exception, match="ixora_skills_scope_check"):
             with legacy.begin() as conn:
                 conn.execute(text("UPDATE ixora_skills SET scope = 'team'"))
+
+    def test_a_current_table_gets_no_ddl(self, bound_engine: Engine) -> None:
+        """Boot, and every store built, only read the catalog: a no-op ALTER or
+        CREATE INDEX still locks the table."""
+        statements: list[str] = []
+
+        def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+            statements.append(statement)
+
+        event.listen(bound_engine, "before_cursor_execute", record)
+        try:
+            migrate_skills_table(bound_engine)
+            SkillsStore(engine=bound_engine)
+        finally:
+            event.remove(bound_engine, "before_cursor_execute", record)
+
+        assert statements
+        ddl = re.compile(r"\s*(CREATE|ALTER|DROP)\b", re.IGNORECASE)
+        assert [s for s in statements if ddl.match(s)] == []
 
 
 class TestBuiltin:

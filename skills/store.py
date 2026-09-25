@@ -5,8 +5,8 @@ optional ``references/`` and ``scripts/``) uploaded to the stack so DB-backed
 agents can reference it by name. agno 3.0 ships only a filesystem loader and
 no store, so this module owns:
 
-- the ``ixora_skills`` table (upgraded at boot, see ``db/migrate.py``; created
-  if missing when a store is built),
+- the ``ixora_skills`` table (created or upgraded at boot, see
+  ``db/migrate.py``),
 - parsing and validation of an uploaded bundle (agno's own frontmatter rules,
   via ``agno.skills.validator``),
 - scopes: every row lives in ``builtin`` (the baked-in ``.skills/`` tree),
@@ -41,8 +41,8 @@ from typing import Any, Literal
 
 import yaml
 from agno.skills.validator import validate_metadata
-from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from db.engine import get_engine
@@ -65,8 +65,7 @@ SCOPES: tuple[Scope, ...] = (PERSONAL, INSTANCE, BUILTIN)
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
 
 # ---------------------------------------------------------------------------
-# Table DDL — the upgrade runs at boot (db/migrate.py), the create on every
-# store
+# Table DDL — runs at boot (db/migrate.py), only when the table is not current
 # ---------------------------------------------------------------------------
 
 _CREATE_TABLE_SQL = text("""
@@ -105,14 +104,6 @@ _COLUMNS = (
 _NAMESPACE = "scope = :scope AND COALESCE(user_id, '') = COALESCE(:owner, '')"
 
 
-def ensure_skills_table(engine: Engine) -> None:
-    """Create ``ixora_skills`` and its indexes if they do not exist."""
-    with engine.begin() as conn:
-        conn.execute(_CREATE_TABLE_SQL)
-        conn.execute(_CREATE_UNIQUE_SQL)
-        conn.execute(_CREATE_INDEX_SQL)
-
-
 def migrate_skills_table(engine: Engine) -> None:
     """Boot (``db.migrate.migrate_databases``, under the boot lock): create
     ``ixora_skills``, or bring one from before scopes to them, in one
@@ -123,9 +114,13 @@ def migrate_skills_table(engine: Engine) -> None:
     row with neither (pushed where agno recorded no caller, as under
     ``IXORA_AUTH=none``) to ``instance``, where it stays visible to everyone
     and writable by admins, as it was. The per-name (or per-owner) unique
-    index gives way to the per-namespace one. A second run changes nothing.
+    index gives way to the per-namespace one.
+
+    A current table (the catalog says so) gets no DDL at all.
     """
     with engine.begin() as conn:
+        if _skills_table_current(conn):
+            return
         conn.execute(_CREATE_TABLE_SQL)
         conn.execute(
             text("ALTER TABLE ixora_skills ADD COLUMN IF NOT EXISTS scope VARCHAR(16)")
@@ -164,6 +159,25 @@ def migrate_skills_table(engine: Engine) -> None:
         conn.execute(text("DROP INDEX IF EXISTS uq_ixora_skills_name_version_owner"))
         conn.execute(_CREATE_UNIQUE_SQL)
         conn.execute(_CREATE_INDEX_SQL)
+
+
+def _skills_table_current(conn: Connection) -> bool:
+    """Whether ``ixora_skills`` already has what :func:`migrate_skills_table`
+    would give it: the scope columns, no ``builtin`` flag, the current indexes
+    and none of the old ones."""
+    inspector = inspect(conn)
+    if not inspector.has_table("ixora_skills"):
+        return False
+    columns = {c["name"] for c in inspector.get_columns("ixora_skills")}
+    indexes = {i["name"] for i in inspector.get_indexes("ixora_skills")}
+    return (
+        {"scope", "pushed_by"} <= columns
+        and "builtin" not in columns
+        and {"uq_ixora_skills_scope_owner_name_version", "idx_ixora_skills_name"}
+        <= indexes
+        and not {"uq_ixora_skills_name_version", "uq_ixora_skills_name_version_owner"}
+        & indexes
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +395,6 @@ class SkillsStore:
 
     def __init__(self, engine: Engine | None = None) -> None:
         self.engine = engine or get_engine()
-        ensure_skills_table(self.engine)
 
     # -- reads ---------------------------------------------------------------
 

@@ -6,7 +6,6 @@ from skills.store import (
     SkillRecord,
     SkillSecretError,
     SkillsStore,
-    ensure_skills_table,
     parse_skill_files,
     read_skill_folder,
 )
@@ -16,7 +15,6 @@ __all__ = [
     "SkillRecord",
     "SkillSecretError",
     "SkillsStore",
-    "ensure_skills_table",
     "get_skills_store",
     "parse_skill_files",
     "read_skill_folder",
