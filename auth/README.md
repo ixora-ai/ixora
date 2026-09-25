@@ -179,6 +179,7 @@ command.
 | `POST /auth/users/{name}:disable` | `users:write` | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
 | `POST /auth/users/{name}:enable` | `users:write` | `200 {user}`; no credential comes back. |
 | `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write` | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
+| `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete` | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
 
 The public routes are rate limited per client IP (`AUTH_RATE_LIMIT`, default
 `100/60`, in memory). A name that fails 10 password sign-ins in 15 minutes is
@@ -210,12 +211,46 @@ own refusals carry `detail` only, for example
 | 404 | `user_not_found` | No such user. |
 | 409 | `user_exists` | The name is taken; reset or enable the user instead. |
 | 409 | `user_disabled` | Enable the user before issuing a code. |
-| 409 | `last_admin` | The last active admin cannot be demoted or disabled. |
+| 409 | `last_admin` | The last active admin cannot be demoted, disabled or removed. |
+| 409 | `cannot_remove_self` | An admin cannot remove themselves. |
+| 409 | `bootstrap_admin` | `admin` cannot be removed while `IXORA_ADMIN_TOKEN_SHA256` is set: the next boot would re-create it. |
 | 409 | `service_account_name_taken` | Another user's account holds or held the name. |
 | 409 | `auth_disabled` | `IXORA_AUTH=none` has no credentials to issue or check. |
 | 422 | `invalid_request` | The body failed validation. |
 | 429 | `rate_limited` | Too many requests or failed sign-ins. |
 | 503 | `auth_unavailable` | The database could not answer; the request is refused, not let through. |
+
+## Removing a user
+
+`DELETE /auth/users/{name}` (`auth/removal.py`) deletes the user and
+everything stored for them in one transaction:
+
+- in the `ixora` schema: sign-in keys, one-time codes, connections (the
+  default among them), personal toolkits, every vault secret they own (each
+  delete gets a `vault_audit` row; the audit trail stays), bindings on their
+  connections (those slots become unbound) and on their stored agents, and
+  those agents' model overrides. Every other reference to them (who invited,
+  bound, or set something) becomes NULL;
+- the stored agents, teams and workflows they or their service accounts own,
+  with their versions and links. Other users' schedules aimed at them are
+  disabled, as agno's own delete does;
+- every row keyed by their agno `user_id` (their name, or `sa:<name>` for each
+  service account they ever owned) in every base table with a text `user_id`
+  column outside `ixora`: service accounts, sessions and runs, memories,
+  learnings, traces and their spans, schedules and their runs, approvals,
+  evals, metrics, tool results, personal skills, knowledge contents and
+  vector rows;
+- the principal. The name is free for a new invite.
+
+Kept: instance toolkits they added (recorded as the caller's; their header
+values are sealed again under the caller), instance skills they pushed, and
+versions they applied of other people's agents.
+
+After the commit the route evicts the removed service accounts' tokens from
+agno's verifier cache, closes the Mapepire pools of the removed connections,
+and clears the stored-skills cache. Refused: yourself, the last active admin,
+and `admin` while `IXORA_ADMIN_TOKEN_SHA256` is set. A run already in flight
+for the user can still write its session after the removal.
 
 ## What agno and ixora see
 
@@ -257,6 +292,7 @@ the request's principal.
 | File | Purpose |
 |---|---|
 | `principals.py` | `Principal`, credential formats, `PrincipalService` (sign-in, codes, users, bootstrap) |
+| `removal.py` | Removing a user and all their data |
 | `passwords.py` | PBKDF2 password hashing |
 | `issuer.py` | Access JWTs and their signing keys |
 | `scopes.py` | Role bundles, route policy, `holds`, the scope catalog |
