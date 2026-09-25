@@ -70,9 +70,9 @@ Each agent exists in two variants:
 `get_model(agent_id=...)` picks the first of:
 
 1. A per-agent `model` (or `team_model`, `leader_model`) under `agents:` in `agent_models.yaml`.
-2. The default: `IXORA_AGENT_MODEL`, else `defaults.model` in `agent_models.yaml`, else the built-in fallback.
+2. The default model: the one an admin stores with `ixora models default`, else `IXORA_AGENT_MODEL`, else `defaults.model` in `agent_models.yaml`, else the built-in fallback.
 
-Team members use `IXORA_TEAM_MODEL` or `defaults.team_model` when set, and the default model otherwise. The full resolution order is in [config.md](config.md#model-selection).
+Team members use `IXORA_TEAM_MODEL` or `defaults.team_model` when set, and the default model otherwise. An agent on the default model follows a change of it with no restart. The full resolution order is in [config.md](config.md#model-selection).
 
 On a running instance, an admin can change a code-defined agent's model with `ixora agents set-model <agent_id> <provider:model-id>`. The override persists across restarts. `ixora agents run <agent_id> '<message>' --model <provider:model-id>` picks a catalog model for one run.
 

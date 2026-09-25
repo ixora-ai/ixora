@@ -14,7 +14,7 @@ Every environment variable the API reads, and how a model is chosen.
 | Stack installed by the ixora CLI | `~/.ixora/.env` | Regenerated into `~/.ixora/api.env` on every start. See [ixora CLI stacks](#ixora-cli-stacks) |
 | Railway | `.env.railway` (template `example.env.railway`) | `scripts/railway_up.sh`. Internal testing only; see [railway.md](railway.md) |
 
-Instance secrets stored in the vault (`ixora secrets set ANTHROPIC_API_KEY`) are exported at boot when the variable is unset or empty. An explicit environment value wins. See [vault.md](agent-runtime/vault.md#instance-secrets).
+Instance secrets stored in the vault (`ixora secrets set SLACK_TOKEN`) are exported at boot when the variable is unset or empty. An explicit environment value wins. See [vault.md](agent-runtime/vault.md#instance-secrets).
 
 After you change `.env`, recreate the container: `docker compose up -d agentos-api`. A plain `restart` keeps the old environment.
 
@@ -28,17 +28,14 @@ A code-defined agent (the four built-in agents, team members, team leaders):
 
 1. The override set with `ixora agents set-model` (stored in `ixora.agent_wiring`; survives restarts).
 2. The agent's entry in `agent_models.yaml` (`agents.<id>.model`, `team_model`, or `leader_model`).
-3. `IXORA_AGENT_MODEL`, `IXORA_TEAM_MODEL`, or `IXORA_LEADER_MODEL`.
-4. `defaults.model`, `defaults.team_model`, or `defaults.leader_model` in `agent_models.yaml`.
-5. The built-in fallback, `anthropic:claude-sonnet-4-6`.
-
-Team members and team leaders inherit the base model (steps 3 to 5 for `model`) unless their own key is set.
+3. For a team member or team leader: `IXORA_TEAM_MODEL` or `IXORA_LEADER_MODEL`, then `defaults.team_model` or `defaults.leader_model` in `agent_models.yaml`.
+4. The [default model](#default-model).
 
 A manifest agent (applied with `ixora agents apply`), resolved each time it loads:
 
 1. The override set with `ixora agents set-model`.
 2. The manifest's `model`, only when the instance catalog holds it.
-3. The instance default (the base model above).
+3. The [default model](#default-model).
 
 One run can use another catalog model: `ixora agents run <id> '…' --model <provider:id>`. The agent's default does not change.
 
@@ -51,20 +48,38 @@ The catalog is what agents may run:
 
 If a configured default fails to resolve, the API logs an error and falls back to `anthropic:claude-sonnet-4-6`. A model named per agent or explicitly that fails to resolve raises an error instead.
 
+### Default model
+
+The default model is the model agents run on when nothing above sets one. It is the first of:
+
+1. The model an admin stores with `ixora models default <provider:id>` (`PUT /models/default`, `source: "api"`). It must be in the catalog and build.
+2. `IXORA_AGENT_MODEL`.
+3. `defaults.model` in `agent_models.yaml`.
+4. The built-in fallback, `anthropic:claude-sonnet-4-6`.
+
+Steps 2 to 4 are the environment default (`source: "environment"`).
+
+- **No restart.** The API process that takes the write applies it at once. Every other process on the database reads the stored value every 5 seconds and applies a change. Agents on the default use it on their next request; a run in flight finishes on the model it started with.
+- **What follows it.** Code-defined agents, team members and team leaders with no override and no pin; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set.
+- **Show and clear.** `ixora models default` shows it (`GET /models/default` returns `model` and `source`), and each `GET /models` entry carries `default` (exactly one is `true`). `ixora models default --clear` (`DELETE /models/default`) returns to the environment default.
+- **Removing it from the catalog** is refused with `409 model_in_use`. Change or clear the default first.
+- **A stored model that can no longer run** (it left the catalog, or no longer builds) is logged once, and the environment default applies.
+- It is stored in `ixora.runtime_settings` (key `default_model`), so under `IXORA_DB_ISOLATION=shared` one default applies to every instance on the database.
+
 ### Variables
 
 Read by `config/models.py`, merged with `agent_models.yaml` in `agents/config.py`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_AGENT_MODEL` | `defaults.model`, else `anthropic:claude-sonnet-4-6` | Base model for agents. Team members and leaders inherit it |
-| `IXORA_TEAM_MODEL` | the base model | Model for team-member variants |
-| `IXORA_LEADER_MODEL` | the base model | Model for team leaders |
-| `IXORA_MODELS` | unset | Comma-separated catalog entries, for example `openai:gpt-4o,anthropic:claude-opus-4-6`. Listed by ixora's `GET /models` and usable by manifest agents and `--model`. Managed by `ixora stack models add` and read at startup; the API cannot change them. `ixora models add` adds a model to a running instance instead. A malformed entry is logged and skipped |
+| `IXORA_AGENT_MODEL` | `defaults.model`, else `anthropic:claude-sonnet-4-6` | The environment default model. A [default model](#default-model) stored with `ixora models default` wins over it |
+| `IXORA_TEAM_MODEL` | the default model | Pins the team-member model. Unset, team members follow the default model |
+| `IXORA_LEADER_MODEL` | the default model | Pins the team-leader model. Unset, team leaders follow the default model |
+| `IXORA_MODELS` | unset | Comma-separated catalog entries, for example `openai:gpt-4o,anthropic:claude-opus-4-6`. Listed by ixora's `GET /models` and usable by manifest agents and `--model`. Read at startup; the API cannot change them. `ixora models add` adds a model to a running instance instead. A malformed entry is logged and skipped |
 | `IXORA_ENDPOINTS` | unset | JSON map of named OpenAI-compatible endpoints. See [OpenAI-compatible endpoints](#openai-compatible-endpoints) |
 | `IXORA_EP_<NAME>_API_KEY` | unset | Conventional name for an endpoint's bearer token, referenced by that endpoint's `api_key_var`. Not a typed setting |
-| `IXORA_CONTEXT_PROVIDER_MODEL` | the calling agent's model | Model for every context provider's sub-agent (for example `query_web`). Also `defaults.context_provider_model` |
-| `IXORA_LEARNING_MODEL` | the base model | Model the learning stores use for extraction. Also `defaults.learning_model` |
+| `IXORA_CONTEXT_PROVIDER_MODEL` | the default model | Model for every context provider's sub-agent (for example `query_web`). Also `defaults.context_provider_model` |
+| `IXORA_LEARNING_MODEL` | the default model | Model the learning stores use for extraction. Also `defaults.learning_model` |
 | `IXORA_EMBEDDING_MODEL` | `defaults.embedding_model`, else `text-embedding-3-small` | Embedding model for knowledge bases |
 | `IXORA_EMBEDDING_PROVIDER` | `defaults.embedding_provider`, else `openai` | Embedding provider. Only `openai` is supported |
 
@@ -83,7 +98,7 @@ IXORA_AGENT_MODEL=vllm:llama-3.1-8b
 - The endpoint name is the model-ID prefix: `vllm:llama-3.1-8b` goes to the `vllm` endpoint. Names match `^[a-z][a-z0-9_-]{0,31}$`.
 - `api_key_var` names the variable that holds the bearer token. Omit it for an endpoint without auth. Secrets never go in the JSON.
 - A malformed entry is logged and dropped; it never stops the boot.
-- Manage endpoints with `ixora stack models endpoint add`, `list`, `show` and `remove`.
+- Endpoints are read at startup. Change them in the environment and restart the instance.
 - Include the API version path (`/v1`) in `base_url`. From inside the container, reach a server on the host at `host.docker.internal` (Docker Desktop, Podman machine) or the host bridge IP (Linux).
 - An endpoint is an environment provider: `ixora models providers list` shows it, and the API cannot change it.
 - Embeddings do not use endpoints. `OpenAIEmbedder` always calls `api.openai.com`.
@@ -237,6 +252,8 @@ What the API container receives:
 - Every key in `~/.ixora/.env`, through the generated `~/.ixora/api.env`, except the `SYSTEM_<ID>_AGENTOS_KEY` credentials and keys only the CLI uses (`IXORA_VERSION`, `IXORA_PREVIOUS_VERSION`, `IXORA_PROFILE`, `IXORA_API_PORT`, `IXORA_DB_ISOLATION`, `IXORA_DB_IMAGE`, `GHCR_TOKEN`, `GHCR_TOKEN_EXPIRES`, `IXORA_DEFAULT_INSTANCE`, `IXORA_DEFAULT_SYSTEM`, `IXORA_RUNTIME`). A value stored as a secret reference never enters `api.env`; the CLI resolves it and passes it through compose interpolation. A new variable needs no template change.
 - Values the generated compose file sets, which win over `api.env`: `DB_*`, `IXORA_SYSTEM_ID`, `IXORA_SYSTEM_NAME`, `IAASSIST_DEPLOYMENT_CONFIG`, `DATA_DIR`, `RUNTIME_ENV=docker`, `WAIT_FOR_DB`, `OLLAMA_HOST`, `IXORA_AUTH=token`, `IXORA_ADMIN_TOKEN_SHA256` and `IXORA_VAULT_KEY_FILE=/run/secrets/ixora-vault.key`. A CLI stack always runs token auth.
 - `IXORA_SCHEDULER=true` unless `~/.ixora/.env` sets it, so schedules fire on a CLI stack. `ixora stack config set IXORA_SCHEDULER false` turns them off.
+
+The model provider, key and model chosen at install are not written to `~/.ixora/.env`. Once the stack is healthy, `ixora stack install` adds them through the API: the [model provider](#model-providers), the catalog model, and the [default model](#default-model).
 
 Credentials on the host:
 

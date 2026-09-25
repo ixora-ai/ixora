@@ -32,6 +32,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | toolkit | An external MCP server stored on the instance, in a scope: `personal` (the principal who added it) or `instance` (added by an admin, for everyone). Its header values are vault secrets that every run of an agent using it sends | `ixora.toolkits`; header values in `ixora.vault_secrets` |
 | model provider | A named sign-on to a model API. Its name is the model-ID prefix; `anthropic`, `openai` and `google` are built in, any other name is an OpenAI-compatible server. Admin-only | `ixora.model_providers`; key in `ixora.vault_secrets` |
 | catalog | The models agents may run: the environment's entries, then the ones admins add | `IXORA_MODELS` and the defaults; `ixora.model_catalog` |
+| default model | The catalog model agents run on when nothing else sets one. An admin stores it; unset, the environment default applies | `ixora.runtime_settings` (`default_model`); `IXORA_AGENT_MODEL` |
 | version | An agno component version. Apply creates one only when the definition changed, stamped with who applied it (`metadata.ixora.applied_by`) | agno `component_configs` |
 
 ## One tool call
@@ -89,15 +90,20 @@ Model resolution order: [config.md](../config.md#model-selection).
 
 ## Model providers and the catalog
 
-Both are admin-only, by the scope `config:write`, which members do not hold. Members read the catalog with `GET /models` (`config:read`). Every change applies on the next request or model call, with no restart.
+Changes are admin-only, by the scope `config:write`, which members do not hold. Members read the catalog with `GET /models` and the default model with `GET /models/default` (`config:read`). Every change applies on the next request or model call, with no restart.
 
 **Catalog** (`runtime/models.py`, `app/models_router.py`):
 
 | Route | Success | Refusals |
 |---|---|---|
-| `GET /models` | 200: `[{model, provider, id, source, provider_source, added_by, added_at}]`. `source` is `environment` or `api`; `provider_source` is `api`, `environment`, `agno`, or null when no provider serves the prefix yet | none |
+| `GET /models` | 200: `[{model, provider, id, source, provider_source, added_by, added_at, default}]`. `source` is `environment` or `api`; `provider_source` is `api`, `environment`, `agno`, or null when no provider serves the prefix yet; `default` is true on the default model only | none |
 | `POST /models` `{"model": "provider:id"}` | 201 `created`, or 200 `unchanged` when the catalog holds it | `422 invalid_request` (the shape), `400 model_unavailable` (it does not build, or its prefix names no provider) |
-| `DELETE /models/{model}` | 204 | `404 model_not_found`, `409 model_from_environment`, `409 model_in_use` (`agents`: existing agents whose `set-model` override is the model) |
+| `DELETE /models/{model}` | 204 | `404 model_not_found`, `409 model_from_environment`, `409 model_in_use` (the stored default model, or `agents`: existing agents whose `set-model` override is the model) |
+| `GET /models/default` | 200: `{model, source}`. `source` is `api` when an admin stored it, else `environment` | none |
+| `PUT /models/default` `{"model": "provider:id"}` | 200: `{model, source: "api", previous}` | `400 model_not_in_catalog` (add it first with `ixora models add`), `400 model_unavailable` (it does not build) |
+| `DELETE /models/default` | 204, also when none is stored. The environment default applies again | none |
+
+A default model change applies at once in the API process that takes it, and within 5 seconds in every other process on the database. It reaches every agent, team member and team leader on the default, the learning stores and the `query_web` sub-agent, unless a `set-model` override or an environment pin sets their model ([config.md](../config.md#default-model)). A run in flight finishes on its model.
 
 A prefix that is not `anthropic`, `openai`, `google`, an environment provider or an agno provider needs a stored provider. A built-in prefix with no provider is accepted; runs on it fail until an admin adds the provider. A manifest agent that prefers a removed model runs the default on its next load. A schedule that pins a removed model fails with `model_not_in_catalog`.
 
@@ -169,6 +175,7 @@ Platform skills (`ixora agents skills push`) go to your personal scope, or with 
 | `ixora sa scopes \| create \| list \| revoke \| rotate` | Service accounts for CI and products. Per-agent scopes look like `agents:<id>:run` |
 | `ixora secrets set \| list \| remove` | Instance secrets such as integration keys (admin; applied at restart). Model provider settings are refused |
 | `ixora models list \| add \| remove` | The model catalog. `add` and `remove` are admin-only and apply at once |
+| `ixora models default [<provider:id>] [--clear]` | Show, set or clear the default model (setting and clearing are admin-only). Agents on the default use a change on their next request |
 | `ixora models providers list \| add \| update \| check \| remove` | Model providers (admin). A new key applies on the next model call |
 | `ixora toolkits add \| list \| get \| update \| remove \| test` | External MCP servers agents can call. Header values are prompted, never on the command line |
 | `ixora explore [-c <connection>] schemas \| tables \| columns \| related \| describe \| validate \| sql \| services \| tool` | Read the IBM i as one of your connections, read-only. Without `-c`, your default connection |
