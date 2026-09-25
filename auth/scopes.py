@@ -152,6 +152,10 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PATCH /model-providers/*": ["config:write"],
     "DELETE /model-providers/*": ["config:write"],
     "POST /models": ["config:write"],
+    # The platform default model: every member reads it, admins change it.
+    "GET /models/default": ["config:read"],
+    "PUT /models/default": ["config:write"],
+    "DELETE /models/default": ["config:write"],
     "DELETE /models/*": ["config:write"],
     "GET /secrets": ["vault:read"],
     "GET /vault/status": ["vault:read"],

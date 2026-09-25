@@ -13,8 +13,6 @@ from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
 from agents.config import (
-    DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
     SKILLS_DIR,
     system_agent_id,
     system_agent_name,
@@ -168,7 +166,7 @@ tools = collect_tools(
 security_devils_advocate = Agent(
     id=system_agent_id(AGENT_ID),
     name=NAME,
-    model=get_model(model_id=DEFAULT_MODEL_ID),
+    model=get_model(),
     description=DESCRIPTION,
     instructions=INSTRUCTIONS,
     tools=tools,
@@ -186,7 +184,7 @@ security_devils_advocate = Agent(
 
 security_devils_advocate_team_member = security_devils_advocate.deep_copy(
     update={
-        "model": get_model(model_id=DEFAULT_TEAM_MODEL_ID),
+        "model": get_model(team=True),
         "role": DESCRIPTION,
         "id": None,
     }

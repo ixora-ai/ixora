@@ -14,11 +14,11 @@ from agno.models.utils import get_model as _agno_get_model
 
 from agents.config import (
     AGENT_OVERRIDES,
-    DEFAULT_LEADER_MODEL_ID,
     DEFAULT_MODEL_ID,
-    DEFAULT_TEAM_MODEL_ID,
     EMBEDDING_MODEL,
     EMBEDDING_PROVIDER,
+    PINNED_LEADER_MODEL_ID,
+    PINNED_TEAM_MODEL_ID,
 )
 from config import settings
 from config.models import EndpointConfig
@@ -36,13 +36,38 @@ logger = logging.getLogger(__name__)
 # fallback, so a single constant covers every variant.
 _FALLBACK_MODEL_ID = "anthropic:claude-sonnet-4-6"
 
+# Set on a model ``get_model`` built from the platform default (no explicit id,
+# no per-agent YAML model, no pinned team or leader model): its holder follows
+# a change of the default (``runtime.models.sync_default_model``).
+ON_DEFAULT = "_ixora_on_default"
+
+# The default model an admin stored (``PUT /models/default``), as
+# ``runtime.models`` last applied it to this process; ``None`` = the
+# environment default.
+_stored_default: str | None = None
+
 __all__ = [
     "_AGENT_DEFAULTS",
     "_TEAM_DEFAULTS",
     "agent_db",
     "get_embedder",
     "get_model",
+    "on_default",
+    "use_stored_default",
 ]
+
+
+def use_stored_default(model_id: str | None) -> None:
+    """Build every later platform-default model from ``model_id`` (``None``:
+    the environment default). Called only by ``runtime.models``."""
+    global _stored_default
+    _stored_default = model_id
+
+
+def on_default(model: Any) -> bool:
+    """Whether ``model`` was built from the platform default."""
+    return bool(getattr(model, ON_DEFAULT, False))
+
 
 # ---------------------------------------------------------------------------
 # Building blocks (composable helpers, individually importable)
@@ -125,11 +150,15 @@ def get_model(
 ) -> Any:
     """Resolve a model: named endpoints, then stored providers, then agno.
 
-    Priority: explicit model_id -> per-agent override in agent_models.yaml -> project default.
-    Set team=True to resolve the team-member variant, or leader=True for the
-    team-leader variant. Both inherit the base default unless separately
-    overridden (IXORA_TEAM_MODEL / IXORA_LEADER_MODEL, or the per-agent
-    team_model / leader_model YAML keys).
+    Priority: explicit model_id -> per-agent override in agent_models.yaml ->
+    pinned team or leader model -> platform default. The platform default is
+    the model an admin stored (``PUT /models/default``) once ``runtime.models``
+    applied it to this process, else the environment default. Set team=True to
+    resolve the team-member variant, or leader=True for the team-leader
+    variant. Both inherit the platform default unless pinned
+    (IXORA_TEAM_MODEL / IXORA_LEADER_MODEL, or the team_model / leader_model
+    YAML keys). A model built from the platform default is marked
+    (:func:`on_default`), so its holder follows a change of the default.
 
     model_id format: "prefix:model-name" where prefix is a configured endpoint
     name (IXORA_ENDPOINTS), a model provider (``anthropic``, ``openai``,
@@ -145,16 +174,16 @@ def get_model(
         key = "leader_model" if leader else "team_model" if team else "model"
         mid = AGENT_OVERRIDES[agent_id].get(key)
     from_default = mid is None
+    if mid is None and leader:
+        mid = PINNED_LEADER_MODEL_ID
+    elif mid is None and team:
+        mid = PINNED_TEAM_MODEL_ID
+    follows_default = mid is None
     if mid is None:
-        if leader:
-            mid = DEFAULT_LEADER_MODEL_ID
-        elif team:
-            mid = DEFAULT_TEAM_MODEL_ID
-        else:
-            mid = DEFAULT_MODEL_ID
+        mid = _stored_default or DEFAULT_MODEL_ID
 
     try:
-        return _resolve_model_id(mid)
+        model = _resolve_model_id(mid)
     except Exception:
         if not from_default or mid == _FALLBACK_MODEL_ID:
             raise
@@ -163,7 +192,10 @@ def get_model(
             mid,
             _FALLBACK_MODEL_ID,
         )
-        return _resolve_model_id(_FALLBACK_MODEL_ID)
+        model = _resolve_model_id(_FALLBACK_MODEL_ID)
+    if follows_default:
+        setattr(model, ON_DEFAULT, True)
+    return model
 
 
 def get_embedder(model_id: str | None = None, provider: str | None = None) -> Any:

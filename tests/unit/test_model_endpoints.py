@@ -283,7 +283,7 @@ def test_bad_default_team_model_falls_back(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "bogus-model")
+    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "bogus-model")
 
     model = base.get_model(team=True)
 
@@ -315,18 +315,22 @@ def test_team_and_leader_inherit_base_by_default() -> None:
         assert DEFAULT_LEADER_MODEL_ID == DEFAULT_MODEL_ID
 
 
-def test_get_model_leader_uses_leader_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_model_leader_uses_the_pinned_leader_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "anthropic:claude-opus-4-1")
+    monkeypatch.setattr(base, "PINNED_LEADER_MODEL_ID", "anthropic:claude-opus-4-1")
 
     model = base.get_model(leader=True)
 
     assert model.id == "claude-opus-4-1"
 
 
-def test_get_model_team_uses_team_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_model_team_uses_the_pinned_team_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_TEAM_MODEL_ID", "anthropic:claude-haiku-4-5")
+    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "anthropic:claude-haiku-4-5")
 
     model = base.get_model(team=True)
 
@@ -364,9 +368,51 @@ def test_bad_default_leader_model_falls_back(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(settings.models, "endpoints", {})
-    monkeypatch.setattr(base, "DEFAULT_LEADER_MODEL_ID", "bogus-model")
+    monkeypatch.setattr(base, "PINNED_LEADER_MODEL_ID", "bogus-model")
 
     model = base.get_model(leader=True)
 
     assert model.id == base._FALLBACK_MODEL_ID.split(":", 1)[1]
     assert "falling back" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# The platform default: which models follow it, and the stored default
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stored_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings.models, "endpoints", {})
+    monkeypatch.setattr(base, "DEFAULT_MODEL_ID", "anthropic:claude-env")
+    monkeypatch.setattr(base, "_stored_default", None)
+
+
+def test_only_models_built_from_the_default_follow_it(
+    stored_default: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "PINNED_TEAM_MODEL_ID", "anthropic:claude-team")
+    monkeypatch.setattr(
+        base, "AGENT_OVERRIDES", {"sysadmin": {"model": "anthropic:claude-yaml"}}
+    )
+
+    assert base.on_default(base.get_model())
+    assert base.on_default(base.get_model(leader=True))  # not pinned
+    assert not base.on_default(base.get_model(team=True))  # pinned
+    assert not base.on_default(base.get_model("anthropic:claude-env"))
+    assert not base.on_default(base.get_model(agent_id="sysadmin"))
+
+
+def test_a_stored_default_builds_every_unpinned_default(
+    stored_default: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "PINNED_LEADER_MODEL_ID", "anthropic:claude-leader")
+    base.use_stored_default("anthropic:claude-stored")
+
+    assert base.get_model().id == "claude-stored"
+    assert base.get_model(team=True).id == "claude-stored"
+    assert base.get_model(leader=True).id == "claude-leader"
+
+    base.use_stored_default(None)
+
+    assert base.get_model().id == "claude-env"

@@ -17,7 +17,7 @@ from agno.tools.user_control_flow import UserControlFlowTools
 from agno.tools.user_feedback import UserFeedbackTools
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
-from agents.config import DEFAULT_MODEL_ID, system_agent_id, system_agent_name
+from agents.config import system_agent_id, system_agent_name
 from agents.tools.ibmi import IBMiToolkit
 from agents.tools.ibmi_studio import IBMiStudioTools
 from agents.utils.common import FORMATTING, GUARDRAILS, WEB, build_instructions
@@ -84,7 +84,7 @@ tools = collect_tools(
 # =============================================================================
 
 learning = get_learning()
-agent_model = get_model(model_id=DEFAULT_MODEL_ID)
+agent_model = get_model()
 
 # =============================================================================
 # Agent Instance

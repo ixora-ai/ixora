@@ -14,13 +14,27 @@ A manifest agent's model resolves in this order:
    ``ixora.agent_wiring``; it survives applies and restarts.
 2. A manifest agent's ``model`` preference (``metadata.ixora.model_hint``),
    only when the instance catalog holds it.
-3. The instance default model.
+3. The platform default model.
+
+The platform default (:func:`default_model_id`) is the model an admin stored
+with ``PUT /models/default`` (``ixora.runtime_settings``), else the environment
+default (``IXORA_AGENT_MODEL``, then ``agent_models.yaml``, then the built-in
+fallback). A process reads the stored value through a snapshot at most
+:data:`DEFAULT_MODEL_TTL` seconds old. A change applies without a restart
+(:func:`sync_default_model`): the writing process at once, every other one
+from its lifespan poller (:func:`poll_default_model`). Every holder built from
+the default follows it: code-defined agents, team members and leaders with no
+override, the shared learning machine and the web-context sub-agent. Pinned
+models (a per-agent YAML model, ``IXORA_TEAM_MODEL``, ``IXORA_LEADER_MODEL``,
+``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
+not. A run in flight finishes on the model it started with.
 
 A manifest agent is resolved each time agno loads it (``app._agent_load``), so
 a new catalog or default applies without re-applying. A code-defined agent's
-default is the model its code built; an override is applied to the live object
-at startup (:meth:`ModelWiring.apply_overrides`) and on every set or clear.
-Other stored agents keep the model stored in their definition
+default is the model its code built, or the current platform default when its
+code built it from the default (:func:`code_model`); an override is applied to
+the live object at startup (:meth:`ModelWiring.apply_overrides`) and on every
+set or clear. Other stored agents keep the model stored in their definition
 (:func:`stored_model`).
 
 One run may pick another catalog model: ``POST /agents/{id}/runs`` with the
@@ -31,23 +45,34 @@ for that request only, never on the shared or stored agent.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from auth.principals import Principal
 from db.engine import get_engine
-from db.tables import agent_wiring, model_catalog, model_providers, principals
+from db.tables import (
+    agent_wiring,
+    model_catalog,
+    model_providers,
+    principals,
+    runtime_settings,
+)
 from providers import kinds
 from runtime.agents import (
+    CodeComponent,
+    all_code_components,
     code_components,
     is_manifest_managed,
     ixora_metadata,
@@ -58,11 +83,18 @@ logger = logging.getLogger(__name__)
 
 ModelRule = Literal["override", "manifest", "default"]
 CatalogSource = Literal["environment", "api"]
+DefaultSource = Literal["api", "environment"]
 ProviderSource = Literal["api", "environment", "agno"]
 AddAction = Literal["created", "unchanged"]
 
 # The model one agent run picked: (agent id, live model), for the request only.
 run_model: ContextVar[tuple[str, Any] | None] = ContextVar("run_model", default=None)
+
+# The ``ixora.runtime_settings`` key of the stored default model.
+DEFAULT_MODEL_KEY = "default_model"
+# The oldest a process's snapshot of the stored default may be, in seconds, and
+# how often the lifespan poller applies a change another process stored.
+DEFAULT_MODEL_TTL = 5.0
 
 
 class ModelUnavailable(ValueError):
@@ -83,10 +115,20 @@ class ModelFromEnvironment(ValueError):
 
 
 class ModelInUse(ValueError):
-    """Agents override their model with it (HTTP 409 ``{"agents": [...]}``)."""
+    """Agents override their model with it, or it is the stored default model
+    (HTTP 409 ``{"agents": [...]}``)."""
 
-    def __init__(self, model: str, agent_ids: Sequence[str]) -> None:
+    def __init__(
+        self, model: str, agent_ids: Sequence[str], *, default: bool = False
+    ) -> None:
         self.agent_ids = list(agent_ids)
+        if default:
+            super().__init__(
+                f"Model '{model}' is this instance's default model. Change the "
+                "default (ixora models default <model>) or clear it "
+                "(ixora models default --clear) first."
+            )
+            return
         super().__init__(
             f"Model '{model}' is set on agents {', '.join(self.agent_ids)} with "
             "'ixora agents set-model'. Change or clear those first (--clear)."
@@ -180,10 +222,169 @@ def provider_source(prefix: str) -> ProviderSource | None:
     return None
 
 
-def default_model_id() -> str:
+class DefaultModel(NamedTuple):
+    """The platform default model and where it comes from."""
+
+    model: str
+    source: DefaultSource
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    stored: str | None  # the stored default when it can run, else None
+    at: float  # time.monotonic() of the read
+
+
+_snapshot: _Snapshot | None = None
+# Bumped by every write in this process; a read that started before a write
+# does not publish its snapshot.
+_generation = 0
+# The stored default last logged as unable to run (one warning per value).
+_warned: str | None = None
+# The stored default applied to this process's holders; None = environment.
+_applied: str | None = None
+_apply_lock = threading.Lock()
+
+
+def environment_default_model_id() -> str:
+    """The environment default: ``IXORA_AGENT_MODEL``, then
+    ``agent_models.yaml``, then the built-in fallback."""
     from agents.config import DEFAULT_MODEL_ID
 
     return DEFAULT_MODEL_ID
+
+
+def _read_stored_default(db: Connection) -> str | None:
+    value = db.execute(
+        select(runtime_settings.c.value).where(
+            runtime_settings.c.key == DEFAULT_MODEL_KEY
+        )
+    ).scalar_one_or_none()
+    model = value.get("model") if isinstance(value, Mapping) else None
+    return model if isinstance(model, str) else None
+
+
+def _cannot_run(model: str) -> str | None:
+    """Why a stored default cannot run, or ``None`` when it can."""
+    if model not in catalog_model_ids():
+        return "is no longer in the catalog"
+    try:
+        build_model(model)
+    except Exception as exc:
+        return f"no longer builds ({exc})"
+    return None
+
+
+def _stored_default(*, fresh: bool = False) -> str | None:
+    """The stored default when it can run, else ``None``.
+
+    Read from the process snapshot while it is younger than
+    :data:`DEFAULT_MODEL_TTL` (``fresh`` reads the database anyway). A stored
+    model that left the catalog or no longer builds is logged once and treated
+    as unset, so the environment default applies.
+    """
+    global _snapshot, _warned
+    snapshot, now, generation = _snapshot, time.monotonic(), _generation
+    if fresh or snapshot is None or now - snapshot.at >= DEFAULT_MODEL_TTL:
+        with get_engine().connect() as db:
+            stored = _read_stored_default(db)
+        reason = _cannot_run(stored) if stored else None
+        if reason is None:
+            _warned = None
+        elif _warned != stored:
+            _warned = stored
+            logger.warning(
+                "The default model %r %s; using the environment default %r",
+                stored,
+                reason,
+                environment_default_model_id(),
+            )
+        snapshot = _Snapshot(None if reason else stored, now)
+        if generation == _generation:
+            _snapshot = snapshot
+    return snapshot.stored
+
+
+def _invalidate_default() -> None:
+    global _snapshot, _generation
+    _generation += 1
+    _snapshot = None
+
+
+def default_model(*, fresh: bool = False) -> DefaultModel:
+    """The platform default: the stored one (``api``) when it can run, else
+    the environment default."""
+    stored = _stored_default(fresh=fresh)
+    if stored is not None:
+        return DefaultModel(stored, "api")
+    return DefaultModel(environment_default_model_id(), "environment")
+
+
+def default_model_id() -> str:
+    """The platform default model (:func:`default_model`)."""
+    return default_model().model
+
+
+def sync_default_model(*, fresh: bool = False) -> None:
+    """Apply the platform default to this process's holders when it changed
+    since the last apply (:func:`_apply_default`).
+
+    The read runs under the apply lock, so a read that a newer one overtook
+    is never applied after it.
+    """
+    global _applied
+    with _apply_lock:
+        stored = _stored_default(fresh=fresh)
+        if stored == _applied:
+            return
+        _apply_default(stored)
+        _applied = stored
+
+
+def _apply_default(stored: str | None) -> None:
+    """Build later default models from ``stored`` (``None``: the environment
+    default) and give every holder on the default a new one.
+
+    Each live object gets its own model; a run in flight keeps the copy agno
+    made of its agent at run start. Overridden and pinned holders are not on
+    the default and keep their model.
+    """
+    from agents.base import get_model, on_default, use_stored_default
+    from agents.utils.web_context import follow_default_model as web_follow
+    from learning.factory import follow_default_model as learning_follow
+
+    use_stored_default(stored)
+    for component in all_code_components():
+        if on_default(component.obj.model):
+            swap_model(component.obj, get_model())
+    learning_follow(get_model)
+    web_follow(get_model)
+    logger.info(
+        "Default model is now %s",
+        stored or f"{environment_default_model_id()} (environment)",
+    )
+
+
+async def poll_default_model() -> None:
+    """Apply a default another process stored, every :data:`DEFAULT_MODEL_TTL`
+    seconds (a lifespan task)."""
+    while True:
+        await asyncio.sleep(DEFAULT_MODEL_TTL)
+        try:
+            await asyncio.to_thread(sync_default_model, fresh=True)
+        except Exception as exc:
+            logger.warning("Could not read the default model: %s", exc)
+
+
+def code_model(component: CodeComponent) -> Any:
+    """The model a code-defined component runs without an override: the
+    current platform default when its code built it from the default, else the
+    model its code built."""
+    from agents.base import get_model, on_default
+
+    if on_default(component.default_model):
+        return get_model()
+    return component.default_model
 
 
 def build_model(model_id: str) -> Any:
@@ -293,7 +494,7 @@ class ModelWiring:
         with self._db().begin() as db:
             db.execute(delete(agent_wiring).where(agent_wiring.c.agent_id == agent_id))
         for component in code_components(agent_id):
-            swap_model(component.obj, component.default_model)
+            swap_model(component.obj, code_model(component))
 
     def candidates(
         self, agent_id: str, hint: str | None
@@ -445,8 +646,9 @@ class ModelCatalog:
         return CatalogEntry(model, "api", principal.name, added_at), "created"
 
     def remove(self, principal: Principal, model: str) -> None:
-        """Remove ``model``'s row; refused for an environment entry and while
-        an existing agent overrides its model with it."""
+        """Remove ``model``'s row; refused for an environment entry, while it
+        is the stored default model, and while an existing agent overrides its
+        model with it."""
         source = _environment_source(model)
         if source is not None:
             raise ModelFromEnvironment(
@@ -461,6 +663,8 @@ class ModelCatalog:
             ).first()
             if row is None:
                 raise ModelNotFound(f"Model '{model}' is not in the catalog")
+            if _read_stored_default(tx) == model:
+                raise ModelInUse(model, [], default=True)
             agents = [
                 agent_id
                 for agent_id in tx.execute(
@@ -474,6 +678,71 @@ class ModelCatalog:
                 raise ModelInUse(model, agents)
             tx.execute(delete(model_catalog).where(model_catalog.c.model == model))
         logger.info("Model %s removed from the catalog by %s", model, principal.name)
+
+    def set_default(self, principal: Principal, model: str) -> str:
+        """Store ``model`` as the platform default, apply it to this process,
+        and return the previous default.
+
+        It must be in the catalog and build. A catalog row is checked again
+        under a share lock in the write's own transaction, so a concurrent
+        ``DELETE /models`` either sees the new default or removes the row first.
+        """
+        if model not in [e.model for e in catalog_entries(self._db())]:
+            raise ModelNotInCatalog(
+                f"Model '{model}' is not in this instance's catalog. Add it "
+                f"first: ixora models add {model}"
+            )
+        try:
+            build_model(model)
+        except Exception as exc:
+            raise ModelUnavailable(f"Model '{model}' cannot be built: {exc}") from exc
+        previous = default_model(fresh=True).model
+        upsert = insert(runtime_settings).values(
+            key=DEFAULT_MODEL_KEY,
+            value={"model": model},
+            updated_by=principal.id,
+            updated_at=func.now(),
+        )
+        with self._db().begin() as tx:
+            if _environment_source(model) is None:
+                held = tx.execute(
+                    select(model_catalog.c.model)
+                    .where(model_catalog.c.model == model)
+                    .with_for_update(read=True)
+                ).first()
+                if held is None:
+                    raise ModelNotInCatalog(
+                        f"Model '{model}' is not in this instance's catalog. Add "
+                        f"it first: ixora models add {model}"
+                    )
+            tx.execute(
+                upsert.on_conflict_do_update(
+                    index_elements=[runtime_settings.c.key],
+                    set_={
+                        "value": upsert.excluded.value,
+                        "updated_by": upsert.excluded.updated_by,
+                        "updated_at": upsert.excluded.updated_at,
+                    },
+                )
+            )
+        logger.info("Default model set to %s by %s", model, principal.name)
+        _invalidate_default()
+        sync_default_model(fresh=True)
+        return previous
+
+    def clear_default(self, principal: Principal) -> None:
+        """Drop the stored default (a no-op when none is stored): the
+        environment default applies again."""
+        with self._db().begin() as tx:
+            cleared = tx.execute(
+                delete(runtime_settings).where(
+                    runtime_settings.c.key == DEFAULT_MODEL_KEY
+                )
+            ).rowcount
+        if cleared:
+            logger.info("Default model cleared by %s", principal.name)
+        _invalidate_default()
+        sync_default_model(fresh=True)
 
 
 @cache

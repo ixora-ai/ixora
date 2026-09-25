@@ -4,7 +4,9 @@ Tier 1 — no infrastructure. Verifies that:
   * every machine the factory builds uses the one shared ``"ibmi"`` namespace;
   * ``get_learning()`` hands out one memoized machine named ``ixora`` (the
     registry-declared shared resource), while a custom config builds a
-    fresh unnamed (inline) machine.
+    fresh unnamed (inline) machine;
+  * a machine on the platform default model follows a change of it in place,
+    store configs included, and a pinned one keeps its model.
 
 The factory's db / model / knowledge lookups are stubbed.
 """
@@ -78,3 +80,26 @@ def test_shared_machine_carries_the_resolved_model(monkeypatch) -> None:
     monkeypatch.setattr(factory, "_default_learning_model", lambda: sentinel)
 
     assert get_learning().model is sentinel
+
+
+def test_a_machine_on_the_default_follows_it_in_place(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from agents.base import ON_DEFAULT
+
+    _stub_factory_infra(monkeypatch)
+    monkeypatch.setattr(factory, "_on_default", [])
+    on_default = SimpleNamespace(id="old")
+    setattr(on_default, ON_DEFAULT, True)
+    monkeypatch.setattr(factory, "_default_learning_model", cache(lambda: on_default))
+    shared = get_learning()
+    pinned = get_learning(LearningConfig(learning_model=SimpleNamespace(id="pin")))
+    new = SimpleNamespace(id="new")
+
+    factory.follow_default_model(lambda: new)
+
+    assert shared.model is new
+    assert shared.user_memory.model is new
+    assert shared.session_context.model is new
+    assert shared.decision_log.model is new
+    assert pinned.model.id == "pin"

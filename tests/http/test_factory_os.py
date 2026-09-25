@@ -33,14 +33,23 @@ _MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
 
 
 @pytest.fixture
-def build(monkeypatch: pytest.MonkeyPatch) -> Callable[[], FastAPI]:
+def boot() -> list[str]:
+    """What ``create_agent_os`` applies at boot, in order."""
+    return []
+
+
+@pytest.fixture
+def build(monkeypatch: pytest.MonkeyPatch, boot: list[str]) -> Callable[[], FastAPI]:
     monkeypatch.setenv("IXORA_AUTH", "none")
     empty = Deployment([], [], [], [], {}, [])
     monkeypatch.setattr(factory, "load_deployment", lambda path: empty)
     monkeypatch.setattr(
         factory,
         "get_model_wiring",
-        lambda: SimpleNamespace(apply_overrides=lambda: None),
+        lambda: SimpleNamespace(apply_overrides=lambda: boot.append("overrides")),
+    )
+    monkeypatch.setattr(
+        factory, "sync_default_model", lambda fresh: boot.append(f"default {fresh}")
     )
     monkeypatch.setattr(factory, "create_registry", Registry)
     monkeypatch.setattr(factory, "get_postgres_db", InMemoryDb)
@@ -50,6 +59,14 @@ def build(monkeypatch: pytest.MonkeyPatch) -> Callable[[], FastAPI]:
         return agent_os.get_app()
 
     return _build
+
+
+def test_boot_applies_the_overrides_then_the_stored_default(
+    build: Callable[[], FastAPI], boot: list[str]
+) -> None:
+    build()
+
+    assert boot == ["overrides", "default True"]
 
 
 def test_info_reports_the_configured_version(

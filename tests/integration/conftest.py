@@ -157,6 +157,7 @@ _TRUNCATE_TABLES = (
     "ixora.agent_wiring",
     "ixora.model_providers",
     "ixora.model_catalog",
+    "ixora.runtime_settings",
 )
 
 

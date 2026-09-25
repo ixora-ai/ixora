@@ -33,6 +33,8 @@ if _CONFIG_PATH.is_file():
 _DEFAULTS = _MODEL_CONFIG.get("defaults", {})
 AGENT_OVERRIDES: dict[str, dict[str, str]] = _MODEL_CONFIG.get("agents", {}) or {}
 
+# The environment default. A default model an admin stores through the API
+# (``PUT /models/default``) wins over it: ``runtime.models.default_model_id``.
 DEFAULT_MODEL_ID = (
     settings.models.agent_model
     or _DEFAULTS.get("model")
@@ -42,12 +44,15 @@ DEFAULT_MODEL_ID = (
 # overridden — one configured model flows to everything by default. A cheaper
 # team-member model or a heavier leader model is opt-in (IXORA_TEAM_MODEL /
 # IXORA_LEADER_MODEL, or the per-agent team_model / leader_model YAML keys).
-DEFAULT_TEAM_MODEL_ID = (
-    settings.models.team_model or _DEFAULTS.get("team_model") or DEFAULT_MODEL_ID
+# A pinned variant keeps its model when the platform default changes.
+PINNED_TEAM_MODEL_ID: str | None = (
+    settings.models.team_model or _DEFAULTS.get("team_model") or None
 )
-DEFAULT_LEADER_MODEL_ID = (
-    settings.models.leader_model or _DEFAULTS.get("leader_model") or DEFAULT_MODEL_ID
+PINNED_LEADER_MODEL_ID: str | None = (
+    settings.models.leader_model or _DEFAULTS.get("leader_model") or None
 )
+DEFAULT_TEAM_MODEL_ID = PINNED_TEAM_MODEL_ID or DEFAULT_MODEL_ID
+DEFAULT_LEADER_MODEL_ID = PINNED_LEADER_MODEL_ID or DEFAULT_MODEL_ID
 # Model used by ContextProvider sub-agents. When None (the default), each
 # provider inherits the calling agent's model. Set IXORA_CONTEXT_PROVIDER_MODEL
 # to pin every provider's sub-agent to a single model (e.g. Haiku for cost).
@@ -63,10 +68,11 @@ DEFAULT_LEARNING_MODEL_ID: str | None = (
 )
 
 
-def resolve_context_provider_model_id(agent_model_id: str) -> str:
+def resolve_context_provider_model_id(agent_model_id: str | None) -> str | None:
     """Model ID for a ContextProvider's internal sub-agent.
 
     Precedence: IXORA_CONTEXT_PROVIDER_MODEL > caller-supplied (inherit).
+    ``None`` means the platform default model.
     """
     return CONTEXT_PROVIDER_MODEL_ID or agent_model_id
 

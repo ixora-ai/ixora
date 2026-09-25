@@ -14,7 +14,9 @@ and ``aclose`` for us.
 
 Sub-agent model resolution: ``IXORA_CONTEXT_PROVIDER_MODEL`` if set,
 otherwise the calling agent's model (passed via ``agent_model_id``).
-Falls back to ``DEFAULT_MODEL_ID`` when no caller-supplied id is given.
+Falls back to the platform default model when no caller-supplied id is given;
+the provider then follows a change of the default
+(:func:`follow_default_model`).
 
 Public surface:
 
@@ -32,20 +34,19 @@ Auth: keyless by default; ``PARALLEL_API_KEY`` (if set) is picked up by
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from agno.context.web import ParallelMCPBackend, WebContextProvider
 
-from agents.base import get_model
-from agents.config import DEFAULT_MODEL_ID, resolve_context_provider_model_id
+from agents.base import get_model, on_default
+from agents.config import resolve_context_provider_model_id
 from agents.utils.context import context_registry
 
 _PROVIDER: WebContextProvider | None = None
 
 
-def web_context_provider(
-    *, agent_model_id: str = DEFAULT_MODEL_ID
-) -> WebContextProvider:
+def web_context_provider(*, agent_model_id: str | None = None) -> WebContextProvider:
     """Return the process-wide ``WebContextProvider``.
 
     Lazy-built on first call. The backend is registered on the default
@@ -54,7 +55,7 @@ def web_context_provider(
 
     The sub-agent's model is resolved via
     ``resolve_context_provider_model_id`` — env var if set, otherwise
-    ``agent_model_id`` (the calling agent's model).
+    ``agent_model_id`` (the calling agent's model), else the platform default.
 
     Note: this is a process-wide singleton — the first caller's
     ``agent_model_id`` pins the sub-agent's model for the whole process.
@@ -74,7 +75,7 @@ def web_context_provider(
     return _PROVIDER
 
 
-def web_tools(*, agent_model_id: str = DEFAULT_MODEL_ID) -> list[Any]:
+def web_tools(*, agent_model_id: str | None = None) -> list[Any]:
     """Return the provider's agent-facing tool list.
 
     Drop-in shape for the old ``exa_tools()`` helper: callers pass
@@ -88,6 +89,19 @@ def web_tools(*, agent_model_id: str = DEFAULT_MODEL_ID) -> list[Any]:
 def web_instructions() -> str:
     """Return the provider's instruction snippet for ``build_instructions``."""
     return web_context_provider().instructions()
+
+
+def follow_default_model(build: Callable[[], Any]) -> None:
+    """Give the provider ``build()`` when its model is the platform default.
+
+    The sub-agent is dropped, so the next query builds it on the new model; a
+    query in flight keeps the sub-agent it started with.
+    """
+    provider = _PROVIDER
+    if provider is None or not on_default(provider.model):
+        return
+    provider.model = build()
+    provider._agent = None
 
 
 def _reset_for_tests() -> None:

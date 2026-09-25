@@ -33,7 +33,7 @@ from auth.principals import Principal
 from auth.scopes import route_policy
 from providers.service import ProviderResult
 from runtime.guard import RunGuardMiddleware
-from runtime.models import CatalogEntry
+from runtime.models import CatalogEntry, DefaultModel
 from tests.http.conftest import Callers
 
 _RESULT = ProviderResult(
@@ -65,6 +65,7 @@ def build(
         "get_model_wiring",
         lambda: SimpleNamespace(apply_overrides=lambda: None),
     )
+    monkeypatch.setattr(factory, "sync_default_model", lambda fresh: None)
     monkeypatch.setattr(factory, "create_registry", Registry)
     monkeypatch.setattr(factory, "get_postgres_db", InMemoryDb)
 
@@ -158,6 +159,8 @@ _ADMIN_ONLY = [
     ("DELETE", "/model-providers/vllm-lab"),
     ("POST", "/models"),
     ("DELETE", "/models/vllm-lab:llama"),
+    ("PUT", "/models/default"),
+    ("DELETE", "/models/default"),
 ]
 
 
@@ -167,6 +170,7 @@ def test_providers_and_catalog_writes_need_config_write(method: str, path: str) 
 
     assert (policy.kind, policy.scopes) == ("ixora", ("config:write",))
     assert route_policy("GET", "/models").scopes == ("config:read",)
+    assert route_policy("GET", "/models/default").scopes == ("config:read",)
 
 
 @pytest.mark.parametrize(("method", "path"), _ADMIN_ONLY)
@@ -187,17 +191,22 @@ def test_a_member_is_refused_and_an_admin_allowed(
     catalog = SimpleNamespace(
         add=lambda *a: handled.append("add") or (CatalogEntry("x:y", "api"), "created"),
         remove=lambda *a: handled.append("remove"),
+        set_default=lambda *a: handled.append("set_default") or "x:y",
+        clear_default=lambda *a: handled.append("clear_default"),
     )
     monkeypatch.setattr(providers_router, "get_providers_service", lambda: service)
     monkeypatch.setattr(models_router, "get_model_catalog", lambda: catalog)
     monkeypatch.setattr(models_router, "provider_source", lambda prefix: None)
+    monkeypatch.setattr(
+        models_router, "default_model", lambda fresh: DefaultModel("x:y", "api")
+    )
     app = FastAPI()
     app.include_router(providers_router.providers_router)
     install_models_routes(app, SimpleNamespace(teams=[]))  # type: ignore[arg-type]
-    body = {"model": "vllm-lab:llama"} if path == "/models" else {"name": "x"}
+    body = {"model": "vllm-lab:llama"} if path.startswith("/models") else {"name": "x"}
     if method == "PATCH":
         body = {"api_key": "k"}
-    kwargs = {"json": body} if method in ("POST", "PATCH") else {}
+    kwargs = {"json": body} if method in ("POST", "PATCH", "PUT") else {}
     member = Principal(uuid4(), "alice", "member", False, credential_id=str(uuid4()))
     admin = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
 

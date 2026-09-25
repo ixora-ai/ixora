@@ -230,3 +230,56 @@ def test_build_dependencies_toolset_only_has_no_tools_key() -> None:
     assert deps["ibmi_extra_tools"] == []
     assert "ibmi_tools" not in deps
     assert "ibmi_tools_dir" not in deps
+
+
+# --------------------------------------------------------------------------
+# The platform default model (PUT /models/default) is Studio's default.
+# --------------------------------------------------------------------------
+
+_STORED = "openai:gpt-4o"
+
+
+def test_create_agent_without_a_model_uses_the_platform_default(
+    studio: IBMiStudioTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agents.tools.ibmi_studio as studio_mod
+
+    resolved: list[str] = []
+
+    def _resolve(model_id: str) -> tuple[None, str]:
+        resolved.append(model_id)
+        return None, "stop here"
+
+    monkeypatch.setattr(studio_mod, "default_model_id", lambda: _STORED)
+    monkeypatch.setattr(studio_mod, "_resolve_model_dict", _resolve)
+    monkeypatch.setattr(studio, "_find_db", lambda db_id: SimpleNamespace(id="db"))
+
+    studio.create_agent(name="Orders", instructions="Answer order questions.")
+
+    assert resolved == [_STORED]
+
+
+@pytest.mark.parametrize(
+    ("pinned", "team_default"),
+    [(None, _STORED), ("anthropic:claude-pin", "anthropic:claude-pin")],
+)
+def test_list_available_models_reports_the_platform_default(
+    studio: IBMiStudioTools,
+    monkeypatch: pytest.MonkeyPatch,
+    pinned: str | None,
+    team_default: str,
+) -> None:
+    import json
+
+    import agents.config as agent_config
+    import agents.tools.ibmi_studio as studio_mod
+
+    monkeypatch.setattr(studio_mod, "default_model_id", lambda: _STORED)
+    monkeypatch.setattr(studio_mod, "_resolve_model_dict", lambda mid: ({}, None))
+    monkeypatch.setattr(agent_config, "PINNED_TEAM_MODEL_ID", pinned)
+
+    listed = json.loads(studio.list_available_models())
+
+    assert listed["default"] == _STORED
+    assert listed["team_default"] == team_default
+    assert {"id": _STORED, "available": True, "source": "default"} in listed["models"]

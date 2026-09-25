@@ -56,7 +56,9 @@ class CodeComponent:
     """A code-defined agent or team (the live object AgentOS serves)."""
 
     obj: Agent | Team
-    # The model the code built it with, restored when an override is cleared.
+    # The model the code built it with. Clearing an override restores it, or
+    # the current platform default when the code built it from the default
+    # (``runtime.models.code_model``).
     default_model: Any
     carries_ibmi: bool
 
@@ -110,6 +112,11 @@ def register_code_components(
 def code_components(agent_id: str) -> list[CodeComponent]:
     """The live code-defined components with this id (empty when none)."""
     return list(_code_components.get(agent_id, ()))
+
+
+def all_code_components() -> list[CodeComponent]:
+    """Every registered code-defined agent and team."""
+    return [c for components in _code_components.values() for c in components]
 
 
 def code_ibmi_runners(kind: str, component_id: str) -> list[str] | None:

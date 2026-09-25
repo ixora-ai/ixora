@@ -26,7 +26,6 @@ from agno.db.base import ComponentType
 from agno.os.routers.components.components import _resolve_db_in_config
 from agno.tools.studio import StudioTools
 
-from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import (
     _COMMON_YAML_MISTAKES,
     _CURATED_MODELS,
@@ -42,6 +41,7 @@ from agents.tools.ibmi_studio_shared import (
     _resolve_model_dict,
 )
 from runtime.agents import is_manifest_managed
+from runtime.models import default_model_id
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +175,7 @@ class IBMiStudioTools(StudioTools):
                     {"ok": False, "error": f"Db not found: {db_id or 'default'}"}
                 )
 
-            model_dict, model_err = _resolve_model_dict(model_id or DEFAULT_MODEL_ID)
+            model_dict, model_err = _resolve_model_dict(model_id or default_model_id())
             if model_dict is None:
                 return json.dumps({"ok": False, "error": model_err})
 
@@ -530,8 +530,10 @@ class IBMiStudioTools(StudioTools):
             JSON ``{ok, default, team_default, models: [{id, available,
             source}, ...]}``. Pass an ``id`` as ``model_id``.
         """
-        from agents.config import DEFAULT_TEAM_MODEL_ID
+        from agents.config import PINNED_TEAM_MODEL_ID
 
+        default = default_model_id()
+        team_default = PINNED_TEAM_MODEL_ID or default
         candidates: dict[str, str] = {}
 
         def _add(model_id: str | None, source: str) -> None:
@@ -548,8 +550,8 @@ class IBMiStudioTools(StudioTools):
                     _add(f"{provider}:{ident}", "registry")
         except Exception as exc:  # pragma: no cover — best-effort registry read
             logger.warning("Could not enumerate registry models: %s", exc)
-        _add(DEFAULT_MODEL_ID, "default")
-        _add(DEFAULT_TEAM_MODEL_ID, "team_default")
+        _add(default, "default")
+        _add(team_default, "team_default")
         for mid in _CURATED_MODELS:
             _add(mid, "curated")
 
@@ -560,8 +562,8 @@ class IBMiStudioTools(StudioTools):
         return json.dumps(
             {
                 "ok": True,
-                "default": DEFAULT_MODEL_ID,
-                "team_default": DEFAULT_TEAM_MODEL_ID,
+                "default": default,
+                "team_default": team_default,
                 "models": models,
             }
         )

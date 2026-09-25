@@ -25,12 +25,7 @@ from agno.agent import Agent
 from agno.skills import LocalSkills, Skills
 
 from agents.base import _AGENT_DEFAULTS, agent_db, get_model
-from agents.config import (
-    DEFAULT_MODEL_ID,
-    SKILLS_DIR,
-    system_agent_id,
-    system_agent_name,
-)
+from agents.config import SKILLS_DIR, system_agent_id, system_agent_name
 from agents.utils.common import (
     DOMAIN_RULES,
     FORMATTING,
@@ -97,7 +92,7 @@ SYSADMIN_TOOLSETS = [
 ]
 
 tools = collect_tools(
-    *web_tools(agent_model_id=DEFAULT_MODEL_ID),
+    *web_tools(),
     ixora_tools(SYSADMIN_TOOLSETS),
 )
 

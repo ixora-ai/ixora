@@ -13,7 +13,7 @@ import app._startup as _startup  # noqa: F401  # Early-boot patches and log conf
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app._boot import boot
 from app.cors import add_cors
-from app.factory import create_agent_os, ixora_base_app
+from app.factory import _context_provider_lifespan, create_agent_os, ixora_base_app
 from app.instances import InstancesConfigError, load_multi_instance_config
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
@@ -29,10 +29,14 @@ except InstancesConfigError as exc:
         f"Failed to load multi-instance config at '{multi_config_path}': {exc}"
     ) from exc
 
+# Starlette never runs a mounted app's lifespan, so the parent runs the
+# process-wide one: context providers, the Mapepire sweeper and the
+# default-model poller.
 app = FastAPI(
     title="Ixora Multi-Instance AgentOS",
     version=settings.runtime.version,
     description="Parent app that mounts multiple AgentOS instances.",
+    lifespan=_context_provider_lifespan,
 )
 
 # The parent app keeps only CORS: /healthz, /instances and / answer without a

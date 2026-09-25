@@ -15,11 +15,14 @@ The DEFAULT_CONFIG machine is one process-wide instance named
 component references it as ``learning: {"name": "ixora"}`` and gets the live
 instance back on load. A custom-config machine is unnamed and belongs to the
 one agent that built it (agno inlines it in that agent's config).
+
+A machine that extracts with the platform default model follows a change of
+the default in place (:func:`follow_default_model`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Any
@@ -40,6 +43,19 @@ from db.session import get_postgres_db
 # Registry name of the shared machine. Distinct from the "ibmi" namespace
 # that list_learning shows beside it; matches the registry's own name.
 LEARNING_MACHINE_NAME = "ixora"
+
+# The machine fields that hold a store config, each with its own model.
+_STORE_FIELDS = (
+    "user_profile",
+    "user_memory",
+    "session_context",
+    "entity_memory",
+    "learned_knowledge",
+    "decision_log",
+)
+
+# The machines built on the platform default model (see follow_default_model).
+_on_default: list[LearningMachine] = []
 
 # Every agent and team shares one learning namespace. Per-system scoping
 # depended on the per-request IBM i connection, which bindings replaced.
@@ -236,7 +252,7 @@ def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMach
             model=model,
         )
 
-    return LearningMachine(
+    machine = LearningMachine(
         name=name,
         db=get_postgres_db(),
         model=model,
@@ -249,3 +265,27 @@ def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMach
         learned_knowledge=learned_knowledge,
         decision_log=decision_log,
     )
+    if config.learning_model is None:
+        from agents.base import on_default
+
+        if on_default(model):
+            _on_default.append(machine)
+    return machine
+
+
+def follow_default_model(build: Callable[[], Any]) -> None:
+    """Give every machine on the platform default ``build()``, and each of its
+    store configs too (a store reads its config's model on every call).
+
+    Runs when an admin changes the default; later machines build on the new
+    one. A machine pinned by ``IXORA_LEARNING_MODEL`` or a custom config keeps
+    its model.
+    """
+    _default_learning_model.cache_clear()
+    for machine in _on_default:
+        model = build()
+        machine.model = model
+        for field_name in _STORE_FIELDS:
+            store_config: Any = getattr(machine, field_name, None)
+            if hasattr(store_config, "model"):
+                store_config.model = model

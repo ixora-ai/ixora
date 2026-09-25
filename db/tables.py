@@ -3,7 +3,8 @@
 Principals (people) with their sign-in keys and one-time codes, the vault
 (encrypted secrets and their audit trail), stored IBM i connections, toolkits
 (external MCP servers), per-agent wiring (profile-slot bindings and model
-overrides), model providers, and the models admins add to the catalog. UUID
+overrides), model providers, the models admins add to the catalog, and the
+runtime settings admins change without a restart (the default model). UUID
 primary keys are generated in Python so a row's id is known before its INSERT:
 the vault binds each ciphertext to its row id.
 
@@ -326,6 +327,20 @@ model_catalog = Table(
     Column("added_by", ForeignKey(principals.c.id)),
     Column(
         "added_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+
+
+# Settings an admin changes at runtime, one row per key. ``default_model`` holds
+# ``{"model": "<provider:id>"}``: the platform default (``runtime.models``).
+runtime_settings = Table(
+    "runtime_settings",
+    ixora_metadata,
+    Column("key", Text, primary_key=True),
+    Column("value", JSONB, nullable=False),
+    Column("updated_by", ForeignKey(principals.c.id)),
+    Column(
+        "updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
 )
 

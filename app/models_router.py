@@ -11,12 +11,18 @@ model at runtime.
 - ``POST /models`` adds a model (201 ``created``, or 200 ``unchanged``);
   it must build, and an unknown prefix must name a stored provider.
 - ``DELETE /models/{model}`` removes one the API added. An environment entry
-  is ``model_from_environment`` (409); a model an existing agent overrides
-  with is ``model_in_use`` (409, ``agents``).
+  is ``model_from_environment`` (409); the stored default model, or a model an
+  existing agent overrides with, is ``model_in_use`` (409, ``agents``).
+- ``GET /models/default`` returns the platform default and its ``source``
+  (``api`` when an admin stored it, else ``environment``). ``PUT`` stores one
+  (it must be in the catalog and build); ``DELETE`` returns to the
+  environment default. Each ``GET /models`` entry carries ``default``.
 
-Both writes need ``config:write`` (``auth/scopes.py``) and apply on the next
-request in every process on the database. Agno has no ``GET /models`` of its
-own.
+The writes need ``config:write`` (``auth/scopes.py``) and apply on the next
+request in every process on the database; a default change applies to the
+live agents at once in the writing process and within
+``runtime.models.DEFAULT_MODEL_TTL`` seconds in the others. Agno has no
+``GET /models`` of its own.
 
 The team route mutates the live component in place and does not persist
 across restarts. An agent's model override is wiring that persists:
@@ -42,8 +48,10 @@ from runtime.models import (
     ModelFromEnvironment,
     ModelInUse,
     ModelNotFound,
+    ModelNotInCatalog,
     ModelUnavailable,
     catalog_entries,
+    default_model,
     get_model_catalog,
     provider_source,
     swap_model,
@@ -87,6 +95,7 @@ class CatalogModel(BaseModel):
     provider_source: Literal["api", "environment", "agno"] | None
     added_by: str | None
     added_at: datetime | None
+    default: bool  # the platform default (exactly one entry)
 
 
 class AddedModel(CatalogModel):
@@ -99,7 +108,26 @@ class AddModelRequest(BaseModel):
     model: str = Field(pattern=MODEL_PATTERN)
 
 
-def _catalog_model(entry: CatalogEntry, sources: dict[str, Any]) -> CatalogModel:
+class DefaultModelBody(BaseModel):
+    model: str  # "provider:model-id"
+    source: Literal["api", "environment"]
+
+
+class SetDefaultModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str
+
+
+class SetDefaultModelResponse(BaseModel):
+    model: str
+    source: Literal["api"]
+    previous: str  # the default before this change
+
+
+def _catalog_model(
+    entry: CatalogEntry, sources: dict[str, Any], default: str
+) -> CatalogModel:
     if entry.provider not in sources:
         sources[entry.provider] = provider_source(entry.provider)
     return CatalogModel(
@@ -110,6 +138,7 @@ def _catalog_model(entry: CatalogEntry, sources: dict[str, Any]) -> CatalogModel
         provider_source=sources[entry.provider],
         added_by=entry.added_by,
         added_at=entry.added_at,
+        default=entry.model == default,
     )
 
 
@@ -178,7 +207,8 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
     )
     def get_models() -> list[CatalogModel]:
         sources: dict[str, Any] = {}
-        return [_catalog_model(entry, sources) for entry in catalog_entries()]
+        default = default_model(fresh=True).model
+        return [_catalog_model(e, sources, default) for e in catalog_entries()]
 
     @router.post(
         "/models",
@@ -198,7 +228,61 @@ def build_models_router(agent_os: AgentOS) -> APIRouter:
             raise ApiError(400, "model_unavailable", str(exc)) from None
         if action == "unchanged":
             response.status_code = 200
-        return AddedModel(**_catalog_model(entry, {}).model_dump(), action=action)
+        default = default_model(fresh=True).model
+        return AddedModel(
+            **_catalog_model(entry, {}, default).model_dump(), action=action
+        )
+
+    # Before ``DELETE /models/{model:path}``, which would take "default".
+    @router.get(
+        "/models/default",
+        response_model=DefaultModelBody,
+        operation_id="get_default_model",
+        summary="Get the Default Model",
+        description=(
+            "The model agents run on when nothing else sets one: the model an "
+            "admin stored (source api), else the environment default."
+        ),
+    )
+    def get_default_model() -> DefaultModelBody:
+        model, source = default_model(fresh=True)
+        return DefaultModelBody(model=model, source=source)
+
+    @router.put(
+        "/models/default",
+        response_model=SetDefaultModelResponse,
+        operation_id="set_default_model",
+        summary="Set the Default Model",
+        description=(
+            "Store a catalog model as the default. Agents on the default use it "
+            "on their next request, with no restart."
+        ),
+    )
+    def set_default_model(
+        body: SetDefaultModelRequest, principal: Principal = Depends(current_principal)
+    ) -> SetDefaultModelResponse:
+        try:
+            previous = get_model_catalog().set_default(principal, body.model)
+        except ModelNotInCatalog as exc:
+            raise ApiError(400, "model_not_in_catalog", str(exc)) from None
+        except ModelUnavailable as exc:
+            raise ApiError(400, "model_unavailable", str(exc)) from None
+        return SetDefaultModelResponse(
+            model=body.model, source="api", previous=previous
+        )
+
+    @router.delete(
+        "/models/default",
+        status_code=204,
+        operation_id="clear_default_model",
+        summary="Clear the Default Model",
+        description="Return to the environment default.",
+    )
+    def clear_default_model(
+        principal: Principal = Depends(current_principal),
+    ) -> Response:
+        get_model_catalog().clear_default(principal)
+        return Response(status_code=204)
 
     @router.delete(
         "/models/{model:path}",

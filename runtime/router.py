@@ -62,6 +62,7 @@ from runtime.models import (
     ModelNotInCatalog,
     ModelRule,
     ModelUnavailable,
+    code_model,
     get_model_wiring,
     model_ref,
 )
@@ -256,7 +257,7 @@ def _model(
         override = wiring.override(agent_id)
         if override:
             return override, "override"
-        return model_ref(definition[0].default_model), "default"
+        return model_ref(code_model(definition[0])), "default"
     if definition.from_manifest:
         hint = definition.ixora.get("model_hint")
         return wiring.resolve(agent_id, hint if isinstance(hint, str) else None)

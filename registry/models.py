@@ -1,9 +1,9 @@
 """Model entries for the Agno Registry.
 
-Registers the configured default models plus the ``IXORA_MODELS`` entries
-(managed by ``ixora stack models add``) so agno's ``/registry`` endpoint
-exposes model provider and ID metadata for discovery. Models admins add
-through the API (``ixora.model_catalog``) are not registered.
+Registers the configured default models plus the ``IXORA_MODELS`` entries so
+agno's ``/registry`` endpoint exposes model provider and ID metadata for
+discovery. Models admins add through the API (``ixora.model_catalog``) and the
+default model an admin stores are not registered.
 
 Instances are built via ``agents.base.get_model`` — not agno's raw factory —
 so named-endpoint models (``IXORA_ENDPOINTS``) register with their base URL

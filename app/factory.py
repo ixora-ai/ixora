@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -24,7 +25,7 @@ from config import settings
 from db import get_postgres_db
 from registry import create_registry
 from runtime.agents import register_code_components
-from runtime.models import get_model_wiring
+from runtime.models import get_model_wiring, poll_default_model, sync_default_model
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,8 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     Concurrent ``asetup``/``aclose`` with ``return_exceptions=True`` so a
     single stuck backend never blocks the others. Backends own their own
     error logging; this layer only enforces the gather semantics.
+
+    Also runs the poller that applies a default model another process stored.
     """
     from agents.utils.context import context_registry
     from mapepire import close_all_pools, start_sweeper
@@ -57,9 +60,11 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # One process-wide sweeper closes idle IBM i jobs; shutdown drains every
     # pool (one per stored connection) the in-process Mapepire backend opened.
     sweeper = start_sweeper()
+    default_poller = asyncio.create_task(poll_default_model())
     try:
         yield
     finally:
+        default_poller.cancel()
         sweeper.cancel()
         closed = await close_all_pools()
         if closed:
@@ -234,8 +239,8 @@ def create_agent_os(
     )
 
     # Runtime wiring for the code-defined agents: which carry the IBM i toolkit
-    # (each then has one profile slot to bind), and their persisted model
-    # overrides.
+    # (each then has one profile slot to bind), their persisted model
+    # overrides, and the default model an admin stored.
     register_code_components(deployment.agents, deployment.teams, deployment.workflows)
     get_model_wiring().apply_overrides()
     # The built-in ``web`` toolkit: its backend must be in the context registry
@@ -243,6 +248,7 @@ def create_agent_os(
     from agents.utils.web_context import web_context_provider
 
     web_context_provider()
+    sync_default_model(fresh=True)
 
     config_path = (
         str(Path(app_config_path))

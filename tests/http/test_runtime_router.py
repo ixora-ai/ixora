@@ -830,6 +830,39 @@ def test_runtime_view_of_a_code_agent(
     assert view["unbound"] == ["default"]
 
 
+def test_a_code_agent_on_the_default_reports_the_stored_default(
+    client: TestClient,
+    bindings: _Bindings,
+    agents: dict[str, Any],
+    wiring: _Wiring,
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After ``PUT /models/default``, the view and a clear name the model the
+    agent now runs, not the environment default it was built with."""
+    import agents.base as base
+
+    built = SimpleNamespace(provider="Anthropic", id="claude-env")
+    setattr(built, base.ON_DEFAULT, True)
+    agents["ibmi-agent"] = [
+        CodeComponent(
+            obj=SimpleNamespace(name="IBM i Agent", model=built),  # type: ignore[arg-type]
+            default_model=built,
+            carries_ibmi=True,
+        )
+    ]
+    bindings.slots_by_agent["ibmi-agent"] = [Slot("default", None, {})]
+    monkeypatch.setattr(base, "_stored_default", "anthropic:claude-stored")
+
+    view = client.get("/agents/ibmi-agent/runtime").json()
+    assert view["model"] == {"id": "anthropic:claude-stored", "rule": "default"}
+
+    wiring.overrides["ibmi-agent"] = "openai:gpt-x"
+    _call_as(client, callers, ADMIN)
+    resp = client.put("/agents/ibmi-agent/model", json={"model": None})
+    assert resp.json() == {"model": "anthropic:claude-stored", "rule": "default"}
+
+
 @pytest.mark.parametrize(
     ("principal", "can_bind"), [(ADAM, True), (EVE, False), (ADMIN, True)]
 )
