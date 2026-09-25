@@ -12,8 +12,9 @@ authentication or redirect the database on the next restart. So are the names
 agno reads as authentication keys (``JWT_VERIFICATION_KEY``, ``JWT_JWKS_FILE``,
 ``OS_SECURITY_KEY``): a planted key would let its holder sign in as anyone.
 
-Model provider settings (the keys and URLs the model SDKs read, see
-:data:`providers.kinds.PROVIDER_SETTINGS`) are refused too: a provider is added
+Model provider settings (the keys and URLs the model SDKs read, and each
+custom provider's key variable, see :func:`providers.kinds.provider_settings`)
+are refused too: a provider is added
 with ``ixora models providers add`` and applies without a restart, and a
 provider variable in the environment is always the operator's. So are the
 variables that change where the API sends requests (proxies, CA bundles).
@@ -28,7 +29,7 @@ import re
 import config
 from db.engine import get_engine
 from db.tables import ensure_ixora_tables
-from providers.kinds import NETWORK_VARIABLES, PROVIDER_SETTINGS
+from providers.kinds import NETWORK_VARIABLES, provider_settings
 from vault.boot import get_vault
 from vault.errors import VaultError, VaultUnavailable
 
@@ -54,11 +55,11 @@ def validate_env_name(name: str) -> None:
         raise ValueError(
             f"{name} configures ixora itself and cannot be an instance secret"
         )
-    if name in PROVIDER_SETTINGS:
+    provider = provider_settings().get(name)
+    if provider is not None:
         raise ValueError(
             f"{name} is a model provider setting and cannot be an instance "
-            "secret. Add the provider with: ixora models providers add "
-            f"{PROVIDER_SETTINGS[name]}"
+            f"secret. Add the provider with: ixora models providers add {provider}"
         )
     if name in NETWORK_VARIABLES:
         raise ValueError(

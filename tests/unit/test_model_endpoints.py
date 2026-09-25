@@ -229,6 +229,18 @@ def test_an_unknown_valid_prefix_is_an_openai_compatible_provider(
     assert _tag(model) == "vllm-lab"
 
 
+def test_a_custom_provider_builds_agnos_class_tagged(
+    no_provider_env: None, no_engine: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = base.get_model("deepseek:deepseek-chat")
+
+    assert (type(model).__name__, model.id) == ("DeepSeek", "deepseek-chat")
+    assert _tag(model) == "deepseek"
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env")
+    assert _tag(base.get_model("deepseek:deepseek-chat")) is None
+
+
 def test_another_agno_provider_stays_with_agno(no_engine: None) -> None:
     model = base.get_model("ollama:llama3")
 

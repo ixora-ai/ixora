@@ -210,7 +210,8 @@ def catalog_model_ids() -> list[str]:
 
 def provider_source(prefix: str) -> ProviderSource | None:
     """What serves models named ``<prefix>:…``: an environment provider, a
-    stored provider (``api``), agno's own class, or nothing yet (``None``)."""
+    stored provider (``api``), agno's own class, or nothing yet (``None``: a
+    built-in or custom provider no admin added yet, or an unknown name)."""
     from providers.service import get_providers_service
 
     if kinds.is_environment_provider(prefix):
@@ -545,9 +546,10 @@ def stored_model(config: Mapping[str, Any]) -> Any | None:
     - A manifest agent: the first of its candidates (D8) that builds; when
       none does, building the default raises.
     - Another config whose model dict names ``anthropic``, ``openai`` or
-      ``google`` (in any case), an ``IXORA_ENDPOINTS`` name, or a name agno
-      does not resolve: ``build_model("<provider>:<id>")``, so the model gets
-      ixora's endpoint URL or stored provider.
+      ``google`` (in any case), an ``IXORA_ENDPOINTS`` name, a custom provider
+      (by agno's provider and name), or a name agno does not resolve:
+      ``build_model("<provider>:<id>")``, so the model gets ixora's endpoint
+      URL or stored provider.
     - A model of another agno provider stays with agno.
 
     The agent id comes from the manifest definition stored beside the config:
@@ -579,6 +581,11 @@ def stored_model(config: Mapping[str, Any]) -> Any | None:
     provider = str(model.get("provider") or "").lower()
     if not provider:
         return None
+    from agno.models.utils import _resolve_provider_key
+
+    key = _resolve_provider_key(provider, model.get("name"))
+    if kinds.is_custom(key):
+        return build_model(f"{key}:{model['id']}")
     if (
         provider in kinds.BUILTIN
         or provider in kinds.endpoints()
@@ -600,8 +607,10 @@ class ModelCatalog:
     def add(self, principal: Principal, model: str) -> tuple[CatalogEntry, AddAction]:
         """Add ``model``; ``unchanged`` when the catalog already holds it.
 
-        It must build, and a prefix that is not a built-in, an environment or
-        an agno provider must name a stored provider. That check runs under a
+        It must build, and a prefix that is not a built-in, a custom, an
+        environment or an agno provider must name a stored provider. A built-in
+        or custom prefix with no provider yet is accepted: its runs fail with
+        the missing-provider error until an admin adds it. That check runs under a
         share lock on the provider row, in the INSERT's transaction, so a
         concurrent provider remove sees the new row or refuses.
         """
@@ -617,6 +626,7 @@ class ModelCatalog:
         prefix = model.split(":", 1)[0]
         needs_provider = not (
             prefix in kinds.BUILTIN
+            or kinds.is_custom(prefix)
             or kinds.is_environment_provider(prefix)
             or kinds.is_agno_provider(prefix)
         )

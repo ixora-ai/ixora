@@ -234,13 +234,14 @@ def test_the_model_tables_and_their_checks(
         assert constraint in str(refused.value)
 
     _refused({"name": "Bad Name", "base_url": "http://x"}, "model_providers_name_check")
-    # A built-in has no URL, and every other provider has one.
-    _refused({"name": "vllm-lab"}, "model_providers_base_url_check")
+    # A built-in has no URL.
     _refused(
         {"name": "openai", "base_url": "http://x"}, "model_providers_base_url_check"
     )
-    # A built-in needs a key.
+    # A provider without its own URL (a built-in or custom one) needs a key.
     _refused({"name": "anthropic"}, "model_providers_key_check")
+    _refused({"name": "deepseek"}, "model_providers_key_check")
+    _refused({"name": "vllm-lab"}, "model_providers_key_check")
     with test_engine.begin() as tx:  # a keyless OpenAI-compatible provider is fine
         tx.execute(
             insert(model_providers).values(

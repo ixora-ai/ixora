@@ -106,8 +106,9 @@ def _resolve_model_id(mid: str) -> Any:
     """Build one ``prefix:id`` string; never touches the database or the vault.
 
     1. An ``IXORA_ENDPOINTS`` name: ``_endpoint_model``, untagged.
-    2. ``anthropic``, ``openai`` or ``google``: agno's factory, tagged unless
-       the environment holds the provider (then agno reads its variables).
+    2. ``anthropic``, ``openai``, ``google`` or a custom provider (``deepseek``,
+       ``xai``, ...): agno's factory, tagged unless the environment holds the
+       provider (then agno reads its variables).
     3. Another agno provider (``ollama``, ``vllm``, ...): agno's factory,
        untagged.
     4. Any other prefix that is a valid provider name: an ``OpenAIChat`` for
@@ -125,7 +126,7 @@ def _resolve_model_id(mid: str) -> Any:
         # silently stealing a user's configured endpoint.
         if endpoint is not None:
             return _endpoint_model(prefix, rest, endpoint)
-        if prefix in kinds.BUILTIN:
+        if prefix in kinds.BUILTIN or kinds.is_custom(prefix):
             model = _agno_get_model(model=mid)
             if kinds.is_environment_provider(prefix):
                 return model
@@ -162,8 +163,9 @@ def get_model(
 
     model_id format: "prefix:model-name" where prefix is a configured endpoint
     name (IXORA_ENDPOINTS), a model provider (``anthropic``, ``openai``,
-    ``google``, or a stored OpenAI-compatible provider), or another agno
-    provider (e.g. "ollama:llama3"). See :func:`_resolve_model_id`.
+    ``google``, a custom provider such as ``deepseek``, or a stored
+    OpenAI-compatible provider), or another agno provider (e.g.
+    "ollama:llama3"). See :func:`_resolve_model_id`.
 
     An explicit or per-agent model_id that fails to resolve raises; a failing
     *configured default* logs an error and falls back to the built-in default

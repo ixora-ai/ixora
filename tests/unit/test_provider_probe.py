@@ -57,6 +57,12 @@ def _raising(exc: Exception) -> httpx.MockTransport:
             {"x-goog-api-key": "k1"},
         ),
         ("openai-compatible", URL, f"{URL}/models", {"authorization": "Bearer k1"}),
+        (
+            "custom",
+            "https://api.deepseek.com",
+            "https://api.deepseek.com/models",
+            {"authorization": "Bearer k1"},
+        ),
     ],
 )
 def test_the_request_of_each_kind(
@@ -79,14 +85,19 @@ def test_no_authorization_header_without_a_key() -> None:
     assert "authorization" not in seen[0].headers
 
 
-def test_a_builtin_2xx_is_accepted_without_models() -> None:
-    result = probe("anthropic", "https://a", "k", transport=_answer(200, {"data": []}))
+@pytest.mark.parametrize("kind", ["anthropic", "custom"])
+def test_a_builtin_or_custom_2xx_is_accepted_without_models(kind: str) -> None:
+    body = {"data": [{"id": "deepseek-chat"}]}
+
+    result = probe(kind, "https://a", "k", transport=_answer(200, body))
 
     assert result == ProbeResult(served_models=None, warning=None)
 
 
 @pytest.mark.parametrize("status", [401, 403])
-@pytest.mark.parametrize("kind", ["anthropic", "openai", "google", "openai-compatible"])
+@pytest.mark.parametrize(
+    "kind", ["anthropic", "openai", "google", "openai-compatible", "custom"]
+)
 def test_401_and_403_are_auth_failures(kind: str, status: int) -> None:
     with pytest.raises(ProviderAuthFailed) as refused:
         probe(kind, URL, "k", transport=_answer(status))
@@ -113,11 +124,12 @@ def test_another_google_400_is_unreachable() -> None:
     assert refused.value.upstream_status == 400
 
 
+@pytest.mark.parametrize("kind", ["openai-compatible", "custom"])
 @pytest.mark.parametrize("status", [404, 405])
-def test_an_openai_compatible_server_without_a_model_list_is_accepted(
-    status: int,
+def test_a_server_without_a_model_list_is_accepted_unchecked(
+    kind: str, status: int
 ) -> None:
-    result = probe("openai-compatible", URL, "k", transport=_answer(status))
+    result = probe(kind, URL, "k", transport=_answer(status))
 
     assert result == ProbeResult(
         served_models=None,

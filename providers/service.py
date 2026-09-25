@@ -1,8 +1,9 @@
 """Model providers: named sign-ons to model APIs, modeled on connections.
 
 A provider's name is its model-ID prefix and gives its kind
-(:mod:`providers.kinds`). A stored provider is a row of
-``ixora.model_providers``; its key is a vault secret of kind
+(:mod:`providers.kinds`): a built-in, a custom provider (one of agno's other
+providers, keyed by one API key) or an OpenAI-compatible server. A stored
+provider is a row of ``ixora.model_providers``; its key is a vault secret of kind
 ``model.credential`` (instance scope, named by the provider id) bound to the
 provider id, its name and the URL the key is sent to. Every reveal rebuilds
 that binding from the row being used, so a row edited outside ixora to point
@@ -89,6 +90,35 @@ class ProviderResult(ModelProvider):
 
 
 @dataclass(frozen=True)
+class SupportedProvider:
+    """A custom provider an admin can add (``GET /model-providers/supported``)."""
+
+    name: str
+    kind: str
+    # The variable agno reads the key from; set in the instance environment,
+    # it makes the provider an environment provider.
+    key_variable: str
+    # Whether adding it tests the key: a GET of ``{base_url}/models``.
+    checks_key: bool
+    base_url: str | None
+
+
+def supported_providers() -> builtins.list[SupportedProvider]:
+    """The custom providers of this image (:func:`providers.kinds.custom_providers`),
+    by name. Each has agno's OpenAI-style URL, so adding one tests its key."""
+    return [
+        SupportedProvider(
+            name=p.name,
+            kind=kinds.CUSTOM,
+            key_variable=p.key_variable,
+            checks_key=True,
+            base_url=p.base_url,
+        )
+        for p in kinds.custom_providers().values()
+    ]
+
+
+@dataclass(frozen=True)
 class Credential:
     """What a model needs to call its provider: the effective URL and the key."""
 
@@ -166,17 +196,22 @@ def _stored(row: Row[Any]) -> ModelProvider:
 
 
 def _environment(name: str) -> ModelProvider:
+    kind = kinds.kind(name)
     if name in kinds.BUILTIN:
         base_url = os.environ.get(kinds.BASE_URL_VARIABLES[name]) or None
         has_key = any(os.environ.get(v) for v in kinds.KEY_VARIABLES[name])
-    else:
+    elif name in kinds.endpoints():  # an endpoint wins over a custom provider
         endpoint = kinds.endpoints()[name]
+        kind = kinds.OPENAI_COMPATIBLE
         base_url = endpoint.base_url
         has_key = bool(endpoint.api_key_var and os.environ.get(endpoint.api_key_var))
+    else:  # a custom provider whose key variable is set
+        base_url = None
+        has_key = True
     return ModelProvider(
         id=None,
         name=name,
-        kind=kinds.kind(name),
+        kind=kind,
         source="environment",
         active=True,
         base_url=base_url,
@@ -187,6 +222,11 @@ def _environment(name: str) -> ModelProvider:
         updated_at=None,
         last_checked_at=None,
     )
+
+
+def _takes_no_url(name: str, kind: str) -> InvalidProvider:
+    what = "a built-in" if kind in kinds.BUILTIN else "a custom"
+    return InvalidProvider(f"'{name}' is {what} provider and takes no URL")
 
 
 def _result(provider: ModelProvider, probed: ProbeResult) -> ProviderResult:
@@ -225,11 +265,17 @@ class ProvidersService:
     # -- reads ---------------------------------------------------------------
 
     def list(self) -> builtins.list[ModelProvider]:
-        """The environment providers (the built-ins, then the endpoints by
-        name), then the stored rows by name."""
+        """The environment providers (the built-ins, the custom providers, then
+        the endpoints, each by name), then the stored rows by name."""
+        endpoints = kinds.endpoints()
         names = [
             *(n for n in kinds.BUILTIN if kinds.is_environment_provider(n)),
-            *sorted(kinds.endpoints()),
+            *(
+                n
+                for n in kinds.custom_providers()
+                if n not in endpoints and kinds.is_environment_provider(n)
+            ),
+            *sorted(endpoints),
         ]
         with self._db().connect() as db:
             rows = db.execute(_ROWS.order_by(model_providers.c.name)).all()
@@ -251,12 +297,13 @@ class ProvidersService:
         # the unique violation below still covers a concurrent add.
         if self._row(name) is not None:
             raise ProviderNameTaken(f"A model provider named '{name}' already exists")
-        builtin = name in kinds.BUILTIN
-        if builtin and base_url is not None:
-            raise InvalidProvider(f"'{name}' is a built-in provider and takes no URL")
-        if builtin and api_key is None:
+        kind = kinds.kind(name)
+        fixed = kind != kinds.OPENAI_COMPATIBLE  # a built-in or custom provider
+        if fixed and base_url is not None:
+            raise _takes_no_url(name, kind)
+        if fixed and api_key is None:
             raise InvalidProvider(f"'{name}' needs an API key")
-        if not builtin and base_url is None:
+        if not fixed and base_url is None:
             raise InvalidProvider(
                 f"A provider named '{name}' is an OpenAI-compatible server: give "
                 "its base_url (include /v1)"
@@ -264,10 +311,10 @@ class ProvidersService:
         key = api_key.get_secret_value() if api_key is not None else None
         if key is not None:
             redact.register(key)
-        url = None if builtin else normalize_url(base_url or "")
+        url = None if fixed else normalize_url(base_url or "")
         effective = kinds.effective_base_url(name, url)
         vault = self._secrets() if key is not None else None
-        probed = probe(kinds.kind(name), effective, key)
+        probed = probe(kind, effective, key)
 
         provider_id = uuid4()
         try:
@@ -323,9 +370,9 @@ class ProvidersService:
             raise ProviderNotFound(f"No model provider '{name}' on this instance")
         if base_url is None and api_key is None:
             raise InvalidProvider("Nothing to change: give base_url or api_key")
-        builtin = name in kinds.BUILTIN
-        if builtin and base_url is not None:
-            raise InvalidProvider(f"'{name}' is a built-in provider and takes no URL")
+        kind = kinds.kind(name)
+        if kind != kinds.OPENAI_COMPATIBLE and base_url is not None:
+            raise _takes_no_url(name, kind)
         url = row.base_url
         if base_url is not None and base_url.removesuffix("/") != row.base_url:
             if row.key_secret_id is not None and api_key is None:
@@ -340,7 +387,7 @@ class ProvidersService:
             redact.register(key)
         effective = kinds.effective_base_url(name, url)
         vault = self._secrets() if key is not None else None
-        probed = probe(kinds.kind(name), effective, key)
+        probed = probe(kind, effective, key)
 
         with self._db().begin() as tx:
             secret_id = row.key_secret_id

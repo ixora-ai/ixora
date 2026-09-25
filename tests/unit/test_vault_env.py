@@ -11,7 +11,7 @@ from pydantic import SecretStr
 
 import vault.env as env
 from config import settings
-from providers.kinds import PROVIDER_SETTINGS
+from providers.kinds import provider_settings
 from vault.errors import VaultError, VaultUnavailable
 from vault.service import SecretRef
 
@@ -58,7 +58,7 @@ def test_valid_names(name: str) -> None:
     env.validate_env_name(name)
 
 
-@pytest.mark.parametrize(("name", "provider"), sorted(PROVIDER_SETTINGS.items()))
+@pytest.mark.parametrize(("name", "provider"), sorted(provider_settings().items()))
 def test_model_provider_settings_are_refused(name: str, provider: str) -> None:
     with pytest.raises(ValueError) as refused:
         env.validate_env_name(name)
@@ -70,10 +70,18 @@ def test_model_provider_settings_are_refused(name: str, provider: str) -> None:
 
 
 def test_the_provider_settings_cover_every_sdk_variable() -> None:
-    assert {"ANTHROPIC_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"} <= set(
-        PROVIDER_SETTINGS
-    )
-    assert PROVIDER_SETTINGS["GEMINI_API_KEY"] == "google"
+    settings_ = provider_settings()
+    assert {"ANTHROPIC_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"} <= set(settings_)
+    assert settings_["GEMINI_API_KEY"] == "google"
+
+
+def test_custom_provider_keys_are_provider_settings() -> None:
+    settings_ = provider_settings()
+    assert settings_["DEEPSEEK_API_KEY"] == "deepseek"
+    assert settings_["V0_API_KEY"] == "vercel"  # agno's name, not VERCEL_API_KEY
+
+    with pytest.raises(ValueError, match="ixora models providers add deepseek"):
+        env.validate_env_name("DEEPSEEK_API_KEY")
 
 
 @pytest.mark.parametrize(

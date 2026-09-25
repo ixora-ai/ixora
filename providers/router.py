@@ -4,9 +4,11 @@ Admin-only by scope (``config:write``, reading the list included, since it
 shows where model traffic goes). Keys go in and never come out.
 
 ``GET`` lists the environment providers (read-only, ``source: "environment"``)
-and then the stored ones. ``POST`` adds a provider after its probe accepts the
-key; ``PATCH`` changes its key or URL and bumps ``credential_version``;
-``POST /{name}/check`` probes again with the stored key; ``DELETE`` removes it.
+and then the stored ones; ``GET /supported`` lists the custom providers (agno's
+providers keyed by one API key) this image can add. ``POST`` adds a provider
+after its probe accepts the key; ``PATCH`` changes its key or URL and bumps
+``credential_version``; ``POST /{name}/check`` probes again with the stored
+key; ``DELETE`` removes it.
 
 Refusals answer ``{"detail", "error_id"}`` plus ``models`` (in use),
 ``upstream_status`` and ``upstream_error`` (the probe). A probe failure is
@@ -36,7 +38,13 @@ from providers.errors import (
     ProviderNotFound,
     ProviderUnreachable,
 )
-from providers.service import ModelProvider, ProviderResult, get_providers_service
+from providers.service import (
+    ModelProvider,
+    ProviderResult,
+    SupportedProvider,
+    get_providers_service,
+    supported_providers,
+)
 from toolkits.ssrf import UrlRefused
 from vault import VaultError, VaultUnavailable
 
@@ -116,6 +124,12 @@ class UpdateBody(BaseModel):
 def list_providers() -> list[ModelProvider]:
     """The environment providers, then the stored ones."""
     return get_providers_service().list()
+
+
+@providers_router.get("/supported", response_model=list[SupportedProvider])
+def list_supported() -> list[SupportedProvider]:
+    """The custom providers an admin can add by name with an API key."""
+    return supported_providers()
 
 
 @providers_router.post("", status_code=201, response_model=ProviderResult)

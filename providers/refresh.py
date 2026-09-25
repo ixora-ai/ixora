@@ -9,7 +9,10 @@ getter is the one place where a key change reaches every holder.
 ``agents.base`` tags each model whose provider is not an environment provider
 (``_ixora_provider = <name>``, ``_ixora_cred = None``). :func:`install` wraps
 the getters of ``Claude``, ``OpenAIChat``, ``OpenAIResponses``, ``Gemini``
-and ``OpenAIEmbedder``. On a tagged object, each call:
+and ``OpenAIEmbedder``. A custom provider's class (agno's ``DeepSeek``,
+``xAI``, ...) subclasses ``OpenAIChat`` or ``OpenAIResponses`` and keeps its
+getters (:func:`providers.kinds.custom_providers` admits no other), so the
+same wrappers serve it. On a tagged object, each call:
 
 1. reads the provider's credential (:meth:`ProvidersService.credential`); no
    provider, or a key that cannot be read, raises
@@ -31,7 +34,7 @@ from typing import Any
 
 from agno.exceptions import ModelAuthenticationError
 
-from providers.kinds import BUILTIN_URLS, OPENAI_COMPATIBLE
+from providers.kinds import BUILTIN_URLS, CUSTOM, OPENAI_COMPATIBLE
 
 TAG = "_ixora_provider"
 STAMP = "_ixora_cred"
@@ -65,6 +68,7 @@ def _set_google(model: Any, key: str | None, url: str) -> None:
 
 
 def _set_compatible(model: Any, key: str | None, url: str) -> None:
+    # Never None or "": agno's classes would read their environment variable.
     model.api_key = key or PLACEHOLDER_KEY
     model.base_url = url
 
@@ -74,6 +78,7 @@ _SETTERS: dict[str, Callable[[Any, str | None, str], None]] = {
     "openai": _set_openai,
     "google": _set_google,
     OPENAI_COMPATIBLE: _set_compatible,
+    CUSTOM: _set_compatible,
 }
 
 

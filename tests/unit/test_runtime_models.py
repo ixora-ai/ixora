@@ -142,6 +142,11 @@ def test_candidates_list_override_hint_default() -> None:
         ({"id": "llama", "provider": "vllm-lab"}, "vllm-lab:llama"),
         ({"id": "m", "provider": "mygw"}, "mygw:m"),
         ({"id": "llama3", "provider": "Ollama"}, None),  # agno's own
+        # A custom provider, by agno's provider and name: xiaomi's class
+        # reports "xiaomi mimo", and CometAPI's reports "OpenAI".
+        ({"id": "deepseek-chat", "provider": "DeepSeek"}, "deepseek:deepseek-chat"),
+        ({"id": "mimo", "provider": "xiaomi mimo", "name": "MiMo"}, "xiaomi:mimo"),
+        ({"id": "gpt", "provider": "OpenAI", "name": "CometAPI"}, "cometapi:gpt"),
     ],
 )
 def test_stored_model_of_other_configs(
@@ -245,6 +250,9 @@ def test_catalog_entries_order_dedupe_and_source(
         ("vllm-lab", "api"),
         ("ollama", "agno"),
         ("google", None),
+        ("deepseek", "environment"),  # DEEPSEEK_API_KEY is set
+        ("xai", "api"),
+        ("together", None),  # a custom provider no admin added yet
         ("nowhere", None),
     ],
 )
@@ -257,10 +265,11 @@ def test_provider_source(
     import providers.service as service_mod
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-ds")
     monkeypatch.setattr(
         settings.models, "endpoints", {"mygw": EndpointConfig(base_url="http://x")}
     )
-    stored = SimpleNamespace(snapshot=lambda: {"openai": 1, "vllm-lab": 2})
+    stored = SimpleNamespace(snapshot=lambda: {"openai": 1, "vllm-lab": 2, "xai": 3})
     monkeypatch.setattr(service_mod, "get_providers_service", lambda: stored)
 
     assert provider_source(prefix) == source

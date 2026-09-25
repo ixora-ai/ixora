@@ -140,16 +140,20 @@ def test_put_refuses_invalid_and_reserved_names(client: TestClient, name: str) -
     assert response.json()["error_id"] == "invalid_secret_name"
 
 
+@pytest.mark.parametrize(
+    ("name", "provider"),
+    [("ANTHROPIC_API_KEY", "anthropic"), ("DEEPSEEK_API_KEY", "deepseek")],
+)
 def test_put_refuses_a_model_provider_setting_with_the_hint(
-    client: TestClient,
+    client: TestClient, name: str, provider: str
 ) -> None:
-    response = client.put("/secrets/ANTHROPIC_API_KEY", json={"value": "sk-ant"})
+    response = client.put(f"/secrets/{name}", json={"value": "sk-provider"})
 
     assert response.status_code == 422
     assert response.json() == {
-        "detail": "ANTHROPIC_API_KEY is a model provider setting and cannot be an "
+        "detail": f"{name} is a model provider setting and cannot be an "
         "instance secret. Add the provider with: ixora models providers add "
-        "anthropic",
+        f"{provider}",
         "error_id": "invalid_secret_name",
     }
 

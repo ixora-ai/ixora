@@ -293,7 +293,8 @@ model_providers = Table(
     Column("id", UUID(as_uuid=True), primary_key=True),
     # The model-ID prefix; the kind comes from it (providers.kinds).
     Column("name", Text, nullable=False),
-    # OpenAI-compatible providers only; stored without a trailing '/'.
+    # OpenAI-compatible providers only; stored without a trailing '/'. A
+    # built-in or custom provider's URL is fixed (providers.kinds).
     Column("base_url", Text),
     # The key (vault kind ``model.credential``); NULL = no key.
     Column("key_secret_id", ForeignKey(vault_secrets.c.id)),
@@ -307,11 +308,12 @@ model_providers = Table(
         "name ~ '^[a-z][a-z0-9_-]{0,31}$'", name="model_providers_name_check"
     ),
     CheckConstraint(
-        "(name IN ('anthropic', 'openai', 'google')) = (base_url IS NULL)",
+        "name NOT IN ('anthropic', 'openai', 'google') OR base_url IS NULL",
         name="model_providers_base_url_check",
     ),
+    # A provider without its own URL (a built-in or custom one) needs a key.
     CheckConstraint(
-        "name NOT IN ('anthropic', 'openai', 'google') OR key_secret_id IS NOT NULL",
+        "base_url IS NOT NULL OR key_secret_id IS NOT NULL",
         name="model_providers_key_check",
     ),
 )

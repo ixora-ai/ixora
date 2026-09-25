@@ -6,10 +6,12 @@ is never logged or returned: a refusal carries the HTTP status, and at most
 the provider's error code when it is a plain token (``upstream_error``).
 
 - 2xx: accepted. An OpenAI-compatible server's ``{"data": [{"id"}]}`` gives
-  ``served_models``; any other body gives none and a warning.
+  ``served_models``; any other body gives none and a warning. A custom
+  provider (agno's class, agno's URL) is probed the OpenAI way, and its
+  models are not listed, as for a built-in.
 - 401 or 403 (and google's 400 ``API_KEY_INVALID``): :class:`ProviderAuthFailed`.
-- An OpenAI-compatible 404 or 405: accepted with a warning, because the
-  server does not list its models, so the key was not checked.
+- An OpenAI-compatible or custom 404 or 405: accepted with a warning, because
+  the server does not list its models, so the key was not checked.
 - Anything else, including a 3xx, a 429, a 5xx, and a connection error,
   timeout or TLS error: :class:`ProviderUnreachable`.
 """
@@ -23,7 +25,7 @@ from typing import Any
 import httpx
 
 from providers.errors import ProviderAuthFailed, ProviderUnreachable
-from providers.kinds import OPENAI_COMPATIBLE
+from providers.kinds import CUSTOM, OPENAI_COMPATIBLE
 
 TIMEOUT_SECONDS = 10.0
 
@@ -111,6 +113,7 @@ def probe(
         ) from None
     status = response.status_code
     compatible = kind == OPENAI_COMPATIBLE
+    openai_style = compatible or kind == CUSTOM
     if 200 <= status < 300:
         if not compatible:
             return ProbeResult()
@@ -128,7 +131,7 @@ def probe(
             upstream_status=status,
             upstream_error=code,
         )
-    if compatible and status in (404, 405):
+    if openai_style and status in (404, 405):
         return ProbeResult(
             warning=(
                 f"{endpoint} answered HTTP {status}: the server does not list its "

@@ -147,6 +147,7 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "DELETE /toolkits/*": ["toolkits:delete"],
     # Model providers are admin-only on purpose, reading their URLs included.
     "GET /model-providers": ["config:write"],
+    "GET /model-providers/supported": ["config:write"],
     "POST /model-providers": ["config:write"],
     "POST /model-providers/*/check": ["config:write"],
     "PATCH /model-providers/*": ["config:write"],

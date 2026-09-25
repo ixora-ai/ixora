@@ -163,6 +163,40 @@ def test_openai_responses_gets_the_openai_url(service: _Service) -> None:
     assert client.api_key == "sk-oa"
 
 
+@pytest.mark.parametrize(
+    ("model_id", "url", "variable"),
+    [
+        ("deepseek:deepseek-chat", "https://api.deepseek.com", "DEEPSEEK_API_KEY"),
+        ("xai:grok-4", "https://api.x.ai/v1", "XAI_API_KEY"),
+        # A class on OpenAIResponses: the openai getters serve it too.
+        ("ramp:auto", "https://api.router.com/v1", "RAMP_ROUTER_API_KEY"),
+    ],
+)
+def test_a_custom_model_gets_its_stored_key_never_agnos_variable(
+    service: _Service,
+    monkeypatch: pytest.MonkeyPatch,
+    model_id: str,
+    url: str,
+    variable: str,
+) -> None:
+    from agno.models.utils import get_model
+
+    name = model_id.split(":", 1)[0]
+    monkeypatch.setenv(variable, "sk-env")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+    service.put(name, "custom", url, "sk-stored-1")
+    model = tag(get_model(model_id), name)
+
+    client, async_client = model.get_client(), model.get_async_client()
+    assert (client.api_key, async_client.api_key) == ("sk-stored-1", "sk-stored-1")
+    assert str(client.base_url).rstrip("/") == url
+
+    service.put(name, "custom", url, "sk-stored-2", 2)
+    assert model.get_client().api_key == "sk-stored-2"
+    assert model.get_async_client().api_key == "sk-stored-2"
+    assert not client.is_closed()
+
+
 def test_gemini_gets_the_key_and_not_vertex(service: _Service) -> None:
     service.put(
         "google", "google", "https://generativelanguage.googleapis.com", "g-key"

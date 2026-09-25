@@ -28,6 +28,7 @@ from auth.principals import Principal
 from config import settings
 from db.tables import model_providers, principals, vault_audit, vault_secrets
 from providers.errors import (
+    InvalidProvider,
     ProviderFromEnvironment,
     ProviderInUse,
     ProviderKeyRequired,
@@ -35,7 +36,13 @@ from providers.errors import (
 )
 from providers.probe import ProbeResult
 from providers.service import KEY_KIND, ProvidersService
-from runtime.models import ModelCatalog, ModelUnavailable, build_model
+from runtime.models import (
+    ModelCatalog,
+    ModelUnavailable,
+    build_model,
+    catalog_entries,
+    provider_source,
+)
 from toolkits import ssrf
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
@@ -162,6 +169,65 @@ def test_a_keyless_openai_compatible_provider_has_no_secret(
     row = _row(bound_engine, "vllm-lab")
     assert (row.base_url, row.key_secret_id) == (VLLM_URL, None)
     assert result.served_models == ["llama"]
+
+
+def test_a_custom_provider_is_sealed_to_agnos_url(
+    add: Callable[..., Any], bound_engine: Engine, probes: list[Any]
+) -> None:
+    result = add("deepseek", "sk-ds-1")
+
+    row = _row(bound_engine, "deepseek")
+    assert (row.base_url, row.credential_version) == (None, 1)
+    assert _secret(bound_engine, row.key_secret_id).bound == {
+        "provider": str(row.id),
+        "name": "deepseek",
+        "base_url": "https://api.deepseek.com",
+    }
+    assert probes == [("custom", "https://api.deepseek.com", "sk-ds-1")]
+    assert (result.kind, result.base_url, result.has_key) == ("custom", None, True)
+
+
+def test_a_custom_provider_needs_a_key_and_takes_no_url(
+    add: Callable[..., Any], probes: list[Any]
+) -> None:
+    with pytest.raises(InvalidProvider, match="'deepseek' needs an API key"):
+        add("deepseek")
+    with pytest.raises(InvalidProvider, match="is a custom provider and takes no URL"):
+        add("deepseek", "sk-ds-1", base_url="https://proxy.example.com/v1")
+    assert probes == []
+
+
+def test_a_custom_key_variable_makes_an_environment_provider(
+    add: Callable[..., Any],
+    service: ProvidersService,
+    monkeypatch: pytest.MonkeyPatch,
+    probes: list[Any],
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env")
+
+    with pytest.raises(ProviderFromEnvironment, match="DEEPSEEK_API_KEY"):
+        add("deepseek", "sk-ds-1")
+    assert probes == []
+    listed = {p.name: p for p in service.list()}
+    assert (
+        listed["deepseek"].source,
+        listed["deepseek"].kind,
+        listed["deepseek"].has_key,
+    ) == ("environment", "custom", True)
+    # agno's class reads DEEPSEEK_API_KEY itself: the model is not tagged.
+    assert not hasattr(build_model("deepseek:deepseek-chat"), "_ixora_provider")
+    assert provider_source("deepseek") == "environment"
+
+
+def test_a_custom_model_is_accepted_before_its_provider(
+    add: Callable[..., Any], admin: Principal, bound_engine: Engine
+) -> None:
+    ModelCatalog(bound_engine).add(admin, "deepseek:deepseek-chat")
+    assert provider_source("deepseek") is None
+    assert "deepseek:deepseek-chat" in [e.model for e in catalog_entries(bound_engine)]
+
+    add("deepseek", "sk-ds-1")
+    assert provider_source("deepseek") == "api"
 
 
 def test_a_stored_name_is_taken_before_the_probe(
@@ -351,6 +417,32 @@ def test_a_model_picks_up_its_provider_on_the_next_call(
     second = model.get_client()
     assert second.api_key == "k2"
     assert not first.is_closed()
+
+
+def test_a_custom_model_picks_up_a_rotated_key_with_no_restart(
+    add: Callable[..., Any],
+    service: ProvidersService,
+    admin: Principal,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = build_model("deepseek:deepseek-chat")
+    with pytest.raises(ModelAuthenticationError, match="providers add deepseek"):
+        model.get_client()
+
+    add("deepseek", "k1")
+    # Set after the build: a tagged model never falls back to agno's variable.
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env")
+    first = model.get_client()
+    assert first.api_key == "k1"
+    assert str(first.base_url).rstrip("/") == "https://api.deepseek.com"
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY")  # the environment holds no provider
+    service.update(admin, "deepseek", api_key=SecretStr("k2"))
+    second = model.get_client()
+    assert second.api_key == "k2"
+    assert not first.is_closed()
+    with pytest.raises(InvalidProvider, match="takes no URL"):
+        service.update(admin, "deepseek", base_url="https://proxy.example.com/v1")
 
 
 def test_the_embedder_gets_the_openai_key_once_it_is_added(

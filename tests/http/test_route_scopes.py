@@ -153,6 +153,7 @@ def test_none_mode_installs_no_agno_auth(
 
 _ADMIN_ONLY = [
     ("GET", "/model-providers"),
+    ("GET", "/model-providers/supported"),
     ("POST", "/model-providers"),
     ("PATCH", "/model-providers/vllm-lab"),
     ("POST", "/model-providers/vllm-lab/check"),
@@ -195,6 +196,11 @@ def test_a_member_is_refused_and_an_admin_allowed(
         clear_default=lambda *a: handled.append("clear_default"),
     )
     monkeypatch.setattr(providers_router, "get_providers_service", lambda: service)
+    monkeypatch.setattr(
+        providers_router,
+        "supported_providers",
+        lambda: handled.append("supported") or [],
+    )
     monkeypatch.setattr(models_router, "get_model_catalog", lambda: catalog)
     monkeypatch.setattr(models_router, "provider_source", lambda prefix: None)
     monkeypatch.setattr(

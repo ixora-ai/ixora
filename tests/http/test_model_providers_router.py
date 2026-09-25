@@ -169,6 +169,25 @@ def test_list(client: TestClient, fake: FakeService) -> None:
     }
 
 
+def test_supported_lists_the_custom_providers(client: TestClient) -> None:
+    response = client.get("/model-providers/supported")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [p["name"] for p in body] == sorted(p["name"] for p in body)
+    assert {p["kind"] for p in body} == {"custom"}
+    assert next(p for p in body if p["name"] == "deepseek") == {
+        "name": "deepseek",
+        "kind": "custom",
+        "key_variable": "DEEPSEEK_API_KEY",
+        "checks_key": True,
+        "base_url": "https://api.deepseek.com",
+    }
+    assert next(p for p in body if p["name"] == "vercel")["key_variable"] == (
+        "V0_API_KEY"
+    )
+
+
 def test_add(client: TestClient, fake: FakeService) -> None:
     response = client.post(
         "/model-providers",
