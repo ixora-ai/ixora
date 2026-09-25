@@ -8,15 +8,21 @@ runtime settings admins change without a restart (the default model). UUID
 primary keys are generated in Python so a row's id is known before its INSERT:
 the vault binds each ciphertext to its row id.
 
-:func:`ensure_ixora_tables` creates the schema and every table, and adds the
-columns later releases introduced to an existing database; it runs at boot
-from :func:`db.migrate.migrate_databases`.
+The database stores a fingerprint of these definitions (``schema_version``).
+:func:`ensure_ixora_tables` runs at boot: when the stored fingerprint is the
+current one it does nothing more; otherwise it syncs the database to these
+definitions and stores the new fingerprint. ``python -m db.migrate [--check]``
+runs a sync, or prints one, by hand.
 """
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from datetime import datetime
+from typing import Any
 
+from psycopg.errors import UndefinedTable
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -33,17 +39,33 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    exists,
     false,
     func,
+    inspect,
+    select,
     text,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.engine import Connection, Engine
-from sqlalchemy.schema import CreateColumn, CreateIndex, CreateSchema
+from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.schema import (
+    AddConstraint,
+    CreateColumn,
+    CreateIndex,
+    CreateSchema,
+    CreateTable,
+)
+from sqlalchemy.sql import ClauseElement
+
+from config import settings
 
 SCHEMA = "ixora"
 
 ixora_metadata = MetaData(schema=SCHEMA)
+
+logger = logging.getLogger(__name__)
 
 
 def _created_at() -> Column[datetime]:
@@ -234,15 +256,7 @@ toolkits = Table(
     # personal ones (the partial indexes below).
     Column("name", Text, nullable=False),
     # ``instance``: admins write it, everyone uses it. ``personal``: its owner's.
-    Column(
-        "scope",
-        Text,
-        CheckConstraint(
-            "scope IN ('instance', 'personal')", name="toolkits_scope_check"
-        ),
-        nullable=False,
-        server_default="personal",
-    ),
+    Column("scope", Text, nullable=False, server_default="personal"),
     # The personal toolkit's owner; for an instance toolkit, who added it.
     Column("owner_id", ForeignKey(principals.c.id), nullable=False),
     Column("url", Text, nullable=False),
@@ -258,6 +272,8 @@ toolkits = Table(
     Column("header_names", ARRAY(Text), nullable=False, server_default=text("'{}'")),
     _created_at(),
     _updated_at(),
+    # Table-level like every check here: a sync reads table.constraints.
+    CheckConstraint("scope IN ('instance', 'personal')", name="toolkits_scope_check"),
     CheckConstraint(
         "transport IN ('streamable-http', 'sse')", name="toolkits_transport_check"
     ),
@@ -347,71 +363,287 @@ runtime_settings = Table(
 )
 
 
-# Added to a table after its first release, oldest first. ``create_all``
-# creates missing tables but never alters one that exists, so each is added in
-# place (idempotent): an existing database keeps its rows.
-_LATE_COLUMNS = (
-    agent_bindings.c.surface,
-    connections.c.is_default,
-    principals.c.password_hash,
-    principals.c.activated_at,
-    principals.c.created_by,
-    vault_audit.c.via,
-    toolkits.c.scope,
-    agent_bindings.c.allow_override,
+# The fingerprint of the last sync, one row (id 1): a boot whose definitions
+# hash to it has nothing to sync (:func:`ensure_ixora_tables`).
+schema_version = Table(
+    "schema_version",
+    ixora_metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("fingerprint", Text, nullable=False),
+    Column("synced_at", DateTime(timezone=True), nullable=False),
+    # IXORA_VERSION of the build that synced.
+    Column("ixora_version", Text, nullable=False),
 )
-_LATE_INDEXES = (
-    connections_owner_default,
-    toolkits_instance_name,
-    toolkits_personal_name,
-)
+
+# Bump when a sync's explicit steps (marked in :func:`_plan`) change: they are
+# not table definitions, so only this makes an existing database sync again.
+SYNC_STEPS = 1
+
+# The advisory lock a sync holds ("ixora.db"): of two processes that find the
+# fingerprint stale at once, one syncs and the other then finds it current. Not
+# app._boot's lock: the boot holds that on another connection while it syncs.
+SYNC_LOCK_KEY = 0x69786F72612E6462
+
+# One step of a sync: the line it logs, and its statements.
+_Change = tuple[str, list[Any]]
+
+
+def schema_fingerprint() -> str:
+    """SHA-256 of the definitions above: the PostgreSQL DDL of every table (its
+    columns and constraints) and index, sorted, and :data:`SYNC_STEPS`."""
+    tables = ixora_metadata.tables.values()
+    elements: list[ClauseElement] = [
+        *map(CreateTable, tables),
+        *(CreateIndex(index) for table in tables for index in table.indexes),
+    ]
+    dialect = postgresql.dialect()
+    ddl = sorted(str(element.compile(dialect=dialect)) for element in elements)
+    steps = f"sync steps {SYNC_STEPS}"
+    return hashlib.sha256("\n".join([steps, *ddl]).encode()).hexdigest()
 
 
 def ensure_ixora_tables(engine: Engine) -> None:
-    """Create the ``ixora`` schema and any of its tables that do not exist,
-    then add the late columns and indexes an older database lacks.
+    """Boot's gate: read the stored fingerprint, and sync only when it is not
+    :func:`schema_fingerprint` (a build that changed the definitions, or a
+    database from before fingerprints). A current database gets one SELECT.
 
-    ``access_tokens`` held the ``ixp_`` bearers that ``sign_in_keys`` replace;
-    it is dropped (the branch that created it never shipped). Toolkits from
-    before scopes move to them (:func:`_scope_toolkits`).
+    The sync takes :data:`SYNC_LOCK_KEY` and reads the fingerprint again under
+    it. It runs in one transaction: when it fails, nothing is changed or
+    stored, and the error stops the boot.
     """
-    with engine.begin() as conn:
-        conn.execute(CreateSchema(SCHEMA, if_not_exists=True))
-        conn.execute(text(f"DROP TABLE IF EXISTS {SCHEMA}.access_tokens"))
-        ixora_metadata.create_all(conn)
-        preparer = conn.dialect.identifier_preparer
-        for column in _LATE_COLUMNS:
-            spec = CreateColumn(column).compile(dialect=conn.dialect)
-            conn.execute(
-                text(
-                    f"ALTER TABLE {preparer.format_table(column.table)} "
-                    f"ADD COLUMN IF NOT EXISTS {spec}"
-                )
-            )
-        _scope_toolkits(conn)
-        for index in _LATE_INDEXES:
-            conn.execute(CreateIndex(index, if_not_exists=True))
-
-
-def _scope_toolkits(conn: Connection) -> None:
-    """Toolkits from before scopes had a ``shared`` flag and one name per
-    instance: a shared toolkit becomes an instance toolkit (``owner_id`` keeps
-    who added it), every other one its owner's personal toolkit (the late
-    column's default). Runs after the late columns: their ``ALTER TABLE`` locks
-    the table, so a concurrent boot waits and then finds ``shared`` gone."""
-    shared = conn.execute(
-        text(
-            "SELECT 1 FROM information_schema.columns WHERE table_schema = :schema "
-            "AND table_name = 'toolkits' AND column_name = 'shared'"
-        ),
-        {"schema": SCHEMA},
-    ).first()
-    if shared is None:
+    declared = schema_fingerprint()
+    try:
+        with engine.connect() as conn:
+            stored = conn.scalar(select(schema_version.c.fingerprint))
+    except ProgrammingError as exc:
+        if not isinstance(exc.orig, UndefinedTable):
+            raise
+        stored = None  # no schema_version table: never synced
+    if stored == declared:
         return
-    conn.execute(text(f"UPDATE {SCHEMA}.toolkits SET scope = 'instance' WHERE shared"))
-    conn.execute(text(f"ALTER TABLE {SCHEMA}.toolkits DROP COLUMN shared"))
-    conn.execute(
-        text(
-            f"ALTER TABLE {SCHEMA}.toolkits DROP CONSTRAINT IF EXISTS toolkits_name_key"
-        )
+    with engine.begin() as conn:
+        _lock(conn)
+        stored = _stored_fingerprint(conn)
+        if stored != declared:
+            _sync(conn, stored)
+
+
+def sync_ixora_tables(engine: Engine) -> None:
+    """Sync now, whatever fingerprint the database stores
+    (``python -m db.migrate``)."""
+    with engine.begin() as conn:
+        _lock(conn)
+        _sync(conn, _stored_fingerprint(conn))
+
+
+def ixora_schema_drift(engine: Engine) -> list[str]:
+    """The steps a sync would run now, as commented SQL; empty when the
+    database matches the definitions (``python -m db.migrate --check``).
+
+    While the stored fingerprint is current, check constraints are compared by
+    name only: the fingerprint vouches for their definitions.
+    """
+    with engine.connect() as conn:
+        full = _stored_fingerprint(conn) != schema_fingerprint()
+        return [
+            "\n".join([f"-- {summary}", *(f"{_sql(s, conn)};" for s in statements)])
+            for summary, statements in _plan(conn, full=full)
+        ]
+
+
+def _lock(conn: Connection) -> None:
+    conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
+
+
+def _stored_fingerprint(conn: Connection) -> str | None:
+    """The fingerprint the last sync stored; ``None`` before the first."""
+    # A catalog query, not to_regclass(): that reads the session's catalog
+    # cache, which after the lock wait can still miss the table another
+    # process's sync just created.
+    if not inspect(conn).has_table(schema_version.name, schema=SCHEMA):
+        return None
+    return conn.scalar(select(schema_version.c.fingerprint))
+
+
+def _sync(conn: Connection, stored: str | None) -> None:
+    logger.info(
+        "ixora schema: syncing, fingerprint %s -> %s",
+        stored or "none",
+        schema_fingerprint(),
     )
+    for summary, statements in _plan(conn, full=True):
+        for statement in statements:
+            conn.execute(statement)
+        logger.info("ixora schema: %s", summary)
+
+
+def _plan(conn: Connection, *, full: bool) -> list[_Change]:
+    """The steps that bring the database to the definitions, in order.
+
+    Missing tables, columns, indexes, named unique constraints and foreign keys
+    are added. Nothing is renamed, retyped or dropped except by the explicit
+    steps. Check constraints are dropped and re-created from the definitions:
+    Postgres keeps only its own rewrite of a check's SQL, so a changed one
+    cannot be told from an unchanged one. ``full`` (a sync) re-creates them on
+    every table and stores the fingerprint; otherwise only a table whose check
+    names differ gets them.
+    """
+    inspector = inspect(conn)
+    changes: list[_Change] = []
+    existing: set[str] = set()
+    if inspector.has_schema(SCHEMA):
+        existing = set(inspector.get_table_names(schema=SCHEMA))
+    else:
+        changes.append((f"created schema {SCHEMA}", [CreateSchema(SCHEMA)]))
+    # Explicit step: access_tokens held the ixp_ bearers that sign_in_keys
+    # replace (the branch that created it never shipped).
+    if "access_tokens" in existing:
+        drop = text(f"DROP TABLE {SCHEMA}.access_tokens")
+        changes.append((f"dropped table {SCHEMA}.access_tokens", [drop]))
+    tables = []
+    for table in ixora_metadata.sorted_tables:
+        if table.name in existing:
+            tables.append(table)
+        else:
+            create = [CreateTable(table), *map(CreateIndex, _by_name(table.indexes))]
+            changes.append((f"created table {table.fullname}", create))
+
+    columns = inspector.get_multi_columns(schema=SCHEMA)
+    for table in tables:
+        present = {c["name"] for c in columns[(SCHEMA, table.name)]}
+        changes += [
+            _add_column(conn, c) for c in table.columns if c.name not in present
+        ]
+    # Explicit step, after the columns: it fills the added scope column.
+    if "shared" in {c["name"] for c in columns.get((SCHEMA, "toolkits"), [])}:
+        changes.append(_scope_toolkits())
+
+    indexes = inspector.get_multi_indexes(schema=SCHEMA)
+    uniques = inspector.get_multi_unique_constraints(schema=SCHEMA)
+    foreign_keys = inspector.get_multi_foreign_keys(schema=SCHEMA)
+    checks = inspector.get_multi_check_constraints(schema=SCHEMA)
+    for table in tables:
+        key = (SCHEMA, table.name)
+        index_names = {i["name"] for i in indexes[key]}
+        for index in _by_name(table.indexes):
+            if index.name not in index_names:
+                summary = f"created index {index.name} on {table.fullname}"
+                changes.append((summary, [CreateIndex(index)]))
+        unique_names = {u["name"] for u in uniques[key]}
+        for unique in _by_name(table.constraints):
+            if (
+                isinstance(unique, UniqueConstraint)
+                and unique.name is not None  # unnamed ones came with the table
+                and unique.name not in unique_names
+            ):
+                summary = f"added unique constraint {unique.name} on {table.fullname}"
+                changes.append((summary, [_add_constraint(unique)]))
+        fk_columns = [fk["constrained_columns"] for fk in foreign_keys[key]]
+        for fk in _by_name(table.foreign_key_constraints):
+            if fk.column_keys not in fk_columns:
+                summary = (
+                    f"added foreign key ({', '.join(fk.column_keys)}) "
+                    f"on {table.fullname}"
+                )
+                changes.append((summary, [_add_constraint(fk)]))
+        dropped = sorted(str(c["name"]) for c in checks[key])
+        added = [
+            c for c in _by_name(table.constraints) if isinstance(c, CheckConstraint)
+        ]
+        if (dropped or added) and (full or dropped != [c.name for c in added]):
+            changes.append(_replace_checks(conn, table, dropped, added))
+    if full:
+        changes.append(_store_fingerprint())
+    return changes
+
+
+def _add_column(conn: Connection, column: Column[Any]) -> _Change:
+    """ADD COLUMN for a defined column its table lacks. A NOT NULL column
+    without a server default has no value for the rows a table already holds:
+    that takes an explicit step, so it stops the sync."""
+    table = column.table
+    if (
+        not column.nullable
+        and column.server_default is None
+        and conn.scalar(select(exists().select_from(table)))
+    ):
+        raise RuntimeError(
+            f"ixora schema: cannot add NOT NULL column {column.name} to "
+            f"{table.fullname}, which has rows: the column has no server "
+            "default. Give it one, or add an explicit step to db.tables._plan "
+            "and bump SYNC_STEPS."
+        )
+    alter = f"ALTER TABLE {conn.dialect.identifier_preparer.format_table(table)}"
+    spec = CreateColumn(column).compile(dialect=conn.dialect)
+    summary = f"added column {column.name} to {table.fullname}"
+    return summary, [text(f"{alter} ADD COLUMN {spec}")]
+
+
+def _scope_toolkits() -> _Change:
+    """Explicit step. Toolkits from before scopes had a ``shared`` flag and one
+    name per instance: a shared toolkit becomes an instance toolkit
+    (``owner_id`` keeps who added it), every other one its owner's personal
+    toolkit (the added ``scope`` column's default)."""
+    return (
+        f"moved {SCHEMA}.toolkits from the shared flag to scopes",
+        [
+            text(f"UPDATE {SCHEMA}.toolkits SET scope = 'instance' WHERE shared"),
+            text(f"ALTER TABLE {SCHEMA}.toolkits DROP COLUMN shared"),
+            text(
+                f"ALTER TABLE {SCHEMA}.toolkits "
+                "DROP CONSTRAINT IF EXISTS toolkits_name_key"
+            ),
+        ],
+    )
+
+
+def _replace_checks(
+    conn: Connection, table: Table, dropped: list[str], added: list[CheckConstraint]
+) -> _Change:
+    preparer = conn.dialect.identifier_preparer
+    alter = f"ALTER TABLE {preparer.format_table(table)}"
+    names = [str(c.name) for c in added]
+    summary = (
+        f"replaced check constraints on {table.fullname}: dropped "
+        f"{', '.join(dropped) or 'none'}; added {', '.join(names) or 'none'}"
+    )
+    return summary, [
+        *(text(f"{alter} DROP CONSTRAINT {preparer.quote(name)}") for name in dropped),
+        *map(_add_constraint, added),
+    ]
+
+
+def _store_fingerprint() -> _Change:
+    fingerprint = schema_fingerprint()
+    values = {
+        "fingerprint": fingerprint,
+        "synced_at": func.now(),
+        "ixora_version": settings.runtime.version,
+    }
+    upsert = (
+        postgresql.insert(schema_version)
+        .values(id=1, **values)
+        .on_conflict_do_update(index_elements=[schema_version.c.id], set_=values)
+    )
+    return f"stored fingerprint {fingerprint}", [upsert]
+
+
+def _add_constraint(constraint: Any) -> AddConstraint:
+    # By default AddConstraint drops the constraint from the table's own
+    # CREATE TABLE from then on, which would change the fingerprint.
+    return AddConstraint(constraint, isolate_from_table=False)
+
+
+def _by_name(items: Any) -> list[Any]:
+    """Indexes or constraints in a stable order (a table keeps them in sets):
+    by name, then by columns for unnamed ones."""
+    return sorted(
+        items, key=lambda item: (item.name or "", [c.name for c in item.columns])
+    )
+
+
+def _sql(statement: ClauseElement, conn: Connection) -> str:
+    compiled = statement.compile(
+        dialect=conn.dialect, compile_kwargs={"literal_binds": True}
+    )
+    return str(compiled).strip()

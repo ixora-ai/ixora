@@ -79,7 +79,7 @@ Postgres + pgvector holds all persistent state:
 - **Runs** in `agno_runs`, one row per run. agno 3.0 moved runs out of `agno_sessions.runs`. The old column stays as a backup until someone runs `PostgresDb.cleanup_legacy_runs_column()` by hand.
 - **Memory and learning stores.** See [learning.md](learning.md).
 - **Knowledge embeddings.** PgVector hybrid search. See [knowledge.md](knowledge.md).
-- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, agent wiring, model providers, and the model catalog rows.
+- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, agent wiring, model providers, the model catalog rows, and the schema's fingerprint (`schema_version`, see [below](#the-ixora-schema)).
 - **Platform skills** in `ixora_skills`. See [skills.md](skills.md).
 
 The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.py`; the engine and sessions are in `db/`.
@@ -91,7 +91,7 @@ The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.
 1. agno's `MigrationManager` over the main database.
 2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
 3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
-4. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`). Missing tables are created. Columns added after a table's first release are added in place (`ADD COLUMN IF NOT EXISTS`), so existing rows stay. Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
+4. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
 
 Migrated metadata tables are stamped in `ai.agno_schema_versions`, and the vector DDL is `IF NOT EXISTS`, so the call is a no-op on a migrated or fresh database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
@@ -101,6 +101,46 @@ If boot fails with `ScheduleDuplicateNamesError`, agno 3.0 cannot build its per-
 
 ```sql
 SELECT name, count(*) FROM ai.agno_schedules GROUP BY name HAVING count(*) > 1;
+```
+
+#### The `ixora` schema
+
+`ixora.schema_version` holds one row: the fingerprint of the last sync, when it ran, and the `IXORA_VERSION` that ran it. The fingerprint is a SHA-256 of the schema as `db/tables.py` defines it (the PostgreSQL DDL of every table, constraint and index) and of `SYNC_STEPS`, a number bumped by hand when an explicit step changes.
+
+Every boot reads the stored fingerprint, first when instance secrets are exported and again in the migration:
+
+- **Same fingerprint:** that one `SELECT` is all. No DDL runs and nothing is logged.
+- **Different or missing** (a deploy that changed `db/tables.py`, or a database from before fingerprints): boot takes a Postgres advisory lock, reads the fingerprint again, and if it is still stale, syncs in one transaction and stores the new fingerprint. A second container booting at the same time waits for the lock, then finds the sync done. If the sync fails, the transaction rolls back, nothing is stored, and the boot stops with the error.
+
+A sync logs one `INFO` line to stdout for the old and new fingerprint and one per change, whatever `LOG_LEVEL` says (`app/_startup.py`).
+
+What a sync applies:
+
+| Definition | Sync |
+|---|---|
+| Missing schema or table | Created, with its indexes and constraints |
+| Missing column | `ADD COLUMN`; existing rows get the server default, or NULL |
+| Missing index, named unique constraint, or foreign key | Created |
+| Check constraints | Every check on an existing `ixora` table is dropped and the defined ones are added. Postgres keeps its own rewrite of a check's SQL, so a changed check cannot be told from an unchanged one. |
+| Explicit steps (`db/tables.py:_plan`) | `access_tokens` is dropped; toolkits move from the `shared` flag to scopes |
+
+What needs an explicit step in `_plan`, with `SYNC_STEPS` bumped:
+
+- Renaming a table, column, index, or constraint. The sync would add the new name and keep the old one.
+- Changing a column's type, nullability, or default, or an existing index, unique constraint, or foreign key.
+- A NOT NULL column without a server default, added to a table that has rows. The sync stops with an error naming the column. Give the column a server default, or backfill it in a step.
+- Dropping a column or table, and moving data.
+
+To run a sync by hand, use `python -m db.migrate` in the API container. It reads the app's database settings (`DB_*` or `DATABASE_URL`).
+
+- `python -m db.migrate --check` prints the statements a sync would run and exits 1 if there are any, 0 if the schema is in sync. While the stored fingerprint is current, check constraints are compared by name only.
+- `python -m db.migrate` syncs now, whatever fingerprint is stored, under the same lock, and stores the fingerprint.
+
+```bash
+docker compose exec agentos-api python -m db.migrate --check   # local dev stack
+docker exec <api-container> python -m db.migrate --check       # or podman exec
+railway ssh --service ixora -- python -m db.migrate --check
+oc exec deploy/<api-deployment> -- python -m db.migrate --check
 ```
 
 ## Authentication

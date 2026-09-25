@@ -1,15 +1,12 @@
 """``db.tables.ensure_ixora_tables`` upgrades an existing ``ixora`` schema in place.
 
-``create_all`` creates missing tables but never alters an existing one, so a
-column added after a table's first release is added by an idempotent
-``ALTER TABLE … ADD COLUMN IF NOT EXISTS`` (and its index by ``CREATE INDEX IF
-NOT EXISTS``). Here the test database is put back into the older shape — no
-``agent_bindings.surface`` or ``allow_override``, no
-``connections.is_default``, none of the
-principals' sign-in columns, the ``access_tokens`` table sign-in keys
-replaced, and toolkits with a ``shared`` flag and one name per instance
-instead of scopes — with rows in it, and boot's call must bring it current
-without losing them.
+Here the test database is put back into the shape an older build left it in —
+no ``agent_bindings.surface`` or ``allow_override``, no
+``connections.is_default``, none of the principals' sign-in columns, the
+``access_tokens`` table sign-in keys replaced, and toolkits with a ``shared``
+flag and one name per instance instead of scopes — with rows in it and no
+stored fingerprint, and boot's call must bring it current without losing them.
+The gate and the sync themselves are covered in ``test_schema_sync.py``.
 """
 
 from __future__ import annotations
@@ -80,6 +77,7 @@ def older_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
         tx.execute(text("ALTER TABLE ixora.vault_audit DROP COLUMN via"))
         # The table sign-in keys replaced.
         tx.execute(text("CREATE TABLE ixora.access_tokens (id uuid PRIMARY KEY)"))
+        tx.execute(text("DELETE FROM ixora.schema_version"))  # an older build's
     try:
         yield test_engine
     finally:
@@ -154,6 +152,7 @@ def unscoped_toolkits(test_engine: Engine, db_conn: Connection) -> Iterator[Engi
                     "shared": shared,
                 },
             )
+        tx.execute(text("DELETE FROM ixora.schema_version"))  # an older build's
     try:
         yield test_engine
     finally:

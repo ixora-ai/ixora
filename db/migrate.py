@@ -16,12 +16,14 @@ first ``create_agent_os``, so every table is current before AgentOS opens it.
 
 Every metadata table migrated is stamped in ``ai.agno_schema_versions`` and the
 vector DDL is ``IF NOT EXISTS``, so the call is a no-op on an already-migrated
-stack and re-runs only what previously failed. Ixora's own tables — the
-``ixora_skills`` store and the ``ixora`` schema (:mod:`db.tables`) — are created
-here too, only where missing; the ``ixora`` schema's later columns are
-added to existing tables in place, and skills and toolkits from before scopes
-move to them (``skills.store.migrate_skills_table``,
-``db.tables.ensure_ixora_tables``).
+stack and re-runs only what previously failed. Ixora's own tables are brought
+current here too: the ``ixora_skills`` store (``skills.store.migrate_skills_table``)
+and the ``ixora`` schema, which syncs only when its stored fingerprint is stale
+(``db.tables.ensure_ixora_tables``).
+
+``python -m db.migrate`` syncs the ``ixora`` schema by hand, whatever its
+fingerprint; ``--check`` prints the statements a sync would run and exits 1 if
+there are any. Both use the app's database settings.
 
 Not done here: ``PostgresDb.cleanup_legacy_runs_column()``. The v3.0.0 migration
 keeps the legacy ``agno_sessions.runs`` column as a backup on purpose — drop it
@@ -30,7 +32,10 @@ by hand once ``ai.agno_runs`` looks right.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import logging
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from agno.db.migrations.manager import MigrationManager
@@ -40,7 +45,7 @@ from sqlalchemy import text
 
 from db.engine import get_engine
 from db.session import get_postgres_db
-from db.tables import ensure_ixora_tables
+from db.tables import ensure_ixora_tables, ixora_schema_drift, sync_ixora_tables
 
 
 def migrate_databases() -> None:
@@ -118,3 +123,30 @@ def migrate_vector_user_id(vector_db: PgVector) -> None:
                 f'CREATE INDEX IF NOT EXISTS "{index}" ON "{schema}"."{table}" (user_id);'
             )
         )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m db.migrate [--check]``."""
+    parser = argparse.ArgumentParser(
+        prog="python -m db.migrate",
+        description="Sync the ixora schema to db/tables.py now, whatever "
+        "fingerprint the database stores.",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="print the statements a sync would run, and exit 1 if there are any",
+    )
+    args = parser.parse_args(argv)
+    engine = get_engine()
+    if args.check:
+        drift = ixora_schema_drift(engine)
+        print("\n".join(drift) if drift else "ixora schema: in sync")
+        return 1 if drift else 0
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+    sync_ixora_tables(engine)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

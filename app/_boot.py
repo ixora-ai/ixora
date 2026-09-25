@@ -22,8 +22,8 @@ from sqlalchemy import text
 
 from agents.config import SKILLS_DIR
 from auth.bootstrap import bootstrap_auth
-from db import migrate_databases
 from db.engine import get_engine
+from db.migrate import migrate_databases
 from skills import get_skills_store
 from vault import check_vault_on_boot
 

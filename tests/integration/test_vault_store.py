@@ -398,6 +398,7 @@ def test_export_upgrades_an_older_audit_table_first(
     )
     with bound_engine.begin() as conn:
         conn.execute(text("ALTER TABLE ixora.vault_audit DROP COLUMN via"))
+        conn.execute(text("DELETE FROM ixora.schema_version"))  # an older build's
     try:
         assert inject_instance_secrets() == ["M2_TEST_OLD_KEY"]
     finally:

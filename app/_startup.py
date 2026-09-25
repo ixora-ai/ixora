@@ -1,4 +1,5 @@
-"""Early-boot monkey-patches for Agno framework bugs.
+"""Early-boot monkey-patches for Agno framework bugs, and the log handler for
+the ixora schema sync.
 
 Import this module before anything else in entry points (main.py, multi_main.py).
 Each sub-module applies its patch at import time.
@@ -14,6 +15,19 @@ Patches applied:
       set a manifest agent's model from the runtime wiring
 """
 
+import logging
+import sys
+
 import app._agent_load  # noqa: F401
 import app._anthropic_strict_tools  # noqa: F401
 import app._suppress_mcp_noise  # noqa: F401
+
+# A sync of the ixora schema (db.tables) prints each change to stdout at INFO,
+# whatever LOG_LEVEL says: it runs only when the schema changed, and first from
+# app._instance_secrets, before app.factory configures logging. uvicorn sets up
+# only its own loggers, and the root logger has no handler.
+_schema_handler = logging.StreamHandler(sys.stdout)
+_schema_handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+_schema_logger = logging.getLogger("db.tables")
+_schema_logger.setLevel(logging.INFO)
+_schema_logger.addHandler(_schema_handler)
