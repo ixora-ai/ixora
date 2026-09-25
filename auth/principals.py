@@ -32,7 +32,7 @@ import secrets
 import zlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
@@ -52,6 +52,9 @@ from db.tables import (
     principals,
     sign_in_keys,
 )
+
+if TYPE_CHECKING:
+    from auth.removal import Removal
 
 logger = logging.getLogger(__name__)
 
@@ -820,6 +823,16 @@ class PrincipalService:
                 created_by,
             )
         return IssuedCode(name, row.role, purpose, code, expires_at)
+
+    def remove(self, name: str, actor: Principal, *, dry_run: bool) -> Removal:
+        """Remove ``name`` and everything stored for them (:mod:`auth.removal`);
+        ``dry_run`` reports the same and changes nothing."""
+        from auth.removal import remove_user
+
+        removal = remove_user(self._engine, name, actor, dry_run=dry_run)
+        if not dry_run:
+            logger.info("Removed %s: %s", name, removal.rows)
+        return removal
 
     # ------------------------------------------------------------------
     # Boot and operator recovery

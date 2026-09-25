@@ -39,10 +39,12 @@ from auth.principals import (
     get_principal_service,
 )
 from auth.rate_limit import RateLimiter
+from auth.removal import Removal
 from auth.scopes import ADMIN_SCOPE, ROLE_SCOPES
 from auth.service_accounts import Owner
 
 NOW = datetime(2026, 9, 23, 14, 0, tzinfo=UTC)
+CONNECTION_ID = UUID(int=7)
 PASSWORD = "correct horse battery"
 
 
@@ -143,6 +145,27 @@ class FakeService:
 
     def enable(self, name: str) -> User:
         return _user(name)
+
+    def remove(self, name: str, actor: Principal, *, dry_run: bool) -> Removal:
+        self.calls.append(("remove", (name, actor.name, dry_run)))
+        if name == actor.name:
+            raise ApiError(409, "cannot_remove_self", "You cannot remove yourself.")
+        return Removal(
+            name=name,
+            role="member",
+            status="active",
+            dry_run=dry_run,
+            connections=["dev"],
+            service_accounts=["ci-nightly"],
+            toolkits=["github"],
+            agents=["order-status"],
+            bindings=[Binding("ibmi-sysadmin", "default", "dev")],
+            reassigned_toolkits=[],
+            disabled_schedules=1,
+            rows={"ai.agno_sessions": 4, "ixora.principals": 1},
+            token_hashes=["hash-ci"],
+            pools=[(CONNECTION_ID, 2)],
+        )
 
     def reset(
         self, name: str, *, hours: int | None, created_by: UUID | None
@@ -618,3 +641,84 @@ def test_enable_and_reset(client: TestClient, service: FakeService) -> None:
     }
     assert service.calls[-2:] == [("reset", ("bob", None)), ("reset", ("bob", 2))]
     assert chosen.status_code == 201
+
+
+@pytest.fixture
+def retired(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    calls: list[Any] = []
+    monkeypatch.setattr(
+        router_mod,
+        "get_connections_service",
+        lambda: SimpleNamespace(retire=lambda *args: calls.append(args)),
+    )
+    monkeypatch.setattr(
+        router_mod, "clear_skills_cache", lambda: calls.append("skills")
+    )
+    return calls
+
+
+def test_members_cannot_remove_users(client: TestClient, service: FakeService) -> None:
+    response = client.delete("/auth/users/carol", headers=_signed_in(service, "bob"))
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Insufficient permissions. Required scope(s): users:delete"
+    )
+    assert not [c for c in service.calls if c[0] == "remove"]
+
+
+def test_a_dry_run_reports_and_evicts_nothing(
+    client: TestClient,
+    service: FakeService,
+    verifier: FakeVerifier,
+    retired: list[Any],
+) -> None:
+    response = client.delete(
+        "/auth/users/bob?dry_run=true", headers=_signed_in(service, "admin", "admin")
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "name": "bob",
+        "role": "member",
+        "status": "active",
+        "dry_run": True,
+        "connections": ["dev"],
+        "service_accounts": ["ci-nightly"],
+        "toolkits": ["github"],
+        "agents": ["order-status"],
+        "bindings": [
+            {"agent_id": "ibmi-sysadmin", "slot": "default", "connection": "dev"}
+        ],
+        "reassigned_toolkits": [],
+        "disabled_schedules": 1,
+        "rows": {"ai.agno_sessions": 4, "ixora.principals": 1},
+    }
+    assert service.calls[-1] == ("remove", ("bob", "admin", True))
+    assert verifier.invalidated == [] and retired == []
+
+
+def test_removal_evicts_tokens_pools_and_skills(
+    client: TestClient,
+    service: FakeService,
+    verifier: FakeVerifier,
+    retired: list[Any],
+) -> None:
+    response = client.delete(
+        "/auth/users/bob", headers=_signed_in(service, "admin", "admin")
+    )
+
+    assert response.status_code == 200
+    assert response.json()["dry_run"] is False
+    assert service.calls[-1] == ("remove", ("bob", "admin", False))
+    assert verifier.invalidated == ["hash-ci"]
+    assert retired == [(CONNECTION_ID, 2), "skills"]
+
+
+def test_a_refused_removal_says_why(client: TestClient, service: FakeService) -> None:
+    response = client.delete(
+        "/auth/users/admin", headers=_signed_in(service, "admin", "admin")
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error_id"] == "cannot_remove_self"

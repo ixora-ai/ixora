@@ -484,7 +484,7 @@ class ConnectionsService:
         except MapepireError as exc:
             raise SignOnFailed(f"Sign-on failed: {exc}") from None
 
-    def _retire(self, connection_id: UUID, version: int) -> None:
+    def retire(self, connection_id: UUID, version: int) -> None:
         """Forget the target of ``version`` and close its pools (agent runs and
         exploration)."""
         self._targets.pop(connection_id, None)
@@ -732,7 +732,7 @@ class ConnectionsService:
                 )
                 .returning(connections.c.credential_version)
             ).scalar_one()
-        self._retire(row.id, version - 1)
+        self.retire(row.id, version - 1)
         return self.by_id(row.id)
 
     def remove(self, owner: Principal, ref: str) -> None:
@@ -763,7 +763,7 @@ class ConnectionsService:
             if _violates(exc, "agent_bindings_connection_id_fkey"):
                 raise ConnectionInUse(bindings.agents_bound_to(row.id)) from None
             raise
-        self._retire(row.id, row.credential_version)
+        self.retire(row.id, row.credential_version)
 
     def target(
         self,

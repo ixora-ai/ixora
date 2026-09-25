@@ -167,6 +167,7 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /auth/users": ["users:write"],
     "PATCH /auth/users/*": ["users:write"],
     "POST /auth/users/*": ["users:write"],
+    "DELETE /auth/users/*": ["users:delete"],
     # agno routes its default map leaves out. Resume and fork also check the
     # run scope inside agno's handlers.
     "POST /agents/*/runs/*/resume": ["agents:run"],

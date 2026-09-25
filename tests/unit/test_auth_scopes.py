@@ -123,6 +123,7 @@ def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
         ("POST", "/manifests:apply", "ixora", ("components:write",)),
         ("GET", "/secrets", "ixora", ("vault:read",)),
         ("POST", "/auth/users/bob:disable", "ixora", ("users:write",)),
+        ("DELETE", "/auth/users/bob", "ixora", ("users:delete",)),
         ("POST", "/agents/a/runs/r/resume", "ixora", ("agents:run",)),
         ("POST", "/knowledge/content/c/refresh", "ixora", ("knowledge:write",)),
         ("GET", "/queue/jobs", "ixora", (ADMIN_SCOPE,)),
@@ -188,7 +189,7 @@ def test_catalog_rows_follow_the_matrix() -> None:
     assert actions["traces"] == ["read"]
     assert actions["service_accounts"] == ["delete", "read", "write"]
     assert actions["connections"] == ["delete", "read", "run", "write"]
-    assert actions["users"] == ["read", "write"]
+    assert actions["users"] == ["delete", "read", "write"]
     assert actions["vault"] == ["delete", "read", "write"]
 
 

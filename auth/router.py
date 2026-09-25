@@ -3,8 +3,9 @@
 Public (no credential; rate limited per client IP by ``AUTH_RATE_LIMIT``):
 ``POST /auth/login``, ``POST /auth/token``, ``POST /auth/logout``. Any caller:
 ``GET /auth/me``, ``GET /auth/scopes``, ``POST /auth/login-links`` (people
-only). ``/auth/users*`` need ``users:read`` / ``users:write``, which only admins
-hold; the caller middleware enforces them (:mod:`auth.scopes`).
+only). ``/auth/users*`` need ``users:read`` / ``users:write`` /
+``users:delete``, which only admins hold; the caller middleware enforces them
+(:mod:`auth.scopes`).
 
 Refusals are ``{"detail", "error_id", …}``; the ids are listed in
 ``auth/README.md``.
@@ -12,11 +13,12 @@ Refusals are ``{"detail", "error_id", …}``; the ids are listed in
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError, ApiRoute
@@ -31,6 +33,7 @@ from auth.principals import (
     Purpose,
     Role,
     SignedIn,
+    Status,
     User,
     get_principal_service,
     validate_principal_name,
@@ -38,6 +41,9 @@ from auth.principals import (
 from auth.rate_limit import RateLimiter
 from auth.scopes import catalog
 from connections.service import get_connections_service
+from skills.loader import clear_cache as clear_skills_cache
+
+logger = logging.getLogger(__name__)
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"], route_class=ApiRoute)
 
@@ -190,6 +196,26 @@ class DisabledUser(BaseModel):
     bindings: list[Binding]
     connections: list[str]
     schedule_owners: list[str]
+
+
+class RemovedUser(BaseModel):
+    name: str
+    role: Role
+    status: Status
+    # True: nothing was changed; the rest is what a removal would delete.
+    dry_run: bool
+    connections: list[str]
+    service_accounts: list[str]
+    toolkits: list[str]
+    agents: list[str]
+    # Bindings deleted: on the user's connections, and on their agents.
+    bindings: list[Binding]
+    # Instance toolkits the user added, now recorded as the caller's.
+    reassigned_toolkits: list[str]
+    # Other people's schedules aimed at the user's agents, now disabled.
+    disabled_schedules: int
+    # Rows deleted per table (``schema.table``).
+    rows: dict[str, int]
 
 
 class UserOnly(BaseModel):
@@ -458,4 +484,45 @@ def reset(
         purpose=issued.purpose,
         code=issued.code,
         expires_at=issued.expires_at,
+    )
+
+
+@auth_router.delete("/users/{name}", response_model=RemovedUser)
+def remove(
+    name: str,
+    request: Request,
+    dry_run: bool = Query(False, description="Report what would be removed."),
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
+) -> RemovedUser:
+    """Remove the user and everything stored for them, for good: sign-in keys,
+    codes, service accounts, connections and their secrets, bindings on them,
+    personal toolkits, stored agents, sessions, memories, learnings, traces,
+    schedules. Instance toolkits they added become the caller's. The name is
+    free for a new invite."""
+    done = service.remove(name, principal, dry_run=dry_run)
+    if not done.dry_run:
+        # The removal has committed, and nothing here outlives it (every
+        # request re-reads the rows): a failure is logged, not answered.
+        try:
+            _evict(request, [("", token_hash) for token_hash in done.token_hashes])
+            connections = get_connections_service()
+            for connection_id, version in done.pools:
+                connections.retire(connection_id, version)
+            clear_skills_cache()
+        except Exception:
+            logger.exception("Removed %s, but evicting its cached state failed", name)
+    return RemovedUser(
+        name=done.name,
+        role=done.role,
+        status=done.status,
+        dry_run=done.dry_run,
+        connections=done.connections,
+        service_accounts=done.service_accounts,
+        toolkits=done.toolkits,
+        agents=done.agents,
+        bindings=done.bindings,
+        reassigned_toolkits=done.reassigned_toolkits,
+        disabled_schedules=done.disabled_schedules,
+        rows=done.rows,
     )
