@@ -48,6 +48,8 @@ ROLE_SCOPES: dict[Role, list[str]] = {
         "config:read",
         "agents:read",
         "agents:run",
+        # Archive: the handler allows only the agent's owner or an admin.
+        "agents:delete",
         "teams:read",
         "teams:run",
         "workflows:read",
@@ -66,8 +68,19 @@ ROLE_SCOPES: dict[Role, list[str]] = {
         "traces:read",
         "components:read",
         "components:write",
+        "components:delete",
+        # agno's user isolation keeps each of these to the caller's own rows;
+        # shared (unowned) knowledge and learnings stay admin-only to change.
         "knowledge:read",
+        "knowledge:write",
+        "knowledge:delete",
         "learnings:read",
+        "learnings:write",
+        "learnings:delete",
+        "evals:read",
+        "evals:write",
+        "evals:delete",
+        "metrics:read",
         "service_accounts:read",
         "service_accounts:write",
         "service_accounts:delete",

@@ -84,7 +84,7 @@ ixora learnings get <learning_id>
 ixora learnings users
 ```
 
-Members hold `learnings:read` only; `create`, `update`, `delete`, and `delete-user` need an admin. A learning created with `ixora learnings create` (default type `learned_knowledge`) lands in `ai.agno_learnings`, which `search_learnings` does not read, so agents never find it ([ixora#282](https://github.com/ibmi-agi/ixora/issues/282)).
+Members read, create, change, and delete their own learnings. A member's `create` without `--user-id` is stamped with theirs, so it never lands as a shared learning. Shared learnings (no owner), including what agents save to the `ibmi` namespace, are readable by everyone and changed or deleted only by an admin. A learning created with `ixora learnings create` (default type `learned_knowledge`) lands in `ai.agno_learnings`, which `search_learnings` does not read, so agents never find it ([ixora#282](https://github.com/ibmi-agi/ixora/issues/282)).
 
 Directly against the database, from a checkout:
 

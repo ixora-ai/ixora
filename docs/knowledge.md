@@ -51,7 +51,7 @@ Instance: `knowledge/user/knowledge_base.py` → `user_knowledge`.
 
 The base ships empty. There is no seed script; its tables are created on the first upload. The IBM i Knowledge Agent searches it. To give a manifest agent access, set `knowledge: User Documents`.
 
-Uploading needs the `knowledge:write` scope, which only admins hold. An admin's upload is shared, so every user's search finds it.
+Uploading needs the `knowledge:write` scope, which members and admins hold. A member's upload is theirs: their searches, and their agents' runs, find it along with the shared content, and only they or an admin change or delete it. An admin's upload is shared, so every user's search finds it.
 
 ```bash
 ixora knowledge bases                                   # ID, NAME, DB, TABLE

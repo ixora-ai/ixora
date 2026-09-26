@@ -150,7 +150,7 @@ Refusals:
 
 ## Ownership, versions, and wiring
 
-The first apply makes the caller the agent's **owner** (agno's `components.user_id`: the person, or `sa:<name>` for a service account). Only the owner or an admin can apply to it, roll it back, bind its slots, or set its model; anyone else gets 403 `not_agent_owner`. Only an admin can delete (archive) or restore it. Apply writes published versions, so every member can see and run the agent.
+The first apply makes the caller the agent's **owner** (agno's `components.user_id`: the person, or `sa:<name>` for a service account). Only the owner or an admin can apply to it, roll it back, bind its slots, set its model, or delete (archive) it; anyone else gets 403 `not_agent_owner`. Only the owner or an admin can restore it. Apply writes published versions, so every member can see and run the agent.
 
 | Action | Route | CLI |
 |---|---|---|

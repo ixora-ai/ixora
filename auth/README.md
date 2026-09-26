@@ -34,10 +34,18 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
 - `member` holds:
   - `config:read`;
   - read and run on agents, teams and workflows;
+  - `agents:delete`, `components:read`, `components:write` and
+    `components:delete`: they apply agents and archive them. The handlers keep
+    changes (apply, rollback, model, bindings, archive) to the agent's owner
+    or an admin; code-defined and unowned agents are admin-only;
   - their own sessions, memories and schedules (read, write, delete) and
     approvals (read, write);
-  - read on traces, knowledge and learnings;
-  - `components:read` and `components:write` (manifest apply);
+  - read on traces and metrics;
+  - knowledge, learnings and evals: read, write, delete. agno's user
+    isolation keeps writes to the caller's own rows; shared (unowned) rows
+    stay admin-only to change. A member's `POST /learnings` without a
+    `user_id` gets theirs (`auth/caller.py`), so it never creates a shared
+    learning;
   - connections: read, write, delete, and `connections:run` (explore);
   - skills and service accounts: read, write, delete. Every member reads
     every skill; the handlers keep writes to a member's own personal skills,
@@ -48,9 +56,9 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
     admins add, change or remove instance toolkits or reach private addresses
     from a personal one ([docs/toolkits.md](../docs/toolkits.md)).
 
-  Members do not hold agent, team or workflow writes, knowledge or learnings
-  writes, evals, metrics, `registry:read`, `config:write`, `users:*` or
-  `vault:*`.
+  Members do not hold agent, team or workflow writes through agno's routes,
+  team or workflow deletes, `metrics:write`, `registry:read`, `config:write`,
+  `users:*` or `vault:*`.
 
 `config:write` ("administrative writes") guards the model catalog
 (`POST /models`, `DELETE /models/{model}`), the default model

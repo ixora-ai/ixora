@@ -105,6 +105,62 @@ def test_delete_keeps_legacy_tool_scope_dir(client, monkeypatch, tools_dir):
     assert (tool_dir / "tools.yaml").exists()
 
 
+@pytest.fixture
+def as_caller(tools_dir):
+    """A client whose requests carry agno's auth state for ``user_id``: a
+    member under user isolation, or an admin."""
+
+    def build(user_id: str, *, admin: bool = False) -> TestClient:
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def auth_state(request, call_next):
+            request.state.user_id = user_id
+            request.state.scopes = ["agent_os:admin"] if admin else ["agents:delete"]
+            request.state.admin_scope = "agent_os:admin"
+            request.state.user_isolation_enabled = True
+            return await call_next(request)
+
+        app.include_router(router_mod.agents_builder_router)
+        return TestClient(app)
+
+    return build
+
+
+def test_a_member_archives_their_own_agent(as_caller, monkeypatch, bindings):
+    db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": "bob"})
+
+    assert as_caller("bob").delete("/agents/foo").status_code == 204
+    db.delete_component.assert_called_once_with("foo")
+
+
+@pytest.mark.parametrize(
+    ("owner", "detail"),
+    [
+        ("eve", "foo is owned by eve: only its owner or an admin may change it"),
+        (None, "foo is shared (it has no owner): only an admin may change it"),
+    ],
+)
+def test_a_member_cannot_archive_anothers_or_a_shared_agent(
+    as_caller, monkeypatch, bindings, owner, detail
+):
+    db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": owner})
+
+    resp = as_caller("bob").delete("/agents/foo")
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == detail
+    db.delete_component.assert_not_called()
+    bindings.forget_agent.assert_not_called()
+
+
+def test_an_admin_archives_anyones_agent(as_caller, monkeypatch, bindings):
+    db = mock_db(monkeypatch, existing={"component_id": "foo", "user_id": "eve"})
+
+    assert as_caller("admin", admin=True).delete("/agents/foo").status_code == 204
+    db.delete_component.assert_called_once_with("foo")
+
+
 def test_apply_route_is_gone(client):
     resp = client.post("/agents:apply", json={"name": "x"})
     assert resp.status_code in (404, 405)

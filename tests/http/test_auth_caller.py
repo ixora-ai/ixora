@@ -8,6 +8,7 @@ store is an in-memory fake. ``tests/integration/test_principals.py`` and
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -64,6 +65,10 @@ def _routes(app: FastAPI) -> None:
     async def _mint(request: Request) -> dict[str, Any]:
         return {"body": await request.json()}
 
+    @app.post("/learnings")
+    async def _learn(request: Request) -> dict[str, Any]:
+        return {"body": (await request.body()).decode()}
+
     @app.websocket("/workflows/ws")
     async def _ws(websocket: WebSocket) -> None:
         await websocket.accept()
@@ -76,6 +81,14 @@ def _routes(app: FastAPI) -> None:
     for method, path in [
         ("GET", "/registry"),
         ("DELETE", "/components/{component_id}"),
+        ("DELETE", "/agents/{agent_id}"),
+        ("DELETE", "/teams/{team_id}"),
+        ("GET", "/eval-runs"),
+        ("POST", "/eval-runs"),
+        ("GET", "/metrics"),
+        ("POST", "/metrics/refresh"),
+        ("POST", "/knowledge/content"),
+        ("DELETE", "/learnings/{learning_id}"),
         ("POST", "/databases/all/migrate"),
         ("GET", "/secrets"),
         ("GET", "/auth/users"),
@@ -170,9 +183,9 @@ def test_a_member_jwt_resolves_the_person(client: TestClient, store: FakeStore) 
     ("method", "path", "error_id"),
     [
         ("GET", "/registry", None),  # agno refuses: registry:read
-        ("DELETE", "/components/x", None),
+        ("DELETE", "/teams/x", None),  # teams:delete
+        ("POST", "/metrics/refresh", None),  # metrics:write
         ("POST", "/databases/all/migrate", None),
-        ("DELETE", "/agents/x/model", None),  # agents:delete
         ("PATCH", "/teams/x/model", None),  # teams:write
         ("GET", "/secrets", "insufficient_scope"),  # ixora refuses: vault:read
         ("GET", "/auth/users", "insufficient_scope"),
@@ -217,6 +230,25 @@ def test_the_member_bundle_reaches_run_read_and_connection_routes(
     assert explore.status_code == 200
     a2a = client.post("/a2a/agents/a/v1/message:send", headers=headers)
     assert a2a.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("DELETE", "/agents/x"),  # the handler allows only the owner
+        ("DELETE", "/components/x"),  # agno allows only the owner
+        ("GET", "/eval-runs"),
+        ("POST", "/eval-runs"),
+        ("GET", "/metrics"),
+        ("POST", "/knowledge/content"),
+        ("DELETE", "/learnings/x"),
+    ],
+)
+def test_members_reach_their_own_data(
+    client: TestClient, store: FakeStore, method: str, path: str
+) -> None:
+    """agno's user isolation and the handlers keep each to the caller's rows."""
+    assert client.request(method, path, headers=_member(store)).status_code == 200
 
 
 def test_a_revoked_or_expired_sign_in_key_ends_the_session(
@@ -438,6 +470,55 @@ def test_people_mint_and_the_body_reaches_agno(
 
     assert response.status_code == 200
     assert response.json() == {"body": body}
+
+
+# --------------------------------------------------------------------------
+# A member's learning is their own
+# --------------------------------------------------------------------------
+
+
+def _learn(client: TestClient, headers: dict[str, str], body: Any) -> Any:
+    response = client.post("/learnings", headers=headers, json=body)
+    assert response.status_code == 200
+    return json.loads(response.json()["body"])
+
+
+def test_a_members_learning_is_stamped_with_their_id(
+    client: TestClient, store: FakeStore
+) -> None:
+    body = {"learning_type": "learned_knowledge", "namespace": "ibmi"}
+
+    assert _learn(client, _member(store), body) == {**body, "user_id": "bob"}
+
+
+def test_a_service_accounts_learning_is_stamped_with_its_id(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier
+) -> None:
+    headers = _account(store, verifier, "ci", ["learnings:write"])
+
+    assert _learn(client, headers, {"namespace": "ibmi"})["user_id"] == "sa:ci"
+
+
+def test_a_named_user_id_is_left_for_agno_to_check(
+    client: TestClient, store: FakeStore
+) -> None:
+    body = {"namespace": "ibmi", "user_id": "eve"}
+
+    assert _learn(client, _member(store), body) == body
+
+
+def test_an_admins_learning_may_be_shared(client: TestClient, store: FakeStore) -> None:
+    body = {"namespace": "ibmi"}
+
+    assert _learn(client, _admin(store), body) == body
+
+
+def test_a_body_that_is_not_an_object_reaches_agno_unchanged(
+    client: TestClient, store: FakeStore
+) -> None:
+    response = client.post("/learnings", headers=_member(store), content=b"not json")
+
+    assert response.json() == {"body": "not json"}
 
 
 def test_only_people_mint(

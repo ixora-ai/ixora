@@ -13,6 +13,8 @@ middleware then:
   of ixora's own routes, and default-deny for anything no policy covers;
 - guards ``POST /service-accounts``: only people mint, and a name stays with
   its first owner;
+- stamps a non-admin's ``POST /learnings`` with the caller's ``user_id`` when
+  the body names none, so the learning is theirs, never a shared row;
 - sets ``request.state.principal`` and :data:`auth.context.current_principal`.
 
 It never trusts ``request.state.authenticated`` alone, and any database error
@@ -28,6 +30,7 @@ authenticates it in-band.
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 from collections.abc import MutableMapping
 from dataclasses import replace
@@ -41,7 +44,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette._utils import get_route_path
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.asgi import buffered, json_object
 from app.errors import ApiError
@@ -126,6 +129,12 @@ class CallerMiddleware:
                 principal = await self._token_mode(scope, state, policy)
                 if method == "POST" and path.rstrip("/") == "/service-accounts":
                     receive = await self._mint_guard(principal, receive)
+                if (
+                    method == "POST"
+                    and path.rstrip("/") == "/learnings"
+                    and not principal.is_admin
+                ):
+                    receive = await self._own_learning(scope, state, receive)
         except ApiError as refusal:
             logger.warning(
                 "auth_refused error_id=%s method=%s path=%s",
@@ -278,6 +287,35 @@ class CallerMiddleware:
             via=f"{SERVICE_ACCOUNT_PRINCIPAL_PREFIX}{name}",
             credential_id=row.id,
         )
+
+    @staticmethod
+    async def _own_learning(
+        scope: Scope, state: MutableMapping[str, Any], receive: Receive
+    ) -> Receive:
+        """``POST /learnings`` by a non-admin: a body with no ``user_id`` gets
+        the caller's (agno's ``user_id``: the name, or ``sa:<name>``). agno
+        creates a learning without one as shared, which every agent reads and
+        only admins change; agno itself refuses another user's id. Returns the
+        ``receive`` that hands agno the stamped body."""
+        body, replay = await buffered(receive)
+        payload = json_object(body)
+        if payload is None or payload.get("user_id") is not None:
+            return replay
+        payload["user_id"] = state["user_id"]
+        stamped = json.dumps(payload).encode()
+        scope["headers"] = [
+            (key, value) for key, value in scope["headers"] if key != b"content-length"
+        ] + [(b"content-length", str(len(stamped)).encode())]
+        sent = False
+
+        async def stamped_receive() -> Message:
+            nonlocal sent
+            if sent:
+                return await receive()
+            sent = True
+            return {"type": "http.request", "body": stamped, "more_body": False}
+
+        return stamped_receive
 
     async def _mint_guard(self, principal: Principal, receive: Receive) -> Receive:
         """``POST /service-accounts``: only people mint, and never a name that

@@ -611,10 +611,9 @@ def test_the_model_is_named_or_null(client: TestClient, body: dict) -> None:
 def test_there_is_no_delete_route(
     client: TestClient, wiring: _Wiring, callers: Callers
 ) -> None:
-    """Clearing is ``{"model": null}``: agno maps ``DELETE /agents/*`` to
-    ``agents:delete``, which only admins hold."""
+    """Clearing is ``{"model": null}``: there is no ``DELETE`` route."""
     wiring.overrides["order-holds"] = "openai:gpt-x"
-    assert client.delete("/agents/order-holds/model").status_code == 403
+    assert client.delete("/agents/order-holds/model").status_code == 405
     _call_as(client, callers, ADMIN)
     assert client.delete("/agents/order-holds/model").status_code == 405
     assert wiring.overrides == {"order-holds": "openai:gpt-x"}

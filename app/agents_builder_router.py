@@ -6,7 +6,8 @@ The two builder routes agno's native ``/components`` surface does not cover:
 
 - ``DELETE /agents/{id}`` — archive a DB-backed agent (agno disables every
   schedule aimed at it in the same transaction) and forget its bindings, so
-  the connections they held can be removed.
+  the connections they held can be removed. Only its owner or an admin may
+  (:func:`runtime.agents.require_owner`, 403 ``not_agent_owner``).
 - ``GET /toolsets`` / ``GET /toolsets/{name}`` — the curated IBM i toolset
   catalog manifests validate against; one toolset carries each tool's SQL
   ``statement``, so choosing a toolset over a custom tool rests on the SQL.
@@ -24,18 +25,28 @@ import logging
 from typing import Any
 
 from agno.db.base import ComponentDependencyError
-from fastapi import APIRouter, HTTPException, Path
+from agno.os.middleware.user_scope import get_scoped_user_id
+from fastapi import APIRouter, HTTPException, Path, Request
 
+from app.errors import ApiError
 from app.manifest.guard import forget_bindings
 from db import get_postgres_db
+from runtime.agents import NotAgentOwner, require_owner
 
 logger = logging.getLogger(__name__)
 
 agents_builder_router = APIRouter(tags=["agents-builder"])
 
 
-def _delete_agent_sync(component_id: str) -> None:
+def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     db = get_postgres_db()
+    existing = db.get_component(component_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Agent '{component_id}' not found")
+    try:
+        require_owner(component_id, existing.get("user_id"), scoped_user_id)
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from exc
     # Archive (agno 3.0 ``DELETE /components/{id}`` semantics), never hard
     # delete: the cascade disables every schedule aimed at the agent, and
     # agno's enable route refuses to re-arm them only while the archived row
@@ -57,11 +68,14 @@ def _delete_agent_sync(component_id: str) -> None:
 
 @agents_builder_router.delete("/agents/{component_id}", status_code=204)
 async def delete_agent(
+    request: Request,
     component_id: str = Path(description="Agent / component id"),
 ) -> None:
     """Archive a DB-backed agent and forget its bindings (restore via
-    ``POST /components/{id}/restore``, then bind again)."""
-    await asyncio.to_thread(_delete_agent_sync, component_id)
+    ``POST /components/{id}/restore``, then bind again). Owner or admin only."""
+    await asyncio.to_thread(
+        _delete_agent_sync, component_id, get_scoped_user_id(request)
+    )
 
 
 def _list_toolsets_sync() -> list[dict[str, Any]]:

@@ -75,7 +75,7 @@ def test_delete_archives_and_blocks_schedule_reenable_until_restore(
 ) -> None:
     cid, schedule_id = scheduled_agent
 
-    _delete_agent_sync(cid)
+    _delete_agent_sync(cid, None)
 
     # Archived, not gone: the id stays reserved and the plain read hides it.
     assert builder_db.get_component(cid) is None
@@ -96,7 +96,7 @@ def test_delete_archives_and_blocks_schedule_reenable_until_restore(
 
     # A second delete is a 404, exactly like agno's own route.
     with pytest.raises(HTTPException) as excinfo:
-        _delete_agent_sync(cid)
+        _delete_agent_sync(cid, None)
     assert excinfo.value.status_code == 404
 
     # Restore lifts the refusal, so the schedule can be re-enabled again.
