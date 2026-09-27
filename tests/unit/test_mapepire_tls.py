@@ -210,6 +210,42 @@ async def test_pool_opens_jobs_through_the_pin(
     assert len(tls_daemon.upgrades) == 1
 
 
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_the_proxy_environment_is_ignored(
+    tls_daemon: Daemon,
+    self_signed: SelfSigned,
+    monkeypatch: pytest.MonkeyPatch,
+    pinned: bool,
+) -> None:
+    """A proxy that refuses CONNECT to the daemon port, as Squid does for any
+    port but 443, must not stand between sign-on and a daemon the certificate
+    probe reached directly."""
+    contacted: list[bool] = []
+
+    async def refuse(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        contacted.append(True)
+        writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    proxy = await asyncio.start_server(refuse, "127.0.0.1", 0)
+    proxy_url = f"http://127.0.0.1:{proxy.sockets[0].getsockname()[1]}"
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, proxy_url)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    try:
+        await fetch_certificate("127.0.0.1", tls_daemon.port)
+        server = _server(tls_daemon, self_signed.pin if pinned else None)
+        async with MapepireConnection(server) as conn:
+            assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
+    finally:
+        proxy.close()
+    assert contacted == []
+
+
 async def test_without_a_pin_verification_follows_ignore_unauthorized(
     tls_daemon: Daemon,
 ) -> None:

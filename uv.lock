@@ -87,7 +87,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "slack-sdk" },
     { name = "sqlalchemy" },
-    { name = "websockets", specifier = ">=14" },
+    { name = "websockets", specifier = ">=15" },
 ]
 provides-extras = ["dev"]
 

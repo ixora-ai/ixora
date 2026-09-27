@@ -35,8 +35,9 @@ dependencies = [
   "pydantic-settings",
   "python-dotenv",
   # IBM i execution: the in-process Mapepire wire client (mapepire/) needs the
-  # asyncio implementation and InvalidStatus, both websockets >= 14.
-  "websockets>=14",
+  # asyncio implementation, InvalidStatus and the connect() proxy option
+  # (websockets >= 15).
+  "websockets>=15",
   # Vault (AES-256-GCM)
   "cryptography",
   "httpx",

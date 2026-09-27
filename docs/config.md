@@ -155,6 +155,8 @@ ixora models add deepseek:deepseek-chat
 
 The API opens IBM i jobs itself over Mapepire. No host, user or password is configured here: each tool call runs on a stored connection with that connection's JDBC options (default `access=read call`, the read-only floor). See [agent-runtime/README.md](agent-runtime/README.md).
 
+Mapepire connects directly and ignores `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: the API must reach each IBM i's Mapepire port (default 8076) without a proxy. The certificate probe and the sign-on take the same path.
+
 Read by `config/tools.py`.
 
 | Variable | Default | Description |

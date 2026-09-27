@@ -298,6 +298,10 @@ class MapepireConnection:
                 ssl=self._server.ssl_context(),
                 open_timeout=self._open_timeout,
                 max_size=MAX_MESSAGE_BYTES,
+                # Direct, like fetch_certificate: HTTP(S)_PROXY is for HTTP
+                # egress, and a proxy that refuses CONNECT to the daemon port
+                # would fail sign-on after the certificate probe succeeded.
+                proxy=None,
                 create_connection=(
                     _pinned_connection(self._server.host, self._server.port, pin)
                     if pin
