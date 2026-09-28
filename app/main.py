@@ -19,6 +19,7 @@ from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.caller import CallerMiddleware
 from config import settings
+from knowledge.guard import KnowledgeUrlGuardMiddleware
 from runtime.guard import RunGuardMiddleware
 
 # ============================================================================
@@ -35,10 +36,12 @@ base_app = ixora_base_app()
 # Starlette LIFO: the last middleware added runs first. get_app() then adds
 # agno's own outside these, so the order, outermost first, is: MCP routing →
 # trailing slash → agno auth (credential, agno's route scopes) → CORS → caller
-# (principal, ixora's route scopes) → definition guard → run guard → routes.
+# (principal, ixora's route scopes) → knowledge URL guard → definition guard →
+# run guard → routes.
 # With CORS_ORIGINS=* restore_wildcard_cors moves CORS outermost.
 base_app.add_middleware(RunGuardMiddleware)
 base_app.add_middleware(DefinitionGuardMiddleware)
+base_app.add_middleware(KnowledgeUrlGuardMiddleware)
 base_app.add_middleware(CallerMiddleware)
 add_cors(base_app, settings.runtime.cors_origins)
 
@@ -61,6 +64,8 @@ agent_os, _deployment = create_agent_os(
 )
 
 app = agent_os.get_app()
+# The knowledge bases agno serves, for the knowledge URL guard.
+app.state.knowledge = agent_os.knowledge_instances
 
 # get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
 restore_wildcard_cors(app, settings.runtime.cors_origins)

@@ -19,6 +19,7 @@ from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.caller import CallerMiddleware
 from config import settings
+from knowledge.guard import KnowledgeUrlGuardMiddleware
 from runtime.guard import RunGuardMiddleware
 
 multi_config_path = settings.runtime.instances_config
@@ -58,11 +59,12 @@ for spec in multi_config.instances:
     # so a client drives one instance through one base URL. Every instance
     # shares the one database principals, the vault, connections, and wiring
     # live in.
-    # Starlette LIFO, as in app.main: caller → definition guard → run guard,
-    # inside the instance's agno AuthMiddleware.
+    # Starlette LIFO, as in app.main: caller → knowledge URL guard →
+    # definition guard → run guard, inside the instance's agno AuthMiddleware.
     base_app = ixora_base_app()
     base_app.add_middleware(RunGuardMiddleware)
     base_app.add_middleware(DefinitionGuardMiddleware)
+    base_app.add_middleware(KnowledgeUrlGuardMiddleware)
     base_app.add_middleware(CallerMiddleware)
     agent_os, deployment = create_agent_os(
         name=spec.name,
@@ -74,6 +76,7 @@ for spec in multi_config.instances:
         base_app=base_app,
     )
     mounted_app = agent_os.get_app()
+    mounted_app.state.knowledge = agent_os.knowledge_instances
     # Add ixora's model catalog routes (GET, POST and DELETE /models) and the
     # team model-override PATCH route — per mounted instance, spliced in ahead
     # of each instance's root MCP Mount.
