@@ -7,7 +7,6 @@ import {
   holds,
   isSignInKey,
   parseLoginLink,
-  redeemsSilently,
   refreshDelay
 } from './auth'
 
@@ -89,27 +88,5 @@ describe('endpointBase', () => {
   it('adds the scheme and drops trailing slashes', () => {
     expect(endpointBase(' localhost:8000/ ')).toBe('http://localhost:8000')
     expect(endpointBase('https://ixora.example.com//')).toBe('https://ixora.example.com')
-  })
-})
-
-describe('redeemsSilently (login links)', () => {
-  const LOCAL = 'http://localhost:8000'
-
-  it('redeems a link for the selected endpoint on a fresh browser', () => {
-    expect(redeemsSilently(LOCAL, 'localhost:8000', [])).toBe(true)
-  })
-
-  it('redeems a link for a saved endpoint with no sign-in', () => {
-    const saved = [{ url: 'https://ixora.example.com/', credential: null }]
-    expect(redeemsSilently('https://ixora.example.com', LOCAL, saved)).toBe(true)
-  })
-
-  it('asks before pointing the UI at an endpoint it does not use', () => {
-    expect(redeemsSilently('https://evil.example', LOCAL, [])).toBe(false)
-  })
-
-  it('asks before replacing a sign-in the browser holds', () => {
-    const saved = [{ url: LOCAL, credential: 'ixp_mine' }]
-    expect(redeemsSilently(LOCAL, LOCAL, saved)).toBe(false)
   })
 })

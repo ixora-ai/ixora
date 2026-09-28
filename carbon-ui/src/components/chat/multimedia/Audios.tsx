@@ -1,4 +1,6 @@
 import type { AudioData, ResponseAudio } from '@/types/os'
+import { mediaSource } from '@/lib/inlineMedia'
+import MediaLink from './MediaLink'
 
 /** Props for the Audios multimedia component */
 interface AudiosProps {
@@ -18,7 +20,9 @@ interface AudiosProps {
  * - `AudioData` — uses `item.url` directly
  * - `ResponseAudio` — constructs a base64 data URI from `base64_audio` + `mime_type`
  *
- * Items where no valid source can be determined are silently skipped.
+ * Only inline data plays in place; an http(s) URL renders as a link
+ * (`mediaSource`). Items where no valid source can be determined are
+ * silently skipped.
  * Returns `null` if all items are empty or the array itself is empty.
  */
 const Audios = ({ audio }: AudiosProps) => {
@@ -33,6 +37,9 @@ const Audios = ({ audio }: AudiosProps) => {
               ? `data:${item.mime_type};base64,${item.base64_audio}`
               : undefined
         if (!src) return null
+        const source = mediaSource(src)
+        if (source === 'link') return <MediaLink key={i} url={src} label={`Audio ${i + 1}`} />
+        if (!source) return null
         return (
           <audio
             key={i}

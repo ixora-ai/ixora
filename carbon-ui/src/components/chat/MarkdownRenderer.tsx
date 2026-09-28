@@ -2,10 +2,9 @@
 
 import { type FC } from 'react'
 import ReactMarkdown from 'react-markdown'
-import rehypeRaw from 'rehype-raw'
-import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import CodeBlock from './CodeBlock'
+import { rehypePlugins } from './markdownPlugins'
 
 /**
  * Preprocesses markdown to prevent a set of common false-positive formatting
@@ -127,6 +126,8 @@ interface MarkdownRendererProps {
  * - `remark-gfm` — GitHub Flavored Markdown (tables, strikethrough, task lists)
  * - `rehype-raw` — allows raw HTML pass-through
  * - `rehype-sanitize` — strips dangerous HTML to prevent XSS
+ * - images rendered as links, so agent output loads no remote resource
+ *   on its own (`markdownPlugins.ts`)
  *
  * All element overrides use **Carbon CSS design tokens** (`--cds-*`) for colours
  * and backgrounds so the output automatically adapts to the active light/dark theme.
@@ -148,7 +149,7 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
     return (
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw, rehypeSanitize]}
+        rehypePlugins={rehypePlugins}
         components={{
           p: ({ children }) => <span>{children}</span>,
           code: ({ children }) => (
@@ -183,7 +184,7 @@ const MarkdownRenderer: FC<MarkdownRendererProps> = ({
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw, rehypeSanitize]}
+        rehypePlugins={rehypePlugins}
         components={{
           h1: ({ children }) => (
             <h1
