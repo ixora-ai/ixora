@@ -22,12 +22,11 @@ from __future__ import annotations
 import logging
 
 from sqlalchemy import text
-from sqlalchemy.engine import make_url
 
 from agents.config import SKILLS_DIR
 from auth.bootstrap import bootstrap_auth
-from config import settings
 from db.engine import get_engine
+from db.url import refuse_default_db_password
 from db.migrate import migrate_databases
 from skills import get_skills_store
 from vault import check_vault_on_boot
@@ -51,22 +50,6 @@ def warn_without_openai() -> None:
         "No openai model provider: knowledge search and learned knowledge need "
         "it for embeddings. Add it with: ixora models providers add openai"
     )
-
-
-# The dev stack's old default password; refused outside RUNTIME_ENV=dev.
-DEV_DB_PASSWORD = "ai"
-
-
-def refuse_default_db_password() -> None:
-    """Refuse to boot on the database password ``ai`` unless ``RUNTIME_ENV=dev``."""
-    if settings.runtime.runtime_env == "dev":
-        return
-    if make_url(settings.database.url).password == DEV_DB_PASSWORD:
-        raise RuntimeError(
-            f"The database password is {DEV_DB_PASSWORD!r}, the old dev default. "
-            "Set a strong DB_PASS (and change it in Postgres), or RUNTIME_ENV=dev "
-            "for local development."
-        )
 
 
 def boot() -> None:
