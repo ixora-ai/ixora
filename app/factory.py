@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import sys
+import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -26,6 +29,7 @@ from db import get_postgres_db
 from registry import create_registry
 from runtime.agents import register_code_components
 from runtime.models import get_model_wiring, poll_default_model, sync_default_model
+from vault import redact
 
 logger = logging.getLogger(__name__)
 
@@ -99,11 +103,16 @@ _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
 
 
 class _ExtraFormatter(logging.Formatter):
-    """``LEVEL logger: message``, then each ``extra`` field as ``key=value``."""
+    """``LEVEL logger: message``, then each ``extra`` field as ``key=value``.
+
+    The log-record factory (:mod:`vault.redact`) masks the message, but the
+    ``extra`` fields are set on the record after it: they are masked here,
+    where they are printed.
+    """
 
     def format(self, record: logging.LogRecord) -> str:
         extra = "".join(
-            f" {key}={value!r}"
+            f" {key}={redact.redact(repr(value))}"
             for key, value in vars(record).items()
             if key not in _RECORD_ATTRIBUTES
         )
@@ -113,14 +122,42 @@ class _ExtraFormatter(logging.Formatter):
 _IXORA_HANDLER = logging.StreamHandler()
 _IXORA_HANDLER.setFormatter(_ExtraFormatter("%(levelname)s %(name)s: %(message)s"))
 
+# Uncaught exceptions go through logging, so the record factory masks them;
+# Python's default hooks write them to stderr directly.
+_UNCAUGHT = logging.getLogger("uncaught")
+
+
+def _sys_excepthook(exc_type: type[BaseException], exc: BaseException, tb: Any) -> None:
+    _UNCAUGHT.critical("uncaught exception", exc_info=(exc_type, exc, tb))
+
+
+def _threading_excepthook(args: threading.ExceptHookArgs) -> None:
+    thread = args.thread.name if args.thread is not None else "?"
+    _UNCAUGHT.error("uncaught exception in thread %s", thread, exc_info=args.exc_value)
+
+
+def _unraisablehook(unraisable: Any) -> None:
+    _UNCAUGHT.error(
+        "%s: %r",
+        unraisable.err_msg or "Exception ignored in",
+        unraisable.object,
+        exc_info=unraisable.exc_value,
+    )
+
 
 def configure_logging(level: str | None = None) -> None:
-    """Set Agno, third-party, and ixora log levels, and print ixora's own lines.
+    """Set Agno, third-party, and ixora log levels, print ixora's own lines,
+    and mask secrets in every record (:mod:`vault.redact`), uncaught
+    exceptions included.
 
     Args:
         level: Log level name (DEBUG/INFO/WARNING/ERROR).
                Defaults to the LOG_LEVEL env var, then INFO.
     """
+    redact.install()
+    sys.excepthook = _sys_excepthook
+    threading.excepthook = _threading_excepthook
+    sys.unraisablehook = _unraisablehook
     lvl = (level if level is not None else settings.runtime.log_level).upper()
     set_agno_level = _AGNO_LEVEL_SETTERS.get(lvl, set_log_level_to_info)
 
@@ -130,6 +167,9 @@ def configure_logging(level: str | None = None) -> None:
     py_level = getattr(logging, lvl if lvl != "WARN" else "WARNING", logging.INFO)
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
         logging.getLogger(name).setLevel(py_level)
+    # At DEBUG, websockets logs each handshake's headers: the Mapepire
+    # upgrade's carry ``Authorization: Basic <user:password>``.
+    logging.getLogger("websockets").setLevel(max(py_level, logging.WARNING))
     for name in _IXORA_LOGGERS:
         ixora_logger = logging.getLogger(name)
         ixora_logger.setLevel(py_level)
@@ -138,6 +178,27 @@ def configure_logging(level: str | None = None) -> None:
 
 # Apply on import so logging is configured before agents load
 configure_logging()
+
+
+def register_env_secrets() -> None:
+    """Mask the secrets the environment holds: every provider key variable
+    (built-in, custom and ``IXORA_ENDPOINTS``), the database password and the
+    integration keys. The vault registers its own values as it uses them."""
+    from providers import kinds
+
+    names = {
+        *(name for names in kinds.KEY_VARIABLES.values() for name in names),
+        *(p.key_variable for p in kinds.custom_providers().values()),
+        *(e.api_key_var for e in settings.models.endpoints.values() if e.api_key_var),
+    }
+    values = [os.environ.get(name, "") for name in names]
+    values.append(settings.database.password)
+    for secret in (settings.tools.slack_token, settings.tools.parallel_api_key):
+        if secret is not None:
+            values.append(secret.get_secret_value())
+    for value in values:
+        if value.strip():
+            redact.register(value.strip())
 
 
 def ixora_base_app() -> FastAPI:
@@ -219,6 +280,7 @@ def create_agent_os(
                   Used to add ixora's routes and middleware (the caller middleware
                   and the guards) inside agno's.
     """
+    register_env_secrets()
     try:
         deployment = load_deployment(deployment_config_path)
     except PackConfigError as exc:

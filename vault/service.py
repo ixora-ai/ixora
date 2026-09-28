@@ -202,7 +202,7 @@ class Vault:
                 via=via,
                 outcome="ok",
             )
-        redact.register(plaintext)
+        redact.register(plaintext, owner=row_id)
         return SecretRef(row_id, owner_id, kind, name, bound_, created_at, updated_at)
 
     def reveal(
@@ -265,7 +265,7 @@ class Vault:
                 "were changed outside ixora, or it was sealed with another key"
             )
         value = plaintext.decode()
-        redact.register(value)
+        redact.register(value, owner=secret_id)
         return SecretStr(value)
 
     def delete(
@@ -291,6 +291,7 @@ class Vault:
             )
         if not deleted:
             raise SecretNotFound(f"Secret {secret_id} not found")
+        redact.forget(secret_id)
 
     def rotate(self, *, actor: str | None = None, via: str | None = None) -> int:
         """Re-encrypt under the active key every secret sealed with another key.

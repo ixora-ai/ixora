@@ -84,6 +84,21 @@ Postgres + pgvector holds all persistent state:
 
 The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.py`; the engine and sessions are in `db/`.
 
+### Redaction
+
+agno stores a run's input, messages, tool arguments and results, and each trace span (`AGNO_TRACING`, on by default) verbatim. One module, `vault/redact.py`, masks secrets as `********` in everything the process stores or logs. It masks:
+
+- **Known values.** Every value the vault stores or reveals, the Basic-auth value of each revealed connection password, the environment's provider keys (`KEY_VARIABLES`, custom providers, `IXORA_ENDPOINTS` key variables), `DB_PASS`, `SLACK_TOKEN` and `PARALLEL_API_KEY`, and each value passed to a tool parameter marked `sensitive: true`. Values under 4 characters are not masked. Deleting a vault secret stops masking its values.
+- **Password syntax.** CL password keywords (`PASSWORD(…)`, `PWD(…)`, `CURPWD`, `NEWPWD`, `OLDPWD`, any `…PWD` or `…PASSWORD`, quoted or not), the positional password of `CRTUSRPRF` and `CHGUSRPRF`, SQL `SET ENCRYPTION PASSWORD`, every string literal in an `ENCRYPT_*` or `DECRYPT_*` call, and `PASSWORD => '…'` arguments such as `QSYS2.CHANGE_USER_PROFILE`'s. Special values (`*NONE`), CL variables (`&PW`) and host variables are kept.
+
+Where it applies:
+
+- **Sessions, runs, spans and offloaded tool results.** The main database is a `db.redacted.RedactingPostgresDb`; its write methods mask what agno stores. A pending, running or paused run is stored unmasked, because the job queue and the confirmation step read it back to carry on; its final save masks it. The model and the caller still see the unmasked text during the run.
+- **Learnings** (the learnings table and the learned-knowledge base) are shared across users. They are masked with `skills.secret_scan.redact` (credential shapes and password syntax), not with the vault's values, so a stored learning never tells a member whether a guess is another user's secret.
+- **Logs.** A log-record factory masks every record's message, traceback and stack text, for every logger, `agno` included. `app.factory` also masks `extra` fields where it prints them, and sends uncaught exceptions (main thread, other threads, unraisable) through logging. The `websockets` logger stays at `WARNING`: at `DEBUG` it logs the Mapepire upgrade's `Authorization` header.
+
+Redaction is a safety net, not a guarantee: a password in free text, with no syntax around it and not known to the process, is stored as typed.
+
 ### Boot migration
 
 `db/migrate.py:migrate_databases()` runs from `app/main.py` and `app/multi_main.py` before the first `create_agent_os()`. AgentOS creates its tables on construction, and an agno 3.0 `PostgresDb` refuses to open a table still in the 2.x shape. It covers what agno does not:
