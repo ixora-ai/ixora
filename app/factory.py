@@ -7,7 +7,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agno.os import AgentOS
 from agno.os.config import AuthorizationConfig, MCPConfig
@@ -42,16 +42,19 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Bring up and tear down every backend in the context registry.
 
     Concurrent ``asetup``/``aclose`` with ``return_exceptions=True`` so a
     single stuck backend never blocks the others. Backends own their own
     error logging; this layer only enforces the gather semantics.
 
-    Also runs the poller that applies a default model another process stored.
+    Also runs the poller that applies a default model another process stored,
+    and, with ``IXORA_LOOPBACK_PORT`` set, the plain-HTTP loopback listener
+    (:mod:`app.loopback`).
     """
     from agents.utils.context import context_registry
+    from app.loopback import loopback_listener
     from mapepire import close_all_pools, start_sweeper
 
     backends = context_registry.backends()
@@ -62,7 +65,8 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     sweeper = start_sweeper()
     default_poller = asyncio.create_task(poll_default_model())
     try:
-        yield
+        async with loopback_listener(app):
+            yield
     finally:
         default_poller.cancel()
         sweeper.cancel()
@@ -88,9 +92,9 @@ _AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
 # ixora's own log lines that nothing else prints: uvicorn configures only its
 # loggers, and the root logger has no handler, so INFO records are dropped.
 # They include ``ibmi.explore`` (every explore request, refusals included),
-# ``ibmi.invoke`` (every IBM i tool call), and the Mapepire jobs each pool
-# opens and closes.
-_IXORA_LOGGERS = ("connections", "agents.tools.ibmi", "mapepire")
+# ``ibmi.invoke`` (every IBM i tool call), the Mapepire jobs each pool opens
+# and closes, and ``auth``'s sign-ins, user changes and refusals.
+_IXORA_LOGGERS = ("connections", "agents.tools.ibmi", "mapepire", "auth")
 # A LogRecord's own attributes; any other attribute came from ``extra=``.
 _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
     "message",
@@ -197,6 +201,33 @@ def authorization_config() -> AuthorizationConfig:
         user_isolation=True,
         excluded_route_paths=list(PUBLIC_PATHS),
     )
+
+
+def require_credential_for_dev_paths(app: FastAPI) -> None:
+    """Outside ``RUNTIME_ENV=dev``, in token mode: take agno's API description
+    and ``/info`` (:data:`auth.scopes.DEV_PUBLIC_PATHS`) out of the exclusions
+    of the app's agno ``AuthMiddleware``, so they need a credential. agno adds
+    them to every exclusion list it builds; call this after ``get_app()``.
+    """
+    from agno.os.middleware.jwt import AuthMiddleware
+
+    from auth.scopes import DEV_PUBLIC_PATHS
+
+    if settings.runtime.runtime_env == "dev" or settings.auth.mode != "token":
+        return
+    found = False
+    for middleware in app.user_middleware:
+        excluded = cast(
+            "list[str] | None", middleware.kwargs.get("excluded_route_paths")
+        )
+        if middleware.cls is AuthMiddleware and excluded is not None:
+            middleware.kwargs["excluded_route_paths"] = [
+                path for path in excluded if path not in DEV_PUBLIC_PATHS
+            ]
+            found = True
+    if not found:
+        raise RuntimeError("agno's AuthMiddleware has no exclusion list to narrow")
+    app.middleware_stack = None
 
 
 def create_agent_os(

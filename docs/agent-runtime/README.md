@@ -85,6 +85,7 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 - Any later apply, and a rollback (`POST /agents/{id}/versions/{v}/current`), is refused to anyone but the owner or an admin (`403 not_agent_owner`), as agno's own component routes do. An unowned stored agent is admin-only to change. Every caller holding the route scope still sees and runs the agent.
 - `PUT /agents/{id}/model` (`ixora agents set-model`) sets the agent's default model, or clears it with `{"model": null}` (`--clear`). Only the owner or an admin may; code agents are admin-only.
 - `POST /agents/{id}/runs` takes an optional form field `model`: a catalog model for that one run (`ixora agents run <id> '…' --model <provider:id>`). A model outside the catalog is refused with `400 model_not_in_catalog`; one that cannot be built, `400 model_unavailable`. It changes only that run's copy of the agent.
+- `POST /eval-runs` with `model_id` and `model_provider` runs the eval on `<provider>:<model_id>` (lowercased, as agno builds it), which must be in the catalog too (`400 model_not_in_catalog`).
 
 Model resolution order: [config.md](../config.md#model-selection).
 

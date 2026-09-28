@@ -53,6 +53,8 @@ The base ships empty. There is no seed script; its tables are created on the fir
 
 Uploading needs the `knowledge:write` scope, which members and admins hold. A member's upload is theirs: their searches, and their agents' runs, find it along with the shared content, and only they or an admin change or delete it. An admin's upload is shared, so every user's search finds it.
 
+The API fetches a URL upload (the `url` field, one URL or a JSON list) itself, and fetches it again on `POST /knowledge/content/{id}/refresh`. For a member, every such URL must be `https` and resolve only to public addresses, never this stack's services; otherwise the request is refused with `400 knowledge_url_refused` (`knowledge/guard.py`). Admins are not restricted. The check covers the URLs a request names, not the redirects or the pages of a sitemap that agno then follows.
+
 ```bash
 ixora knowledge bases                                   # ID, NAME, DB, TABLE
 ixora knowledge upload ./onboarding.pdf --name 'Onboarding Guide' --knowledge-id <id>

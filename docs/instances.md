@@ -29,12 +29,12 @@ Each instance is mounted at its `mount_path`. The repo ships one:
 
 An instance serves agno's routes and ixora's own routes under its mount, for example `/full/agents` and `/full/connections`. A client uses the mount as its base URL.
 
-The parent app adds three routes that need no credential:
+The parent app adds three routes:
 
 | Route | Returns |
 |---|---|
-| `GET /healthz` | `{"status": "ok", "instances_count": <n>}`. The compose healthcheck uses it |
-| `GET /instances` | Each instance's ID, name, mount path, selection file, and resolved packs and components |
+| `GET /healthz` | `{"status": "ok", "instances_count": <n>}`, without a credential. The compose healthcheck uses it |
+| `GET /instances` | Each instance's ID, name, mount path, selection file, and resolved packs and components. In token mode it needs a person's access JWT (`Authorization: Bearer`, from `POST <mount>/auth/token`); service-account tokens get 401 |
 | `GET /` | A redirect to the default instance's mount, when `default_instance` is set and `redirect_root_to_default` is true |
 
 ## Configuration file
@@ -65,7 +65,7 @@ Each instance:
 ## Auth and shared state
 
 - Each instance has its own agno `AuthMiddleware`, `CallerMiddleware`, and run and definition guards. Route policies match paths relative to the mount, so one policy covers every instance.
-- The parent app has CORS only; `/healthz`, `/instances` and `/` answer without a credential.
+- The parent app has CORS only; `/healthz` and `/` answer without a credential, and `/instances` checks a person's access JWT itself. The parent's `/docs` and `/openapi.json` exist only with `RUNTIME_ENV=dev`.
 - A revoked service account is refused at once on the instance that revoked it, and within agno's 30-second verifier cache on the others.
 - All instances share the database: principals, the vault, connections, bindings, sessions, memory and knowledge. Instances are routing boundaries, not tenants.
 - `app.multi_main` never starts the schedule poller (`IXORA_SCHEDULER` applies to `app.main` only).

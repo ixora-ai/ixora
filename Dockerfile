@@ -42,10 +42,12 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 ARG IXORA_VERSION=dev
 LABEL org.opencontainers.image.version=${IXORA_VERSION}
 
+# AGNO_TELEMETRY: agno reports nothing about runs to agno's servers.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app \
-    IXORA_VERSION=${IXORA_VERSION}
+    IXORA_VERSION=${IXORA_VERSION} \
+    AGNO_TELEMETRY=false
 
 ARG USER=app
 ARG APP_DIR=/app

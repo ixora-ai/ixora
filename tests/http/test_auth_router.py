@@ -7,6 +7,8 @@ passwords, cascades) and the same routes against Postgres.
 
 from __future__ import annotations
 
+from threading import BoundedSemaphore
+
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -324,6 +326,53 @@ def test_ten_failed_passwords_lock_the_name(
     assert other.status_code == 401  # another name is not locked
 
 
+def test_the_lockout_holds_only_for_the_failing_client(
+    app: FastAPI, client: TestClient, service: FakeService
+) -> None:
+    """Wrong passwords from one address cannot lock the name out elsewhere."""
+    service.person("bob")
+    for _ in range(10):
+        client.post("/auth/login", json={"name": "bob", "password": "wrong" * 3})
+    assert (
+        client.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+    ).status_code == 429
+
+    elsewhere = TestClient(app, client=("203.0.113.7", 50000))
+    response = elsewhere.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+
+    assert response.status_code == 200
+
+
+def test_password_checks_run_a_few_at_a_time(
+    client: TestClient, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service.person("bob")
+    busy = BoundedSemaphore(1)
+    busy.acquire()  # every slot is taken
+    monkeypatch.setattr(router_mod, "_password_checks", busy)
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_WAIT", 0.01)
+
+    response = client.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+
+    assert (response.status_code, response.json()["error_id"]) == (429, "rate_limited")
+    assert service.calls == []  # the password was never checked
+
+
+def test_a_reset_code_evicts_the_service_accounts_it_revoked(
+    client: TestClient,
+    service: FakeService,
+    verifier: FakeVerifier,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed = SignedIn("bob", "member", "ixp_new", uuid4(), None, [("ci", "hash-ci")])
+    monkeypatch.setattr(service, "redeem", lambda *a, **k: signed)
+
+    response = client.post("/auth/login", json={"code": "ixc_x", "password": PASSWORD})
+
+    assert response.status_code == 200
+    assert verifier.invalidated == ["hash-ci"]
+
+
 def test_public_routes_are_rate_limited_per_client(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -469,7 +518,7 @@ def test_me_in_none_mode_is_the_local_admin(
     app.include_router(router_mod.auth_router)
     app.add_middleware(caller.CallerMiddleware)
 
-    body = TestClient(app).get("/auth/me").json()
+    body = TestClient(app, base_url="http://localhost").get("/auth/me").json()
 
     assert body["user_id"] == "local"
     assert (body["kind"], body["role"], body["scopes"]) == (

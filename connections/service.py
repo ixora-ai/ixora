@@ -107,7 +107,8 @@ class SignOnFailed(ConnectionsError):
 
 
 class ConnectionNotOwned(ConnectionsError):
-    """Only the owner may use a connection as their default or to explore (HTTP 403)."""
+    """Only the owner may change a connection, use it as their default, or
+    explore with it (HTTP 403)."""
 
 
 class OwnerDisabled(ConnectionsError):
@@ -684,12 +685,18 @@ class ConnectionsService:
     ) -> Connection:
         """Change the stored password, JDBC options, or pinned certificate.
 
-        The stored password must still decrypt, and the new settings sign on
-        before they are stored. Every change alters how jobs are opened, so it
-        bumps ``credential_version`` (the pool key) and closes the pool of the
-        old version.
+        Only the owner may, admins included: a new pin decides where the
+        stored password is sent, and the options loosen what the owner's
+        bindings run with. The stored password must still decrypt, and the new
+        settings sign on before they are stored. Every change alters how jobs
+        are opened, so it bumps ``credential_version`` (the pool key) and
+        closes the pool of the old version.
         """
         row = self._find(owner, ref)
+        if row.owner_id != owner.id:
+            raise ConnectionNotOwned(
+                f"Connection '{ref}' belongs to {row.owner}; only its owner changes it"
+            )
         jdbc_options = merged_options(row.options, options, unset_options)
         pin = (
             row.tls_fingerprint

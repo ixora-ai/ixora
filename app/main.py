@@ -13,12 +13,17 @@ from pathlib import Path
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app._boot import boot
-from app.cors import add_cors, restore_wildcard_cors
-from app.factory import create_agent_os, ixora_base_app
+from app.cors import add_cors, restore_cors
+from app.factory import (
+    create_agent_os,
+    ixora_base_app,
+    require_credential_for_dev_paths,
+)
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.caller import CallerMiddleware
 from config import settings
+from knowledge.guard import KnowledgeUrlGuardMiddleware
 from runtime.guard import RunGuardMiddleware
 
 # ============================================================================
@@ -35,10 +40,12 @@ base_app = ixora_base_app()
 # Starlette LIFO: the last middleware added runs first. get_app() then adds
 # agno's own outside these, so the order, outermost first, is: MCP routing →
 # trailing slash → agno auth (credential, agno's route scopes) → CORS → caller
-# (principal, ixora's route scopes) → definition guard → run guard → routes.
-# With CORS_ORIGINS=* restore_wildcard_cors moves CORS outermost.
+# (principal, ixora's route scopes) → knowledge URL guard → definition guard →
+# run guard → routes.
+# With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost.
 base_app.add_middleware(RunGuardMiddleware)
 base_app.add_middleware(DefinitionGuardMiddleware)
+base_app.add_middleware(KnowledgeUrlGuardMiddleware)
 base_app.add_middleware(CallerMiddleware)
 add_cors(base_app, settings.runtime.cors_origins)
 
@@ -61,9 +68,14 @@ agent_os, _deployment = create_agent_os(
 )
 
 app = agent_os.get_app()
+# The knowledge bases agno serves, for the knowledge URL guard.
+app.state.knowledge = agent_os.knowledge_instances
+# /docs, /openapi.json and /info are public only with RUNTIME_ENV=dev.
+require_credential_for_dev_paths(app)
 
-# get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
-restore_wildcard_cors(app, settings.runtime.cors_origins)
+# get_app() rebuilt the CORS middleware: put wildcard (dropped) or none mode's
+# loopback origins (merged with agno's) back.
+restore_cors(app, settings.runtime.cors_origins)
 
 # Add ixora's model catalog routes (GET, POST and DELETE /models) and the team
 # model-override PATCH route, spliced in ahead of the root MCP Mount.

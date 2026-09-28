@@ -59,6 +59,7 @@ from auth.principals import (
     _refuse_last_admin,
     _status,
 )
+from auth.audit import record
 from config import settings
 from db.session import get_postgres_db
 from vault import Vault, VaultError, VaultUnavailable, get_vault
@@ -148,6 +149,17 @@ def remove_user(
             removal = _remove(tx, name, actor, dry_run=dry_run, vault=vault)
             if dry_run:
                 raise _Rollback(removal)
+            record(
+                tx,
+                "user.remove",
+                actor=actor.name,
+                via=actor.via,
+                target=name,
+                detail={
+                    "service_accounts": removal.service_accounts,
+                    "rows": removal.rows,
+                },
+            )
     except _Rollback as done:
         return done.removal
     return removal

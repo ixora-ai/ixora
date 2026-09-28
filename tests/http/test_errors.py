@@ -70,7 +70,11 @@ def client(
     # The general handler answers *and* Starlette re-raises the exception so
     # the server can log it; the client must not turn that re-raise into a
     # test failure.
-    return TestClient(build_app(extra_routes=_routes), raise_server_exceptions=False)
+    return TestClient(
+        build_app(extra_routes=_routes),
+        base_url="http://localhost",
+        raise_server_exceptions=False,
+    )
 
 
 def test_agno_http_exception_keeps_error_identity(client: TestClient) -> None:

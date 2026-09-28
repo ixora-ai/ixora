@@ -6,19 +6,26 @@ Each instance can have its own deployment selection while sharing storage.
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import RedirectResponse
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app._boot import boot
 from app.cors import add_cors
-from app.factory import _context_provider_lifespan, create_agent_os, ixora_base_app
+from app.factory import (
+    _context_provider_lifespan,
+    create_agent_os,
+    ixora_base_app,
+    require_credential_for_dev_paths,
+)
 from app.instances import InstancesConfigError, load_multi_instance_config
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.caller import CallerMiddleware
+from auth.dependencies import person_access_token
 from config import settings
+from knowledge.guard import KnowledgeUrlGuardMiddleware
 from runtime.guard import RunGuardMiddleware
 
 multi_config_path = settings.runtime.instances_config
@@ -32,17 +39,23 @@ except InstancesConfigError as exc:
 # Starlette never runs a mounted app's lifespan, so the parent runs the
 # process-wide one: context providers, the Mapepire sweeper and the
 # default-model poller.
+_dev = settings.runtime.runtime_env == "dev"
 app = FastAPI(
     title="Ixora Multi-Instance AgentOS",
     version=settings.runtime.version,
     description="Parent app that mounts multiple AgentOS instances.",
     lifespan=_context_provider_lifespan,
+    # The parent's own API description is public only with RUNTIME_ENV=dev.
+    docs_url="/docs" if _dev else None,
+    redoc_url="/redoc" if _dev else None,
+    openapi_url="/openapi.json" if _dev else None,
 )
 
-# The parent app keeps only CORS: /healthz, /instances and / answer without a
-# credential. Auth lives on each mounted instance (below), inside its own agno
-# AuthMiddleware, so revoking a service account can take up to agno's 30 s
-# verifier cache to reach the other mounts.
+# The parent app keeps only CORS: /healthz and / answer without a credential,
+# and /instances checks a person's access token itself (person_access_token). Auth
+# lives on each mounted instance (below), inside its own agno AuthMiddleware,
+# so revoking a service account can take up to agno's 30 s verifier cache to
+# reach the other mounts.
 add_cors(app, settings.runtime.cors_origins)
 
 # Boot: schema → vault → auth → builtin skills (instance secrets were exported
@@ -58,11 +71,12 @@ for spec in multi_config.instances:
     # so a client drives one instance through one base URL. Every instance
     # shares the one database principals, the vault, connections, and wiring
     # live in.
-    # Starlette LIFO, as in app.main: caller → definition guard → run guard,
-    # inside the instance's agno AuthMiddleware.
+    # Starlette LIFO, as in app.main: caller → knowledge URL guard →
+    # definition guard → run guard, inside the instance's agno AuthMiddleware.
     base_app = ixora_base_app()
     base_app.add_middleware(RunGuardMiddleware)
     base_app.add_middleware(DefinitionGuardMiddleware)
+    base_app.add_middleware(KnowledgeUrlGuardMiddleware)
     base_app.add_middleware(CallerMiddleware)
     agent_os, deployment = create_agent_os(
         name=spec.name,
@@ -74,6 +88,8 @@ for spec in multi_config.instances:
         base_app=base_app,
     )
     mounted_app = agent_os.get_app()
+    mounted_app.state.knowledge = agent_os.knowledge_instances
+    require_credential_for_dev_paths(mounted_app)
     # Add ixora's model catalog routes (GET, POST and DELETE /models) and the
     # team model-override PATCH route — per mounted instance, spliced in ahead
     # of each instance's root MCP Mount.
@@ -102,7 +118,7 @@ def healthz() -> dict[str, object]:
     }
 
 
-@app.get("/instances")
+@app.get("/instances", dependencies=[Depends(person_access_token)])
 def list_instances() -> dict[str, object]:
     return {
         "config_path": str(multi_config.source_path),

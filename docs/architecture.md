@@ -146,7 +146,7 @@ oc exec deploy/<api-deployment> -- python -m db.migrate --check
 ## Authentication
 
 - **`IXORA_AUTH=token`** (default). People sign in with a password or a one-time code and receive a sign-in key (`ixp_…`). They exchange it at `POST /auth/token` for a 15-minute HS256 access JWT. Machines use agno service-account tokens (`agno_pat_…`), minted by a person and acting for that person on IBM i. `AgentOS(authorization=True)` verifies both, with signing keys derived from the vault keyring, and enforces agno's route scopes with user isolation on.
-- **`IXORA_AUTH=none`** (local development only). Every request runs as the built-in admin `local`.
+- **`IXORA_AUTH=none`** (local development only: `RUNTIME_ENV=dev`, and requests from this machine only). Every request runs as the built-in admin `local`.
 
 The first admin: a stack installed by the ixora CLI registers the admin's bootstrap sign-in key by its SHA-256 (`IXORA_ADMIN_TOKEN_SHA256`). Anywhere else, run `python -m auth invite <name> --role admin` in the API container.
 
@@ -154,13 +154,14 @@ Middleware, outermost first:
 
 ```text
 MCPRouting → TrailingSlash → agno AuthMiddleware → CORS → CallerMiddleware
-  → DefinitionGuard → RunGuard → routes
+  → KnowledgeUrlGuard → DefinitionGuard → RunGuard → routes
 ```
 
 - agno's `AuthMiddleware` verifies the credential and checks agno's route scopes.
 - `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, and guards `POST /service-accounts` (only people mint, and a name stays with its first owner).
-- `restore_wildcard_cors` moves CORS outermost when `CORS_ORIGINS=*`.
-- Under `app/multi_main.py`, the caller middleware and both guards sit on each mounted instance. The parent app keeps only CORS.
+- `restore_cors` moves CORS outermost when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
+- `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`).
+- Under `app/multi_main.py`, the caller middleware and the guards sit on each mounted instance. The parent app keeps only CORS; its `/instances` needs a person's access token.
 
 IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`). A principal's default connection (their first, or the one set with `ixora connections default <name>`) fills unbound slots of code-defined agents and of agents they applied, for them only, and any slot whose binding allows override. Refusals:
 

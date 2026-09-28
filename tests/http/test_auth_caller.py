@@ -17,9 +17,10 @@ from uuid import UUID, uuid4
 
 import pytest
 from agno.db.schemas.service_accounts import ServiceAccount
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
+from starlette.websockets import WebSocketDisconnect
 
 import auth.caller as caller
 from auth import issuer
@@ -64,6 +65,11 @@ def _routes(app: FastAPI) -> None:
     @app.post("/service-accounts")
     async def _mint(request: Request) -> dict[str, Any]:
         return {"body": await request.json()}
+
+    @app.delete("/service-accounts/{account_id}", status_code=204)
+    def _revoke(account_id: str) -> None:
+        if account_id == "unknown":
+            raise HTTPException(404)
 
     @app.post("/learnings")
     async def _learn(request: Request) -> dict[str, Any]:
@@ -470,6 +476,64 @@ def test_people_mint_and_the_body_reaches_agno(
 
     assert response.status_code == 200
     assert response.json() == {"body": body}
+    assert store.events == [("service_account.mint", "sa:ci-nightly", None)]
+
+
+@pytest.mark.parametrize(
+    "lifetime",
+    [
+        {"never_expires": True},
+        {"never_expires": "true"},
+        {"expires_in_days": 91},
+        {"expires_in_days": "365"},
+        {"expires_in_days": 30, "never_expires": 1},
+    ],
+)
+def test_a_members_account_expires_within_90_days(
+    client: TestClient, store: FakeStore, lifetime: dict[str, Any]
+) -> None:
+    body = {"name": "ci", **lifetime}
+
+    response = client.post("/service-accounts", headers=_member(store), json=body)
+
+    assert response.status_code == 403
+    assert response.json()["error_id"] == "service_account_lifetime"
+    assert store.events == []
+
+
+@pytest.mark.parametrize(
+    ("headers", "lifetime"),
+    [
+        (_member, {"expires_in_days": 90, "never_expires": False}),
+        (_member, {}),
+        (_admin, {"never_expires": True}),
+        (_admin, {"expires_in_days": 3650}),
+    ],
+)
+def test_lifetimes_within_the_cap_and_any_for_admins(
+    client: TestClient,
+    store: FakeStore,
+    headers: Callable[[FakeStore], dict[str, str]],
+    lifetime: dict[str, Any],
+) -> None:
+    response = client.post(
+        "/service-accounts", headers=headers(store), json={"name": "ci", **lifetime}
+    )
+
+    assert response.status_code == 200
+
+
+def test_a_revoke_agno_accepts_is_recorded(
+    client: TestClient, store: FakeStore
+) -> None:
+    headers = _member(store)
+
+    assert client.delete("/service-accounts/sa-1", headers=headers).status_code == 204
+    assert (
+        client.delete("/service-accounts/unknown", headers=headers).status_code == 404
+    )
+
+    assert store.events == [("service_account.revoke", None, "sa-1")]
 
 
 # --------------------------------------------------------------------------
@@ -627,9 +691,13 @@ def test_public_paths_need_no_credential(client: TestClient) -> None:
     assert client.post("/auth/login").status_code == 200
 
 
-def test_websockets_pass_through_to_agnos_in_band_auth(client: TestClient) -> None:
-    with client.websocket_connect("/workflows/ws") as ws:
-        assert ws.receive_json() == {"principal": False}
+def test_token_mode_refuses_websockets(client: TestClient) -> None:
+    """agno checks a WebSocket's credential once; no ixora client uses one."""
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with client.websocket_connect("/workflows/ws"):
+            pass
+
+    assert closed.value.code == 1008
 
 
 def test_scopes_apply_mount_relative_under_a_mount(
@@ -659,7 +727,7 @@ def test_none_mode_runs_as_the_local_admin(
     monkeypatch.setenv("IXORA_AUTH", "none")
     app = build_app(_routes)
     app.state.internal_service_token = INTERNAL
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://localhost:8000")
 
     body = client.get("/auth/me").json()
     assert (body["name"], body["is_admin"], body["user_id"]) == ("local", True, None)
@@ -688,9 +756,74 @@ def test_none_mode_refuses_the_credential_routes(
     path: str,
 ) -> None:
     monkeypatch.setenv("IXORA_AUTH", "none")
-    response = TestClient(build_app(_routes)).request(method, path)
+    client = TestClient(build_app(_routes), base_url="http://localhost")
+    response = client.request(method, path)
 
     assert (response.status_code, response.json()["error_id"]) == (409, "auth_disabled")
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Host": "localhost:8000"},
+        {"Host": "127.0.0.1"},
+        {"Host": "[::1]:8000"},
+        {"Host": "LOCALHOST:8000", "Origin": "http://localhost:3000"},
+        {"Host": "127.0.0.1:8000", "Origin": "https://127.0.0.1"},
+        {"Host": "localhost", "Origin": "http://[::1]:13000"},
+    ],
+)
+def test_none_mode_serves_this_machine(
+    monkeypatch: pytest.MonkeyPatch,
+    build_app: Callable[..., FastAPI],
+    headers: dict[str, str],
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    response = TestClient(build_app(_routes)).get("/auth/me", headers=headers)
+
+    assert response.json()["name"] == "local"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        # DNS rebinding: a name that resolves to this machine.
+        {"Host": "evil.example:8000"},
+        {"Host": "agentos-api:8000"},
+        {"Host": "192.168.1.20:8000"},
+        {"Host": "localhost.evil.example"},
+        # A page elsewhere posting to localhost.
+        {"Host": "localhost:8000", "Origin": "https://evil.example"},
+        {"Host": "localhost:8000", "Origin": "http://localhost.evil.example"},
+        {"Host": "localhost:8000", "Origin": "null"},
+    ],
+)
+def test_none_mode_refuses_other_hosts_and_origins(
+    monkeypatch: pytest.MonkeyPatch,
+    build_app: Callable[..., FastAPI],
+    headers: dict[str, str],
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    response = TestClient(build_app(_routes)).get(
+        "/test-only/unmapped", headers=headers
+    )
+
+    assert (response.status_code, response.json()["error_id"]) == (403, "loopback_only")
+
+
+def test_none_mode_websockets_serve_this_machine_only(
+    monkeypatch: pytest.MonkeyPatch, build_app: Callable[..., FastAPI]
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    client = TestClient(build_app(_routes))
+    local = {"Host": "localhost:8000"}
+
+    with client.websocket_connect("/workflows/ws", headers=local) as ws:
+        assert ws.receive_json() == {"principal": False}
+    for headers in ({"Host": "evil.example"}, {**local, "Origin": "https://x.example"}):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/workflows/ws", headers=headers):
+                pass
 
 
 @pytest.mark.parametrize("name", ["JWT_VERIFICATION_KEY", "JWT_JWKS_FILE"])

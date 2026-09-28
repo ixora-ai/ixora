@@ -176,7 +176,8 @@ Read by `config/features.py` at startup. A change needs a container restart.
 | Variable | Default | Description |
 |---|---|---|
 | `IXORA_SCHEDULER` | `false` | Starts the schedule poller so schedules fire. `app.main` only; `app.multi_main` never starts it. A CLI stack defaults it to `true`. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
-| `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls to run a due schedule. Must be the internal uvicorn port, not a published port. Read by `config/runtime.py` |
+| `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000`, or `http://127.0.0.1:<IXORA_LOOPBACK_PORT>` when that is set | URL the poller calls, with agno's internal service token, to run a due schedule. Must be a loopback URL (`127.0.0.1`, `localhost` or `[::1]`; the boot refuses any other) at the internal uvicorn port, not a published port. Read by `config/runtime.py` |
+| `IXORA_LOOPBACK_PORT` | unset | When set, the API also serves plain HTTP on `127.0.0.1:<port>` (a second listener of the same app, `app/loopback.py`), and the scheduler calls it. Set it when the main listener serves TLS (uvicorn `--ssl-certfile`), which the scheduler's loopback call cannot use. Read by `config/runtime.py` |
 | `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main`. Under `app.multi_main`, set `a2a_interface` per instance in `instances.yaml` instead |
 | `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (external MCP servers, [toolkits.md](toolkits.md)) and get 403 `member_toolkits_disabled`; only admins add toolkits. Instance toolkits and members' existing personal ones keep working |
@@ -188,9 +189,9 @@ See [auth/README.md](../auth/README.md). Read by `config/auth.py`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_AUTH` | `token` | `token`: every request needs an access JWT or a service-account token, except the public paths. `none`: local development only; every request runs as the built-in admin `local` |
+| `IXORA_AUTH` | `token` | `token`: every request needs an access JWT or a service-account token, except the public paths. `none`: local development only, and the boot refuses it without `RUNTIME_ENV=dev`; every request from this machine (a `localhost` `Host` and, if any, a `localhost` `Origin`) runs as the built-in admin `local`, and any other is `403 loopback_only`. See [auth/README.md](../auth/README.md#modes) |
 | `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters) of the admin's bootstrap sign-in key, registered at boot for principal `admin`. The ixora CLI sets it. Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container |
-| `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token` and `/auth/logout`. Kept in memory and reset on restart: abuse prevention, not a security guarantee |
+| `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token` and `/auth/logout`. Kept in memory and reset on restart: abuse prevention, not a security guarantee. Separately, 10 failed passwords for a name from one client IP lock that name out from that IP for 15 minutes, and at most 4 password checks run at once |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Read by uvicorn: proxy addresses it trusts for client IPs. Set it behind a proxy or route so the rate limit sees real clients |
 
 In token mode the boot refuses `JWT_VERIFICATION_KEY` and `JWT_JWKS_FILE`: agno would trust any key they name. `OS_SECURITY_KEY` is ignored. The vault refuses all three as instance-secret names. The JWT signing keys are derived from the vault key file.
@@ -205,14 +206,14 @@ Stored connection passwords and instance secrets are AES-256-GCM encrypted in Po
 
 ## Database
 
-Read by `config/database.py`. The defaults match the compose `agentos-db` service.
+Read by `config/database.py`. The user and database defaults match the compose `agentos-db` service; the password has no default, and compose refuses to start without `DB_PASS`.
 
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | unset | Full connection string. Overrides the `DB_*` variables. `postgres://` and `postgresql://` are rewritten to `postgresql+psycopg://` |
 | `DB_DRIVER` | `postgresql+psycopg` | SQLAlchemy driver |
 | `DB_USER` | `ai` | Postgres user |
-| `DB_PASS` | `ai` | Postgres password |
+| `DB_PASS` | unset | Postgres password. Outside `RUNTIME_ENV=dev` the boot refuses `ai`, the old dev default, also inside `DATABASE_URL` |
 | `DB_HOST` | `localhost` | Postgres host. Compose and the CLI set `agentos-db` |
 | `DB_PORT` | `5432` | Postgres port |
 | `DB_DATABASE` | `ai` | Database name. A CLI stack uses `ai_<instance-id>` per instance unless `IXORA_DB_ISOLATION=shared` |
@@ -234,9 +235,9 @@ Read by `config/runtime.py` unless a row says otherwise.
 
 | Variable | Default | Description |
 |---|---|---|
-| `LOG_LEVEL` | `INFO` | Level for agno, uvicorn, httpx and ixora's own loggers (`connections`, `agents.tools.ibmi`, `mapepire`) |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins; `app.main` adds agno's default origins, `app.multi_main` does not |
-| `RUNTIME_ENV` | `prd` | `dev` turns on reload for `python -m app.multi_main`. Compose starts uvicorn directly, so there it has no effect; use `UVICORN_RELOAD` |
+| `LOG_LEVEL` | `INFO` | Level for agno, uvicorn, httpx and ixora's own loggers (`connections`, `agents.tools.ibmi`, `mapepire`, `auth`) |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins; `app.main` adds agno's default origins, `app.multi_main` does not. Ignored under `IXORA_AUTH=none`, which allows only `http(s)://localhost`, `127.0.0.1` and `[::1]` origins |
+| `RUNTIME_ENV` | `prd` | `dev` (compose sets it): allows `IXORA_AUTH=none` and the database password `ai`, makes `/docs`, `/redoc`, `/openapi.json` and `/info` public (elsewhere they need a credential), and turns on reload for `python -m app.multi_main`. Compose starts uvicorn directly, so reload there is `UVICORN_RELOAD` |
 | `PORT` | `8000` | Port for `python -m app.multi_main` |
 | `IXORA_VERSION` | `dev` | The image's release, baked in by the `IXORA_VERSION` build-arg. `GET /info` reports it as `os_version` |
 | `IXORA_MCP_ALLOWED_HOSTS` | `agentos-api` | Comma-separated hosts `/mcp` answers to; `localhost`, `127.0.0.1` and `[::1]` are always allowed, and `*.example.com` matches subdomains. Any other `Host` gets `400 invalid_host` (agno's DNS-rebinding guard). Add the name remote MCP clients or a reverse proxy use |
@@ -248,7 +249,7 @@ Read by `config/runtime.py` unless a row says otherwise.
 | `WATCHFILES_POLL_DELAY_MS` | `300` | Read by the reload watcher. Raise it to cut the CPU cost of polling |
 | `PRINT_ENV_ON_LOAD` | `false` | Read by `scripts/entrypoint.sh`. `true` prints the container environment at boot. Values of names containing `KEY`, `TOKEN`, `PASS`, `SECRET` or `URL` print as `********`. Off by default because container logs reach more people than `.env` |
 
-Compose also sets `AGNO_DEBUG=True` for the repo stack.
+Compose and the image set `AGNO_TELEMETRY=false`: agno sends nothing to its servers. `AGNO_DEBUG=true` (read by agno, off unless set in `.env`) logs every prompt, tool call and result, so never set it with real data.
 
 ## Integrations
 

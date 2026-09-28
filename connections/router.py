@@ -1,8 +1,10 @@
 """``/connections`` routes: stored IBM i sign-ons.
 
 Every route needs a principal. Members see and change their own connections;
-admins also reach others' as ``<owner>/<name>`` and list everyone's with
-``?all=true``. Passwords go in and never come out.
+admins also reach others' as ``<owner>/<name>`` (to read, check and remove
+them) and list everyone's with ``?all=true``. Only the owner changes a
+connection (``PATCH``), admins included: another owner's is
+``connection_not_owned`` (403). Passwords go in and never come out.
 
 ``/connections:default`` reads (``GET``), sets (``PUT {"connection": ref}``),
 and clears (``DELETE``) the caller's own default connection; the first
