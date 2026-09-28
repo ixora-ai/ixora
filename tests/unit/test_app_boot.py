@@ -68,6 +68,35 @@ def test_boot_runs_every_step_in_order_under_the_lock(
     ]
 
 
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"DB_PASS": "ai"},
+        {"DATABASE_URL": "postgresql://ai:ai@db:5432/ai"},
+    ],
+)
+def test_the_dev_database_password_is_refused_outside_dev(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(RuntimeError, match="old dev default"):
+        boot_module.refuse_default_db_password()
+
+
+@pytest.mark.parametrize(
+    ("password", "runtime_env"), [("ai", "dev"), ("s3cret-pass", "prd"), ("", "prd")]
+)
+def test_other_passwords_and_dev_boot(
+    monkeypatch: pytest.MonkeyPatch, password: str, runtime_env: str
+) -> None:
+    monkeypatch.setenv("DB_PASS", password)
+    monkeypatch.setenv("RUNTIME_ENV", runtime_env)
+
+    boot_module.refuse_default_db_password()
+
+
 _OPENAI_WARNING = (
     "No openai model provider: knowledge search and learned knowledge need it "
     "for embeddings. Add it with: ixora models providers add openai"

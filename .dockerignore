@@ -4,9 +4,11 @@
 
 # --- Secrets & credentials (never ship these) ---
 secrets/
-.env
-.envrc
+.env*
+!example.env*
 *.pem
+*.key
+*.vault.key
 .ibmi/
 config.yaml
 token.json

@@ -10,8 +10,8 @@
 # Auth: IXORA_AUTH=token (default) needs a credential on every request.
 # Invite the first admin inside the API container:
 #   docker compose exec agentos-api python -m auth invite <name> --role admin
-# and redeem the printed code with `ixora instances add … --invite <code>`,
-# or set IXORA_AUTH=none in .env for single-developer local work.
+# and redeem the printed code with `ixora instances add … --invite <code>`.
+# DB_PASS must be set in .env (there is no default password).
 # The vault key is generated on first boot at /data/ixora-vault.key (the
 # agentos-data volume); back it up — stored passwords need it.
 #
@@ -33,13 +33,14 @@ services:
     image: ${IXORA_DB_IMAGE:-agnohq/pgvector:18}
     container_name: agentos-db
     restart: unless-stopped
+    # Loopback only: write access to this database is admin access.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     environment:
       POSTGRES_USER: ${DB_USER:-ai}
-      POSTGRES_PASSWORD: ${DB_PASS:-ai}
+      POSTGRES_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
       POSTGRES_DB: ${DB_DATABASE:-ai}
     networks:
       - agentos
@@ -59,7 +60,7 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - .:/app
       - agentos-data:/data
@@ -73,7 +74,7 @@ services:
     environment:
       DATA_DIR: /data
       RUNTIME_ENV: dev
-      AGNO_DEBUG: "True"
+      AGNO_TELEMETRY: "false"
       # Hot reload, off by default: set UVICORN_RELOAD=1 in .env. uvicorn's
       # CLI reads it as a boolean (1/true/yes on; 0/false/no off; anything
       # else refuses to boot). Off because uvicorn's reload supervisor never
@@ -94,7 +95,7 @@ services:
       DB_HOST: agentos-db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ai}
-      DB_PASS: ${DB_PASS:-ai}
+      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
       DB_DATABASE: ${DB_DATABASE:-ai}
       WAIT_FOR_DB: "True"
       # Opt-in boot-time env dump (secret-like values masked) — docs/config.md.
@@ -153,7 +154,7 @@ services:
     restart: unless-stopped
     profiles: ["multi"]
     ports:
-      - "8100:8100"
+      - "127.0.0.1:8100:8100"
     volumes:
       - .:/app
       - agentos-data:/data
@@ -162,7 +163,7 @@ services:
     environment:
       DATA_DIR: /data
       RUNTIME_ENV: dev
-      AGNO_DEBUG: "True"
+      AGNO_TELEMETRY: "false"
       UVICORN_RELOAD: ${UVICORN_RELOAD:-false}
       WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-${UVICORN_RELOAD:+true}}
       IXORA_AUTH: ${IXORA_AUTH:-token}
@@ -172,7 +173,7 @@ services:
       DB_HOST: agentos-db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ai}
-      DB_PASS: ${DB_PASS:-ai}
+      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
       DB_DATABASE: ${DB_DATABASE:-ai}
       WAIT_FOR_DB: "True"
       # Opt-in boot-time env dump (secret-like values masked) — docs/config.md.
@@ -207,8 +208,8 @@ services:
     restart: unless-stopped
     profiles: ["rag"]
     ports:
-      - "9200:9200"
-      - "9600:9600"
+      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:9600:9600"
     environment:
       - discovery.type=single-node
       - bootstrap.memory_lock=true
@@ -274,7 +275,7 @@ services:
     restart: unless-stopped
     profiles: ["rag"]
     ports:
-      - "8003:8000"
+      - "127.0.0.1:8003:8000"
     environment:
       - OPENSEARCH_HOST=opensearch
       - OPENSEARCH_PORT=9200

@@ -205,14 +205,14 @@ Stored connection passwords and instance secrets are AES-256-GCM encrypted in Po
 
 ## Database
 
-Read by `config/database.py`. The defaults match the compose `agentos-db` service.
+Read by `config/database.py`. The user and database defaults match the compose `agentos-db` service; the password has no default, and compose refuses to start without `DB_PASS`.
 
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | unset | Full connection string. Overrides the `DB_*` variables. `postgres://` and `postgresql://` are rewritten to `postgresql+psycopg://` |
 | `DB_DRIVER` | `postgresql+psycopg` | SQLAlchemy driver |
 | `DB_USER` | `ai` | Postgres user |
-| `DB_PASS` | `ai` | Postgres password |
+| `DB_PASS` | unset | Postgres password. Outside `RUNTIME_ENV=dev` the boot refuses `ai`, the old dev default, also inside `DATABASE_URL` |
 | `DB_HOST` | `localhost` | Postgres host. Compose and the CLI set `agentos-db` |
 | `DB_PORT` | `5432` | Postgres port |
 | `DB_DATABASE` | `ai` | Database name. A CLI stack uses `ai_<instance-id>` per instance unless `IXORA_DB_ISOLATION=shared` |
@@ -248,7 +248,7 @@ Read by `config/runtime.py` unless a row says otherwise.
 | `WATCHFILES_POLL_DELAY_MS` | `300` | Read by the reload watcher. Raise it to cut the CPU cost of polling |
 | `PRINT_ENV_ON_LOAD` | `false` | Read by `scripts/entrypoint.sh`. `true` prints the container environment at boot. Values of names containing `KEY`, `TOKEN`, `PASS`, `SECRET` or `URL` print as `********`. Off by default because container logs reach more people than `.env` |
 
-Compose also sets `AGNO_DEBUG=True` for the repo stack.
+Compose and the image set `AGNO_TELEMETRY=false`: agno sends nothing to its servers. `AGNO_DEBUG=true` (read by agno, off unless set in `.env`) logs every prompt, tool call and result, so never set it with real data.
 
 ## Integrations
 
