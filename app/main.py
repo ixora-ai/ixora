@@ -14,7 +14,11 @@ import app._startup as _startup  # noqa: F401  # Early-boot patches and log conf
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app._boot import boot
 from app.cors import add_cors, restore_wildcard_cors
-from app.factory import create_agent_os, ixora_base_app
+from app.factory import (
+    create_agent_os,
+    ixora_base_app,
+    require_credential_for_dev_paths,
+)
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.caller import CallerMiddleware
@@ -66,6 +70,8 @@ agent_os, _deployment = create_agent_os(
 app = agent_os.get_app()
 # The knowledge bases agno serves, for the knowledge URL guard.
 app.state.knowledge = agent_os.knowledge_instances
+# /docs, /openapi.json and /info are public only with RUNTIME_ENV=dev.
+require_credential_for_dev_paths(app)
 
 # get_app() rebuilt the CORS middleware and dropped "*" — put wildcard back.
 restore_wildcard_cors(app, settings.runtime.cors_origins)
