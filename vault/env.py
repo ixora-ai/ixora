@@ -6,11 +6,16 @@ before settings are read, and sets ``os.environ[name]`` for each one whose
 variable is unset or empty — an explicit environment value always wins. A
 change therefore applies on the next restart.
 
-Names that configure ixora itself or its database (``IXORA_*``, ``DB_*``,
-``DATABASE_*``) are refused: a stored secret must not be able to switch off
-authentication or redirect the database on the next restart. So are the names
-agno reads as authentication keys (``JWT_VERIFICATION_KEY``, ``JWT_JWKS_FILE``,
-``OS_SECURITY_KEY``): a planted key would let its holder sign in as anyone.
+Names that configure ixora itself are refused: a stored secret must not be
+able to switch off authentication, widen CORS, or redirect the database on the
+next restart. That is every variable a ``config/*.py`` setting reads, except
+the credentials among them (``SecretStr`` settings such as ``SLACK_TOKEN`` and
+``PARALLEL_API_KEY``, which is what instance secrets are for), and the prefixes
+``IXORA_``, ``DB_``, ``DATABASE_`` (ixora and its database), ``AGNO_`` (agno's
+own switches, such as its debug log and telemetry), ``LD_`` and ``PYTHON``
+(how processes load code). So are the names agno reads as authentication keys
+(``JWT_VERIFICATION_KEY``, ``JWT_JWKS_FILE``, ``OS_SECURITY_KEY``): a planted
+key would let its holder sign in as anyone.
 
 Model provider settings (the keys and URLs the model SDKs read, and each
 custom provider's key variable, see :func:`providers.kinds.provider_settings`)
@@ -25,6 +30,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+from functools import cache
+from typing import Any, get_args
+
+from pydantic import SecretStr
 
 import config
 from db.engine import get_engine
@@ -38,10 +47,25 @@ logger = logging.getLogger(__name__)
 INSTANCE_ENV = "instance.env"
 
 _NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
-_RESERVED_PREFIXES = ("IXORA_", "DB_", "DATABASE_")
+_RESERVED_PREFIXES = ("IXORA_", "DB_", "DATABASE_", "AGNO_", "LD_", "PYTHON")
 _RESERVED_NAMES = frozenset(
     {"JWT_VERIFICATION_KEY", "JWT_JWKS_FILE", "OS_SECURITY_KEY"}
 )
+
+
+def _credential(annotation: Any) -> bool:
+    return annotation is SecretStr or SecretStr in get_args(annotation)
+
+
+@cache
+def config_settings() -> frozenset[str]:
+    """The variables ``config/*.py`` reads, except credentials (``SecretStr``)."""
+    return frozenset(
+        field.alias.upper()
+        for section in config.Settings.model_fields.values()
+        for field in section.annotation.model_fields.values()  # type: ignore[union-attr]
+        if field.alias and not _credential(field.annotation)
+    )
 
 
 def validate_env_name(name: str) -> None:
@@ -51,7 +75,11 @@ def validate_env_name(name: str) -> None:
             f"Invalid secret name {name!r}: use an environment variable name "
             "(A-Z, 0-9, _; starting with a letter; 2-64 characters)"
         )
-    if name.startswith(_RESERVED_PREFIXES) or name in _RESERVED_NAMES:
+    if (
+        name.startswith(_RESERVED_PREFIXES)
+        or name in _RESERVED_NAMES
+        or name in config_settings()
+    ):
         raise ValueError(
             f"{name} configures ixora itself and cannot be an instance secret"
         )

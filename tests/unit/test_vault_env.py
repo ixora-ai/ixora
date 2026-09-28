@@ -131,6 +131,36 @@ def test_names_that_configure_ixora_are_reserved(name: str) -> None:
         env.validate_env_name(name)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Every setting config/*.py reads, whatever its prefix.
+        "AUTH_RATE_LIMIT",
+        "CORS_ORIGINS",
+        "A2A_INTERFACE",
+        "RUNTIME_ENV",
+        "DATA_DIR",
+        "LOG_LEVEL",
+        "IAASSIST_DEPLOYMENT_CONFIG",
+        "RAG_API_URL",
+        "MCP_TOOL_TIMEOUT_SECONDS",
+        # agno's own switches, and how processes load code.
+        "AGNO_DEBUG",
+        "AGNO_TELEMETRY",
+        "LD_PRELOAD",
+        "PYTHONPATH",
+    ],
+)
+def test_every_setting_ixora_reads_is_reserved(name: str) -> None:
+    with pytest.raises(ValueError, match="configures ixora"):
+        env.validate_env_name(name)
+
+
+@pytest.mark.parametrize("name", ["SLACK_TOKEN", "PARALLEL_API_KEY", "EXA_API_KEY"])
+def test_credentials_and_integration_keys_are_allowed(name: str) -> None:
+    env.validate_env_name(name)
+
+
 def test_unset_and_empty_variables_are_exported(
     stored: Stored, monkeypatch: pytest.MonkeyPatch
 ) -> None:
