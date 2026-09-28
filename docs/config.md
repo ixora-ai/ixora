@@ -115,7 +115,7 @@ A model provider is a named sign-on to a model API. Its name is the model-ID pre
 | a [custom provider](#custom-providers): `deepseek`, `xai`, `together`, ... | custom | agno's URL for the provider | required |
 | any other allowed name | openai-compatible | its `base_url` (include `/v1`) | optional |
 
-A provider comes from one of two places.
+A provider comes from one of two places. Use stored providers: the key is sealed in the vault, masked in logs and stored runs, and changed with no restart. An environment provider's key sits in plain text in `.env`, the container environment and anything that prints it.
 
 **Stored providers.** An admin adds one with `ixora models providers add <name>` (`POST /model-providers`). The API sends one request with the key to list the provider's models, and stores the provider only when the key is accepted. The key is sealed in the vault. `update` changes the key or URL, and agents use the change on their next model call, with no restart. See [agent-runtime/README.md](agent-runtime/README.md#model-providers-and-the-catalog).
 
