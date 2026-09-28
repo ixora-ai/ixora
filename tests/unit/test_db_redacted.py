@@ -23,6 +23,7 @@ from db.redacted import RedactingPostgresDb
 
 CL = "CHGUSRPRF USRPRF(JOE) PASSWORD(Hunter22)"
 SQL = "SET ENCRYPTION PASSWORD = 'Hunter33'"
+TOKEN = "sk-ant-" + "a" * 30
 
 Calls = dict[str, tuple[Any, ...]]
 
@@ -40,6 +41,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
         "upsert_tool_result",
         "create_span",
         "create_spans",
+        "upsert_learning",
+        "update_learning",
     ):
 
         def record(self: Any, *args: Any, _name: str = name, **kwargs: Any) -> None:
@@ -157,3 +160,16 @@ def test_spans_and_tool_results_are_masked(
     assert _clean(calls["create_span"][0])
     assert _clean(calls["create_spans"][0])
     assert _clean(calls["upsert_tool_result"][0])
+
+
+def test_learnings_are_masked_with_the_scan(
+    db: RedactingPostgresDb, calls: Calls
+) -> None:
+    content = {"facts": [{"content": f"{CL} and {TOKEN}"}]}
+
+    db.upsert_learning(id="l1", learning_type="entity_memory", content=content)
+    db.update_learning(id="l1", content=content)
+
+    for name in ("upsert_learning", "update_learning"):
+        assert _clean(calls[name])
+        assert TOKEN not in repr(calls[name])

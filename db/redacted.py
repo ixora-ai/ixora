@@ -13,6 +13,11 @@ write methods run :func:`vault.redact.redact_value` over what they store.
   masks it.
 - **Sessions** (state, summary, metadata), offloaded **tool results**, and
   **trace spans** are masked on every write.
+- **Learnings** (entity memory, user memory and profile, decision logs, and
+  ``POST /learnings``) are shared across users, so they are masked with
+  :func:`skills.secret_scan.redact` (credential shapes and password syntax)
+  instead: masking the vault's values there would tell a member which of their
+  guesses is another user's secret.
 """
 
 from __future__ import annotations
@@ -61,6 +66,13 @@ def _span(span: Any) -> Any:
     )
 
 
+def _learning(content: Any) -> Any:
+    # Imported here: ``skills`` imports its store, which imports ``db``.
+    from skills.secret_scan import redact as scan_redact
+
+    return redact_value(content, scan_redact)
+
+
 class RedactingPostgresDb(PostgresDb):
     """A :class:`PostgresDb` whose writes of run content are masked."""
 
@@ -105,3 +117,18 @@ class RedactingPostgresDb(PostgresDb):
 
     def create_spans(self, spans: Any) -> None:
         super().create_spans([_span(s) for s in spans])
+
+    def upsert_learning(
+        self,
+        id: str,
+        learning_type: str,
+        content: dict[str, Any],
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
+        super().upsert_learning(id, learning_type, _learning(content), *args, **kwargs)
+
+    def update_learning(
+        self, id: str, content: dict[str, Any], *args: Any, **kwargs: Any
+    ) -> bool:
+        return super().update_learning(id, _learning(content), *args, **kwargs)

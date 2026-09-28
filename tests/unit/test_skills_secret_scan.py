@@ -77,3 +77,27 @@ def test_findings_name_file_line_and_kind_never_the_value() -> None:
     findings = scan(files)
     assert [str(f) for f in findings] == ["references/x.md:3 (GitHub token)"]
     assert token not in repr(findings)
+
+
+def test_agno_service_account_tokens_and_passwords_are_found() -> None:
+    findings = scan(
+        {
+            "a.md": "token: agno_pat_" + "Ab1" * 15,
+            "b.md": "CHGUSRPRF USRPRF(SVC) PASSWORD(Winter25)\nSET ENCRYPTION PASSWORD 'k3y!'",
+            "c.md": "A service profile with a password (not *NOPWD) and PASSWORD(*NONE)",
+        }
+    )
+
+    assert [str(f) for f in findings] == [
+        "a.md:1 (agno service-account token)",
+        "b.md:1 (password)",
+        "b.md:2 (password)",
+    ]
+
+
+def test_redact_masks_shapes_and_passwords() -> None:
+    from skills.secret_scan import redact
+
+    text = "key sk-ant-" + "x" * 24 + " then CHGUSRPRF SVC Winter25"
+
+    assert redact(text) == "key ******** then CHGUSRPRF SVC ********"
