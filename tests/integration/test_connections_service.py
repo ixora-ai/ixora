@@ -447,6 +447,31 @@ def test_an_update_that_fails_to_sign_on_changes_nothing(
     assert closed_pools == []
 
 
+def test_only_the_owner_updates_a_connection(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    people: dict[str, Principal],
+    bound_engine: Engine,
+) -> None:
+    """An admin re-pinning or loosening another owner's connection would send
+    that owner's password elsewhere, or widen their bindings."""
+    adams = add()
+    changes: list[dict[str, Any]] = [
+        {"password": SecretStr("n3w")},
+        {"options": {"access": "all"}},
+        {"fingerprint": "sha256:" + "ab" * 32},
+    ]
+
+    for change in changes:
+        for ref in (f"adam/{adams.name}", str(adams.id)):
+            with pytest.raises(ConnectionNotOwned, match="only its owner changes it"):
+                service.update(people["root"], ref, **change)
+    assert len(ibmi.calls) == 1  # the add's sign-on only
+    assert _audit(bound_engine) == []  # no password was revealed
+    assert service.get(people["adam"], adams.name).credential_version == 1
+
+
 # ---------------------------------------------------------------------------
 # remove
 # ---------------------------------------------------------------------------
