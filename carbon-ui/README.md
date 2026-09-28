@@ -22,7 +22,7 @@ pnpm dev          # http://localhost:3001
 The container image (`carbon-ui/Dockerfile`) installs with pnpm and runs `next start` on port 3000:
 
 - Repo compose: the `carbon-ui` service, at `http://localhost:3000`.
-- CLI stack: the published `ghcr.io/ibmi-agi/ixora-ui` image, at `http://localhost:13000`. `ixora ui` opens it signed in.
+- CLI stack: the published `ghcr.io/ibmi-agi/ixora-ui` image, at `http://localhost:13000`. `ixora ui` opens it with a login link; one click signs in.
 
 ## Which API it talks to
 
@@ -55,7 +55,7 @@ When the exchange itself answers 401, the UI clears the credential and opens `/l
 1. **User and password.**
 2. **Invite or reset code** (`ixc_…`, from `ixora users invite` or `ixora users reset`), then a new password.
 3. **Token or sign-in key** the user already holds. It is stored once `GET /auth/me` accepts it.
-4. **Login link** from `ixora ui`: `/login#code=…&endpoint=…`, valid 60 seconds. The link signs in at once only when it names the endpoint the browser already uses and that endpoint has no sign-in. Otherwise the page names the endpoint and asks first.
+4. **Login link** from `ixora ui`: `/login#code=…&endpoint=…`, valid 60 seconds. The page removes the fragment from the URL and history as soon as it reads it, names the endpoint, and redeems the code only when the user clicks **Sign in**. The API cannot say whose account a code belongs to before it is redeemed, so the account is shown right after (and stays in the header).
 
 Password, code, and link sign-ins create a browser sign-in key that lasts 7 days. After each sign-in the UI shows the user it signed in as.
 
