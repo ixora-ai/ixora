@@ -51,7 +51,7 @@ from providers.errors import (
     ProviderNotFound,
 )
 from providers.probe import ProbeResult, probe
-from toolkits.ssrf import UrlRefused, check_url
+from toolkits.ssrf import check_url
 from vault import Vault, get_vault, redact
 
 KEY_KIND = "model.credential"
@@ -154,9 +154,7 @@ def normalize_url(url: str) -> str:
     """One trailing ``/`` stripped, then the admin URL rule without link-local
     addresses and without a query string (:class:`UrlRefused`)."""
     url = url.removesuffix("/")
-    check_url(url, allow_private=True, refuse_link_local=True)
-    if "?" in url:
-        raise UrlRefused("the URL must not carry a query string")
+    check_url(url, allow_private=True, refuse_link_local=True, refuse_query=True)
     return url
 
 

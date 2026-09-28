@@ -13,8 +13,9 @@ The check runs on add, update, test, and again when a run connects. DNS can
 still change between the check and the connect (rebinding): see
 ``docs/toolkits.md``.
 
-A model provider's URL (:mod:`providers.service`) follows the admin rule, but
-with ``refuse_link_local``: no address its host resolves to may be link-local
+A toolkit's and a model provider's URL carry no query string. A model
+provider's URL (:mod:`providers.service`) follows the admin rule, but with
+``refuse_link_local``: no address its host resolves to may be link-local
 (169.254/16, fe80::/10, or an IPv6 address carrying a 169.254/16 one) or AWS's
 IPv6 metadata address ``fd00:ec2::254``.
 """
@@ -114,13 +115,21 @@ def _resolve(host: str, port: int) -> list[tuple[Any, ...]]:
     return list(infos)
 
 
-def check_url(url: str, *, allow_private: bool, refuse_link_local: bool = False) -> str:
+def check_url(
+    url: str,
+    *,
+    allow_private: bool,
+    refuse_link_local: bool = False,
+    refuse_query: bool = False,
+) -> str:
     """Refuse ``url`` unless a toolkit may connect to it; returns its host.
 
     Always: http or https, a host, no user info, no fragment. Without
     ``allow_private``: https, not a service of this stack, and every resolved
     address public. With ``refuse_link_local``: the host resolves, and to no
-    link-local address. Raises :class:`UrlRefused`.
+    link-local address. With ``refuse_query``: no query string, where a key
+    (``?api_key=``) would be stored and shown in plain text. Raises
+    :class:`UrlRefused`.
     """
     try:
         parts = urlsplit(url)
@@ -136,6 +145,10 @@ def check_url(url: str, *, allow_private: bool, refuse_link_local: bool = False)
         raise UrlRefused("the URL must not carry a user name or password")
     if parts.fragment:
         raise UrlRefused("the URL must not carry a fragment")
+    if refuse_query and "?" in url:
+        raise UrlRefused(
+            "the URL must not carry a query string: a key goes in a header"
+        )
     if refuse_link_local:
         infos = _resolve(host, port or (443 if parts.scheme == "https" else 80))
         if any(_link_local(str(info[4][0])) for info in infos):

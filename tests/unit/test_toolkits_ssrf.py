@@ -174,6 +174,19 @@ def test_shape_rules_apply_to_everyone(
 
 
 @pytest.mark.parametrize(
+    "url", ["https://api.example/mcp?api_key=sk-123", "https://api.example/mcp?"]
+)
+@pytest.mark.parametrize("allow_private", [False, True])
+def test_refuse_query_refuses_any_query_string(
+    dns, url: str, allow_private: bool
+) -> None:
+    dns["api.example"] = [_PUBLIC_V4]
+    assert check_url(url, allow_private=allow_private)
+    with pytest.raises(UrlRefused, match="query string"):
+        check_url(url, allow_private=allow_private, refuse_query=True)
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "http://localhost:9000/mcp",
