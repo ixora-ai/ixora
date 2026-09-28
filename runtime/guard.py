@@ -20,6 +20,11 @@ out of the body before agno reads it (agno would pass it on to the agent's
 request (``app._agent_load`` puts it on agno's per-request copy of the agent).
 An agent run's body is read, and replayed to agno.
 
+Evals: ``POST /eval-runs`` with both ``model_id`` and ``model_provider`` runs
+the agent or team on that model, which agno builds as
+``<provider>:<model_id>`` lowercased. That model must be in the instance
+catalog, else 400 ``model_not_in_catalog``. The body is read and replayed.
+
 Schedules: ``POST /schedules``, and ``PATCH /schedules/{id}`` that sets the
 endpoint or method, are refused with 409 ``bindings_required`` when the
 schedule then POSTs to the run endpoint of an agent, or a code-defined team or
@@ -64,10 +69,12 @@ from runtime.models import (
     ModelNotInCatalog,
     ModelUnavailable,
     catalog_model,
+    catalog_model_ids,
     run_model,
 )
 
 _RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
+_EVAL_RUNS = re.compile(r"/eval-runs/?$")
 _SCHEDULES = re.compile(r"/schedules(?:/(?P<id>[^/]+))?/?$")
 
 
@@ -110,6 +117,9 @@ class RunGuardMiddleware:
                             refusal = ApiError(400, "model_unavailable", str(exc))
                         else:
                             chosen = (component_id, built)
+            elif method == "POST" and _EVAL_RUNS.search(path):
+                body, receive = await buffered(receive)
+                refusal = await run_in_threadpool(_eval_refusal, body)
             elif schedules is not None and (
                 (method == "POST" and schedules["id"] is None)
                 or (method == "PATCH" and schedules["id"] is not None)
@@ -156,6 +166,25 @@ def _run_refusal(
         f"{component_id} is not runnable: {profiles_phrase(unbound)}. {fix}",
         unbound=unbound,
         bind_command=command,
+    )
+
+
+def _eval_refusal(body: bytes) -> ApiError | None:
+    """The refusal of an eval run whose model, as agno builds it, is not in
+    the catalog."""
+    request = json_object(body) or {}
+    model_id, provider = request.get("model_id"), request.get("model_provider")
+    if not isinstance(model_id, str) or not isinstance(provider, str):
+        return None  # agno keeps the agent's model, or answers 422
+    model = f"{provider.lower()}:{model_id.lower()}"
+    catalog = catalog_model_ids()
+    if model in catalog:
+        return None
+    return ApiError(
+        400,
+        "model_not_in_catalog",
+        f"Model '{model}' is not in this instance's catalog. An admin can add it "
+        f"with 'ixora models add {model}', or choose one of: {', '.join(catalog)}",
     )
 
 
