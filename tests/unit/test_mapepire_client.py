@@ -759,5 +759,7 @@ def test_ssl_context_prefers_a_supplied_ca(monkeypatch: pytest.MonkeyPatch) -> N
     assert ctx is not None
     assert loaded == ["PEM"]
     assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
-    ctx = DaemonServer(host="h", user="u", password="p").ssl_context()
+    ctx = DaemonServer(
+        host="h", user="u", password="p", ignore_unauthorized=True
+    ).ssl_context()
     assert ctx is not None and ctx.verify_mode == ssl.CERT_NONE

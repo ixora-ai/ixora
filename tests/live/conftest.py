@@ -38,7 +38,10 @@ def _live_server() -> DaemonServer | None:
             pass
     except OSError:
         return None
-    return DaemonServer(host=host, port=port, user=user, password=password)
+    # Test only: the live tier trusts whatever certificate the daemon presents.
+    return DaemonServer(
+        host=host, port=port, user=user, password=password, ignore_unauthorized=True
+    )
 
 
 def pytest_collection_modifyitems(

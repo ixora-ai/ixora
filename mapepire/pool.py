@@ -431,7 +431,7 @@ def get_pool(
         victim = _pools.pop(victim_key)
         logger.warning(
             "mapepire: evicting idle pool %s (MAPEPIRE_MAX_POOLS=%d)",
-            victim_key.split("|", 1)[0],
+            victim_key.split("|", 1)[0].split("#", 1)[0],
             max_pools,
         )
         _close_in_background(victim)

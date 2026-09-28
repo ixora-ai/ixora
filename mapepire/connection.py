@@ -27,15 +27,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import itertools
 import json
 import logging
+import secrets
 import ssl
 import time
 from typing import Any
 
 import websockets
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed
@@ -56,6 +58,11 @@ from .protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Keys the pool identity's digest (DaemonServer.key), which covers the
+# password: per process, so a digest in a log or a dump cannot be checked
+# against a guessed password.
+_KEY_SALT = secrets.token_bytes(32)
 
 # Mirrors the server's MAX_WS_MESSAGE_SIZE default (50 MB).
 MAX_MESSAGE_BYTES = 50 * 1024 * 1024
@@ -128,13 +135,21 @@ class DaemonServer(BaseModel):
     # (see :func:`certificate_fingerprint`). When set it is the trust decision:
     # it replaces CA and hostname verification.
     fingerprint: str | None = None
-    # Without a pin: skip TLS certificate verification (self-signed daemons;
-    # tests only). ``ca`` is a PEM bundle to trust instead when verification
-    # is on.
-    ignore_unauthorized: bool = True
+    # ``ca`` is a PEM bundle to verify the daemon against when there is no
+    # pin. With neither, :meth:`MapepireConnection.connect` refuses to send the
+    # credentials, unless ``ignore_unauthorized`` (tests only) skips
+    # verification.
     ca: str | None = None
+    ignore_unauthorized: bool = False
     # The daemon serves ``ws://`` when started with MP_UNSECURE=true.
     tls: bool = True
+
+    @field_validator("fingerprint")
+    @classmethod
+    def _pin_not_empty(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("an empty fingerprint pins nothing: pass None or a pin")
+        return value
 
     @property
     def uri(self) -> str:
@@ -166,10 +181,13 @@ class DaemonServer(BaseModel):
         return ctx
 
     def key(self) -> str:
-        """Stable identity for pool sharing — never logs the password."""
-        digest = hashlib.sha256(
+        """Identity for pool sharing within this process: ``user@host:port``
+        and a keyed digest of the credentials (never the password itself)."""
+        digest = hmac.new(
+            _KEY_SALT,
             f"{self.host}:{self.port}:{self.user}:{self.password.get_secret_value()}"
-            f":{self.fingerprint or ''}".encode()
+            f":{self.fingerprint or ''}".encode(),
+            hashlib.sha256,
         ).hexdigest()[:16]
         return f"{self.user}@{self.host}:{self.port}#{digest}"
 
@@ -288,9 +306,22 @@ class MapepireConnection:
         """Open the WebSocket (Basic auth on the upgrade) and send ``connect``.
 
         A pinned server whose certificate does not match raises
-        :class:`MapepireCertificateError` before the credentials are sent.
+        :class:`MapepireCertificateError` before the credentials are sent. A
+        TLS server with no pin and no CA raises :class:`MapepireConnectionError`
+        before anything is sent (fail closed), unless it ignores verification.
         """
         pin = self._server.fingerprint
+        if (
+            self._server.tls
+            and not pin
+            and not self._server.ca
+            and not self._server.ignore_unauthorized
+        ):
+            raise MapepireConnectionError(
+                f"Mapepire at {self._server.host}:{self._server.port}: no pinned "
+                "certificate and no CA to verify it against; the credentials "
+                "are not sent"
+            )
         try:
             self._ws = await ws_connect(
                 self._server.uri,

@@ -238,7 +238,11 @@ async def test_the_proxy_environment_is_ignored(
         monkeypatch.delenv(name, raising=False)
     try:
         await fetch_certificate("127.0.0.1", tls_daemon.port)
-        server = _server(tls_daemon, self_signed.pin if pinned else None)
+        server = (
+            _server(tls_daemon, self_signed.pin)
+            if pinned
+            else _server(tls_daemon, None, ignore_unauthorized=True)
+        )
         async with MapepireConnection(server) as conn:
             assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
     finally:
@@ -246,16 +250,36 @@ async def test_the_proxy_environment_is_ignored(
     assert contacted == []
 
 
-async def test_without_a_pin_verification_follows_ignore_unauthorized(
-    tls_daemon: Daemon,
-) -> None:
-    """The self-signed certificate fails CA verification when it is asked for."""
-    with pytest.raises(MapepireConnectionError) as info:
-        await MapepireConnection(
-            _server(tls_daemon, None, ignore_unauthorized=False)
-        ).connect()
+async def test_without_a_pin_or_a_ca_nothing_is_sent(tls_daemon: Daemon) -> None:
+    """Fail closed: no trust decision, no connection, no credentials."""
+    with pytest.raises(MapepireConnectionError, match="no pinned certificate") as info:
+        await MapepireConnection(_server(tls_daemon, None)).connect()
     assert not isinstance(info.value, MapepireCertificateError)
     assert tls_daemon.upgrades == []
+
+
+async def test_without_a_pin_a_ca_is_the_trust_decision(
+    tls_daemon: Daemon, self_signed: SelfSigned
+) -> None:
+    server = _server(tls_daemon, None, ca=self_signed.certfile.read_text())
+    async with MapepireConnection(server) as conn:
+        assert (await conn.query_all("VALUES 1")).data == [{"N": 1}]
+
+
+def test_an_empty_pin_is_refused() -> None:
+    with pytest.raises(ValueError, match="empty fingerprint"):
+        DaemonServer(host="h", user="u", password="p", fingerprint="")
+
+
+def test_the_pool_key_digest_is_keyed_per_process() -> None:
+    import hashlib
+
+    server = DaemonServer(host="h", user="u", password="p")
+    plain = hashlib.sha256(b"h:8076:u:p:").hexdigest()[:16]
+
+    assert server.key().startswith("u@h:8076#")
+    assert server.key() == DaemonServer(host="h", user="u", password="p").key()
+    assert plain not in server.key()
 
 
 def test_pinned_context_replaces_ca_and_hostname_checks(

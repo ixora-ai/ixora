@@ -21,7 +21,7 @@ Each tool call runs on a stored connection, chosen by `runtime.resolve.resolve_t
 3. Otherwise it runs on the caller's default connection, when the agent is code-defined or the caller applied its running version.
 4. Otherwise the call is refused with `RUNTIME_PROFILE_UNBOUND`.
 
-The connection's password comes from the vault. Every job checks the connection's pinned TLS certificate before it sends the password. Full rules: [agent-runtime/README.md](agent-runtime/README.md).
+The connection's password comes from the vault. Every job checks the connection's pinned TLS certificate before it sends the password. The client fails closed: a TLS server with no pin and no CA is refused before anything is sent (`ignore_unauthorized=True` exists for tests only). The pool identity's credential digest is keyed per process (HMAC), and logs print only `user@host:port`. Full rules: [agent-runtime/README.md](agent-runtime/README.md).
 
 - **Pools.** One lazy pool per connection and credential version, keyed `conn:<id>:v<n>`. A password, pin or JDBC-option change opens a new pool. Each pool holds at most `MAPEPIRE_POOL_MAX_SIZE` jobs. A background sweeper closes jobs idle longer than `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` and keeps `MAPEPIRE_POOL_MIN_IDLE` open. The process keeps at most `MAPEPIRE_MAX_POOLS` pools and evicts the least-recently-used idle one. The lifespan in `app/factory.py` starts the sweeper and drains every pool on shutdown.
 - **Single worker.** Pools live in process memory, so the API runs one uvicorn worker.
