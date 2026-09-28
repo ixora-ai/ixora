@@ -21,10 +21,12 @@ def bootstrap_auth() -> None:
     configured auth mode needs.
 
     ``IXORA_AUTH=none`` boots only with ``RUNTIME_ENV=dev``, and needs the
-    ``local`` admin. ``IXORA_ADMIN_TOKEN_SHA256``
+    ``local`` admin (enabled). Token mode disables ``local``, so schedules
+    created in none mode stop running as it. ``IXORA_ADMIN_TOKEN_SHA256``
     registers the laptop CLI's bootstrap sign-in key for principal ``admin``;
-    restarting with the same hash changes nothing. In token mode, when no admin
-    can sign in, the log says how to invite one.
+    restarting with the same hash changes nothing, and restarting without it
+    revokes every bootstrap key. In token mode, when no admin can sign in, the
+    log says how to invite one.
     """
     if settings.auth.mode == "token":
         planted = [name for name in _REFUSED_ENV if os.environ.get(name)]
@@ -41,7 +43,9 @@ def bootstrap_auth() -> None:
             "admin with `python -m auth invite <name> --role admin`."
         )
     service = get_principal_service()
-    if settings.auth.mode == "none":
+    if settings.auth.mode == "token":
+        service.disable_local_principal()
+    else:
         service.ensure_local_principal()
         logger.warning(
             "IXORA_AUTH=none: every request from this machine runs as the local "
@@ -49,6 +53,8 @@ def bootstrap_auth() -> None:
         )
     if settings.auth.admin_token_sha256:
         service.ensure_bootstrap_admin(settings.auth.admin_token_sha256)
+    else:
+        service.revoke_bootstrap_keys()
     if settings.auth.mode == "token" and not service.admin_can_sign_in():
         logger.warning(
             "No admin can sign in. Run `python -m auth invite <name> --role admin` "

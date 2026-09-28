@@ -11,10 +11,14 @@ Credentials:
 
 - **Sign-in key** ``ixp_…``: long-lived, exchanged at ``POST /auth/token`` for a
   15-minute access JWT (:mod:`auth.issuer`). Kinds: ``bootstrap`` (the laptop
-  CLI's admin key, never expires), ``cli`` (90 days), ``browser`` (7 days).
+  CLI's admin key, never expires), ``cli`` (90 days), ``browser`` (7 days). A
+  key from a login link has a parent, the key the link was issued with: it
+  expires no later than its parent, and stops working once its parent is
+  revoked.
 - **One-time code** ``ixc_…``: single use. ``invite`` (sets the first password,
   72 h by default), ``reset`` (sets a new password and revokes every sign-in
-  key, 24 h), ``login`` (a 60-second browser sign-in link, no password).
+  key and service account, 24 h), ``login`` (a 60-second browser sign-in link,
+  no password).
 - **Password**: :mod:`auth.passwords`.
 
 Keys and codes are ``prefix`` + 32 random bytes in base62 (43 characters) + a
@@ -30,18 +34,19 @@ import logging
 import re
 import secrets
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine, Row
 
 from app.errors import ApiError
 from auth import service_accounts as sa
+from auth.audit import BOOT, CONTAINER_EXEC, record
 from auth.passwords import check_strength, hash_password, verify_password
 from auth.scopes import ROLE_SCOPES, holds
 from db.engine import get_engine
@@ -52,6 +57,8 @@ from db.tables import (
     principals,
     sign_in_keys,
 )
+
+_parent = sign_in_keys.alias("parent")
 
 if TYPE_CHECKING:
     from auth.removal import Removal
@@ -150,6 +157,8 @@ class SignedIn:
     key: str
     key_id: UUID
     key_expires_at: datetime | None
+    # (name, token_hash) of each service account a reset code revoked.
+    revoked: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -196,6 +205,9 @@ class Disabled:
     bindings: list[Binding]
     connections: list[str]
     schedule_owners: list[str]
+    # (id, credential_version) of each of their connections, whose cached
+    # targets and pools the caller retires.
+    pools: list[tuple[UUID, int]] = field(default_factory=list)
 
 
 def _base62(value: int, width: int) -> str:
@@ -253,11 +265,19 @@ def _now() -> datetime:
 
 def _usable_key(now: datetime) -> ColumnElement[bool]:
     """A sign-in key that authenticates: not revoked, not expired, its
-    principal enabled."""
+    principal enabled, and its parent (a login link's key) not revoked. The
+    key expires no later than its parent."""
     return and_(
         sign_in_keys.c.revoked_at.is_(None),
         or_(sign_in_keys.c.expires_at.is_(None), sign_in_keys.c.expires_at > now),
         principals.c.disabled_at.is_(None),
+        or_(
+            sign_in_keys.c.parent_id.is_(None),
+            exists().where(
+                _parent.c.id == sign_in_keys.c.parent_id,
+                _parent.c.revoked_at.is_(None),
+            ),
+        ),
     )
 
 
@@ -287,11 +307,16 @@ def _new_key(
     label: str,
     *,
     lifetime: timedelta | None,
+    parent_id: UUID | None = None,
+    not_after: datetime | None = None,
 ) -> tuple[str, UUID, datetime | None]:
+    """A new key; ``not_after`` caps its expiry (a login link's parent's)."""
     key = generate_token(SIGN_IN_PREFIX)
     key_id = uuid4()
     now = _now()
     expires_at = None if lifetime is None else now + lifetime
+    if not_after is not None:
+        expires_at = not_after if expires_at is None else min(expires_at, not_after)
     tx.execute(
         insert(sign_in_keys).values(
             id=key_id,
@@ -303,6 +328,7 @@ def _new_key(
             expires_at=expires_at,
             # Signing in is the key's first use: it comes with an access token.
             last_used_at=now,
+            parent_id=parent_id,
         )
     )
     return key, key_id, expires_at
@@ -314,9 +340,10 @@ def _new_code(
     purpose: Purpose,
     lifetime: timedelta,
     created_by: UUID | None,
+    parent_key_id: UUID | None = None,
 ) -> tuple[str, datetime]:
     """Issue a code; an invite or reset code voids the principal's other unused
-    invite and reset codes."""
+    invite and reset codes. ``parent_key_id``: a login code's parent key."""
     if purpose != "login":
         tx.execute(
             update(one_time_codes)
@@ -337,6 +364,7 @@ def _new_code(
             code_hash=hash_token(code),
             created_by=created_by,
             expires_at=expires_at,
+            parent_key_id=parent_key_id,
         )
     )
     return code, expires_at
@@ -422,6 +450,18 @@ class PrincipalService:
         with self._engine.connect() as conn:
             return sa.held_by_other(conn, name, owner_name)
 
+    def record_event(
+        self,
+        action: str,
+        *,
+        target: str | None = None,
+        credential_id: str | None = None,
+    ) -> None:
+        """An auth audit row, by the request's principal, for a change agno's
+        own routes made (:mod:`auth.audit`)."""
+        with self._engine.begin() as tx:
+            record(tx, action, target=target, credential_id=credential_id)
+
     def sign_in_key(self, key_id: UUID) -> SignInKeyInfo | None:
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -459,10 +499,20 @@ class PrincipalService:
             ).one_or_none()
         stored = None if row is None or row.disabled_at else row.password_hash
         if not verify_password(password, stored) or row is None:
+            with self._engine.begin() as tx:
+                record(tx, "sign_in.failed", target=name)
             raise ApiError(401, "invalid_credentials", "Invalid user name or password")
         with self._engine.begin() as tx:
             key, key_id, expires_at = _new_key(
                 tx, row.id, client, label, lifetime=KEY_LIFETIMES[client]
+            )
+            record(
+                tx,
+                "sign_in",
+                actor=name,
+                target=name,
+                credential_id=key_id,
+                detail={"client": client},
             )
         logger.info("Signed in %s (%s key %s)", name, client, key[:_DISPLAY_LEN])
         return SignedIn(name, row.role, key, key_id, expires_at)
@@ -473,9 +523,10 @@ class PrincipalService:
         """A new sign-in key for the owner of a one-time code, which is used up.
 
         An invite or reset code needs ``password``, which becomes the user's
-        password (a reset also revokes their sign-in keys); without one the
-        refusal (``password_required``) leaves the code unused. A login code
-        needs no password.
+        password (a reset also revokes their sign-in keys and service
+        accounts); without one the refusal (``password_required``) leaves the
+        code unused. A login code needs no password, and its key is the child
+        of the key the link was issued with, which must still be usable.
         """
         if not is_well_formed(code, CODE_PREFIX):
             raise _invalid_code()
@@ -487,6 +538,7 @@ class PrincipalService:
                     one_time_codes.c.purpose,
                     one_time_codes.c.used_at,
                     one_time_codes.c.expires_at,
+                    one_time_codes.c.parent_key_id,
                     principals.c.id.label("principal_id"),
                     principals.c.name,
                     principals.c.role,
@@ -530,6 +582,20 @@ class PrincipalService:
             ).first()
             if used is None:  # redeemed or voided concurrently
                 raise _invalid_code()
+            parent_expires_at = None
+            if row.purpose == "login":
+                parent = tx.execute(
+                    select(sign_in_keys.c.expires_at)
+                    .join(principals, principals.c.id == sign_in_keys.c.principal_id)
+                    .where(
+                        sign_in_keys.c.id == row.parent_key_id,
+                        sign_in_keys.c.principal_id == row.principal_id,
+                        _usable_key(now),
+                    )
+                ).one_or_none()
+                if parent is None:  # signed out since the link was issued
+                    raise _invalid_code()
+                parent_expires_at = parent.expires_at
             if password_hash is not None:
                 tx.execute(
                     update(principals)
@@ -539,6 +605,7 @@ class PrincipalService:
                         activated_at=func.coalesce(principals.c.activated_at, now),
                     )
                 )
+            revoked: list[tuple[str, str]] = []
             if row.purpose == "reset":
                 tx.execute(
                     update(sign_in_keys)
@@ -548,11 +615,29 @@ class PrincipalService:
                     )
                     .values(revoked_at=now)
                 )
+                revoked = sa.revoke_owned(tx, row.name)
             key, key_id, expires_at = _new_key(
-                tx, row.principal_id, client, label, lifetime=KEY_LIFETIMES[client]
+                tx,
+                row.principal_id,
+                client,
+                label,
+                lifetime=KEY_LIFETIMES[client],
+                parent_id=row.parent_key_id,
+                not_after=parent_expires_at,
+            )
+            record(
+                tx,
+                f"{row.purpose}.redeem",
+                actor=row.name,
+                target=row.name,
+                credential_id=key_id,
+                detail={
+                    "client": client,
+                    "revoked_service_accounts": [n for n, _ in revoked],
+                },
             )
         logger.info("Redeemed a %s code for %s", row.purpose, row.name)
-        return SignedIn(row.name, row.role, key, key_id, expires_at)
+        return SignedIn(row.name, row.role, key, key_id, expires_at, revoked)
 
     def exchange(self, key: str) -> KeyHolder | None:
         """Who sign-in key ``key`` belongs to, or ``None`` when it is malformed,
@@ -575,6 +660,15 @@ class PrincipalService:
                 .where(sign_in_keys.c.token_hash == hash_token(key), _usable_key(now))
             ).one_or_none()
             if row is None:
+                known = tx.execute(
+                    select(sign_in_keys.c.id, principals.c.name)
+                    .join(principals, principals.c.id == sign_in_keys.c.principal_id)
+                    .where(sign_in_keys.c.token_hash == hash_token(key))
+                ).one_or_none()
+                if known is not None:  # revoked, expired, or its user disabled
+                    record(
+                        tx, "token.refused", target=known.name, credential_id=known.id
+                    )
                 return None
             if (
                 row.last_used_at is None
@@ -599,11 +693,25 @@ class PrincipalService:
             )
 
     def login_link(self, principal: Principal) -> IssuedCode:
-        """A 60-second login code for ``principal`` (``ixora ui``)."""
+        """A 60-second login code for ``principal`` (``ixora ui``), a person
+        signed in with a sign-in key (``credential_id``). The code's parent is
+        that key, or the key that key came from, so a chain of links is one
+        level deep."""
         with self._engine.begin() as tx:
+            key_id = UUID(str(principal.credential_id))
+            parent = tx.execute(
+                select(sign_in_keys.c.parent_id).where(sign_in_keys.c.id == key_id)
+            ).scalar_one_or_none()
+            root = parent or key_id
             code, expires_at = _new_code(
-                tx, principal.id, "login", LOGIN_LINK_LIFETIME, principal.id
+                tx,
+                principal.id,
+                "login",
+                LOGIN_LINK_LIFETIME,
+                principal.id,
+                parent_key_id=root,
             )
+            record(tx, "login.issue", target=principal.name, credential_id=root)
         return IssuedCode(principal.name, principal.role, "login", code, expires_at)
 
     # ------------------------------------------------------------------
@@ -697,6 +805,7 @@ class PrincipalService:
             code, expires_at = _new_code(
                 tx, principal_id, "invite", timedelta(hours=hours), created_by
             )
+            record(tx, "invite.issue", target=name, detail={"role": role})
         logger.info("Invited %s (%s)", name, role)
         return IssuedCode(name, role, "invite", code, expires_at)
 
@@ -718,6 +827,15 @@ class PrincipalService:
                     if not all(holds(ROLE_SCOPES[role], s) for s in account.scopes)
                 ]
                 revoked = sa.revoke_owned(tx, name, ids=exceeding)
+            record(
+                tx,
+                "role.change",
+                target=name,
+                detail={
+                    "role": role,
+                    "revoked_service_accounts": [n for n, _ in revoked],
+                },
+            )
             user = self._user(tx, name)
         logger.info("Set %s's role to %s", name, role)
         return RoleChange(user, revoked)
@@ -754,10 +872,14 @@ class PrincipalService:
             ).all()
             revoked = sa.revoke_owned(tx, name)
             owned = tx.execute(
-                select(connections.c.name)
+                select(
+                    connections.c.id,
+                    connections.c.name,
+                    connections.c.credential_version,
+                )
                 .where(connections.c.owner_id == principal_id)
                 .order_by(connections.c.name)
-            ).scalars()
+            ).all()
             bindings = [
                 Binding(*b)
                 for b in tx.execute(
@@ -778,8 +900,18 @@ class PrincipalService:
                 revoked_sign_in_keys=len(keys),
                 revoked=revoked,
                 bindings=bindings,
-                connections=list(owned),
+                connections=[c.name for c in owned],
                 schedule_owners=sa.schedule_owners(tx, name),
+                pools=[(c.id, c.credential_version) for c in owned],
+            )
+            record(
+                tx,
+                "user.disable",
+                target=name,
+                detail={
+                    "revoked_sign_in_keys": len(keys),
+                    "revoked_service_accounts": [n for n, _ in revoked],
+                },
             )
         logger.info(
             "Disabled %s: %d sign-in key(s), %d service account(s) revoked",
@@ -798,6 +930,7 @@ class PrincipalService:
                 .where(principals.c.name == name)
                 .values(disabled_at=None)
             )
+            record(tx, "user.enable", target=name)
             return self._user(tx, name)
 
     def reset(
@@ -822,6 +955,7 @@ class PrincipalService:
                 timedelta(hours=hours or default),
                 created_by,
             )
+            record(tx, f"{purpose}.issue", target=name)
         return IssuedCode(name, row.role, purpose, code, expires_at)
 
     def remove(self, name: str, actor: Principal, *, dry_run: bool) -> Removal:
@@ -857,6 +991,13 @@ class PrincipalService:
             purpose: Purpose = "invite" if row.activated_at is None else "reset"
             code, expires_at = _new_code(
                 tx, row.id, purpose, timedelta(hours=hours), None
+            )
+            record(
+                tx,
+                f"{purpose}.issue",
+                actor=CONTAINER_EXEC,
+                target=name,
+                detail={"role": role},
             )
         logger.info("Issued an operator %s code for %s (%s)", purpose, name, role)
         return IssuedCode(name, role, purpose, code, expires_at)
@@ -894,7 +1035,8 @@ class PrincipalService:
         return row is not None
 
     def ensure_local_principal(self) -> Principal:
-        """Create the ``local`` admin that IXORA_AUTH=none runs every request as."""
+        """Create, or enable, the ``local`` admin that IXORA_AUTH=none runs every
+        request as."""
         with self._engine.begin() as tx:
             tx.execute(
                 insert(principals)
@@ -903,9 +1045,59 @@ class PrincipalService:
                     name=LOCAL_PRINCIPAL.name,
                     role=LOCAL_PRINCIPAL.role,
                 )
-                .on_conflict_do_nothing()
+                .on_conflict_do_update(
+                    index_elements=[principals.c.id], set_={"disabled_at": None}
+                )
             )
         return LOCAL_PRINCIPAL
+
+    def disable_local_principal(self) -> None:
+        """Token mode: disable ``local``, if it exists, so what it owns (its
+        schedules) stops running as it."""
+        with self._engine.begin() as tx:
+            changed = tx.execute(
+                update(principals)
+                .where(
+                    principals.c.id == LOCAL_PRINCIPAL.id,
+                    principals.c.disabled_at.is_(None),
+                )
+                .values(disabled_at=func.now())
+            ).rowcount
+            if changed:
+                record(tx, "user.disable", actor=BOOT, target=LOCAL_PRINCIPAL.name)
+        if changed:
+            logger.info("Disabled the local principal of IXORA_AUTH=none")
+
+    def revoke_bootstrap_keys(self) -> None:
+        """``IXORA_ADMIN_TOKEN_SHA256`` is unset: revoke every bootstrap key, so
+        one never outlives the variable that registered it."""
+        with self._engine.begin() as tx:
+            revoked = (
+                tx.execute(
+                    update(sign_in_keys)
+                    .where(
+                        sign_in_keys.c.kind == "bootstrap",
+                        sign_in_keys.c.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=func.now())
+                    .returning(sign_in_keys.c.id)
+                )
+                .scalars()
+                .all()
+            )
+            for key_id in revoked:
+                record(
+                    tx,
+                    "bootstrap.revoke",
+                    actor=BOOT,
+                    target=BOOTSTRAP_ADMIN,
+                    credential_id=key_id,
+                )
+        if revoked:
+            logger.warning(
+                "Revoked %d bootstrap key(s): IXORA_ADMIN_TOKEN_SHA256 is unset",
+                len(revoked),
+            )
 
     def ensure_bootstrap_admin(self, key_sha256: str) -> None:
         """Register a sign-in key by its SHA-256 for principal ``admin``, unless a
@@ -950,7 +1142,7 @@ class PrincipalService:
                         f"User {BOOTSTRAP_ADMIN!r} is not an enabled admin; the "
                         "bootstrap sign-in key cannot be registered for it"
                     )
-                tx.execute(
+                key_id = tx.execute(
                     insert(sign_in_keys)
                     .values(
                         id=uuid4(),
@@ -961,7 +1153,16 @@ class PrincipalService:
                         token_hash=key_sha256,
                     )
                     .on_conflict_do_nothing(index_elements=[sign_in_keys.c.token_hash])
-                )
+                    .returning(sign_in_keys.c.id)
+                ).scalar_one_or_none()
+                if key_id is not None:
+                    record(
+                        tx,
+                        "bootstrap.register",
+                        actor=BOOT,
+                        target=BOOTSTRAP_ADMIN,
+                        credential_id=key_id,
+                    )
             tx.execute(
                 update(principals)
                 .where(
@@ -975,17 +1176,29 @@ class PrincipalService:
                 .where(principals.c.name == BOOTSTRAP_ADMIN)
                 .scalar_subquery()
             )
-            revoked = tx.execute(
-                update(sign_in_keys)
-                .where(
-                    sign_in_keys.c.principal_id == admin_id,
-                    sign_in_keys.c.kind == "bootstrap",
-                    sign_in_keys.c.token_hash != key_sha256,
-                    sign_in_keys.c.revoked_at.is_(None),
+            revoked = (
+                tx.execute(
+                    update(sign_in_keys)
+                    .where(
+                        sign_in_keys.c.principal_id == admin_id,
+                        sign_in_keys.c.kind == "bootstrap",
+                        sign_in_keys.c.token_hash != key_sha256,
+                        sign_in_keys.c.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=func.now())
+                    .returning(sign_in_keys.c.id)
                 )
-                .values(revoked_at=func.now())
-                .returning(sign_in_keys.c.id)
-            ).all()
+                .scalars()
+                .all()
+            )
+            for revoked_id in revoked:
+                record(
+                    tx,
+                    "bootstrap.revoke",
+                    actor=BOOT,
+                    target=BOOTSTRAP_ADMIN,
+                    credential_id=revoked_id,
+                )
         if not registered:
             logger.info("Registered the bootstrap sign-in key for %s", BOOTSTRAP_ADMIN)
         if revoked:

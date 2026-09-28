@@ -309,15 +309,16 @@ def login(
     service: PrincipalService = Depends(get_principal_service),
 ) -> SignInResponse:
     """Sign in with a password or a one-time code; returns a sign-in key (shown
-    once) and a first access token."""
+    once) and a first access token. A reset code revokes the user's service
+    accounts: they are evicted from agno's verifier cache here."""
     label = body.label or body.client
     password = None if body.password is None else body.password.get_secret_value()
     if body.code is not None:
-        return _signed_in(
-            service.redeem(
-                body.code.get_secret_value(), password, client=body.client, label=label
-            )
+        signed = service.redeem(
+            body.code.get_secret_value(), password, client=body.client, label=label
         )
+        _evict(request, signed.revoked)
+        return _signed_in(signed)
     name = body.name or ""
     lockout = f"{name}@{_client_ip(request)}"
     if _password_failures.full(lockout):
@@ -496,6 +497,14 @@ def disable(
     service: PrincipalService = Depends(get_principal_service),
 ) -> DisabledUser:
     done = service.disable(name)
+    # Committed: a failure to drop their connections' cached targets and pools
+    # is logged, not answered (nothing runs on them while they are disabled).
+    try:
+        connections = get_connections_service()
+        for connection_id, version in done.pools:
+            connections.retire(connection_id, version)
+    except Exception:
+        logger.exception("Disabled %s, but retiring their connections failed", name)
     return DisabledUser(
         user=done.user,
         revoked_sign_in_keys=done.revoked_sign_in_keys,

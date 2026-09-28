@@ -1,6 +1,7 @@
 """Ixora-owned tables in the Postgres schema ``ixora`` (agno keeps its own).
 
-Principals (people) with their sign-in keys and one-time codes, the vault
+Principals (people) with their sign-in keys and one-time codes, the auth audit
+trail, the vault
 (encrypted secrets and their audit trail), stored IBM i connections, toolkits
 (external MCP servers), per-agent wiring (profile-slot bindings and model
 overrides), model providers, the models admins add to the catalog, and the
@@ -116,6 +117,9 @@ sign_in_keys = Table(
     Column("expires_at", DateTime(timezone=True)),
     Column("last_used_at", DateTime(timezone=True)),
     Column("revoked_at", DateTime(timezone=True)),
+    # A key from a login link: the key the link was issued with. It never
+    # outlives that key, and stops working once that key is revoked.
+    Column("parent_id", ForeignKey("ixora.sign_in_keys.id", ondelete="CASCADE")),
     CheckConstraint(
         "kind IN ('bootstrap', 'cli', 'browser')", name="sign_in_keys_kind_check"
     ),
@@ -133,9 +137,30 @@ one_time_codes = Table(
     _created_at(),
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Column("used_at", DateTime(timezone=True)),
+    # A login code: the sign-in key it was issued with (its key's parent).
+    Column("parent_key_id", ForeignKey(sign_in_keys.c.id, ondelete="CASCADE")),
     CheckConstraint(
         "purpose IN ('invite', 'reset', 'login')", name="one_time_codes_purpose_check"
     ),
+)
+
+auth_audit = Table(
+    "auth_audit",
+    ixora_metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # Who acted: a principal's name, ``container-exec`` (an operator command in
+    # the API container), ``boot``, or NULL (an unauthenticated caller).
+    Column("actor", Text),
+    # What acted for ``actor``: ``sa:<name>`` or ``__scheduler__``.
+    Column("via", Text),
+    Column("action", Text, nullable=False),
+    # The principal (or ``sa:<name>``) acted on. No FK: the trail outlives them.
+    Column("target", Text),
+    Column("source_ip", Text),
+    # The sign-in key or service account involved.
+    Column("credential_id", Text),
+    Column("detail", JSONB),
 )
 
 vault_secrets = Table(

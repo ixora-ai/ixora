@@ -11,11 +11,14 @@ middleware then:
   account carries; a scheduled run's owner must be active;
 - applies ixora's route policy (:func:`auth.scopes.route_policy`): the scopes
   of ixora's own routes, and default-deny for anything no policy covers;
-- guards ``POST /service-accounts``: only people mint, and a name stays with
-  its first owner;
+- guards ``POST /service-accounts``: only people mint, a name stays with its
+  first owner, and a member's account expires within
+  :data:`MEMBER_SERVICE_ACCOUNT_DAYS` days; records each mint and revoke that
+  agno accepts in the auth audit trail (:mod:`auth.audit`);
 - stamps a non-admin's ``POST /learnings`` with the caller's ``user_id`` when
   the body names none, so the learning is theirs, never a shared row;
-- sets ``request.state.principal`` and :data:`auth.context.current_principal`.
+- sets ``request.state.principal`` and :data:`auth.context.current_principal`,
+  and :data:`auth.context.client_ip` for every request.
 
 It never trusts ``request.state.authenticated`` alone, and any database error
 refuses the request (``503 auth_unavailable``) rather than letting it through.
@@ -59,7 +62,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.asgi import buffered, json_object
 from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
-from auth.context import current_principal
+from auth.context import client_ip, current_principal
 from auth.principals import (
     LOCAL_PRINCIPAL,
     SCHEDULER_PRINCIPAL,
@@ -80,6 +83,10 @@ logger = logging.getLogger(__name__)
 
 # Routes that issue or check credentials; IXORA_AUTH=none has none to check.
 _AUTH_ONLY = ("/auth/login", "/auth/token", "/auth/logout", "/auth/login-links")
+
+# The longest a member's service account may live; members cannot mint one
+# that never expires. agno's own default is 90 days.
+MEMBER_SERVICE_ACCOUNT_DAYS = 90
 
 # IXORA_AUTH=none: the Host names and the Origins it answers.
 _LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "[::1]")
@@ -134,6 +141,19 @@ def _loopback_only(scope: Scope) -> ApiError | None:
     )
 
 
+def _outlives_member_cap(payload: dict[str, Any]) -> bool:
+    """Whether a mint body asks for an account that never expires, or lives
+    longer than :data:`MEMBER_SERVICE_ACCOUNT_DAYS` days (read as leniently as
+    agno's model reads it; agno refuses what does not parse)."""
+    if payload.get("never_expires") not in (None, False):
+        return True
+    days = payload.get("expires_in_days")
+    try:
+        return days is not None and float(days) > MEMBER_SERVICE_ACCOUNT_DAYS
+    except (TypeError, ValueError):
+        return False
+
+
 def _disabled_in_none_mode(method: str, path: str) -> bool:
     return (
         (method in ("POST", "DELETE") and path.startswith("/service-accounts"))
@@ -158,6 +178,14 @@ class CallerMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        client = scope.get("client")
+        reset_ip = client_ip.set(client[0] if client else None)
+        try:
+            await self._http(scope, receive, send)
+        finally:
+            client_ip.reset(reset_ip)
+
+    async def _http(self, scope: Scope, receive: Receive, send: Send) -> None:
         method, path = scope["method"], get_route_path(scope)
         state: MutableMapping[str, Any] = scope.setdefault("state", {})
         try:
@@ -170,7 +198,18 @@ class CallerMiddleware:
                     return
                 principal = await self._token_mode(scope, state, policy)
                 if method == "POST" and path.rstrip("/") == "/service-accounts":
-                    receive = await self._mint_guard(principal, receive)
+                    receive, name = await self._mint_guard(principal, receive)
+                    send = self._audited(
+                        send,
+                        "service_account.mint",
+                        target=None if name is None else f"sa:{name}",
+                    )
+                if method == "DELETE" and path.startswith("/service-accounts/"):
+                    send = self._audited(
+                        send,
+                        "service_account.revoke",
+                        credential_id=path.removeprefix("/service-accounts/"),
+                    )
                 if (
                     method == "POST"
                     and path.rstrip("/") == "/learnings"
@@ -372,27 +411,75 @@ class CallerMiddleware:
 
         return stamped_receive
 
-    async def _mint_guard(self, principal: Principal, receive: Receive) -> Receive:
-        """``POST /service-accounts``: only people mint, and never a name that
-        another user's account (revoked ones included) has held. Returns the
-        ``receive`` that replays the body to agno."""
+    def _audited(
+        self,
+        send: Send,
+        action: str,
+        *,
+        target: str | None = None,
+        credential_id: str | None = None,
+    ) -> Send:
+        """``send``, recording ``action`` once agno has answered 2xx. The
+        request has already happened: a failure to record is logged."""
+        status = 0
+
+        async def audited_send(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+            if (
+                message["type"] == "http.response.body"
+                and not message.get("more_body")
+                and 200 <= status < 300
+            ):
+                try:
+                    await run_in_threadpool(
+                        self._principals.record_event,
+                        action,
+                        target=target,
+                        credential_id=credential_id,
+                    )
+                except SQLAlchemyError:
+                    logger.exception("Recording %s failed", action)
+
+        return audited_send
+
+    async def _mint_guard(
+        self, principal: Principal, receive: Receive
+    ) -> tuple[Receive, str | None]:
+        """``POST /service-accounts``: only people mint, never a name that
+        another user's account (revoked ones included) has held, and a member
+        only an account that expires within :data:`MEMBER_SERVICE_ACCOUNT_DAYS`
+        days. Returns the ``receive`` that replays the body to agno, and the
+        account's name."""
         if principal.via is not None:
             raise ApiError(403, "people_only", "Only people mint service accounts")
         body, replay = await buffered(receive)
-        name = (json_object(body) or {}).get("name")
-        if isinstance(name, str):
-            try:
-                taken = await run_in_threadpool(
-                    self._principals.service_account_name_taken, name, principal.name
-                )
-            except SQLAlchemyError:
-                logger.exception("The service-account name check failed")
-                raise _unavailable() from None
-            if taken:
-                raise ApiError(
-                    409,
-                    "service_account_name_taken",
-                    f"The name {name!r} belongs to another user's service account. "
-                    "Choose another name.",
-                )
-        return replay
+        payload = json_object(body) or {}
+        if not principal.is_admin and _outlives_member_cap(payload):
+            raise ApiError(
+                403,
+                "service_account_lifetime",
+                "A member's service account expires within "
+                f"{MEMBER_SERVICE_ACCOUNT_DAYS} days: set expires_in_days to "
+                f"{MEMBER_SERVICE_ACCOUNT_DAYS} or less, without never_expires",
+            )
+        name = payload.get("name")
+        if not isinstance(name, str):
+            return replay, None
+        try:
+            taken = await run_in_threadpool(
+                self._principals.service_account_name_taken, name, principal.name
+            )
+        except SQLAlchemyError:
+            logger.exception("The service-account name check failed")
+            raise _unavailable() from None
+        if taken:
+            raise ApiError(
+                409,
+                "service_account_name_taken",
+                f"The name {name!r} belongs to another user's service account. "
+                "Choose another name.",
+            )
+        return replay, name

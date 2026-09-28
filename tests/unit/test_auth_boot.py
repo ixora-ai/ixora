@@ -26,6 +26,12 @@ class FakeService:
     def ensure_local_principal(self) -> None:
         self.calls.append(("local", None))
 
+    def disable_local_principal(self) -> None:
+        self.calls.append(("disable local", None))
+
+    def revoke_bootstrap_keys(self) -> None:
+        self.calls.append(("revoke bootstrap", None))
+
     def ensure_bootstrap_admin(self, sha: str) -> None:
         self.calls.append(("bootstrap", sha))
 
@@ -53,7 +59,7 @@ def test_token_mode_warns_when_no_admin_can_sign_in(
 
     bootstrap.bootstrap_auth()
 
-    assert fake.calls == []
+    assert fake.calls == [("disable local", None), ("revoke bootstrap", None)]
     assert "python -m auth invite <name> --role admin" in caplog.text
 
 
@@ -65,7 +71,7 @@ def test_the_bootstrap_hash_is_registered_and_quiets_the_warning(
 
     bootstrap.bootstrap_auth()
 
-    assert fake.calls == [("bootstrap", "a" * 64)]
+    assert fake.calls == [("disable local", None), ("bootstrap", "a" * 64)]
     assert "No admin can sign in" not in caplog.text
 
 
@@ -79,7 +85,7 @@ def test_none_mode_creates_the_local_admin_and_allows_jwt_variables(
 
     bootstrap.bootstrap_auth()
 
-    assert fake.calls == [("local", None)]
+    assert fake.calls == [("local", None), ("revoke bootstrap", None)]
     assert "IXORA_AUTH=none" in caplog.text
     assert "No admin can sign in" not in caplog.text
 

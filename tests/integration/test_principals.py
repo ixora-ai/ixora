@@ -38,6 +38,7 @@ from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.principals import (
     LOCAL_PRINCIPAL,
+    Principal,
     PrincipalService,
     Role,
     generate_token,
@@ -47,6 +48,7 @@ from auth.rate_limit import RateLimiter
 from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
 from db.tables import (
     agent_bindings,
+    auth_audit,
     connections,
     one_time_codes,
     principals,
@@ -79,6 +81,28 @@ def _active(service: PrincipalService, name: str, role: Role = "member") -> str:
     """``name`` invited and signed in with a password; returns the sign-in key."""
     code = service.recover(name, role, hours=1).code
     return service.redeem(code, PASSWORD, client="cli", label="laptop").key
+
+
+def _signed_in(service: PrincipalService, key: str) -> Principal:
+    """The person sign-in key ``key`` belongs to, as a request sees them."""
+    holder = service.exchange(key)
+    assert holder is not None
+    person = service.get(holder.name)
+    assert person is not None
+    return Principal(
+        person.id, person.name, person.role, person.is_admin, None, str(holder.key_id)
+    )
+
+
+def _audit(engine: Engine) -> list[tuple[str | None, str, str | None]]:
+    """(actor, action, target) of every auth audit row, in order."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                auth_audit.c.actor, auth_audit.c.action, auth_audit.c.target
+            ).order_by(auth_audit.c.id)
+        ).all()
+    return [tuple(row) for row in rows]
 
 
 def _refusal(call: Callable[[], Any]) -> tuple[int, str]:
@@ -216,10 +240,24 @@ def test_password_login(service: PrincipalService) -> None:
         ) == (401, "invalid_credentials")
 
 
+def test_sign_ins_are_audited(service: PrincipalService, bound_engine: Engine) -> None:
+    _active(service, "bob")
+    _refusal(lambda: service.login("bob", "wrong password!", client="cli", label="x"))
+    service.login("bob", PASSWORD, client="cli", label="x")
+
+    assert _audit(bound_engine) == [
+        ("container-exec", "invite.issue", "bob"),
+        ("bob", "invite.redeem", "bob"),
+        (None, "sign_in.failed", "bob"),
+        ("bob", "sign_in", "bob"),
+    ]
+
+
 def test_a_reset_replaces_the_password_and_every_sign_in_key(
-    service: PrincipalService,
+    service: PrincipalService, agno_db: PostgresDb
 ) -> None:
     old_key = _active(service, "bob")
+    ci = _mint(agno_db, "ci", "bob", ["agents:run"])
     first = service.reset("bob", hours=None, created_by=None)
     second = service.reset("bob", hours=2, created_by=None)
     assert first.purpose == second.purpose == "reset"
@@ -229,8 +267,10 @@ def test_a_reset_replaces_the_password_and_every_sign_in_key(
     assert _refusal(
         lambda: service.redeem(first.code, "a new password!", client="cli", label="x")
     ) == (400, "invalid_code")
-    service.redeem(second.code, "a new password!", client="cli", label="x")
+    signed = service.redeem(second.code, "a new password!", client="cli", label="x")
 
+    assert signed.revoked == [("ci", ci)]  # and its service accounts
+    assert service.service_account_owner("ci") is None
     assert service.exchange(old_key) is None
     assert _refusal(lambda: service.login("bob", PASSWORD, client="cli", label="x"))[
         1
@@ -258,9 +298,7 @@ def test_a_reset_before_activation_is_an_invite(service: PrincipalService) -> No
 def test_a_login_link_needs_no_password_and_lasts_a_minute(
     service: PrincipalService, bound_engine: Engine
 ) -> None:
-    _active(service, "bob")
-    bob = service.get("bob")
-    assert bob is not None
+    bob = _signed_in(service, _active(service, "bob"))
 
     link = service.login_link(bob)
     assert link.expires_at - datetime.now(UTC) <= timedelta(seconds=60)
@@ -271,6 +309,42 @@ def test_a_login_link_needs_no_password_and_lasts_a_minute(
     _expire_codes(bound_engine)
     assert _refusal(
         lambda: service.redeem(stale.code, None, client="browser", label="x")
+    ) == (400, "invalid_code")
+
+
+def test_a_login_links_key_never_outlives_its_parent(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    parent = _active(service, "bob")
+    bob = _signed_in(service, parent)
+    soon = datetime.now(UTC) + timedelta(hours=1)
+    with bound_engine.begin() as conn:
+        conn.execute(
+            update(sign_in_keys)
+            .where(sign_in_keys.c.id == UUID(bob.credential_id))
+            .values(expires_at=soon)
+        )
+
+    child = service.redeem(
+        service.login_link(bob).code, None, client="browser", label="browser"
+    )
+    assert child.key_expires_at == soon  # not the browser key's 7 days
+    # A link from the child hangs off the same parent: one level deep.
+    grandchild = service.redeem(
+        service.login_link(_signed_in(service, child.key)).code,
+        None,
+        client="browser",
+        label="browser",
+    )
+    unused = service.login_link(bob)
+
+    service.logout(parent)
+
+    assert service.exchange(child.key) is None
+    assert service.exchange(grandchild.key) is None
+    assert service.session("bob", str(child.key_id)) is None
+    assert _refusal(
+        lambda: service.redeem(unused.code, None, client="browser", label="x")
     ) == (400, "invalid_code")
 
 
@@ -294,6 +368,7 @@ def test_exchange_logout_and_session(
 
     assert service.exchange(key) is None
     assert service.session("bob", str(holder.key_id)) is None
+    assert _audit(bound_engine)[-1] == (None, "token.refused", "bob")
 
 
 def _last_used(engine: Engine, key_id: UUID) -> datetime:
@@ -523,6 +598,39 @@ def test_local_principal_is_idempotent(
     assert _count(bound_engine, principals) == 1
 
 
+def test_token_mode_disables_local_and_none_mode_enables_it(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    service.disable_local_principal()  # nothing to disable
+    service.ensure_local_principal()
+
+    service.disable_local_principal()
+    service.disable_local_principal()
+    assert service.get("local") is None  # its schedules stop running as it
+
+    service.ensure_local_principal()
+    assert service.get("local") == LOCAL_PRINCIPAL
+    assert _audit(bound_engine) == [("boot", "user.disable", "local")]
+
+
+def test_without_the_hash_every_bootstrap_key_is_revoked(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    key = generate_token()
+    service.ensure_bootstrap_admin(hash_token(key))
+    bob_key = _active(service, "bob")
+
+    service.revoke_bootstrap_keys()
+    service.revoke_bootstrap_keys()
+
+    assert service.exchange(key) is None
+    assert service.exchange(bob_key) is not None
+    assert [a for a in _audit(bound_engine) if a[0] == "boot"] == [
+        ("boot", "bootstrap.register", "admin"),
+        ("boot", "bootstrap.revoke", "admin"),
+    ]
+
+
 def test_bootstrap_auth(
     monkeypatch: pytest.MonkeyPatch,
     service: PrincipalService,
@@ -542,6 +650,11 @@ def test_bootstrap_auth(
     bootstrap_auth()
     assert "No admin can sign in" not in caplog.text
     assert service.exchange(key) is not None
+
+    monkeypatch.setenv("IXORA_ADMIN_TOKEN_SHA256", "")
+    config.reload()
+    bootstrap_auth()
+    assert service.exchange(key) is None  # unset: the bootstrap key goes
 
 
 def test_bootstrap_auth_in_none_mode(
@@ -633,7 +746,9 @@ def stack(
     )
     key = generate_token()
     service.ensure_bootstrap_admin(hash_token(key))
-    yield SimpleNamespace(client=TestClient(app), service=service, admin_key=key)
+    yield SimpleNamespace(
+        client=TestClient(app), service=service, admin_key=key, engine=bound_engine
+    )
     issuer.signing_keys.cache_clear()
 
 
@@ -736,3 +851,27 @@ def test_end_to_end(stack: SimpleNamespace) -> None:
     )
     stale = client.get("/auth/me", headers=carol)
     assert (stale.status_code, stale.json()["error_id"]) == (401, "session_stale")
+
+    # Every change above is in the auth audit trail, by whom and from where.
+    with stack.engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                auth_audit.c.actor,
+                auth_audit.c.action,
+                auth_audit.c.target,
+                auth_audit.c.source_ip,
+            )
+            .where(auth_audit.c.action.not_in(("sign_in", "invite.redeem")))
+            .order_by(auth_audit.c.id)
+        ).all()
+    assert [tuple(row) for row in rows] == [
+        ("boot", "bootstrap.register", "admin", None),
+        ("admin", "invite.issue", "bob", "testclient"),
+        ("admin", "invite.issue", "carol", "testclient"),
+        ("bob", "service_account.mint", "sa:ci-nightly", "testclient"),
+        ("carol", "service_account.mint", "sa:carol-bot", "testclient"),
+        ("bob", "service_account.revoke", None, "testclient"),
+        ("bob", "service_account.mint", "sa:ci-nightly", "testclient"),
+        ("admin", "user.disable", "bob", "testclient"),
+        ("admin", "role.change", "carol", "testclient"),
+    ]

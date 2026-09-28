@@ -5,7 +5,8 @@
     python -m vault rotate         re-encrypt every secret under the active key
 
 ``status`` and ``rotate`` run inside the API container (they use its database
-settings and ``IXORA_VAULT_KEY_FILE``).
+settings and ``IXORA_VAULT_KEY_FILE``). The vault audit records ``rotate``'s
+actor as ``container-exec``.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from auth.audit import CONTAINER_EXEC
 from vault.errors import VaultError
 from vault.keyring import generate_key
 
@@ -31,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         vault = get_vault()
         if args.command == "rotate":
-            print(f"Re-encrypted {vault.rotate(actor='python -m vault')} secret(s)")
+            count = vault.rotate(actor=CONTAINER_EXEC)
+            print(f"Re-encrypted {count} secret(s)")
             return 0
         status = vault.status()
     except VaultError as exc:

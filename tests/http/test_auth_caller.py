@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from agno.db.schemas.service_accounts import ServiceAccount
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from starlette.websockets import WebSocketDisconnect
@@ -65,6 +65,11 @@ def _routes(app: FastAPI) -> None:
     @app.post("/service-accounts")
     async def _mint(request: Request) -> dict[str, Any]:
         return {"body": await request.json()}
+
+    @app.delete("/service-accounts/{account_id}", status_code=204)
+    def _revoke(account_id: str) -> None:
+        if account_id == "unknown":
+            raise HTTPException(404)
 
     @app.post("/learnings")
     async def _learn(request: Request) -> dict[str, Any]:
@@ -471,6 +476,64 @@ def test_people_mint_and_the_body_reaches_agno(
 
     assert response.status_code == 200
     assert response.json() == {"body": body}
+    assert store.events == [("service_account.mint", "sa:ci-nightly", None)]
+
+
+@pytest.mark.parametrize(
+    "lifetime",
+    [
+        {"never_expires": True},
+        {"never_expires": "true"},
+        {"expires_in_days": 91},
+        {"expires_in_days": "365"},
+        {"expires_in_days": 30, "never_expires": 1},
+    ],
+)
+def test_a_members_account_expires_within_90_days(
+    client: TestClient, store: FakeStore, lifetime: dict[str, Any]
+) -> None:
+    body = {"name": "ci", **lifetime}
+
+    response = client.post("/service-accounts", headers=_member(store), json=body)
+
+    assert response.status_code == 403
+    assert response.json()["error_id"] == "service_account_lifetime"
+    assert store.events == []
+
+
+@pytest.mark.parametrize(
+    ("headers", "lifetime"),
+    [
+        (_member, {"expires_in_days": 90, "never_expires": False}),
+        (_member, {}),
+        (_admin, {"never_expires": True}),
+        (_admin, {"expires_in_days": 3650}),
+    ],
+)
+def test_lifetimes_within_the_cap_and_any_for_admins(
+    client: TestClient,
+    store: FakeStore,
+    headers: Callable[[FakeStore], dict[str, str]],
+    lifetime: dict[str, Any],
+) -> None:
+    response = client.post(
+        "/service-accounts", headers=headers(store), json={"name": "ci", **lifetime}
+    )
+
+    assert response.status_code == 200
+
+
+def test_a_revoke_agno_accepts_is_recorded(
+    client: TestClient, store: FakeStore
+) -> None:
+    headers = _member(store)
+
+    assert client.delete("/service-accounts/sa-1", headers=headers).status_code == 204
+    assert (
+        client.delete("/service-accounts/unknown", headers=headers).status_code == 404
+    )
+
+    assert store.events == [("service_account.revoke", None, "sa-1")]
 
 
 # --------------------------------------------------------------------------

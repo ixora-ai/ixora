@@ -358,6 +358,21 @@ def test_password_checks_run_a_few_at_a_time(
     assert service.calls == []  # the password was never checked
 
 
+def test_a_reset_code_evicts_the_service_accounts_it_revoked(
+    client: TestClient,
+    service: FakeService,
+    verifier: FakeVerifier,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signed = SignedIn("bob", "member", "ixp_new", uuid4(), None, [("ci", "hash-ci")])
+    monkeypatch.setattr(service, "redeem", lambda *a, **k: signed)
+
+    response = client.post("/auth/login", json={"code": "ixc_x", "password": PASSWORD})
+
+    assert response.status_code == 200
+    assert verifier.invalidated == ["hash-ci"]
+
+
 def test_public_routes_are_rate_limited_per_client(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
