@@ -84,7 +84,9 @@ INSTRUCTIONS = build_instructions(
 # =============================================================================
 
 tools = collect_tools(
-    ixora_tools(["library_list_all", "security_all"]),
+    # Its skills propose changes (CHG*, GRTOBJAUT, ...) that run_cl runs
+    # once the user confirms.
+    ixora_tools(["library_list_all", "security_all"], cl_read_only=False),
     *web_tools(),
     create_save_finding_tool(security_knowledge),
     create_introspect_security_tool(),

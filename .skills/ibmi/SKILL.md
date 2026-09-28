@@ -35,9 +35,10 @@ adapt.
   access=all`. Do not rewrite the statement to get past the check.
 - **CL is outside that floor.** `run_cl` runs the command through
   `QSYS2.QCMDEXC` inside a `SELECT`, so a non-inquiry command runs with
-  whatever authority the profile holds. `run_cl` accepts only `DSP`, `RTV`,
-  `PRT` and `CHK` verbs unless you pass `read_only=False`. The user's
-  confirmation prompt is the only other brake.
+  whatever authority the profile holds. On an agent built for changes,
+  `run_cl` runs any command and the user's confirmation prompt is the only
+  brake; on any other agent it runs only `DSP`, `RTV`, `PRT` and `CHK`
+  verbs and refuses the rest with `PREFLIGHT_READ_ONLY_VIOLATION`.
 - **Run CL through `run_cl`**, never as `CALL QSYS2.QCMDEXC(...)` in
   `validate_and_run_sql`, which skips the verb check.
 - **Before a destructive or system-wide command** (delete, clear, end,

@@ -29,10 +29,12 @@ These rules are fixed. The investigation path is yours to choose.
 
 - **Investigate before you remediate.** Read the job's joblog and call
   stack before proposing `ENDJOB`, `HLDJOB` or a subsystem change.
-- **CL is not covered by the read-only connection.** `run_cl` accepts
-  only `DSP`, `RTV`, `PRT` and `CHK` verbs unless you pass
-  `read_only=False`, and any other command then runs with the profile's
-  full authority. The user's confirmation prompt is the only other brake.
+- **CL is not covered by the read-only connection.** On an agent built
+  for changes, `run_cl` runs any command with the profile's full
+  authority, and the user's confirmation prompt is the only brake. On
+  any other agent it runs only `DSP`, `RTV`, `PRT` and `CHK` verbs and
+  refuses the rest with `PREFLIGHT_READ_ONLY_VIOLATION`: then give the
+  user the command instead.
 - **Before a disruptive or destructive command**, show the exact
   qualified command, what it affects, whether it persists and whether it
   can be undone, with the reversible alternative (`ENDJOB ...
@@ -128,4 +130,4 @@ the bare file name.
 | `performance-triage.md` | "Is the system healthy?", CPU, memory pool, disk or temporary storage questions |
 | `ptf-and-cve-assessment.md` | PTF status, outdated or critical groups, or a CVE or security advisory |
 | `error-diagnosis.md` | An SQLSTATE, SQLCODE or `CPF`/`MCH` message ID to explain |
-| `config-inspection.md` | Reading system values, or before any `run_cl` with `read_only=False` |
+| `config-inspection.md` | Reading system values, or before any `run_cl` that changes the system |

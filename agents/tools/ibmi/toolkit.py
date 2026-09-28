@@ -205,9 +205,13 @@ class IBMiToolkit(Toolkit):
         name: str = "ibmi",
         request_timeout: float | None = None,
         backend: IBMiBackend | None = None,
+        cl_read_only: bool = True,
         **kwargs: Any,
     ) -> None:
         self.tools_dir = tools_dir
+        # ``run_cl``'s inquiry-verb gate. Set when the agent is built, never by
+        # the model: an argument it could pass would lift the gate on any call.
+        self.cl_read_only = cl_read_only
         self._enable_yaml_tools = enable_yaml_tools
         # Construction-time scope is the static-agent path — an agent passes a
         # curated ``toolsets`` list and shares one instance. Per-call dynamic
@@ -493,21 +497,19 @@ class IBMiToolkit(Toolkit):
     async def run_cl(
         self,
         command: str,
-        *,
-        read_only: bool = True,
         agent: Any = None,
         team: Any = None,
         run_context: Any = None,
     ) -> Envelope:
         """Execute an IBM i CL command via ``QSYS2.QCMDEXC``.
 
-        Read-only by default — rejects CL verbs outside the inquiry allowlist
-        (DSP/RTV/PRT/CHK) at the Python boundary. Requires user confirmation.
-        QCMDEXC returns ``1`` on success; raw CL output goes to the joblog.
+        Unless this agent is built to change the system, only inquiry verbs
+        (DSP/RTV/PRT/CHK) run; any other command is refused. Requires user
+        confirmation. QCMDEXC returns ``1`` on success; raw CL output goes to
+        the joblog.
 
         Args:
             command: CL command text (e.g. ``"DSPSYSVAL SYSVAL(QMODEL)"``).
-            read_only: If True, enforce the inquiry allowlist. Defaults to True.
 
         Returns:
             Envelope with the command result on success or a canonical error.
@@ -520,7 +522,7 @@ class IBMiToolkit(Toolkit):
                 code=PREFLIGHT_INVALID_INPUT,
                 message="CL command must be a single line (no control characters).",
             ).to_envelope("run_cl")
-        if read_only:
+        if self.cl_read_only:
             verb_err = require_inquiry_verb(command)
             if verb_err is not None:
                 return verb_err.to_envelope("run_cl")
@@ -536,8 +538,8 @@ class IBMiToolkit(Toolkit):
             failed = _error_envelope(
                 "run_cl",
                 RUNTIME_CL_COMMAND_FAILED,
-                f"CL command failed (QCMDEXC returned -1): {command}. "
-                "Check the joblog for the CPF message.",
+                "CL command failed (QCMDEXC returned -1). Check the joblog for "
+                "the CPF message.",
                 source=Source.RUNTIME,
                 elapsed_ms=env.elapsed_ms,
             )
