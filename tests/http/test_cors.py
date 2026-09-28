@@ -3,7 +3,7 @@
 ``AgentOS.get_app()`` calls ``agno.os.utils.update_cors_middleware``, which
 replaces the CORS middleware we install in ``app.main``/``app.multi_main``
 and strips ``"*"`` from the merged origin list. These tests exercise the
-real Agno rewrite against a minimal app, then verify ``restore_wildcard_cors``
+real Agno rewrite against a minimal app, then verify ``restore_cors``
 repairs the out-of-the-box ``CORS_ORIGINS=*`` case without touching
 explicit-origin configs.
 
@@ -15,13 +15,14 @@ sends credentialed requests.
 
 from __future__ import annotations
 
+import pytest
 from agno.os.utils import update_cors_middleware
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.cors import add_cors, restore_wildcard_cors
+from app.cors import add_cors, restore_cors
 
 UI_ORIGIN = "http://localhost:13000"
 LAN_UI_ORIGIN = "http://192.168.7.20:13000"
@@ -63,10 +64,10 @@ def test_agno_rewrite_strips_wildcard() -> None:
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_restore_wildcard_cors_reallows_any_origin() -> None:
+def test_restore_cors_reallows_any_origin() -> None:
     """Wildcard echoes the requesting origin — any UI host/port works."""
     app = build_app(["*"])
-    restore_wildcard_cors(app, ["*"])
+    restore_cors(app, ["*"])
     client = TestClient(app)
 
     for origin in (UI_ORIGIN, LAN_UI_ORIGIN):
@@ -84,14 +85,14 @@ def test_restore_wildcard_cors_reallows_any_origin() -> None:
         assert "Origin" in get_response.headers["vary"]
 
 
-def test_restore_wildcard_cors_supports_credentialed_requests() -> None:
+def test_restore_cors_supports_credentialed_requests() -> None:
     """os.agno.com sends credentialed requests: the origin must be echoed
     with allow-credentials on every response — a literal ``*`` (or an echo
     only when a Cookie header happens to be present) is rejected by the
     browser and the real request never fires.
     """
     app = build_app(["*"])
-    restore_wildcard_cors(app, ["*"])
+    restore_cors(app, ["*"])
     client = TestClient(app)
 
     response = preflight(client, AGNO_UI_ORIGIN)
@@ -107,9 +108,9 @@ def test_restore_wildcard_cors_supports_credentialed_requests() -> None:
     assert "Origin" in get_response.headers["vary"]
 
 
-def test_restore_wildcard_cors_leaves_explicit_origins_untouched() -> None:
+def test_restore_cors_leaves_explicit_origins_untouched() -> None:
     app = build_app([UI_ORIGIN])
-    restore_wildcard_cors(app, [UI_ORIGIN])
+    restore_cors(app, [UI_ORIGIN])
     client = TestClient(app)
 
     # The explicit origin survives Agno's merge, with credentials enabled.
@@ -144,7 +145,7 @@ class _RejectUnauthenticated:
 def test_wildcard_cors_headers_survive_auth_401() -> None:
     """CORS must wrap auth so 401s carry CORS headers (app.main's ordering).
 
-    ``restore_wildcard_cors`` must preserve the auth middleware and
+    ``restore_cors`` must preserve the auth middleware and
     re-install CORS outermost: a middleware-level 401 without the echoed
     origin renders in the browser as an opaque CORS failure instead of an
     auth error the UI can show.
@@ -159,7 +160,7 @@ def test_wildcard_cors_headers_survive_auth_401() -> None:
         return {"status": "ok"}
 
     update_cors_middleware(app, AGNO_DEFAULT_ORIGINS)
-    restore_wildcard_cors(app, ["*"])
+    restore_cors(app, ["*"])
 
     client = TestClient(app)
     response = client.get("/protected", headers={"Origin": UI_ORIGIN})
@@ -201,3 +202,21 @@ def test_multi_main_parent_wildcard_covers_mounted_instances() -> None:
         assert get_response.headers["access-control-allow-origin"] == origin
         assert get_response.headers["access-control-allow-credentials"] == "true"
         assert "Origin" in get_response.headers["vary"]
+
+
+def test_none_mode_allows_only_pages_on_this_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IXORA_AUTH=none: whatever CORS_ORIGINS says, and after agno's rewrite
+    added its own origins."""
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    app = build_app(["*"])
+    restore_cors(app, ["*"])
+    client = TestClient(app)
+
+    for origin in (UI_ORIGIN, "http://127.0.0.1:3000", "https://[::1]"):
+        response = preflight(client, origin)
+        assert response.headers["access-control-allow-origin"] == origin
+    for origin in (LAN_UI_ORIGIN, AGNO_UI_ORIGIN, "http://localhost.evil.example"):
+        response = preflight(client, origin)
+        assert "access-control-allow-origin" not in response.headers

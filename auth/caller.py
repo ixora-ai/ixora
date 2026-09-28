@@ -23,8 +23,17 @@ refuses the request (``503 auth_unavailable``) rather than letting it through.
 ``IXORA_AUTH=none`` (local development): agno's middleware is not installed;
 every request runs as the built-in ``local`` admin (the scheduler loopback as
 ``__scheduler__``), and the routes that issue or check credentials answer
-``409 auth_disabled``. WebSocket traffic passes through in both modes: agno
-authenticates it in-band.
+``409 auth_disabled``. It serves only this machine: every request, WebSocket
+upgrades included, needs a loopback ``Host`` (``localhost``, ``127.0.0.1``,
+``[::1]``, any port), which defeats DNS rebinding, and, when it carries an
+``Origin``, a loopback origin, which stops a web page on another origin from
+posting to it (a form post is sent without a CORS preflight); else ``403
+loopback_only``. The peer address is not checked: in a container, requests
+from the host arrive from the bridge gateway, not from loopback. The published
+port (``127.0.0.1`` in compose) keeps other machines out.
+
+In token mode WebSocket upgrades are refused (close code 1008): agno checks a
+WebSocket's credential once, at the start, and no ixora client uses one.
 """
 
 from __future__ import annotations
@@ -32,6 +41,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import re
 from collections.abc import MutableMapping
 from dataclasses import replace
 from typing import Any
@@ -47,6 +57,7 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.asgi import buffered, json_object
+from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
 from auth.context import current_principal
 from auth.principals import (
@@ -69,6 +80,10 @@ logger = logging.getLogger(__name__)
 
 # Routes that issue or check credentials; IXORA_AUTH=none has none to check.
 _AUTH_ONLY = ("/auth/login", "/auth/token", "/auth/logout", "/auth/login-links")
+
+# IXORA_AUTH=none: the Host names and the Origins it answers.
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+_LOOPBACK_ORIGIN = re.compile(LOOPBACK_ORIGIN)
 
 
 def _unauthorized(error_id: str, detail: str) -> ApiError:
@@ -95,6 +110,30 @@ def _internal(scope: Scope) -> bool:
     )
 
 
+def _host_name(host: str) -> str:
+    """The name of a ``Host`` header value, without its port."""
+    if host.startswith("["):
+        return host[: host.find("]") + 1]
+    return host.rsplit(":", 1)[0]
+
+
+def _loopback_only(scope: Scope) -> ApiError | None:
+    """IXORA_AUTH=none: the refusal of a request not made on this machine, by
+    its ``Host`` and ``Origin`` (see module docs)."""
+    headers = Headers(scope=scope)
+    origin = headers.get("origin")
+    if _host_name(headers.get("host", "").lower()) in _LOOPBACK_HOSTS and (
+        origin is None or _LOOPBACK_ORIGIN.fullmatch(origin.lower())
+    ):
+        return None
+    return ApiError(
+        403,
+        "loopback_only",
+        "IXORA_AUTH=none serves only this machine: the Host must be localhost, "
+        "127.0.0.1 or [::1], and the Origin a page on one of them",
+    )
+
+
 def _disabled_in_none_mode(method: str, path: str) -> bool:
     return (
         (method in ("POST", "DELETE") and path.startswith("/service-accounts"))
@@ -113,6 +152,9 @@ class CallerMiddleware:
         self._principals = get_principal_service()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            await self._websocket(scope, receive, send)
+            return
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -152,10 +194,23 @@ class CallerMiddleware:
         finally:
             current_principal.reset(reset)
 
+    async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Refuse a WebSocket upgrade in token mode, or in none mode one not
+        made on this machine; pass any other on (agno authenticates nothing
+        there in none mode)."""
+        if self._mode == "none" and _loopback_only(scope) is None:
+            await self.app(scope, receive, send)
+            return
+        logger.warning("auth_refused websocket path=%s", get_route_path(scope))
+        await receive()  # websocket.connect
+        await send({"type": "websocket.close", "code": 1008})
+
     @staticmethod
     def _none_mode(
         scope: Scope, state: MutableMapping[str, Any], method: str, path: str
     ) -> Principal:
+        if (refusal := _loopback_only(scope)) is not None:
+            raise refusal
         if _disabled_in_none_mode(method, path):
             raise ApiError(
                 409,

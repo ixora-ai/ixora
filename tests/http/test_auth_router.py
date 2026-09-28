@@ -469,7 +469,7 @@ def test_me_in_none_mode_is_the_local_admin(
     app.include_router(router_mod.auth_router)
     app.add_middleware(caller.CallerMiddleware)
 
-    body = TestClient(app).get("/auth/me").json()
+    body = TestClient(app, base_url="http://localhost").get("/auth/me").json()
 
     assert body["user_id"] == "local"
     assert (body["kind"], body["role"], body["scopes"]) == (

@@ -548,6 +548,7 @@ def test_bootstrap_auth_in_none_mode(
     monkeypatch: pytest.MonkeyPatch, service: PrincipalService
 ) -> None:
     monkeypatch.setenv("IXORA_AUTH", "none")
+    monkeypatch.setenv("RUNTIME_ENV", "dev")
     monkeypatch.setenv("JWT_VERIFICATION_KEY", "only refused in token mode")
 
     bootstrap_auth()

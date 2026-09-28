@@ -74,6 +74,7 @@ def test_none_mode_creates_the_local_admin_and_allows_jwt_variables(
 ) -> None:
     fake = _use(monkeypatch, FakeService())
     monkeypatch.setenv("IXORA_AUTH", "none")
+    monkeypatch.setenv("RUNTIME_ENV", "dev")
     monkeypatch.setenv("JWT_JWKS_FILE", "/tmp/jwks.json")
 
     bootstrap.bootstrap_auth()
@@ -81,6 +82,17 @@ def test_none_mode_creates_the_local_admin_and_allows_jwt_variables(
     assert fake.calls == [("local", None)]
     assert "IXORA_AUTH=none" in caplog.text
     assert "No admin can sign in" not in caplog.text
+
+
+def test_none_mode_refuses_to_boot_outside_dev(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _use(monkeypatch, FakeService())
+    monkeypatch.setenv("IXORA_AUTH", "none")
+
+    with pytest.raises(RuntimeError, match="needs RUNTIME_ENV=dev"):
+        bootstrap.bootstrap_auth()
+    assert fake.calls == []
 
 
 def test_token_mode_refuses_planted_jwt_keys_before_touching_the_database(
