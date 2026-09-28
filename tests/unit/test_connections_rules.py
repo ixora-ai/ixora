@@ -103,6 +103,32 @@ def test_bad_options_are_refused(changes: dict[str, str]) -> None:
         merged_options({}, changes)
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "password",
+        "PASSWORD",
+        "user",
+        "key ring password",
+        "keyRingPassword",
+        "key_ring_password",
+        "additional authentication factor",
+    ],
+)
+def test_credential_options_are_refused(key: str) -> None:
+    with pytest.raises(InvalidConnection, match="carries a credential"):
+        merged_options({}, {key: "s3cret"})
+
+
+def test_a_stored_credential_option_can_be_unset() -> None:
+    assert merged_options(
+        {"password": "x", "naming": "system"}, unset=["password"]
+    ) == {
+        "naming": "system",
+        "access": "read call",
+    }
+
+
 def _certificate(*, self_signed: bool) -> bytes:
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "acmedev")])

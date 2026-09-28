@@ -991,3 +991,24 @@ def test_one_default_per_owner_is_enforced_by_the_database(
                 .where(connections.c.id == second.id)
                 .values(is_default=True)
             )
+
+
+def test_a_revealed_password_is_masked_in_its_basic_auth_form(
+    add: Callable[..., service_mod.Connection],
+    service: ConnectionsService,
+    ibmi: FakeIBMi,
+    people: dict[str, Principal],
+) -> None:
+    import base64
+
+    from vault import redact
+
+    before = add()
+    service.check(people["adam"], before.name)
+
+    basic = base64.b64encode(f"{before.user}:{PASSWORD}".encode()).decode()
+    server, _ = ibmi.calls[-1]
+    assert server.auth_header() == f"Basic {basic}"
+    assert redact.redact(f"Authorization: Basic {basic}") == (
+        f"Authorization: Basic {redact.MASK}"
+    )
