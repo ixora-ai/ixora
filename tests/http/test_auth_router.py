@@ -7,6 +7,8 @@ passwords, cascades) and the same routes against Postgres.
 
 from __future__ import annotations
 
+from threading import BoundedSemaphore
+
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -322,6 +324,38 @@ def test_ten_failed_passwords_lock_the_name(
     assert (locked.status_code, locked.json()["error_id"]) == (429, "rate_limited")
     other = client.post("/auth/login", json={"name": "carol", "password": PASSWORD})
     assert other.status_code == 401  # another name is not locked
+
+
+def test_the_lockout_holds_only_for_the_failing_client(
+    app: FastAPI, client: TestClient, service: FakeService
+) -> None:
+    """Wrong passwords from one address cannot lock the name out elsewhere."""
+    service.person("bob")
+    for _ in range(10):
+        client.post("/auth/login", json={"name": "bob", "password": "wrong" * 3})
+    assert (
+        client.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+    ).status_code == 429
+
+    elsewhere = TestClient(app, client=("203.0.113.7", 50000))
+    response = elsewhere.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+
+    assert response.status_code == 200
+
+
+def test_password_checks_run_a_few_at_a_time(
+    client: TestClient, service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service.person("bob")
+    busy = BoundedSemaphore(1)
+    busy.acquire()  # every slot is taken
+    monkeypatch.setattr(router_mod, "_password_checks", busy)
+    monkeypatch.setattr(router_mod, "_PASSWORD_CHECK_WAIT", 0.01)
+
+    response = client.post("/auth/login", json={"name": "bob", "password": PASSWORD})
+
+    assert (response.status_code, response.json()["error_id"]) == (429, "rate_limited")
+    assert service.calls == []  # the password was never checked
 
 
 def test_public_routes_are_rate_limited_per_client(

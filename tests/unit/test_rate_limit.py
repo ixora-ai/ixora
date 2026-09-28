@@ -111,6 +111,18 @@ class TestRateLimiter:
         assert "a" not in rl._requests
         assert "b" not in rl._requests
 
+    def test_check_drops_expired_keys_once_per_window(
+        self, frozen_clock: Callable[[float], None]
+    ) -> None:
+        rl = RateLimiter(max_requests=10, window_seconds=10)
+        for key in ("a", "b", "c"):
+            rl.check(key)
+        frozen_clock(11)
+
+        rl.check("d")
+
+        assert list(rl._requests) == ["d"]
+
     @pytest.mark.slow
     def test_window_expiry_real_clock(self) -> None:
         """Smoke test — same as frozen variant but with real time.sleep."""
