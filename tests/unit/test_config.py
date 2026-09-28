@@ -118,8 +118,29 @@ def test_scheduler_flag_defaults_off_and_coerces(
 def test_scheduler_base_url_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("IXORA_SCHEDULER_BASE_URL", raising=False)
     assert RuntimeSettings().scheduler_base_url == "http://127.0.0.1:8000"
+    monkeypatch.setenv("IXORA_LOOPBACK_PORT", "8001")
+    assert RuntimeSettings().scheduler_base_url == "http://127.0.0.1:8001"
     monkeypatch.setenv("IXORA_SCHEDULER_BASE_URL", "http://127.0.0.1:9999")
     assert RuntimeSettings().scheduler_base_url == "http://127.0.0.1:9999"
+    monkeypatch.setenv("IXORA_SCHEDULER_BASE_URL", "https://[::1]:8443")
+    assert RuntimeSettings().scheduler_base_url == "https://[::1]:8443"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://agentos-api:8000",
+        "http://10.0.0.5:8000",
+        "https://ixora.example.com",
+        "http://127.0.0.1.evil.example:8000",
+    ],
+)
+def test_scheduler_base_url_must_be_loopback(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    monkeypatch.setenv("IXORA_SCHEDULER_BASE_URL", url)
+    with pytest.raises(ValidationError, match="must be a loopback URL"):
+        RuntimeSettings()
 
 
 def test_runtime_cors_origins_parsed(monkeypatch: pytest.MonkeyPatch) -> None:

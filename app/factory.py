@@ -42,16 +42,19 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Bring up and tear down every backend in the context registry.
 
     Concurrent ``asetup``/``aclose`` with ``return_exceptions=True`` so a
     single stuck backend never blocks the others. Backends own their own
     error logging; this layer only enforces the gather semantics.
 
-    Also runs the poller that applies a default model another process stored.
+    Also runs the poller that applies a default model another process stored,
+    and, with ``IXORA_LOOPBACK_PORT`` set, the plain-HTTP loopback listener
+    (:mod:`app.loopback`).
     """
     from agents.utils.context import context_registry
+    from app.loopback import loopback_listener
     from mapepire import close_all_pools, start_sweeper
 
     backends = context_registry.backends()
@@ -62,7 +65,8 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     sweeper = start_sweeper()
     default_poller = asyncio.create_task(poll_default_model())
     try:
-        yield
+        async with loopback_listener(app):
+            yield
     finally:
         default_poller.cancel()
         sweeper.cancel()
