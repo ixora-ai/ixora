@@ -60,7 +60,7 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:8000:8000"
     volumes:
       - .:/app
       - agentos-data:/data
@@ -133,7 +133,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:3000:3000"
     depends_on:
       - agentos-api
     networks:
@@ -154,7 +154,7 @@ services:
     restart: unless-stopped
     profiles: ["multi"]
     ports:
-      - "127.0.0.1:8100:8100"
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:8100:8100"
     volumes:
       - .:/app
       - agentos-data:/data

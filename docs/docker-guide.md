@@ -75,6 +75,7 @@ The vault key file lives in the `agentos-data` volume. Never delete that volume 
 | Variable | Default | Purpose |
 |---|---|---|
 | `DB_PASS` | none (required) | Password of the stack's Postgres. Outside `RUNTIME_ENV=dev` the API refuses the old default `ai` |
+| `IXORA_PUBLISH_ADDRESS` | `127.0.0.1` | Address compose publishes the API and UI on. `0.0.0.0` exposes them to the LAN over plain HTTP |
 | `IXORA_AUTH` | `token` | `none` runs every request as the built-in admin `local`: only with `RUNTIME_ENV=dev`, and only for requests from this machine |
 | `IXORA_AGENT_MODEL` | `anthropic:claude-sonnet-4-6` | Base model; team members and leaders inherit it |
 | `PARALLEL_API_KEY` | none | Raises the rate limit of the `query_web` sub-agent |

@@ -45,7 +45,7 @@ Steps:
    cp example.env .env
    ```
 
-2. Edit `.env`. For single-developer work, set `IXORA_AUTH=none`: every request then runs as the built-in admin `local`.
+2. Edit `.env`. Set `DB_PASS` to a password of your choice for the stack's Postgres (compose refuses to start without one).
 
 3. Start the stack:
 
@@ -53,13 +53,14 @@ Steps:
    docker compose up -d
    ```
 
-4. Register the stack with the CLI:
+4. Invite yourself as the first admin and register the stack with the CLI by redeeming the code:
 
    ```bash
-   ixora instances add --id local --agentos-url http://localhost:8000
+   docker compose exec agentos-api python -m auth invite admin --role admin
+   ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
    ```
 
-   With `IXORA_AUTH=token` (the default), first invite an admin and redeem the code instead. See [Sign in to a token-mode stack](CONTRIBUTING.md#sign-in-to-a-token-mode-stack).
+   Details: [Sign in to a token-mode stack](CONTRIBUTING.md#sign-in-to-a-token-mode-stack).
 
 5. Add a model provider. The key is sealed in the vault; add `openai` too for knowledge embeddings:
 
