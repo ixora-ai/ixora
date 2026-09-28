@@ -8,6 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 from agno.exceptions import ModelAuthenticationError
 from agno.knowledge.embedder.openai import OpenAIEmbedder
 from agno.models.anthropic import Claude
@@ -41,7 +42,7 @@ class _Service:
             kind=kind,
             version=version,
             base_url=url,
-            api_key=key,
+            api_key=None if key is None else SecretStr(key),
         )
         self.credentials[name] = cred
         return cred
