@@ -113,6 +113,10 @@
                     "pattern": {
                       "type": "string",
                       "description": "Custom validation pattern (regex for strings)"
+                    },
+                    "sensitive": {
+                      "type": "boolean",
+                      "description": "The value is a secret (a password, a key): masked in stored sessions, traces and logs once the tool runs"
                     }
                   },
                   "required": ["name", "type"],

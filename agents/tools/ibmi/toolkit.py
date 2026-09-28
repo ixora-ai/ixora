@@ -37,6 +37,7 @@ from agno.tools.toolkit import Toolkit
 
 from agents.utils.tools import get_toolsets, list_toolsets
 from config import settings
+from vault import redact
 
 from .backends import IBMiBackend, MapepireBackend
 from .backends.mapepire import find_yaml_tool, is_write_tool
@@ -157,6 +158,15 @@ def _qcmdexc_failed(data: Any) -> bool:
     either way, so a -1 row must be reported as a failure."""
     row = data[0] if isinstance(data, list) and data else None
     return isinstance(row, dict) and -1 in row.values()
+
+
+def _register_sensitive(spec: dict[str, Any], params: dict[str, Any]) -> None:
+    """Mask the values of the tool's ``sensitive: true`` parameters from now on
+    in what the process stores and logs (:mod:`vault.redact`)."""
+    for param in spec.get("parameters") or []:
+        value = params.get(param.get("name"))
+        if param.get("sensitive") and value is not None:
+            redact.register(str(value))
 
 
 def _require_runner(label: str, tool_name: str, writes: bool) -> PreflightError | None:
@@ -820,6 +830,8 @@ class IBMiToolkit(Toolkit):
         params, param_err = coerce_tool_parameters(parameters)
         if param_err is not None:
             return param_err.to_envelope(label)
+        if spec is not None and params:
+            _register_sensitive(spec, params)
 
         return await self._dispatch(
             tool_name,

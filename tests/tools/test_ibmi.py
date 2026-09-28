@@ -1453,3 +1453,35 @@ async def test_validate_sql_reframes_success_payload(toolkit: IBMiToolkit) -> No
     assert isinstance(env["data"], dict)
     assert env["data"]["referenced_objects"] == [{"NAME": "QCUSTCDT"}]
     assert "note" in env["data"]
+
+
+async def test_a_sensitive_parameter_is_masked_once_the_tool_runs(
+    toolkit: IBMiToolkit,
+) -> None:
+    """``sensitive: true`` registers the value with vault.redact."""
+    from uuid import uuid4
+
+    from vault import redact
+
+    secret = f"pw-{uuid4().hex}"
+    inline = (
+        "tools:\n"
+        "  set_key:\n"
+        "    description: x\n"
+        "    parameters:\n"
+        "      - {name: label, type: string}\n"
+        "      - {name: key, type: string, sensitive: true}\n"
+        "    statement: CALL APPLIB.SET_KEY(:label, :key)\n"
+        "    security: {readOnly: false}\n"
+    )
+    caller = _agent({"ibmi_extra_tools": ["set_key"], "ibmi_tools": inline})
+    toolkit._backend = FakeBackend()
+
+    env = await toolkit.run_write_tool(
+        "set_key", {"label": "payroll", "key": secret}, agent=caller
+    )
+
+    assert env["ok"] is True
+    assert redact.redact(f"key={secret} label=payroll") == (
+        f"key={redact.MASK} label=payroll"
+    )
