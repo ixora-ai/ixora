@@ -18,7 +18,7 @@ Run the ixora stack from this repo with Docker or Podman. For a packaged install
    cp example.env .env
    ```
 
-2. Edit `.env`. Set `ANTHROPIC_API_KEY`, and `DB_PASS` to a password of your choice for the stack's Postgres (compose refuses to start without one).
+2. Edit `.env`. Set `DB_PASS` to a password of your choice for the stack's Postgres (compose refuses to start without one).
 
 3. Start the stack and wait for it (30 to 60 seconds on the first build):
 
@@ -28,17 +28,18 @@ Run the ixora stack from this repo with Docker or Podman. For a packaged install
    curl http://localhost:8000/health
    ```
 
-4. Invite yourself as the first admin, redeem the code with the CLI, and store an IBM i connection. The first connection becomes your default, and the built-in agents run on it:
+4. Invite yourself as the first admin, redeem the code with the CLI, add a model provider (its key is sealed in the vault; add `openai` too for knowledge embeddings), and store an IBM i connection. The first connection becomes your default, and the built-in agents run on it:
 
    ```bash
    docker compose exec agentos-api python -m auth invite admin --role admin
    ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
+   ixora models providers add anthropic   # prompts for the key
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
 5. Open <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
 
-No IBM i credentials go in `.env`. The API reaches the IBM i directly, on stored connections.
+No IBM i credentials or model provider keys go in `.env`. The API reaches the IBM i directly, on stored connections, and models read their keys from stored providers.
 
 ### What runs
 
@@ -73,13 +74,14 @@ The vault key file lives in the `agentos-data` volume. Never delete that volume 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none (required) | Key for the default Claude models |
 | `DB_PASS` | none (required) | Password of the stack's Postgres. Outside `RUNTIME_ENV=dev` the API refuses the old default `ai` |
-| `OPENAI_API_KEY` | none | Knowledge-base embeddings, and `openai:*` models |
+| `IXORA_AUTH` | `token` | `none` runs every request as the built-in admin `local`: only with `RUNTIME_ENV=dev`, and only for requests from this machine |
 | `IXORA_AGENT_MODEL` | `anthropic:claude-sonnet-4-6` | Base model; team members and leaders inherit it |
 | `PARALLEL_API_KEY` | none | Raises the rate limit of the `query_web` sub-agent |
 
 `DB_USER` and `DB_DATABASE` default to `ai`. `AGNO_DEBUG=true` in `.env` turns on agno's debug log, which prints every prompt, tool call and result: never use it with real data. Every variable, and model selection: [config.md](config.md).
+
+Model provider keys are not environment variables here: `ixora models providers add <provider>` seals each in the vault. A key set in `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) makes an environment provider instead, held in plain text and changed only by a restart ([config.md](config.md#model-providers)).
 
 After you change `.env`, run `docker compose up -d agentos-api`. `docker compose restart` keeps the old environment.
 

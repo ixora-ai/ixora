@@ -220,8 +220,18 @@ async def test_preflight_envelope_shape_cl_read_only_violation(
     assert env["command"] == "run_cl"
     assert env["error"]["code"] == PREFLIGHT_READ_ONLY_VIOLATION
     assert env["ixora"]["source"] == "preflight"
-    assert env["error"]["details"]["command"] == "DLTLIB LIB(X)"
+    assert "DLTLIB" not in json.dumps(env)
     assert toolkit._backend.calls == []
+
+
+async def test_run_cl_writes_are_set_when_the_agent_is_built() -> None:
+    toolkit = IBMiToolkit(cl_read_only=False)
+    toolkit._backend = FakeBackend([_ok([{"QCMDEXC_OK": 1}])])
+
+    env = await toolkit.run_cl("CHGOBJOWN OBJ(QGPL/X) OBJTYPE(*FILE) NEWOWN(QSECOFR)")
+
+    assert env["ok"] is True
+    assert len(toolkit._backend.calls) == 1
 
 
 async def test_preflight_envelope_run_tool_scope_failure(
@@ -1141,9 +1151,10 @@ def test_registered_surface_is_exactly_the_thirteen_methods(
         )
 
     # Parameter schemas reflect each method's signature.
+    # run_cl's inquiry gate is set when the agent is built: the model sees
+    # only the command.
     run_cl_props = toolkit.functions["run_cl"].parameters["properties"]
-    assert "command" in run_cl_props
-    assert "read_only" in run_cl_props
+    assert set(run_cl_props) == {"command"}
 
     list_columns_props = toolkit.functions["list_columns"].parameters["properties"]
     assert "schema" in list_columns_props
@@ -1251,6 +1262,8 @@ async def test_run_cl_reports_qcmdexc_failure(toolkit: IBMiToolkit) -> None:
     assert env["ok"] is False
     assert env["error"]["code"] == RUNTIME_CL_COMMAND_FAILED
     assert env["ixora"]["source"] == "runtime"
+    # The command (which may carry a password) is not echoed into the error.
+    assert "NOPE" not in json.dumps(env)
 
 
 async def test_run_cl_success_still_ok(toolkit: IBMiToolkit) -> None:
@@ -1440,3 +1453,35 @@ async def test_validate_sql_reframes_success_payload(toolkit: IBMiToolkit) -> No
     assert isinstance(env["data"], dict)
     assert env["data"]["referenced_objects"] == [{"NAME": "QCUSTCDT"}]
     assert "note" in env["data"]
+
+
+async def test_a_sensitive_parameter_is_masked_once_the_tool_runs(
+    toolkit: IBMiToolkit,
+) -> None:
+    """``sensitive: true`` registers the value with vault.redact."""
+    from uuid import uuid4
+
+    from vault import redact
+
+    secret = f"pw-{uuid4().hex}"
+    inline = (
+        "tools:\n"
+        "  set_key:\n"
+        "    description: x\n"
+        "    parameters:\n"
+        "      - {name: label, type: string}\n"
+        "      - {name: key, type: string, sensitive: true}\n"
+        "    statement: CALL APPLIB.SET_KEY(:label, :key)\n"
+        "    security: {readOnly: false}\n"
+    )
+    caller = _agent({"ibmi_extra_tools": ["set_key"], "ibmi_tools": inline})
+    toolkit._backend = FakeBackend()
+
+    env = await toolkit.run_write_tool(
+        "set_key", {"label": "payroll", "key": secret}, agent=caller
+    )
+
+    assert env["ok"] is True
+    assert redact.redact(f"key={secret} label=payroll") == (
+        f"key={redact.MASK} label=payroll"
+    )

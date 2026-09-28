@@ -51,7 +51,7 @@ from providers.errors import (
     ProviderNotFound,
 )
 from providers.probe import ProbeResult, probe
-from toolkits.ssrf import UrlRefused, check_url
+from toolkits.ssrf import check_url
 from vault import Vault, get_vault, redact
 
 KEY_KIND = "model.credential"
@@ -127,7 +127,8 @@ class Credential:
     kind: str
     version: int
     base_url: str
-    api_key: str | None
+    # Unwrapped only where a client is built (providers.refresh).
+    api_key: SecretStr | None
 
 
 class ProviderRow(NamedTuple):
@@ -154,9 +155,7 @@ def normalize_url(url: str) -> str:
     """One trailing ``/`` stripped, then the admin URL rule without link-local
     addresses and without a query string (:class:`UrlRefused`)."""
     url = url.removesuffix("/")
-    check_url(url, allow_private=True, refuse_link_local=True)
-    if "?" in url:
-        raise UrlRefused("the URL must not carry a query string")
+    check_url(url, allow_private=True, refuse_link_local=True, refuse_query=True)
     return url
 
 
@@ -242,8 +241,9 @@ class ProvidersService:
         self._lock = threading.Lock()
         self._snapshot: dict[str, ProviderRow] = {}
         self._loaded_at: float | None = None
-        # provider id -> ((id, version, name, effective URL), key): one per provider.
-        self._keys: dict[UUID, tuple[tuple[UUID, int, str, str], str]] = {}
+        # provider id -> ((id, version, name, effective URL), key): one per
+        # stored provider; an entry goes when its provider does.
+        self._keys: dict[UUID, tuple[tuple[UUID, int, str, str], SecretStr]] = {}
         self._keys_lock = threading.Lock()
 
     def _db(self) -> Engine:
@@ -308,15 +308,15 @@ class ProvidersService:
                 f"A provider named '{name}' is an OpenAI-compatible server: give "
                 "its base_url (include /v1)"
             )
+        provider_id = uuid4()
         key = api_key.get_secret_value() if api_key is not None else None
         if key is not None:
-            redact.register(key)
+            redact.register(key, owner=provider_id)
         url = None if fixed else normalize_url(base_url or "")
         effective = kinds.effective_base_url(name, url)
         vault = self._secrets() if key is not None else None
         probed = probe(kind, effective, key)
 
-        provider_id = uuid4()
         try:
             with self._db().begin() as tx:
                 secret_id = None
@@ -384,7 +384,7 @@ class ProvidersService:
             raise InvalidProvider(f"Nothing to change: '{name}' already has that URL")
         key = api_key.get_secret_value() if api_key is not None else None
         if key is not None:
-            redact.register(key)
+            redact.register(key, owner=row.id)
         effective = kinds.effective_base_url(name, url)
         vault = self._secrets() if key is not None else None
         probed = probe(kind, effective, key)
@@ -497,6 +497,9 @@ class ProvidersService:
                     conn=tx,
                 )
         self.invalidate()
+        with self._keys_lock:
+            self._keys.pop(row.id, None)
+        redact.forget(row.id)
         logger.info("Model provider %s removed by %s", name, principal.name)
 
     # -- credentials (read by providers.refresh) -----------------------------
@@ -530,11 +533,17 @@ class ProvidersService:
         """The provider's effective URL and key, or ``None`` when no row has
         the name. Raises :class:`vault.VaultError` when the key cannot be read;
         never falls back to the environment."""
-        snap = self.snapshot().get(name)
+        rows = self.snapshot()
+        snap = rows.get(name)
+        with self._keys_lock:
+            # A provider another process removed leaves no key behind here.
+            live = {row.id for row in rows.values()}
+            for gone in self._keys.keys() - live:
+                del self._keys[gone]
         if snap is None:
             return None
         url = kinds.effective_base_url(name, snap.base_url)
-        key: str | None = None
+        key: SecretStr | None = None
         if snap.key_secret_id is not None:
             stamp = (snap.id, snap.credential_version, name, url)
             with self._keys_lock:
@@ -542,14 +551,10 @@ class ProvidersService:
                 if cached is not None and cached[0] == stamp:
                     key = cached[1]
                 else:
-                    key = (
-                        self._secrets()
-                        .reveal(
-                            snap.key_secret_id,
-                            purpose="model.build",
-                            bound=_bound(snap.id, name, url),
-                        )
-                        .get_secret_value()
+                    key = self._secrets().reveal(
+                        snap.key_secret_id,
+                        purpose="model.build",
+                        bound=_bound(snap.id, name, url),
                     )
                     self._keys[snap.id] = (stamp, key)
         return Credential(

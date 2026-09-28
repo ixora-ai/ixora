@@ -115,7 +115,7 @@ A model provider is a named sign-on to a model API. Its name is the model-ID pre
 | a [custom provider](#custom-providers): `deepseek`, `xai`, `together`, ... | custom | agno's URL for the provider | required |
 | any other allowed name | openai-compatible | its `base_url` (include `/v1`) | optional |
 
-A provider comes from one of two places.
+A provider comes from one of two places. Use stored providers: the key is sealed in the vault, masked in logs and stored runs, and changed with no restart. An environment provider's key sits in plain text in `.env`, the container environment and anything that prints it.
 
 **Stored providers.** An admin adds one with `ixora models providers add <name>` (`POST /model-providers`). The API sends one request with the key to list the provider's models, and stores the provider only when the key is accepted. The key is sealed in the vault. `update` changes the key or URL, and agents use the change on their next model call, with no restart. See [agent-runtime/README.md](agent-runtime/README.md#model-providers-and-the-catalog).
 
@@ -181,7 +181,7 @@ Read by `config/features.py` at startup. A change needs a container restart.
 | `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main`. Under `app.multi_main`, set `a2a_interface` per instance in `instances.yaml` instead |
 | `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (external MCP servers, [toolkits.md](toolkits.md)) and get 403 `member_toolkits_disabled`; only admins add toolkits. Instance toolkits and members' existing personal ones keep working |
-| `AGNO_TRACING` | `true` | Available to gate a pack (`gated_by="agno_tracing"`). No built-in pack uses it, and `app.main` always enables tracing |
+| `AGNO_TRACING` | `true` | `false` turns off agno's tracing in `app.main` (spans in `agno_spans`, masked as in [architecture.md](architecture.md#redaction)). `app.multi_main` sets `tracing` per instance in `instances.yaml`. Also available to gate a pack (`gated_by="agno_tracing"`) |
 
 ## Authentication
 

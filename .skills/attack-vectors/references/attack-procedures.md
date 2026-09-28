@@ -100,7 +100,7 @@ SELECT p.program_name, p.object_type, p.program_owner,
 ## Remediation
 
 Offer these only when the admin asks, as commands for review. Each runs
-through `run_cl(command, read_only=False)`, which asks the user to confirm.
+through `run_cl(command)`, which asks the user to confirm.
 
 | Finding | Command |
 |---|---|

@@ -106,3 +106,17 @@ def test_schema_is_ixora_and_rejects_typescript_tools() -> None:
         )
     ]
     assert any("'typescript_tools' was unexpected" in m for m in errors)
+
+
+def test_schema_accepts_a_sensitive_parameter_flag() -> None:
+    schema = json.loads(SCHEMA_PATH.read_text())
+    tool = {
+        "description": "d",
+        "statement": "CALL APPLIB.SET_KEY(:key)",
+        "parameters": [{"name": "key", "type": "string", "sensitive": True}],
+    }
+    validator = Draft7Validator(schema)
+
+    assert list(validator.iter_errors({"tools": {"set_key": tool}})) == []
+    tool["parameters"][0]["sensitive"] = "yes"
+    assert list(validator.iter_errors({"tools": {"set_key": tool}}))

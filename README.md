@@ -45,7 +45,7 @@ Steps:
    cp example.env .env
    ```
 
-2. Edit `.env`. Set `ANTHROPIC_API_KEY`. For single-developer work, also set `IXORA_AUTH=none`: every request then runs as the built-in admin `local`.
+2. Edit `.env`. For single-developer work, set `IXORA_AUTH=none`: every request then runs as the built-in admin `local`.
 
 3. Start the stack:
 
@@ -61,19 +61,25 @@ Steps:
 
    With `IXORA_AUTH=token` (the default), first invite an admin and redeem the code instead. See [Sign in to a token-mode stack](CONTRIBUTING.md#sign-in-to-a-token-mode-stack).
 
-5. Store an IBM i connection. Your first connection becomes your default, and the built-in agents run on it:
+5. Add a model provider. The key is sealed in the vault; add `openai` too for knowledge embeddings:
+
+   ```bash
+   ixora models providers add anthropic   # prompts for the key
+   ```
+
+6. Store an IBM i connection. Your first connection becomes your default, and the built-in agents run on it:
 
    ```bash
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
-6. Run an agent:
+7. Run an agent:
 
    ```bash
    ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
    ```
 
-7. Open the UI at <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
+8. Open the UI at <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
 
 ## Configuration
 
@@ -81,12 +87,12 @@ Steps:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none (required) | Key for the default Claude models |
-| `OPENAI_API_KEY` | none | Knowledge-base embeddings (`text-embedding-3-small`) |
 | `IXORA_AUTH` | `token` | `token`: every request needs a credential. `none`: local development only |
 | `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | Key file for stored passwords and instance secrets. Back it up |
 
 IBM i host, user and password are never set in the environment. Store them with `ixora connections add`.
+
+Model provider keys do not go in `.env`: add each provider with `ixora models providers add <provider>`, which seals its key in the vault and applies it with no restart. A key set in the environment instead makes an environment provider, held in plain text in `.env` and the container and changed only by a restart ([docs/config.md](docs/config.md#model-providers)).
 
 Full reference: [docs/config.md](docs/config.md).
 

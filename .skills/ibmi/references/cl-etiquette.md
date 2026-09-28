@@ -40,8 +40,9 @@ Use CL when you need its side effect or a check such as `CHKOBJ`.
 
 ## Before a change
 
-Show the command, then call `run_cl` with `read_only=False`; the
-confirmation prompt follows. Choose the less destructive option for any
+Show the command, then call `run_cl`; the confirmation prompt follows.
+If `run_cl` refuses it with `PREFLIGHT_READ_ONLY_VIOLATION`, this agent
+runs only inquiry commands: give the user the command to run instead. Choose the less destructive option for any
 parameter the user did not specify, name it, and mention the other in one
 line.
 

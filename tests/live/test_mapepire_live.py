@@ -67,6 +67,7 @@ async def test_bad_password_is_an_auth_error(live_server: DaemonServer) -> None:
         port=live_server.port,
         user=live_server.user,
         password="definitely-wrong",
+        ignore_unauthorized=True,
     )
     with pytest.raises(MapepireAuthError) as info:
         await MapepireConnection(bad).connect()

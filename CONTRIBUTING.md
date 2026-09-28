@@ -27,7 +27,7 @@ Details: [docs/architecture.md](docs/architecture.md). Agent runtime model: [doc
 
 Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mapepire server, and the `ixora` CLI.
 
-1. Create `.env` and set `ANTHROPIC_API_KEY`:
+1. Create `.env`:
 
    ```bash
    git clone https://github.com/ibmi-agi/ixora.git && cd ixora
@@ -51,9 +51,10 @@ Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mape
 
    With `IXORA_AUTH=token`, follow [Sign in to a token-mode stack](#sign-in-to-a-token-mode-stack).
 
-4. Store an IBM i connection. The first one becomes your default:
+4. Add a model provider (the key is sealed in the vault; add `openai` too for knowledge embeddings) and store an IBM i connection. The first connection becomes your default:
 
    ```bash
+   ixora models providers add anthropic   # prompts for the key
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 

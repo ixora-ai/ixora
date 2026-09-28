@@ -832,6 +832,14 @@ def _two_slots(**tools: Any) -> dict[str, Any]:
         ),
         ({"metadata": {"ixora": {}}}, "metadata: the key `ixora` is reserved"),
         ({"instructions": {"file": "missing.md"}}, "'missing.md' is not in the bundle"),
+        (
+            {"instructions": "Reset it with CHGUSRPRF USRPRF(SVC) PASSWORD(Winter25)."},
+            "not stored in an agent definition: instructions:1 (password)",
+        ),
+        (
+            {"description": "Signs in with agno_pat_" + "a" * 43},
+            "description:1 (agno service-account token)",
+        ),
     ],
 )
 def test_platform_refusals(fields, fragment) -> None:

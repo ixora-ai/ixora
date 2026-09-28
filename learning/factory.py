@@ -37,6 +37,7 @@ from agno.learn import (
     UserMemoryConfig,
     UserProfileConfig,
 )
+from agno.learn.schemas import LearnedKnowledge
 
 from db.session import get_postgres_db
 
@@ -60,6 +61,26 @@ _on_default: list[LearningMachine] = []
 # Every agent and team shares one learning namespace. Per-system scoping
 # depended on the per-request IBM i connection, which bindings replaced.
 LEARNING_NAMESPACE = "ibmi"
+
+
+@dataclass
+class RedactedLearnedKnowledge(LearnedKnowledge):
+    """agno's learned-knowledge shape, masked as it is built.
+
+    Every user's agents search the one learned-knowledge base, so a password
+    or token an agent saves into a learning is masked
+    (:func:`skills.secret_scan.redact`) before it is embedded and stored. The
+    other stores write through the database, which masks them the same way
+    (:mod:`db.redacted`).
+    """
+
+    def __post_init__(self) -> None:
+        from skills.secret_scan import redact
+
+        self.title = redact(self.title)
+        self.learning = redact(self.learning)
+        if self.context:
+            self.context = redact(self.context)
 
 
 @cache
@@ -239,6 +260,7 @@ def _build_learning(config: LearningConfig, *, name: str | None) -> LearningMach
         knowledge_obj = ibmi_knowledge
         learned_knowledge = LearnedKnowledgeConfig(
             mode=config.learned_knowledge_mode or config.mode,
+            schema=RedactedLearnedKnowledge,
             namespace=ns,
             additional_instructions=ei.get("learned_knowledge"),
             model=model,

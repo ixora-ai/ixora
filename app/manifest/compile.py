@@ -58,6 +58,7 @@ from app.manifest.schema import (
 )
 from auth.principals import Principal
 from db import get_postgres_db
+from skills import secret_scan
 from runtime.agents import MANAGED_BY
 from runtime.bindings import DEFAULT_SLOT
 from runtime.models import catalog_model_ids
@@ -429,6 +430,20 @@ def _slot_tools(
 # ---------------------------------------------------------------------------
 
 
+def _refuse_secrets(instructions: str, description: str | None) -> None:
+    """Refuse a credential or a password in text every reader of the agent
+    sees (and every run sends to the model): :mod:`skills.secret_scan`."""
+    findings = secret_scan.scan(
+        {"instructions": instructions, "description": description or ""}
+    )
+    if findings:
+        raise ManifestError(
+            "a credential or password is not stored in an agent definition: "
+            + "; ".join(str(f) for f in findings)
+            + ". Keep secrets in the vault (connections, toolkits, `ixora secrets set`)."
+        )
+
+
 def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Compiled:
     """Compile a bundle as ``principal`` (the applier); raises
     :class:`ManifestError` for anything the schema cannot catch (a missing
@@ -436,6 +451,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     base, a toolkit the applier may not use, conflicting options)."""
     manifest = bundle.manifest
     instructions = resolve_instructions(manifest.instructions, bundle.files)
+    _refuse_secrets(instructions, manifest.description)
     profiles = _profiles(manifest)
     default_slot, tools = _slot_tools(
         manifest, resolve_tools(manifest.tools, bundle.files), list(profiles)

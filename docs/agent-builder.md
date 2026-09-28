@@ -90,6 +90,7 @@ Rules:
 - **`requires`** is guidance. Apply checks it against the bound user profile and reports what is missing. It never blocks a run.
 - **Writes.** A tool with `security.readOnly: false` runs only through `run_write_tool`, which asks the user to confirm.
 - **Tool files** hold a `tools:` mapping and carry no host or credentials: no `sources:` block and no `source:` key.
+- **No secrets in `instructions` or `description`.** Every reader of the agent sees them and every run sends them to the model, so apply refuses a line the secret scan flags ([skills.md](skills.md#secret-scan): token shapes, and CL or SQL password syntax such as `PASSWORD(x)`) with 400 `manifest_invalid`. Special values such as `PASSWORD(*NONE)` pass.
 - **`tools.toolsets` and `tools.toolkits`** are different things. `toolsets` are curated IBM i SQL bundles that run on the IBM i through the slot's connection. `toolkits` are external MCP servers stored on the instance (`ixora toolkits add`): every call sends data to the toolkit's host, outside the instance, with the toolkit's stored credentials. A toolkit reference only narrows (`include_tools` within the toolkit's, extra `exclude_tools` and `confirm`). See [toolkits.md](toolkits.md).
 - **Scopes.** Skills and toolkits live in a scope: `builtin`, `instance` (shared, written by admins), or `personal` (one person's). A name resolves for the person who applies: their personal item, then the instance one, then the builtin one. `scope:` on a reference picks one. A bare name never reaches anyone else's personal item, admins included. See [skills.md](skills.md#scopes) and [toolkits.md](toolkits.md#scopes).
 - **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `owner/name` or `{name, owner}` names another member's personal skill (every member can read every skill); `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
@@ -195,6 +196,7 @@ tools:
 - `profile: <slot>` names the tool's slot.
 - `enabled: false` hides a tool.
 - Parameters are bound as `?` markers, never as literal SQL text. `enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, and `itemType` are checked before the statement runs. An `array` parameter expands to `IN (?, ?, ...)`.
+- `sensitive: true` on a parameter marks its value as a secret: once the tool runs, the value is masked as `********` in stored sessions, traces and logs ([architecture.md](architecture.md#redaction)). A confirmation-gated call's arguments are stored unmasked while it waits for the user.
 - `security.readOnly: false` makes it a write tool (`run_write_tool` only).
 
 How to write good descriptions: [AGENT_DESIGN.md](AGENT_DESIGN.md#2-tool-descriptions). The curated repo tools in `tools/*.yaml` use the same format; see [registry.md](registry.md#yaml-tools-are-not-in-the-registry).
