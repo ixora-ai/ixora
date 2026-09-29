@@ -14,7 +14,7 @@ import {
 import { toast } from 'sonner'
 import { useStore } from '@/store'
 import { AuthAPIError, getMeAPI, loginAPI, resolveBearer } from '@/api/auth'
-import { endpointBase, parseLoginLink, redeemsSilently } from '@/lib/auth'
+import { endpointBase, parseLoginLink } from '@/lib/auth'
 import type { LoginRequest } from '@/types/auth'
 
 // Login-link codes this page load has read. Next's router can restore the URL
@@ -28,9 +28,10 @@ type Method = 'password' | 'code' | 'credential'
  * with a new password ("Have an invite code?"), a token or sign-in key held
  * already (an `agno_pat_` or a CLI `ixp_` key, by the credential rule), and
  * redeems a login link from `ixora ui` (`#code=…&endpoint=…`) with no
- * password. A link redeems at once only for an endpoint this browser already
- * uses and has no sign-in for; any other link asks first. The credential it
- * receives becomes the endpoint's stored credential.
+ * password. A link never redeems on its own: the page names its endpoint and
+ * waits for a click, since the API cannot say whose account a code signs in
+ * to before redeeming it. After it redeems, the account is shown. The
+ * credential it receives becomes the endpoint's stored credential.
  */
 export default function LoginPageClient() {
   const router = useRouter()
@@ -51,19 +52,33 @@ export default function LoginPageClient() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  function signedIn(base: string, stored: string, user: { name: string; role: string }) {
+  function signedIn(
+    base: string,
+    stored: string,
+    user: { name: string; role: string },
+    fromLink = false
+  ) {
     signIn(base, stored)
-    toast.success(`Signed in to ${new URL(base).host} as ${user.name} (${user.role})`)
+    const title = `Signed in to ${new URL(base).host} as ${user.name} (${user.role})`
+    if (fromLink) {
+      // The account was not known before redeeming: keep it in view.
+      toast.success(title, {
+        description: 'Not your account? Sign out from the header.',
+        duration: 15_000
+      })
+    } else {
+      toast.success(title)
+    }
     router.replace('/chat')
   }
 
-  async function submit(target: string, request: LoginRequest) {
+  async function submit(target: string, request: LoginRequest, fromLink = false) {
     const base = endpointBase(target)
     setBusy(true)
     setError(null)
     try {
       const response = await loginAPI(base, request)
-      signedIn(base, response.sign_in_key, response.user)
+      signedIn(base, response.sign_in_key, response.user, fromLink)
     } catch (err) {
       if (err instanceof AuthAPIError && err.errorId === 'password_required' && 'code' in request) {
         // An invite or reset code: the server kept it unused; ask for a password.
@@ -94,7 +109,8 @@ export default function LoginPageClient() {
     }
   }
 
-  // Prefill the endpoint, then read a login link once and strip it from the URL.
+  // Prefill the endpoint, then read a login link once, strip it from the URL
+  // and history, and ask before redeeming it.
   useEffect(() => {
     if (!hydrated) return
     setEndpoint(selectedEndpoint)
@@ -108,15 +124,11 @@ export default function LoginPageClient() {
     if (readCodes.has(found.code)) return
     readCodes.add(found.code)
     const base = endpointBase(found.endpoint ?? selectedEndpoint)
-    const saved = useStore.getState().savedEndpoints
-    if (redeemsSilently(base, selectedEndpoint, saved)) {
-      setEndpoint(base)
-      void submit(base, { code: found.code })
-    } else {
-      // The form keeps the selected endpoint: a cancelled link leaves no trace.
-      const replaces = saved.some((e) => endpointBase(e.url) === base && e.credential)
-      setLink({ code: found.code, base, replaces })
-    }
+    // The form keeps the selected endpoint: a cancelled link leaves no trace.
+    const replaces = useStore
+      .getState()
+      .savedEndpoints.some((e) => endpointBase(e.url) === base && e.credential)
+    setLink({ code: found.code, base, replaces })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated])
 
@@ -129,7 +141,7 @@ export default function LoginPageClient() {
     if (link) {
       const { code: linkCode, base } = link
       setLink(null)
-      void submit(base, { code: linkCode })
+      void submit(base, { code: linkCode }, true)
     } else if (method === 'credential') {
       void submitCredential(endpoint, credential.trim())
     } else if (withCode) {
@@ -174,7 +186,8 @@ export default function LoginPageClient() {
                 hideCloseButton
                 title={`Sign in to ${new URL(link.base).host}?`}
                 subtitle={
-                  `This link from ixora ui signs this browser in to ${link.base}. ` +
+                  `This link from ixora ui signs this browser in to ${link.base}, ` +
+                  'as the account that created the link; the account is shown once you continue. ' +
                   (link.replaces
                     ? 'It replaces the current sign-in for that endpoint. '
                     : '') +

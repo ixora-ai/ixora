@@ -1,6 +1,5 @@
 'use client'
 
-import { useRouter } from 'next/navigation'
 import { HeaderGlobalAction, Tag } from '@carbon/react'
 import { Logout, UserAvatar } from '@carbon/icons-react'
 import { useStore } from '@/store'
@@ -12,12 +11,12 @@ import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
  *
  * The signed-in caller from `GET /auth/me` (name and role) and, when the
  * endpoint requires sign-in, a sign-out action: it revokes a sign-in key at
- * `POST /auth/logout`, forgets the credential, and returns to `/login`.
+ * `POST /auth/logout`, forgets the credential, and reloads at `/login`, which
+ * also drops everything the signed-in user loaded into memory.
  */
 export default function UserMenu() {
   const me = useStore((s) => s.authMe)
   const authMode = useStore((s) => s.authMode)
-  const router = useRouter()
 
   if (!me) return null
 
@@ -35,7 +34,7 @@ export default function UserMenu() {
     if (endpointId) store.setEndpointCredential(endpointId, null)
     // Unmount the page in the same update, before it can refetch without a bearer.
     store.setAuthStatus('pending')
-    router.replace('/login')
+    window.location.replace('/login')
   }
 
   return (

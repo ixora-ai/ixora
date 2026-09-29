@@ -127,6 +127,12 @@ def _secret(engine: Engine, secret_id: Any) -> Any:
         ).one_or_none()
 
 
+def _key(service: ProvidersService, name: str) -> str | None:
+    credential = service.credential(name)
+    assert credential is not None
+    return credential.api_key.get_secret_value() if credential.api_key else None
+
+
 def _reveals(engine: Engine) -> list[tuple[str | None, str | None]]:
     with engine.connect() as db:
         rows = db.execute(
@@ -259,7 +265,7 @@ def test_a_new_key_bumps_the_version(
     add: Callable[..., Any], service: ProvidersService, admin: Principal
 ) -> None:
     add("openai", "sk-1")
-    assert service.credential("openai").api_key == "sk-1"  # type: ignore[union-attr]
+    assert _key(service, "openai") == "sk-1"
 
     result = service.update(admin, "openai", api_key=SecretStr("sk-2"))
     service.invalidate()
@@ -267,7 +273,7 @@ def test_a_new_key_bumps_the_version(
     assert result.credential_version == 2
     credential = service.credential("openai")
     assert credential is not None
-    assert (credential.version, credential.api_key) == (2, "sk-2")
+    assert (credential.version, _key(service, "openai")) == (2, "sk-2")
 
 
 def test_a_new_url_needs_the_key_again_and_reseals_it(
@@ -287,14 +293,14 @@ def test_a_new_url_needs_the_key_again_and_reseals_it(
     assert _secret(bound_engine, row.key_secret_id).bound["base_url"] == new_url
     credential = service.credential("vllm-lab")
     assert credential is not None
-    assert (credential.base_url, credential.api_key) == (new_url, "sk-v2")
+    assert (credential.base_url, _key(service, "vllm-lab")) == (new_url, "sk-v2")
 
 
 def test_a_row_edited_outside_ixora_fails_to_decrypt(
     add: Callable[..., Any], service: ProvidersService, bound_engine: Engine
 ) -> None:
     add("vllm-lab", "sk-v1", base_url=VLLM_URL)
-    assert service.credential("vllm-lab").api_key == "sk-v1"  # type: ignore[union-attr]
+    assert _key(service, "vllm-lab") == "sk-v1"
 
     with bound_engine.begin() as tx:  # same version, another host
         tx.execute(
@@ -336,6 +342,42 @@ def test_remove_is_refused_while_a_catalog_model_names_the_provider(
     assert service.credential("vllm-lab") is None
     with pytest.raises(ModelUnavailable, match="No model provider 'vllm-lab'"):
         catalog.add(admin, "vllm-lab:x")
+
+
+def test_a_removed_providers_key_leaves_the_cache_and_the_mask_set(
+    add: Callable[..., Any],
+    service: ProvidersService,
+    admin: Principal,
+    bound_engine: Engine,
+) -> None:
+    from vault import redact
+
+    key = f"sk-{uuid4().hex}"
+    add("vllm-lab", key, base_url=VLLM_URL)
+    credential = service.credential("vllm-lab")
+    assert credential is not None
+    assert isinstance(credential.api_key, SecretStr)
+    assert key not in repr(credential)
+    assert redact.redact(key) == redact.MASK
+
+    service.remove(admin, "vllm-lab")
+
+    assert service._keys == {}
+    assert redact.redact(key) == key
+
+
+def test_a_provider_removed_elsewhere_leaves_the_cache(
+    add: Callable[..., Any], service: ProvidersService, bound_engine: Engine
+) -> None:
+    add("vllm-lab", "sk-v1", base_url=VLLM_URL)
+    assert _key(service, "vllm-lab") == "sk-v1"
+
+    with bound_engine.begin() as tx:  # another process's remove
+        tx.execute(model_providers.delete().where(model_providers.c.name == "vllm-lab"))
+    service.invalidate()
+
+    assert service.credential("vllm-lab") is None
+    assert service._keys == {}
 
 
 def test_a_shadowed_row_can_be_removed(

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import sys
+import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agno.os import AgentOS
 from agno.os.config import AuthorizationConfig, MCPConfig
@@ -26,6 +29,7 @@ from db import get_postgres_db
 from registry import create_registry
 from runtime.agents import register_code_components
 from runtime.models import get_model_wiring, poll_default_model, sync_default_model
+from vault import redact
 
 logger = logging.getLogger(__name__)
 
@@ -42,16 +46,19 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Bring up and tear down every backend in the context registry.
 
     Concurrent ``asetup``/``aclose`` with ``return_exceptions=True`` so a
     single stuck backend never blocks the others. Backends own their own
     error logging; this layer only enforces the gather semantics.
 
-    Also runs the poller that applies a default model another process stored.
+    Also runs the poller that applies a default model another process stored,
+    and, with ``IXORA_LOOPBACK_PORT`` set, the plain-HTTP loopback listener
+    (:mod:`app.loopback`).
     """
     from agents.utils.context import context_registry
+    from app.loopback import loopback_listener
     from mapepire import close_all_pools, start_sweeper
 
     backends = context_registry.backends()
@@ -62,7 +69,8 @@ async def _context_provider_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     sweeper = start_sweeper()
     default_poller = asyncio.create_task(poll_default_model())
     try:
-        yield
+        async with loopback_listener(app):
+            yield
     finally:
         default_poller.cancel()
         sweeper.cancel()
@@ -88,9 +96,9 @@ _AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
 # ixora's own log lines that nothing else prints: uvicorn configures only its
 # loggers, and the root logger has no handler, so INFO records are dropped.
 # They include ``ibmi.explore`` (every explore request, refusals included),
-# ``ibmi.invoke`` (every IBM i tool call), and the Mapepire jobs each pool
-# opens and closes.
-_IXORA_LOGGERS = ("connections", "agents.tools.ibmi", "mapepire")
+# ``ibmi.invoke`` (every IBM i tool call), the Mapepire jobs each pool opens
+# and closes, and ``auth``'s sign-ins, user changes and refusals.
+_IXORA_LOGGERS = ("connections", "agents.tools.ibmi", "mapepire", "auth")
 # A LogRecord's own attributes; any other attribute came from ``extra=``.
 _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
     "message",
@@ -99,11 +107,16 @@ _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
 
 
 class _ExtraFormatter(logging.Formatter):
-    """``LEVEL logger: message``, then each ``extra`` field as ``key=value``."""
+    """``LEVEL logger: message``, then each ``extra`` field as ``key=value``.
+
+    The log-record factory (:mod:`vault.redact`) masks the message, but the
+    ``extra`` fields are set on the record after it: they are masked here,
+    where they are printed.
+    """
 
     def format(self, record: logging.LogRecord) -> str:
         extra = "".join(
-            f" {key}={value!r}"
+            f" {key}={redact.redact(repr(value))}"
             for key, value in vars(record).items()
             if key not in _RECORD_ATTRIBUTES
         )
@@ -113,14 +126,42 @@ class _ExtraFormatter(logging.Formatter):
 _IXORA_HANDLER = logging.StreamHandler()
 _IXORA_HANDLER.setFormatter(_ExtraFormatter("%(levelname)s %(name)s: %(message)s"))
 
+# Uncaught exceptions go through logging, so the record factory masks them;
+# Python's default hooks write them to stderr directly.
+_UNCAUGHT = logging.getLogger("uncaught")
+
+
+def _sys_excepthook(exc_type: type[BaseException], exc: BaseException, tb: Any) -> None:
+    _UNCAUGHT.critical("uncaught exception", exc_info=(exc_type, exc, tb))
+
+
+def _threading_excepthook(args: threading.ExceptHookArgs) -> None:
+    thread = args.thread.name if args.thread is not None else "?"
+    _UNCAUGHT.error("uncaught exception in thread %s", thread, exc_info=args.exc_value)
+
+
+def _unraisablehook(unraisable: Any) -> None:
+    _UNCAUGHT.error(
+        "%s: %r",
+        unraisable.err_msg or "Exception ignored in",
+        unraisable.object,
+        exc_info=unraisable.exc_value,
+    )
+
 
 def configure_logging(level: str | None = None) -> None:
-    """Set Agno, third-party, and ixora log levels, and print ixora's own lines.
+    """Set Agno, third-party, and ixora log levels, print ixora's own lines,
+    and mask secrets in every record (:mod:`vault.redact`), uncaught
+    exceptions included.
 
     Args:
         level: Log level name (DEBUG/INFO/WARNING/ERROR).
                Defaults to the LOG_LEVEL env var, then INFO.
     """
+    redact.install()
+    sys.excepthook = _sys_excepthook
+    threading.excepthook = _threading_excepthook
+    sys.unraisablehook = _unraisablehook
     lvl = (level if level is not None else settings.runtime.log_level).upper()
     set_agno_level = _AGNO_LEVEL_SETTERS.get(lvl, set_log_level_to_info)
 
@@ -130,6 +171,9 @@ def configure_logging(level: str | None = None) -> None:
     py_level = getattr(logging, lvl if lvl != "WARN" else "WARNING", logging.INFO)
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
         logging.getLogger(name).setLevel(py_level)
+    # At DEBUG, websockets logs each handshake's headers: the Mapepire
+    # upgrade's carry ``Authorization: Basic <user:password>``.
+    logging.getLogger("websockets").setLevel(max(py_level, logging.WARNING))
     for name in _IXORA_LOGGERS:
         ixora_logger = logging.getLogger(name)
         ixora_logger.setLevel(py_level)
@@ -138,6 +182,27 @@ def configure_logging(level: str | None = None) -> None:
 
 # Apply on import so logging is configured before agents load
 configure_logging()
+
+
+def register_env_secrets() -> None:
+    """Mask the secrets the environment holds: every provider key variable
+    (built-in, custom and ``IXORA_ENDPOINTS``), the database password and the
+    integration keys. The vault registers its own values as it uses them."""
+    from providers import kinds
+
+    names = {
+        *(name for names in kinds.KEY_VARIABLES.values() for name in names),
+        *(p.key_variable for p in kinds.custom_providers().values()),
+        *(e.api_key_var for e in settings.models.endpoints.values() if e.api_key_var),
+    }
+    values = [os.environ.get(name, "") for name in names]
+    values.append(settings.database.password)
+    for secret in (settings.tools.slack_token, settings.tools.parallel_api_key):
+        if secret is not None:
+            values.append(secret.get_secret_value())
+    for value in values:
+        if value.strip():
+            redact.register(value.strip())
 
 
 def ixora_base_app() -> FastAPI:
@@ -199,6 +264,33 @@ def authorization_config() -> AuthorizationConfig:
     )
 
 
+def require_credential_for_dev_paths(app: FastAPI) -> None:
+    """Outside ``RUNTIME_ENV=dev``, in token mode: take agno's API description
+    and ``/info`` (:data:`auth.scopes.DEV_PUBLIC_PATHS`) out of the exclusions
+    of the app's agno ``AuthMiddleware``, so they need a credential. agno adds
+    them to every exclusion list it builds; call this after ``get_app()``.
+    """
+    from agno.os.middleware.jwt import AuthMiddleware
+
+    from auth.scopes import DEV_PUBLIC_PATHS
+
+    if settings.runtime.runtime_env == "dev" or settings.auth.mode != "token":
+        return
+    found = False
+    for middleware in app.user_middleware:
+        excluded = cast(
+            "list[str] | None", middleware.kwargs.get("excluded_route_paths")
+        )
+        if middleware.cls is AuthMiddleware and excluded is not None:
+            middleware.kwargs["excluded_route_paths"] = [
+                path for path in excluded if path not in DEV_PUBLIC_PATHS
+            ]
+            found = True
+    if not found:
+        raise RuntimeError("agno's AuthMiddleware has no exclusion list to narrow")
+    app.middleware_stack = None
+
+
 def create_agent_os(
     *,
     name: str,
@@ -219,6 +311,7 @@ def create_agent_os(
                   Used to add ixora's routes and middleware (the caller middleware
                   and the guards) inside agno's.
     """
+    register_env_secrets()
     try:
         deployment = load_deployment(deployment_config_path)
     except PackConfigError as exc:

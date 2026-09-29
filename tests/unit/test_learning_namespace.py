@@ -103,3 +103,19 @@ def test_a_machine_on_the_default_follows_it_in_place(monkeypatch) -> None:
     assert shared.session_context.model is new
     assert shared.decision_log.model is new
     assert pinned.model.id == "pin"
+
+
+def test_learned_knowledge_is_masked_as_it_is_built(monkeypatch) -> None:  # noqa: ANN001
+    _stub_factory_infra(monkeypatch)
+    machine = factory._build_learning(DEFAULT_CONFIG, name=None)
+    schema = machine.learned_knowledge.schema  # type: ignore[union-attr]
+
+    learning = schema(
+        title="Reset SVC",
+        learning="CHGUSRPRF USRPRF(SVC) PASSWORD(Winter25) then use sk-ant-" + "x" * 24,
+        context="SET ENCRYPTION PASSWORD = 'k3y!'",
+    )
+
+    assert "Winter25" not in learning.learning
+    assert "sk-ant-" not in learning.learning
+    assert "k3y!" not in learning.context

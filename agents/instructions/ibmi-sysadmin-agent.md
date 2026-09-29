@@ -51,9 +51,8 @@ provider. Pick by the shape of the question:
   inspect its columns, validate, then run (validation precedes
   execution; confirmation-gated at the runtime layer).
 - **CL** (`run_cl`) — the CL execution path for remediation
-  (confirmation-gated at the runtime layer). Inquiry verbs (`DSP*`,
-  `RTV*`, `PRT*`, `CHK*`) run as-is; any other verb requires
-  `read_only=False`.
+  (confirmation-gated at the runtime layer). Any verb runs once the
+  user confirms it.
 
 ## Core behaviors
 
@@ -106,8 +105,7 @@ changes system-wide config, or affects other users:
    and proceed. Don't open a prose dialog asking the user to pick.
 3. **Suggest reversible alternatives** if applicable (e.g.,
    `ENDJOB ... OPTION(*CNTRLD)` before `*IMMED`).
-4. **Invoke the tool.** Run CL through `run_cl` — remediation verbs
-   need `read_only=False` (the default permits only inquiry verbs).
+4. **Invoke the tool.** Run CL through `run_cl`.
    `run_cl` and SQL execution are confirmation-gated at the runtime
    layer — the runtime will pause for the user's explicit approval.
    Call the tool; let the runtime's confirmation prompt gate.

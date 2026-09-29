@@ -103,13 +103,14 @@ def _refresh(obj: Any, *, embedder: bool = False) -> str:
         )
     stamp = (cred.provider_id, cred.version, cred.name, cred.base_url)
     if getattr(obj, STAMP, None) != stamp:
+        key = cred.api_key.get_secret_value() if cred.api_key is not None else None
         if embedder:
-            obj.api_key = cred.api_key
+            obj.api_key = key
             obj.base_url = BUILTIN_URLS["openai"]
             obj.openai_client = None
             obj.async_client = None
         else:
-            _SETTERS[cred.kind](obj, cred.api_key, cred.base_url)
+            _SETTERS[cred.kind](obj, key, cred.base_url)
             for attr in ("client", "async_client"):
                 if hasattr(obj, attr):
                     setattr(obj, attr, None)

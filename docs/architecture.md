@@ -21,12 +21,12 @@ Each tool call runs on a stored connection, chosen by `runtime.resolve.resolve_t
 3. Otherwise it runs on the caller's default connection, when the agent is code-defined or the caller applied its running version.
 4. Otherwise the call is refused with `RUNTIME_PROFILE_UNBOUND`.
 
-The connection's password comes from the vault. Every job checks the connection's pinned TLS certificate before it sends the password. Full rules: [agent-runtime/README.md](agent-runtime/README.md).
+The connection's password comes from the vault. Every job checks the connection's pinned TLS certificate before it sends the password. The client fails closed: a TLS server with no pin and no CA is refused before anything is sent (`ignore_unauthorized=True` exists for tests only). The pool identity's credential digest is keyed per process (HMAC), and logs print only `user@host:port`. Full rules: [agent-runtime/README.md](agent-runtime/README.md).
 
 - **Pools.** One lazy pool per connection and credential version, keyed `conn:<id>:v<n>`. A password, pin or JDBC-option change opens a new pool. Each pool holds at most `MAPEPIRE_POOL_MAX_SIZE` jobs. A background sweeper closes jobs idle longer than `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` and keeps `MAPEPIRE_POOL_MIN_IDLE` open. The process keeps at most `MAPEPIRE_MAX_POOLS` pools and evicts the least-recently-used idle one. The lifespan in `app/factory.py` starts the sweeper and drains every pool on shutdown.
 - **Single worker.** Pools live in process memory, so the API runs one uvicorn worker.
 - **Deadline.** `MCP_TOOL_TIMEOUT_SECONDS` (default 30) is the per-request Mapepire deadline.
-- **Read-only floor.** Each connection's JDBC options (default `access=read call`) apply to its jobs, so the JDBC driver refuses writes (SQLSTATE 42505).
+- **Read-only floor.** Each connection's JDBC options (default `access=read call`) apply to its jobs, so the JDBC driver refuses writes (SQLSTATE 42505). Options are stored and shown in plain text, so an option that carries a credential (`user`, any `…password` such as `key ring password`, `additional authentication factor`) is refused.
 - **Statement gate.** `require_read_only_sql` (`agents/tools/ibmi/preflight.py`) checks `validate_and_run_sql` and bound YAML statements. It allows one statement of at most 10,000 characters, starting with SELECT, WITH or VALUES (plus CALL on a `read call` connection), with no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference. A connection with `access=all` opens writes and turns this gate off. Human confirmation still applies.
 - **Write tools.** YAML tools marked `readOnly: false` run only through the confirmation-gated `run_write_tool`.
 - **Row cap.** `IBMI_MAX_ROWS` (default 1000) truncates ad-hoc SQL and YAML tool results and sets `meta.truncated`.
@@ -42,7 +42,7 @@ Keys, the model list and the default model change without a restart:
 - **Providers.** `ixora.model_providers` holds the stored providers (`providers/`). Each key is a vault secret of kind `model.credential`, bound to the provider id, its name and the URL the key goes to. An environment provider (its variables set, or an `IXORA_ENDPOINTS` entry) wins over a stored row of the same name.
 - **Build tagging.** `agents/base.py` builds a model without touching the database or the vault. A model on `anthropic`, `openai`, `google` or a custom provider (agno's class, for example `DeepSeek`) that no environment provider holds, and a model on any other valid prefix that agno does not know (an `OpenAIChat` for an OpenAI-compatible provider), is tagged with its provider name. So is the embedder, for `openai`.
 - **Getter refresh.** `providers/refresh.py` wraps agno's client getters (`Claude`, `OpenAIChat`, `OpenAIResponses`, `Gemini`, and the `OpenAIEmbedder` client properties). A custom provider's class subclasses `OpenAIChat` or `OpenAIResponses` without its own getters, so the same wrappers serve it. On a tagged object, each call reads the provider's credential; when its `(id, version, name, URL)` changed, it sets the key and URL explicitly and drops the cached clients without closing them. Every run path (agents, teams, A2A, MCP, memory managers, the learning stores, the web-context sub-agent) goes through a getter, so a new key applies on the next model call. OpenAI-compatible clients do not follow redirects.
-- **Cache.** The providers service reads the rows at most once every 5 s per process, and reveals a key once per credential version. Another process on the same database sees a change within 5 s.
+- **Cache.** The providers service reads the rows at most once every 5 s per process, and reveals a key once per credential version. It holds one key per stored provider, as a `SecretStr` until a client is built, and drops it once the provider is gone (removed here, or missing from the next read of the rows). Another process on the same database sees a change within 5 s.
 - **Missing provider.** A tagged model whose provider does not exist builds fine and fails its first call with `Model provider '<name>' is not configured on this instance`.
 
 ## Tool pipeline
@@ -65,7 +65,7 @@ MapepireBackend            in-process, to the IBM i on port 8076
 
 - Tool YAML defines toolsets by domain (for example `performance`, `job_management`). An agent is granted the toolsets it needs; the names set the toolkit's scope.
 - YAML tools are not registered one by one. The agent reaches them through `list_toolsets` (when it has toolsets), `list_tools`, `describe_tool`, `run_tool` and `run_write_tool`. A run is refused until `describe_tool` has been called for that tool in the session.
-- `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`) are enforced before the statement is sent; arrays expand to `IN (?, ?, ?)`.
+- `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`) are enforced before the statement is sent; arrays expand to `IN (?, ?, ?)`. A `sensitive: true` parameter's value is masked in what the process stores and logs once the tool runs ([Redaction](#redaction)).
 - In an agent manifest, a tool may name the profile slot it runs under (`profile:`).
 - Every agent also gets the toolkit's fixed surface: `validate_and_run_sql`, `validate_sql`, `run_cl`, `discover_services`, `list_schemas`, `list_tables`, `list_columns`, `list_related` and `describe`. `run_sql` exists but is not registered: the model's SQL entry point is the validated, confirmation-gated `validate_and_run_sql`.
 
@@ -83,6 +83,21 @@ Postgres + pgvector holds all persistent state:
 - **Platform skills** in `ixora_skills`. See [skills.md](skills.md).
 
 The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.py`; the engine and sessions are in `db/`.
+
+### Redaction
+
+agno stores a run's input, messages, tool arguments and results, and each trace span (`AGNO_TRACING`, on by default) verbatim. One module, `vault/redact.py`, masks secrets as `********` in everything the process stores or logs. It masks:
+
+- **Known values.** Every value the vault stores or reveals, the Basic-auth value of each revealed connection password, the environment's provider keys (`KEY_VARIABLES`, custom providers, `IXORA_ENDPOINTS` key variables), `DB_PASS`, `SLACK_TOKEN` and `PARALLEL_API_KEY`, and each value passed to a tool parameter marked `sensitive: true`. Values under 4 characters are not masked. Deleting a vault secret stops masking its values.
+- **Password syntax.** CL password keywords (`PASSWORD(…)`, `PWD(…)`, `CURPWD`, `NEWPWD`, `OLDPWD`, any `…PWD` or `…PASSWORD`, quoted or not), the positional password of `CRTUSRPRF` and `CHGUSRPRF`, SQL `SET ENCRYPTION PASSWORD`, every string literal in an `ENCRYPT_*` or `DECRYPT_*` call, and `PASSWORD => '…'` arguments such as `QSYS2.CHANGE_USER_PROFILE`'s. Special values (`*NONE`), CL variables (`&PW`) and host variables are kept.
+
+Where it applies:
+
+- **Sessions, runs, spans and offloaded tool results.** The main database is a `db.redacted.RedactingPostgresDb`; its write methods mask what agno stores. A pending, running or paused run is stored unmasked, because the job queue and the confirmation step read it back to carry on; its final save masks it. The model and the caller still see the unmasked text during the run.
+- **Learnings** (the learnings table and the learned-knowledge base) are shared across users. They are masked with `skills.secret_scan.redact` (credential shapes and password syntax), not with the vault's values, so a stored learning never tells a member whether a guess is another user's secret.
+- **Logs.** A log-record factory masks every record's message, traceback and stack text, for every logger, `agno` included. `app.factory` also masks `extra` fields where it prints them, and sends uncaught exceptions (main thread, other threads, unraisable) through logging. The `websockets` logger stays at `WARNING`: at `DEBUG` it logs the Mapepire upgrade's `Authorization` header.
+
+Redaction is a safety net, not a guarantee: a password in free text, with no syntax around it and not known to the process, is stored as typed.
 
 ### Boot migration
 
@@ -146,7 +161,7 @@ oc exec deploy/<api-deployment> -- python -m db.migrate --check
 ## Authentication
 
 - **`IXORA_AUTH=token`** (default). People sign in with a password or a one-time code and receive a sign-in key (`ixp_…`). They exchange it at `POST /auth/token` for a 15-minute HS256 access JWT. Machines use agno service-account tokens (`agno_pat_…`), minted by a person and acting for that person on IBM i. `AgentOS(authorization=True)` verifies both, with signing keys derived from the vault keyring, and enforces agno's route scopes with user isolation on.
-- **`IXORA_AUTH=none`** (local development only). Every request runs as the built-in admin `local`.
+- **`IXORA_AUTH=none`** (local development only: `RUNTIME_ENV=dev`, and requests from this machine only). Every request runs as the built-in admin `local`.
 
 The first admin: a stack installed by the ixora CLI registers the admin's bootstrap sign-in key by its SHA-256 (`IXORA_ADMIN_TOKEN_SHA256`). Anywhere else, run `python -m auth invite <name> --role admin` in the API container.
 
@@ -154,13 +169,14 @@ Middleware, outermost first:
 
 ```text
 MCPRouting → TrailingSlash → agno AuthMiddleware → CORS → CallerMiddleware
-  → DefinitionGuard → RunGuard → routes
+  → KnowledgeUrlGuard → DefinitionGuard → RunGuard → routes
 ```
 
 - agno's `AuthMiddleware` verifies the credential and checks agno's route scopes.
 - `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, and guards `POST /service-accounts` (only people mint, and a name stays with its first owner).
-- `restore_wildcard_cors` moves CORS outermost when `CORS_ORIGINS=*`.
-- Under `app/multi_main.py`, the caller middleware and both guards sit on each mounted instance. The parent app keeps only CORS.
+- `restore_cors` moves CORS outermost when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
+- `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`).
+- Under `app/multi_main.py`, the caller middleware and the guards sit on each mounted instance. The parent app keeps only CORS; its `/instances` needs a person's access token.
 
 IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`). A principal's default connection (their first, or the one set with `ixora connections default <name>`) fills unbound slots of code-defined agents and of agents they applied, for them only, and any slot whose binding allows override. Refusals:
 

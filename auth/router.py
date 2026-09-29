@@ -1,7 +1,9 @@
 """``/auth`` routes: signing in and out, who am I, the scope catalog, and users.
 
 Public (no credential; rate limited per client IP by ``AUTH_RATE_LIMIT``):
-``POST /auth/login``, ``POST /auth/token``, ``POST /auth/logout``. Any caller:
+``POST /auth/login``, ``POST /auth/token``, ``POST /auth/logout``. Failed
+password sign-ins lock out a name from one client IP, never from every IP,
+and at most :data:`PASSWORD_CHECKS` password checks (PBKDF2) run at once. Any caller:
 ``GET /auth/me``, ``GET /auth/scopes``, ``POST /auth/login-links`` (people
 only). ``/auth/users*`` need ``users:read`` / ``users:write`` /
 ``users:delete``, which only admins hold; the caller middleware enforces them
@@ -14,12 +16,22 @@ Refusals are ``{"detail", "error_id", …}``; the ids are listed in
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from threading import BoundedSemaphore
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 from app.errors import ApiError, ApiRoute
 from auth import issuer
@@ -48,16 +60,43 @@ logger = logging.getLogger(__name__)
 auth_router = APIRouter(prefix="/auth", tags=["auth"], route_class=ApiRoute)
 
 # Per client IP on the public routes (AUTH_RATE_LIMIT), and failed password
-# sign-ins per user name. In memory: abuse prevention, not a guarantee.
+# sign-ins per user name and client IP: a flood of wrong passwords from one
+# address cannot lock the name out for everyone else. In memory: abuse
+# prevention, not a guarantee.
 _client_limiter = RateLimiter()
 _password_failures = RateLimiter(max_requests=10, window_seconds=15 * 60)
 
+# Password checks (600,000 PBKDF2 rounds each) running at once; more wait up
+# to _PASSWORD_CHECK_WAIT seconds, then get 429.
+PASSWORD_CHECKS = 4
+_PASSWORD_CHECK_WAIT = 2.0
+_password_checks = BoundedSemaphore(PASSWORD_CHECKS)
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
 
 def _rate_limited(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
-    allowed, headers = _client_limiter.check(f"ip:{ip}")
+    allowed, headers = _client_limiter.check(f"ip:{_client_ip(request)}")
     if not allowed:
         raise ApiError(429, "rate_limited", "Rate limit exceeded", headers=headers)
+
+
+@contextmanager
+def _password_check() -> Iterator[None]:
+    """One of the :data:`PASSWORD_CHECKS` slots, or 429 when none frees up."""
+    if not _password_checks.acquire(timeout=_PASSWORD_CHECK_WAIT):
+        raise ApiError(
+            429,
+            "rate_limited",
+            "Too many sign-ins at once. Try again in a moment.",
+            headers={"Retry-After": "1"},
+        )
+    try:
+        yield
+    finally:
+        _password_checks.release()
 
 
 def _bearer(request: Request) -> str | None:
@@ -82,8 +121,8 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = None
-    password: str | None = None
-    code: str | None = None
+    password: SecretStr | None = None
+    code: SecretStr | None = None
     client: Client = "cli"
     # Shown in the user's sign-in keys; defaults to the client kind.
     label: str | None = Field(default=None, min_length=1, max_length=64)
@@ -265,27 +304,37 @@ def _evict(request: Request, revoked: list[tuple[str, str]]) -> list[str]:
     "/login", response_model=SignInResponse, dependencies=[Depends(_rate_limited)]
 )
 def login(
-    body: LoginRequest, service: PrincipalService = Depends(get_principal_service)
+    body: LoginRequest,
+    request: Request,
+    service: PrincipalService = Depends(get_principal_service),
 ) -> SignInResponse:
     """Sign in with a password or a one-time code; returns a sign-in key (shown
-    once) and a first access token."""
+    once) and a first access token. A reset code revokes the user's service
+    accounts: they are evicted from agno's verifier cache here."""
     label = body.label or body.client
+    password = None if body.password is None else body.password.get_secret_value()
     if body.code is not None:
-        return _signed_in(
-            service.redeem(body.code, body.password, client=body.client, label=label)
+        signed = service.redeem(
+            body.code.get_secret_value(), password, client=body.client, label=label
         )
-    name, password = body.name or "", body.password or ""
-    if _password_failures.full(name):
+        _evict(request, signed.revoked)
+        return _signed_in(signed)
+    name = body.name or ""
+    lockout = f"{name}@{_client_ip(request)}"
+    if _password_failures.full(lockout):
         raise ApiError(
             429,
             "rate_limited",
             f"Too many failed sign-ins for {name!r}. Try again in 15 minutes.",
         )
     try:
-        signed = service.login(name, password, client=body.client, label=label)
+        with _password_check():
+            signed = service.login(
+                name, password or "", client=body.client, label=label
+            )
     except ApiError as exc:
         if exc.error_id == "invalid_credentials":
-            _password_failures.check(name)
+            _password_failures.check(lockout)
         raise
     return _signed_in(signed)
 
@@ -448,6 +497,14 @@ def disable(
     service: PrincipalService = Depends(get_principal_service),
 ) -> DisabledUser:
     done = service.disable(name)
+    # Committed: a failure to drop their connections' cached targets and pools
+    # is logged, not answered (nothing runs on them while they are disabled).
+    try:
+        connections = get_connections_service()
+        for connection_id, version in done.pools:
+            connections.retire(connection_id, version)
+    except Exception:
+        logger.exception("Disabled %s, but retiring their connections failed", name)
     return DisabledUser(
         user=done.user,
         revoked_sign_in_keys=done.revoked_sign_in_keys,

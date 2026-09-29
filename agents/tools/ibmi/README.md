@@ -30,7 +30,7 @@ All methods register as Agno functions. `validate_and_run_sql`, `run_cl`, and `r
 |---|---|
 | `validate_and_run_sql(statement)` | `execute_sql`. Confirmation-gated. The lexical read-only gate runs first; there is no separate parse round trip, so a syntax error comes back from Db2 at execution. The envelope's tool label is `run_sql`. |
 | `validate_sql(statement)` | `validate_query`. Lists the objects a statement references. It does not check validity or that the objects exist: an invalid statement and `VALUES 1` both return an empty list. |
-| `run_cl(command, read_only=True)` | `execute_sql` of `QSYS2.QCMDEXC(...)`. With `read_only=True`, only the verbs `DSP`, `RTV`, `PRT`, and `CHK` pass. Confirmation-gated. |
+| `run_cl(command)` | `execute_sql` of `QSYS2.QCMDEXC(...)`. Only the verbs `DSP`, `RTV`, `PRT`, and `CHK` pass, unless the toolkit was built with `cl_read_only=False`. Confirmation-gated. Errors never echo the command. |
 | `list_schemas(filter_pattern="")` | `list_schemas`, with `Q*` and `SYS*` schemas included |
 | `list_tables(schema)` | `list_tables_in_schema` |
 | `list_columns(schema, table)` | `get_table_columns` |
@@ -142,7 +142,7 @@ Error-code prefixes let the model branch without matching message text:
 These are enforced in code, not by convention:
 
 1. **Bind parameters only.** No caller value is interpolated into SQL. YAML `:name` markers become positional `?` binds, and arrays expand to `IN (?, ?, ?)`. The only string assembly is of fixed catalog-SQL fragments. Literals in those fragments go through `_escape_sql_literal` in [`sql.py`](./sql.py).
-2. **Read-only CL by default.** `run_cl(..., read_only=True)` allows only `DSP`, `RTV`, `PRT`, and `CHK` verbs and rejects control characters. `QCMDEXC` is a stored-procedure `CALL`, which `access=read call` permits, so this verb check is the real guard on CL.
+2. **Read-only CL by default.** `run_cl` allows only `DSP`, `RTV`, `PRT`, and `CHK` verbs and rejects control characters. The gate is set when the agent is built (`IBMiToolkit(cl_read_only=False)` lifts it; the built-in `ibmi-agent`, sysadmin and security agents do, the shared toolkit that manifest agents use does not), never by the model. `QCMDEXC` is a stored-procedure `CALL`, which `access=read call` permits, so this verb check is the real guard on CL.
 3. **Read-only SQL floor per connection.** Every IBM i job opens with its connection's JDBC `access` option: `read only`, `read call` (the default: `SELECT` plus `CALL`), or `all`.
    - The driver refuses writes under `read only` and `read call` (JT400 answers SQLSTATE `42505`, SQLCODE `-99999`).
    - Unless access is `all`, `require_read_only_sql` also rejects, before any round trip: a first token other than `SELECT`, `WITH`, or `VALUES` (plus `CALL` under `read call`); a second `;`-separated statement; a data-change table reference (`FINAL`, `NEW`, or `OLD TABLE (...)`); and statements over 10,000 characters.

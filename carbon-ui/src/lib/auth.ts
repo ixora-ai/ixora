@@ -68,22 +68,6 @@ export function endpointBase(value: string): string {
   return constructEndpointUrl(value.trim()).replace(/\/+$/, '')
 }
 
-/**
- * Whether a login link for `base` may be redeemed without asking: the browser
- * already uses that endpoint (it is selected or saved) and holds no sign-in
- * for it. Any other link could point the UI at a server the user never chose,
- * or replace their sign-in with someone else's.
- */
-export function redeemsSilently(
-  base: string,
-  selected: string,
-  saved: readonly { url: string; credential: string | null }[]
-): boolean {
-  const known = saved.find((e) => endpointBase(e.url) === base)
-  if (known) return !known.credential
-  return endpointBase(selected) === base
-}
-
 function isHttpUrl(value: string): boolean {
   try {
     const { protocol } = new URL(value)

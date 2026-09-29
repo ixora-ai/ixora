@@ -37,11 +37,14 @@ Every member reads every skill, so a push is refused when a line in the bundle l
 | Google API key | `AIza` and 35 characters |
 | JWT | three base64url segments, the first two starting with `eyJ` |
 | ixora key | an `ixp_` sign-in key or an `ixc_` one-time code |
+| agno service-account token | `agno_pat_` and 40 or more letters or digits |
+| password | a CL or SQL password parameter with a value: `PASSWORD(x)`, `NEWPWD(x)`, `CRTUSRPRF USER x`, `SET ENCRYPTION PASSWORD 'x'`, a literal in `ENCRYPT_*`/`DECRYPT_*`, `PASSWORD => 'x'` (see [architecture.md](architecture.md#redaction)). Special values (`*NONE`) and variables (`&PW`) pass |
 
 - A token shape must start a word, so prose such as `task-management-for-operators` is not an OpenAI key. There is no generic `password=` rule: it matches documentation far more often than secrets.
 - The scan does not compare lines with the values the vault holds. A refusal would tell any member which of their guesses is another user's stored secret.
 - The refusal is 400 `skill_secret_detected`. `detail` lists each line as `file:line (kind)`, for example `references/setup.md:12 (GitHub token); SKILL.md:3 (AWS access key)`. The matched value is never returned or logged.
 - The scan runs on every push to `personal` or `instance`, admins included. Builtin seeding skips it.
+- The same scan refuses a manifest whose `instructions` or `description` carry a finding ([agent-builder.md](agent-builder.md)), and masks the findings in learnings ([learning.md](learning.md#storage)).
 
 ## Use a skill in a manifest
 

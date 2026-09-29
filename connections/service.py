@@ -26,6 +26,7 @@ worker thread, and on a fresh loop otherwise. Do not call them from a coroutine.
 from __future__ import annotations
 
 import asyncio
+import base64
 import builtins
 import logging
 import re
@@ -59,7 +60,7 @@ from mapepire import (
     fetch_certificate,
     get_pool,
 )
-from vault import Vault, get_vault
+from vault import Vault, get_vault, redact
 
 Access = Literal["read only", "read call", "all"]
 ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
@@ -72,6 +73,11 @@ logger = logging.getLogger(__name__)
 _NAME = re.compile(r"[A-Za-z0-9_$#@][A-Za-z0-9_$#@.-]{0,63}")
 _USER = re.compile(r"[A-Z$#@][A-Z0-9$#@_]{0,9}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+# JT400 properties that carry a credential, besides every "...password" one
+# ("password", "key ring password"), spaces, '_' and '-' removed. Options are
+# stored and shown in plain text; the credentials are the connection's own
+# user and vault-sealed password.
+_CREDENTIAL_OPTIONS = frozenset({"user", "additionalauthenticationfactor"})
 
 
 class ConnectionsError(Exception):
@@ -107,7 +113,8 @@ class SignOnFailed(ConnectionsError):
 
 
 class ConnectionNotOwned(ConnectionsError):
-    """Only the owner may use a connection as their default or to explore (HTTP 403)."""
+    """Only the owner may change a connection, use it as their default, or
+    explore with it (HTTP 403)."""
 
 
 class OwnerDisabled(ConnectionsError):
@@ -253,6 +260,13 @@ def merged_options(
             raise InvalidConnection(
                 f"JDBC option {key!r}: the key must not be empty, and neither "
                 "key nor value may contain ';' or '='"
+            )
+        name = re.sub(r"[\s_-]", "", key.lower())
+        if name in _CREDENTIAL_OPTIONS or "password" in name:
+            raise InvalidConnection(
+                f"JDBC option {key!r} carries a credential, and options are "
+                "stored in plain text: the connection's user and password are "
+                "its own fields"
             )
     if options["access"] not in ACCESS_LEVELS:
         raise InvalidConnection(
@@ -465,7 +479,7 @@ class ConnectionsService:
         agent_id: str | None = None,
         run_id: str | None = None,
     ) -> SecretStr:
-        return self._secrets().reveal(
+        password = self._secrets().reveal(
             row.password_secret_id,
             purpose=purpose,
             actor=None if actor is None else actor.name,
@@ -474,6 +488,13 @@ class ConnectionsService:
             run_id=run_id,
             bound=_row_bound(row),
         )
+        # The vault masks the password; mask the Basic-auth value each job's
+        # upgrade request carries too (DaemonServer.auth_header).
+        basic = f"{row.user_profile}:{password.get_secret_value()}".encode()
+        redact.register(
+            base64.b64encode(basic).decode("ascii"), owner=row.password_secret_id
+        )
+        return password
 
     @staticmethod
     def _sign_on(server: DaemonServer, options: dict[str, str]) -> SignOn:
@@ -684,12 +705,18 @@ class ConnectionsService:
     ) -> Connection:
         """Change the stored password, JDBC options, or pinned certificate.
 
-        The stored password must still decrypt, and the new settings sign on
-        before they are stored. Every change alters how jobs are opened, so it
-        bumps ``credential_version`` (the pool key) and closes the pool of the
-        old version.
+        Only the owner may, admins included: a new pin decides where the
+        stored password is sent, and the options loosen what the owner's
+        bindings run with. The stored password must still decrypt, and the new
+        settings sign on before they are stored. Every change alters how jobs
+        are opened, so it bumps ``credential_version`` (the pool key) and
+        closes the pool of the old version.
         """
         row = self._find(owner, ref)
+        if row.owner_id != owner.id:
+            raise ConnectionNotOwned(
+                f"Connection '{ref}' belongs to {row.owner}; only its owner changes it"
+            )
         jdbc_options = merged_options(row.options, options, unset_options)
         pin = (
             row.tls_fingerprint

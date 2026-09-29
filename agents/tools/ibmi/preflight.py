@@ -369,10 +369,9 @@ def require_inquiry_verb(command: str) -> PreflightError | None:
     return PreflightError(
         code=PREFLIGHT_READ_ONLY_VIOLATION,
         message=(
-            "Read-only mode: CL command does not match inquiry verb "
-            "allowlist. Set read_only=False to override."
+            "This agent runs only inquiry CL commands (DSP, RTV, PRT, CHK); "
+            "report the command to the user instead of running it."
         ),
-        details={"command": command},
     )
 
 

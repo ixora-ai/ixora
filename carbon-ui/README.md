@@ -22,7 +22,7 @@ pnpm dev          # http://localhost:3001
 The container image (`carbon-ui/Dockerfile`) installs with pnpm and runs `next start` on port 3000:
 
 - Repo compose: the `carbon-ui` service, at `http://localhost:3000`.
-- CLI stack: the published `ghcr.io/ibmi-agi/ixora-ui` image, at `http://localhost:13000`. `ixora ui` opens it signed in.
+- CLI stack: the published `ghcr.io/ibmi-agi/ixora-ui` image, at `http://localhost:13000`. `ixora ui` opens it with a login link; one click signs in.
 
 ## Which API it talks to
 
@@ -35,7 +35,7 @@ The browser calls the AgentOS API directly, at the endpoint the user picks. Ther
 
 `GET /info` returns `auth_mode`: `jwt` when the API requires sign-in (`IXORA_AUTH=token`), `none` when it does not.
 
-Each saved endpoint stores one credential in `localStorage`:
+Each saved endpoint holds one credential. It lives in memory and in the tab's `sessionStorage`, never in `localStorage`: reloading the tab keeps it signed in, and closing the tab or the browser signs it out. A new tab starts signed out.
 
 - A sign-in key (`ixp_…`) is exchanged at `POST /auth/token` for a 15-minute access JWT, kept in memory only.
 - Any other value, such as a service-account token (`agno_pat_…`), is sent as the bearer unchanged.
@@ -55,11 +55,11 @@ When the exchange itself answers 401, the UI clears the credential and opens `/l
 1. **User and password.**
 2. **Invite or reset code** (`ixc_…`, from `ixora users invite` or `ixora users reset`), then a new password.
 3. **Token or sign-in key** the user already holds. It is stored once `GET /auth/me` accepts it.
-4. **Login link** from `ixora ui`: `/login#code=…&endpoint=…`, valid 60 seconds. The link signs in at once only when it names the endpoint the browser already uses and that endpoint has no sign-in. Otherwise the page names the endpoint and asks first.
+4. **Login link** from `ixora ui`: `/login#code=…&endpoint=…`, valid 60 seconds. The page removes the fragment from the URL and history as soon as it reads it, names the endpoint, and redeems the code only when the user clicks **Sign in**. The API cannot say whose account a code belongs to before it is redeemed, so the account is shown right after (and stays in the header).
 
 Password, code, and link sign-ins create a browser sign-in key that lasts 7 days. After each sign-in the UI shows the user it signed in as.
 
-The header shows the caller from `GET /auth/me` (name and role). **Sign out** revokes the sign-in key at `POST /auth/logout`. The header's endpoint editor accepts a credential by the same rules.
+The header shows the caller from `GET /auth/me` (name and role). **Sign out** revokes the sign-in key at `POST /auth/logout`, forgets it, and reloads the page at `/login`, which drops everything held in memory. The header's endpoint editor accepts a credential by the same rules.
 
 Actions the caller's scopes do not allow are hidden: deleting sessions (`sessions:delete`), adding or editing knowledge (`knowledge:write`), deleting knowledge (`knowledge:delete`). The server enforces every route regardless.
 
@@ -114,13 +114,13 @@ The component inventory is in [`src/components/COMPONENTS.md`](src/components/CO
 
 | Key | Holds |
 |---|---|
-| `savedEndpoints` | Each saved endpoint: id, name, URL, and its credential |
+| `savedEndpoints` | Each saved endpoint: id, name, URL. Credentials are left out; they persist only to `sessionStorage` under `endpoint-credentials`, by endpoint id |
 | `activeEndpointId` | The endpoint in use |
 | `selectedEndpoint` | Its URL |
 
 Everything else is in memory: the access token and its expiry, the caller from `/auth/me`, chat messages, streaming and pause state, tool calls, panel visibility, and loaded agents and teams.
 
-To reset a browser (saved endpoints and credentials included), open `/clear-storage.html`.
+To reset a browser (saved endpoints included, and the tab's credentials), open `/clear-storage.html` in that tab.
 
 ### API calls
 

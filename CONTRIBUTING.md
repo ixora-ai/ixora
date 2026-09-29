@@ -27,14 +27,14 @@ Details: [docs/architecture.md](docs/architecture.md). Agent runtime model: [doc
 
 Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mapepire server, and the `ixora` CLI.
 
-1. Create `.env` and set `ANTHROPIC_API_KEY`:
+1. Create `.env`:
 
    ```bash
    git clone https://github.com/ibmi-agi/ixora.git && cd ixora
    cp example.env .env
    ```
 
-   For single-developer work, also set `IXORA_AUTH=none`. Every request then runs as the built-in admin `local`.
+   Set `DB_PASS` in `.env` to a password of your choice for the stack's Postgres (compose refuses to start without one).
 
 2. Start the stack and check it:
 
@@ -43,17 +43,12 @@ Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mape
    curl http://localhost:8000/health
    ```
 
-3. Register the stack with the CLI. With `IXORA_AUTH=none`:
+3. Register the stack with the CLI: follow [Sign in to a token-mode stack](#sign-in-to-a-token-mode-stack).
+
+4. Add a model provider (the key is sealed in the vault; add `openai` too for knowledge embeddings) and store an IBM i connection. The first connection becomes your default:
 
    ```bash
-   ixora instances add --id local --agentos-url http://localhost:8000
-   ```
-
-   With `IXORA_AUTH=token`, follow [Sign in to a token-mode stack](#sign-in-to-a-token-mode-stack).
-
-4. Store an IBM i connection. The first one becomes your default:
-
-   ```bash
+   ixora models providers add anthropic   # prompts for the key
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
@@ -63,7 +58,7 @@ After a Python edit, run `docker compose restart agentos-api`. There is no hot r
 
 ### Connect os.agno.com
 
-1. Use an address the browser can reach, such as your LAN IP. `localhost` does not work from os.agno.com.
+1. Use an address the browser can reach, such as your LAN IP. `localhost` does not work from os.agno.com. Compose publishes the API on `127.0.0.1` only; set `IXORA_PUBLISH_ADDRESS=0.0.0.0` in `.env` and run `docker compose up -d` to publish it on your LAN. Traffic on that address is plain HTTP: sign-in keys and tokens cross the network in clear text, so do this only on a network you trust.
 2. On [os.agno.com](https://os.agno.com), add the endpoint `http://<your-ip>:8000`.
 
 No CORS setup is needed. The default `CORS_ORIGINS=*` echoes any origin with credentials enabled. An explicit `CORS_ORIGINS` list locks the API down: it must then include every UI origin you use, and it blocks UI access from other LAN IPs or remapped ports.

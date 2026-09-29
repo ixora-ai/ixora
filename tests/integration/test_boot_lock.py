@@ -55,6 +55,7 @@ def test_concurrent_boots_do_not_overlap(
             return 0
 
     monkeypatch.setattr(boot_module, "migrate_databases", step)
+    monkeypatch.setattr(boot_module, "refuse_default_db_password", lambda: None)
     monkeypatch.setattr(boot_module, "check_vault_on_boot", lambda: None)
     monkeypatch.setattr(boot_module, "bootstrap_auth", lambda: None)
     monkeypatch.setattr(boot_module, "get_skills_store", Store)
@@ -78,6 +79,7 @@ def test_concurrent_boots_create_the_tables_and_seed_once(
         ensure_ixora_tables(boot_module.get_engine())
 
     monkeypatch.setattr(boot_module, "migrate_databases", migrate)
+    monkeypatch.setattr(boot_module, "refuse_default_db_password", lambda: None)
     monkeypatch.setattr(boot_module, "check_vault_on_boot", lambda: None)
     monkeypatch.setattr(boot_module, "bootstrap_auth", lambda: None)
     monkeypatch.setattr(

@@ -93,7 +93,9 @@ SYSADMIN_TOOLSETS = [
 
 tools = collect_tools(
     *web_tools(),
-    ixora_tools(SYSADMIN_TOOLSETS),
+    # Its skills propose changes (CHG*, GRTOBJAUT, ...) that run_cl runs
+    # once the user confirms.
+    ixora_tools(SYSADMIN_TOOLSETS, cl_read_only=False),
 )
 
 # =============================================================================

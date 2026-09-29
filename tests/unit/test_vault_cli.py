@@ -23,7 +23,7 @@ class _FakeVault:
         )
 
     def rotate(self, *, actor: str | None = None) -> int:
-        assert actor == "python -m vault"
+        assert actor == "container-exec"
         return 2
 
 

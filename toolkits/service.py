@@ -686,7 +686,11 @@ class ToolkitsService:
             "timeout_seconds": _timeout(timeout_seconds),
         }
         header_values = _header_values(headers)
-        check_url(url, allow_private=scope == INSTANCE or principal.is_admin)
+        check_url(
+            url,
+            allow_private=scope == INSTANCE or principal.is_admin,
+            refuse_query=True,
+        )
         vault = self._secrets() if header_values else None  # unavailable: refuse first
 
         toolkit_id = uuid4()
@@ -770,7 +774,7 @@ class ToolkitsService:
         if url_changed:
             # The toolkit decides, not the caller: an instance toolkit, or its
             # owner's current role.
-            check_url(url, allow_private=stored.allow_private)
+            check_url(url, allow_private=stored.allow_private, refuse_query=True)
 
         header_values = _header_values(headers)
         names = {given.lower(): given for given in current.header_names}

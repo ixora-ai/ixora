@@ -18,7 +18,7 @@ Run the ixora stack from this repo with Docker or Podman. For a packaged install
    cp example.env .env
    ```
 
-2. Edit `.env`. Set `ANTHROPIC_API_KEY`. For single-developer work, also set `IXORA_AUTH=none`; otherwise see [Auth](#auth).
+2. Edit `.env`. Set `DB_PASS` to a password of your choice for the stack's Postgres (compose refuses to start without one).
 
 3. Start the stack and wait for it (30 to 60 seconds on the first build):
 
@@ -28,18 +28,22 @@ Run the ixora stack from this repo with Docker or Podman. For a packaged install
    curl http://localhost:8000/health
    ```
 
-4. Register the stack with the CLI and store an IBM i connection. The first connection becomes your default, and the built-in agents run on it:
+4. Invite yourself as the first admin, redeem the code with the CLI, add a model provider (its key is sealed in the vault; add `openai` too for knowledge embeddings), and store an IBM i connection. The first connection becomes your default, and the built-in agents run on it:
 
    ```bash
-   ixora instances add --id local --agentos-url http://localhost:8000
+   docker compose exec agentos-api python -m auth invite admin --role admin
+   ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
+   ixora models providers add anthropic   # prompts for the key
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
 5. Open <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
 
-No IBM i credentials go in `.env`. The API reaches the IBM i directly, on stored connections.
+No IBM i credentials or model provider keys go in `.env`. The API reaches the IBM i directly, on stored connections, and models read their keys from stored providers.
 
 ### What runs
+
+The database and API ports are published on `127.0.0.1` only. Write access to the database is admin access, so keep it that way.
 
 | Service | Port | Purpose |
 |---|---|---|
@@ -70,13 +74,15 @@ The vault key file lives in the `agentos-data` volume. Never delete that volume 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none (required) | Key for the default Claude models |
-| `OPENAI_API_KEY` | none | Knowledge-base embeddings, and `openai:*` models |
-| `IXORA_AUTH` | `token` | `none` runs every request as the built-in admin `local` (local development only) |
+| `DB_PASS` | none (required) | Password of the stack's Postgres. Outside `RUNTIME_ENV=dev` the API refuses the old default `ai` |
+| `IXORA_PUBLISH_ADDRESS` | `127.0.0.1` | Address compose publishes the API and UI on. `0.0.0.0` exposes them to the LAN over plain HTTP |
+| `IXORA_AUTH` | `token` | `none` runs every request as the built-in admin `local`: only with `RUNTIME_ENV=dev`, and only for requests from this machine |
 | `IXORA_AGENT_MODEL` | `anthropic:claude-sonnet-4-6` | Base model; team members and leaders inherit it |
 | `PARALLEL_API_KEY` | none | Raises the rate limit of the `query_web` sub-agent |
 
-The database defaults (`ai`/`ai`/`ai`) work with compose. Every variable, and model selection: [config.md](config.md).
+`DB_USER` and `DB_DATABASE` default to `ai`. `AGNO_DEBUG=true` in `.env` turns on agno's debug log, which prints every prompt, tool call and result: never use it with real data. Every variable, and model selection: [config.md](config.md).
+
+Model provider keys are not environment variables here: `ixora models providers add <provider>` seals each in the vault. A key set in `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) makes an environment provider instead, held in plain text and changed only by a restart ([config.md](config.md#model-providers)).
 
 After you change `.env`, run `docker compose up -d agentos-api`. `docker compose restart` keeps the old environment.
 
@@ -86,8 +92,8 @@ After you change `.env`, run `docker compose up -d agentos-api`. `docker compose
 
 | Profile | Services | Ports | Purpose |
 |---|---|---|---|
-| `rag` | `opensearch`, `opensearch-init`, `rag-api` | 9200, 8003 | IBM i documentation retrieval API |
-| `multi` | `agentos-api-multi` | 8100 | Several AgentOS apps in one server ([instances.md](instances.md)) |
+| `rag` | `opensearch`, `opensearch-init`, `rag-api` | 9200, 9600, 8003 (on `127.0.0.1`) | IBM i documentation retrieval API |
+| `multi` | `agentos-api-multi` | 8100 (on `127.0.0.1`) | Several AgentOS apps in one server ([instances.md](instances.md)) |
 
 ```bash
 docker compose --profile rag up -d
@@ -118,6 +124,8 @@ docker compose --profile rag --profile multi up -d
    ```
 
 Run the same `invite` command again for an existing user to recover from a lockout: it issues a fresh code. An admin invites others with `ixora users invite <name>`. Any person mints service accounts with `ixora sa create`. Details: [auth/README.md](../auth/README.md).
+
+`IXORA_AUTH=none` (every request runs as the built-in admin `local`, no credential) is not for everyday work: use the invite flow above. It boots only with `RUNTIME_ENV=dev` and serves only the local machine: a request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`, or whose `Origin` is not a page on one of those hosts, is refused (`403 loopback_only`). See [auth/README.md](../auth/README.md#modes).
 
 The vault key file is generated on first boot at `/data/ixora-vault.key`, in the `agentos-data` volume. Back it up; see [vault.md](agent-runtime/vault.md).
 

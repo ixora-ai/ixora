@@ -89,7 +89,7 @@ Header values:
 
 The API server opens the connection, so the URL is checked on add, on an update that changes it, on test, and again each time a run connects (`toolkits/ssrf.py`).
 
-- **Always:** `http` or `https`, a host, no user name or password, no fragment.
+- **Always:** `http` or `https`, a host, no user name or password, no fragment. On add and on an update that changes it, no query string either (`the URL must not carry a query string: a key goes in a header`): a key in `?api_key=` would be shown to every reader.
 - **For a member's personal toolkit:**
   - `https` only;
   - the host is not one of this stack's services: `localhost`, `agentos-db`, `agentos-api`, `agentos-api-multi`, `carbon-ui`, `opensearch`, `rag-api`, and the configured `DB_HOST`;

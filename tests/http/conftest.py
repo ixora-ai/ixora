@@ -54,6 +54,8 @@ class FakeStore:
         self.disabled: set[str] = set()
         self.taken: set[str] = set()
         self.error: Exception | None = None
+        # (action, target, credential_id) of each auth audit row recorded.
+        self.events: list[tuple[str, str | None, str | None]] = []
 
     def person(self, name: str, role: Role = "member") -> str:
         """Add ``name`` with one usable sign-in key; returns its id."""
@@ -84,6 +86,15 @@ class FakeStore:
         if self.error:
             raise self.error
         return name in self.taken
+
+    def record_event(
+        self,
+        action: str,
+        *,
+        target: str | None = None,
+        credential_id: str | None = None,
+    ) -> None:
+        self.events.append((action, target, credential_id))
 
 
 class FakeVerifier:

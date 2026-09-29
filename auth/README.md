@@ -16,7 +16,21 @@ One setting, `IXORA_AUTH`:
 | Value | Behaviour |
 |---|---|
 | `token` (default) | Every request needs a credential, except the public paths below. |
-| `none` | Local development only. agno's middleware is not installed. Every request runs as the built-in admin `local`. The routes that issue or check credentials answer `409 auth_disabled`. The name `local` is reserved. |
+| `none` | Local development only: the boot refuses it unless `RUNTIME_ENV=dev`. agno's middleware is not installed. Every request runs as the built-in admin `local`. The routes that issue or check credentials answer `409 auth_disabled`. The name `local` is reserved. |
+
+`none` serves only the local machine. Every request, WebSocket upgrades
+included, needs a `Host` of `localhost`, `127.0.0.1` or `[::1]` (any port),
+which defeats DNS rebinding, and, when it carries an `Origin`, a page on one of
+those hosts (`http` or `https`, any port), which stops a page elsewhere from
+posting to the API: a form post needs no CORS preflight. Anything else is
+`403 loopback_only`. CORS allows the same origins, whatever `CORS_ORIGINS`
+says. The peer address is not checked: in a container, requests from the host
+arrive from the bridge gateway, not from loopback. What keeps other machines
+out is the published port (`127.0.0.1:8000` in the repo's compose); other
+containers on the stack's network can still reach the API.
+
+A token-mode boot disables `local`, so schedules created under `none` stop
+running as it (`401 schedule_owner_inactive`); a `none` boot enables it again.
 
 ## Principals, roles and scopes
 
@@ -78,13 +92,19 @@ admin's service account scoped to `connections:read` has no admin reach.
 | Credential | Format | Lifetime | Accepted by |
 |---|---|---|---|
 | Password | PBKDF2-HMAC-SHA256, 600,000 iterations, 12 to 1024 characters | until reset | `POST /auth/login` |
-| Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days | `POST /auth/token`, `POST /auth/logout` |
+| Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days; from a login link: no later than its parent key | `POST /auth/token`, `POST /auth/logout` |
 | One-time code | `ixc_` + the same body and checksum | invite 72 h, reset 24 h (1 to 720 h per call); login link 60 s | `POST /auth/login` |
 | Access JWT | HS256; claims `sub`, `scopes`, `role`, `sid`, `aud`, `iat`, `exp` | 15 minutes | every other route |
-| Service-account token | agno's `agno_pat_…` | 90 days by default, 1 to 3650 days, or never | every other route |
+| Service-account token | agno's `agno_pat_…` | 90 days by default; an admin's 1 to 3650 days, or never; a member's at most 90 days | every other route |
 
 - Only the SHA-256 of a sign-in key or code is stored. A new one is returned
   once.
+- A login link (`POST /auth/login-links`) records the key the caller signed in
+  with (or, for a key that itself came from a link, that key's parent). The
+  key the link is redeemed for is that key's child: it expires no later than
+  its parent and stops working once its parent is revoked (logout, reset,
+  disable). A link whose parent was revoked before it is redeemed is
+  `400 invalid_code`.
 - The JWT signing keys are derived from the vault keyring with HKDF-SHA256
   (`info=b"ixora-jwt-hs256-v1"`), one per keyring line. The first line signs;
   every line verifies. There is no separate secret.
@@ -100,9 +120,12 @@ admin's service account scoped to `connections:read` has no admin reach.
 Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
 
 1. **Public**: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`,
-   `/favicon.ico`, and agno's own public paths (`/`, `/health`, `/info`,
-   `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`,
-   `/mcp/server-card`).
+   `/favicon.ico`, and agno's own public paths (`/`, `/health`,
+   `/mcp/server-card`). agno's API description and OS metadata (`/info`,
+   `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`) are public
+   only with `RUNTIME_ENV=dev`; elsewhere they are **any caller**, and
+   `app/factory.py` takes them out of agno's exclusions so agno verifies the
+   credential.
 2. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
    override, versions, manifests, toolsets, skills, toolkits, the vault, users,
    and agno routes that agno's map leaves out (resume, fork, knowledge refresh,
@@ -128,8 +151,10 @@ admins see all of them.
 
 ixora adds:
 
-- **Mint guard.** Only people mint (`403 people_only`). A name belongs to the
-  first owner who used it, revoked accounts included
+- **Mint guard.** Only people mint (`403 people_only`). A member's account
+  expires within 90 days: `never_expires` or `expires_in_days` over 90 is
+  `403 service_account_lifetime` (admins keep agno's range). A name belongs to
+  the first owner who used it, revoked accounts included
   (`409 service_account_name_taken`). The check reads agno's table with ixora's
   own SQL (`auth/service_accounts.py`), which raises on a database error, so it
   fails closed (`503 auth_unavailable`).
@@ -140,8 +165,9 @@ ixora adds:
 - **Checks on every request.** The account must be unrevoked and unexpired, its
   owner enabled (`401 service_account_owner_disabled`), and every scope it
   carries still held by the owner's role (`401 service_account_exceeds_owner`).
-- **Cascades.** Disabling a user revokes all of their accounts. Demoting a user
-  to member revokes the accounts whose scopes the member role does not hold.
+- **Cascades.** Disabling a user, and a password reset (when the reset code is
+  redeemed), revokes all of their accounts. Demoting a user to member revokes
+  the accounts whose scopes the member role does not hold.
   Revocation takes effect at once on the instance that handled it and within
   agno's 30-second verifier cache elsewhere.
 
@@ -156,6 +182,10 @@ ixora adds:
   - revokes the admin's other bootstrap keys;
   - changes nothing when the hash names a key someone signed in for. (`ixora
     login` on a stack instance stores its key where the bootstrap key was.)
+
+  A boot without `IXORA_ADMIN_TOKEN_SHA256` revokes every bootstrap key, so
+  none outlives the variable that registered it (logged, and in the audit
+  trail).
 - **Any other host, or lockout recovery.** Inside the API container:
 
   ```bash
@@ -175,7 +205,7 @@ command.
 
 | Route | Who | Result |
 |---|---|---|
-| `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key. |
+| `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. |
 | `POST /auth/token` with `Bearer ixp_…` | public | `200 {access_token, token_type, expires_in, user}` with the user's current role and scopes. |
 | `POST /auth/logout` with `Bearer ixp_…` | public | `204`; revokes that key. Idempotent. |
 | `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. |
@@ -190,9 +220,12 @@ command.
 | `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete` | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
 
 The public routes are rate limited per client IP (`AUTH_RATE_LIMIT`, default
-`100/60`, in memory). A name that fails 10 password sign-ins in 15 minutes is
-refused for the rest of the window. Behind a proxy, set `FORWARDED_ALLOW_IPS`
-so the server sees client addresses.
+`100/60`, in memory; keys whose window passed are dropped). A name that fails
+10 password sign-ins in 15 minutes from one client IP is refused from that IP
+for the rest of the window; other addresses can still sign in as it, so
+nobody can lock `admin` out. At most 4 password checks (PBKDF2) run at once;
+one that waits more than 2 seconds for a slot gets `429 rate_limited`.
+Behind a proxy, set `FORWARDED_ALLOW_IPS` so the server sees client addresses.
 
 ## Refusals
 
@@ -216,6 +249,8 @@ own refusals carry `detail` only, for example
 | 403 | `insufficient_scope` | The caller lacks a scope of ixora's map. |
 | 403 | `route_unmapped` | The route has no policy and the caller is not an admin. |
 | 403 | `people_only` | A service account or schedule tried to mint an account or a login link. |
+| 403 | `service_account_lifetime` | A member asked for an account that never expires or lives more than 90 days. |
+| 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
 | 404 | `user_not_found` | No such user. |
 | 409 | `user_exists` | The name is taken; reset or enable the user instead. |
 | 409 | `user_disabled` | Enable the user before issuing a code. |
@@ -225,7 +260,7 @@ own refusals carry `detail` only, for example
 | 409 | `service_account_name_taken` | Another user's account holds or held the name. |
 | 409 | `auth_disabled` | `IXORA_AUTH=none` has no credentials to issue or check. |
 | 422 | `invalid_request` | The body failed validation. |
-| 429 | `rate_limited` | Too many requests or failed sign-ins. |
+| 429 | `rate_limited` | Too many requests, failed sign-ins, or sign-ins at once. |
 | 503 | `auth_unavailable` | The database could not answer; the request is refused, not let through. |
 
 ## Removing a user
@@ -284,11 +319,29 @@ runs as `__scheduler__`. Under `IXORA_AUTH=none` the loopback also runs as
 `__scheduler__`: a scheduled run uses bindings only, never a default
 connection.
 
+## Audit trail
+
+`ixora.auth_audit` (`auth/audit.py`) records each auth event in the
+transaction of the change: `at`, `actor` (the principal, `container-exec` for
+`python -m auth`, `boot`, or NULL for an unauthenticated caller), `via`
+(`sa:<name>` or `__scheduler__`), `action`, `target`, `source_ip`,
+`credential_id` (a sign-in key or service account) and `detail`. Actions:
+`sign_in`, `sign_in.failed`, `token.refused` (a known sign-in key that is
+revoked, expired or whose user is disabled), `invite.issue`, `reset.issue`,
+`login.issue`, `invite.redeem`, `reset.redeem`, `login.redeem`, `role.change`,
+`user.disable`, `user.enable`, `user.remove`, `service_account.mint`,
+`service_account.revoke` (through agno's routes, recorded once agno answers
+2xx), `bootstrap.register` and `bootstrap.revoke`. The accounts a disable,
+demotion, reset or removal revokes are in that row's `detail`. The rows outlive
+the users they name. `python -m vault rotate` records `container-exec` in the
+vault audit.
+
 ## WebSockets
 
-The caller middleware passes WebSocket traffic through; agno authenticates it
-in-band. That path skips the sign-in-key and disabled checks for up to one JWT
-lifetime (15 minutes). No ixora client uses WebSockets.
+In token mode the caller middleware refuses every WebSocket upgrade (close
+code 1008): agno checks a WebSocket's credential once, at the start, and never
+again (disable, demotion, expiry). No ixora client uses WebSockets. Under
+`IXORA_AUTH=none` they pass, from this machine only.
 
 A WebSocket run has no request principal, and agno lets an admin name any
 `user_id` there. Its IBM i tool calls therefore run on bindings only, never on
@@ -300,6 +353,7 @@ the request's principal.
 | File | Purpose |
 |---|---|
 | `principals.py` | `Principal`, credential formats, `PrincipalService` (sign-in, codes, users, bootstrap) |
+| `audit.py` | The auth audit trail |
 | `removal.py` | Removing a user and all their data |
 | `passwords.py` | PBKDF2 password hashing |
 | `issuer.py` | Access JWTs and their signing keys |
@@ -307,8 +361,8 @@ the request's principal.
 | `service_accounts.py` | ixora's SQL against agno's service-account and schedule tables |
 | `caller.py` | `CallerMiddleware` |
 | `router.py` | The `/auth` routes |
-| `dependencies.py` | The `current_principal` FastAPI dependency (401) |
-| `context.py` | The `current_principal` context variable |
-| `bootstrap.py` | Boot step: refuse planted JWT keys, the `local` principal, the bootstrap key |
+| `dependencies.py` | The `current_principal` FastAPI dependency (401), and `person_access_token` for `app.multi_main`'s `/instances` |
+| `context.py` | The `current_principal` and `client_ip` context variables |
+| `bootstrap.py` | Boot step: refuse planted JWT keys and `none` outside dev, the `local` principal, the bootstrap key |
 | `__main__.py` | `python -m auth invite` |
 | `rate_limit.py` | In-memory sliding-window rate limiter |

@@ -1,6 +1,9 @@
 """The boot both entry points run before their first ``create_agent_os``:
 schema → vault → auth → builtin skills.
 
+First, outside ``RUNTIME_ENV=dev``, it refuses the database password ``ai``
+(the old dev default): write access to the database is admin access.
+
 After the vault check, one warning when no ``openai`` model provider exists:
 the knowledge and learned-knowledge embedder needs it.
 
@@ -23,6 +26,7 @@ from sqlalchemy import text
 from agents.config import SKILLS_DIR
 from auth.bootstrap import bootstrap_auth
 from db.engine import get_engine
+from db.url import refuse_default_db_password
 from db.migrate import migrate_databases
 from skills import get_skills_store
 from vault import check_vault_on_boot
@@ -49,9 +53,11 @@ def warn_without_openai() -> None:
 
 
 def boot() -> None:
-    """Migrate the schema, load the vault, set up auth, and register the baked-in
-    ``.skills/`` tree as builtin shared platform skills (idempotent by content
-    hash) so manifests can reference them by name, holding the boot lock."""
+    """Refuse the dev database password, then migrate the schema, load the
+    vault, set up auth, and register the baked-in ``.skills/`` tree as builtin
+    shared platform skills (idempotent by content hash) so manifests can
+    reference them by name, holding the boot lock."""
+    refuse_default_db_password()
     with get_engine().begin() as conn:
         conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": BOOT_LOCK_KEY})
         migrate_databases()

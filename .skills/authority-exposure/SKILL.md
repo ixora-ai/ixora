@@ -66,7 +66,7 @@ follow this order:
 3. Apply only after the admin approves, in one of two ways; each asks the
    user to confirm:
    - all listed profiles: `run_write_tool("execute_impersonation_lockdown")`
-   - a subset: `run_cl(command, read_only=False)` for each approved command
+   - a subset: `run_cl(command)` for each approved command
 4. Rerun step 1 to confirm the profiles now show *EXCLUDE.
 
 Restoring access means granting *PUBLIC authority again by hand. If a write

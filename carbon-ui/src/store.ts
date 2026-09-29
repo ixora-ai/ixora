@@ -1,5 +1,9 @@
 import { create } from 'zustand'
-import { persist, createJSONStorage } from 'zustand/middleware'
+import {
+  persist,
+  type PersistStorage,
+  type StorageValue
+} from 'zustand/middleware'
 
 import {
   AgentDetails,
@@ -16,7 +20,11 @@ export interface EndpointConfig {
   id: string
   name: string
   url: string
-  /** A sign-in key (`ixp_`) or a bearer used as-is (`agno_pat_`); null when signed out */
+  /**
+   * A sign-in key (`ixp_`) or a bearer used as-is (`agno_pat_`); null when
+   * signed out. Kept in memory and this tab's sessionStorage, never in
+   * localStorage (see `endpointStorage`).
+   */
   credential: string | null
 }
 
@@ -171,6 +179,57 @@ interface Store {
   setKnowledgeSortOrder: (
     order: 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc'
   ) => void
+}
+
+type Persisted = Pick<
+  Store,
+  'selectedEndpoint' | 'savedEndpoints' | 'activeEndpointId'
+>
+
+/** sessionStorage key for the saved endpoints' credentials, by endpoint id. */
+export const CREDENTIALS_KEY = 'endpoint-credentials'
+
+/**
+ * Endpoint metadata persists in localStorage; credentials never do. A
+ * credential (a 7-day sign-in key or a bearer token) lives in memory and in
+ * this tab's sessionStorage: a reload keeps the tab signed in, and closing
+ * the tab or the browser forgets it. The access JWT is memory only.
+ */
+export const endpointStorage: PersistStorage<Persisted> = {
+  getItem: (name) => {
+    const raw = localStorage.getItem(name)
+    if (!raw) return null
+    const value = JSON.parse(raw) as StorageValue<Persisted>
+    const credentials: Record<string, string> = JSON.parse(
+      sessionStorage.getItem(CREDENTIALS_KEY) ?? '{}'
+    )
+    const savedEndpoints = (value.state?.savedEndpoints ?? []).map((e) => ({
+      ...e,
+      credential: credentials[e.id] ?? null
+    }))
+    return { ...value, state: { ...value.state, savedEndpoints } }
+  },
+  setItem: (name, value) => {
+    const { savedEndpoints } = value.state
+    const credentials = Object.fromEntries(
+      savedEndpoints.flatMap((e) => (e.credential ? [[e.id, e.credential]] : []))
+    )
+    sessionStorage.setItem(CREDENTIALS_KEY, JSON.stringify(credentials))
+    localStorage.setItem(
+      name,
+      JSON.stringify({
+        ...value,
+        state: {
+          ...value.state,
+          savedEndpoints: savedEndpoints.map((e) => ({ ...e, credential: null }))
+        }
+      })
+    )
+  },
+  removeItem: (name) => {
+    localStorage.removeItem(name)
+    sessionStorage.removeItem(CREDENTIALS_KEY)
+  }
 }
 
 export const useStore = create<Store>()(
@@ -364,39 +423,12 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'endpoint-storage',
-      storage: createJSONStorage(() => localStorage, {
-        reviver: (key, value) => {
-          // Revive Set objects from arrays
-          if (key === 'inProgressToolCallIds' || key === 'selectedSessionIds' || key === 'selectedKnowledgeIds') {
-            return new Set(Array.isArray(value) ? value : [])
-          }
-          return value
-        },
-        replacer: (key, value) => {
-          // Convert Set objects to arrays for serialization
-          if (value instanceof Set) {
-            return Array.from(value)
-          }
-          // Filter out non-serializable values (functions, AbortController, refs, DOM elements, etc.)
-          if (
-            typeof value === 'function' ||
-            value instanceof AbortController ||
-            key === 'abortController' ||
-            key === 'continueRunFn' ||
-            key === 'chatInputRef' ||
-            (value && typeof value === 'object' && 'current' in value && value.current instanceof HTMLElement)
-          ) {
-            return undefined
-          }
-          return value
-        }
-      }),
+      // No storage during server rendering; persist then only warns.
+      storage: typeof window === 'undefined' ? undefined : endpointStorage,
       partialize: (state) => ({
         selectedEndpoint: state.selectedEndpoint,
         savedEndpoints: state.savedEndpoints,
-        activeEndpointId: state.activeEndpointId,
-        // Explicitly exclude non-serializable fields
-        // chatInputRef, continueRunFn, abortController are excluded by default
+        activeEndpointId: state.activeEndpointId
       }),
       onRehydrateStorage: () => (state) => {
         state?.setHydrated?.()

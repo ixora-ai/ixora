@@ -538,6 +538,10 @@ def test_slack_test_lists_its_tools_without_calling_slack(
         ("http://api.example/mcp", "https is required"),
         ("https://agentos-db/mcp", "agentos-db is a service of this stack"),
         ("https://api.example/mcp", "api.example resolves to a private address"),
+        (
+            "https://api.example/mcp?api_key=sk-1",
+            "the URL must not carry a query string: a key goes in a header",
+        ),
     ],
 )
 def test_members_cannot_reach_private_urls(client_as, real, url, detail) -> None:
