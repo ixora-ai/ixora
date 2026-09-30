@@ -62,6 +62,7 @@ from connections.service import (
 from db.engine import get_engine
 from db.tables import agent_bindings, agent_wiring, connections
 from runtime.agents import (
+    CodeComponent,
     StoredAgent,
     code_components,
     covered,
@@ -245,6 +246,93 @@ def stored_slots(agent: StoredAgent) -> list[Slot]:
     return [Slot(DEFAULT_SLOT, None, {})] if agent.carries_ibmi else []
 
 
+def _definition_of(definition: list[CodeComponent] | StoredAgent) -> _Definition:
+    """What bindings are checked against, from an agent's code components or
+    its stored component."""
+    if not isinstance(definition, StoredAgent):
+        carries = any(component.carries_ibmi for component in definition)
+        slots = [Slot(DEFAULT_SLOT, None, {})] if carries else []
+        return _Definition(
+            slots, None, code=True, applied_by=None, personal_toolkits=[]
+        )
+    return _Definition(
+        stored_slots(definition),
+        definition.surface,
+        code=False,
+        applied_by=definition.applied_by,
+        personal_toolkits=personal_toolkits(definition.config.get("dependencies")),
+    )
+
+
+def _bound(
+    rows: Mapping[str, Binding],
+    definition: _Definition,
+    connections: Mapping[UUID, Connection],
+) -> dict[str, Connection | None]:
+    """Each declared slot and the connection of its binding, when the binding
+    covers the agent's surface."""
+    return {
+        slot.name: (
+            connections.get(row.connection_id)
+            if (row := rows.get(slot.name)) is not None
+            and row.surface == definition.surface
+            else None
+        )
+        for slot in definition.slots
+    }
+
+
+def _caller_wiring(
+    definition: _Definition,
+    rows: Mapping[str, Binding],
+    connections: Mapping[UUID, Connection],
+    default: Connection | None,
+    caller: Principal | None,
+) -> CallerWiring:
+    """The agent's slots as ``caller`` would run them (see
+    :meth:`BindingsService.for_caller`), from its binding rows, their
+    connections by id, and the caller's default connection."""
+    bound = _bound(rows, definition, connections)
+    is_covered = covered(
+        definition.code,
+        definition.applied_by,
+        None if caller is None else caller.name,
+    )
+    fallback = (
+        Effective(default, "default") if default is not None and is_covered else None
+    )
+    override = frozenset(
+        slot
+        for slot, connection in bound.items()
+        if connection is not None and rows[slot].allow_override
+    )
+    overriding = (
+        Effective(default, "default")
+        if default is not None
+        and caller is not None
+        and caller.via is None
+        and not definition.personal_toolkits
+        else None
+    )
+    effective: dict[str, Effective | None] = {}
+    for slot, connection in bound.items():
+        if connection is None:
+            effective[slot] = fallback
+        elif slot in override and overriding is not None:
+            effective[slot] = overriding
+        else:
+            effective[slot] = Effective(connection, "binding")
+    return CallerWiring(
+        slots=definition.slots,
+        bound=bound,
+        effective=effective,
+        covered=is_covered,
+        default=default,
+        override=override,
+        override_ignored=bool(override) and bool(definition.personal_toolkits),
+    )
+
+
 class BindingsService:
     def __init__(self, engine: Engine | None = None) -> None:
         self._engine = engine
@@ -258,23 +346,8 @@ class BindingsService:
         A code-defined agent wins over a stored one with the same id, as
         AgentOS resolves them.
         """
-        code = code_components(agent_id)
-        if code:
-            carries = any(component.carries_ibmi for component in code)
-            slots = [Slot(DEFAULT_SLOT, None, {})] if carries else []
-            return _Definition(
-                slots, None, code=True, applied_by=None, personal_toolkits=[]
-            )
-        stored = stored_agent(agent_id)
-        if stored is None:
-            return None
-        return _Definition(
-            stored_slots(stored),
-            stored.surface,
-            code=False,
-            applied_by=stored.applied_by,
-            personal_toolkits=personal_toolkits(stored.config.get("dependencies")),
-        )
+        definition = code_components(agent_id) or stored_agent(agent_id)
+        return None if definition is None else _definition_of(definition)
 
     def slots(self, agent_id: str) -> list[Slot] | None:
         """The agent's profile slots; ``None`` when no agent has this id."""
@@ -283,43 +356,51 @@ class BindingsService:
 
     def rows(self, agent_id: str) -> dict[str, Binding]:
         """Every binding row of the agent, current or not, by slot."""
+        return self._rows_of([agent_id]).get(agent_id, {})
+
+    def _rows_of(self, agent_ids: Iterable[str]) -> dict[str, dict[str, Binding]]:
+        """:meth:`rows` of each agent that has any, in one query."""
+        wanted = list(agent_ids)
+        if not wanted:
+            return {}
         query = select(
+            agent_bindings.c.agent_id,
             agent_bindings.c.slot,
             agent_bindings.c.connection_id,
             agent_bindings.c.surface,
             agent_bindings.c.allow_override,
-        ).where(agent_bindings.c.agent_id == agent_id)
+        ).where(agent_bindings.c.agent_id.in_(wanted))
+        found: dict[str, dict[str, Binding]] = {}
         with self._db().connect() as db:
-            return {
-                slot: Binding(connection_id, surface, allow_override)
-                for slot, connection_id, surface, allow_override in db.execute(query)
-            }
+            for agent_id, slot, connection_id, surface, allow_override in db.execute(
+                query
+            ):
+                found.setdefault(agent_id, {})[slot] = Binding(
+                    connection_id, surface, allow_override
+                )
+        return found
+
+    @staticmethod
+    def _connections(
+        rows: Iterable[Mapping[str, Binding]],
+    ) -> dict[UUID, Connection]:
+        """The connections the binding rows name, in one query."""
+        return get_connections_service().by_ids(
+            row.connection_id for slots in rows for row in slots.values()
+        )
 
     def binding(self, agent_id: str, slot: str) -> Binding | None:
         return self.rows(agent_id).get(slot)
-
-    def _bound(
-        self, rows: Mapping[str, Binding], definition: _Definition
-    ) -> dict[str, Connection | None]:
-        connections = get_connections_service()
-        return {
-            slot.name: (
-                connections.by_id(row.connection_id)
-                if (row := rows.get(slot.name)) is not None
-                and row.surface == definition.surface
-                else None
-            )
-            for slot in definition.slots
-        }
 
     def bindings(self, agent_id: str) -> dict[str, Connection | None]:
         """Each declared slot and the connection bound to it, in declaration
         order; ``None`` when unbound or its binding no longer covers the
         agent's surface."""
         definition = self._definition(agent_id)
-        return (
-            {} if definition is None else self._bound(self.rows(agent_id), definition)
-        )
+        if definition is None:
+            return {}
+        rows = self.rows(agent_id)
+        return _bound(rows, definition, self._connections([rows]))
 
     def for_caller(
         self, agent_id: str, caller: Principal | None
@@ -334,49 +415,34 @@ class BindingsService:
         definition = self._definition(agent_id)
         if definition is None:
             return None
-        rows = self.rows(agent_id)
-        bound = self._bound(rows, definition)
+        return self._for_caller({agent_id: definition}, caller)[agent_id]
+
+    def for_callers(
+        self,
+        definitions: Mapping[str, list[CodeComponent] | StoredAgent],
+        caller: Principal | None,
+    ) -> dict[str, CallerWiring]:
+        """:meth:`for_caller` for agents whose definitions the caller already
+        read (code components, else the stored agent): their binding rows,
+        the connections those name, and the caller's default, in three
+        queries whatever the number of agents."""
+        return self._for_caller(
+            {agent_id: _definition_of(d) for agent_id, d in definitions.items()},
+            caller,
+        )
+
+    def _for_caller(
+        self, definitions: Mapping[str, _Definition], caller: Principal | None
+    ) -> dict[str, CallerWiring]:
+        rows = self._rows_of(definitions)
+        connections = self._connections(rows.values())
         default = None if caller is None else get_connections_service().default(caller)
-        is_covered = covered(
-            definition.code,
-            definition.applied_by,
-            None if caller is None else caller.name,
-        )
-        fallback = (
-            Effective(default, "default")
-            if default is not None and is_covered
-            else None
-        )
-        override = frozenset(
-            slot
-            for slot, connection in bound.items()
-            if connection is not None and rows[slot].allow_override
-        )
-        overriding = (
-            Effective(default, "default")
-            if default is not None
-            and caller is not None
-            and caller.via is None
-            and not definition.personal_toolkits
-            else None
-        )
-        effective: dict[str, Effective | None] = {}
-        for slot, connection in bound.items():
-            if connection is None:
-                effective[slot] = fallback
-            elif slot in override and overriding is not None:
-                effective[slot] = overriding
-            else:
-                effective[slot] = Effective(connection, "binding")
-        return CallerWiring(
-            slots=definition.slots,
-            bound=bound,
-            effective=effective,
-            covered=is_covered,
-            default=default,
-            override=override,
-            override_ignored=bool(override) and bool(definition.personal_toolkits),
-        )
+        return {
+            agent_id: _caller_wiring(
+                definition, rows.get(agent_id, {}), connections, default, caller
+            )
+            for agent_id, definition in definitions.items()
+        }
 
     def bind(
         self,

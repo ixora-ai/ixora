@@ -30,7 +30,7 @@ import base64
 import builtins
 import logging
 import re
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
@@ -623,6 +623,15 @@ class ConnectionsService:
         """The connection with this id, whoever owns it: for wiring that holds
         the id (bindings), never for a caller's reference."""
         return _to_connection(self._by_id(connection_id))
+
+    def by_ids(self, connection_ids: Iterable[UUID]) -> dict[UUID, Connection]:
+        """:meth:`by_id` for many, in one query; ids with no row are left out."""
+        wanted = set(connection_ids)
+        if not wanted:
+            return {}
+        with self._db().connect() as db:
+            rows = db.execute(_ROWS.where(connections.c.id.in_(wanted)))
+            return {row.id: _to_connection(row) for row in rows}
 
     @staticmethod
     def _default_row(db: DbConnection, owner_id: UUID) -> Row[Any] | None:

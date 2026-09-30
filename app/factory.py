@@ -376,6 +376,15 @@ def create_agent_os(
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
+    if base_app is not None:
+        from runtime.router import CODE_AGENT_IDS
+
+        # What this instance's GET /agents lists first, for /agents:runtime.
+        setattr(
+            base_app.state,
+            CODE_AGENT_IDS,
+            [aid for a in agent_os.agents or [] if (aid := getattr(a, "id", None))],
+        )
     if bind_async_tools is not None:
         bind_async_tools(agent_os)
     return agent_os, deployment

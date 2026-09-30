@@ -139,6 +139,8 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /connections/*": ["connections:read"],
     "PATCH /connections/*": ["connections:write"],
     "DELETE /connections/*": ["connections:delete"],
+    # Every listed agent's runtime view; one agent's is agno's GET /agents/*.
+    "GET /agents:runtime": ["agents:read"],
     # Binding consents to others running on your connection.
     "PUT /agents/*/bindings": ["connections:write"],
     # The handlers allow only the agent's owner or an admin.

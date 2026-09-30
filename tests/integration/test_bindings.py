@@ -9,6 +9,7 @@ components, or code-defined agents registered the way ``app.factory`` does.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -17,7 +18,7 @@ from uuid import UUID, uuid4
 import pytest
 from agno.agent import Agent
 from agno.db.base import ComponentType
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import event, func, insert, select, update
 from sqlalchemy.engine import Engine
 
 import app._agent_load  # noqa: F401  — installs the from_dict patch
@@ -886,3 +887,108 @@ def test_a_personal_toolkit_the_binder_adds_later_ignores_the_override(
     assert eves is not None
     assert _effective(eves)["inspect"] == ("ohinspect@acmedev", "binding")
     assert (eves.override, eves.override_ignored) == ({"inspect"}, True)
+
+
+# ---------------------------------------------------------------------------
+# many agents at once (GET /agents:runtime)
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _counted() -> Iterator[list[str]]:
+    """The statements any engine runs inside the block."""
+    seen: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        seen.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", count)
+    try:
+        yield seen
+    finally:
+        event.remove(Engine, "before_cursor_execute", count)
+
+
+def test_many_agents_read_as_each_one_alone_in_three_queries(
+    world: SimpleNamespace, bound_engine: Engine
+) -> None:
+    service = world.service
+    service.bind(
+        world.adam, "order-holds", {"inspect": "ohinspect@acmedev"}, allow_override=True
+    )
+    service.bind(world.eve, "studio-agent", {None: "eve@acmedev"})
+    _make_default(bound_engine, world.release)
+    register_code_components(
+        [Agent(id="sysadmin-member", name="Member", tools=[IBMiToolkit()])], [], []
+    )
+    definitions: dict[str, Any] = {
+        "order-holds": stored_agent("order-holds"),
+        "studio-agent": stored_agent("studio-agent"),
+        "web-agent": stored_agent("web-agent"),
+        "sysadmin-member": agents_mod.code_components("sysadmin-member"),
+    }
+
+    for caller in (world.adam, world.eve, None):
+        with _counted() as seen:
+            many = service.for_callers(definitions, caller)
+        # Binding rows, their connections, and the caller's default.
+        assert len(seen) == (3 if caller else 2)
+        assert many == {a: service.for_caller(a, caller) for a in definitions}
+
+
+def test_stored_agents_read_each_current_config_as_agno_does(
+    world: SimpleNamespace, agno_db: Any
+) -> None:
+    """The current version when one is set, else the latest draft; another
+    member's unpublished draft is theirs (and an admin's) alone."""
+    _publish(agno_db, {**world.manifest_config, "description": "v2"})
+    agno_db.create_component_with_config(
+        component_id="eve-draft",
+        component_type=ComponentType.AGENT,
+        name="Eve Draft",
+        config={"model": MODEL, "tools": []},
+        stage="draft",
+        user_id="eve",
+    )
+    agno_db.upsert_config(
+        component_id="eve-draft", config={"description": "second"}, stage="draft"
+    )
+    try:
+        ours = {"order-holds", "studio-agent", "web-agent", "eve-draft"}
+        seen: dict[str | None, list[str]] = {}
+        for user_id in ("adam", "eve", None):
+            stored = [
+                a
+                for a in agents_mod.stored_agents(user_id, exclude=["web-agent"])
+                if a.id in ours
+            ]
+            seen[user_id] = sorted(a.id for a in stored)
+            for agent in stored:
+                row = agno_db.get_config(agent.id)
+                assert (agent.version, agent.config) == (row["version"], row["config"])
+        assert seen == {
+            "adam": ["order-holds", "studio-agent"],
+            "eve": ["eve-draft", "order-holds", "studio-agent"],
+            None: ["eve-draft", "order-holds", "studio-agent"],
+        }
+        [draft] = [
+            a for a in agents_mod.stored_agents(None, exclude=[]) if a.id == "eve-draft"
+        ]
+        assert (draft.config, draft.owner) == ({"description": "second"}, "eve")
+    finally:
+        agno_db.delete_component("eve-draft", hard_delete=True)
+
+
+def test_model_overrides_and_connections_read_in_one_query(
+    world: SimpleNamespace, bound_engine: Engine, catalog: list[str]
+) -> None:
+    wiring = ModelWiring(engine=bound_engine)
+    wiring.set(world.adam, "order-holds", "openai:gpt-4o")
+
+    assert wiring.overrides_of(["order-holds", "web-agent"]) == {
+        "order-holds": "openai:gpt-4o"
+    }
+    found = ConnectionsService(engine=bound_engine).by_ids(
+        [world.inspect, world.eves, uuid4()]
+    )
+    assert {c.name for c in found.values()} == {"ohinspect@acmedev", "eve@acmedev"}
