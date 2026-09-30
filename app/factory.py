@@ -10,7 +10,7 @@ import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from agno.os import AgentOS
 from agno.os.config import AuthorizationConfig, MCPConfig
@@ -262,33 +262,6 @@ def authorization_config() -> AuthorizationConfig:
         user_isolation=True,
         excluded_route_paths=list(PUBLIC_PATHS),
     )
-
-
-def require_credential_for_dev_paths(app: FastAPI) -> None:
-    """Outside ``RUNTIME_ENV=dev``, in token mode: take agno's API description
-    (:data:`auth.scopes.DEV_PUBLIC_PATHS`) out of the exclusions
-    of the app's agno ``AuthMiddleware``, so they need a credential. agno adds
-    them to every exclusion list it builds; call this after ``get_app()``.
-    """
-    from agno.os.middleware.jwt import AuthMiddleware
-
-    from auth.scopes import DEV_PUBLIC_PATHS
-
-    if settings.runtime.runtime_env == "dev" or settings.auth.mode != "token":
-        return
-    found = False
-    for middleware in app.user_middleware:
-        excluded = cast(
-            "list[str] | None", middleware.kwargs.get("excluded_route_paths")
-        )
-        if middleware.cls is AuthMiddleware and excluded is not None:
-            middleware.kwargs["excluded_route_paths"] = [
-                path for path in excluded if path not in DEV_PUBLIC_PATHS
-            ]
-            found = True
-    if not found:
-        raise RuntimeError("agno's AuthMiddleware has no exclusion list to narrow")
-    app.middleware_stack = None
 
 
 def create_agent_os(
