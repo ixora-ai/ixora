@@ -121,11 +121,8 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
 
 1. **Public**: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`,
    `/favicon.ico`, and agno's own public paths (`/`, `/health`,
-   `/mcp/server-card`). agno's API description and OS metadata (`/info`,
-   `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`) are public
-   only with `RUNTIME_ENV=dev`; elsewhere they are **any caller**, and
-   `app/factory.py` takes them out of agno's exclusions so agno verifies the
-   credential.
+   `/info`, `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`,
+   `/mcp/server-card`).
 2. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
    override, versions, manifests, toolsets, skills, toolkits, the vault, users,
    and agno routes that agno's map leaves out (resume, fork, knowledge refresh,

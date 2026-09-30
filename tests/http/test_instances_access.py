@@ -1,6 +1,5 @@
-"""agno's API description and ``/info`` are public only with ``RUNTIME_ENV=dev``
-(``app.factory.require_credential_for_dev_paths``), and ``app.multi_main``'s
-``/instances`` needs a person's access token (``auth.dependencies``)."""
+"""``app.multi_main``'s ``/instances`` needs a person's access token
+(``auth.dependencies``)."""
 
 from __future__ import annotations
 
@@ -11,43 +10,12 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 import auth.dependencies
-from app.factory import require_credential_for_dev_paths
 from auth import issuer
 from auth.dependencies import person_access_token
 from auth.principals import Principal
 from tests.http.conftest import Callers
 
 MEMBER = Principal(uuid4(), "bob", "member", False, credential_id=str(uuid4()))
-
-
-def _app() -> FastAPI:
-    app = FastAPI()
-
-    @app.get("/info")
-    def _info() -> dict[str, str]:
-        return {"os_version": "dev"}
-
-    return app
-
-
-@pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/info"])
-def test_outside_dev_they_need_a_credential(callers: Callers, path: str) -> None:
-    app = callers.app(_app())
-    require_credential_for_dev_paths(app)
-
-    assert TestClient(app).get(path).status_code == 401
-    member = TestClient(app, headers=callers.headers(MEMBER))
-    assert member.get(path).status_code == 200
-
-
-def test_in_dev_they_are_public(
-    callers: Callers, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("RUNTIME_ENV", "dev")
-    app = callers.app(_app())
-    require_credential_for_dev_paths(app)
-
-    assert TestClient(app).get("/openapi.json").status_code == 200
 
 
 def test_instances_needs_a_persons_access_token(

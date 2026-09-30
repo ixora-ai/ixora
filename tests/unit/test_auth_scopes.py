@@ -95,9 +95,9 @@ def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
     ("method", "path", "kind", "scopes"),
     [
         ("GET", "/health", "public", ()),
-        ("GET", "/docs", "any_caller", ()),
-        ("GET", "/openapi.json", "any_caller", ()),
-        ("GET", "/info", "any_caller", ()),
+        ("GET", "/docs", "public", ()),
+        ("GET", "/openapi.json", "public", ()),
+        ("GET", "/info", "public", ()),
         ("GET", "/mcp/server-card", "public", ()),
         ("POST", "/auth/login", "public", ()),
         ("POST", "/auth/token/", "public", ()),
@@ -144,15 +144,6 @@ def test_route_policy(
     method: str, path: str, kind: str, scopes: tuple[str, ...]
 ) -> None:
     assert route_policy(method, path) == Policy(kind, scopes)  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json", "/info"])
-def test_the_api_description_is_public_only_in_dev(
-    monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    monkeypatch.setenv("RUNTIME_ENV", "dev")
-
-    assert route_policy("GET", path) == Policy("public")
 
 
 def test_ixora_patterns_are_ordered_so_none_shadows_a_later_one() -> None:

@@ -6,9 +6,8 @@ narrow bundle below, which covers agno's default service-account scopes.
 
 Every route has exactly one policy, looked up in this order:
 
-1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths): no caller.
-   agno's API description and OS metadata (:data:`DEV_PUBLIC_PATHS`) are
-   public only with ``RUNTIME_ENV=dev``; elsewhere they are **any caller**;
+1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
+   description and ``/info`` included): no caller;
 2. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
    the scopes, since agno's ``AuthorizationConfig`` takes no extra mappings;
 3. **agno** (agno's default map and the A2A interface's): agno's
@@ -39,7 +38,6 @@ from agno.os.scopes import (
 )
 from agno.os.service_accounts import get_privileged_scopes
 
-from config import settings
 
 if TYPE_CHECKING:
     from auth.principals import Role
@@ -124,17 +122,6 @@ AGNO_PUBLIC_PATHS: tuple[str, ...] = (
     MCP_SERVER_CARD_PATH,
 )
 
-# agno's public paths that describe the API and the OS (every route, the
-# version): public only with RUNTIME_ENV=dev. Elsewhere they need a
-# credential, and app.factory.require_credential_for_dev_paths takes them out
-# of agno's AuthMiddleware exclusions.
-DEV_PUBLIC_PATHS: tuple[str, ...] = (
-    "/info",
-    "/docs",
-    "/redoc",
-    "/openapi.json",
-    "/docs/oauth2-redirect",
-)
 
 _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 
@@ -275,8 +262,6 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
 
 def is_public(path: str) -> bool:
     """Whether ``path`` needs no credential."""
-    if settings.runtime.runtime_env != "dev" and _matches(path, DEV_PUBLIC_PATHS):
-        return False
     return _matches(path, (*PUBLIC_PATHS, *AGNO_PUBLIC_PATHS))
 
 
@@ -284,8 +269,6 @@ def route_policy(method: str, path: str) -> Policy:
     """The policy of ``method path`` (see the module docs)."""
     if is_public(path):
         return Policy("public")
-    if _matches(path, DEV_PUBLIC_PATHS):
-        return Policy("any_caller")
     if required := get_required_scopes_for_route(IXORA_SCOPE_MAPPINGS, method, path):
         return Policy("ixora", tuple(required))
     if required := get_required_scopes_for_route(_AGNO_SCOPE_MAPPINGS, method, path):

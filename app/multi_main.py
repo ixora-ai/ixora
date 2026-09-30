@@ -17,7 +17,6 @@ from app.factory import (
     _context_provider_lifespan,
     create_agent_os,
     ixora_base_app,
-    require_credential_for_dev_paths,
 )
 from app.instances import InstancesConfigError, load_multi_instance_config
 from app.manifest.guard import DefinitionGuardMiddleware
@@ -39,16 +38,11 @@ except InstancesConfigError as exc:
 # Starlette never runs a mounted app's lifespan, so the parent runs the
 # process-wide one: context providers, the Mapepire sweeper and the
 # default-model poller.
-_dev = settings.runtime.runtime_env == "dev"
 app = FastAPI(
     title="Ixora Multi-Instance AgentOS",
     version=settings.runtime.version,
     description="Parent app that mounts multiple AgentOS instances.",
     lifespan=_context_provider_lifespan,
-    # The parent's own API description is public only with RUNTIME_ENV=dev.
-    docs_url="/docs" if _dev else None,
-    redoc_url="/redoc" if _dev else None,
-    openapi_url="/openapi.json" if _dev else None,
 )
 
 # The parent app keeps only CORS: /healthz and / answer without a credential,
@@ -89,7 +83,6 @@ for spec in multi_config.instances:
     )
     mounted_app = agent_os.get_app()
     mounted_app.state.knowledge = agent_os.knowledge_instances
-    require_credential_for_dev_paths(mounted_app)
     # Add ixora's model catalog routes (GET, POST and DELETE /models) and the
     # team model-override PATCH route — per mounted instance, spliced in ahead
     # of each instance's root MCP Mount.

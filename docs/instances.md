@@ -65,7 +65,7 @@ Each instance:
 ## Auth and shared state
 
 - Each instance has its own agno `AuthMiddleware`, `CallerMiddleware`, and run and definition guards. Route policies match paths relative to the mount, so one policy covers every instance.
-- The parent app has CORS only; `/healthz` and `/` answer without a credential, and `/instances` checks a person's access JWT itself. The parent's `/docs` and `/openapi.json` exist only with `RUNTIME_ENV=dev`.
+- The parent app has CORS only; `/healthz` and `/` answer without a credential, and `/instances` checks a person's access JWT itself.
 - A revoked service account is refused at once on the instance that revoked it, and within agno's 30-second verifier cache on the others.
 - All instances share the database: principals, the vault, connections, bindings, sessions, memory and knowledge. Instances are routing boundaries, not tenants.
 - `app.multi_main` never starts the schedule poller (`IXORA_SCHEDULER` applies to `app.main` only).
