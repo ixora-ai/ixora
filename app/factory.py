@@ -22,6 +22,7 @@ from agno.utils.log import (
     set_log_level_to_warning,
 )
 from fastapi import FastAPI
+from starlette.middleware.gzip import GZipMiddleware
 
 from app.packs import Deployment, PackConfigError, load_deployment
 from config import settings
@@ -216,7 +217,7 @@ def ixora_base_app() -> FastAPI:
     ixora's routes sit beside ``/agents`` under whatever prefix the app is
     mounted at (``app.multi_main`` mounts one per instance): a client uses one
     base URL for both. AgentOS installs its error-body handlers only on an app
-    it built itself, so they are installed here.
+    it built itself, so they are installed here, with gzip for every response.
     """
     from app.agents_builder_router import agents_builder_router
     from app.errors import install_error_handlers
@@ -231,6 +232,9 @@ def ixora_base_app() -> FastAPI:
 
     base_app = FastAPI()
     install_error_handlers(base_app)
+    # Added first, so innermost: listings such as GET /agents shrink about 5x.
+    # Starlette never compresses text/event-stream, so run streams stay unbuffered.
+    base_app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     for router in (
         auth_router,
         vault_router,

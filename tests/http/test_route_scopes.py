@@ -130,6 +130,7 @@ def test_token_mode_wires_agnos_auth_outside_ixoras(
         "CallerMiddleware",
         "DefinitionGuardMiddleware",
         "RunGuardMiddleware",
+        "GZipMiddleware",
     ]
     auth = next(m for m in app.user_middleware if m.cls.__name__ == "AuthMiddleware")
     assert auth.kwargs["authorization"] is True
