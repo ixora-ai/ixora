@@ -1,5 +1,6 @@
-"""agno's API description and ``/info`` are public only with ``RUNTIME_ENV=dev``
-(``app.factory.require_credential_for_dev_paths``), and ``app.multi_main``'s
+"""agno's API description is public only with ``RUNTIME_ENV=dev``
+(``app.factory.require_credential_for_dev_paths``), ``/info`` always is, and
+``app.multi_main``'s
 ``/instances`` needs a person's access token (``auth.dependencies``)."""
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ def _app() -> FastAPI:
     return app
 
 
-@pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/info"])
+@pytest.mark.parametrize("path", ["/openapi.json", "/docs"])
 def test_outside_dev_they_need_a_credential(callers: Callers, path: str) -> None:
     app = callers.app(_app())
     require_credential_for_dev_paths(app)
@@ -38,6 +39,13 @@ def test_outside_dev_they_need_a_credential(callers: Callers, path: str) -> None
     assert TestClient(app).get(path).status_code == 401
     member = TestClient(app, headers=callers.headers(MEMBER))
     assert member.get(path).status_code == 200
+
+
+def test_info_is_public_outside_dev(callers: Callers) -> None:
+    app = callers.app(_app())
+    require_credential_for_dev_paths(app)
+
+    assert TestClient(app).get("/info").status_code == 200
 
 
 def test_in_dev_they_are_public(

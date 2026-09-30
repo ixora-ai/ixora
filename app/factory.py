@@ -266,7 +266,7 @@ def authorization_config() -> AuthorizationConfig:
 
 def require_credential_for_dev_paths(app: FastAPI) -> None:
     """Outside ``RUNTIME_ENV=dev``, in token mode: take agno's API description
-    and ``/info`` (:data:`auth.scopes.DEV_PUBLIC_PATHS`) out of the exclusions
+    (:data:`auth.scopes.DEV_PUBLIC_PATHS`) out of the exclusions
     of the app's agno ``AuthMiddleware``, so they need a credential. agno adds
     them to every exclusion list it builds; call this after ``get_app()``.
     """

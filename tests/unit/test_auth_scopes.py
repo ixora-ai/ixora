@@ -97,7 +97,7 @@ def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
         ("GET", "/health", "public", ()),
         ("GET", "/docs", "any_caller", ()),
         ("GET", "/openapi.json", "any_caller", ()),
-        ("GET", "/info", "any_caller", ()),
+        ("GET", "/info", "public", ()),
         ("GET", "/mcp/server-card", "public", ()),
         ("POST", "/auth/login", "public", ()),
         ("POST", "/auth/token/", "public", ()),
@@ -146,7 +146,7 @@ def test_route_policy(
     assert route_policy(method, path) == Policy(kind, scopes)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json", "/info"])
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
 def test_the_api_description_is_public_only_in_dev(
     monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:

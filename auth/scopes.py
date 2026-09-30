@@ -7,7 +7,7 @@ narrow bundle below, which covers agno's default service-account scopes.
 Every route has exactly one policy, looked up in this order:
 
 1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths): no caller.
-   agno's API description and OS metadata (:data:`DEV_PUBLIC_PATHS`) are
+   agno's API description (:data:`DEV_PUBLIC_PATHS`) is
    public only with ``RUNTIME_ENV=dev``; elsewhere they are **any caller**;
 2. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
    the scopes, since agno's ``AuthorizationConfig`` takes no extra mappings;
@@ -124,12 +124,11 @@ AGNO_PUBLIC_PATHS: tuple[str, ...] = (
     MCP_SERVER_CARD_PATH,
 )
 
-# agno's public paths that describe the API and the OS (every route, the
-# version): public only with RUNTIME_ENV=dev. Elsewhere they need a
-# credential, and app.factory.require_credential_for_dev_paths takes them out
-# of agno's AuthMiddleware exclusions.
+# agno's public paths that describe the API (every route): public only with
+# RUNTIME_ENV=dev. Elsewhere they need a credential, and
+# app.factory.require_credential_for_dev_paths takes them out of agno's
+# AuthMiddleware exclusions. /info (the OS metadata) stays public.
 DEV_PUBLIC_PATHS: tuple[str, ...] = (
-    "/info",
     "/docs",
     "/redoc",
     "/openapi.json",
