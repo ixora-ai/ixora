@@ -67,6 +67,10 @@ _KEY_SALT = secrets.token_bytes(32)
 
 # Mirrors the server's MAX_WS_MESSAGE_SIZE default (50 MB).
 MAX_MESSAGE_BYTES = 50 * 1024 * 1024
+# How long closing a job waits for the daemon's close frame before it drops the
+# socket (websockets' default is 10 s): a daemon that vanished answers nothing,
+# and shutdown closes every job at once.
+CLOSE_TIMEOUT = 2.0
 
 
 class MapepireError(Exception):
@@ -343,6 +347,7 @@ class MapepireConnection:
                 ssl=self._server.ssl_context(),
                 open_timeout=self._open_timeout,
                 max_size=MAX_MESSAGE_BYTES,
+                close_timeout=CLOSE_TIMEOUT,
                 # Direct, like fetch_certificate: HTTP(S)_PROXY is for HTTP
                 # egress, and a proxy that refuses CONNECT to the daemon port
                 # would fail sign-on after the certificate probe succeeded.

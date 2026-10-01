@@ -11,7 +11,9 @@ regardless of age (a pool drains to zero only when ``min_idle`` is 0).
 A connection is discarded (closed, not returned) when a call ended with
 anything other than a server-reported SQL error — after a timeout, transport
 failure, or cancellation the job may still be running the statement, so it
-must not be handed to the next caller.
+must not be handed to the next caller. A discarded job is closed in the
+background (joined by :meth:`MapepirePool.close`): the caller does not wait
+for the daemon's goodbye, which a vanished daemon never sends.
 
 The process-wide registry (:func:`get_pool`) shares one pool per key across
 requests, is bounded (least-recently-used idle pool evicted on overflow), and
@@ -71,6 +73,8 @@ class MapepirePool:
         self._application = application
         self._idle: deque[MapepireConnection] = deque()
         self._all: set[MapepireConnection] = set()
+        # Closes of discarded jobs, still sending ``exit``; joined by close().
+        self._closing: set[asyncio.Task[None]] = set()
         self._slots = asyncio.Semaphore(max_size)
         self._closed = False
         self._in_use = 0
@@ -154,12 +158,12 @@ class MapepirePool:
                     try:
                         await conn.ping()
                     except MapepireError:
-                        await self._discard(conn)
+                        self._discard(conn)
                         continue
                     except BaseException:
                         # Cancelled mid-ping: the job left ``_idle`` and would
                         # otherwise be unreachable for the rest of the process.
-                        await self._discard(conn)
+                        self._discard(conn)
                         raise
                 self._in_use += 1
                 return conn
@@ -192,7 +196,7 @@ class MapepirePool:
     async def release(self, conn: MapepireConnection, *, discard: bool = False) -> None:
         try:
             if discard or conn.closed or self._closed:
-                await self._discard(conn)
+                self._discard(conn)
             else:
                 self._idle.append(conn)
         finally:
@@ -200,11 +204,16 @@ class MapepirePool:
             self.last_used = time.monotonic()
             self._slots.release()
 
-    async def _discard(self, conn: MapepireConnection) -> None:
+    def _discard(self, conn: MapepireConnection) -> None:
+        """Forget ``conn`` now and close it in the background."""
         if conn in self._all:
             self._discarded_total += 1
         self._all.discard(conn)
-        await conn.close()
+        task = asyncio.get_running_loop().create_task(
+            conn.close(), name="mapepire-job-close"
+        )
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[MapepireConnection]:
@@ -259,12 +268,10 @@ class MapepirePool:
         stale = [c for c in self._idle if now - c.last_used > self._idle_timeout]
         keep = max(0, self._min_idle - (len(self._idle) - len(stale)))
         stale = stale[: max(0, len(stale) - keep)]  # oldest first (left end)
-        # Unlist every victim before the first await so a concurrent acquire()
-        # cannot pop one out from under the sweep (and so none is handed out
-        # while its close is in flight).
+        # Unlisted at once; each closes in the background, never handed out.
         for conn in stale:
             self._idle.remove(conn)
-        await asyncio.gather(*(self._discard(c) for c in stale), return_exceptions=True)
+            self._discard(conn)
         if stale:
             logger.info(
                 "mapepire: closed %d idle job(s) (%s, pool size %d)",
@@ -351,7 +358,9 @@ class MapepirePool:
         conns = list(self._all)
         self._all.clear()
         self._idle.clear()
-        await asyncio.gather(*(c.close() for c in conns), return_exceptions=True)
+        await asyncio.gather(
+            *(c.close() for c in conns), *self._closing, return_exceptions=True
+        )
 
 
 # ---------------------------------------------------------------------------

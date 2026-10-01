@@ -232,6 +232,8 @@ class FakeMapepire:
         return self
 
     async def stop(self) -> None:
+        if self.frozen:
+            self.drop_all()  # a frozen socket would hold the close handshake
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
