@@ -11,8 +11,12 @@ write methods run :func:`vault.redact.redact_value` over what they store.
   as is: the job queue reads its input back to run it, and a paused run's tool
   call runs from its stored arguments once the user confirms it. Its final save
   masks it.
-- **Sessions** (state, summary, metadata), offloaded **tool results**, and
-  **trace spans** are masked on every write.
+- **Sessions** (state, summary, metadata) and **trace spans** are masked on
+  every write, and so is the index row of an offloaded **tool result** (its
+  preview). The offloaded payload itself, like every agno filesystem write,
+  goes through the database engine directly and is never masked: Ixora
+  refuses ``offload_tool_results`` and ``filesystem`` on stored agents and
+  teams (:data:`runtime.agents.REFUSED_CONFIG_KEYS`).
 - **Learnings** (entity memory, user memory and profile, decision logs, and
   ``POST /learnings``) are shared across users, so they are masked with
   :func:`skills.secret_scan.redact` (credential shapes and password syntax)

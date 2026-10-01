@@ -95,7 +95,8 @@ agno stores a run's input, messages, tool arguments and results, and each trace 
 
 Where it applies:
 
-- **Sessions, runs, spans and offloaded tool results.** The main database is a `db.redacted.RedactingPostgresDb`; its write methods mask what agno stores. A pending, running or paused run is stored unmasked, because the job queue and the confirmation step read it back to carry on; its final save masks it. The model and the caller still see the unmasked text during the run.
+- **Sessions, runs and spans.** The main database is a `db.redacted.RedactingPostgresDb`; its write methods mask what agno stores. A pending, running or paused run is stored unmasked, because the job queue and the confirmation step read it back to carry on; its final save masks it. The model and the caller still see the unmasked text during the run.
+- **Offloaded tool results and agent files are not masked.** agno writes an offloaded tool result's payload, and every file of an agent's `filesystem`, through the database engine directly; only a tool result's index row (its preview) is masked. Stored agents and teams therefore cannot set `offload_tool_results` or `filesystem` ([agent-builder.md](agent-builder.md#the-manifest)).
 - **Learnings** (the learnings table and the learned-knowledge base) are shared across users. They are masked with `skills.secret_scan.redact` (credential shapes and password syntax), not with the vault's values, so a stored learning never tells a member whether a guess is another user's secret.
 - **Logs.** A log-record factory masks every record's message, traceback and stack text, for every logger, `agno` included. `app.factory` also masks `extra` fields where it prints them, and sends uncaught exceptions (main thread, other threads, unraisable) through logging. The `websockets` logger stays at `WARNING`: at `DEBUG` it logs the Mapepire upgrade's `Authorization` header.
 

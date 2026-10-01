@@ -155,7 +155,25 @@ def test_spans_and_tool_results_are_masked(
 
     db.create_span(span)
     db.create_spans([span])
-    db.upsert_tool_result({"result_id": "x", "result": CL})
+    db.upsert_tool_result(
+        {
+            "result_id": "x",
+            "namespace": "tool-results/s1",
+            "path": "results/r1/x.txt",
+            "session_id": "s1",
+            "run_id": "r1",
+            "tool_call_id": "c1",
+            "tool_name": "run_cl",
+            "args_hash": "0" * 64,
+            "content_type": "text",
+            "size_bytes": len(CL),
+            "line_count": 1,
+            "preview": CL,
+            "user_id": "devuser",
+            "created_at": 0,
+            "expires_at": None,
+        }
+    )
 
     assert _clean(calls["create_span"][0])
     assert _clean(calls["create_spans"][0])
