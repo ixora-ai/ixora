@@ -20,8 +20,15 @@ toolkit or an enabled admin's own) and reveals the header values once. A
 refusal raises from ``connect``; agno logs it and the run goes on without the
 toolkit. The values are cached on the instance for its one run: every session
 it opens (the handshake and agno's per-run sessions) sends them to the same
-checked URL. Loading an agent never connects, so a listing never reveals a
-value.
+checked URL.
+
+Loading an agent never connects, and neither does listing it. agno's list and
+detail routes describe an agent's tools by building its run-time tool list,
+which connects every MCP toolkit and leaves the session open (only a run closes
+it). While :data:`describing` is set (``app._describe_no_connect`` sets it
+around agno's ``AgentResponse.from_agent`` and ``TeamResponse.from_team``),
+``connect`` returns without connecting, revealing a value, or checking the
+URL; the toolkit lists no functions.
 
 The reveal happens in ``connect``, which agno calls with no run context
 (``connect_mcp_tools``), and the handshake needs the values, so its vault
@@ -33,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
@@ -52,6 +60,9 @@ logger = logging.getLogger(__name__)
 
 # run id (None at connect) -> {header name: value}
 HeaderSource = Callable[[str | None], dict[str, str]]
+
+# True while agno describes an agent or team for a listing: connect is a no-op.
+describing: ContextVar[bool] = ContextVar("ixora_describing_tools", default=False)
 
 
 class IxoraMCPTools(MCPTools):
@@ -93,6 +104,8 @@ class IxoraMCPTools(MCPTools):
         return self._header_values
 
     async def connect(self, force: bool = False) -> None:  # type: ignore[override]
+        if describing.get():
+            return
         if force or not self.initialized:
             assert self.url is not None
             await asyncio.to_thread(

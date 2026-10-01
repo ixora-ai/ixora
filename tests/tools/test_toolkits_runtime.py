@@ -8,7 +8,9 @@ header values are revealed once per run and reach both the handshake session
 and agno's per-run session, both to the checked URL and both closed at run end;
 filters, confirmation, and the prefix become agno's. ``builtin:slack`` becomes
 agno's ``SlackTools`` narrowed by the marker, and is skipped once
-``SLACK_TOKEN`` is gone.
+``SLACK_TOKEN`` is gone. Describing an agent or team for a listing (agno's
+``AgentResponse.from_agent`` / ``TeamResponse.from_team``) opens no session and
+reveals nothing; a run still connects.
 """
 
 from __future__ import annotations
@@ -26,6 +28,14 @@ from mcp.types import Tool
 from pydantic import SecretStr
 
 import agno.tools.mcp.mcp as agno_mcp
+import app._describe_no_connect  # noqa: F401  — installs the describe guard
+from agno.agent import Agent
+from agno.os.routers.agents.schema import AgentResponse
+from agno.os.routers.teams.schema import TeamResponse
+from agno.run.agent import RunOutput
+from agno.run.base import RunContext
+from agno.session import AgentSession
+from agno.team import Team
 from config import settings
 from toolkits import ssrf
 from toolkits.runtime import IxoraMCPTools, toolkits_for_refs
@@ -267,3 +277,43 @@ def test_slack_is_skipped_once_its_token_is_gone(caplog) -> None:
         "Agent 'notifier': toolkit 'slack' is not configured (SLACK_TOKEN is not "
         "set); skipped"
     ) in caplog.text
+
+
+async def test_listing_an_agent_opens_no_session_and_reveals_nothing(
+    dns, fake_mcp
+) -> None:
+    headers = Reveals()
+    agent = Agent(id="triage", name="Triage", tools=[_tools(_stored(), headers)])
+
+    await AgentResponse.from_agent(agent)
+    await AgentResponse.from_agent(agent)
+
+    assert fake_mcp == []
+    assert headers.run_ids == []
+
+
+async def test_listing_a_team_opens_no_session_for_its_members(dns, fake_mcp) -> None:
+    headers = Reveals()
+    member = Agent(id="triage", name="Triage", tools=[_tools(_stored(), headers)])
+
+    await TeamResponse.from_team(Team(id="ops", name="Ops", members=[member]))
+
+    assert fake_mcp == []
+    assert headers.run_ids == []
+
+
+async def test_a_run_still_connects_after_a_listing(dns, fake_mcp) -> None:
+    headers = Reveals()
+    tools = _tools(_stored(), headers)
+    agent = Agent(id="triage", name="Triage", tools=[tools])
+    await AgentResponse.from_agent(agent)
+
+    await agent.aget_tools(
+        run_response=RunOutput(run_id="r"),
+        run_context=RunContext(run_id="r", session_id="s", session_state={}),
+        session=AgentSession(session_id="s"),
+    )
+
+    assert tools.initialized
+    assert headers.run_ids == [None]
+    assert len(fake_mcp) == 1

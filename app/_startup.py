@@ -13,6 +13,9 @@ Patches applied:
     - _agent_load: Finish DB-backed agents on load — attach platform skills
       (``dependencies.skills``, which ``Agent.from_dict`` otherwise drops) and
       set a manifest agent's model from the runtime wiring
+    - _describe_no_connect: A listing describes an agent's tools without
+      connecting its MCP toolkits (agno's describe path connected them and
+      never closed them)
 """
 
 import logging
@@ -20,6 +23,7 @@ import sys
 
 import app._agent_load  # noqa: F401
 import app._anthropic_strict_tools  # noqa: F401
+import app._describe_no_connect  # noqa: F401
 import app._suppress_mcp_noise  # noqa: F401
 
 # A sync of the ixora schema (db.tables) prints each change to stdout at INFO,
