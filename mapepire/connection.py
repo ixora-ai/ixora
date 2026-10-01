@@ -39,9 +39,10 @@ from typing import Any
 
 import websockets
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+from pydantic_core import from_json
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 
 from .protocol import (
     ClRequest,
@@ -208,6 +209,17 @@ def _unverified_context() -> ssl.SSLContext:
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     return ctx
+
+
+def _loads(raw: bytes | str) -> Any:
+    """Parse one frame: pydantic-core's parser (1.3-1.7x ``json`` on result
+    pages), else ``json`` for what it refuses that ``json`` accepts (a lone
+    surrogate escape). Only keys (column names) go into pydantic-core's
+    process-wide string cache: row values from IBM i are not kept there."""
+    try:
+        return from_json(raw, cache_strings="keys")
+    except ValueError:
+        return json.loads(raw)
 
 
 def certificate_fingerprint(der: bytes) -> str:
@@ -443,10 +455,14 @@ class MapepireConnection:
 
     async def _read_loop(self) -> None:
         assert self._ws is not None
+        ws = self._ws
         try:
-            async for raw in self._ws:
+            while True:
+                # Bytes: the parser reads UTF-8 itself, so a page is not
+                # decoded to str first.
+                raw = await ws.recv(decode=False)
                 try:
-                    msg = json.loads(raw)
+                    msg = _loads(raw)
                 except ValueError:
                     logger.warning("mapepire: dropping non-JSON frame")
                     continue
@@ -457,14 +473,14 @@ class MapepireConnection:
                     continue
                 if not fut.done():
                     fut.set_result(msg)
+        except ConnectionClosedOK:
+            self._fail_pending(MapepireConnectionError("connection closed by server"))
         except ConnectionClosed as exc:
             self._fail_pending(MapepireConnectionError(f"connection closed: {exc}"))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — surface as a transport failure
             self._fail_pending(MapepireConnectionError(f"reader failed: {exc}"))
-        else:
-            self._fail_pending(MapepireConnectionError("connection closed by server"))
         finally:
             self._closed = True
 

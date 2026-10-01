@@ -337,3 +337,32 @@ async def test_no_leaks_over_many_calls_with_failures(fake: FakeMapepire) -> Non
     await asyncio.sleep(0.1)
     assert len(asyncio.all_tasks()) <= tasks_before
     assert not pool_mod._closing
+
+
+# ---------------------------------------------------------------------
+# Frame parsing
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b'{"id":"1","n":1234567890123456789012345678901234567890,"f":0.1}',
+        b'{"id":"1","s":"caf\\u00e9 \xc3\xa9","x":NaN,"d":-0.0}',
+        # pydantic-core refuses a lone surrogate escape; json accepts it.
+        b'{"id":"1","s":"\\ud800"}',
+    ],
+)
+def test_frames_parse_as_json_parses_them(frame: bytes) -> None:
+    import json
+    import math
+
+    from mapepire.connection import _loads
+
+    got, want = _loads(frame), json.loads(frame)
+    assert got.keys() == want.keys()
+    for key in want:
+        if isinstance(want[key], float) and math.isnan(want[key]):
+            assert math.isnan(got[key])
+        else:
+            assert repr(got[key]) == repr(want[key])
