@@ -9,7 +9,7 @@ run machinery, so we mock the Agent/Team objects and assert that our tools:
   * enforce terminal-status gating on ``get_run_result``
   * surface PAUSED-run requirements in the shape ``continue_run`` expects
   * refuse to leak content via the poll endpoint
-  * register through agno's custom-tool path (``MCPServerConfig(tools=...)``
+  * register through agno's custom-tool path (``MCPConfig(tools=...)``
     delegates to ``_register_custom_tool``), which hides ``user_id`` from
     the client-facing schema
   * apply the gates agno's built-in run tools apply, which agno does not add
@@ -107,7 +107,7 @@ def _caller(
 
 def _build_server(os_obj: SimpleNamespace) -> FastMCP:
     """Register the tools exactly the way AgentOS does for
-    ``MCPServerConfig(tools=...)`` — through ``_register_custom_tool`` — so
+    ``MCPConfig(tools=...)`` — through ``_register_custom_tool`` — so
     the schema the client sees (``user_id`` hidden) matches production."""
     tools, bind = build_async_tools()
     server: FastMCP = FastMCP("test-os")
@@ -179,7 +179,7 @@ async def test_all_four_tools_registered_and_no_cancel_run():
         "get_run_status",
         "get_run_result",
     }.issubset(names)
-    # cancel_run is agno 2.8's built-in (with ownership checks) — we must not
+    # cancel_run is agno's built-in (with ownership checks) — we must not
     # shadow it with a custom tool.
     assert "cancel_run" not in names
 

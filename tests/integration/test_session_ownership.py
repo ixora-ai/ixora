@@ -23,6 +23,7 @@ the admin-allowed case, which CI cannot run.
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -127,7 +128,17 @@ class TestAdminScopeCoupling:
 
     @staticmethod
     def _request(**state) -> Request:
-        request = Request({"type": "http", "method": "POST", "path": "/", "state": {}})
+        # agno 3.1's caller_is_admin resolves the authorization provider from
+        # request.app, so the scope needs an app with a state.
+        request = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/",
+                "app": SimpleNamespace(state=SimpleNamespace()),
+                "state": {},
+            }
+        )
         for key, value in state.items():
             setattr(request.state, key, value)
         return request

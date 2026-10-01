@@ -1,7 +1,7 @@
 """Async kickoff / poll MCP tools.
 
 Four custom tools registered on Agno's AgentOS MCP server through
-``MCPServerConfig(tools=...)`` (see ``app/factory.py``):
+``MCPConfig(tools=...)`` (see ``app/factory.py``):
 
 - ``run_agent_async``   kickoff; returns ``run_id`` immediately
 - ``run_team_async``    kickoff; returns ``run_id`` immediately
@@ -12,7 +12,7 @@ Four custom tools registered on Agno's AgentOS MCP server through
 
 Each tool is thin — the heavy lifting (DB persistence, status transitions)
 is already implemented in Agno; we just surface it over MCP. Cancellation
-and HITL continuation are NOT re-implemented here: agno 2.8's built-in
+and HITL continuation are NOT re-implemented here: agno's built-in
 ``cancel_run`` and ``continue_run`` tools cover both, and the kickoff
 payloads return the ``session_id`` + component id they require.
 
@@ -29,7 +29,7 @@ agno's own helpers, against the REST route each call stands for:
   the run as the caller: a caller scoped by user isolation reads only their
   own sessions.
 
-``MCPServerConfig`` must be built before ``AgentOS`` is constructed, but the
+``MCPConfig`` must be built before ``AgentOS`` is constructed, but the
 tools need the constructed instance to resolve agents and teams — so
 :func:`build_async_tools` returns closures over a holder plus a binder the
 factory calls immediately after ``AgentOS(...)`` returns. One holder per
@@ -93,7 +93,7 @@ def _has_content(run: RunOutput) -> bool:
 def build_async_tools() -> Tuple[List[Callable[..., Any]], Callable[["AgentOS"], None]]:
     """Build the four async-run tools plus a binder for the AgentOS instance.
 
-    Returns ``(tools, bind)``. Pass ``tools`` to ``MCPServerConfig(tools=...)``
+    Returns ``(tools, bind)``. Pass ``tools`` to ``MCPConfig(tools=...)``
     and call ``bind(agent_os)`` right after ``AgentOS(...)`` returns; the
     tools raise if used before binding.
 
@@ -246,7 +246,7 @@ async def _kickoff(
     """Start a background run on a per-request copy, gated as agno's
     ``run_agent`` / ``run_team`` tools gate theirs."""
     route, cls, session_type = _kind(component_type)
-    _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
+    await _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
     component = await _resolve_run_component(
         os, route, component_id, user_id=user_id, session_id=session_id
     )
@@ -273,8 +273,8 @@ async def _load_run(
     route, cls, _ = _kind(component_type)
     # agno's REST poll needs both: the route map's read scope and the route's
     # own run-scope dependency.
-    _require_tool_scopes("GET", f"/{route}/{component_id}/runs/{run_id}")
-    _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
+    await _require_tool_scopes("GET", f"/{route}/{component_id}/runs/{run_id}")
+    await _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
     component = await _resolve_run_component(
         os,
         route,
