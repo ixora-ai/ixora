@@ -246,6 +246,51 @@ async def test_cold_pool_burst_opens_at_most_max_size_jobs(
     assert fake.peak_open <= 8
 
 
+async def test_a_burst_is_served_by_a_busy_job_while_new_ones_sign_on(
+    fake: FakeMapepire,
+) -> None:
+    """A caller with no idle job takes whichever comes first: a job another
+    caller releases, or the one opened for it."""
+    pool = _pool(fake, max_size=4)
+    await pool.execute("SELECT")  # one signed-on job
+    fake.sign_on_delay = 0.5
+    start = time.monotonic()
+    await asyncio.gather(*(pool.execute("SLEEP 0.02") for _ in range(4)))
+    assert time.monotonic() - start < 0.3  # four statements, not a sign-on
+    await asyncio.sleep(0.6)
+    assert pool.size == 4 and pool.idle == 4  # the jobs opened meanwhile
+    await pool.close()
+
+
+async def test_a_failed_open_leaves_its_caller_waiting_for_a_busy_job(
+    fake: FakeMapepire,
+) -> None:
+    pool = _pool(fake, max_size=2)
+    busy = asyncio.create_task(pool.execute("SLEEP 0.2"))
+    await asyncio.sleep(0.05)
+    fake.reject_connect = True
+    assert len((await pool.execute("SELECT")).data) == 5  # on the busy job
+    await busy
+    assert fake.requests["connect"] == 2
+    await pool.close()
+
+
+async def test_a_job_handed_to_a_caller_that_gives_up_is_not_lost(
+    fake: FakeMapepire,
+) -> None:
+    pool = _pool(fake, max_size=2)
+    job = await pool.acquire()
+    fake.sign_on_delay = 1.0
+    waiter = asyncio.create_task(pool.acquire())  # opens a second job, waits
+    await asyncio.sleep(0.05)
+    await pool.release(job)  # handed to the waiter ...
+    waiter.cancel()  # ... which is cancelled before it runs
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert pool.idle == 1 and pool.in_use == 0 and not job.closed
+    await pool.close(drain_timeout=0)
+
+
 async def test_exhausted_pool_queues_then_times_out(fake: FakeMapepire) -> None:
     pool = _pool(fake, max_size=1, acquire_timeout=0.2)
     blocker = asyncio.create_task(pool.execute("SLEEP 0.5"))

@@ -59,8 +59,8 @@ from mapepire import (  # noqa: E402
 Daemon = SimpleNamespace
 
 
-def start_daemon(tls: bool) -> tuple[subprocess.Popen[str], Daemon]:
-    cmd = [sys.executable, "-m", "tests.fakes.mapepire_daemon"]
+def start_daemon(tls: bool, *extra: str) -> tuple[subprocess.Popen[str], Daemon]:
+    cmd = [sys.executable, "-m", "tests.fakes.mapepire_daemon", *extra]
     if tls:
         cmd.append("--tls")
     proc = subprocess.Popen(
@@ -356,6 +356,48 @@ async def sc_dispatch(daemon: Daemon, iters: int) -> list[dict]:
     return out
 
 
+# A real job, scaled down 4x from the live figures in 23f0e9d (sign-on plus
+# first statement ~760 ms, a warm statement ~37 ms): same ratio, quicker runs.
+SIGN_ON_S, STATEMENT_S = 0.19, 0.009
+
+
+async def sc_burst(daemon: Daemon, iters: int) -> list[dict]:
+    """Eight calls at once on a pool with one warm job, and on a cold pool,
+    against a daemon whose sign-ons and statements take a real job's time."""
+    proc, slow = start_daemon(
+        daemon.pin is not None,
+        "--sign-on-delay",
+        str(SIGN_ON_S),
+        "--sql-delay",
+        str(STATEMENT_S),
+    )
+    out = []
+    try:
+        server = server_for(slow)
+        for label, warm in (("burst8_on_1_warm_job", 1), ("burst8_cold_pool", 0)):
+            walls: list[int] = []
+            for i in range(min(iters, 20)):
+                key = f"bench-{label}-{i}"
+                pool = get_pool(server, key=key, max_size=8)
+                if warm:
+                    await pool.execute("SELECT")  # one signed-on, primed job
+
+                async def one(pool: MapepirePool = pool) -> None:
+                    t0 = time.perf_counter_ns()
+                    await pool.execute("SELECT", max_rows=1001, page_size=1001)
+                    walls.append(time.perf_counter_ns() - t0)
+
+                await asyncio.gather(*(one() for _ in range(8)))
+                await close_pool(key)
+            res = summarize(label, walls, None, len(walls))
+            res["max_us"] = round(max(walls) / 1000, 1)
+            out.append(res)
+    finally:
+        proc.terminate()
+        proc.wait()
+    return out
+
+
 async def sc_shutdown(daemon: Daemon, iters: int) -> list[dict]:
     """close_all_pools with 32 pools × 2 idle jobs, and with calls in flight."""
     runs: list[int] = []
@@ -392,6 +434,7 @@ SCENARIOS: dict[str, Callable[[Daemon, int], Awaitable[list[dict]]]] = {
     "large": sc_large,
     "dispatch": sc_dispatch,
     "shutdown": sc_shutdown,
+    "burst": sc_burst,
 }
 
 

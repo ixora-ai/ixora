@@ -19,7 +19,9 @@ five-row catalog-like result):
 - ``RESET`` — abort the TCP connection, no close frame
 - ``HANG`` — never answer (a stuck job or a half-open socket)
 
-Knobs on the instance (change them at any time): ``sign_on_delay``,
+Knobs on the instance (change them at any time): ``sign_on_delay`` and
+``sql_delay`` (seconds a sign-on and each statement take, to model a real
+job's costs; a job runs one statement at a time),
 ``reject_upgrade`` (HTTP 401), ``reject_connect`` (the JT400 bad-password
 message), ``hang_connect``, ``ping_delay``, ``fail_ping``, ``hang_all`` (stop
 answering requests). :meth:`freeze` stops reading every socket, close frames
@@ -30,6 +32,7 @@ sees it).
 Run standalone (a benchmark's out-of-process server)::
 
     uv run python -m tests.fakes.mapepire_daemon [--tls] [--port N]
+        [--sign-on-delay S] [--sql-delay S]
 
 prints one JSON line ``{"port": ..., "pin": ...}`` and serves until killed.
 """
@@ -53,6 +56,7 @@ from pathlib import Path
 from typing import Any
 
 from websockets.asyncio.server import Server, ServerConnection, serve
+from websockets.protocol import State
 
 # Mirrors the daemon's MAX_WS_MESSAGE_SIZE default (50 MB).
 MAX_MESSAGE_BYTES = 50 * 1024 * 1024
@@ -184,6 +188,7 @@ class FakeMapepire:
     host: str = "127.0.0.1"
     port: int = 0
     sign_on_delay: float = 0.0
+    sql_delay: float = 0.0
     reject_upgrade: bool = False
     reject_connect: bool = False
     hang_connect: bool = False
@@ -209,7 +214,8 @@ class FakeMapepire:
 
     @property
     def open_sockets(self) -> int:
-        return len(self._open)
+        """Sockets not closed yet (a handler may outlive its socket)."""
+        return sum(1 for ws in self._open if ws.state is not State.CLOSED)
 
     async def start(self) -> FakeMapepire:
         ctx = None
@@ -321,6 +327,8 @@ class FakeMapepire:
                 f'"job":"{self.sign_ons:06d}/QUSER/QZDASOINIT"}}'
             )
         if kind in ("sql", "prepare_sql_execute"):
+            if self.sql_delay:
+                await asyncio.sleep(self.sql_delay)
             words = msg["sql"].split()
             verb = words[0].upper() if words else ""
             if verb == "SLEEP":
@@ -401,7 +409,12 @@ def _result(rid: str, start: int, end: int, total: int, *, metadata: bool) -> st
 
 
 async def _serve_forever(args: argparse.Namespace) -> None:
-    fake = FakeMapepire(tls=args.tls, port=args.port)
+    fake = FakeMapepire(
+        tls=args.tls,
+        port=args.port,
+        sign_on_delay=args.sign_on_delay,
+        sql_delay=args.sql_delay,
+    )
     await fake.start()
     print(json.dumps({"port": fake.port, "pin": fake.pin}), flush=True)
     await asyncio.Event().wait()
@@ -411,6 +424,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--tls", action="store_true")
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--sign-on-delay", type=float, default=0.0)
+    parser.add_argument("--sql-delay", type=float, default=0.0)
     args = parser.parse_args()
     try:
         import uvloop
