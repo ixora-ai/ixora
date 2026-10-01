@@ -17,6 +17,7 @@ import pytest
 from config import reload as reload_settings
 from mapepire import (
     DaemonServer,
+    MapepireAuthError,
     MapepireConnectionError,
     MapepirePool,
     MapepireQueryError,
@@ -147,6 +148,75 @@ async def test_slow_sign_on_still_connects(fake: FakeMapepire) -> None:
     fake.sign_on_delay = 0.3
     pool = _pool(fake, max_size=1)
     assert len((await pool.execute("SELECT")).data) == 5
+    await pool.close()
+
+
+async def test_rejected_sign_on_is_tried_once_for_a_burst_of_callers(
+    fake: FakeMapepire,
+) -> None:
+    """Every sign-on with a wrong password counts toward the profile's
+    QMAXSIGN: a burst of tool calls on a cold pool must not disable it."""
+    fake.reject_connect = True
+    pool = _pool(fake, max_size=8)
+    results = await asyncio.gather(
+        *(pool.execute("SELECT") for _ in range(8)), return_exceptions=True
+    )
+    assert all(isinstance(r, MapepireAuthError) for r in results)
+    assert fake.requests["connect"] == 1
+    await pool.close()
+
+
+async def test_rejected_sign_on_is_not_retried_by_the_next_call(
+    fake: FakeMapepire,
+) -> None:
+    fake.reject_connect = True
+    pool = _pool(fake, max_size=2)
+    with pytest.raises(MapepireAuthError):
+        await pool.execute("SELECT")
+    with pytest.raises(MapepireAuthError, match="not retried"):
+        await pool.execute("SELECT")
+    assert fake.requests["connect"] == 1
+    await pool.close()
+
+
+async def test_sign_on_is_retried_after_the_auth_backoff(fake: FakeMapepire) -> None:
+    fake.reject_connect = True
+    pool = _pool(fake, max_size=1, auth_backoff=0.1)
+    with pytest.raises(MapepireAuthError):
+        await pool.execute("SELECT")
+    fake.reject_connect = False
+    await asyncio.sleep(0.15)
+    assert len((await pool.execute("SELECT")).data) == 5
+    await pool.close()
+
+
+async def test_after_the_first_sign_on_the_rest_open_in_parallel(
+    fake: FakeMapepire,
+) -> None:
+    fake.sign_on_delay = 0.2
+    pool = _pool(fake, max_size=4)
+    start = time.monotonic()
+    await asyncio.gather(*(pool.execute("SLEEP 0.05") for _ in range(4)))
+    # One sign-on, then three at once: two sign-ons long, not four.
+    assert time.monotonic() - start < 0.65
+    assert fake.requests["connect"] == 4
+    await pool.close()
+
+
+async def test_callers_queued_behind_a_hung_sign_on_share_its_failure(
+    fake: FakeMapepire,
+) -> None:
+    """One sign-on per burst, whatever the failure: four callers behind a
+    sign-on that times out fail together, not one deadline after another."""
+    fake.hang_connect = True
+    pool = _pool(fake, max_size=4, request_timeout=0.2)
+    start = time.monotonic()
+    results = await asyncio.gather(
+        *(pool.execute("SELECT") for _ in range(4)), return_exceptions=True
+    )
+    assert all(isinstance(r, MapepireConnectionError) for r in results)
+    assert time.monotonic() - start < 0.6
+    assert fake.requests["connect"] == 1
     await pool.close()
 
 

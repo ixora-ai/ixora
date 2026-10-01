@@ -15,6 +15,14 @@ must not be handed to the next caller. A discarded job is closed in the
 background (joined by :meth:`MapepirePool.close`): the caller does not wait
 for the daemon's goodbye, which a vanished daemon never sends.
 
+Sign-ons are rationed, because on IBM i every rejected one counts toward the
+profile's ``QMAXSIGN`` limit (default 3) and then disables it. Until a sign-on
+succeeds, a pool opens one job at a time, and callers that queued behind a
+failed attempt share its error instead of each trying again. After a rejected
+sign-on (wrong or expired password, disabled profile) the pool does not sign
+on again for ``auth_backoff`` seconds; a password change bumps the
+connection's credential version and so gets a new pool at once.
+
 The process-wide registry (:func:`get_pool`) shares one pool per key across
 requests, is bounded (least-recently-used idle pool evicted on overflow), and
 is drained by the app lifespan (:func:`close_all_pools`) with a single
@@ -34,6 +42,8 @@ from typing import Any
 from .connection import (
     DaemonServer,
     MapepireConnection,
+    MapepireAuthError,
+    MapepireCertificateError,
     MapepireConnectionError,
     MapepireError,
     MapepireQueryError,
@@ -57,6 +67,7 @@ class MapepirePool:
         idle_timeout: float = 300.0,
         min_idle: int = 0,
         application: str = "ixora",
+        auth_backoff: float = 300.0,
     ) -> None:
         if max_size < 1:
             raise ValueError("max_size must be >= 1")
@@ -71,6 +82,7 @@ class MapepirePool:
         self._idle_timeout = idle_timeout
         self._min_idle = min_idle
         self._application = application
+        self._auth_backoff = auth_backoff
         self._idle: deque[MapepireConnection] = deque()
         self._all: set[MapepireConnection] = set()
         # Closes of discarded jobs, still sending ``exit``; joined by close().
@@ -82,6 +94,15 @@ class MapepirePool:
         self._opened_total = 0
         self._discarded_total = 0
         self.last_used = time.monotonic()
+        # Sign-on rationing (module docstring): whether a job has signed on
+        # since the last rejection, the one sign-on allowed before that, how
+        # many such sign-ons have failed, the last failure, and when the
+        # daemon last rejected the credentials.
+        self._signed_on = False
+        self._probe = asyncio.Lock()
+        self._probe_failures = 0
+        self._probe_error: MapepireConnectionError | None = None
+        self._rejected_at: float | None = None
 
     # ------------------------------------------------------------------
     # Introspection
@@ -177,13 +198,50 @@ class MapepirePool:
 
     async def _open_connection(self) -> MapepireConnection:
         """Open a brand-new job under an already-held slot and register it."""
+        if not self._signed_on:
+            failures = self._probe_failures
+            async with self._probe:
+                if not self._signed_on:
+                    if (
+                        self._probe_failures != failures
+                        and self._probe_error is not None
+                    ):
+                        # The sign-on this caller queued behind failed: share
+                        # its outcome rather than sign on again.
+                        raise _again(self._probe_error, self._server)
+                    try:
+                        return await self._sign_on()
+                    except MapepireConnectionError as exc:
+                        self._probe_failures += 1
+                        self._probe_error = exc
+                        raise
+        # Signed on before: the rest open in parallel, outside the lock.
+        return await self._sign_on()
+
+    async def _sign_on(self) -> MapepireConnection:
+        if self._rejected_at is not None:
+            wait = self._rejected_at + self._auth_backoff - time.monotonic()
+            if wait > 0:
+                raise MapepireAuthError(
+                    f"Mapepire at {self._server.host}:{self._server.port} rejected "
+                    f"the credentials for {self._server.user}; sign-on is not "
+                    f"retried for another {wait:.0f}s, so that retries cannot "
+                    "disable the IBM i profile"
+                )
         conn = MapepireConnection(
             self._server,
             jdbc_options=self._jdbc_options,
             application=self._application,
             request_timeout=self._request_timeout,
         )
-        await conn.connect()
+        try:
+            await conn.connect()
+        except MapepireAuthError:
+            self._rejected_at = time.monotonic()
+            self._signed_on = False
+            raise
+        self._rejected_at = None
+        self._signed_on = True
         if self._closed:
             # The pool closed while the job signed on; nothing else closes it.
             await conn.close()
@@ -368,6 +426,15 @@ class MapepirePool:
         await asyncio.gather(
             *(c.close() for c in conns), *self._closing, return_exceptions=True
         )
+
+
+def _again(exc: MapepireConnectionError, server: DaemonServer) -> MapepireError:
+    """A fresh copy of a shared sign-on failure, for one more caller."""
+    if isinstance(exc, MapepireCertificateError):
+        return MapepireCertificateError(
+            server.host, server.port, exc.expected, exc.actual
+        )
+    return type(exc)(str(exc))
 
 
 # ---------------------------------------------------------------------------

@@ -201,7 +201,21 @@ async def sc_cold(daemon: Daemon, iters: int) -> list[dict]:
         await close_pool(key)
 
     res = await timed_serial("cold_pool", call, n, warmup=5)
-    return [res]
+
+    # Eight calls arrive together on a pool nobody used yet.
+    walls: list[int] = []
+    for i in range(min(n, 100)):
+        key = f"bench-burst-{i}"
+        pool = get_pool(server, key=key, max_size=8)
+
+        async def one(pool: MapepirePool = pool) -> None:
+            t0 = time.perf_counter_ns()
+            await pool.execute("SELECT", max_rows=1001, page_size=1001)
+            walls.append(time.perf_counter_ns() - t0)
+
+        await asyncio.gather(*(one() for _ in range(8)))
+        await close_pool(key)
+    return [res, summarize("cold_burst_c8", walls, None, len(walls))]
 
 
 async def sc_rotation(daemon: Daemon, iters: int) -> list[dict]:
