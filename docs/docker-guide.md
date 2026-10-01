@@ -102,7 +102,7 @@ docker compose --profile rag --profile multi up -d
 
 ## Auth
 
-`IXORA_AUTH=token` (the default) needs a credential on every request except the public paths (`/health`, `/auth/login`, `/auth/token`, and a few others).
+`IXORA_AUTH=token` (the default) needs a credential on every request except the [public paths](auth/reference.md#public-paths).
 
 1. Invite the first admin inside the API container. It prints a one-time code:
 
@@ -123,7 +123,7 @@ docker compose --profile rag --profile multi up -d
    curl http://localhost:8000/auth/me
    ```
 
-Run the same `invite` command again for an existing user to recover from a lockout: it issues a fresh code. An admin invites others with `ixora users invite <name>`. Any person mints service accounts with `ixora sa create`. Details: [auth/README.md](../auth/README.md).
+Run the same `invite` command again for an existing user to recover from a lockout: it issues a fresh code. An admin invites others with `ixora users invite <name>`. Any person mints service accounts with `ixora sa create`. Details: [docs/auth/operations.md](auth/operations.md#get-the-first-admin) and [auth/README.md](../auth/README.md).
 
 `IXORA_AUTH=none` (every request runs as the built-in admin `local`, no credential) is not for everyday work: use the invite flow above. It boots only with `RUNTIME_ENV=dev` and serves only the local machine: a request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`, or whose `Origin` is not a page on one of those hosts, is refused (`403 loopback_only`). See [auth/README.md](../auth/README.md#modes).
 

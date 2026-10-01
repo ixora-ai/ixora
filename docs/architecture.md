@@ -187,6 +187,8 @@ IBM i credentials are not part of authentication. A principal stores connections
 
 ixora's routes refuse with `{"detail": "<message>", "error_id": "<code>"}`. Full reference: [auth/README.md](../auth/README.md).
 
+The full request lifecycle, from sign-in to the IBM i job, is in [docs/auth/README.md](auth/README.md); every route, scope and error id is in [docs/auth/reference.md](auth/reference.md).
+
 ### Calling the HTTP API
 
 - **Base URL.** `http://localhost:8000` for the repo's compose stack. A stack installed by the ixora CLI publishes its first instance on `http://localhost:18000`. Under `app.multi_main`, prefix the instance's mount path (for example `/full`).

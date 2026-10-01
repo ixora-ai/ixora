@@ -171,8 +171,8 @@ vault_secrets = Table(
     Column("owner_id", ForeignKey(principals.c.id)),
     Column("kind", Text, nullable=False),
     Column("name", Text, nullable=False),
-    # Fields that decide where the secret is sent (host/port/user for a
-    # connection password); part of the ciphertext's associated data.
+    # Fields that decide where the secret is sent (host/port/user/tls_fingerprint
+    # for a connection password); part of the ciphertext's associated data.
     Column("bound", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
     # nonce ‖ ciphertext ‖ tag
     Column("ciphertext", LargeBinary, nullable=False),

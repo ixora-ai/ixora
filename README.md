@@ -21,7 +21,7 @@ The stack is three services. There is no MCP container: the API runs every IBM i
 - **4 agents**: IBM i Agent (generalist SQL and CL), Security Agent, Sys Admin Agent, and Knowledge Agent. See [docs/agents.md](docs/agents.md).
 - **1 team** that routes a request to the right agent. See [docs/teams.md](docs/teams.md).
 - **A learning system**: agents save what they discover about your IBM i and reuse it. See [docs/learning.md](docs/learning.md).
-- **Sign-in and service accounts**: people sign in for short-lived access tokens; CI and products use service-account tokens. See [auth/README.md](auth/README.md).
+- **Sign-in and service accounts**: people sign in for short-lived access tokens; CI and products use service-account tokens. See [docs/auth/README.md](docs/auth/README.md); module reference in [auth/README.md](auth/README.md).
 - **Stored IBM i connections**: each agent runs under an IBM i user profile stored on the instance. Passwords are encrypted in the vault. See [docs/agent-runtime/README.md](docs/agent-runtime/README.md).
 - **Manifest agents**: define an agent in YAML, apply it with `ixora agents apply`, and roll back by version.
 

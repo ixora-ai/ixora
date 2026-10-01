@@ -2,9 +2,9 @@
 
 Each value is sealed under the keyring's active key with associated data that
 binds the ciphertext to its row — id, owner, kind, name — and to ``bound``, the
-fields that decide where the secret is sent (host, port, and user for a
-connection password). A database write that moves a ciphertext to another row,
-or redirects a bound field, makes it fail to decrypt.
+fields that decide where the secret is sent (host, port, user, and
+tls_fingerprint for a connection password). A database write that moves a
+ciphertext to another row, or redirects a bound field, makes it fail to decrypt.
 
 Every create, update, reveal, delete, and rotation writes one ``vault_audit``
 row: the person who acted (``principal``) and what acted for them (``via``:
@@ -219,9 +219,9 @@ class Vault:
         """Decrypt one secret and record why.
 
         ``bound`` is the caller's own copy of the fields the value was bound to
-        (for a connection password: host, port, and user from its connection
-        row). Given, it replaces the stored copy in the associated data, so an
-        edit to either copy makes decryption fail.
+        (for a connection password: host, port, user, and tls_fingerprint from
+        its connection row). Given, it replaces the stored copy in the
+        associated data, so an edit to either copy makes decryption fail.
         """
         plaintext: bytes | None = None
         with self._engine.begin() as tx:

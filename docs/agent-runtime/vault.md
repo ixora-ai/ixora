@@ -9,6 +9,8 @@ The vault stores the secrets an ixora instance needs when nobody is at a termina
 
 Values are encrypted in the API process with AES-256-GCM and stored in Postgres (`ixora.vault_secrets`). The key that decrypts them lives in a file, never in the database or the environment.
 
+Choosing where the key lives, rotation and backup as operator procedures, and compromise response: [docs/auth/vault.md](../auth/vault.md).
+
 ## Threat model
 
 | Threat | Control |
