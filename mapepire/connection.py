@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import hmac
 import itertools
@@ -165,19 +166,15 @@ class DaemonServer(BaseModel):
     def ssl_context(self) -> ssl.SSLContext | None:
         if not self.tls:
             return None
-        ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
-        if self.fingerprint:
-            # Verified against the pin once the handshake completes
-            # (:class:`MapepireConnection`), before any credential is sent.
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         # A supplied CA bundle wins over ``ignore_unauthorized``: trusting a CA
         # and then skipping verification would silently accept any peer.
-        elif self.ca:
+        if self.fingerprint or (self.ignore_unauthorized and not self.ca):
+            # A pin is verified once the handshake completes
+            # (:class:`MapepireConnection`), before any credential is sent.
+            return _unverified_context()
+        ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+        if self.ca:
             ctx.load_verify_locations(cadata=self.ca)
-        elif self.ignore_unauthorized:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         return ctx
 
     def key(self) -> str:
@@ -190,6 +187,23 @@ class DaemonServer(BaseModel):
             hashlib.sha256,
         ).hexdigest()[:16]
         return f"{self.user}@{self.host}:{self.port}#{digest}"
+
+
+@functools.cache
+def _unverified_context() -> ssl.SSLContext:
+    """The TLS context of a pinned (or ``ignore_unauthorized``) daemon, shared.
+
+    No CA verification, so no CA store: loading the system's
+    (``create_default_context``) costs ~13 ms of CPU on the event loop, and a
+    pinned job would pay it on every connect for certificates it never
+    consults. ``PROTOCOL_TLS_CLIENT`` keeps the defaults otherwise (TLS 1.2
+    minimum, no compression). One context serves every connection; nothing
+    mutates it after this.
+    """
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
 
 
 def certificate_fingerprint(der: bytes) -> str:

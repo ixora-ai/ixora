@@ -308,6 +308,30 @@ def test_pinned_context_replaces_ca_and_hostname_checks(
     assert loaded == []
 
 
+def test_pinned_context_is_shared_and_loads_no_ca_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The CA store costs ~13 ms per load and a pin never consults it."""
+    from mapepire.connection import _unverified_context
+
+    def no_store(*_: Any, **__: Any) -> None:
+        raise AssertionError("a pinned context loaded the CA store")
+
+    monkeypatch.setattr(ssl.SSLContext, "load_default_certs", no_store)
+    monkeypatch.setattr(ssl.SSLContext, "set_default_verify_paths", no_store)
+    _unverified_context.cache_clear()
+    one = DaemonServer(host="h", user="u", password="p", fingerprint=WRONG_PIN)
+    two = DaemonServer(
+        host="g", user="v", password="q", fingerprint="sha256:" + "1" * 64
+    )
+
+    ctx = one.ssl_context()
+
+    assert ctx is not None and ctx is two.ssl_context()
+    assert ctx.verify_mode == ssl.CERT_NONE and not ctx.check_hostname
+    assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+
+
 def test_pool_identity_includes_the_pin() -> None:
     plain = DaemonServer(host="h", user="u", password="p")
     pinned = DaemonServer(host="h", user="u", password="p", fingerprint=WRONG_PIN)
