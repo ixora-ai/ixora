@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import hmac
 import itertools
@@ -38,9 +39,10 @@ from typing import Any
 
 import websockets
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+from pydantic_core import from_json
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 
 from .protocol import (
     ClRequest,
@@ -66,6 +68,10 @@ _KEY_SALT = secrets.token_bytes(32)
 
 # Mirrors the server's MAX_WS_MESSAGE_SIZE default (50 MB).
 MAX_MESSAGE_BYTES = 50 * 1024 * 1024
+# How long closing a job waits for the daemon's close frame before it drops the
+# socket (websockets' default is 10 s): a daemon that vanished answers nothing,
+# and shutdown closes every job at once.
+CLOSE_TIMEOUT = 2.0
 
 
 class MapepireError(Exception):
@@ -165,19 +171,15 @@ class DaemonServer(BaseModel):
     def ssl_context(self) -> ssl.SSLContext | None:
         if not self.tls:
             return None
-        ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
-        if self.fingerprint:
-            # Verified against the pin once the handshake completes
-            # (:class:`MapepireConnection`), before any credential is sent.
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         # A supplied CA bundle wins over ``ignore_unauthorized``: trusting a CA
         # and then skipping verification would silently accept any peer.
-        elif self.ca:
+        if self.fingerprint or (self.ignore_unauthorized and not self.ca):
+            # A pin is verified once the handshake completes
+            # (:class:`MapepireConnection`), before any credential is sent.
+            return _unverified_context()
+        ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+        if self.ca:
             ctx.load_verify_locations(cadata=self.ca)
-        elif self.ignore_unauthorized:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
         return ctx
 
     def key(self) -> str:
@@ -190,6 +192,34 @@ class DaemonServer(BaseModel):
             hashlib.sha256,
         ).hexdigest()[:16]
         return f"{self.user}@{self.host}:{self.port}#{digest}"
+
+
+@functools.cache
+def _unverified_context() -> ssl.SSLContext:
+    """The TLS context of a pinned (or ``ignore_unauthorized``) daemon, shared.
+
+    No CA verification, so no CA store: loading the system's
+    (``create_default_context``) costs ~13 ms of CPU on the event loop, and a
+    pinned job would pay it on every connect for certificates it never
+    consults. ``PROTOCOL_TLS_CLIENT`` keeps the defaults otherwise (TLS 1.2
+    minimum, no compression). One context serves every connection; nothing
+    mutates it after this.
+    """
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _loads(raw: bytes | str) -> Any:
+    """Parse one frame: pydantic-core's parser (1.3-1.7x ``json`` on result
+    pages), else ``json`` for what it refuses that ``json`` accepts (a lone
+    surrogate escape). Only keys (column names) go into pydantic-core's
+    process-wide string cache: row values from IBM i are not kept there."""
+    try:
+        return from_json(raw, cache_strings="keys")
+    except ValueError:
+        return json.loads(raw)
 
 
 def certificate_fingerprint(der: bytes) -> str:
@@ -329,6 +359,7 @@ class MapepireConnection:
                 ssl=self._server.ssl_context(),
                 open_timeout=self._open_timeout,
                 max_size=MAX_MESSAGE_BYTES,
+                close_timeout=CLOSE_TIMEOUT,
                 # Direct, like fetch_certificate: HTTP(S)_PROXY is for HTTP
                 # egress, and a proxy that refuses CONNECT to the daemon port
                 # would fail sign-on after the certificate probe succeeded.
@@ -424,10 +455,14 @@ class MapepireConnection:
 
     async def _read_loop(self) -> None:
         assert self._ws is not None
+        ws = self._ws
         try:
-            async for raw in self._ws:
+            while True:
+                # Bytes: the parser reads UTF-8 itself, so a page is not
+                # decoded to str first.
+                raw = await ws.recv(decode=False)
                 try:
-                    msg = json.loads(raw)
+                    msg = _loads(raw)
                 except ValueError:
                     logger.warning("mapepire: dropping non-JSON frame")
                     continue
@@ -438,14 +473,14 @@ class MapepireConnection:
                     continue
                 if not fut.done():
                     fut.set_result(msg)
+        except ConnectionClosedOK:
+            self._fail_pending(MapepireConnectionError("connection closed by server"))
         except ConnectionClosed as exc:
             self._fail_pending(MapepireConnectionError(f"connection closed: {exc}"))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — surface as a transport failure
             self._fail_pending(MapepireConnectionError(f"reader failed: {exc}"))
-        else:
-            self._fail_pending(MapepireConnectionError("connection closed by server"))
         finally:
             self._closed = True
 

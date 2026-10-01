@@ -2,7 +2,10 @@
 
 Each job runs one statement at a time (the daemon serializes per job), so the
 pool hands out a connection exclusively for the duration of a call and takes
-it back afterwards. Connections are created lazily up to ``max_size``; an idle
+it back afterwards. Connections are created lazily up to ``max_size``: a caller
+that finds no idle job starts opening one in the background and takes
+whichever comes first, that job or one another caller releases (a sign-on
+costs a real job ~20 statements); the other joins the pool. An idle
 connection that has not been used for ``idle_ping_after`` seconds is pinged
 before reuse and replaced if the ping fails; one idle for longer than
 ``idle_timeout`` is closed by the sweeper, which keeps ``min_idle`` jobs open
@@ -11,7 +14,17 @@ regardless of age (a pool drains to zero only when ``min_idle`` is 0).
 A connection is discarded (closed, not returned) when a call ended with
 anything other than a server-reported SQL error — after a timeout, transport
 failure, or cancellation the job may still be running the statement, so it
-must not be handed to the next caller.
+must not be handed to the next caller. A discarded job is closed in the
+background (joined by :meth:`MapepirePool.close`): the caller does not wait
+for the daemon's goodbye, which a vanished daemon never sends.
+
+Sign-ons are rationed, because on IBM i every rejected one counts toward the
+profile's ``QMAXSIGN`` limit (default 3) and then disables it. Until a sign-on
+succeeds, a pool opens one job at a time, and callers that queued behind a
+failed attempt share its error instead of each trying again. After a rejected
+sign-on (wrong or expired password, disabled profile) the pool does not sign
+on again for ``auth_backoff`` seconds; a password change bumps the
+connection's credential version and so gets a new pool at once.
 
 The process-wide registry (:func:`get_pool`) shares one pool per key across
 requests, is bounded (least-recently-used idle pool evicted on overflow), and
@@ -32,6 +45,8 @@ from typing import Any
 from .connection import (
     DaemonServer,
     MapepireConnection,
+    MapepireAuthError,
+    MapepireCertificateError,
     MapepireConnectionError,
     MapepireError,
     MapepireQueryError,
@@ -55,6 +70,7 @@ class MapepirePool:
         idle_timeout: float = 300.0,
         min_idle: int = 0,
         application: str = "ixora",
+        auth_backoff: float = 300.0,
     ) -> None:
         if max_size < 1:
             raise ValueError("max_size must be >= 1")
@@ -69,8 +85,18 @@ class MapepirePool:
         self._idle_timeout = idle_timeout
         self._min_idle = min_idle
         self._application = application
+        self._auth_backoff = auth_backoff
         self._idle: deque[MapepireConnection] = deque()
         self._all: set[MapepireConnection] = set()
+        # Closes of discarded jobs, still sending ``exit``; joined by close().
+        self._closing: set[asyncio.Task[None]] = set()
+        # Jobs being opened for callers waiting in acquire(), and those
+        # callers, oldest first (each resolves to a job, or None: look again).
+        self._opens: set[asyncio.Task[None]] = set()
+        self._opening = 0
+        self._open_failures = 0
+        self._open_error: MapepireConnectionError | None = None
+        self._ready: deque[asyncio.Future[MapepireConnection | None]] = deque()
         self._slots = asyncio.Semaphore(max_size)
         self._closed = False
         self._in_use = 0
@@ -78,6 +104,15 @@ class MapepirePool:
         self._opened_total = 0
         self._discarded_total = 0
         self.last_used = time.monotonic()
+        # Sign-on rationing (module docstring): whether a job has signed on
+        # since the last rejection, the one sign-on allowed before that, how
+        # many such sign-ons have failed, the last failure, and when the
+        # daemon last rejected the credentials.
+        self._signed_on = False
+        self._probe = asyncio.Lock()
+        self._probe_failures = 0
+        self._probe_error: MapepireConnectionError | None = None
+        self._rejected_at: float | None = None
 
     # ------------------------------------------------------------------
     # Introspection
@@ -112,7 +147,7 @@ class MapepirePool:
             "size": self.size,
             "idle": self.idle,
             "in_use": self._in_use,
-            "waiters": self._waiters,
+            "waiters": self._waiters + len(self._ready),
             "max_size": self._max_size,
             "min_idle": self._min_idle,
             "opened_total": self._opened_total,
@@ -127,58 +162,200 @@ class MapepirePool:
     async def acquire(self) -> MapepireConnection:
         if self._closed:
             raise MapepireConnectionError("pool is closed")
-        self._waiters += 1
+        deadline = time.monotonic() + self._acquire_timeout
+        if self._slots.locked():
+            self._waiters += 1
+            try:
+                await asyncio.wait_for(self._slots.acquire(), self._acquire_timeout)
+            except TimeoutError:
+                raise self._exhausted() from None
+            finally:
+                self._waiters -= 1
+        else:
+            await self._slots.acquire()  # free: returns without suspending
+        # The slot is in use from here, a caller still waiting for a job
+        # included: close() waits for it and an eviction passes the pool over.
+        self._in_use += 1
         try:
-            await asyncio.wait_for(self._slots.acquire(), self._acquire_timeout)
-        except TimeoutError:
-            raise MapepireTimeoutError(
-                f"no free Mapepire connection within {self._acquire_timeout}s "
-                f"(max_size={self._max_size})"
-            ) from None
-        finally:
-            self._waiters -= 1
-        try:
-            # A caller queued on the semaphore while close() ran must not open
-            # a job on a pool that is already deregistered.
-            if self._closed:
-                raise MapepireConnectionError("pool is closed")
-            while self._idle:
-                # LIFO: the most recently released job is the one whose Db2
-                # statement cache is warm for sequential traffic; the oldest
-                # idle jobs sit at the left end for the sweeper to close.
-                conn = self._idle.pop()
-                if conn.closed:
-                    self._all.discard(conn)
-                    continue
-                if time.monotonic() - conn.last_used > self._idle_ping_after:
-                    try:
-                        await conn.ping()
-                    except MapepireError:
-                        await self._discard(conn)
-                        continue
-                    except BaseException:
-                        # Cancelled mid-ping: the job left ``_idle`` and would
-                        # otherwise be unreachable for the rest of the process.
-                        await self._discard(conn)
-                        raise
-                self._in_use += 1
-                return conn
-            conn = await self._open_connection()
-            self._in_use += 1
-            return conn
+            return await self._job(deadline)
         except BaseException:
+            self._in_use -= 1
             self._slots.release()
             raise
 
+    async def _job(self, deadline: float) -> MapepireConnection:
+        """A job for a caller holding a slot: an idle one (the most recently
+        released), else the first of one another caller releases and one
+        opened in the background for this caller.
+
+        A burst therefore does not wait out a sign-on (on IBM i, ~20 times a
+        statement) while a job that is about to be free could serve it; the
+        job opened meanwhile joins the pool for the next burst.
+        """
+        failures = self._open_failures
+        while True:
+            if self._closed:
+                raise MapepireConnectionError("pool is closed")
+            conn = await self._pop_idle()
+            if conn is not None:
+                return conn
+            if self._open_failures != failures:
+                # A sign-on failed since this caller arrived: it waits for a
+                # job in use, if there is one, but does not open another.
+                if not self._all and not self._opening and self._open_error:
+                    raise _again(self._open_error, self._server)
+            elif len(self._all) + self._opening < self._max_size:
+                self._open_in_background()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise self._exhausted()
+            ready: asyncio.Future[MapepireConnection | None] = (
+                asyncio.get_running_loop().create_future()
+            )
+            self._ready.append(ready)
+            try:
+                await asyncio.wait_for(asyncio.shield(ready), remaining)
+            except BaseException as exc:
+                if ready.done() and not ready.cancelled():
+                    # Handed a job just as this caller gave up: pass it on.
+                    handed = ready.result()
+                    if handed is not None:
+                        self._offer(handed)
+                else:
+                    ready.cancel()
+                if isinstance(exc, TimeoutError):
+                    raise self._exhausted() from None
+                raise
+            finally:
+                if ready in self._ready:
+                    self._ready.remove(ready)
+            handed = ready.result()
+            if handed is not None:
+                if not handed.closed:
+                    return handed
+                self._discard(handed)
+            # Woken without a job (a failed sign-on, a discard, close): look again.
+
+    async def _pop_idle(self) -> MapepireConnection | None:
+        while self._idle:
+            # LIFO: the most recently released job is the one whose Db2
+            # statement cache is warm for sequential traffic; the oldest
+            # idle jobs sit at the left end for the sweeper to close.
+            conn = self._idle.pop()
+            if conn.closed:
+                self._all.discard(conn)
+                continue
+            if time.monotonic() - conn.last_used > self._idle_ping_after:
+                try:
+                    await conn.ping()
+                except MapepireError:
+                    self._discard(conn)
+                    continue
+                except BaseException:
+                    # Cancelled mid-ping: the job left ``_idle`` and would
+                    # otherwise be unreachable for the rest of the process.
+                    self._discard(conn)
+                    raise
+            return conn
+        return None
+
+    def _exhausted(self) -> MapepireTimeoutError:
+        return MapepireTimeoutError(
+            f"no free Mapepire connection within {self._acquire_timeout}s "
+            f"(max_size={self._max_size})"
+        )
+
+    def _open_in_background(self) -> None:
+        self._opening += 1
+        task = asyncio.get_running_loop().create_task(
+            self._open_for_waiters(), name="mapepire-job-open"
+        )
+        self._opens.add(task)
+        task.add_done_callback(self._opens.discard)
+
+    async def _open_for_waiters(self) -> None:
+        try:
+            conn = await self._open_connection()
+        except BaseException as exc:
+            self._opening -= 1
+            if isinstance(exc, MapepireConnectionError):
+                self._open_failures += 1
+                self._open_error = exc
+            elif isinstance(exc, Exception):
+                logger.warning("mapepire: job open failed: %s", exc)
+            self._wake_all()
+            if not isinstance(exc, Exception):
+                raise  # cancelled by close()
+            return
+        self._opening -= 1
+        self._offer(conn)
+
+    def _offer(self, conn: MapepireConnection) -> None:
+        """Hand a free job to the longest-waiting caller, else park it idle."""
+        while self._ready:
+            ready = self._ready.popleft()
+            if not ready.done():
+                ready.set_result(conn)
+                return
+        self._idle.append(conn)
+
+    def _wake_all(self) -> None:
+        """Have every caller waiting for a job look at the pool again."""
+        while self._ready:
+            ready = self._ready.popleft()
+            if not ready.done():
+                ready.set_result(None)
+
     async def _open_connection(self) -> MapepireConnection:
-        """Open a brand-new job under an already-held slot and register it."""
+        """Open a brand-new job and register it."""
+        if not self._signed_on:
+            failures = self._probe_failures
+            async with self._probe:
+                if not self._signed_on:
+                    if (
+                        self._probe_failures != failures
+                        and self._probe_error is not None
+                    ):
+                        # The sign-on this caller queued behind failed: share
+                        # its outcome rather than sign on again.
+                        raise _again(self._probe_error, self._server)
+                    try:
+                        return await self._sign_on()
+                    except MapepireConnectionError as exc:
+                        self._probe_failures += 1
+                        self._probe_error = exc
+                        raise
+        # Signed on before: the rest open in parallel, outside the lock.
+        return await self._sign_on()
+
+    async def _sign_on(self) -> MapepireConnection:
+        if self._rejected_at is not None:
+            wait = self._rejected_at + self._auth_backoff - time.monotonic()
+            if wait > 0:
+                raise MapepireAuthError(
+                    f"Mapepire at {self._server.host}:{self._server.port} rejected "
+                    f"the credentials for {self._server.user}; sign-on is not "
+                    f"retried for another {wait:.0f}s, so that retries cannot "
+                    "disable the IBM i profile"
+                )
         conn = MapepireConnection(
             self._server,
             jdbc_options=self._jdbc_options,
             application=self._application,
             request_timeout=self._request_timeout,
         )
-        await conn.connect()
+        try:
+            await conn.connect()
+        except MapepireAuthError:
+            self._rejected_at = time.monotonic()
+            self._signed_on = False
+            raise
+        self._rejected_at = None
+        self._signed_on = True
+        if self._closed:
+            # The pool closed while the job signed on; nothing else closes it.
+            await conn.close()
+            raise MapepireConnectionError("pool is closed")
         self._all.add(conn)
         self._opened_total += 1
         logger.info(
@@ -192,19 +369,26 @@ class MapepirePool:
     async def release(self, conn: MapepireConnection, *, discard: bool = False) -> None:
         try:
             if discard or conn.closed or self._closed:
-                await self._discard(conn)
+                self._discard(conn)
             else:
-                self._idle.append(conn)
+                self._offer(conn)
         finally:
             self._in_use -= 1
             self.last_used = time.monotonic()
             self._slots.release()
 
-    async def _discard(self, conn: MapepireConnection) -> None:
+    def _discard(self, conn: MapepireConnection) -> None:
+        """Forget ``conn`` now and close it in the background."""
         if conn in self._all:
             self._discarded_total += 1
         self._all.discard(conn)
-        await conn.close()
+        task = asyncio.get_running_loop().create_task(
+            conn.close(), name="mapepire-job-close"
+        )
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+        # A caller waiting for a job in use may now open one instead.
+        self._wake_all()
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[MapepireConnection]:
@@ -259,12 +443,10 @@ class MapepirePool:
         stale = [c for c in self._idle if now - c.last_used > self._idle_timeout]
         keep = max(0, self._min_idle - (len(self._idle) - len(stale)))
         stale = stale[: max(0, len(stale) - keep)]  # oldest first (left end)
-        # Unlist every victim before the first await so a concurrent acquire()
-        # cannot pop one out from under the sweep (and so none is handed out
-        # while its close is in flight).
+        # Unlisted at once; each closes in the background, never handed out.
         for conn in stale:
             self._idle.remove(conn)
-        await asyncio.gather(*(self._discard(c) for c in stale), return_exceptions=True)
+            self._discard(conn)
         if stale:
             logger.info(
                 "mapepire: closed %d idle job(s) (%s, pool size %d)",
@@ -288,18 +470,23 @@ class MapepirePool:
                 await asyncio.wait_for(self._slots.acquire(), self._acquire_timeout)
             except TimeoutError:
                 return False
+            self._in_use += 1
+            self._opening += 1  # counts toward max_size for callers waiting
             try:
                 conn = await self._open_connection()
             except MapepireError as exc:
+                self._in_use -= 1
                 self._slots.release()
                 logger.warning(
                     "mapepire: warm-up failed for %s: %s", self._label(), exc
                 )
                 return False
             except BaseException:
+                self._in_use -= 1
                 self._slots.release()
                 raise
-            self._in_use += 1
+            finally:
+                self._opening -= 1
             discard = False
             try:
                 # A job's first statement pays Db2's SQL environment setup
@@ -345,13 +532,31 @@ class MapepirePool:
         closed underneath; its pending request fails with a connection error.
         """
         self._closed = True
+        self._wake_all()  # callers waiting for a job give up at once
         deadline = time.monotonic() + drain_timeout
         while self._in_use and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
+        opens = list(self._opens)
+        for task in opens:
+            task.cancel()  # a sign-on nobody waits for any more
         conns = list(self._all)
         self._all.clear()
         self._idle.clear()
-        await asyncio.gather(*(c.close() for c in conns), return_exceptions=True)
+        await asyncio.gather(
+            *(c.close() for c in conns),
+            *self._closing,
+            *opens,
+            return_exceptions=True,
+        )
+
+
+def _again(exc: MapepireConnectionError, server: DaemonServer) -> MapepireError:
+    """A fresh copy of a shared sign-on failure, for one more caller."""
+    if isinstance(exc, MapepireCertificateError):
+        return MapepireCertificateError(
+            server.host, server.port, exc.expected, exc.actual
+        )
+    return type(exc)(str(exc))
 
 
 # ---------------------------------------------------------------------------
