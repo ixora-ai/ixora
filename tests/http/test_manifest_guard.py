@@ -186,3 +186,74 @@ def test_other_writes_reach_agno_with_their_body(client, method, path, status) -
     # A body that is not JSON is agno's to refuse.
     resp = client.request(method, path, content=b"not json")
     assert (resp.status_code, resp.content) == (status, b"not json")
+
+
+_LOCAL_ROOT = {"backend": {"type": "local", "root": "/"}, "user_scoped": False}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "keys"),
+    [
+        (
+            "POST",
+            "/components",
+            {
+                "name": "x",
+                "component_type": "agent",
+                "config": {"filesystem": _LOCAL_ROOT},
+            },
+            "filesystem",
+        ),
+        (
+            "POST",
+            "/full/components",
+            {"name": "x", "component_type": "agent", "config": {"filesystem": True}},
+            "filesystem",
+        ),
+        (
+            "POST",
+            "/components",
+            {
+                "name": "crew",
+                "component_type": "team",
+                "config": {"members": [], "offload_tool_results": True},
+            },
+            "offload_tool_results",
+        ),
+        (
+            "POST",
+            "/components/plain/configs",
+            {"config": {"save_response_to_file": "/app/sitecustomize.py"}},
+            "save_response_to_file",
+        ),
+        (
+            "PATCH",
+            "/components/plain/configs/2",
+            {"config": {"members": [], "offload_tool_results": {"ttl_seconds": 0}}},
+            "offload_tool_results",
+        ),
+        ("PATCH", "/components/plain", {"filesystem": True}, "filesystem"),
+    ],
+)
+def test_refused_keys_never_reach_agno(client, method, path, body, keys) -> None:
+    resp = client.request(method, path, json=body)
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": f"Stored agents and teams cannot set {keys}; remove it from the "
+        "request.",
+        "error_id": "config_refused",
+    }
+
+
+def test_every_refused_key_is_named(client) -> None:
+    config = {
+        "filesystem": True,
+        "offload_tool_results": True,
+        "save_response_to_file": "out.md",
+    }
+    resp = client.post("/components", json={"name": "x", "config": config})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == (
+        "Stored agents and teams cannot set filesystem, offload_tool_results, "
+        "save_response_to_file; remove them from the request."
+    )

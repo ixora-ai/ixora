@@ -818,6 +818,20 @@ def _two_slots(**tools: Any) -> dict[str, Any]:
         ),
         ({"options": {"enable_learning": True}}, "top-level `learning`"),
         (
+            {"options": {"filesystem": {"backend": {"type": "local", "root": "/"}}}},
+            "options: filesystem is not allowed (a stored agent cannot set it)",
+        ),
+        (
+            {"options": {"offload_tool_results": True}},
+            "options: offload_tool_results is not allowed (a stored agent cannot "
+            "set it)",
+        ),
+        (
+            {"options": {"save_response_to_file": "/app/sitecustomize.py"}},
+            "options: save_response_to_file is not allowed (a stored agent cannot "
+            "set it)",
+        ),
+        (
             {
                 "options": {
                     "enable_agentic_memory": True,

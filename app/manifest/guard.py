@@ -21,6 +21,11 @@ who applied each version, which decides whose default connection may run it
 ``metadata_reserved`` when the body carries it, in the component's
 ``metadata`` or its config's.
 
+The same routes refuse with 400 ``config_refused`` a body that sets a key no
+stored agent or team carries (:data:`runtime.agents.REFUSED_CONFIG_KEYS`,
+``filesystem`` among them), in the body or its config. A row stored before
+the refusal loads without them (``app._agent_load``).
+
 Paths match with any mount prefix (``app.multi_main`` mounts AgentOS
 instances under their own paths).
 """
@@ -36,7 +41,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.asgi import buffered, json_object
 from app.errors import ApiError
 from db import get_postgres_db
-from runtime.agents import code_components, is_manifest_managed
+from runtime.agents import (
+    REFUSED_CONFIG_KEYS,
+    code_components,
+    is_manifest_managed,
+)
 from runtime.bindings import get_bindings_service
 
 logger = logging.getLogger(__name__)
@@ -62,17 +71,32 @@ def forget_bindings(agent_id: str) -> None:
         logger.exception("Could not forget the bindings of deleted agent %r", agent_id)
 
 
-def _stamps(body: bytes) -> bool:
-    """Whether a component or config write body sets ``metadata.ixora``."""
+def _refusal(body: bytes) -> ApiError | None:
+    """Why a component or config write is refused: it sets ``metadata.ixora``
+    or a key of :data:`REFUSED_CONFIG_KEYS`, in the body or its ``config``."""
     request = json_object(body)
     if request is None:
-        return False
-    return any(
-        isinstance(part, dict)
-        and isinstance(metadata := part.get("metadata"), dict)
-        and "ixora" in metadata
-        for part in (request, request.get("config"))
-    )
+        return None  # agno answers a malformed body itself
+    parts = [p for p in (request, request.get("config")) if isinstance(p, dict)]
+    if any(
+        isinstance(metadata := part.get("metadata"), dict) and "ixora" in metadata
+        for part in parts
+    ):
+        return ApiError(
+            400,
+            "metadata_reserved",
+            "metadata.ixora is written only by ixora agents apply; "
+            "remove it from the request.",
+        )
+    refused = [key for key in REFUSED_CONFIG_KEYS if any(key in p for p in parts)]
+    if refused:
+        return ApiError(
+            400,
+            "config_refused",
+            f"Stored agents and teams cannot set {', '.join(refused)}; "
+            f"remove {'it' if len(refused) == 1 else 'them'} from the request.",
+        )
+    return None
 
 
 def _managed(component_id: str) -> bool:
@@ -116,16 +140,11 @@ class DefinitionGuardMiddleware:
         await self._write(scope, receive, send)
 
     async def _write(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Pass a component or config write on, unless it sets the stamp."""
+        """Pass a component or config write on, unless it is refused."""
         body, receive = await buffered(receive)
-        if _stamps(body):
-            response = ApiError(
-                400,
-                "metadata_reserved",
-                "metadata.ixora is written only by ixora agents apply; "
-                "remove it from the request.",
-            ).response()
-            await response(scope, receive, send)
+        error = _refusal(body)
+        if error is not None:
+            await error.response()(scope, receive, send)
             return
         await self.app(scope, receive, send)
 

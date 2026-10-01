@@ -1,15 +1,25 @@
-"""A stored agent's model is built before agno rehydrates it (``app._agent_load``)."""
+"""What agno's load of a stored agent or team gets from ``app._agent_load``:
+the agent's model is built before agno rehydrates it, and neither carries a
+refused key (``runtime.agents.REFUSED_CONFIG_KEYS``)."""
 
 from __future__ import annotations
 
+import copy
+import logging
 from typing import Any
 
+import agno.agent._storage as agent_storage
+import agno.team._storage as team_storage
 import pytest
 from agno.agent import Agent
+from agno.db.postgres import PostgresDb
+from agno.fs import FileSystem
 from agno.models.anthropic import Claude
 from agno.models.openai import OpenAIChat
+from agno.registry import Registry
+from agno.team import Team
 
-import app._agent_load  # noqa: F401 — installs the from_dict patch
+import app._agent_load  # noqa: F401 — installs the from_dict patches
 import runtime.models as models_mod
 
 
@@ -91,3 +101,104 @@ def test_another_agno_provider_is_left_to_agno(built: list[str]) -> None:
 
     assert type(agent.model).__name__ == "Ollama"
     assert built == []
+
+
+# ---------------------------------------------------------------------------
+# Refused keys
+# ---------------------------------------------------------------------------
+
+# The configs a member could store through agno's component routes before the
+# definition guard refused them. agno 3.1 restores each one.
+_LOCAL_ROOT = {"backend": {"type": "local", "root": "/"}, "user_scoped": False}
+_SCHEMA_OVERRIDE = {
+    "backend": {
+        "type": "db",
+        "db_id": "ixora-db",
+        "db_schema": 'fs"; DROP TABLE ixora.principals; --',
+        "table_name": "agno_fs",
+    },
+    "user_scoped": False,
+}
+
+
+@pytest.fixture
+def registry() -> Registry:
+    # Never connects: agno builds the engine lazily.
+    db = PostgresDb(id="ixora-db", db_url="postgresql+psycopg://ai:ai@127.0.0.1:1/ai")
+    return Registry(dbs=[db])
+
+
+@pytest.mark.parametrize(
+    "filesystem",
+    [_LOCAL_ROOT, _SCHEMA_OVERRIDE, True],
+    ids=["local-root", "db-schema-override", "true"],
+)
+def test_a_stored_filesystem_never_reaches_the_agent(
+    registry: Registry, filesystem: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = {
+        "id": "notes",
+        "name": "Notes",
+        "db": {"id": "ixora-db"},
+        "filesystem": filesystem,
+    }
+    stored = copy.deepcopy(config)
+
+    # agno itself restores it: the patch is what keeps it off.
+    unpatched = agent_storage.from_dict.__wrapped__(Agent, config, registry=registry)
+    assert unpatched.filesystem is True or isinstance(unpatched.filesystem, FileSystem)
+
+    with caplog.at_level(logging.WARNING, logger="app._agent_load"):
+        agent = Agent.from_dict(config, registry=registry)
+
+    assert agent.filesystem is False
+    assert config == stored
+    assert "Stored agent 'notes' sets refused keys (filesystem)" in caplog.text
+
+
+@pytest.mark.parametrize("offload", [True, {"threshold_chars": 10}])
+def test_stored_offloading_never_reaches_an_agent_or_a_team(offload: Any) -> None:
+    agent_config = {"id": "notes", "offload_tool_results": offload}
+    team_config = {"id": "crew", "members": [], "offload_tool_results": offload}
+    stored = copy.deepcopy((agent_config, team_config))
+
+    unpatched_agent = agent_storage.from_dict.__wrapped__(Agent, agent_config)
+    unpatched_team = team_storage.from_dict.__wrapped__(Team, team_config)
+    assert unpatched_agent.offload_tool_results
+    assert unpatched_team.offload_tool_results
+
+    assert Agent.from_dict(agent_config).offload_tool_results is None
+    assert Team.from_dict(team_config).offload_tool_results is None
+    assert (agent_config, team_config) == stored
+
+
+def test_a_stored_response_file_never_reaches_the_agent() -> None:
+    config = {"id": "notes", "save_response_to_file": "/app/sitecustomize.py"}
+
+    unpatched = agent_storage.from_dict.__wrapped__(Agent, config)
+    assert unpatched.save_response_to_file == "/app/sitecustomize.py"
+
+    assert Agent.from_dict(config).save_response_to_file is None
+
+
+def test_the_strip_holds_when_the_live_model_replaces_the_config(
+    monkeypatch: pytest.MonkeyPatch, built: list[str]
+) -> None:
+    monkeypatch.setattr(
+        models_mod.ModelWiring,
+        "candidates",
+        lambda self, agent_id, hint: [("vllm-lab:llama", "override")],
+    )
+    config = {
+        **_manifest_config(),
+        "filesystem": _LOCAL_ROOT,
+        "offload_tool_results": True,
+    }
+    stored = copy.deepcopy(config)
+
+    agent = Agent.from_dict(config)
+
+    assert (agent.model.provider, agent.model.id) == ("live", "llama")
+    assert agent.filesystem is False
+    assert agent.offload_tool_results is None
+    assert config == stored

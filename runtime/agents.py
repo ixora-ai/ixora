@@ -48,6 +48,15 @@ MANAGED_BY = "manifest"
 # principal who applied the loaded version, under.
 SURFACE_KEY = "ixora_surface"
 AUTHOR_KEY = "ixora_applied_by"
+# agno Agent and Team config keys a stored component never carries. A stored
+# ``filesystem`` roots the agent's files at any host path or database schema
+# the config names, and ``save_response_to_file`` writes each response to any
+# host path: either lets a run write a file the API runs at its next start.
+# ``offload_tool_results`` writes tool output through the database engine,
+# past the masking of ``db.redacted``. The definition guard refuses them on
+# write, the manifest compiler in ``options``, and agno's load drops them
+# (``app._agent_load``).
+REFUSED_CONFIG_KEYS = ("filesystem", "offload_tool_results", "save_response_to_file")
 # Slot declarations: what a slot needs is guidance, not what runs.
 _NOT_SURFACE = frozenset({"ibmi_profiles"})
 
