@@ -181,7 +181,8 @@ cmd_ixora() {
   fi
   # A sandbox-scoped compose project keeps `ixora stack ...` away from the real stack.
   export HOME=$home IXORA_COMPOSE_PROJECT="ixora-sbx-$NAME-stack"
-  if ! grep -qsx -- '  - id: sandbox' "$home/.ixora/ixora-systems.yaml"; then
+  # The v1 CLI build keeps its config in ~/.ixora-v1, the released one in ~/.ixora.
+  if ! grep -qsx -- '  - id: sandbox' "$home"/.ixora{,-v1}/ixora-systems.yaml; then
     node "$cli/dist/index.js" instances add --id sandbox \
       --agentos-url "http://localhost:$SBX_API_PORT" --agentos-key "$(< "$STATE/admin-token")" > /dev/null
   fi
