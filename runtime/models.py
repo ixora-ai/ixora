@@ -49,7 +49,7 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
@@ -447,10 +447,21 @@ class ModelWiring:
 
     def override(self, agent_id: str) -> str | None:
         """The model override set for the agent, if any."""
+        return self.overrides_of([agent_id]).get(agent_id)
+
+    def overrides_of(self, agent_ids: Iterable[str]) -> dict[str, str]:
+        """The model overrides set for these agents, by agent id, in one query."""
+        wanted = list(agent_ids)
+        if not wanted:
+            return {}
         with self._db().connect() as db:
-            return db.execute(
-                select(agent_wiring.c.model).where(agent_wiring.c.agent_id == agent_id)
-            ).scalar_one_or_none()
+            rows = db.execute(
+                select(agent_wiring.c.agent_id, agent_wiring.c.model).where(
+                    agent_wiring.c.agent_id.in_(wanted),
+                    agent_wiring.c.model.is_not(None),
+                )
+            ).all()
+        return {agent_id: model for agent_id, model in rows}
 
     def set(self, principal: Principal, agent_id: str, model: str) -> None:
         """Override the agent's model; the model must be in the catalog.
@@ -503,14 +514,9 @@ class ModelWiring:
         """The models a manifest agent may run with, most preferred first: its
         override, its manifest's preference while the catalog holds it, and
         the instance default."""
-        found: list[tuple[str, ModelRule]] = []
-        override = self.override(agent_id)
-        if override:
-            found.append((override, "override"))
-        if hint and hint in catalog_model_ids():
-            found.append((hint, "manifest"))
-        found.append((default_model_id(), "default"))
-        return found
+        return model_candidates(
+            self.override(agent_id), hint, catalog_model_ids() if hint else []
+        )
 
     def resolve(self, agent_id: str, hint: str | None) -> tuple[str, ModelRule]:
         """The model a manifest agent runs with, and the rule that chose it."""
@@ -537,6 +543,20 @@ class ModelWiring:
                     logger.exception(
                         "Could not apply model override %r to agent %r", model, agent_id
                     )
+
+
+def model_candidates(
+    override: str | None, hint: str | None, catalog: Sequence[str]
+) -> list[tuple[str, ModelRule]]:
+    """:meth:`ModelWiring.candidates` from the agent's override, its manifest's
+    preference, and the catalog, read by the caller (once for many agents)."""
+    found: list[tuple[str, ModelRule]] = []
+    if override:
+        found.append((override, "override"))
+    if hint and hint in catalog:
+        found.append((hint, "manifest"))
+    found.append((default_model_id(), "default"))
+    return found
 
 
 def stored_model(config: Mapping[str, Any]) -> Any | None:

@@ -66,7 +66,8 @@ for spec in multi_config.instances:
     # shares the one database principals, the vault, connections, and wiring
     # live in.
     # Starlette LIFO, as in app.main: caller → knowledge URL guard →
-    # definition guard → run guard, inside the instance's agno AuthMiddleware.
+    # definition guard → run guard → gzip, inside the instance's agno
+    # AuthMiddleware.
     base_app = ixora_base_app()
     base_app.add_middleware(RunGuardMiddleware)
     base_app.add_middleware(DefinitionGuardMiddleware)

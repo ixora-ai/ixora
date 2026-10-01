@@ -1,0 +1,27 @@
+{
+  "note": "One case per CLI command, run as a fresh process against the WAN-emulated sandbox (instance `wan`). tags[0] is the split stratum.",
+  "cases": [
+    {"id": "agents-list",        "args": ["agents", "list"],                          "tags": ["agents"]},
+    {"id": "status",             "args": ["status"],                                  "tags": ["agents"]},
+    {"id": "agents-get",         "args": ["agents", "get", "system-status"],          "tags": ["agents"]},
+    {"id": "agents-versions",    "args": ["agents", "versions", "system-status"],     "tags": ["agents"]},
+    {"id": "teams-list",         "args": ["teams", "list"],                           "tags": ["agents"]},
+    {"id": "teams-get",          "args": ["teams", "get", "ibmi-team"],               "tags": ["agents"]},
+    {"id": "components-list",    "args": ["components", "list"],                      "tags": ["agents"]},
+    {"id": "whoami",             "args": ["whoami"],                                  "tags": ["identity"]},
+    {"id": "users-list",         "args": ["users", "list"],                           "tags": ["identity"]},
+    {"id": "service-accounts",   "args": ["service-accounts", "list"],                "tags": ["identity"]},
+    {"id": "secrets-list",       "args": ["secrets", "list"],                         "tags": ["identity"]},
+    {"id": "instances-info",     "args": ["instances", "info", "wan"],                "tags": ["identity"]},
+    {"id": "models-list",        "args": ["models", "list"],                          "tags": ["config"]},
+    {"id": "providers-list",     "args": ["models", "providers", "list"],             "tags": ["config"]},
+    {"id": "toolkits-list",      "args": ["toolkits", "list"],                        "tags": ["config"]},
+    {"id": "connections-list",   "args": ["connections", "list"],                     "tags": ["config"]},
+    {"id": "knowledge-bases",    "args": ["knowledge", "bases"],                      "tags": ["config"]},
+    {"id": "health",             "args": ["health"],                                  "tags": ["config"]},
+    {"id": "sessions-list",      "args": ["sessions", "list"],                        "tags": ["data"]},
+    {"id": "traces-list",        "args": ["traces", "list"],                          "tags": ["data"], "compare": "shape", "why": "each API restart adds MCP startup traces; the list's content drifts, its shape must not"},
+    {"id": "memories-list",      "args": ["memories", "list"],                        "tags": ["data"]},
+    {"id": "learnings-list",     "args": ["learnings", "list"],                       "tags": ["data"]}
+  ]
+}

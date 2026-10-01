@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
@@ -14,6 +16,7 @@ from fastapi import HTTPException
 
 import runtime.agents as agents_mod
 from agents.tools.ibmi import IBMiToolkit
+from auth.principals import Principal
 from runtime.agents import (
     AUTHOR_KEY,
     SURFACE_KEY,
@@ -30,7 +33,15 @@ from runtime.agents import (
     register_code_components,
     require_owner,
 )
-from runtime.bindings import DEFAULT_SLOT, Slot, bind_command, stored_slots
+from runtime.bindings import (
+    DEFAULT_SLOT,
+    Binding,
+    Slot,
+    _caller_wiring,
+    _Definition,
+    bind_command,
+    stored_slots,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -285,3 +296,96 @@ def test_stored_agents_carry_their_owner(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(agents_mod, "get_postgres_db", _Db)
     stored = agents_mod.stored_agent("order-holds")
     assert stored is not None and stored.owner == "adam"
+
+
+def test_stored_agents_page_through_what_the_caller_sees(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno's listing a page at a time, a row repeated across pages once,
+    the configs read in one batch, and a component with none left out."""
+    rows = [
+        {"component_id": f"a{i}", "name": f"A{i}", "user_id": "adam", "metadata": {}}
+        for i in range(3)
+    ]
+    calls: list[dict[str, Any]] = []
+    batches: list[list[str]] = []
+
+    class _Db:
+        def list_components(self, **kwargs: Any) -> tuple[list[dict], int]:
+            calls.append(kwargs)
+            offset, limit = kwargs["offset"], kwargs["limit"]
+            return [*rows, rows[1]][offset : offset + limit], 4
+
+    def current_configs(db: Any, ids: list[str]) -> dict[str, dict]:
+        batches.append(ids)
+        return {i: {"version": 2, "config": {}} for i in ids if i != "a2"}
+
+    monkeypatch.setattr(agents_mod, "get_postgres_db", _Db)
+    monkeypatch.setattr(agents_mod, "_COMPONENT_PAGE", 2)
+    monkeypatch.setattr(agents_mod, "_current_configs", current_configs)
+
+    stored = agents_mod.stored_agents("adam", exclude=["code"])
+
+    assert [(a.id, a.name, a.version, a.owner) for a in stored] == [
+        ("a0", "A0", 2, "adam"),
+        ("a1", "A1", 2, "adam"),
+    ]
+    assert batches == [["a0", "a1", "a2"]]
+    assert [c["offset"] for c in calls] == [0, 2]
+    assert {(c["user_id"], frozenset(c["exclude_component_ids"])) for c in calls} == {
+        ("adam", frozenset({"code"}))
+    }
+
+
+def _connection(name: str) -> Any:
+    return SimpleNamespace(id=uuid4(), name=name)
+
+
+@pytest.mark.parametrize(
+    ("caller", "personal", "effective", "ignored"),
+    [
+        # A person with a default: the override moves them onto it; the stale
+        # binding reads unbound and falls back to their default (they applied it).
+        ("person", [], ["default", "default", "default"], False),
+        # A service account keeps the binding; its default fills unbound slots.
+        ("sa", [], ["binding", "default", "default"], False),
+        # A personal toolkit keeps everyone on the binding.
+        ("person", ["gh"], ["binding", "default", "default"], True),
+        # A schedule uses bindings only.
+        (None, [], ["binding", None, None], False),
+    ],
+)
+def test_caller_wiring(
+    caller: str | None, personal: list[str], effective: list, ignored: bool
+) -> None:
+    bound, mine = _connection("bound"), _connection("mine")
+    definition = _Definition(
+        [Slot("inspect", None, {}), Slot("stale", None, {}), Slot("free", None, {})],
+        "s2",
+        code=False,
+        applied_by="adam",
+        personal_toolkits=personal,
+    )
+    rows = {
+        "inspect": Binding(bound.id, "s2", allow_override=True),
+        "stale": Binding(bound.id, "s1"),
+    }
+    principal = {
+        "person": Principal(uuid4(), "adam", "member", False),
+        "sa": Principal(uuid4(), "adam", "member", False, via="sa:ci"),
+        None: None,
+    }[caller]
+
+    wiring = _caller_wiring(
+        definition,
+        rows,
+        {bound.id: bound},
+        None if principal is None else mine,
+        principal,
+    )
+
+    assert wiring.bound == {"inspect": bound, "stale": None, "free": None}
+    assert wiring.unbound == ["stale", "free"]
+    assert [e and e.via for e in wiring.effective.values()] == effective
+    assert wiring.override == frozenset({"inspect"})
+    assert wiring.override_ignored is ignored

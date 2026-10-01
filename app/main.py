@@ -37,7 +37,7 @@ base_app = ixora_base_app()
 # agno's own outside these, so the order, outermost first, is: MCP routing →
 # trailing slash → agno auth (credential, agno's route scopes) → CORS → caller
 # (principal, ixora's route scopes) → knowledge URL guard → definition guard →
-# run guard → routes.
+# run guard → gzip (ixora_base_app) → routes.
 # With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost.
 base_app.add_middleware(RunGuardMiddleware)
 base_app.add_middleware(DefinitionGuardMiddleware)

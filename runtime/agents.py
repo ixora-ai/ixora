@@ -35,9 +35,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from agno.agent import Agent
-from agno.db.base import ComponentType
+from agno.db.base import DELETED_CONFIG_STAGE, ComponentType
 from agno.team import Team
 from agno.utils.string import generate_id_from_name
+from sqlalchemy import or_, select
 
 from db.session import get_postgres_db
 
@@ -65,6 +66,8 @@ class CodeComponent:
 
 _code_components: dict[str, list[CodeComponent]] = {}
 _code_workflows: dict[str, list[Any]] = {}
+# agno's ``list_components`` page size when every stored agent is listed.
+_COMPONENT_PAGE = 100
 
 
 def _component_id(obj: Any) -> str | None:
@@ -234,7 +237,78 @@ def stored_agent(agent_id: str) -> StoredAgent | None:
     component = db.get_component(agent_id, component_type=ComponentType.AGENT)
     if component is None:
         return None
-    row = db.get_config(agent_id) or {}
+    return _stored(agent_id, component, db.get_config(agent_id))
+
+
+def stored_agents(user_id: str | None, exclude: Iterable[str]) -> list[StoredAgent]:
+    """The stored agents ``GET /agents`` lists for ``user_id`` (agno's
+    ``get_scoped_user_id``: ``None`` for an admin), in its order, without the
+    ``exclude`` ids: agno's ``list_components`` a page at a time, then the
+    current version of each in one query (:func:`_current_configs`). As in
+    ``GET /agents``, a component with no current config is left out."""
+    db = get_postgres_db()
+    excluded = set(exclude)
+    components: dict[str, dict[str, Any]] = {}
+    scanned = 0
+    while True:
+        page, total = db.list_components(
+            component_type=ComponentType.AGENT,
+            exclude_component_ids=excluded or None,
+            user_id=user_id,
+            limit=_COMPONENT_PAGE,
+            offset=scanned,
+        )
+        scanned += len(page)
+        for row in page:
+            components.setdefault(row["component_id"], row)
+        if not page or scanned >= total:
+            break
+    configs = _current_configs(db, list(components))
+    return [
+        _stored(agent_id, component, config)
+        for agent_id, component in components.items()
+        if (config := configs.get(agent_id)) is not None
+        and config.get("config") is not None
+    ]
+
+
+def _current_configs(db: Any, component_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """agno's ``get_config(component_id)`` for many components in one query:
+    the current version when one is set (none when it is tombstoned), else
+    the latest version that is not. agno reads them one at a time, so this
+    queries its tables through its own handles (``_get_table``)."""
+    if not component_ids:
+        return {}
+    configs = db._get_table(table_type="component_configs")
+    components = db._get_table(table_type="components")
+    if configs is None or components is None:
+        return {}
+    query = (
+        select(configs)
+        .join(components, components.c.component_id == configs.c.component_id)
+        .where(
+            configs.c.component_id.in_(component_ids),
+            components.c.deleted_at.is_(None),
+            configs.c.stage != DELETED_CONFIG_STAGE,
+            or_(
+                components.c.current_version.is_(None),
+                configs.c.version == components.c.current_version,
+            ),
+        )
+        .order_by(configs.c.component_id, configs.c.version.desc())
+        .distinct(configs.c.component_id)
+    )
+    with db.Session() as session:
+        return {
+            row["component_id"]: dict(row) for row in session.execute(query).mappings()
+        }
+
+
+def _stored(
+    agent_id: str, component: Mapping[str, Any], row: Mapping[str, Any] | None
+) -> StoredAgent:
+    """A stored agent from its component row and its current config row."""
+    row = row or {}
     config = row.get("config") or {}
     return StoredAgent(
         id=agent_id,

@@ -1,4 +1,5 @@
-"""``/agents/{id}/bindings``, ``/agents/{id}/model``, ``/agents/{id}/runtime``.
+"""``/agents/{id}/bindings``, ``/agents/{id}/model``, ``/agents/{id}/runtime``,
+``/agents:runtime``.
 
 Wiring routes: they change which connection fills an agent's profile slots and
 which model it runs, never its definition. Only a connection's owner may bind
@@ -13,7 +14,8 @@ or when the agent is theirs or code-defined). The runtime view adds
 ``runnable`` (for the caller), ``schedulable`` (every slot bound: scheduled
 runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
 admin), and ``override_ignored`` (a personal toolkit keeps every caller on the
-binding).
+binding). ``/agents:runtime`` is the runtime view of every agent ``GET
+/agents`` lists for the caller, read in a fixed number of queries.
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``connection_not_owned`` / ``not_agent_owner`` (403), ``unknown_slot`` /
@@ -25,6 +27,7 @@ Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 from agno.os.middleware.user_scope import get_scoped_user_id
@@ -44,6 +47,7 @@ from runtime.agents import (
     code_components,
     require_owner,
     stored_agent,
+    stored_agents,
 )
 from runtime.authority import Finding, allobj_note, check_slots
 from runtime.bindings import (
@@ -62,10 +66,18 @@ from runtime.models import (
     ModelNotInCatalog,
     ModelRule,
     ModelUnavailable,
+    catalog_model_ids,
     code_model,
     get_model_wiring,
+    model_candidates,
     model_ref,
 )
+
+Definition = list[CodeComponent] | StoredAgent
+
+# The ``app.state`` key of the code-defined agents the instance's ``GET /agents``
+# lists, in its order (``app.factory.create_agent_os`` sets it).
+CODE_AGENT_IDS = "code_agent_ids"
 
 runtime_router = APIRouter(
     tags=["runtime"], route_class=ApiRoute, dependencies=[Depends(current_principal)]
@@ -163,6 +175,7 @@ class ScheduleInfo(BaseModel):
 class RuntimeView(BaseModel):
     id: str
     name: str | None
+    description: str | None
     source: Literal["manifest", "code", "stored"]
     version: int | None
     source_ref: str | None
@@ -192,7 +205,7 @@ def _agent_not_found(agent_id: str) -> ApiError:
     return ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
 
 
-def _definition(agent_id: str) -> list[CodeComponent] | StoredAgent:
+def _definition(agent_id: str) -> Definition:
     """The agent's code components (AgentOS prefers them), else its stored
     component; 404 when neither exists."""
     code = code_components(agent_id)
@@ -204,9 +217,7 @@ def _definition(agent_id: str) -> list[CodeComponent] | StoredAgent:
     return stored
 
 
-def _refuse_studio_agent(
-    agent_id: str, definition: list[CodeComponent] | StoredAgent
-) -> None:
+def _refuse_studio_agent(agent_id: str, definition: Definition) -> None:
     if isinstance(definition, StoredAgent) and not definition.from_manifest:
         raise ApiError(
             409,
@@ -248,40 +259,55 @@ def _bind_command(agent_id: str, view: CallerWiring) -> str | None:
     return bind_command(agent_id, list(view.bound), unbound) if unbound else None
 
 
-def _model(
-    agent_id: str, definition: list[CodeComponent] | StoredAgent
-) -> tuple[str | None, ModelRule]:
-    """The model the agent runs with and the rule that chose it."""
-    wiring = get_model_wiring()
-    if not isinstance(definition, StoredAgent):
-        override = wiring.override(agent_id)
-        if override:
-            return override, "override"
-        return model_ref(code_model(definition[0])), "default"
-    if definition.from_manifest:
-        hint = definition.ixora.get("model_hint")
-        return wiring.resolve(agent_id, hint if isinstance(hint, str) else None)
-    return model_ref(definition.config.get("model")), "default"
+def _models(
+    definitions: Mapping[str, Definition],
+) -> dict[str, tuple[str | None, ModelRule]]:
+    """The model each agent runs with and the rule that chose it: the
+    overrides and the catalog read once for all of them."""
+    overrides = get_model_wiring().overrides_of(definitions)
+    hints = {
+        agent_id: hint if isinstance(hint := d.ixora.get("model_hint"), str) else None
+        for agent_id, d in definitions.items()
+        if isinstance(d, StoredAgent) and d.from_manifest
+    }
+    catalog = catalog_model_ids() if any(hints.values()) else []
+    models: dict[str, tuple[str | None, ModelRule]] = {}
+    for agent_id, definition in definitions.items():
+        if not isinstance(definition, StoredAgent):
+            override = overrides.get(agent_id)
+            models[agent_id] = (
+                (override, "override")
+                if override
+                else (model_ref(code_model(definition[0])), "default")
+            )
+        elif definition.from_manifest:
+            override = overrides.get(agent_id)
+            models[agent_id] = model_candidates(override, hints[agent_id], catalog)[0]
+        else:
+            models[agent_id] = model_ref(definition.config.get("model")), "default"
+    return models
 
 
-def _schedules(agent_id: str) -> list[ScheduleInfo]:
-    """agno schedules that run this agent (``POST /agents/{id}/runs``)."""
-    endpoint = f"/agents/{agent_id}/runs"
+def _schedules(agent_ids: Iterable[str]) -> dict[str, list[ScheduleInfo]]:
+    """agno schedules that run each agent (``POST /agents/{id}/runs``): one
+    pass over the schedules, whatever the number of agents."""
+    endpoints = {f"/agents/{agent_id}/runs": agent_id for agent_id in agent_ids}
     db = get_postgres_db()
-    found: list[ScheduleInfo] = []
+    found: dict[str, list[ScheduleInfo]] = {}
     page = 1
     while True:
         rows, total = db.get_schedules(limit=_SCHEDULE_PAGE, page=page)
-        found += [
-            ScheduleInfo(
-                id=row["id"],
-                name=row["name"],
-                cron=row["cron_expr"],
-                enabled=bool(row["enabled"]),
-            )
-            for row in rows
-            if str(row.get("endpoint") or "").rstrip("/") == endpoint
-        ]
+        for row in rows:
+            agent_id = endpoints.get(str(row.get("endpoint") or "").rstrip("/"))
+            if agent_id is not None:
+                found.setdefault(agent_id, []).append(
+                    ScheduleInfo(
+                        id=row["id"],
+                        name=row["name"],
+                        cron=row["cron_expr"],
+                        enabled=bool(row["enabled"]),
+                    )
+                )
         if not rows or page * _SCHEDULE_PAGE >= total:
             return found
         page += 1
@@ -379,7 +405,7 @@ def put_model(
     wiring = get_model_wiring()
     if body.model is None:
         wiring.clear(agent_id)
-        model, rule = _model(agent_id, definition)
+        model, rule = _models({agent_id: definition})[agent_id]
         return ModelResponse(model=model, rule=rule)
     try:
         wiring.set(principal, agent_id, body.model)
@@ -390,24 +416,46 @@ def put_model(
     return ModelResponse(model=body.model, rule="override")
 
 
-@runtime_router.get("/agents/{agent_id}/runtime", response_model=RuntimeView)
-def get_runtime(
-    agent_id: str, request: Request, principal: Principal = Depends(current_principal)
+def _runtime_views(
+    definitions: Mapping[str, Definition],
+    principal: Principal,
+    scoped_user_id: str | None,
+) -> list[RuntimeView]:
+    """The runtime view of each agent for the caller, in ``definitions``
+    order: its bindings, models and schedules read once for all of them."""
+    wirings = get_bindings_service().for_callers(definitions, principal)
+    models = _models(definitions)
+    schedules = _schedules(definitions)
+    return [
+        _runtime_view(
+            agent_id,
+            definition,
+            wirings[agent_id],
+            models[agent_id],
+            schedules.get(agent_id, []),
+            scoped_user_id,
+        )
+        for agent_id, definition in definitions.items()
+    ]
+
+
+def _runtime_view(
+    agent_id: str,
+    definition: Definition,
+    view: CallerWiring,
+    model: tuple[str | None, ModelRule],
+    schedules: list[ScheduleInfo],
+    scoped_user_id: str | None,
 ) -> RuntimeView:
-    """The agent's version, bindings (and what each slot runs on for the
-    caller), resolved model, and schedules (J5)."""
-    definition = _definition(agent_id)
-    view = _for_caller(agent_id, principal)
-    model, rule = _model(agent_id, definition)
     if isinstance(definition, StoredAgent):
         stored, name = definition, definition.name
+        description = definition.config.get("description")
     else:
         stored, name = None, definition[0].obj.name
+        description = getattr(definition[0].obj, "description", None)
     try:
         require_owner(
-            agent_id,
-            None if stored is None else stored.owner,
-            get_scoped_user_id(request),
+            agent_id, None if stored is None else stored.owner, scoped_user_id
         )
         can_bind = True
     except NotAgentOwner:
@@ -420,6 +468,7 @@ def get_runtime(
     return RuntimeView(
         id=agent_id,
         name=name,
+        description=description,
         source=source,
         version=stored.version if stored is not None else None,
         source_ref=origin.get("ref"),
@@ -432,6 +481,37 @@ def get_runtime(
         schedulable=view.schedulable,
         can_bind=can_bind,
         override_ignored=view.override_ignored,
-        model=ModelInfo(id=model, rule=rule),
-        schedules=_schedules(agent_id),
+        model=ModelInfo(id=model[0], rule=model[1]),
+        schedules=schedules,
     )
+
+
+@runtime_router.get("/agents:runtime", response_model=list[RuntimeView])
+def list_runtime(
+    request: Request, principal: Principal = Depends(current_principal)
+) -> list[RuntimeView]:
+    """The runtime view of every agent ``GET /agents`` lists for the caller,
+    in its order: the code-defined agents, then the stored ones they may see
+    (their own, shared, and published)."""
+    scoped_user_id = get_scoped_user_id(request)
+    # This instance's own: multi_main mounts instances with other agents.
+    code_ids = list(getattr(request.app.state, CODE_AGENT_IDS, ()))
+    definitions: dict[str, Definition] = {
+        agent_id: code_components(agent_id) for agent_id in code_ids
+    }
+    for stored in stored_agents(scoped_user_id, exclude=code_ids):
+        # A code-defined team member or step agent wins over a stored agent
+        # with its id, as in the single view.
+        definitions[stored.id] = code_components(stored.id) or stored
+    return _runtime_views(definitions, principal, scoped_user_id)
+
+
+@runtime_router.get("/agents/{agent_id}/runtime", response_model=RuntimeView)
+def get_runtime(
+    agent_id: str, request: Request, principal: Principal = Depends(current_principal)
+) -> RuntimeView:
+    """The agent's version, bindings (and what each slot runs on for the
+    caller), resolved model, and schedules (J5)."""
+    definitions = {agent_id: _definition(agent_id)}
+    [view] = _runtime_views(definitions, principal, get_scoped_user_id(request))
+    return view

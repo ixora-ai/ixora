@@ -125,6 +125,8 @@ class _Bindings:
         self.override_ignored: set[str] = set()
         self.checked: list[tuple[str, list[str]]] = []
         self.checked_requires: dict[str, Mapping[str, Any]] = {}
+        # The agent ids of each for_callers call.
+        self.batches: list[list[str]] = []
 
     def slots(self, agent_id: str) -> list[Slot] | None:
         return self.slots_by_agent.get(agent_id)
@@ -157,6 +159,15 @@ class _Bindings:
             override=frozenset(self.overridable.get(agent_id, set())),
             override_ignored=agent_id in self.override_ignored,
         )
+
+    def for_callers(
+        self, definitions: Mapping[str, Any], caller: Principal | None
+    ) -> dict[str, CallerWiring]:
+        self.batches.append(list(definitions))
+        wirings = {
+            agent_id: self.for_caller(agent_id, caller) for agent_id in definitions
+        }
+        return {agent_id: w for agent_id, w in wirings.items() if w is not None}
 
     def bind(
         self,
@@ -203,6 +214,9 @@ class _Wiring:
     def override(self, agent_id: str) -> str | None:
         return self.overrides.get(agent_id)
 
+    def overrides_of(self, agent_ids: list[str]) -> dict[str, str]:
+        return {a: m for a, m in self.overrides.items() if a in agent_ids}
+
     def set(self, principal: Principal, agent_id: str, model: str) -> None:
         if self.error is not None:
             raise self.error
@@ -242,15 +256,33 @@ def bindings(monkeypatch: pytest.MonkeyPatch) -> _Bindings:
 
 @pytest.fixture
 def wiring(monkeypatch: pytest.MonkeyPatch) -> _Wiring:
+    """The overrides; the catalog holds order-holds' model hint."""
     fake = _Wiring()
     monkeypatch.setattr(router_mod, "get_model_wiring", lambda: fake)
+    monkeypatch.setattr(router_mod, "catalog_model_ids", lambda: ["anthropic:claude-x"])
+    monkeypatch.setattr(models_mod, "default_model_id", lambda: "anthropic:default")
     return fake
 
 
 @pytest.fixture
 def agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """agent id → list[CodeComponent] (code) or StoredAgent (stored)."""
+    """agent id → list[CodeComponent] (code) or StoredAgent (stored).
+
+    ``GET /agents`` lists the stored ones the caller's scoped user id sees
+    (agno's rule, minus published: their own and unowned; an admin,
+    ``None``, sees all) after the code agents its instance serves."""
     registry: dict[str, Any] = {"order-holds": MANIFEST_AGENT}
+
+    def stored_agents(user_id: str | None, exclude: list[str]) -> list[StoredAgent]:
+        return [
+            v
+            for a, v in registry.items()
+            if isinstance(v, StoredAgent)
+            and a not in exclude
+            and (user_id is None or v.owner in (user_id, None))
+        ]
+
+    monkeypatch.setattr(router_mod, "stored_agents", stored_agents)
     monkeypatch.setattr(
         router_mod,
         "code_components",
@@ -294,7 +326,14 @@ def stored_schedules(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 @pytest.fixture
+def served() -> dict[str, list[str]]:
+    """Mount path → the code agents that instance's ``GET /agents`` lists."""
+    return {"": [], "/full": []}
+
+
+@pytest.fixture
 def client(
+    served: dict[str, list[str]],
     bindings: _Bindings,
     wiring: _Wiring,
     agents: dict[str, Any],
@@ -305,8 +344,9 @@ def client(
 ) -> TestClient:
     """Calls as adam; ``_call_as`` switches the caller."""
 
-    def instance() -> FastAPI:
+    def instance(path: str) -> FastAPI:
         app = FastAPI()
+        setattr(app.state, router_mod.CODE_AGENT_IDS, served[path])
         app.include_router(router_mod.runtime_router)
 
         @app.post("/agents/{agent_id}/runs")
@@ -335,8 +375,8 @@ def client(
 
     # As multi_main mounts instances: the parent itself runs no auth.
     parent = FastAPI()
-    parent.mount("/full", instance())
-    parent.mount("", instance())
+    parent.mount("/full", instance("/full"))
+    parent.mount("", instance(""))
     return TestClient(parent, headers=callers.headers(ADAM))
 
 
@@ -904,6 +944,144 @@ def test_runtime_view_of_an_unknown_agent_is_404(client: TestClient) -> None:
     assert resp.json()["error_id"] == "agent_not_found"
 
 
+def _code_agent(name: str) -> list[CodeComponent]:
+    return [
+        CodeComponent(
+            obj=SimpleNamespace(name=name),  # type: ignore[arg-type]
+            default_model=SimpleNamespace(provider="Anthropic", id="claude-code"),
+            carries_ibmi=True,
+        )
+    ]
+
+
+@pytest.fixture
+def listed(
+    served: dict[str, list[str]],
+    bindings: _Bindings,
+    agents: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A code agent both instances serve, adam's manifest agent (one slot
+    bound, override allowed), eve's, and a shared Studio agent with no IBM i
+    tools; one schedule."""
+    agents["ibmi-agent"] = _code_agent("IBM i Agent")
+    agents["eve-agent"] = replace(MANIFEST_AGENT, id="eve-agent", owner="eve")
+    agents["studio"] = StoredAgent(
+        "studio", "Studio", 1, {"description": "Built in Studio"}, {}, owner=None
+    )
+    for ids in served.values():
+        ids.append("ibmi-agent")
+    bindings.code.add("ibmi-agent")
+    bindings.slots_by_agent.update(
+        {"ibmi-agent": [Slot("default", None, {})], "eve-agent": SLOTS, "studio": []}
+    )
+    bindings.authors["eve-agent"] = "eve"
+    bindings.bound["order-holds"] = {"inspect": INSPECT}
+    bindings.overridable["order-holds"] = {"inspect"}
+    bindings.defaults = {"adam": MINE}
+    schedule = {
+        "id": "daily",
+        "name": "daily",
+        "cron_expr": "0 7 * * *",
+        "enabled": True,
+        "endpoint": "/agents/order-holds/runs",
+    }
+    monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules([schedule]))
+
+
+@pytest.mark.parametrize(
+    ("principal", "ids"),
+    [
+        (ADAM, ["ibmi-agent", "order-holds", "studio"]),
+        (EVE, ["ibmi-agent", "eve-agent", "studio"]),
+        (ADMIN, ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+    ],
+)
+def test_the_bulk_view_is_each_listed_agents_single_view(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    listed: None,
+    principal: Principal,
+    ids: list[str],
+) -> None:
+    """Code agents first, then the stored agents the caller sees, each as its
+    single view shows it to the caller; the bindings are read once."""
+    _call_as(client, callers, principal)
+
+    views = client.get("/agents:runtime").json()
+
+    assert [v["id"] for v in views] == ids
+    assert bindings.batches == [ids]
+    assert views == [client.get(f"/agents/{a}/runtime").json() for a in ids]
+
+
+def test_the_bulk_view_is_per_caller(
+    client: TestClient, callers: Callers, listed: None
+) -> None:
+    """adam's default runs the code agent and his agent's unbound slot; he
+    binds his own agent, an admin binds any, and schedules are per agent."""
+    by_id = {v["id"]: v for v in client.get("/agents:runtime").json()}
+
+    code, mine, studio = by_id["ibmi-agent"], by_id["order-holds"], by_id["studio"]
+    assert code["source"] == "code"
+    assert code["profiles"][0]["effective"]["via"] == "default"
+    assert (code["runnable"], code["schedulable"], code["can_bind"]) == (
+        True,
+        False,
+        False,
+    )
+    assert [
+        (p["slot"], p["allow_override"], p["effective"]["via"])
+        for p in mine["profiles"]
+    ] == [("inspect", True, "binding"), ("release", False, "default")]
+    assert mine["unbound"] == ["release"]
+    assert mine["bind_command"] == "ixora agents bind order-holds release=<connection>"
+    assert (mine["runnable"], mine["can_bind"]) == (True, True)
+    assert mine["model"] == {"id": "anthropic:claude-x", "rule": "manifest"}
+    assert [s["id"] for s in mine["schedules"]] == ["daily"]
+    assert (studio["source"], studio["profiles"], studio["runnable"]) == (
+        "stored",
+        [],
+        True,
+    )
+    assert studio["schedules"] == []
+    assert (studio["description"], code["description"]) == ("Built in Studio", None)
+
+    _call_as(client, callers, ADMIN)  # no default connection
+    by_id = {v["id"]: v for v in client.get("/agents:runtime").json()}
+    assert all(v["can_bind"] for v in by_id.values())
+    assert by_id["ibmi-agent"]["profiles"][0]["effective"] is None
+    assert by_id["eve-agent"]["runnable"] is False
+
+
+def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
+    client: TestClient,
+    served: dict[str, list[str]],
+    agents: dict[str, Any],
+    bindings: _Bindings,
+) -> None:
+    agents["other"] = _code_agent("Other")
+    bindings.slots_by_agent["other"] = []
+    served["/full"].append("other")
+    assert [v["id"] for v in client.get("/agents:runtime").json()] == ["order-holds"]
+    assert [v["id"] for v in client.get("/full/agents:runtime").json()] == [
+        "other",
+        "order-holds",
+    ]
+
+
+def test_the_bulk_view_needs_agents_read(
+    client: TestClient, callers: Callers, listed: None
+) -> None:
+    """A per-agent scope reads that agent's view, not the list."""
+    _call_as(client, callers, ADAM_SA, ["agents:order-holds:read"])
+    assert client.get("/agents/order-holds/runtime").status_code == 200
+    assert client.get("/agents:runtime").status_code == 403
+    _call_as(client, callers, ADAM_SA, ["agents:read"])
+    assert client.get("/agents:runtime").status_code == 200
+
+
 def test_routes_need_a_principal(
     bindings: _Bindings, wiring: _Wiring, agents: dict[str, Any]
 ) -> None:
@@ -911,6 +1089,7 @@ def test_routes_need_a_principal(
     app.include_router(router_mod.runtime_router)
     resp = TestClient(app).get("/agents/order-holds/runtime")
     assert resp.status_code == 401
+    assert TestClient(app).get("/agents:runtime").status_code == 401
     assert resp.json() == {
         "detail": "Authentication required",
         "error_id": "authentication_required",

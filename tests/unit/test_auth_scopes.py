@@ -118,6 +118,8 @@ def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
         ("DELETE", "/toolkits/github", "ixora", ("toolkits:delete",)),
         ("PUT", "/agents/a/bindings", "ixora", ("connections:write",)),
         ("GET", "/agents/a/bindings", "agno", ("agents:read",)),
+        ("GET", "/agents:runtime", "ixora", ("agents:read",)),
+        ("GET", "/agents/a/runtime", "agno", ("agents:read",)),
         ("PUT", "/agents/a/model", "ixora", ("components:write",)),
         ("DELETE", "/agents/a/model", "agno", ("agents:delete",)),
         ("PATCH", "/teams/t/model", "agno", ("teams:write",)),

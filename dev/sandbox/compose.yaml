@@ -50,6 +50,9 @@ services:
       WAIT_FOR_DB: "True"
       DATA_DIR: /data
       IXORA_AUTH: token
+      # The sandbox Postgres uses the dev password `ai`, which the API refuses
+      # outside RUNTIME_ENV=dev.
+      RUNTIME_ENV: dev
       # Only the hash: the admin's bootstrap sign-in key stays in .state/<name>/admin-token.
       IXORA_ADMIN_TOKEN_SHA256: ${IXORA_ADMIN_TOKEN_SHA256}
       IXORA_VAULT_KEY_FILE: /run/secrets/ixora-vault.key
