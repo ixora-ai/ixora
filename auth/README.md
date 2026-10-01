@@ -9,6 +9,10 @@ route without an access policy to anyone but an admin.
 The `ixora` CLI wraps these routes: `ixora login`, `logout`, `whoami`, `ui`,
 `users`, and `service-accounts` (alias `sa`).
 
+For the architecture, operator procedures and security model across auth,
+connections and the vault, start at [docs/auth/](../docs/auth/README.md). This
+page is the module reference.
+
 ## Modes
 
 One setting, `IXORA_AUTH`:

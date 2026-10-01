@@ -1,0 +1,301 @@
+# Operating access
+
+Procedures for the access work done on a running instance: the first admin, people, machines, IBM i connections and bindings, lockout and offboarding. Each procedure names the CLI command, the route it calls and what it changes. For the model behind them (principals, roles, credentials, the request lifecycle), see [authentication.md](authentication.md). The rules behind the connection steps are in [connections.md](connections.md). Auth refusal ids are listed in [auth/README.md → Refusals](../../auth/README.md#refusals); connection, runtime and vault ids in [reference.md → Error ids](reference.md#error-ids).
+
+Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Connections are per person: members and admins add and manage their own.
+
+## Get the first admin
+
+### On a stack installed by the ixora CLI
+
+1. Run `ixora stack install` or `ixora stack start`. Before it writes the compose file, the CLI generates a bootstrap sign-in key (`ixp_…`) into `~/.ixora/.env` as `SYSTEM_<ID>_AGENTOS_KEY`, unless that key already holds a well-formed one. Under `IXORA_DB_ISOLATION=shared` it copies a well-formed key another stack instance already holds instead of generating one. The container gets only the key's SHA-256, as `IXORA_ADMIN_TOKEN_SHA256`.
+2. At boot the API creates the principal `admin` (role `admin`) if it is missing and registers the hash as a `bootstrap` sign-in key with no expiry.
+3. Confirm with `ixora whoami`. It shows `admin`, role `admin`, signed in with the bootstrap key.
+
+The stack's `admin` has no password. The CLI exchanges the bootstrap key for access tokens.
+
+### On the repo compose stack or any other host
+
+1. Invite the first admin inside the API container. The one-time code (`ixc_…`) goes to stdout:
+
+   ```bash
+   docker compose exec agentos-api python -m auth invite admin --role admin
+   ```
+
+   `--role` is required (`admin` or `member`). `--expires-in-hours` takes 1 to 720 and defaults to 72.
+2. Redeem the code from your workstation. Register the instance and sign in in one step:
+
+   ```bash
+   ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
+   ```
+
+   For an instance the CLI already knows, run `ixora login -i local --invite <code>`.
+3. Set a password when prompted: 12 to 1024 characters. The CLI stores the returned sign-in key as `SYSTEM_<ID>_AGENTOS_KEY`.
+4. Confirm with `ixora -i local whoami`.
+
+[docker-guide.md → Auth](../docker-guide.md#auth) walks the same steps for the repo stack.
+
+### Boot warning: no admin can sign in
+
+In token mode, the boot logs a warning when no enabled admin (other than `local`) has a password, a usable sign-in key, or an unused, unexpired invite or reset code. The warning names the fix: `python -m auth invite <name> --role admin` in the API container.
+
+### Bootstrap key rules
+
+`ensure_bootstrap_admin` (`auth/principals.py`) runs on every boot while `IXORA_ADMIN_TOKEN_SHA256` is set:
+
+- It registers the hash only if no sign-in key has it. A revoked bootstrap key stays revoked across restarts.
+- It revokes every other bootstrap key of `admin`.
+- If the hash names a `cli` or `browser` key, it logs a warning and changes nothing. This happens after `ixora login` on a stack instance, which stores the new key where the bootstrap key was.
+- When it registers a new hash and `admin` is not an enabled admin, it raises and the boot stops.
+
+`IXORA_ADMIN_TOKEN_SHA256` must be 64 hex characters. The value is trimmed and lower-cased before it is checked, and an empty value counts as unset. See [config.md → Authentication](../config.md#authentication).
+
+## Sign in and out
+
+| Command | Route | Effect |
+|---|---|---|
+| `ixora login [--invite <code>] [--user <name>] [--password-stdin] [--label <label>]` | `POST /auth/login` (`client: cli`) | Signs in with a password or a one-time code and stores a `cli` sign-in key (90 days) as `SYSTEM_<ID>_AGENTOS_KEY`. `--label` defaults to the hostname. |
+| `ixora logout` | `POST /auth/logout` | Revokes the sign-in key, drops its cached JWT and removes `SYSTEM_<ID>_AGENTOS_KEY` from `.env` (unless the key came from `--key`). |
+| `ixora whoami` | `GET /auth/me` | Shows user, kind, role, scopes, default connection and the credential in use. |
+| `ixora ui [--ui-url <url>]` | `POST /auth/login-links` | Opens the web UI with a single-use login code valid for 60 seconds. |
+
+- `ixora login` needs a configured instance (`-i <id>`) and refuses `--url`. With `--invite`, it prompts for a new password when the code is an invite or reset code.
+- `ixora logout` refuses a service-account token (`agno_pat_…`). Revoke one with `ixora sa revoke <name>`.
+- `ixora ui` knows the UI address of a stack instance only. For any other instance, pass `--ui-url`.
+- Repeated failures get `429 rate_limited`: see [authentication.md → Rate limiting](authentication.md#rate-limiting).
+
+Where the CLI keeps credentials:
+
+- The credential for a command is `--key <key>` when given, else the instance's `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env`. `<ID>` is the instance id upper-cased, with `-` replaced by `_`. The value may be a secret reference such as `ref+keyring://…`.
+- A sign-in key (`ixp_…`) is never sent to an AgentOS route. The CLI exchanges it at `POST /auth/token` for a 15-minute JWT, cached per key under `~/.ixora/cache/jwt/` (mode 0600) and reused until 60 seconds before expiry.
+- A service-account token (`agno_pat_…`) is sent as the bearer as is.
+- When stderr is a terminal and the output format is table, runtime commands print `<instance> · <user> · <role>` on stderr as they exit, failed commands included (`whoami`, `login` and `logout` do not). Set `IXORA_NO_IDENTITY` to suppress it.
+
+The per-command reference is `docs/runtime/access.md` in the ixora-cli repo.
+
+## Add a person
+
+1. Invite them:
+
+   ```bash
+   ixora users invite devuser --role member
+   ```
+
+   This calls `POST /auth/users` and prints a one-time invite code on stdout. `--role` defaults to `member`. `--expires-in-hours` takes 1 to 720 and defaults to 72. A taken name is refused with `409 user_exists`.
+2. Send the code and the API URL over a private channel.
+3. The person redeems it and sets a password (12 to 1024 characters):
+
+   ```bash
+   ixora instances add --id acmedev --agentos-url https://acmedev.example.com --invite <code>
+   ```
+
+   Or `ixora login -i acmedev --invite <code>` if the instance is already registered, or "Have an invite code?" on the UI sign-in page.
+4. They add their own IBM i connection: [Connect IBM i and bind an agent](#connect-ibm-i-and-bind-an-agent).
+
+A new invite or reset code for a user voids their earlier unused ones.
+
+## Connect IBM i and bind an agent
+
+Each person signs on to IBM i with their own connection. An agent's owner, or an admin, binds agents so that every user and every schedule runs them on a chosen connection.
+
+1. Get the Mapepire daemon's certificate fingerprint (`sha256:…`) from the IBM i administrator.
+2. Add the connection. The CLI probes the daemon, prints its certificate, asks you to trust it, and prompts for the password:
+
+   ```bash
+   ixora connections add --host acmedev.example.com --user DEVUSER
+   ```
+
+   Compare the printed fingerprint with the one from step 1. Unattended, pass the expected fingerprint and the password on stdin; the add fails if the fingerprint differs:
+
+   ```bash
+   printf '%s' "$IBMI_PASSWORD" | ixora connections add --host acmedev.example.com --user DEVUSER \
+     --trust sha256:<fingerprint> --password-stdin
+   ```
+
+   The server signs on before it stores anything. The connection is named `<user>@<system>` from the system name the IBM i reports, for example `devuser@acmedev`, unless you pass `--name`. Your first connection becomes your default connection.
+3. Confirm the sign-on and refresh the stored profile details at any time:
+
+   ```bash
+   ixora connections check devuser@acmedev
+   ```
+
+4. Choose your default connection when you have several: `ixora connections default devuser@acmedev`. It runs code-defined agents and the agents you applied, for you only.
+5. Bind an agent when other people or schedules must run it on this connection:
+
+   ```bash
+   ixora agents bind order-status devuser@acmedev             # an agent with one slot
+   ixora agents bind order-status reports=devuser@acmedev     # a named slot
+   ```
+
+   Only your own connections can be bound. Add `--allow-override` to let each person run the slot on their own default connection instead.
+6. Read the authority findings the bind prints. A `missing` finding carries the command that grants the authority (`GRTOBJAUT`, `CHGUSRPRF`, `CHGFCNUSG` or `GRANT`). The bind succeeds either way.
+7. Check the result with `ixora agents get order-status`: it shows each slot, its connection and whether the agent is runnable and schedulable for you.
+
+When the IBM i certificate is renewed, `check` reports `certificate_mismatch`. Trust the new one with `ixora connections update devuser@acmedev --trust-new-certificate`. When the password changes on the IBM i, store it with `ixora connections update devuser@acmedev --password-stdin`.
+
+To remove a connection:
+
+1. Run `ixora connections remove devuser@acmedev`. It is refused with `409 connection_in_use` while an agent is bound to it; the response lists the agents.
+2. Bind each listed agent to another connection with `ixora agents bind`. Only the agent's owner or an admin can do this, with a connection of their own.
+3. Run the remove again. It deletes the connection and its sealed password. Removing your default leaves you without one.
+
+## Change a role
+
+```bash
+ixora users role devuser admin
+ixora users role devuser member
+```
+
+This calls `PATCH /auth/users/{name}`.
+
+- A demotion to `member` revokes the user's service accounts that carry a scope the member role lacks. Their token hashes are evicted from agno's verifier cache on the instance that handled the request.
+- The user's next request with an access JWT issued under the old role gets `401 session_stale`. The CLI exchanges its sign-in key for a new JWT and retries once.
+- The last active admin cannot be demoted (`409 last_admin`). Promote another user first.
+
+## Reset a password or reissue an invite
+
+```bash
+ixora users reset devuser [--expires-in-hours N]
+```
+
+This calls `POST /auth/users/{name}:reset`.
+
+- A user who never signed in gets a new invite code (72 hours by default).
+- Any other user gets a reset code (24 hours by default).
+- The user redeems either with `ixora login --invite <code>` and sets a new password. Redeeming a reset code revokes all of the user's sign-in keys.
+- A disabled user is refused with `409 user_disabled`. Run `ixora users enable devuser` first.
+
+## Service accounts for CI and products
+
+A service account is a machine identity with its own token. A person mints it with scopes they hold.
+
+1. List the scopes you can grant:
+
+   ```bash
+   ixora sa scopes
+   ```
+
+   This reads `GET /auth/scopes`.
+2. Create the account:
+
+   ```bash
+   ixora sa create ci-runner --scope agents:read --scope agents:order-status:run
+   ```
+
+   This calls `POST /service-accounts`. The token lasts 90 days by default. Set `--expires-in-days` (1 to 3650) or `--never-expires`. Write, delete, `service_accounts` and `agent_os:admin` scopes are privileged and need `--allow-privileged`. Per-resource scopes take the form `agents:<id>:run`.
+3. Store the `agno_pat_…` token in the CI secret store. It is shown once. Pass it with `ixora --key <token> …` or as `Authorization: Bearer <token>` on HTTP calls.
+4. Replace the token with `ixora sa rotate ci-runner`. Retire the account with `ixora sa revoke ci-runner`.
+
+Rules:
+
+- Only people mint. A service account or a scheduled run gets `403 people_only`.
+- A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`.
+- On every request, the owner must be enabled (`401 service_account_owner_disabled`) and the owner's role must still hold every scope the account carries (`401 service_account_exceeds_owner`).
+- The account runs as `sa:<name>`, with its own sessions, memories and traces. On IBM i it acts for its owner: the agent's bindings, or the owner's default connection for agents the owner applied or code-defined agents.
+- Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`).
+- `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, scopes and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
+- A revocation takes effect on the next request on every instance (`401 invalid_token`). The one exception, `ixora sa rotate` under `app.multi_main`, is in [security-model.md → Known limits](security-model.md#known-limits).
+
+## Disable and enable
+
+```bash
+ixora users disable devuser
+```
+
+This calls `POST /auth/users/{name}:disable`. The CLI shows the plan and asks for confirmation; `--yes` skips the prompt, and without a terminal `--yes` is required. Disabling:
+
+- signs the user out everywhere: all their sign-in keys are revoked;
+- voids their unused codes;
+- revokes their service accounts and evicts the tokens from the verifier cache;
+- keeps their connections and sealed passwords;
+- makes every binding on their connections refuse at the next tool call with `connection_owner_disabled`;
+- makes schedules owned by them or their service accounts refuse when they fire.
+
+The response gives the number of revoked sign-in keys and lists the revoked accounts, the user's connections, the bindings on them, and the schedule owners (the user and each `sa:<name>` that owns a schedule).
+
+Rebind the listed agents to another connection. Only the agent's owner or an admin binds (`403 not_agent_owner`); code-defined agents are admin-only. Only an admin can take over a slot held by another person's connection (`409 profile_bound` otherwise), and the connection bound must be the caller's own, admins included (`403 connection_not_owned` otherwise):
+
+```bash
+ixora agents bind <agent> <slot>=<connection>
+```
+
+Disable is idempotent. The last active admin cannot be disabled (`409 last_admin`).
+
+```bash
+ixora users enable devuser
+```
+
+This calls `POST /auth/users/{name}:enable`. It clears the disabled state and restores no credential. Follow it with `ixora users reset devuser` and send the new code.
+
+## Remove a user
+
+Removal deletes the user and everything stored for them, in one transaction, for good.
+
+1. Preview:
+
+   ```bash
+   ixora users remove devuser
+   ```
+
+   The CLI calls `DELETE /auth/users/{name}?dry_run=true`. A dry run runs the same statements and rolls back, so its counts match a real removal.
+2. Confirm. The CLI then calls `DELETE /auth/users/{name}`. `--yes` skips the preview and prompt; without a terminal, `--yes` is required.
+
+What is deleted:
+
+- bindings on the user's connections and on their stored agents;
+- model overrides of their stored agents;
+- their connections, including their default;
+- their personal toolkits;
+- their vault secrets, each with a `vault_audit` row (purpose `user.remove`); the audit trail stays;
+- their sign-in keys and one-time codes;
+- the agents, teams and workflows they stored, with links and versions; enabled schedules aimed at those are disabled with reason `target_archived:<type>:<id>`;
+- the spans of their traces;
+- every row keyed by the user's name, or by `sa:<name>` of any service account they ever owned, in each base table outside `pg_catalog`, `information_schema` and `ixora` that has a `text` or `varchar` `user_id` column. This covers sessions, memories, learnings, traces, schedules, service accounts and knowledge rows. The rule applies to whatever tables exist at runtime, not a fixed list.
+
+Other references to the user (who invited, bound or set something) become NULL. Instance toolkits the user added are reassigned to you, and their header values are sealed again under you.
+
+Refusals:
+
+| Error | When |
+|---|---|
+| `404 user_not_found` | No such user |
+| `409 cannot_remove_self` | You named yourself |
+| `409 last_admin` | The user is the last active admin |
+| `409 bootstrap_admin` | The user is `admin` while `IXORA_ADMIN_TOKEN_SHA256` is set. Unset it and restart first. On a CLI stack it is always set. |
+| `503 vault_unavailable`, `409 credential_unreadable` | A reassigned instance toolkit's header values could not be sealed again. A dry run seals nothing, so only the real removal returns these |
+
+After the removal commits, the API evicts the removed service-account tokens from the verifier cache, retires the Mapepire pools of the removed connections and clears the skills cache. A failure here is logged, not returned. A run already in flight for the user can still write its session after the removal.
+
+The name is free for a new invite.
+
+## Recover from lockout
+
+When no admin can sign in, run this in the API container:
+
+```bash
+docker compose exec agentos-api python -m auth invite admin --role admin
+```
+
+For an existing user it sets the role, clears the disabled state, and prints an invite code (never signed in) or a reset code on stdout. Earlier unused invite and reset codes stop working. Redeem it with `ixora login --invite <code>` or `ixora instances add … --invite <code>`. Container access already implies control of the database and the vault key, so this needs no other credential.
+
+On a CLI stack, the bootstrap key is the admin's way in:
+
+- After `ixora logout` removed the key from `.env`, `ixora stack restart` generates a new one and the boot registers it.
+- A revoked bootstrap key stays revoked across restarts. To replace one that is still in `.env`, run `ixora logout`, then `ixora stack restart`.
+- If `admin` was disabled or demoted, run `python -m auth invite admin --role admin` in the container first. Otherwise the boot that registers the new key stops.
+
+## Rotate the vault key
+
+The procedure is in [vault.md → Rotating the key](vault.md#rotating-the-key).
+
+## Local development without auth
+
+Set `IXORA_AUTH=none` in the repo's `.env` and restart `agentos-api`. Every request then runs as the built-in admin `local`, with no credential. Use it on the repo compose stack only. CLI stacks set `IXORA_AUTH: token` in the generated compose file, and `ixora stack config set` cannot override it.
+
+What stops working, with `409 auth_disabled`:
+
+- `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/login-links`: `ixora login` and `ixora logout`. `ixora ui` opens the UI without a login link.
+- `/auth/users` and `/auth/users/*`: every `ixora users` command.
+- `POST` and `DELETE` on `/service-accounts*`: `ixora sa create`, `revoke` and `rotate`.
+
+Scheduled runs under `none` use bindings only, never a default connection. The name `local` is reserved and cannot be invited.

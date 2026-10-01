@@ -1,0 +1,297 @@
+# Auth reference
+
+A lookup page for the auth, connection and vault surface: routes, scopes, commands, environment variables, credential formats, tables, error ids and modules. For the model behind these entries, see [README.md](README.md). Where another page is the full per-item reference, the entry here is short and links to it.
+
+## HTTP routes
+
+Paths are relative to the AgentOS mount. The scope column is the scope the route requires. `agent_os:admin` (the `admin` role) satisfies every scope. The `member` role holds `connections:*` but no `users:*` or `vault:*` scope (`auth/scopes.py`, `ROLE_SCOPES`). Response bodies are listed in [auth/README.md → Routes](../../auth/README.md#routes) for `/auth`, and in the router modules for the rest.
+
+### Auth (`auth/router.py`)
+
+| Route | Scope | Notes |
+|---|---|---|
+| `POST /auth/login` | public | Body `{name, password}` or `{code, password?}`, plus `client` (`cli` default, or `browser`) and `label`. Returns a JWT and the plaintext sign-in key (shown once). Rate limited. |
+| `POST /auth/token` | public | `Authorization: Bearer ixp_…`. Returns a 15-minute access JWT with the user's current role. Rate limited. |
+| `POST /auth/logout` | public | `Authorization: Bearer ixp_…`. Revokes that key; `204`, idempotent. Rate limited. |
+| `GET /auth/me` | any caller | User, kind (`user`, `service_account`, `scheduler`), role, scopes, credential and default connection. |
+| `GET /auth/scopes` | any caller | The scope matrix: per resource and action, `{scope, privileged, held}`. |
+| `POST /auth/login-links` | any caller | A 60-second browser sign-in code. Service accounts and scheduled runs get `403 people_only`. |
+| `GET /auth/users` | `users:read` | List users. |
+| `POST /auth/users` | `users:write` | Invite `{name, role, expires_in_hours}`; returns the `ixc_` code. |
+| `PATCH /auth/users/{name}` | `users:write` | Set `{role}`. A demotion revokes service accounts with a scope the new role lacks. |
+| `POST /auth/users/{name}:disable` | `users:write` | Sign out everywhere, void unused codes, revoke service accounts. Idempotent. |
+| `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at`. Returns no credential. |
+| `POST /auth/users/{name}:reset` | `users:write` | Issue an invite code (not yet activated) or a reset code. |
+| `DELETE /auth/users/{name}[?dry_run=true]` | `users:delete` | Remove the user and all their data in one transaction. A dry run rolls back. |
+
+Under `IXORA_AUTH=none`, `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/login-links` and `/auth/users*` answer `409 auth_disabled`.
+
+### Service accounts (agno routes)
+
+| Route | Scope | Notes |
+|---|---|---|
+| `GET /service-accounts` | `service_accounts:read` | agno's route and scope map. |
+| `POST /service-accounts` | `service_accounts:write` | ixora's mint guard (`auth/caller.py`) runs first: `403 people_only` for a service account or scheduled run, `409 service_account_name_taken` for a name another owner holds or ever held, `503 auth_unavailable` if the check cannot query the database. |
+| `DELETE /service-accounts/{id}` | `service_accounts:delete` | agno's route. |
+
+Under `IXORA_AUTH=none`, `POST` and `DELETE` on `/service-accounts*` answer `409 auth_disabled`.
+
+### Connections (`connections/router.py`)
+
+`{ref}` is a connection name among the caller's own, an id, or `<owner>/<name>`. Other owners' connections are reachable only by admins.
+
+| Route | Scope | Notes |
+|---|---|---|
+| `POST /connections/probe` | `connections:write` | Body `{host, port=8076}`. Reads the daemon's TLS certificate without verifying it: fingerprint, subject, issuer, `not_after`, `self_signed`. |
+| `POST /connections` | `connections:write` | Body `{host, port, user, password, fingerprint, name?, options?}`. Signs on through the pin before storing; `201`. A connection added while the owner has no default becomes it. |
+| `GET /connections[?all=true]` | `connections:read` | The caller's connections with `bound_agents`. `all=true` without admin is `403 admin_required`. |
+| `GET /connections:default` | `connections:read` | `404 no_default_connection` when none is set. |
+| `PUT /connections:default` | `connections:write` | Body `{connection: ref}`. The caller's own connection only. |
+| `DELETE /connections:default` | `connections:write` | Clear the default. Idempotent; `204`. |
+| `GET /connections/{ref}` | `connections:read` | One connection with `bound_agents`. |
+| `PATCH /connections/{ref}` | `connections:write` | Body `{password?, options?, unset_options?, fingerprint?}`. Signs on with the new settings, then bumps `credential_version`. |
+| `POST /connections/{ref}/check` | `connections:write` | Sign on again; refresh system name, release, special authorities and group profile. |
+| `POST /connections/{ref}/explore` | `connections:run` | One read-only operation as the caller's own connection (admins included). |
+| `DELETE /connections/{ref}` | `connections:delete` | `409 connection_in_use` while an agent binding is in force. Deletes the vault secret. |
+
+### Bindings (`runtime/router.py`)
+
+| Route | Scope | Notes |
+|---|---|---|
+| `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. |
+| `PUT /agents/{agent_id}/bindings` | `connections:write` | Body `{bindings: {slot: ref}, allow_override}`. Agent owner or admin only; each connection must be the caller's own. Returns authority findings. |
+| `GET /agents/{agent_id}/runtime` | `agents:read` | Same agno mapping as `GET …/bindings`. Slots, `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, model and schedules. |
+| `PUT /agents/{agent_id}/model` | `components:write` | Set or clear the agent's model. Agent owner or admin only. `409 model_not_overridable` for an agent built in Studio. |
+
+The run guard's refusals on runs and schedules (`409 profile_unbound`, `409 bindings_required`): [connections.md → Run guard](connections.md#run-guard).
+
+### Vault (`vault/router.py`)
+
+| Route | Scope | Notes |
+|---|---|---|
+| `GET /secrets` | `vault:read` | Instance secrets (`instance.env`) only: names and timestamps, never values. |
+| `PUT /secrets/{name}` | `vault:write` | Body `{value}`; `204`. `422 invalid_secret_name` for a refused name. |
+| `DELETE /secrets/{name}` | `vault:delete` | `204`; `404 secret_not_found`. |
+| `GET /vault/status` | `vault:read` | `active_key_id`, `key_ids`, `rows_by_key_id`, `secrets`. |
+| `POST /vault/rotate` | `vault:write` | Re-encrypt every secret sealed with another key under the active key, all or nothing. `409 rotation_failed`. |
+
+## Public paths
+
+These paths take no credential (`auth/scopes.py`):
+
+- ixora's list, passed to agno as `excluded_route_paths`: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`, `/favicon.ico`.
+- agno's own: `/`, `/health`, `/info`, `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`, and the MCP server card path (`agno.os.config.MCP_SERVER_CARD_PATH`).
+
+Every other route needs a credential in token mode. A route with no policy is admin-only (`403 route_unmapped` for others).
+
+## CLI commands
+
+Commands use the release names (`ixora`, `~/.ixora`). The v1-dev build installs as `ixora-v1` with `~/.ixora-v1`. Flags and output for each command are in the ixora-cli repo: `docs/runtime/access.md`, `docs/runtime/connections.md`, `docs/runtime/agents.md`, `docs/runtime/explore.md`, `docs/runtime/secrets.md`, `docs/stack/secrets.md` and `docs/stack/systems.md`.
+
+Global flags on every AgentOS command:
+
+- `-i, --instance <name>`: the configured instance to target.
+- `--url <url>`: the AgentOS endpoint; skips instance resolution.
+- `--key <key>`: the credential for this invocation, an `agno_pat_…` service-account token or an `ixp_…` sign-in key. Without it, the CLI uses the instance's `SYSTEM_<ID>_AGENTOS_KEY` from `~/.ixora/.env`.
+
+| Command | Route | Who |
+|---|---|---|
+| `ixora login [--invite <ixc_…>] [--user] [--password-stdin] [--label]` | `POST /auth/login` | anyone with a password or code |
+| `ixora logout` | `POST /auth/logout` | a person signed in with `ixp_` (refuses `agno_pat_`) |
+| `ixora whoami` | `GET /auth/me` | any caller |
+| `ixora ui [--ui-url]` | `POST /auth/login-links` | people |
+| `ixora users list` | `GET /auth/users` | admin |
+| `ixora users invite [name] [--role member\|admin] [--expires-in-hours]` (role default `member`) | `POST /auth/users` | admin |
+| `ixora users role [name] [role]` | `PATCH /auth/users/{name}` | admin |
+| `ixora users disable [name] [--yes]` | `POST /auth/users/{name}:disable` | admin |
+| `ixora users enable [name]` | `POST /auth/users/{name}:enable` | admin |
+| `ixora users reset [name] [--expires-in-hours]` | `POST /auth/users/{name}:reset` | admin |
+| `ixora users remove [name] [--yes]` | `DELETE /auth/users/{name}` (previewed with `?dry_run=true` unless `--yes`) | admin |
+| `ixora service-accounts scopes` (alias `sa`) | `GET /auth/scopes` | any caller |
+| `ixora sa create [name] --scope … [--allow-privileged] [--expires-in-days\|--never-expires]` | `POST /service-accounts` | people |
+| `ixora sa list [--all] [--mine]` | `GET /service-accounts` | own accounts; admins see every owner's |
+| `ixora sa revoke [name\|id]` | `DELETE /service-accounts/{id}` | `service_accounts:delete` (agno isolation: own accounts; admins any) |
+| `ixora sa rotate [name]` | `DELETE`, then `POST /service-accounts` | owner |
+| `ixora connections add --host --user [--port] [--name] [--option k=v] [--trust fp\|--yes]` | `POST /connections/probe`, then `POST /connections` | `connections:write` |
+| `ixora connections list [--all]` | `GET /connections` | own; admin for `--all` |
+| `ixora connections get [name]` | `GET /connections/{ref}` | own; admin for `<owner>/<name>` |
+| `ixora connections check [name]` | `POST /connections/{ref}/check` | `connections:write` |
+| `ixora connections update [name] [--option] [--unset-option] [--password-stdin] [--trust-new-certificate]` | `PATCH /connections/{ref}` (`--trust-new-certificate`: `GET /connections/{ref}` and `POST /connections/probe` first) | `connections:write` |
+| `ixora connections remove [name…]` | `DELETE /connections/{ref}` | `connections:delete` |
+| `ixora connections default [name] \| --clear` | `GET`, `PUT` or `DELETE /connections:default` | own connection |
+| `ixora agents bind [agent] [slot=]<connection>… [--allow-override]` | `PUT /agents/{id}/bindings` (picking in a terminal: `GET` first) | agent owner or admin, own connections |
+| `ixora explore [-c <connection>] <op>` | `POST /connections/{ref}/explore` (no `-c`: `GET /connections:default` first) | own connection only |
+| `ixora secrets set [NAME] [--value-stdin]` | `PUT /secrets/{NAME}` | admin |
+| `ixora secrets list` | `GET /secrets` | admin |
+| `ixora secrets remove [NAME]` | `DELETE /secrets/{NAME}` | admin |
+| `ixora instances add [--agentos-url] [--agentos-key \| --invite [--password-stdin]]` | `POST /auth/login` with `--invite` | anyone |
+| `ixora instances info [id]` | `GET /auth/me`, `GET /auth/users` and `GET /connections`, among others | any caller (users list needs admin) |
+| `ixora stack install\|start\|restart` | none (host) | local operator |
+| `ixora stack uninstall --purge` | none (host) | local operator |
+| `ixora stack secrets status` | none (host) | local operator |
+| `ixora stack config set <key> <value> --secret` | none (host) | local operator |
+
+Stack and host commands:
+
+- `stack install`, `start`, `restart` and the other commands that write the compose file first create the vault key file when missing; they never replace an existing one. They also generate the bootstrap sign-in key when `~/.ixora/.env` holds no well-formed `ixp_` key for the instance; a malformed value is replaced.
+- `stack uninstall --purge` also removes volumes, `~/.ixora` (including the vault key files) and the keyring entries `.env` refers to.
+- `stack secrets status` and `stack config set --secret` manage the host OS keyring references in `~/.ixora/.env` (`ref+keyring://…`, `ref+cmd://…`). They do not touch the instance vault.
+
+## In-container commands
+
+Run these inside the API container, which has the database settings and `IXORA_VAULT_KEY_FILE`.
+
+| Command | Effect |
+|---|---|
+| `python -m auth invite <name> --role admin\|member [--expires-in-hours 1-720]` | Creates the user as invited, or re-enables an existing one with that role, and prints a one-time code on stdout (messages on stderr). Default lifetime 72 h. Issues an invite code before activation, a reset code after. Used for the first admin without the CLI and for lockout recovery. Exits non-zero on error. |
+| `python -m vault generate-key` | Prints one new key line (32 random bytes, unpadded base64url). |
+| `python -m vault status` | Prints the active key id, all key ids, and the secret count per key id. |
+| `python -m vault rotate` | Re-encrypts every secret sealed with another key under the active key, all or nothing. |
+
+`python -m vault` exits non-zero on error. The rotation procedure is in [vault.md](vault.md).
+
+## Environment variables
+
+[docs/config.md](../config.md) is the canonical environment reference. Values come from the process environment; on a CLI stack, the generated compose file sets them.
+
+| Name | Default | Effect |
+|---|---|---|
+| `IXORA_AUTH` | `token` | `token`: every non-public request needs an access JWT or a service-account token. `none`: local development only; every request runs as the built-in admin `local`. |
+| `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters, case-insensitive) of the bootstrap `ixp_` key, registered at boot as principal `admin`'s bootstrap key with no expiry. An empty string counts as unset. |
+| `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token`, `/auth/logout`. In memory, per process. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Read by uvicorn. Proxy addresses trusted for the client IP; set it behind a proxy so the rate limit sees real clients. |
+| `IXORA_SYSTEM_ID` | unset | JWT audience `ixora:<id>`, else `ixora:default`. Also suffixes built-in agent ids. |
+| `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | The vault keyring file. JWT signing keys are derived from it. |
+| `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (`403 member_toolkits_disabled`). |
+| `IXORA_SCHEDULER` | `false` | Starts the schedule poller (`app.main` only). A CLI stack defaults it to `true`. |
+| `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls; the internal uvicorn port. |
+| `CORS_ORIGINS` | `*` | Allowed origins. `*` echoes any origin with credentials; there are no cookies. |
+| `IBMI_MAX_ROWS` | `1000` | Row cap for SQL and YAML tools; caps explore `--limit`. |
+| `MCP_TOOL_TIMEOUT_SECONDS` | `30` | Per-request Mapepire deadline for IBM i tool calls. |
+| `MAPEPIRE_POOL_MAX_SIZE` | `8` | Jobs per connection pool. |
+| `MAPEPIRE_POOL_MIN_IDLE` | `1` | Idle jobs the sweeper keeps per pool. |
+| `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` | `300` | Idle time before the sweeper closes a job. |
+| `MAPEPIRE_MAX_POOLS` | `32` | Pools kept per process before the least-recently-used idle pool is closed. |
+| `PRINT_ENV_ON_LOAD` | `false` | `scripts/entrypoint.sh` prints the environment at boot, masking names containing `KEY`, `TOKEN`, `PASS`, `SECRET` or `URL`. |
+| `IXORA_NO_IDENTITY` | unset | CLI side. Suppresses the `<instance> · <user> · <role>` line after table output. |
+
+Refused or ignored:
+
+- `JWT_VERIFICATION_KEY`, `JWT_JWKS_FILE`: in token mode the boot raises and stops (`auth/bootstrap.py`), because agno would trust those keys.
+- `OS_SECURITY_KEY`: ignored. AgentOS always runs with `os_security_key=None` (`app/factory.py`).
+- As instance-secret names, the vault also refuses the `IXORA_`, `DB_` and `DATABASE_` prefixes, the three names above, the model-provider variables and the proxy and CA variables (`vault/env.py`).
+
+No environment variable sets an IBM i host, user or password. Every IBM i call runs on a stored connection. `DB2i_HOST`, `DB2i_USER` and `DB2i_PASS` are read only by the `tests/live` tier.
+
+### What a CLI stack sets
+
+The generated `api-<id>` service sets these values explicitly. They override `api.env`, so `ixora stack config set` cannot change them:
+
+- `IXORA_AUTH=token`
+- `IXORA_ADMIN_TOKEN_SHA256=<sha256 of the bootstrap key>`
+- `IXORA_VAULT_KEY_FILE=/run/secrets/ixora-vault.key`, with the host key file bind-mounted there read-only.
+
+Host files:
+
+| Path | Holds |
+|---|---|
+| `~/.ixora/.env` → `SYSTEM_<ID>_AGENTOS_KEY` | The CLI credential per instance (`ixp_` or `agno_pat_`). `<ID>` is the instance id upper-cased with `-` replaced by `_`. On a stack instance it starts as the bootstrap admin key. |
+| `~/.ixora/cache/jwt/` | Cached access JWTs, one file per sign-in key (file `0600`, directory `0700`), reused until 60 s before expiry. |
+| `~/.ixora/secrets/<id>.vault.key` | The stack's vault key. |
+| `~/.ixora/secrets/shared.vault.key` | The vault key shared by every instance under `IXORA_DB_ISOLATION=shared`. |
+
+## Credential formats and lifetimes
+
+Sign-in keys, one-time codes, access JWTs, service-account tokens and passwords: [authentication.md → Credentials](authentication.md#credentials).
+
+## Tables
+
+Source: `db/tables.py`, except `ai.agno_service_accounts`, which agno owns.
+
+| Table | Key columns and constraints |
+|---|---|
+| `ixora.principals` | `id` PK, `name` unique, `role` CHECK `admin`\|`member`, `password_hash`, `activated_at`, `disabled_at`, `created_by` FK principals. Status is derived: disabled, invited (no `activated_at`) or active. |
+| `ixora.sign_in_keys` | `principal_id` FK, `kind` CHECK `bootstrap`\|`cli`\|`browser`, `label`, `prefix`, `token_hash` unique, `expires_at`, `last_used_at`, `revoked_at`. |
+| `ixora.one_time_codes` | `principal_id` FK, `purpose` CHECK `invite`\|`reset`\|`login`, `code_hash` unique, `created_by`, `expires_at` not null, `used_at`. |
+| `ai.agno_service_accounts` | agno-owned. `user_id` is the owner's principal name, `scopes` JSONB, times in epoch seconds, `revoked_at`. |
+| `ixora.connections` | `owner_id` FK, `name`, `host`, `port` (default 8076), `user_profile`, profile columns, `options` JSONB (always has `access`), `tls_fingerprint` not null, `password_secret_id` FK vault_secrets, `credential_version` (default 1), `is_default`. Unique (`owner_id`, `name`); partial unique index `connections_owner_default_key` on `owner_id` WHERE `is_default`. |
+| `ixora.agent_bindings` | PK (`agent_id`, `slot`), `connection_id` FK connections ON DELETE RESTRICT, `surface` (null for code components), `allow_override`, `bound_by`, `bound_at`. |
+| `ixora.vault_secrets` | `owner_id` FK (null = instance scope), `kind`, `name`, `bound` JSONB, `ciphertext`, `key_id`, `alg` (default `A256GCM.1`). Unique (`owner_id`, `kind`, `name`) NULLS NOT DISTINCT. |
+| `ixora.vault_audit` | Identity PK, `at`, `secret_id` (no FK; outlives the secret), `action`, `principal`, `agent_id`, `run_id`, `purpose`, `outcome`, `via`. |
+
+## Error ids
+
+ixora refusals are `{"detail", "error_id", …}`. agno's own refusals carry `detail` only.
+
+### Auth
+
+The auth refusals (`authentication_required`, `session_revoked`, `insufficient_scope`, `route_unmapped`, `last_admin` and the rest) are listed in [auth/README.md → Refusals](../../auth/README.md#refusals).
+
+### Connections
+
+| `error_id` | Status | Meaning |
+|---|---|---|
+| `invalid_connection` | 422 | Bad host, port, user profile, name, fingerprint or JDBC option. |
+| `connection_not_found` | 404 | No connection matches the ref. |
+| `connection_not_owned` | 403 | The connection belongs to another owner (default, bind and explore accept only your own). |
+| `connection_name_taken` | 409 | The owner already has a connection with that name. |
+| `connection_in_use` | 409 | Agents are bound to the connection; the body lists them. |
+| `signon_failed` | 400 | Sign-on failed or the daemon is unreachable. |
+| `certificate_mismatch` | 400 | The daemon's certificate does not match the pin; carries `expected` and `actual`. |
+| `credential_unreadable` | 409 | The stored password does not decrypt (row edited outside ixora, or its key is no longer in the keyring). |
+| `vault_unavailable` | 503 | The vault key file is missing or unusable. |
+| `admin_required` | 403 | `GET /connections?all=true` without the admin role. |
+| `no_default_connection` | 404 | The caller has no default connection. |
+
+### Runtime
+
+| `error_id` or code | Status | Meaning |
+|---|---|---|
+| `not_agent_owner` | 403 | Only the agent's owner or an admin can bind or set its model. |
+| `agent_not_found` | 404 | No such agent. |
+| `not_an_ibmi_agent` | 400 | The agent has no IBM i profile slot. |
+| `unknown_slot` | 400 | The slot is not one the agent declares. |
+| `profile_bound` | 409 | Another principal's connection holds the slot; carries `owner`. Admins may replace it. |
+| `override_personal_toolkit` | 400 | `allow_override` is refused while the agent uses a personal toolkit. |
+| `profile_unbound` | 409 | Run guard: a slot runs on nothing for the caller; carries `unbound` and `bind_command`. |
+| `bindings_required` | 409 | Run guard: a scheduled run or schedule targets an agent with a slot that has no binding in force. |
+| `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
+| `model_unavailable` | 400 | The named model cannot be built. |
+| `model_not_overridable` | 409 | The agent was built in Studio; its model is part of its definition. |
+| `RUNTIME_PROFILE_UNBOUND` | tool envelope | No connection fills the tool's slot, or the bound connection's owner is disabled. |
+| `RUNTIME_CONNECTION_UNAVAILABLE` | tool envelope | The bound connection is gone or its password does not decrypt. |
+| `PREFLIGHT_TOOL_NOT_IN_SCOPE` | tool envelope | The tool is outside the agent's configured toolset scope, or the agent declares profiles and assigns this tool to none. |
+
+### Vault
+
+| `error_id` | Status | Meaning |
+|---|---|---|
+| `invalid_secret_name` | 422 | The name fails `^[A-Z][A-Z0-9_]{1,63}$` or is reserved. |
+| `secret_not_found` | 404 | No instance secret with that name. |
+| `rotation_failed` | 409 | A secret failed to decrypt; nothing was re-encrypted. |
+| `vault_unavailable` | 503 | The vault key file is missing or unusable. |
+
+## Module map
+
+| Path | Holds |
+|---|---|
+| `auth/` | Principals, credentials, the JWT issuer, route policy and scopes, `CallerMiddleware`, the `/auth` routes, user removal, `python -m auth`. Layout in [auth/README.md → Module layout](../../auth/README.md#module-layout). |
+| `connections/` | The connection service (add, check, update, remove, default, targets), sign-on SQL, exploration, the `/connections` routes. |
+| `runtime/` | Profile slots and bindings, tool-call connection resolution, authority checks, the run guard, the `/agents/{id}/bindings`, `/runtime` and `/model` routes. |
+| `vault/` | The keyring, sealing and audit, boot checks, instance-secret export, log redaction, the `/secrets` and `/vault` routes, `python -m vault`. |
+| `mapepire/` | The Mapepire wire client, certificate probe and pinning, and the per-process job pools. |
+| `providers/` | Model providers, whose keys the vault seals as `model.credential`. |
+| `toolkits/` | External MCP toolkits, whose header values the vault seals as `toolkit.header`. |
+| `app/_instance_secrets.py` | Exports `instance.env` secrets into `os.environ` before any settings module loads. |
+| `app/_boot.py` | Boot under an advisory lock: migrate, vault check, auth bootstrap, skill seeding. |
+| `app/factory.py` | `create_agent_os` and `authorization_config()`: agno's JWT verification keys, audience, admin scope, user isolation and public paths. |
+
+## Related pages
+
+- [README.md](README.md): the pieces and one request end to end.
+- [authentication.md](authentication.md): principals, roles, credentials and the request lifecycle.
+- [connections.md](connections.md): the connection lifecycle and resolution.
+- [vault.md](vault.md): key placement, rotation, backup and recovery.
+- [operations.md](operations.md): step-by-step procedures.
+- [security-model.md](security-model.md): guarantees and limits.
+- [docs/agent-runtime/README.md](../agent-runtime/README.md) and [docs/agent-runtime/vault.md](../agent-runtime/vault.md): the runtime model and the vault's encryption format.

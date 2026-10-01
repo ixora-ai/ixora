@@ -1,6 +1,6 @@
 # Agent runtime
 
-Agents run under IBM i user profiles stored on the instance, never under credentials in a manifest or the environment. This page covers the model, how one tool call picks its connection, exploration, runs and schedules, ownership, and toolkits. Why each rule exists: [DECISIONS.md](DECISIONS.md). Encryption and the threat model: [vault.md](vault.md).
+Agents run under IBM i user profiles stored on the instance, never under credentials in a manifest or the environment. This page covers the model, how one tool call picks its connection, exploration, runs and schedules, ownership, and toolkits. Why each rule exists: [DECISIONS.md](DECISIONS.md). Encryption and the threat model: [vault.md](vault.md). Operator procedures for connections and access: [docs/auth/](../auth/README.md).
 
 ```text
 ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
@@ -171,6 +171,8 @@ Names are unique within a scope: `builtin`, `instance`, and each person's `perso
 Platform skills (`ixora agents skills push`) go to your personal scope, or with `--scope instance` (admin) to the instance scope. See [skills.md](../skills.md).
 
 ## Commands
+
+Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../auth/reference.md).
 
 | Command | Does |
 |---|---|

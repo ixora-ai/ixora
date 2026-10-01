@@ -185,7 +185,7 @@ Read by `config/features.py` at startup. A change needs a container restart.
 
 ## Authentication
 
-See [auth/README.md](../auth/README.md). Read by `config/auth.py`.
+Model and procedures: [docs/auth/](auth/README.md). Module reference: [auth/README.md](../auth/README.md). Read by `config/auth.py`.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -198,7 +198,7 @@ In token mode the boot refuses `JWT_VERIFICATION_KEY` and `JWT_JWKS_FILE`: agno 
 
 ## Vault
 
-Stored connection passwords and instance secrets are AES-256-GCM encrypted in Postgres. See [vault.md](agent-runtime/vault.md). Read by `config/vault.py`.
+Stored connection passwords, toolkit header values, model provider keys and instance secrets are AES-256-GCM encrypted in Postgres. Key placement, rotation and backup: [docs/auth/vault.md](auth/vault.md). Encryption format and threat model: [agent-runtime/vault.md](agent-runtime/vault.md). Read by `config/vault.py`.
 
 | Variable | Default | Description |
 |---|---|---|
