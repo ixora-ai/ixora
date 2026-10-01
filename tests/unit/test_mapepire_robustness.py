@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from config import reload as reload_settings
 from mapepire import (
     DaemonServer,
     MapepireConnectionError,
@@ -188,6 +189,37 @@ async def test_exhausted_pool_queues_then_times_out(fake: FakeMapepire) -> None:
 # ---------------------------------------------------------------------
 # Close, eviction, and shutdown racing in-flight work
 # ---------------------------------------------------------------------
+
+
+async def test_shutdown_waits_for_jobs_still_signing_on(fake: FakeMapepire) -> None:
+    """A job whose sign-on is in flight when the pool closes must be closed by
+    the shutdown, not left open after it (and must not run its statement)."""
+    fake.sign_on_delay = 0.2
+    pool = get_pool(_server(fake), key="signing-on", max_size=4)
+    calls = [asyncio.create_task(pool.execute("SELECT")) for _ in range(4)]
+    await asyncio.sleep(0.05)
+    await close_all_pools()
+    await _settle()
+    assert fake.open_sockets == 0
+    results = await asyncio.gather(*calls, return_exceptions=True)
+    assert all(isinstance(r, MapepireConnectionError) for r in results)
+    assert fake.requests["sql"] == 0
+
+
+async def test_a_pool_signing_on_is_not_evicted(
+    fake: FakeMapepire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAPEPIRE_MAX_POOLS", "1")
+    reload_settings()
+    fake.sign_on_delay = 0.2
+    first = get_pool(_server(fake), key="first")
+    call = asyncio.create_task(first.execute("SELECT"))
+    await asyncio.sleep(0.05)
+    second = get_pool(_server(fake), key="second")
+    await asyncio.sleep(0.02)  # an eviction closes its victim in the background
+    assert not first.closed
+    assert len((await call).data) == 5
+    assert not second.closed
 
 
 async def test_rotation_mid_flight_lets_the_running_call_finish(

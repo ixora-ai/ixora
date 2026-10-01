@@ -141,6 +141,9 @@ class MapepirePool:
             ) from None
         finally:
             self._waiters -= 1
+        # The slot is in use from here, a job still signing on included: close()
+        # waits for it and an eviction passes the pool over.
+        self._in_use += 1
         try:
             # A caller queued on the semaphore while close() ran must not open
             # a job on a pool that is already deregistered.
@@ -165,12 +168,10 @@ class MapepirePool:
                         # otherwise be unreachable for the rest of the process.
                         self._discard(conn)
                         raise
-                self._in_use += 1
                 return conn
-            conn = await self._open_connection()
-            self._in_use += 1
-            return conn
+            return await self._open_connection()
         except BaseException:
+            self._in_use -= 1
             self._slots.release()
             raise
 
@@ -183,6 +184,10 @@ class MapepirePool:
             request_timeout=self._request_timeout,
         )
         await conn.connect()
+        if self._closed:
+            # The pool closed while the job signed on; nothing else closes it.
+            await conn.close()
+            raise MapepireConnectionError("pool is closed")
         self._all.add(conn)
         self._opened_total += 1
         logger.info(
@@ -295,18 +300,20 @@ class MapepirePool:
                 await asyncio.wait_for(self._slots.acquire(), self._acquire_timeout)
             except TimeoutError:
                 return False
+            self._in_use += 1
             try:
                 conn = await self._open_connection()
             except MapepireError as exc:
+                self._in_use -= 1
                 self._slots.release()
                 logger.warning(
                     "mapepire: warm-up failed for %s: %s", self._label(), exc
                 )
                 return False
             except BaseException:
+                self._in_use -= 1
                 self._slots.release()
                 raise
-            self._in_use += 1
             discard = False
             try:
                 # A job's first statement pays Db2's SQL environment setup
