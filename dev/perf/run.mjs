@@ -18,7 +18,8 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalize, shape } from "./normalize.mjs";
@@ -38,7 +39,8 @@ const control = `http://127.0.0.1:${opt.control ?? 28298}`;
 const noProxy = process.argv.includes("--no-proxy");
 const baselineDir = join(flow, opt.compare ?? "baseline");
 const out = join(flow, variant);
-const HARNESS = ["wan-proxy.mjs", "run.mjs", "normalize.mjs", "cases.json", "seed.sh"];
+const HARNESS = ["wan-proxy.mjs", "run.mjs", "normalize.mjs", "cases.json", "seed.sh", "trace-fetch.mjs"];
+const traceFile = join(tmpdir(), `ixora-perf-trace-${process.pid}.json`);
 
 const { cases } = JSON.parse(readFileSync(join(here, "cases.json"), "utf8"));
 const state = existsSync(join(flow, "_state.json")) ? JSON.parse(readFileSync(join(flow, "_state.json"), "utf8")) : {};
@@ -90,6 +92,12 @@ function shuffled(list, seed) {
 
 function runOnce(args) {
   const env = { ...process.env, HOME: home, IXORA_NO_IDENTITY: "1", NO_COLOR: "1", COLUMNS: "150" };
+  if (noProxy) {
+    // No proxy log against a remote instance: the CLI process records its own requests.
+    env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import ${join(here, "trace-fetch.mjs")}`.trim();
+    env.IXORA_PERF_TRACE = traceFile;
+    rmSync(traceFile, { force: true });
+  }
   delete env.FORCE_COLOR;
   delete env.COLORTERM;
   return new Promise((resolvePromise) => {
@@ -106,7 +114,17 @@ function runOnce(args) {
 }
 
 async function proxy(path, method = "GET") {
-  if (noProxy) return method === "GET" ? { requests: [], connections: null, bytes_down: null } : "";
+  if (noProxy) {
+    if (method !== "GET") return "";
+    // Shaped like the proxy's log, from the CLI's own record (no server time).
+    const t = existsSync(traceFile) ? JSON.parse(readFileSync(traceFile, "utf8")) : { connections: [], requests: [] };
+    return {
+      connections: t.connections.length,
+      bytes_down: t.requests.reduce((s, r) => s + (r.bytes_down ?? 0), 0),
+      requests: t.requests.map((r) => ({ ...r, conn: "?", server_ms: null })),
+      connect_ms: t.connections.map((c) => c.connect_ms),
+    };
+  }
   const res = await fetch(`${control}${path}`, { method });
   return method === "GET" ? res.json() : res.text();
 }
@@ -156,9 +174,9 @@ for (let rep = 0; rep < reps; rep++) {
       tags: c.tags,
       grade: {
         latency_ms: Math.round(run.ms),
-        requests: noProxy ? null : stats.requests.length,
+        requests: stats.requests.length,
         connections: stats.connections,
-        kb_down: noProxy ? null : Math.round(stats.bytes_down / 102.4) / 10,
+        kb_down: Math.round(stats.bytes_down / 102.4) / 10,
         server_ms: Math.round(stats.requests.reduce((s, r) => s + (r.server_ms ?? 0), 0)),
         same_output: run.code === 0 ? sameOutput : 0,
       },
@@ -179,7 +197,7 @@ for (let rep = 0; rep < reps; rep++) {
             content: `first byte +${Math.round(r.ttfb_ms ?? -1)} ms after send; server ${Math.round(r.server_ms ?? -1)} ms; ${r.bytes_down} bytes`,
           },
         ]),
-        { role: "assistant", content: `exit ${run.code} in ${Math.round(run.ms)} ms, ${stats.connections} connection(s)\n\n${run.stdout}${run.stderr ? `\n[stderr]\n${run.stderr}` : ""}` },
+        { role: "assistant", content: `exit ${run.code} in ${Math.round(run.ms)} ms, ${stats.connections} connection(s)${stats.connect_ms ? ` (connect ms: ${stats.connect_ms.join(", ")})` : ""}\n\n${run.stdout}${run.stderr ? `\n[stderr]\n${run.stderr}` : ""}` },
       ];
       writeFileSync(join(out, "traces", `${c.id}_rep${rep}.json`), JSON.stringify(turns, null, 1));
     }

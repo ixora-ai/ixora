@@ -13,6 +13,7 @@ behind a proxy that behaves like a WAN: 100 ms RTT, 2-RTT connection setup
 | `run.mjs` | Runs every case R times as a fresh process; one row per (case, rep) |
 | `score.mjs` | Mean of per-case medians per split, paired bootstrap CI vs a reference |
 | `normalize.mjs` | Masks timings, ages and timestamps for the output guardrail |
+| `trace-fetch.mjs` | Preload that records the CLI's own requests, for remote runs |
 
 ## Run
 
@@ -28,8 +29,10 @@ node dev/perf/run.mjs --flow .project/hillclimb/api-perf --variant baseline --re
 node dev/perf/score.mjs --flow .project/hillclimb/api-perf v1 --cases
 ```
 
-Against a remote instance, pass `--no-proxy --instance <id> --home ~`: wall time
-only, no request counters.
+Against a remote instance, pass `--no-proxy --instance <id> --home ~`: the CLI
+records its own requests through `trace-fetch.mjs` (a `--import` preload on
+undici's diagnostics channels: connect time, time to first byte, size); there
+is no server time without the proxy.
 
 Results live under `.project/` (gitignored). Rerun a no-change control before
 trusting a delta: identical code lands within about ±15 ms.
