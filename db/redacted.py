@@ -48,19 +48,19 @@ def _run(run: Any) -> Any:
 
 
 def _session(session: Any) -> Any:
-    summary = session.summary
+    masked: dict[str, Any] = {
+        "session_data": redact_value(session.session_data),
+        "metadata": redact_value(session.metadata),
+    }
+    # A WorkflowSession has no summary.
+    summary = getattr(session, "summary", None)
     if summary is not None:
-        summary = replace(
+        masked["summary"] = replace(
             summary,
             summary=redact(summary.summary),
             topics=redact_value(summary.topics),
         )
-    return replace(
-        session,
-        session_data=redact_value(session.session_data),
-        metadata=redact_value(session.metadata),
-        summary=summary,
-    )
+    return replace(session, **masked)
 
 
 def _span(span: Any) -> Any:

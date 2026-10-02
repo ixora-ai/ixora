@@ -19,6 +19,7 @@ from agno.run.agent import RunInput, RunOutput
 from agno.run.base import RunStatus
 from agno.session.agent import AgentSession
 from agno.session.summary import SessionSummary
+from agno.session.workflow import WorkflowSession
 from agno.tracing.exporter import DatabaseSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -89,6 +90,26 @@ def test_a_finished_run_and_its_session_are_stored_masked(
     assert "PASSWORD(********)" in stored
     assert "Hunter22" not in stored
     assert "Hunter33" not in stored
+
+
+def test_a_workflow_session_is_stored_masked(
+    agno_db: Any, bound_engine: Engine
+) -> None:
+    session_id = str(uuid4())
+    agno_db.upsert_session(
+        session=WorkflowSession(
+            session_id=session_id,
+            workflow_id="order-flow",
+            session_data={"session_state": {"last_command": CL}},
+            created_at=int(time.time()),
+        )
+    )
+
+    stored = _stored(
+        bound_engine, "agno_sessions", "session_data", "session_id", session_id
+    )
+    assert "PASSWORD(********)" in stored
+    assert "Hunter22" not in stored
 
 
 def test_trace_spans_are_stored_masked(agno_db: Any, bound_engine: Engine) -> None:

@@ -434,7 +434,7 @@ def test_an_account_reads_and_runs_its_owners_published_components(
         body = ran.json()
         assert (body["content"], body["user_id"]) == ("ECHO", "sa:customer-portal")
         sessions[component_id] = body["session_id"]
-    for component_id in ("order-status", "order-team"):
+    for component_id in sessions:
         assert _session(bound_engine, sessions[component_id]) == (
             "sa:customer-portal",
             component_id,
