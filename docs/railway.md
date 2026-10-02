@@ -147,8 +147,7 @@ Check the service's source before assuming a merge deployed: the trigger can be 
 | `DB_PORT`, `WAIT_FOR_DB` | `railway_up.sh` | `5432`, `True` |
 | `PORT` | `railway_up.sh` | `8000`. Railway routes the domain and health check to it; the scheduler calls the API on `127.0.0.1:8000`. |
 | `IXORA_SCHEDULER` | `railway_up.sh` | `true`: schedules fire |
-| `FORWARDED_ALLOW_IPS` | `railway_up.sh` | `*`: Railway's edge proxy is the only way in, so the rate limit trusts its client IPs |
-| `IXORA_MCP_ALLOWED_HOSTS` | `railway_up.sh` | `${{RAILWAY_PUBLIC_DOMAIN}}`: `/mcp` answers on the public domain |
+| `FORWARDED_ALLOW_IPS` | `railway_up.sh` | `*`: Railway's edge proxy is the only way in, so the rate limit trusts its client IPs, and `/mcp/server-card` publishes an `https` URL |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | `.env.railway` | Optional. A key set here makes that provider an environment provider: it wins over a stored provider, and changing it needs a redeploy. Otherwise add providers after sign-in with `ixora models providers add`, with no redeploy. |
 | `LOG_LEVEL` | `.env.railway` | `ERROR` in the template. Railway drops logs above 500 lines per second. |
 | `PARALLEL_API_KEY`, `SLACK_TOKEN`, `CORS_ORIGINS`, `IXORA_*` models | `.env.railway` | Optional; see [config.md](config.md) |

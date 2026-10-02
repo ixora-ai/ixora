@@ -240,7 +240,6 @@ Read by `config/runtime.py` unless a row says otherwise.
 | `RUNTIME_ENV` | `prd` | `dev` (compose sets it): allows `IXORA_AUTH=none` and the database password `ai`, and turns on reload for `python -m app.multi_main`. Compose starts uvicorn directly, so reload there is `UVICORN_RELOAD` |
 | `PORT` | `8000` | Port for `python -m app.multi_main` |
 | `IXORA_VERSION` | `dev` | The image's release, baked in by the `IXORA_VERSION` build-arg. `GET /info` reports it as `os_version` |
-| `IXORA_MCP_ALLOWED_HOSTS` | `agentos-api` | Comma-separated hosts `/mcp` answers to; `localhost`, `127.0.0.1` and `[::1]` are always allowed, and `*.example.com` matches subdomains. Any other `Host` gets `400 invalid_host` (agno's DNS-rebinding guard). Add the name remote MCP clients or a reverse proxy use |
 | `DATA_DIR` | `/data` | Declared; no code reads it today. Compose sets it to `/data` |
 | `IAASSIST_DEPLOYMENT_CONFIG` | `app/config/deployments/full.yaml` | Pack selection for `app.main`. See [deployment.md](deployment.md) |
 | `IAASSIST_INSTANCES_CONFIG` | `app/config/instances.yaml` | Instance list for `app.multi_main`. See [instances.md](instances.md) |

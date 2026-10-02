@@ -356,9 +356,6 @@ def create_agent_os(
             instructions=MCP_INSTRUCTIONS,
             tools=async_tools,
             default_tools=True,
-            # Setting allowed_hosts turns on agno's DNS-rebinding guard: /mcp
-            # refuses (400 invalid_host) any Host not listed here or localhost.
-            allowed_hosts=settings.runtime.mcp_allowed_hosts,
         )
 
     kwargs: dict[str, object] = {
