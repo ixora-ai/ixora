@@ -4,7 +4,7 @@ A lookup page for the auth, connection and vault surface: routes, scopes, comman
 
 ## HTTP routes
 
-Paths are relative to the AgentOS mount. The scope column is the scope the route requires. `agent_os:admin` (the `admin` role) satisfies every scope. The `member` role holds `connections:*` but no `users:*` or `vault:*` scope (`auth/scopes.py`, `ROLE_SCOPES`). Response bodies are listed in [auth/README.md → Routes](../../auth/README.md#routes) for `/auth`, and in the router modules for the rest.
+Paths are relative to the AgentOS mount. The scope column is the scope the route requires. `agent_os:admin` (the `admin` role) satisfies every scope. The shipped `member` role holds `connections:*` but no `users:*` or `vault:*` scope (`auth/roles.py`, `MEMBER_V1`); roles themselves live in agno's role store ([authentication.md → Roles](authentication.md#roles)). Response bodies are listed in [auth/README.md → Routes](../../auth/README.md#routes) for `/auth`, and in the router modules for the rest.
 
 ### Auth (`auth/router.py`)
 
@@ -17,14 +17,18 @@ Paths are relative to the AgentOS mount. The scope column is the scope the route
 | `GET /auth/scopes` | any caller | The scope matrix: per resource and action, `{scope, privileged, held}`. |
 | `POST /auth/login-links` | any caller | A 60-second browser sign-in code. Service accounts and scheduled runs get `403 people_only`. |
 | `GET /auth/users` | `users:read` | List users. |
-| `POST /auth/users` | `users:write` | Invite `{name, role, expires_in_hours}`; returns the `ixc_` code. |
-| `PATCH /auth/users/{name}` | `users:write` | Set `{role}`. A demotion revokes service accounts with a scope the new role lacks. |
+| `POST /auth/users` | `users:write` | Invite `{name, role?, expires_in_hours?}`: any existing role, or the default role; returns the `ixc_` code. |
+| `PATCH /auth/users/{name}` | `users:write` | Set `{role}`: any existing role. Revokes nothing; returns `{user, resynced_service_accounts}`. |
 | `POST /auth/users/{name}:disable` | `users:write` | Sign out everywhere, void unused codes, revoke service accounts. Idempotent. |
 | `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at`. Returns no credential. |
 | `POST /auth/users/{name}:reset` | `users:write` | Issue an invite code (not yet activated) or a reset code. |
 | `DELETE /auth/users/{name}[?dry_run=true]` | `users:delete` | Remove the user and all their data in one transaction. A dry run rolls back. |
 
 Under `IXORA_AUTH=none`, `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/login-links` and `/auth/users*` answer `409 auth_disabled`.
+
+### agno's role API (`/authz`)
+
+Mounted in token mode. Every `GET /authz/*` needs `agent_os:admin`. Every other method on `/authz` and `/authz/*` gets `403 authz_read_only`: roles and role assignments change through ixora's routes only. Roles show there as slugs (`role:member`).
 
 ### Service accounts (agno routes)
 
@@ -150,7 +154,7 @@ Run these inside the API container, which has the database settings and `IXORA_V
 
 | Command | Effect |
 |---|---|
-| `python -m auth invite <name> --role admin\|member [--expires-in-hours 1-720]` | Creates the user as invited, or re-enables an existing one with that role, and prints a one-time code on stdout (messages on stderr). Default lifetime 72 h. Issues an invite code before activation, a reset code after. Used for the first admin without the CLI and for lockout recovery. Exits non-zero on error. |
+| `python -m auth invite <name> --role <role> [--expires-in-hours 1-720]` | `<role>` is any existing role (`admin`, `member`, or one an admin created). Creates the user as invited, or re-enables an existing one with that role, and prints a one-time code on stdout (messages on stderr). Default lifetime 72 h. Issues an invite code before activation, a reset code after. Used for the first admin without the CLI and for lockout recovery. Exits non-zero on error. |
 | `python -m vault generate-key` | Prints one new key line (32 random bytes, unpadded base64url). |
 | `python -m vault status` | Prints the active key id, all key ids, and the secret count per key id. |
 | `python -m vault rotate` | Re-encrypts every secret sealed with another key under the active key, all or nothing. |
@@ -213,11 +217,16 @@ Sign-in keys, one-time codes, access JWTs, service-account tokens and passwords:
 
 ## Tables
 
-Source: `db/tables.py`, except `ai.agno_service_accounts`, which agno owns.
+Source: `db/tables.py`, except `ai.agno_service_accounts` and the `ai.agno_authz_*` tables, which agno owns.
 
 | Table | Key columns and constraints |
 |---|---|
-| `ixora.principals` | `id` PK, `name` unique, `role` CHECK `admin`\|`member`, `password_hash`, `activated_at`, `disabled_at`, `created_by` FK principals. Status is derived: disabled, invited (no `activated_at`) or active. |
+| `ixora.principals` | `id` PK, `name` unique, `password_hash`, `activated_at`, `disabled_at`, `created_by` FK principals. Status is derived: disabled, invited (no `activated_at`) or active. No role column: the role is in `ai.agno_authz_grouping`. |
+| `ixora.role_templates` | `role` PK (`admin`, `member`), `version` (the shipped template version last applied), `applied_at`. |
+| `ixora.service_account_roles` | `account_id` PK (an `agno_service_accounts` id; no FK), `role` (the role's name), `updated_at`. An account without a row was minted before roles. |
+| `ai.agno_authz_policy`, `ai.agno_authz_grouping`, `ai.agno_authz_roles` | agno-owned role store: each role's scopes as `(resource, action, effect)`, who holds which role (`subject` = principal name, `role` = `role:<name>`), each role's name, description and default flag. |
+| `ai.agno_authz_audit` | agno-owned change trail: `actor`, `action` (`role.set_scopes`, `user.assigned`, …), `target`, `before`, `after`, `created_at` (epoch seconds). |
+| `ai.agno_authz_users`, `ai.agno_authz_decisions` | agno-owned: its user directory (unused) and decision trail. |
 | `ixora.sign_in_keys` | `principal_id` FK, `kind` CHECK `bootstrap`\|`cli`\|`browser`, `label`, `prefix`, `token_hash` unique, `expires_at`, `last_used_at`, `revoked_at`. |
 | `ixora.one_time_codes` | `principal_id` FK, `purpose` CHECK `invite`\|`reset`\|`login`, `code_hash` unique, `created_by`, `expires_at` not null, `used_at`. |
 | `ai.agno_service_accounts` | agno-owned. `user_id` is the owner's principal name, `scopes` JSONB, times in epoch seconds, `revoked_at`. |

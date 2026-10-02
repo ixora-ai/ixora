@@ -146,9 +146,9 @@ ixora users role devuser admin
 ixora users role devuser member
 ```
 
-This calls `PATCH /auth/users/{name}`.
+This calls `PATCH /auth/users/{name}`, which takes any existing role and writes it to agno's role store.
 
-- A demotion to `member` revokes the user's service accounts that carry a scope the member role lacks. Their token hashes are evicted from agno's verifier cache on the instance that handled the request.
+- A role change revokes no service account. An account that stores a scope the new role does not grant is refused at use (`401 service_account_exceeds_role`) until the role grants it again.
 - The user's next request with an access JWT issued under the old role gets `401 session_stale`. The CLI exchanges its sign-in key for a new JWT and retries once.
 - The last active admin cannot be demoted (`409 last_admin`). Promote another user first.
 
@@ -190,7 +190,7 @@ Rules:
 
 - Only people mint. A service account or a scheduled run gets `403 people_only`.
 - A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`.
-- On every request, the owner must be enabled (`401 service_account_owner_disabled`) and the owner's role must still hold every scope the account carries (`401 service_account_exceeds_owner`).
+- On every request, the owner must be enabled (`401 service_account_owner_disabled`) and hold a role (`403 no_role`), and the owner's role must still grant every scope the account stores (`401 service_account_exceeds_role`).
 - The account runs as `sa:<name>`, with its own sessions, memories and traces. On IBM i it acts for its owner: the agent's bindings, or the owner's default connection for agents the owner applied or code-defined agents.
 - Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`).
 - `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, scopes and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.

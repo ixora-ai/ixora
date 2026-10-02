@@ -81,7 +81,8 @@ Postgres + pgvector holds all persistent state:
 - **Runs** in `agno_runs`, one row per run. agno 3.0 moved runs out of `agno_sessions.runs`. The old column stays as a backup until someone runs `PostgresDb.cleanup_legacy_runs_column()` by hand.
 - **Memory and learning stores.** See [learning.md](learning.md).
 - **Knowledge embeddings.** PgVector hybrid search. See [knowledge.md](knowledge.md).
-- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, agent wiring, model providers, the model catalog rows, and the schema's fingerprint (`schema_version`, see [below](#the-ixora-schema)).
+- **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, the shipped role templates applied (`role_templates`), each service account's role (`service_account_roles`), vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, agent wiring, model providers, the model catalog rows, and the schema's fingerprint (`schema_version`, see [below](#the-ixora-schema)).
+- **Roles** in agno's role store, `ai.agno_authz_*`: each role's scopes, each person's role, and agno's change trail of both. ixora writes them through `auth.roles.role_store()` ([auth/authentication.md → Roles](auth/authentication.md#roles)).
 - **Platform skills** in `ixora_skills`. See [skills.md](skills.md).
 
 The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.py`; the engine and sessions are in `db/`.
@@ -109,11 +110,12 @@ Redaction is a safety net, not a guarantee: a password in free text, with no syn
 1. agno's `MigrationManager` over the main database.
 2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
 3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
-4. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
+4. agno's six authorization tables in the main database (`db/migrate.py:ensure_authz_tables()`): `ai.agno_authz_policy`, `_grouping`, `_roles`, `_users`, `_audit` and `_decisions`. agno creates them on first use, not with its other tables, and the `ixora` sync below writes to two of them.
+5. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
 
-Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 and 4 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
+Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 to 5 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
-The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider) → register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
+The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`) and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
 
 If boot fails with `ScheduleDuplicateNamesError`, agno 3.0 cannot build its per-owner unique schedule-name index over existing duplicates. Find them, fix them with `ixora schedules update` or `ixora schedules delete` (a gated command group: `ixora features enable schedules`), and restart:
 
@@ -140,7 +142,7 @@ What a sync applies:
 | Missing column | `ADD COLUMN`; existing rows get the server default, or NULL |
 | Missing index, unique constraint, or foreign key | Created |
 | Check constraints | Every check on an existing `ixora` table is dropped and the defined ones are added. Postgres keeps its own rewrite of a check's SQL, so a changed check cannot be told from an unchanged one. |
-| Explicit steps (`db/tables.py:_plan`) | `access_tokens` is dropped; toolkits move from the `shared` flag to scopes |
+| Explicit steps (`db/tables.py:_plan`) | `access_tokens` is dropped; toolkits move from the `shared` flag to scopes; `principals.role` moves into agno's role store (each principal but `local` gets `role:<role>` in `ai.agno_authz_grouping`, unless they already hold one, and one `user.assigned` row on agno's change trail with actor `migration`), then the column is dropped |
 
 What needs an explicit step in `_plan`, with `SYNC_STEPS` bumped:
 
@@ -151,8 +153,8 @@ What needs an explicit step in `_plan`, with `SYNC_STEPS` bumped:
 
 To run a sync by hand, use `python -m db.migrate` in the API container. It reads the app's database settings (`DB_*` or `DATABASE_URL`).
 
-- `python -m db.migrate --check` prints the statements a sync would run and exits 1 if there are any, 0 if the schema is in sync. While the stored fingerprint is current, check constraints are compared by name only.
-- `python -m db.migrate` syncs now, whatever fingerprint is stored, under the same lock, and stores the fingerprint.
+- `python -m db.migrate --check` prints the statements a sync would run and exits 1 if there are any, 0 if the schema is in sync. It creates nothing. While the stored fingerprint is current, check constraints are compared by name only.
+- `python -m db.migrate` creates agno's authorization tables when they are missing, then syncs now, whatever fingerprint is stored, under the same lock, and stores the fingerprint.
 
 ```bash
 docker compose exec agentos-api python -m db.migrate --check   # local dev stack
@@ -163,7 +165,7 @@ oc exec deploy/<api-deployment> -- python -m db.migrate --check
 
 ## Authentication
 
-- **`IXORA_AUTH=token`** (default). People sign in with a password or a one-time code and receive a sign-in key (`ixp_…`). They exchange it at `POST /auth/token` for a 15-minute HS256 access JWT. Machines use agno service-account tokens (`agno_pat_…`), minted by a person and acting for that person on IBM i. `AgentOS(authorization=True)` verifies both, with signing keys derived from the vault keyring, and enforces agno's route scopes with user isolation on.
+- **`IXORA_AUTH=token`** (default). People sign in with a password or a one-time code and receive a sign-in key (`ixp_…`). They exchange it at `POST /auth/token` for a 15-minute HS256 access JWT. Machines use agno service-account tokens (`agno_pat_…`), minted by a person and acting for that person on IBM i. agno's `Authorization` object verifies both, with signing keys derived from the vault keyring, and enforces agno's route scopes with user isolation on: on the token's scopes for an admin or a service account, and on the person's role, in agno's role store, for everyone else ([auth/authentication.md → Roles](auth/authentication.md#roles)).
 - **`IXORA_AUTH=none`** (local development only: `RUNTIME_ENV=dev`, and requests from this machine only). Every request runs as the built-in admin `local`.
 
 The first admin: a stack installed by the ixora CLI registers the admin's bootstrap sign-in key by its SHA-256 (`IXORA_ADMIN_TOKEN_SHA256`). Anywhere else, run `python -m auth invite <name> --role admin` in the API container.
