@@ -34,6 +34,17 @@ from vault import redact
 
 logger = logging.getLogger(__name__)
 
+# Sent to MCP clients in the initialize response: the only usage guidance a
+# client model gets in-protocol.
+MCP_INSTRUCTIONS = (
+    "Ixora runs AI agents and teams that work on IBM i. "
+    "Call get_agentos_config first: it lists the agents, teams and workflows you can run, with their ids. "
+    "run_agent and run_team wait for the reply. If your client times out a call sooner than a run takes, "
+    "start it with run_agent_async or run_team_async, poll get_run_status, then call get_run_result. "
+    "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
+    "IBM i tools run on the connection bound to the agent, else on the default connection of the person who owns your token."
+)
+
 
 # ---------------------------------------------------------------------------
 # Context-provider lifespan — owns asetup/aclose for ContextBackend instances
@@ -326,10 +337,14 @@ def create_agent_os(
         else str(Path(__file__).parent / "config/app.yaml")
     )
 
-    # MCP server: agno's MCPConfig registers our custom async tools alongside
-    # the 8 built-ins (run/continue/cancel + read-only sessions) on the same
-    # /mcp mount, auth, and lifespan. The tools need the constructed AgentOS,
-    # so they're bound right after AgentOS(...) returns.
+    # MCP server: /mcp serves 12 tools. ``default_tools=True`` adds agno's 8
+    # (get_agentos_config, run_agent, run_team, run_workflow, continue_run,
+    # cancel_run, get_sessions, get_session_runs), which MCPConfig leaves off
+    # by default; ``tools`` adds our 4 async kickoff and poll tools
+    # (app.mcp_async). Mount, auth and lifespan are agno's. The async tools need
+    # the constructed AgentOS, so they are bound right after AgentOS(...)
+    # returns. The server name is set here, not on AgentOS, whose name is its
+    # os_id; it differs per instance so clients can tell servers apart.
     mcp_config: MCPConfig | bool = False
     bind_async_tools = None
     if mcp_server:
@@ -337,7 +352,10 @@ def create_agent_os(
 
         async_tools, bind_async_tools = build_async_tools()
         mcp_config = MCPConfig(
+            name="ixora" if name == "AgentOS" else f"ixora-{name}",
+            instructions=MCP_INSTRUCTIONS,
             tools=async_tools,
+            default_tools=True,
             # Setting allowed_hosts turns on agno's DNS-rebinding guard: /mcp
             # refuses (400 invalid_host) any Host not listed here or localhost.
             allowed_hosts=settings.runtime.mcp_allowed_hosts,
