@@ -242,17 +242,26 @@ class _Wiring:
 
 
 class _Schedules:
-    """agno's paginated ``get_schedules``, and ``get_schedule`` by id."""
+    """agno's paginated ``get_schedules``, and ``get_schedule`` by id: with a
+    ``user_id``, only that owner's rows."""
 
     def __init__(self, rows: list[dict[str, Any]]) -> None:
         self.rows = rows
 
-    def get_schedules(self, *, limit: int, page: int) -> tuple[list[dict], int]:
-        start = (page - 1) * limit
-        return self.rows[start : start + limit], len(self.rows)
+    def _owned(self, user_id: str | None) -> list[dict[str, Any]]:
+        return [r for r in self.rows if user_id is None or r.get("user_id") == user_id]
 
-    def get_schedule(self, schedule_id: str) -> dict[str, Any] | None:
-        return next((row for row in self.rows if row["id"] == schedule_id), None)
+    def get_schedules(
+        self, *, limit: int, page: int, user_id: str | None = None
+    ) -> tuple[list[dict], int]:
+        rows = self._owned(user_id)
+        start = (page - 1) * limit
+        return rows[start : start + limit], len(rows)
+
+    def get_schedule(
+        self, schedule_id: str, user_id: str | None = None
+    ) -> dict[str, Any] | None:
+        return next((r for r in self._owned(user_id) if r["id"] == schedule_id), None)
 
 
 @pytest.fixture
@@ -810,7 +819,7 @@ def test_runtime_view_of_a_manifest_agent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bindings.bound["order-holds"] = {"inspect": INSPECT}
-    other = {"endpoint": "/agents/other/runs"}
+    other = {"endpoint": "/agents/other/runs", "user_id": "adam"}
     schedules = [
         *(
             {
@@ -828,6 +837,7 @@ def test_runtime_view_of_a_manifest_agent(
             "cron_expr": "0 7 * * 1-5",
             "enabled": True,
             "endpoint": "/agents/order-holds/runs",
+            "user_id": "adam",
         },
     ]
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules(schedules))
@@ -856,6 +866,53 @@ def test_runtime_view_of_a_manifest_agent(
             "enabled": True,
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "ids"),
+    [
+        (ADAM, None, ["adams"]),
+        (EVE, None, ["eves"]),
+        # adam's account: its own, not its owner's.
+        (ADAM_SA, ["agents:read"], ["accounts"]),
+        (ADMIN, None, ["adams", "eves", "accounts"]),
+    ],
+)
+def test_the_runtime_view_lists_the_callers_own_schedules(
+    client: TestClient,
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+    principal: Principal,
+    scopes: list[str] | None,
+    ids: list[str],
+) -> None:
+    """Scoped as agno's ``GET /schedules`` scopes them: seeing an agent shows
+    no other caller's schedule of it."""
+    schedules = [
+        {
+            "id": schedule_id,
+            "name": schedule_id,
+            "cron_expr": "0 7 * * *",
+            "enabled": True,
+            "endpoint": "/agents/order-holds/runs",
+            "user_id": owner,
+        }
+        for schedule_id, owner in (
+            ("adams", "adam"),
+            ("eves", "eve"),
+            ("accounts", "sa:ci-nightly"),
+        )
+    ]
+    monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules(schedules))
+    _call_as(client, callers, principal, scopes)
+
+    single = client.get("/agents/order-holds/runtime").json()
+    [bulk] = [
+        v for v in client.get("/agents:runtime").json() if v["id"] == "order-holds"
+    ]
+
+    assert [s["id"] for s in single["schedules"]] == ids
+    assert bulk["schedules"] == single["schedules"]
 
 
 def test_runtime_view_of_a_code_agent(
@@ -1013,6 +1070,7 @@ def listed(
         "cron_expr": "0 7 * * *",
         "enabled": True,
         "endpoint": "/agents/order-holds/runs",
+        "user_id": "adam",
     }
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules([schedule]))
 

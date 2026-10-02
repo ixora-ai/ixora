@@ -110,8 +110,17 @@ def _forget(engine: Engine, db: Any) -> None:
     for component_id in OURS:
         db.delete_component(component_id, hard_delete=True)
     with engine.begin() as conn:
-        for table in ("agno_sessions", "agno_memories", "agno_service_accounts"):
-            conn.execute(text(f"DELETE FROM ai.{table}"))
+        for table in (
+            "agno_sessions",
+            "agno_memories",
+            "agno_service_accounts",
+            "agno_schedules",
+        ):
+            name = f"ai.{table}"
+            if conn.execute(
+                text("SELECT to_regclass(:t) IS NOT NULL"), {"t": name}
+            ).scalar_one():
+                conn.execute(text(f"DELETE FROM {name}"))
 
 
 @pytest.fixture
@@ -320,6 +329,21 @@ def _session(engine: Engine, session_id: str) -> tuple[str | None, str]:
             {"s": session_id},
         ).one()
     return row[0], row[1]
+
+
+def _schedule(
+    client: TestClient, headers: dict[str, str], name: str, agent_id: str
+) -> Any:
+    """``POST /schedules``: run ``agent_id`` every morning."""
+    return client.post(
+        "/schedules",
+        json={
+            "name": name,
+            "cron_expr": "0 7 * * *",
+            "endpoint": f"/agents/{agent_id}/runs",
+        },
+        headers=headers,
+    )
 
 
 class _Mcp:
@@ -695,6 +719,34 @@ def test_an_accounts_sessions_and_memories_stay_its_own(
 
     assert memories(member) == [("sa:member-sa", "batch at night")]
     assert memories(devuser) == [("devuser", "prefers email")]
+
+
+def test_an_account_lists_only_its_own_schedules(cast: SimpleNamespace) -> None:
+    """devuser, devuser2 and member-sa each schedule order-status. Its runtime
+    view, single and bulk, shows each caller only its own schedule: none to
+    customer-portal, and member-sa's, not its owner's, to member-sa. An admin
+    sees all three."""
+    client = cast.client
+    ids = {}
+    for name in ("devuser", "devuser2", "member"):
+        created = _schedule(client, getattr(cast, name), name, "order-status")
+        assert created.status_code == 201, created.text
+        ids[name] = created.json()["id"]
+
+    def listed(headers: dict[str, str]) -> list[str]:
+        single = client.get("/agents/order-status/runtime", headers=headers)
+        assert single.status_code == 200, single.text
+        schedules = single.json()["schedules"]
+        bulk = client.get("/agents:runtime", headers=headers).json()
+        assert [v["schedules"] for v in bulk if v["id"] == "order-status"] == [
+            schedules
+        ]
+        return sorted(s["id"] for s in schedules)
+
+    assert listed(cast.portal) == []
+    for name, schedule_id in ids.items():
+        assert listed(getattr(cast, name)) == [schedule_id], name
+    assert listed(cast.admin) == sorted(ids.values())
 
 
 # --------------------------------------------------------------------------

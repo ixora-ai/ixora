@@ -84,7 +84,7 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 
 | Route | Returns |
 |---|---|
-| `GET /agents/{id}/runtime` | One agent as the caller runs it: `id`, `name`, `description`, `source` (`code`, `manifest`, `stored`), `version`, git source, `profiles` (each slot's binding, `allow_override`, and `effective` connection), `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, `override_ignored`, `model` (`id`, `rule`), `schedules`. 404 `agent_not_found` |
+| `GET /agents/{id}/runtime` | One agent as the caller runs it: `id`, `name`, `description`, `source` (`code`, `manifest`, `stored`), `version`, git source, `profiles` (each slot's binding, `allow_override`, and `effective` connection), `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, `override_ignored`, `model` (`id`, `rule`), `schedules` (the caller's own, as `GET /schedules` scopes them; an admin's lists every one). 404 `agent_not_found` |
 | `GET /agents:runtime` | The same view for every agent `GET /agents` lists for the caller, in its order: the instance's code agents, then the stored agents the caller sees. One request, a fixed number of queries |
 
 - `GET /agents/{id}/runtime` needs `agents:read` or `agents:<id>:read`.

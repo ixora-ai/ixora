@@ -13,8 +13,9 @@ allows override (``allow_override``), and what the slot runs on for the caller
 or when the agent is theirs or code-defined). The runtime view adds
 ``runnable`` (for the caller), ``schedulable`` (every slot bound: scheduled
 runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
-admin), and ``override_ignored`` (a personal toolkit keeps every caller on the
-binding). ``/agents:runtime`` is the runtime view of every agent ``GET
+admin), ``override_ignored`` (a personal toolkit keeps every caller on the
+binding), and ``schedules`` (the caller's own that run the agent, as agno's
+``GET /schedules`` scopes them; an admin's lists everyone's). ``/agents:runtime`` is the runtime view of every agent ``GET
 /agents`` lists for the caller, read in a fixed number of queries: a caller
 who may read only some agents (``agents:<id>:read``) gets those. Every route
 reads a stored agent as agno's routes do (its catalog rule: own, unowned, or
@@ -293,15 +294,21 @@ def _models(
     return models
 
 
-def _schedules(agent_ids: Iterable[str]) -> dict[str, list[ScheduleInfo]]:
-    """agno schedules that run each agent (``POST /agents/{id}/runs``): one
-    pass over the schedules, whatever the number of agents."""
+def _schedules(
+    agent_ids: Iterable[str], scoped_user_id: str | None
+) -> dict[str, list[ScheduleInfo]]:
+    """The caller's agno schedules that run each agent (``POST
+    /agents/{id}/runs``), as agno's ``GET /schedules`` scopes them (an admin,
+    ``None``, reads every schedule): one pass over the schedules, whatever the
+    number of agents."""
     endpoints = {f"/agents/{agent_id}/runs": agent_id for agent_id in agent_ids}
     db = get_postgres_db()
     found: dict[str, list[ScheduleInfo]] = {}
     page = 1
     while True:
-        rows, total = db.get_schedules(limit=_SCHEDULE_PAGE, page=page)
+        rows, total = db.get_schedules(
+            limit=_SCHEDULE_PAGE, page=page, user_id=scoped_user_id
+        )
         for row in rows:
             agent_id = endpoints.get(str(row.get("endpoint") or "").rstrip("/"))
             if agent_id is not None:
@@ -433,7 +440,7 @@ def _runtime_views(
     order: its bindings, models and schedules read once for all of them."""
     wirings = get_bindings_service().for_callers(definitions, principal)
     models = _models(definitions)
-    schedules = _schedules(definitions)
+    schedules = _schedules(definitions, scoped_user_id)
     return [
         _runtime_view(
             agent_id,

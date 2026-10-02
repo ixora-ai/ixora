@@ -105,7 +105,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 |---|---|---|
 | `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. |
 | `PUT /agents/{agent_id}/bindings` | `connections:write` | Body `{bindings: {slot: ref}, allow_override}`. Agent owner or admin only; each connection must be the caller's own. Returns authority findings. |
-| `GET /agents/{agent_id}/runtime` | `agents:read` | Same agno mapping as `GET …/bindings`. Slots, `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, model and schedules. |
+| `GET /agents/{agent_id}/runtime` | `agents:read` | Same agno mapping as `GET …/bindings`. Slots, `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, model and the caller's own schedules. |
 | `GET /agents:runtime` | `agents:read`, or read on some agents | In ixora's map. The runtime view of each agent `GET /agents` lists for the caller, limited to the agents the caller may read: per-agent scopes (`agents:<id>:read`) list those agents. A caller who may read no agent gets `403 insufficient_scope`. |
 | `PUT /agents/{agent_id}/model` | `components:write` | Set or clear the agent's model. Agent owner or admin only. `409 model_not_overridable` for an agent built in Studio. |
 
