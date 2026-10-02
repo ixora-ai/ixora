@@ -314,7 +314,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `error_id` or code | Status | Meaning |
 |---|---|---|
 | `not_agent_owner` | 403 | Only the agent's owner or an admin can bind or set its model. |
-| `agent_not_found` | 404 | No such agent. |
+| `agent_not_found` | 404 | No such agent, or one the caller cannot see (another caller's draft). |
 | `not_an_ibmi_agent` | 400 | The agent has no IBM i profile slot. |
 | `unknown_slot` | 400 | The slot is not one the agent declares. |
 | `profile_bound` | 409 | Another principal's connection holds the slot; carries `owner`. Admins may replace it. |

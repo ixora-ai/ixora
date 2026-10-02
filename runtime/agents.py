@@ -258,11 +258,17 @@ class StoredAgent:
         return author if isinstance(author, str) else None
 
 
-def stored_agent(agent_id: str) -> StoredAgent | None:
+def stored_agent(agent_id: str, user_id: str | None = None) -> StoredAgent | None:
     """The stored agent ``agent_id`` with its current version (current
-    published, else latest draft), or ``None`` when there is no such agent."""
+    published, else latest draft), or ``None`` when there is no such agent.
+
+    ``user_id`` is agno's ``get_scoped_user_id``: when set, ``None`` also for
+    an agent that caller may not see under agno's catalog rule (another
+    caller's draft). ``None`` reads unscoped (an admin, or the server)."""
     db = get_postgres_db()
-    component = db.get_component(agent_id, component_type=ComponentType.AGENT)
+    component = db.get_component(
+        agent_id, component_type=ComponentType.AGENT, user_id=user_id
+    )
     if component is None:
         return None
     return _stored(agent_id, component, db.get_config(agent_id))

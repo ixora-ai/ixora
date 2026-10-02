@@ -16,7 +16,9 @@ runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
 admin), and ``override_ignored`` (a personal toolkit keeps every caller on the
 binding). ``/agents:runtime`` is the runtime view of every agent ``GET
 /agents`` lists for the caller, read in a fixed number of queries: a caller
-who may read only some agents (``agents:<id>:read``) gets those.
+who may read only some agents (``agents:<id>:read``) gets those. Every route
+reads a stored agent as agno's routes do (its catalog rule: own, unowned, or
+published), so another caller's draft is ``agent_not_found``.
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``connection_not_owned`` / ``not_agent_owner`` (403), ``unknown_slot`` /
@@ -207,13 +209,14 @@ def _agent_not_found(agent_id: str) -> ApiError:
     return ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
 
 
-def _definition(agent_id: str) -> Definition:
+def _definition(agent_id: str, scoped_user_id: str | None) -> Definition:
     """The agent's code components (AgentOS prefers them), else its stored
-    component; 404 when neither exists."""
+    component if the caller may see it (agno's catalog rule, as on agno's own
+    routes: another caller's draft is not found); 404 otherwise."""
     code = code_components(agent_id)
     if code:
         return code
-    stored = stored_agent(agent_id)
+    stored = stored_agent(agent_id, scoped_user_id)
     if stored is None:
         raise _agent_not_found(agent_id)
     return stored
@@ -317,10 +320,11 @@ def _schedules(agent_ids: Iterable[str]) -> dict[str, list[ScheduleInfo]]:
 
 @runtime_router.get("/agents/{agent_id}/bindings", response_model=list[BindingRow])
 def get_bindings(
-    agent_id: str, principal: Principal = Depends(current_principal)
+    agent_id: str, request: Request, principal: Principal = Depends(current_principal)
 ) -> list[BindingRow]:
     """Each profile slot of the agent, the connection bound to it, and what it
     runs on for the caller."""
+    _definition(agent_id, get_scoped_user_id(request))
     return _rows(_for_caller(agent_id, principal))
 
 
@@ -335,10 +339,11 @@ async def put_bindings(
 
     A binding is wiring every caller runs on, so, like the default model, only
     the agent's owner or an admin sets it: code agents are admin-only."""
-    definition = await run_in_threadpool(_definition, agent_id)
+    scoped_user_id = get_scoped_user_id(request)
+    definition = await run_in_threadpool(_definition, agent_id, scoped_user_id)
     owner = definition.owner if isinstance(definition, StoredAgent) else None
     try:
-        require_owner(agent_id, owner, get_scoped_user_id(request))
+        require_owner(agent_id, owner, scoped_user_id)
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from None
     service = get_bindings_service()
@@ -397,10 +402,11 @@ def put_model(
 ) -> ModelResponse:
     """Set the agent's default model (persists across applies and restarts),
     or clear it with ``null``; returns the model the agent now runs with."""
-    definition = _definition(agent_id)
+    scoped_user_id = get_scoped_user_id(request)
+    definition = _definition(agent_id, scoped_user_id)
     owner = definition.owner if isinstance(definition, StoredAgent) else None
     try:
-        require_owner(agent_id, owner, get_scoped_user_id(request))
+        require_owner(agent_id, owner, scoped_user_id)
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from None
     _refuse_studio_agent(agent_id, definition)
@@ -518,6 +524,7 @@ def get_runtime(
 ) -> RuntimeView:
     """The agent's version, bindings (and what each slot runs on for the
     caller), resolved model, and schedules (J5)."""
-    definitions = {agent_id: _definition(agent_id)}
-    [view] = _runtime_views(definitions, principal, get_scoped_user_id(request))
+    scoped_user_id = get_scoped_user_id(request)
+    definitions = {agent_id: _definition(agent_id, scoped_user_id)}
+    [view] = _runtime_views(definitions, principal, scoped_user_id)
     return view

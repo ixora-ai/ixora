@@ -1185,6 +1185,50 @@ def test_the_bulk_view_refuses_a_role_that_reads_no_agent(
     )
 
 
+@pytest.mark.parametrize(
+    ("principal", "scopes", "found"),
+    [
+        (ADAM, None, True),
+        (ADMIN, None, True),
+        (EVE, None, False),
+        # adam's own account: the draft is adam's, not sa:ci-nightly's.
+        (ADAM_SA, ["agents:read", "connections:write", "components:write"], False),
+    ],
+)
+def test_a_draft_is_its_owners_on_every_single_agent_route(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    wiring: _Wiring,
+    listed: None,
+    principal: Principal,
+    scopes: list[str] | None,
+    found: bool,
+) -> None:
+    """As on agno's routes: another caller's draft is not found, read or
+    changed, and nothing is bound or set on it."""
+    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
+    _call_as(client, callers, principal, scopes)
+
+    responses = [
+        client.get("/agents/holds-draft/runtime"),
+        client.get("/agents/holds-draft/bindings"),
+        client.put(
+            "/agents/holds-draft/bindings", json={"bindings": {"": "mine@acmedev"}}
+        ),
+        client.put("/agents/holds-draft/model", json={"model": "anthropic:claude-x"}),
+    ]
+
+    if found:
+        assert [r.status_code for r in responses[:2]] == [200, 200]
+        assert all(r.status_code != 404 for r in responses), responses[-1].text
+    else:
+        assert [(r.status_code, r.json()["error_id"]) for r in responses] == [
+            (404, "agent_not_found")
+        ] * 4
+        assert (bindings.bind_calls, wiring.overrides) == ([], {})
+
+
 def test_routes_need_a_principal(
     bindings: _Bindings, wiring: _Wiring, agents: dict[str, Any]
 ) -> None:
