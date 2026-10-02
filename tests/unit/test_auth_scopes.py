@@ -24,6 +24,7 @@ from auth.scopes import (
     catalog_cells,
     holds,
     missing_scopes,
+    readable,
     route_policy,
 )
 
@@ -127,7 +128,6 @@ def test_per_resource_scopes_are_grantable_from_the_member_role() -> None:
         ("DELETE", "/toolkits/github", "ixora", ("toolkits:delete",)),
         ("PUT", "/agents/a/bindings", "ixora", ("connections:write",)),
         ("GET", "/agents/a/bindings", "agno", ("agents:read",)),
-        ("GET", "/agents:runtime", "ixora", ("agents:read",)),
         ("GET", "/agents/a/runtime", "agno", ("agents:read",)),
         ("PUT", "/agents/a/model", "ixora", ("components:write",)),
         ("DELETE", "/agents/a/model", "agno", ("agents:delete",)),
@@ -173,6 +173,29 @@ def test_route_policy(
     method: str, path: str, kind: str, scopes: tuple[str, ...]
 ) -> None:
     assert route_policy(method, path) == Policy(kind, scopes)  # type: ignore[arg-type]
+
+
+def test_the_runtime_listing_lists_agents() -> None:
+    assert route_policy("GET", "/agents:runtime") == Policy(
+        "ixora", ("agents:read",), "agents"
+    )
+    assert route_policy("GET", "/toolsets").listing is None
+
+
+@pytest.mark.parametrize(
+    ("held", "ids"),
+    [
+        (["agents:a:read", "agents:b:read"], {"a", "b"}),
+        (["agents:a:read", "agents:b:run"], {"a"}),
+        (["agents:*:read"], {"*"}),
+        (["agents:read"], {"*"}),
+        ([ADMIN_SCOPE], {"*"}),
+        (["agents:run", "teams:read", "sessions:read"], set()),
+        ([], set()),
+    ],
+)
+def test_readable(held: list[str], ids: set[str]) -> None:
+    assert readable(held, "agents") == ids
 
 
 def test_ixora_patterns_are_ordered_so_none_shadows_a_later_one() -> None:

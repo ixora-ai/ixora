@@ -32,6 +32,7 @@ from typing import Literal
 from agno.os.config import MCP_SERVER_CARD_PATH
 from agno.os.interfaces.a2a.scopes import get_a2a_scope_mappings
 from agno.os.scopes import (
+    get_accessible_resource_ids,
     get_default_scope_mappings,
     get_required_scopes_for_route,
     get_resource_context_from_path,
@@ -179,6 +180,13 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     },
 }
 
+# ixora's listings of agents, teams or workflows, with the kind each lists. As
+# in agno's own listings (``GET /agents``), a caller without the global read
+# scope who may read some of them (``agents:<id>:read``) is let through and
+# sees only those (:func:`readable`); one who may read none gets ``403
+# insufficient_scope``.
+LISTINGS: dict[str, str] = {"GET /agents:runtime": "agents"}
+
 # Authenticated, no scope: who-am-I, the scope catalog, the roles the caller
 # may see, a person's own login link, and MCP. Each MCP tool checks the scopes of the REST route it stands
 # for: agno's built-in tools themselves, ixora's async tools through the same
@@ -231,6 +239,8 @@ PolicyKind = Literal["disabled", "public", "ixora", "agno", "any_caller", "unmap
 class Policy:
     kind: PolicyKind
     scopes: tuple[str, ...] = ()
+    # The kind an ixora listing lists (:data:`LISTINGS`).
+    listing: str | None = None
 
 
 def _matches(path: str, patterns: Sequence[str]) -> bool:
@@ -253,7 +263,7 @@ def route_policy(method: str, path: str) -> Policy:
     if is_public(path):
         return Policy("public")
     if required := get_required_scopes_for_route(IXORA_SCOPE_MAPPINGS, method, path):
-        return Policy("ixora", tuple(required))
+        return Policy("ixora", tuple(required), LISTINGS.get(f"{method} {path}"))
     if required := get_required_scopes_for_route(_AGNO_SCOPE_MAPPINGS, method, path):
         return Policy("agno", tuple(required))
     if any(
@@ -304,6 +314,15 @@ def missing_scopes(
         if not holds(caller_scopes, wanted):
             missing.append(scope)
     return missing
+
+
+def readable(caller_scopes: Sequence[str], kind: str) -> set[str]:
+    """The ids of the agents, teams or workflows (``kind``) the caller may
+    read, as agno's listings count them: ``{"*"}`` for every one, through the
+    global, wildcard or admin scope."""
+    return get_accessible_resource_ids(
+        list(caller_scopes), kind, admin_scope=ADMIN_SCOPE, action="read"
+    )
 
 
 @cache

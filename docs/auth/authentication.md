@@ -291,7 +291,10 @@ In token mode `CallerMiddleware` does this for each request:
      agno's gates downstream read them (the schedule gate, the approval
      bypass, `GET /auth/me`).
 5. For a route in ixora's scope map, checks the scopes:
-   `403 insufficient_scope` if one is missing.
+   `403 insufficient_scope` if one is missing. A listing of agents
+   (`GET /agents:runtime`, `auth.scopes.LISTINGS`) also admits a caller who
+   may read only some agents (`agents:<id>:read`), as agno's listings do, and
+   lists only those.
 6. For an unmapped route, refuses every non-admin with `403 route_unmapped`.
 7. When the response starts, writes the request's row of agno's decision
    trail (`access.denied` for a `401` or `403`, with the refusal's error id;

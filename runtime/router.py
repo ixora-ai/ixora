@@ -15,7 +15,8 @@ or when the agent is theirs or code-defined). The runtime view adds
 runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
 admin), and ``override_ignored`` (a personal toolkit keeps every caller on the
 binding). ``/agents:runtime`` is the runtime view of every agent ``GET
-/agents`` lists for the caller, read in a fixed number of queries.
+/agents`` lists for the caller, read in a fixed number of queries: a caller
+who may read only some agents (``agents:<id>:read``) gets those.
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``connection_not_owned`` / ``not_agent_owner`` (403), ``unknown_slot`` /
@@ -38,6 +39,7 @@ from starlette.concurrency import run_in_threadpool
 from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
+from auth.scopes import readable
 from connections.service import Connection, ConnectionNotFound
 from db.session import get_postgres_db
 from runtime.agents import (
@@ -492,7 +494,8 @@ def list_runtime(
 ) -> list[RuntimeView]:
     """The runtime view of every agent ``GET /agents`` lists for the caller,
     in its order: the code-defined agents, then the stored ones they may see
-    (their own, shared, and published)."""
+    (their own, shared, and published), each one the caller may read (a
+    caller scoped to ``agents:<id>:read`` sees that agent)."""
     scoped_user_id = get_scoped_user_id(request)
     # This instance's own: multi_main mounts instances with other agents.
     code_ids = list(getattr(request.app.state, CODE_AGENT_IDS, ()))
@@ -503,6 +506,9 @@ def list_runtime(
         # A code-defined team member or step agent wins over a stored agent
         # with its id, as in the single view.
         definitions[stored.id] = code_components(stored.id) or stored
+    ids = readable(getattr(request.state, "scopes", None) or [], "agents")
+    if "*" not in ids:
+        definitions = {k: v for k, v in definitions.items() if k in ids}
     return _runtime_views(definitions, principal, scoped_user_id)
 
 

@@ -186,7 +186,9 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
    fork, the disabled `/queue`).
    `CallerMiddleware` checks these scopes against the token's scopes (an
    admin's, or a service account's stored ones) or, for any other person,
-   their role's scopes.
+   their role's scopes. `GET /agents:runtime` also admits a caller who may
+   read only some agents (`agents:<id>:read`) and lists only those, as agno's
+   `GET /agents` does.
 4. **agno's default map and the A2A interface's**: agno's `AuthMiddleware` has
    already checked it, on the token's scopes or the caller's role.
 5. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `GET /auth/roles`,

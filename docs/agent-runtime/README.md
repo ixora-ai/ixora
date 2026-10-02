@@ -87,7 +87,8 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 | `GET /agents/{id}/runtime` | One agent as the caller runs it: `id`, `name`, `description`, `source` (`code`, `manifest`, `stored`), `version`, git source, `profiles` (each slot's binding, `allow_override`, and `effective` connection), `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, `override_ignored`, `model` (`id`, `rule`), `schedules`. 404 `agent_not_found` |
 | `GET /agents:runtime` | The same view for every agent `GET /agents` lists for the caller, in its order: the instance's code agents, then the stored agents the caller sees. One request, a fixed number of queries |
 
-- Both need `agents:read`. A per-agent scope (`agents:<id>:read`) reads that agent's single view only.
+- `GET /agents/{id}/runtime` needs `agents:read` or `agents:<id>:read`.
+- `GET /agents:runtime` admits a caller who may read some agents, as `GET /agents` does: `agents:read` (or `agents:*:read`) lists every agent the caller sees, and per-agent scopes (`agents:<id>:read`, from a role or a service account) list only those agents. A caller who may read no agent gets `403 insufficient_scope`.
 - `GET /agents` leaves out a stored agent whose config agno cannot build; `GET /agents:runtime` still lists it.
 
 ## Owners and models

@@ -22,6 +22,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from agno.os.authz import Authorization
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -29,6 +30,7 @@ import runtime.guard as guard_mod
 import runtime.models as models_mod
 import runtime.router as router_mod
 from auth.principals import SCHEDULER_PRINCIPAL, Principal
+from auth.roles import role_slug
 from connections.service import Connection, ConnectionNotFound
 from runtime.agents import CodeComponent, StoredAgent
 from runtime.authority import Finding
@@ -55,6 +57,10 @@ ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
 # adam's service account, acting for adam; its agno identity is sa:ci-nightly.
 ADAM_SA = Principal(
     ADAM.id, "adam", "member", False, via="sa:ci-nightly", credential_id=str(uuid4())
+)
+# A member whose role is not member (the tests define it).
+DEVUSER = Principal(
+    uuid4(), "devuser", "studio-users", False, credential_id=str(uuid4())
 )
 
 INSPECT = Connection(
@@ -1071,15 +1077,91 @@ def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
     ]
 
 
-def test_the_bulk_view_needs_agents_read(
-    client: TestClient, callers: Callers, listed: None
+@pytest.mark.parametrize(
+    ("scopes", "ids"),
+    [
+        (["agents:studio:read"], ["studio"]),
+        (["agents:studio:read", "agents:ibmi-agent:run"], ["studio"]),
+        (["agents:studio:read", "agents:ibmi-agent:read"], ["ibmi-agent", "studio"]),
+        (["agents:*:read"], ["ibmi-agent", "studio"]),
+        (["agents:read"], ["ibmi-agent", "studio"]),
+        # Readable, but user isolation keeps adam's agent from sa:ci-nightly.
+        (["agents:order-holds:read"], []),
+    ],
+)
+def test_the_bulk_view_lists_the_agents_an_account_may_read(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    listed: None,
+    scopes: list[str],
+    ids: list[str],
 ) -> None:
-    """A per-agent scope reads that agent's view, not the list."""
-    _call_as(client, callers, ADAM_SA, ["agents:order-holds:read"])
-    assert client.get("/agents/order-holds/runtime").status_code == 200
-    assert client.get("/agents:runtime").status_code == 403
-    _call_as(client, callers, ADAM_SA, ["agents:read"])
-    assert client.get("/agents:runtime").status_code == 200
+    """As agno's ``GET /agents``: a per-agent read scope lists that agent,
+    the global or wildcard one every agent the account sees (the code agent
+    and the shared one)."""
+    _call_as(client, callers, ADAM_SA, scopes)
+
+    views = client.get("/agents:runtime")
+
+    assert views.status_code == 200, views.text
+    assert [v["id"] for v in views.json()] == ids
+    assert bindings.batches == [ids]
+    assert [v["id"] for v in client.get("/full/agents:runtime").json()] == ids
+
+
+def test_the_bulk_view_lists_the_agents_a_role_may_read(
+    client: TestClient,
+    callers: Callers,
+    roles: Authorization,
+    listed: None,
+) -> None:
+    """A member whose role grants read on one agent, not ``agents:read``."""
+    roles.set_role_scopes(
+        role_slug("studio-users"),
+        ["agents:studio:read", "agents:studio:run"],
+        name="studio-users",
+    )
+    _call_as(client, callers, DEVUSER)
+
+    views = client.get("/agents:runtime")
+
+    assert views.status_code == 200, views.text
+    assert [v["id"] for v in views.json()] == ["studio"]
+    assert client.get("/agents/studio/runtime").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "scopes",
+    [["sessions:read"], ["teams:read"], ["agents:order-holds:run"]],
+)
+def test_the_bulk_view_refuses_an_account_that_reads_no_agent(
+    client: TestClient, callers: Callers, listed: None, scopes: list[str]
+) -> None:
+    _call_as(client, callers, ADAM_SA, scopes)
+
+    refused = client.get("/agents:runtime")
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "insufficient_scope",
+    )
+
+
+def test_the_bulk_view_refuses_a_role_that_reads_no_agent(
+    client: TestClient, callers: Callers, roles: Authorization, listed: None
+) -> None:
+    roles.set_role_scopes(
+        role_slug("studio-users"), ["teams:read"], name="studio-users"
+    )
+    _call_as(client, callers, DEVUSER)
+
+    refused = client.get("/agents:runtime")
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "insufficient_scope",
+    )
 
 
 def test_routes_need_a_principal(

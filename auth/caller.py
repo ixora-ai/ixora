@@ -17,8 +17,9 @@ middleware then:
   scope stays as it is): a non-admin's access JWT carries no scopes, while
   agno's schedule and approval gates read them from there;
 - applies ixora's route policy (:func:`auth.scopes.route_policy`): the scopes
-  of ixora's own routes, checked against those scopes, and default-deny for
-  anything no policy covers;
+  of ixora's own routes, checked against those scopes (a listing of agents
+  also admits a caller who may read only some, :data:`auth.scopes.LISTINGS`),
+  and default-deny for anything no policy covers;
 - refuses agno's ``/filesystem`` routes (:data:`auth.scopes.DISABLED_PATHS`)
   for every caller it sees, admins included (``403 filesystem_disabled``): no
   agent here has a filesystem. A caller without ``filesystem:read``, which no
@@ -85,7 +86,7 @@ from auth.principals import (
     get_principal_service,
 )
 from auth.roles import missing, no_role, role_scopes
-from auth.scopes import ADMIN_SCOPE, Policy, missing_scopes, route_policy
+from auth.scopes import ADMIN_SCOPE, Policy, missing_scopes, readable, route_policy
 from auth.service_accounts import Owner
 from config import settings
 
@@ -358,7 +359,11 @@ class CallerMiddleware:
             logger.exception("Resolving the caller failed")
             raise _unavailable() from None
 
-        if policy.kind == "ixora" and missing_scopes(scopes, policy.scopes, path):
+        if (
+            policy.kind == "ixora"
+            and missing_scopes(scopes, policy.scopes, path)
+            and not (policy.listing and readable(scopes, policy.listing))
+        ):
             raise ApiError(
                 403,
                 "insufficient_scope",
