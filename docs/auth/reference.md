@@ -36,6 +36,13 @@ Under `IXORA_AUTH=none`, `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/lo
 
 Under `IXORA_AUTH=none`, `POST` and `DELETE` on `/service-accounts*` answer `409 auth_disabled`.
 
+agno checks more than a route's own scope on four routes. Mint an account with these in mind:
+
+- `POST /eval-runs` needs `run` on the target agent or team (`agents:<id>:run`) as well as `evals:write`; otherwise `403 Access denied to run this agent`.
+- Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
+- `GET /config` lists only the agents, teams and workflows the account can read: an account scoped to `agents:<id>:read` sees that agent.
+- `GET /filesystem/*` needs `filesystem:read`. No role holds it and `ixora sa scopes` does not list it, so only admins call it.
+
 ### Connections (`connections/router.py`)
 
 `{ref}` is a connection name among the caller's own, an id, or `<owner>/<name>`. Other owners' connections are reachable only by admins.

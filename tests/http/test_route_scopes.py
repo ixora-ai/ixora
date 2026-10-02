@@ -16,23 +16,15 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from agno.db.in_memory import InMemoryDb
 from agno.os.utils import flatten_routes
-from agno.registry import Registry
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount, WebSocketRoute
 
-import app.factory as factory
-from app.cors import add_cors
-from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
-from app.packs import Deployment
-from auth.caller import CallerMiddleware
 from auth.principals import Principal
 from auth.scopes import route_policy
 from providers.service import ProviderResult
-from runtime.guard import RunGuardMiddleware
 from runtime.models import CatalogEntry, DefaultModel
 from tests.http.conftest import Callers
 
@@ -52,37 +44,6 @@ _RESULT = ProviderResult(
     served_models=None,
     warning=None,
 )
-
-
-@pytest.fixture
-def build(
-    signing_keys: None, monkeypatch: pytest.MonkeyPatch
-) -> Callable[..., FastAPI]:
-    empty = Deployment([], [], [], [], {}, [])
-    monkeypatch.setattr(factory, "load_deployment", lambda path: empty)
-    monkeypatch.setattr(
-        factory,
-        "get_model_wiring",
-        lambda: SimpleNamespace(apply_overrides=lambda: None),
-    )
-    monkeypatch.setattr(factory, "sync_default_model", lambda fresh: None)
-    monkeypatch.setattr(factory, "create_registry", Registry)
-    monkeypatch.setattr(factory, "get_postgres_db", InMemoryDb)
-
-    def _build(**kwargs: object) -> FastAPI:
-        base = factory.ixora_base_app()
-        base.add_middleware(RunGuardMiddleware)
-        base.add_middleware(DefinitionGuardMiddleware)
-        base.add_middleware(CallerMiddleware)
-        add_cors(base, ["http://localhost:13000"])
-        agent_os, _ = factory.create_agent_os(
-            name="routes", deployment_config_path=None, base_app=base, **kwargs
-        )
-        app = agent_os.get_app()
-        install_models_routes(app, agent_os)
-        return app
-
-    return _build
 
 
 def _http_routes(app: FastAPI) -> list[tuple[str, str]]:

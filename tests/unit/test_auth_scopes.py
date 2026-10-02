@@ -5,7 +5,12 @@ from __future__ import annotations
 
 import pytest
 from agno.os.routers.service_accounts.router import _caller_holds_scope
-from agno.os.scopes import AgentOSScope, get_required_scopes_for_route
+from agno.os.scopes import (
+    AgentOSScope,
+    get_required_scopes_for_route,
+    get_resource_context_from_path,
+    has_required_scopes,
+)
 from agno.os.service_accounts import DEFAULT_SERVICE_ACCOUNT_SCOPES
 
 from auth.scopes import (
@@ -157,6 +162,69 @@ def test_ixora_patterns_are_ordered_so_none_shadows_a_later_one() -> None:
             get_required_scopes_for_route(IXORA_SCOPE_MAPPINGS, method, path)
             == (IXORA_SCOPE_MAPPINGS[key])
         ), key
+
+
+# agno 3.1 rewrites a required scope to the path's own agent, team or workflow
+# only when it is of the path's own family (agent/team/workflow ``read``,
+# ``run``, ...). A route under ``/agents/{id}`` that needs another family's
+# scope is checked as written, so ``agents:<id>:read`` never stands in for
+# ``sessions:read``. ixora's own route gate (``missing_scopes``) must decide
+# exactly as agno's does.
+_HELD = [
+    [],
+    [ADMIN_SCOPE],
+    ["agents:read"],
+    ["agents:run"],
+    ["agents:*:run"],
+    ["agents:order-status:read"],
+    ["agents:order-status:run", "sessions:read"],
+    ["agents:order-status:read", "connections:write"],
+    ["sessions:order-status:read", "connections:order-status:write"],
+    ["teams:ops:run"],
+    ["sessions:read"],
+    ["connections:write"],
+]
+_ROUTES = [
+    ("/agents", ("agents:read",)),
+    ("/agents/order-status", ("agents:read",)),
+    ("/agents/other", ("agents:read",)),
+    ("/agents/order-status/runs", ("agents:run",)),
+    ("/agents/order-status/runs", ("sessions:read",)),
+    ("/agents/order-status/bindings", ("connections:write",)),
+    ("/agents/order-status/model", ("components:write",)),
+    ("/teams/ops/runs", ("teams:run",)),
+    ("/teams/ops/runs", ("agents:run",)),
+    ("/sessions", ("sessions:read",)),
+]
+
+
+@pytest.mark.parametrize("held", _HELD)
+@pytest.mark.parametrize(("path", "required"), _ROUTES)
+def test_the_route_gate_decides_as_agno_does(
+    held: list[str], path: str, required: tuple[str, ...]
+) -> None:
+    resource_type, resource_id = get_resource_context_from_path(path)
+
+    agno_allows = has_required_scopes(
+        held,
+        list(required),
+        resource_type=resource_type,
+        resource_id=resource_id,
+        admin_scope=ADMIN_SCOPE,
+    )
+
+    assert (missing_scopes(held, required, path) == []) is agno_allows
+
+
+def test_a_per_agent_scope_does_not_stand_in_for_another_family() -> None:
+    held = ["agents:order-status:read"]
+    path = "/agents/order-status/runs"
+
+    assert missing_scopes(held, ("agents:read",), path) == []
+    assert missing_scopes(held, ("agents:read",), "/agents/other/runs") == [
+        "agents:read"
+    ]
+    assert missing_scopes(held, ("sessions:read",), path) == ["sessions:read"]
 
 
 def test_missing_scopes_checks_the_paths_own_agent() -> None:

@@ -18,9 +18,10 @@ internal token).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -261,6 +262,55 @@ class Callers:
             sid, None, principal.id, principal.name, principal.role, None
         )
         return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def build(
+    signing_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., FastAPI]:
+    """``build(agents=(), **kwargs)``: the app ``app.factory.create_agent_os``
+    builds in token mode, with ixora's routes and middleware inside agno's,
+    exactly as ``app.main`` builds it (``kwargs`` go to ``create_agent_os``).
+
+    It has the given code agents and no other components, over an in-memory
+    database: routes do not depend on either.
+    """
+    from agno.db.in_memory import InMemoryDb
+    from agno.registry import Registry
+
+    import app.factory as factory
+    from app.cors import add_cors
+    from app.manifest.guard import DefinitionGuardMiddleware
+    from app.models_router import install_models_routes
+    from app.packs import Deployment
+    from auth.caller import CallerMiddleware
+    from runtime.guard import RunGuardMiddleware
+
+    monkeypatch.setattr(
+        factory,
+        "get_model_wiring",
+        lambda: SimpleNamespace(apply_overrides=lambda: None),
+    )
+    monkeypatch.setattr(factory, "sync_default_model", lambda fresh: None)
+    monkeypatch.setattr(factory, "create_registry", Registry)
+    monkeypatch.setattr(factory, "get_postgres_db", InMemoryDb)
+
+    def _build(agents: Sequence[Any] = (), **kwargs: object) -> FastAPI:
+        deployment = Deployment(list(agents), [], [], [], {}, [])
+        monkeypatch.setattr(factory, "load_deployment", lambda path: deployment)
+        base = factory.ixora_base_app()
+        base.add_middleware(RunGuardMiddleware)
+        base.add_middleware(DefinitionGuardMiddleware)
+        base.add_middleware(CallerMiddleware)
+        add_cors(base, ["http://localhost:13000"])
+        agent_os, _ = factory.create_agent_os(
+            name="routes", deployment_config_path=None, base_app=base, **kwargs
+        )
+        app = agent_os.get_app()
+        install_models_routes(app, agent_os)
+        return app
+
+    return _build
 
 
 @pytest.fixture
