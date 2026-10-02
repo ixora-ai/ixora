@@ -52,7 +52,7 @@ def client(agent: Agent, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(
         guard_mod,
         "get_bindings_service",
-        lambda: SimpleNamespace(for_caller=lambda agent_id, caller: None),
+        lambda: SimpleNamespace(for_caller=lambda agent_id, caller, user_id: None),
     )
     monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["openai:per-run"])
     monkeypatch.setattr(

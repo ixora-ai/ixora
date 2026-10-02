@@ -340,13 +340,16 @@ class BindingsService:
     def _db(self) -> Engine:
         return self._engine or get_engine()
 
-    def _definition(self, agent_id: str) -> _Definition | None:
-        """The agent's slots and surface; ``None`` when no agent has this id.
+    def _definition(
+        self, agent_id: str, user_id: str | None = None
+    ) -> _Definition | None:
+        """The agent's slots and surface; ``None`` when no agent has this id,
+        or, with ``user_id`` (agno's scoped user id), none that caller may see.
 
         A code-defined agent wins over a stored one with the same id, as
         AgentOS resolves them.
         """
-        definition = code_components(agent_id) or stored_agent(agent_id)
+        definition = code_components(agent_id) or stored_agent(agent_id, user_id)
         return None if definition is None else _definition_of(definition)
 
     def slots(self, agent_id: str) -> list[Slot] | None:
@@ -403,7 +406,7 @@ class BindingsService:
         return _bound(rows, definition, self._connections([rows]))
 
     def for_caller(
-        self, agent_id: str, caller: Principal | None
+        self, agent_id: str, caller: Principal | None, user_id: str | None = None
     ) -> CallerWiring | None:
         """The agent's slots as ``caller`` would run its current version:
         each bound slot on its binding (on the caller's default connection
@@ -411,8 +414,10 @@ class BindingsService:
         a default, and the version uses no personal toolkit), each unbound one
         on the caller's default when the agent is covered for them. ``caller``
         is ``None`` for a scheduled run, which uses bindings only. ``None``
-        when no agent has this id."""
-        definition = self._definition(agent_id)
+        when no agent has this id, or, with ``user_id`` (agno's scoped user
+        id for the caller), when the caller may not see it (another caller's
+        draft)."""
+        definition = self._definition(agent_id, user_id)
         if definition is None:
             return None
         return self._for_caller({agent_id: definition}, caller)[agent_id]

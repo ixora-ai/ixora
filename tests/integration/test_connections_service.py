@@ -534,7 +534,9 @@ def test_remove_releases_bindings_of_agents_that_no_longer_exist(
     connection for good."""
     real = runtime.bindings.BindingsService(engine=bound_engine)
     monkeypatch.setattr(runtime.bindings, "get_bindings_service", lambda: real)
-    monkeypatch.setattr(runtime.bindings, "stored_agent", lambda agent_id: None)
+    monkeypatch.setattr(
+        runtime.bindings, "stored_agent", lambda agent_id, user_id: None
+    )
     conn = add()
     _bind_row(bound_engine, "pack-removed", conn.id)
     assert real.agents_bound_to(conn.id) == []

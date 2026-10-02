@@ -10,7 +10,10 @@ Runs, before agno loads the component (``POST /{agents|teams|workflows}/{id}/run
   by the caller's default connection (the agent is code-defined, or they
   applied its current version), else 409 ``profile_unbound``. A run that pins
   a version (agno's ``version`` form field) passes: that version's own author
-  and surface decide, at each tool call.
+  and surface decide, at each tool call. The agent is read as agno's run
+  route reads it (its catalog rule: own, unowned, or published), so an agent
+  the caller cannot see (another caller's draft) passes, and agno answers
+  404.
 
 An agent run may pick its model (form field ``model``): a model not in the
 instance catalog, or one that cannot be built, is refused with 400
@@ -50,7 +53,10 @@ from typing import Any
 from urllib.parse import unquote
 
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID, RUN_ENDPOINT_RE
+from agno.os.middleware.user_scope import get_scoped_user_id
+from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.asgi import buffered, form_field, json_object, without_form_field
@@ -93,7 +99,7 @@ class RunGuardMiddleware:
                 kind, component_id = runs.groups()
                 principal = _principal(scope)
                 refusal = await run_in_threadpool(
-                    _run_refusal, kind, component_id, principal
+                    _run_refusal, kind, component_id, principal, Request(scope)
                 )
                 if kind == "agents":
                     body, receive = await buffered(receive)
@@ -148,14 +154,18 @@ def _scheduled(principal: Principal | None) -> bool:
 
 
 def _run_refusal(
-    kind: str, component_id: str, principal: Principal | None
+    kind: str, component_id: str, principal: Principal | None, request: Request
 ) -> ApiError | None:
     if _scheduled(principal):
         return _bindings_required(kind, component_id, "Scheduled run refused")
     if kind != "agents":
         return None
-    view = get_bindings_service().for_caller(component_id, principal)
-    if view is None or view.runnable:  # agno answers an unknown agent
+    try:
+        user_id = get_scoped_user_id(request)
+    except HTTPException:
+        return None  # agno's run route refuses the caller itself
+    view = get_bindings_service().for_caller(component_id, principal, user_id)
+    if view is None or view.runnable:  # agno answers an unknown or unseen agent
         return None
     unbound = view.unbound
     command = bind_command(component_id, [s.name for s in view.slots], unbound)

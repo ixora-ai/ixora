@@ -62,6 +62,7 @@ OURS = (
     "order-team",
     "order-status",
     "order-draft",
+    "order-ibmi-draft",
     "other-agent",
     "other-draft",
     "shared-agent",
@@ -622,6 +623,27 @@ def test_a_draft_stays_visible_to_its_owner_and_an_admin(
     for headers, draft in ((cast.devuser, "order-draft"), (cast.admin, "other-draft")):
         archived = client.delete(f"/agents/{draft}", headers=headers)
         assert archived.status_code == 204, archived.text
+
+
+def test_a_run_of_anothers_ibmi_draft_is_not_found(cast: SimpleNamespace) -> None:
+    """The run guard reads the agent as the caller may see it: another
+    caller's IBM i draft is agno's 404, not a 409 that names its slots. Its
+    owner and an admin, who have no connection, get the refusal."""
+    client = cast.client
+    _component(
+        client,
+        cast.devuser,
+        "order-ibmi-draft",
+        stage="draft",
+        tools=[{"toolkit": "ibmi"}],
+    )
+    for headers in (cast.devuser2, cast.ops, cast.member):
+        ran = _run(client, "agents", "order-ibmi-draft", headers)
+        assert ran.status_code == 404, ran.text
+    for headers in (cast.devuser, cast.admin):
+        ran = _run(client, "agents", "order-ibmi-draft", headers)
+        assert (ran.status_code, ran.json()["error_id"]) == (409, "profile_unbound")
+        assert ran.json()["unbound"] == ["default"]
 
 
 def test_archiving_withdraws_an_agent_from_the_account(

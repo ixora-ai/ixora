@@ -71,7 +71,7 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 
 ## Runs and schedules
 
-- `POST /agents/{id}/runs` is refused before the agent loads when a slot has neither a binding nor the caller's default (`409 profile_unbound`). A run pinned to a version is left to its tool calls, which judge that version.
+- `POST /agents/{id}/runs` is refused before the agent loads when a slot has neither a binding nor the caller's default (`409 profile_unbound`). A run pinned to a version is left to its tool calls, which judge that version. The guard reads the agent as agno's run route does: another caller's draft is agno's `404`, never a `409` that names its slots.
 - A single user needs no bind for the agents they apply or those shipped with the instance: their first connection is their default.
 - Bind a slot for other users, for a service profile, and for schedules.
 - Override (`ixora agents bind <agent> <connection> --allow-override`, `"allow_override": true` in `PUT /agents/{id}/bindings`) lets each person run the bound slots on their own default connection, under their own authority. People without a default, service accounts, and schedules still run on the binding. It applies to the slots in that request; binding them again without it turns it off.

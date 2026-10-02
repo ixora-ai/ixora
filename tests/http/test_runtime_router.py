@@ -112,10 +112,13 @@ MANIFEST_AGENT = StoredAgent(
 
 class _Bindings:
     """Slots and bindings in memory; ``for_caller`` follows the real rule: a
-    caller's default fills unbound slots of a code agent or one they applied."""
+    caller's default fills unbound slots of a code agent or one they applied,
+    and a scoped caller finds no other caller's draft."""
 
     def __init__(self) -> None:
         self.slots_by_agent: dict[str, list[Slot]] = {"order-holds": SLOTS}
+        # Draft agent id -> its owner.
+        self.drafts: dict[str, str] = {}
         self.bound: dict[str, dict[str, Connection]] = {}
         self.defaults: dict[str, Connection] = {}
         self.authors: dict[str, str] = {"order-holds": "adam"}
@@ -142,10 +145,11 @@ class _Bindings:
         return {s.name: bound.get(s.name) for s in self.slots(agent_id) or []}
 
     def for_caller(
-        self, agent_id: str, caller: Principal | None
+        self, agent_id: str, caller: Principal | None, user_id: str | None = None
     ) -> CallerWiring | None:
         slots = self.slots(agent_id)
-        if slots is None:
+        owner = self.drafts.get(agent_id, user_id)
+        if slots is None or (user_id is not None and owner != user_id):
             return None
         bound = self.bindings(agent_id)
         default = None if caller is None else self.defaults.get(caller.name)
@@ -1288,6 +1292,39 @@ def test_another_users_default_does_not_run_your_agent(
         f"shipped with the instance. Run: {BIND_BOTH} (a binding applies to "
         "every user of this instance)"
     )
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "found"),
+    [
+        (ADAM, None, True),
+        (ADMIN, None, True),
+        (EVE, None, False),
+        # adam's own account: the draft is adam's, not sa:ci-nightly's.
+        (ADAM_SA, ["agents:run"], False),
+    ],
+)
+def test_the_guard_finds_only_a_draft_the_caller_may_see(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    principal: Principal,
+    scopes: list[str] | None,
+    found: bool,
+) -> None:
+    """The guard reads the agent with the caller's scoped user id, as agno's
+    run route does: another caller's draft passes to agno (which answers 404)
+    rather than a 409 that names its slots."""
+    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
+    bindings.drafts["holds-draft"] = "adam"
+    _call_as(client, callers, principal, scopes)
+
+    resp = client.post("/agents/holds-draft/runs", data={"message": "hi"})
+
+    if found:
+        assert (resp.status_code, resp.json()["error_id"]) == (409, "profile_unbound")
+    else:
+        assert resp.json() == {"ran": "holds-draft"}
 
 
 def test_scheduled_runs_need_every_slot_bound(
