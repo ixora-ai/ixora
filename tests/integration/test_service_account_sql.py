@@ -91,7 +91,6 @@ def test_absent_tables_have_no_rows(
     with bound_engine.begin() as conn:
         assert sa.owner(conn, "ci") is None
         assert sa.held_by_other(conn, "ci", "bob") is False
-        assert sa.unrevoked(conn, "bob") == []
         assert sa.active_counts(conn) == {}
         assert sa.revoke_owned(conn, "bob") == []
         assert sa.schedule_owners(conn, "bob") == []
@@ -166,17 +165,12 @@ def test_revoke_owned_returns_what_it_revoked(
     before = int(time.time())
 
     with bound_engine.begin() as conn:
-        assert [a.name for a in sa.unrevoked(conn, "bob")] == ["reader", "writer"]
         assert sa.active_counts(conn) == {"bob": 2, "carol": 1}
-        some = sa.revoke_owned(conn, "bob", ids=[wide.id])
-        none = sa.revoke_owned(conn, "bob", ids=[])
+        revoked = sa.revoke_owned(conn, "bob")
     with bound_engine.begin() as conn:
-        rest = sa.revoke_owned(conn, "bob")
         again = sa.revoke_owned(conn, "bob")
 
-    assert some == [("writer", wide.token_hash)]
-    assert none == []
-    assert rest == [("reader", keep.token_hash)]
+    assert revoked == [("reader", keep.token_hash), ("writer", wide.token_hash)]
     assert again == []
     stored = agno_db.get_service_account(wide.id)
     assert stored is not None and stored["revoked_at"] >= before  # epoch seconds
@@ -192,7 +186,6 @@ def test_expired_accounts_are_not_counted(
         row = sa.owner(conn, "old")
         assert row is not None and row.expired()
         assert sa.active_counts(conn) == {}
-        assert [a.name for a in sa.unrevoked(conn, "bob")] == ["old"]
 
 
 def test_schedule_owners_cover_the_person_and_their_accounts(

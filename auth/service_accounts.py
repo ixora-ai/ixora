@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -64,19 +64,6 @@ class Owner:
 
     def expired(self) -> bool:
         return self.expires_at is not None and self.expires_at <= time.time()
-
-
-@dataclass(frozen=True)
-class Account:
-    """An unrevoked service account."""
-
-    id: str
-    name: str
-    scopes: list[str]
-    expires_at: int | None
-
-    def active(self) -> bool:
-        return self.expires_at is None or self.expires_at > time.time()
 
 
 def _existing(conn: Connection, schema: str, table: str) -> str | None:
@@ -145,21 +132,6 @@ def held_by_other(conn: Connection, name: str, owner_name: str) -> bool:
     )
 
 
-def unrevoked(conn: Connection, owner_name: str) -> list[Account]:
-    """``owner_name``'s unrevoked accounts, expired ones included, by name."""
-    table = _accounts_table(conn)
-    if table is None:
-        return []
-    rows = conn.execute(
-        text(
-            f"SELECT id, name, scopes, expires_at FROM {table} "
-            "WHERE user_id = :owner AND revoked_at IS NULL ORDER BY name"
-        ),
-        {"owner": owner_name},
-    )
-    return [Account(*row) for row in rows]
-
-
 def active_counts(conn: Connection) -> dict[str, int]:
     """The number of unrevoked, unexpired accounts per owner name."""
     table = _accounts_table(conn)
@@ -176,26 +148,23 @@ def active_counts(conn: Connection) -> dict[str, int]:
     return {owner_name: count for owner_name, count in rows}
 
 
-def revoke_owned(
-    conn: Connection, owner_name: str, *, ids: Sequence[str] | None = None
-) -> list[tuple[str, str]]:
-    """Revoke ``owner_name``'s unrevoked accounts (only those in ``ids`` when
-    given); returns each revoked account's ``(name, token_hash)``.
+def revoke_owned(conn: Connection, owner_name: str) -> list[tuple[str, str]]:
+    """Revoke ``owner_name``'s unrevoked accounts; returns each revoked
+    account's ``(name, token_hash)``.
 
     The caller evicts each hash from agno's verifier cache
     (``app.state.service_account_verifier.invalidate``).
     """
     table = _accounts_table(conn)
-    if table is None or (ids is not None and not ids):
+    if table is None:
         return []
-    only = "" if ids is None else " AND id = ANY(:ids)"
     rows = conn.execute(
         text(
             f"UPDATE {table} SET revoked_at = :now "
-            f"WHERE user_id = :owner AND revoked_at IS NULL{only} "
+            "WHERE user_id = :owner AND revoked_at IS NULL "
             "RETURNING name, token_hash"
         ),
-        {"now": int(time.time()), "owner": owner_name, "ids": list(ids or [])},
+        {"now": int(time.time()), "owner": owner_name},
     )
     return sorted((name, token_hash) for name, token_hash in rows)
 
