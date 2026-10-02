@@ -124,7 +124,7 @@ class TestSessionOwnership:
 class TestAdminScopeCoupling:
     """``is_admin`` above is ``caller_is_admin(request)`` on the real routes, and
     that reads the ``admin_scope`` agno's AuthMiddleware stamps (the configured
-    ``AuthorizationConfig.admin_scope``) and the caller's scopes."""
+    ``Authorization.admin_scope``) and the caller's scopes."""
 
     @staticmethod
     def _request(**state) -> Request:

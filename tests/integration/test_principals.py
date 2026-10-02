@@ -708,7 +708,7 @@ def stack(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[SimpleNamespace]:
-    from app.factory import authorization_config
+    from app.factory import authorization
     from vault.keyring import create_key_file
 
     create_key_file(tmp_path / "vault.key")
@@ -737,8 +737,9 @@ def stack(
     app.add_middleware(caller.CallerMiddleware)
     app.add_middleware(
         AuthMiddleware,
+        user_isolation=True,  # AgentOS adds this flag itself; a hand-built one must
         **build_jwt_middleware_kwargs(
-            authorization_config(),
+            authorization().authorization_config(),
             authorization=True,
             service_account_verifier=verifier,
             excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],

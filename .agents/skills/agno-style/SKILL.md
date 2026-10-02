@@ -14,7 +14,7 @@ Read the installed package: it is the pinned version. Docs, memory and a newer a
 ```bash
 AGNO=$(uv run python -c "import agno, pathlib; print(pathlib.Path(agno.__file__).parent)")
 uv run python -c "import importlib.metadata as m; print(m.version('agno'))"
-rg --no-ignore -n "class AuthorizationConfig|def get_model\b" "$AGNO"
+rg --no-ignore -n "class Authorization\b|def get_model\b" "$AGNO"
 ```
 
 `rg` skips the package without `--no-ignore`: uv writes a `.gitignore` of `*` into `.venv`.
@@ -24,7 +24,7 @@ Then find where Ixora already wires that part of agno, and extend it:
 | Concern | agno API | Ixora wiring |
 |---|---|---|
 | App assembly | `AgentOS` (`base_app`, `lifespan`, `registry`, `mcp=MCPConfig`, `scheduler`, `tracing`) | `app/factory.py:create_agent_os`, entry points `app/main.py`, `app/multi_main.py` |
-| Auth | `AuthorizationConfig`, `AuthMiddleware` (JWT, scopes, `user_isolation`), service accounts | `app/factory.py:authorization_config`, `auth/caller.py`, `auth/scopes.py`, `auth/issuer.py` |
+| Auth | `Authorization` (verification keys, audience, admin scope), `AgentOS(user_isolation=)`, `AuthMiddleware` (JWT, scopes), service accounts | `app/factory.py:authorization`, `auth/caller.py`, `auth/scopes.py`, `auth/issuer.py` |
 | Databases | `PostgresDb`, `MigrationManager` | `db/session.py:get_postgres_db`, `db/migrate.py` |
 | Knowledge | `Knowledge`, `PgVector` | `knowledge/factory.py:create_knowledge` |
 | Learning | `LearningMachine` (`agno.learn`) | `learning/factory.py:get_learning` |

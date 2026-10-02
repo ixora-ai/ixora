@@ -163,7 +163,7 @@ def signing_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
 
 
 def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
-    from app.factory import authorization_config
+    from app.factory import authorization
     from auth.caller import CallerMiddleware
     from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
 
@@ -172,8 +172,11 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
     app.add_middleware(CallerMiddleware)
     app.add_middleware(
         AuthMiddleware,
+        # AgentOS adds the top-level ``user_isolation`` flag itself; a
+        # hand-built middleware must pass it.
+        user_isolation=True,
         **build_jwt_middleware_kwargs(
-            authorization_config(),
+            authorization().authorization_config(),
             authorization=True,
             service_account_verifier=verifier,
             excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],

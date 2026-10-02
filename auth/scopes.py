@@ -9,7 +9,7 @@ Every route has exactly one policy, looked up in this order:
 1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
    description and ``/info`` included): no caller;
 2. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
-   the scopes, since agno's ``AuthorizationConfig`` takes no extra mappings;
+   the scopes, since agno's ``Authorization`` takes no extra mappings;
 3. **agno** (agno's default map and the A2A interface's): agno's
    ``AuthMiddleware`` checked them;
 4. **any caller** (:data:`ANY_CALLER`): authenticated, no scope;

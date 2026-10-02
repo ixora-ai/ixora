@@ -12,8 +12,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from agno.os import AgentOS
-from agno.os.config import AuthorizationConfig, MCPConfig
+from agno.os import AgentOS, Authorization
+from agno.os.config import MCPConfig
 from agno.os.settings import AgnoAPISettings
 from agno.utils.log import (
     set_log_level_to_debug,
@@ -261,20 +261,20 @@ def ixora_base_app() -> FastAPI:
     return base_app
 
 
-def authorization_config() -> AuthorizationConfig:
-    """agno's JWT settings in token mode: HS256 keys derived from the vault
-    keyring, ixora's audience, agno's own admin scope, per-user isolation, and
-    ixora's public routes."""
+def authorization() -> Authorization:
+    """agno's authorization object in token mode: HS256 keys derived from the
+    vault keyring, ixora's audience, agno's own admin scope, and ixora's public
+    routes. It verifies tokens and enforces agno's route scopes; it declares no
+    roles, so agno mounts no ``/authz`` routes and creates no tables."""
     from auth import issuer
     from auth.scopes import ADMIN_SCOPE, PUBLIC_PATHS
 
-    return AuthorizationConfig(
+    return Authorization(
         verification_keys=issuer.signing_keys(),
         algorithm=issuer.ALGORITHM,
         verify_audience=True,
         audience=issuer.audience(),
         admin_scope=ADMIN_SCOPE,
-        user_isolation=True,
         excluded_route_paths=list(PUBLIC_PATHS),
     )
 
@@ -388,10 +388,13 @@ def create_agent_os(
     # Token mode: agno's AuthMiddleware verifies the access JWTs ixora issues
     # (and service-account tokens), enforces agno's route scopes, and isolates
     # each user's data; ixora's CallerMiddleware, inside it, does the rest
-    # (auth.caller). OS_SECURITY_KEY never applies.
+    # (auth.caller). OS_SECURITY_KEY never applies. ``user_isolation`` is what
+    # makes agno's ownership gates (``get_scoped_user_id``) scope a caller's
+    # data and refuse another's; without it they return early for everyone.
+    # None mode has no sign-in and one local admin, so it sets neither.
     if settings.auth.mode == "token":
-        kwargs["authorization"] = True
-        kwargs["authorization_config"] = authorization_config()
+        kwargs["authorization"] = authorization()
+        kwargs["user_isolation"] = True
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]

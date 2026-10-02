@@ -140,6 +140,19 @@ def test_token_mode_wires_agnos_auth_outside_ixoras(
     assert "/mcp/server-card" in auth.kwargs["excluded_route_paths"]
 
 
+def test_token_mode_boots_without_an_agno_warning(
+    build: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AgentOS warns at construction about a deprecated spelling (such as
+    ``authorization_config=``) or an unenforced isolation flag."""
+    warnings: list[str] = []
+    monkeypatch.setattr("agno.os.app.log_warning", warnings.append)
+
+    build()
+
+    assert warnings == []
+
+
 def test_none_mode_installs_no_agno_auth(
     build: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -149,6 +162,9 @@ def test_none_mode_installs_no_agno_auth(
     names = [m.cls.__name__ for m in build().user_middleware]
 
     assert "AuthMiddleware" not in names
+    # ``user_isolation`` without authorization would add this one, which
+    # scopes data by a self-asserted ``user_id``.
+    assert "NoAuthIdentityMiddleware" not in names
     assert "CallerMiddleware" in names
 
 

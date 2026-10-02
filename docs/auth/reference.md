@@ -284,7 +284,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `toolkits/` | External MCP toolkits, whose header values the vault seals as `toolkit.header`. |
 | `app/_instance_secrets.py` | Exports `instance.env` secrets into `os.environ` before any settings module loads. |
 | `app/_boot.py` | Boot under an advisory lock: migrate, vault check, auth bootstrap, skill seeding. |
-| `app/factory.py` | `create_agent_os` and `authorization_config()`: agno's JWT verification keys, audience, admin scope, user isolation and public paths. |
+| `app/factory.py` | `create_agent_os` and `authorization()`: agno's `Authorization` object (JWT verification keys, audience, admin scope and public paths), with `user_isolation=True` set on `AgentOS` in token mode only. |
 
 ## Related pages
 

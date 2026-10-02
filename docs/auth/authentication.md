@@ -254,7 +254,7 @@ Every route has exactly one policy, looked up in this order
    `/health`, `/info`, `/docs`, `/redoc`, `/openapi.json`,
    `/docs/oauth2-redirect`, and the MCP server card path.
 2. **ixora** (`IXORA_SCOPE_MAPPINGS`). `CallerMiddleware` checks these scopes,
-   because agno's `AuthorizationConfig` takes no extra mappings. It covers
+   because agno's `Authorization` takes no extra mappings. It covers
    connections, bindings, the model override, versions, manifests, toolsets,
    skills, toolkits, model providers and the catalog writes, the vault, users,
    and agno routes that agno's own map leaves out:
