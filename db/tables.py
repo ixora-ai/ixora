@@ -438,6 +438,8 @@ SYNC_STEPS = 2
 # The advisory lock a sync holds ("ixora.db"): of two processes that find the
 # fingerprint stale at once, one syncs and the other then finds it current. Not
 # app._boot's lock: the boot holds that on another connection while it syncs.
+# ``db.migrate.ensure_authz_tables`` holds it too, while it creates agno's
+# authorization and service-accounts tables.
 SYNC_LOCK_KEY = 0x69786F72612E6462
 
 # One step of a sync: the line it logs, and its statements.

@@ -186,14 +186,28 @@ def test_authz_tables_come_before_the_ixora_schema(
     assert patched.calls[-2:] == [("authz", {}), ("ixora", {})]
 
 
-def test_ensure_authz_tables_touches_each_table(
+def test_ensure_authz_tables_touches_each_table_under_the_sync_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Two processes booting against one fresh database would both create
+    them; the lock is held around every call."""
+    from contextlib import contextmanager
+
     from db.migrate import ensure_authz_tables
+    from db.tables import SYNC_LOCK_KEY
 
     class Db:
         def __init__(self) -> None:
             self.calls: list[tuple[str, object]] = []
+            self.db_engine = self
+
+        @contextmanager
+        def begin(self) -> Any:
+            yield self
+            self.calls.append(("commit", {}))
+
+        def execute(self, statement: Any) -> None:
+            self.calls.append(("lock", statement.compile().params))
 
         def __getattr__(self, name: str) -> object:
             return lambda *args, **kwargs: self.calls.append((name, kwargs))
@@ -201,7 +215,9 @@ def test_ensure_authz_tables_touches_each_table(
     db = Db()
     ensure_authz_tables(db)  # type: ignore[arg-type]
 
-    assert db.calls == [
+    [(_, params)] = [call for call in db.calls if call[0] == "lock"]
+    assert list(params.values()) == [SYNC_LOCK_KEY]
+    assert db.calls[1:] == [
         ("authz_name_is_role", {}),
         ("list_authz_role_meta", {}),
         ("count_authz_users", {}),
@@ -211,6 +227,7 @@ def test_ensure_authz_tables_touches_each_table(
             "_get_table",
             {"table_type": "service_accounts", "create_table_if_not_found": True},
         ),
+        ("commit", {}),
     ]
 
 

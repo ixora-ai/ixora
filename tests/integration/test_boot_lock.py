@@ -4,7 +4,9 @@ auth setup and builtin-skill seeding.
 
 The first case runs stand-in steps that record whether two boots ever overlap.
 The second runs the real ``ixora`` table DDL and skill seeding concurrently
-from a dropped schema, the race the lock exists for.
+from a dropped schema, the race the lock exists for. The third creates agno's
+authorization tables concurrently, as two instance-secrets exports do before
+either boot takes the lock.
 """
 
 from __future__ import annotations
@@ -14,9 +16,10 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 import app._boot as boot_module
@@ -100,3 +103,25 @@ def test_concurrent_boots_create_the_tables_and_seed_once(
     assert tables > 0
     assert seeded
     assert all(count == 1 for _, count in seeded)
+
+
+def test_concurrent_boots_create_agnos_auth_tables_once(test_engine: Engine) -> None:
+    """The instance-secrets export creates them at import, before the boot
+    lock: two processes on one fresh database would both CREATE them."""
+    from agno.db.postgres import PostgresDb
+
+    from db.migrate import ensure_authz_tables
+
+    schema = f"authz_race_{uuid4().hex[:8]}"
+    try:
+        _twice_at_once(
+            lambda: ensure_authz_tables(
+                PostgresDb(db_engine=test_engine, db_schema=schema)
+            )
+        )
+        tables = set(inspect(test_engine).get_table_names(schema=schema))
+        assert "agno_authz_decisions" in tables
+        assert "agno_service_accounts" in tables
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))

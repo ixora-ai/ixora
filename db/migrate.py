@@ -47,11 +47,16 @@ from agno.db.migrations.manager import MigrationManager
 from agno.db.postgres import PostgresDb
 from agno.utils.log import log_info
 from agno.vectordb.pgvector import PgVector
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 from db.engine import get_engine
 from db.session import get_postgres_db
-from db.tables import ensure_ixora_tables, ixora_schema_drift, sync_ixora_tables
+from db.tables import (
+    SYNC_LOCK_KEY,
+    ensure_ixora_tables,
+    ixora_schema_drift,
+    sync_ixora_tables,
+)
 
 
 def migrate_databases() -> None:
@@ -98,14 +103,22 @@ def ensure_authz_tables(db: PostgresDb | None = None) -> None:
     agno creates the service-accounts table in its lifespan, which
     ``app.multi_main`` never runs (Starlette skips a mounted app's lifespan),
     and ixora's mint inserts into it directly (``auth.service_accounts``).
+
+    The calls run under :data:`~db.tables.SYNC_LOCK_KEY`: two processes booting
+    against one fresh database would both create these tables, and agno
+    re-raises the loser's ``DuplicateTable``. The instance-secrets export runs
+    this before ``app._boot`` takes its own lock, which :func:`migrate_databases`
+    then holds on another connection, so it is not that lock.
     """
     db = db or get_postgres_db()
-    db.authz_name_is_role("_")  # policy and grouping
-    db.list_authz_role_meta()
-    db.count_authz_users()
-    db.count_authz_audit_events()
-    db.count_authz_audit_events(decisions=True)
-    db._get_table(table_type="service_accounts", create_table_if_not_found=True)
+    with db.db_engine.begin() as conn:
+        conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
+        db.authz_name_is_role("_")  # policy and grouping
+        db.list_authz_role_meta()
+        db.count_authz_users()
+        db.count_authz_audit_events()
+        db.count_authz_audit_events(decisions=True)
+        db._get_table(table_type="service_accounts", create_table_if_not_found=True)
 
 
 async def _migrate_databases() -> None:
