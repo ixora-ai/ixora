@@ -57,7 +57,7 @@ Each instance:
 | `deployment_config` | yes | | Pack selection file (see [deployment.md](deployment.md)) |
 | `app_config` | no | `app/config/app.yaml` | UI quick prompts |
 | `tracing` | no | `true` | agno tracing |
-| `enable_mcp_server` | no | `true` | agno's MCP server at `<mount>/mcp` |
+| `enable_mcp_server` | no | `true` | agno's MCP server at `<mount>/mcp`, named `ixora-<name>` (see [architecture.md](architecture.md#mcp-server)) |
 | `a2a_interface` | no | `false` | agno's A2A interface |
 
 `app/instances.py` refuses a missing file, a duplicate `id` or `mount_path`, an empty required field, and a `default_instance` that names no instance. The boot then stops.

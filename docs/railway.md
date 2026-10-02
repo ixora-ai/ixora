@@ -117,6 +117,8 @@ railway logs --service ixora --lines 100             # --build for build logs
 
 A changed Railway variable needs a new deployment (`redeploy`, `up` or the script); `restart` keeps the variables the deployment started with.
 
+Back up the database before deploying a build that moves roles into agno's role store: its first boot drops `ixora.principals.role`, so the previous image cannot boot against the migrated database. The overlap, the migration and the checks after it are in the [release note](release-notes/roles-audit-mcp.md#upgrade-a-running-instance).
+
 ## Auto-deploy from `main`
 
 Railway's GitHub trigger deploys `ixora` on every push to a branch, from the repo's `Dockerfile`, with the same variables, start command and volume. **Connect it only once v1 is on `main`**: before that, `main` builds the preview API against the v1 database.

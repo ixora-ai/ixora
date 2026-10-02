@@ -110,12 +110,12 @@ Redaction is a safety net, not a guarantee: a password in free text, with no syn
 1. agno's `MigrationManager` over the main database.
 2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
 3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
-4. agno's six authorization tables in the main database (`db/migrate.py:ensure_authz_tables()`): `ai.agno_authz_policy`, `_grouping`, `_roles`, `_users`, `_audit` and `_decisions`. agno creates them on first use, not with its other tables, and the `ixora` sync below writes to two of them.
+4. agno's six authorization tables in the main database (`db/migrate.py:ensure_authz_tables()`): `ai.agno_authz_policy`, `_grouping`, `_roles`, `_users`, `_audit` and `_decisions`. agno creates them on first use, not with its other tables, and the `ixora` sync below writes to two of them. The same call runs first when instance secrets are exported (`vault/env.py`), because that export is the boot's first `ixora` sync.
 5. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
 
 Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 to 5 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
-The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`) and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
+The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`), resync role-bound service accounts, and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
 
 If boot fails with `ScheduleDuplicateNamesError`, agno 3.0 cannot build its per-owner unique schedule-name index over existing duplicates. Find them, fix them with `ixora schedules update` or `ixora schedules delete` (a gated command group: `ixora features enable schedules`), and restart:
 
@@ -173,15 +173,18 @@ The first admin: a stack installed by the ixora CLI registers the admin's bootst
 Middleware, outermost first:
 
 ```text
-MCPRouting → TrailingSlash → agno AuthMiddleware → CORS → CallerMiddleware
-  → KnowledgeUrlGuard → DefinitionGuard → RunGuard → routes
+UnreachedRecorder → MCPRouting → TrailingSlash → agno AuthMiddleware → CORS
+  → CallerMiddleware → KnowledgeUrlGuard → DefinitionGuard → RunGuard → routes
 ```
 
+- `UnreachedRecorder` (`auth/decisions.py`) sits outside agno's auth and records the `401`s and `403`s agno answers for service-account tokens and the scheduler.
 - agno's `AuthMiddleware` verifies the credential and checks agno's route scopes.
-- `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), re-checks a scheduled run's owner, and writes each request's row of agno's decision trail (`auth/decisions.py`; `UnreachedRecorder`, outside agno's auth, writes the `401`s and `403`s agno answers for service accounts and the scheduler).
+- `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), re-checks a scheduled run's owner, and writes each request's row of agno's decision trail (`auth/decisions.py`).
 - `restore_cors` moves CORS outermost when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
 - `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`).
 - Under `app/multi_main.py`, the caller middleware and the guards sit on each mounted instance. The parent app keeps only CORS; its `/instances` needs a person's access token.
+
+agno's audit trail is on in token mode: the change trail of role and assignment changes and the decision trail of each authenticated request, both in `ai.agno_authz_*` and readable by admins only (`ixora audit`). The decision trail is pruned past `IXORA_AUDIT_RETENTION_DAYS`. See [auth/README.md → Audit trail](../auth/README.md#audit-trail).
 
 IBM i credentials are not part of authentication. A principal stores connections (`ixora connections add`: host, user profile, password in the vault, pinned TLS certificate) and binds them to agents' profile slots (`ixora agents bind`). A principal's default connection (their first, or the one set with `ixora connections default <name>`) fills unbound slots of code-defined agents and of agents they applied, for them only, and any slot whose binding allows override. Refusals:
 
@@ -203,11 +206,20 @@ curl -s -X POST http://localhost:8000/auth/token -H "Authorization: Bearer $IXP_
 curl -s http://localhost:8000/agents -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
+### MCP server
+
+Each AgentOS instance serves MCP over streamable HTTP at `<mount>/mcp` (`app/factory.py` builds the `MCPConfig`). An `app.multi_main` instance can turn it off with `enable_mcp_server: false` ([instances.md](instances.md)).
+
+- **Tools.** 12: agno's eight built-ins (`default_tools=True`: `get_agentos_config`, `run_agent`, `run_team`, `run_workflow`, `continue_run`, `cancel_run`, `get_sessions`, `get_session_runs`) and four async tools from `app/mcp_async/` (`run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`) for clients that time out a long call. The async tools carry MCP annotations: the kickoffs are not read-only, the polls are.
+- **Name and instructions.** The server is named `ixora`, or `ixora-<name>` for an instance with another name, so a client can tell instances apart. `MCP_INSTRUCTIONS` is sent in the initialize response. `GET <mount>/mcp/server-card` is public and shows the name (`title`).
+- **Auth.** The same bearer-token check as every route, on any `Host` header. In token mode no setting restricts hosts. Each tool checks the scope and ownership of the REST route it stands for.
+- **Clients.** `ixora mcp add <client> --role <role>` mints a role-bound service account and prints the client's configuration ([auth/operations.md](auth/operations.md#connect-an-mcp-client)).
+
 ## Entry points
 
 | Entry point | Purpose |
 |---|---|
-| `app/main.py` | The AgentOS API. Loads `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) through `app/factory.py`. Starts the Mapepire pool sweeper and, with `IXORA_SCHEDULER=true`, the schedule poller |
+| `app/main.py` | The AgentOS API. Loads `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) through `app/factory.py`. Starts the Mapepire pool sweeper, in token mode the daily prune of the decision trail, and, with `IXORA_SCHEDULER=true`, the schedule poller |
 | `app/multi_main.py` | Several AgentOS apps under one server. See [instances.md](instances.md) |
 | `app/packs/` | The component registry: packs of agents, teams, workflows and knowledge. See [deployment.md](deployment.md) |
 | `app/config/app.yaml` | Quick-prompt suggestions shown in the UI |
@@ -231,7 +243,7 @@ ixora/
 │   ├── packs/              Component registry (catalog/ holds the packs)
 │   ├── manifest/           Manifest v2: compile, apply, diff, checks
 │   └── config/             app.yaml, instances.yaml, deployments/
-├── auth/                   Principals, sign-in, access JWTs, caller middleware
+├── auth/                   Principals, sign-in, access JWTs, roles, caller middleware, audit
 ├── vault/                  AES-256-GCM secrets, key file, audit
 ├── connections/            Stored IBM i connections and exploration
 ├── providers/              Model providers: store, routes, probe, key refresh

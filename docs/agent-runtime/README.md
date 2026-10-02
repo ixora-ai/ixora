@@ -19,9 +19,10 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 
 | Term | Meaning | Stored in |
 |---|---|---|
-| principal | A person who signs in, with role `admin` or `member` | `ixora.principals` |
+| principal | A person who signs in, with one role | `ixora.principals`; the role in agno's role store |
+| role | A named list of allow-only scopes. `admin` (locked) and `member` ship; admins create others. Edits apply on the next request | agno `ai.agno_authz_*` |
 | sign-in key | `ixp_…`, shown once, stored as SHA-256. Exchanged at `POST /auth/token` for a 15-minute access JWT | `ixora.sign_in_keys` |
-| service account | An agno machine identity (`agno_pat_…`), minted by a principal with scopes that principal holds. It runs as `sa:<name>` (its own sessions and traces) and acts for its owner on IBM i | agno `agno_service_accounts` |
+| service account | An agno machine identity (`agno_pat_…`), minted by a principal, holding a role that principal's own role covers. It runs as `sa:<name>` (its own sessions and traces) and acts for its owner on IBM i | agno `agno_service_accounts` |
 | owner | The principal (or `sa:<name>`) that first applied a stored agent: agno's `components.user_id`. Only the owner or an admin changes the agent. Code agents have no owner | agno `components` |
 | connection | One IBM i system, user profile, stored password, JDBC options and pinned certificate, owned by a principal | `ixora.connections`; password in `ixora.vault_secrets` |
 | default connection | At most one per principal, never shared. It runs that principal's own agents (versions they applied) and code-defined agents, on slots no binding fills, and any agent's slot whose binding allows override. A principal's first connection becomes it | `ixora.connections.is_default` |
@@ -186,7 +187,10 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 | `ixora agents pending \| continue` | Paused runs awaiting approval, and approving them |
 | `ixora login \| logout \| whoami \| ui` | Sign in (password or one-time code), sign out, show who you are, open the UI signed in |
 | `ixora users list \| invite \| role \| disable \| enable \| reset \| remove` | The people who sign in (admin). `remove` deletes a user and all their data for good |
+| `ixora roles list \| show \| create \| edit \| delete \| reset \| scopes` | Roles: who holds what, and what each grants (writes are admin-only) |
 | `ixora sa create \| role \| list \| revoke \| rotate` | Service accounts for CI and products. Each holds a role (`ixora roles`); a per-agent role holds scopes like `agents:<id>:run` |
+| `ixora mcp add <client> --role <role>` | Mint a role-bound service account and print the configuration for an MCP client |
+| `ixora audit [changes \| decisions]` | agno's audit trails: role and assignment changes, and every authenticated request (admin) |
 | `ixora secrets set \| list \| remove` | Instance secrets such as integration keys (admin; applied at restart). Model provider settings are refused |
 | `ixora models list \| add \| remove` | The model catalog. `add` and `remove` are admin-only and apply at once |
 | `ixora models default [<provider:id>] [--clear]` | Show, set or clear the default model (setting and clearing are admin-only). Agents on the default use a change on their next request |
