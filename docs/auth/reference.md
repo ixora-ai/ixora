@@ -45,6 +45,15 @@ The four writes refuse a service account (`403 people_only`). A role's scopes ar
 
 Mounted in token mode. Every `GET /authz/*` needs `agent_os:admin`. Every other method on `/authz` and `/authz/*` gets `403 authz_read_only`: roles and role assignments change through ixora's routes only. Roles show there as slugs (`role:member`).
 
+The audit trail is read here, by admins only (a member, or a member-role service account, gets `403 insufficient_scope`):
+
+| Route | Returns |
+|---|---|
+| `GET /authz/audit` | The change trail, newest first: `{"data": [{"created_at", "actor", "action", "target", "before", "after"}], "meta": {"page", "limit", "total_pages", "total_count", "search_time_ms"}}`. |
+| `GET /authz/decisions` | The decision trail, newest first: `{"data": [{"created_at", "actor", "action", "target", "metadata": {"required", "token", "scopes"}}], "meta": {…}}`. |
+
+Both take `limit` (1 to 1000, default 100), `page` (from 1), `search` (case-insensitive substring of actor, action and target, up to 200 characters; `%` and `_` match literally), `sort_by` (`created_at`, `actor`, `action` or `target`) and `sort_order` (`asc` or `desc`, default `desc`). `created_at` is epoch seconds and rows carry no id, so rows within one second can move between pages. There is no date filter. Reading the decision trail writes a row for the read itself. Under `IXORA_AUTH=none` the routes are not mounted (`404`). What the rows hold: [auth/README.md → Audit trail](../../auth/README.md#audit-trail).
+
 ### Service accounts (`auth/sa_router.py`, and agno routes)
 
 | Route | Scope | Notes |
@@ -141,6 +150,7 @@ Global flags on every AgentOS command:
 | `ixora roles list \| show [name]` | `GET /auth/roles`, `GET /auth/roles/{name}` | any caller |
 | `ixora roles create <name> --scope …` \| `edit [name]` \| `delete [name]` \| `reset [name]` | `POST`, `PATCH`, `DELETE /auth/roles…`, `POST /auth/roles/{name}:reset` | admin |
 | `ixora roles scopes [--role <name>]` | `GET /auth/scopes` | any caller |
+| `ixora audit [changes] [--limit] [--page] [--search] [--since]`, `ixora audit decisions …` | `GET /authz/audit`, `GET /authz/decisions` | admin |
 | `ixora service-accounts create [name] --role <role> [--allow-privileged] [--expires-in-days\|--never-expires]` (alias `sa`) | `POST /auth/service-accounts` | people |
 | `ixora sa role [name] [role] [--allow-privileged]` | `PATCH /auth/service-accounts/{name}` | owner; admins any |
 | `ixora sa list [--all] [--mine]` | `GET /auth/service-accounts` | own accounts; admins see every owner's |
@@ -193,6 +203,7 @@ Run these inside the API container, which has the database settings and `IXORA_V
 | `IXORA_AUTH` | `token` | `token`: every non-public request needs an access JWT or a service-account token. `none`: local development only; every request runs as the built-in admin `local`. |
 | `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters, case-insensitive) of the bootstrap `ixp_` key, registered at boot as principal `admin`'s bootstrap key with no expiry. An empty string counts as unset. |
 | `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token`, `/auth/logout`. In memory, per process. |
+| `IXORA_AUDIT_RETENTION_DAYS` | `30` | Days (1 to 3650) a row of the decision trail is kept. Pruned at startup and then daily; the change trail is kept. |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Read by uvicorn. Proxy addresses trusted for the client IP; set it behind a proxy so the rate limit sees real clients. |
 | `IXORA_SYSTEM_ID` | unset | JWT audience `ixora:<id>`, else `ixora:default`. Also suffixes built-in agent ids. |
 | `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | The vault keyring file. JWT signing keys are derived from it. |
@@ -248,8 +259,9 @@ Source: `db/tables.py`, except `ai.agno_service_accounts` and the `ai.agno_authz
 | `ixora.role_templates` | `role` PK (`admin`, `member`), `version` (the shipped template version last applied), `applied_at`. |
 | `ixora.service_account_roles` | `account_id` PK (an `agno_service_accounts` id; no FK), `role` (the role's name), `updated_at`. An account without a row was minted before roles. |
 | `ai.agno_authz_policy`, `ai.agno_authz_grouping`, `ai.agno_authz_roles` | agno-owned role store: each role's scopes as `(resource, action, effect)`, who holds which role (`subject` = principal name, `role` = `role:<name>`), each role's name, description and default flag. |
-| `ai.agno_authz_audit` | agno-owned change trail: `actor`, `action` (`role.set_scopes`, `user.assigned`, …), `target`, `before`, `after`, `created_at` (epoch seconds). |
-| `ai.agno_authz_users`, `ai.agno_authz_decisions` | agno-owned: its user directory (unused) and decision trail. |
+| `ai.agno_authz_audit` | agno-owned change trail: `actor`, `action` (`role.set_scopes`, `user.assigned`, …), `target`, `before`, `after`, `created_at` (epoch seconds). Kept. |
+| `ai.agno_authz_decisions` | agno-owned decision trail: `event_id`, `created_at` (epoch seconds, indexed), `actor`, `action` (`access.allowed`, `access.denied`), `target` (`METHOD /path`, with ` (<reason>)` on a denial), `token_ref`, `required` and `scopes` (JSON; `scopes` is NULL on an allowed row). Pruned past `IXORA_AUDIT_RETENTION_DAYS`. |
+| `ai.agno_authz_users` | agno-owned user directory (unused). |
 | `ixora.sign_in_keys` | `principal_id` FK, `kind` CHECK `bootstrap`\|`cli`\|`browser`, `label`, `prefix`, `token_hash` unique, `expires_at`, `last_used_at`, `revoked_at`. |
 | `ixora.one_time_codes` | `principal_id` FK, `purpose` CHECK `invite`\|`reset`\|`login`, `code_hash` unique, `created_by`, `expires_at` not null, `used_at`. |
 | `ai.agno_service_accounts` | agno-owned. `user_id` is the owner's principal name, `scopes` JSONB, times in epoch seconds, `revoked_at`. |

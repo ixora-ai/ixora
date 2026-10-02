@@ -143,7 +143,7 @@ downstream (schedules, approvals) read them.
 | Password | PBKDF2-HMAC-SHA256, 600,000 iterations, 12 to 1024 characters | until reset | `POST /auth/login` |
 | Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days; from a login link: no later than its parent key | `POST /auth/token`, `POST /auth/logout` |
 | One-time code | `ixc_` + the same body and checksum | invite 72 h, reset 24 h (1 to 720 h per call); login link 60 s | `POST /auth/login` |
-| Access JWT | HS256; claims `sub`, `scopes` (`["agent_os:admin"]` for an admin, else empty), `role` (the role's name), `sid`, `aud`, `iat`, `exp` | 15 minutes | every other route |
+| Access JWT | HS256; claims `sub`, `scopes` (`["agent_os:admin"]` for an admin, else empty), `role` (the role's name), `sid`, `jti` (`<sid>.<12 hex>`), `aud`, `iat`, `exp` | 15 minutes | every other route |
 | Service-account token | agno's `agno_pat_…`, minted at `POST /auth/service-accounts` holding a role | 90 days by default; an admin's 1 to 3650 days, or never; a member's at most 90 days | every other route |
 
 - Only the SHA-256 of a sign-in key or code is stored. A new one is returned
@@ -460,12 +460,68 @@ reset or removal revokes are in that row's `detail`. The rows outlive the
 users they name. `python -m vault rotate` records `container-exec` in the
 vault audit.
 
-Role and assignment changes are on agno's change trail
-(`ai.agno_authz_audit`), written by agno's role store with the actor: the
-caller's agno `user_id`, `boot`, `container-exec`, or `migration` (the move of
-`principals.role` into the store). A service account's role, at mint and at
-each role set, is there too (`service_account.assigned`, target
-`sa:<name>`); a role set that changes nothing writes no row.
+### agno's audit trail
+
+agno's audit trail is on in token mode: `app.factory.authorization()` passes
+`audit=audit_sink()` (`auth/audit.py`, an `IxoraAuditSink` on the main
+database), which also has AgentOS serve the admin-only reads below. It has two
+tables, in the main database, and both outlive the processes that write them.
+
+**Change trail** (`ai.agno_authz_audit`): who changed which role or
+assignment, written by agno's role store with the actor: the caller's agno
+`user_id` (the name, or `sa:<name>`), `boot`, `container-exec`, or `migration`
+(the move of `principals.role` into the store). `action` is `role.set_scopes`
+(a role created, edited or reset), `role.updated` (description or default),
+`role.removed`, `user.assigned`, `user.unassigned` or
+`service_account.assigned` (a service account's role, at mint and at each role
+set; target `sa:<name>`). `before` and `after` hold the scopes, or the role
+slugs held. An assignment that changes nothing writes no row. Rows are kept.
+
+**Decision trail** (`ai.agno_authz_decisions`): one `access.allowed` or
+`access.denied` row for each authenticated request, with `actor` (the agno
+`user_id`: the name, `sa:<name>` or `__scheduler__`; NULL for a service-account
+token agno could not verify), `target` (`METHOD /path`, with a reason after it
+on a denial: `GET /connections (session_stale)`), `required` (the scopes the
+route needs), `scopes` (what the caller held; NULL on an allowed row, to keep
+the table small) and `token_ref`: a JWT's `jti`, or for a service-account token
+the first 12 hex of the token's SHA-256, which are the first 12 characters of
+the account's `token_hash`. The `jti` links a row to its token and, through its
+first 36 characters, to the sign-in key that `ixora.auth_audit.credential_id`
+records.
+
+Three writers cover every authenticated request. `IxoraAuditSink` drops agno's
+row for a route agno maps to no scope, which ixora's own row replaces:
+
+| Request | Row |
+|---|---|
+| A person's request to an agno route, allowed | agno's route gate |
+| An MCP tool call | agno's tool gate (under the REST route the tool stands for, for example `POST /agents/<id>/runs`), and `POST /mcp` from the caller middleware |
+| A person's request refused by agno's gate | agno's route gate |
+| A person's request to an ixora, any-caller or unmapped route; any request of a service account or the scheduler that reaches the caller middleware | `CallerMiddleware`, when the response starts: denied when it is `401` or `403` (the reason is the refusal's `error_id`), else allowed |
+| A person's request to an agno route that the caller middleware or the route then refuses | agno's allowed row, and the caller middleware's denied row |
+| A `401` or `403` agno answers itself for a service-account token or the scheduler (a revoked token, a scope the account lacks) | `UnreachedRecorder` (`auth/decisions.py`), outside agno's `AuthMiddleware` |
+
+Not recorded: a request with no credential, a JWT that does not verify (expired
+or forged), a `429`, `OPTIONS`, a WebSocket (refused in token mode) and the
+public paths, so nobody without a valid credential can grow the trail. A
+failed service-account token is recorded; agno's `429` throttle bounds those.
+The tool name of an MCP call is not recorded. A handler's `404` or `500` is an
+allowed row: the decision is about access. The caller middleware writes its
+row before the response starts; a failed write is logged by agno's sink and
+never refuses the request.
+
+**Reading and retention.** `GET /authz/audit` and `GET /authz/decisions` (and
+`ixora audit` and `ixora audit decisions`) answer admins only: `403
+insufficient_scope` for a member or a member-role service account. Each admin
+read writes a row to the decision trail. agno never deletes a row, so the API
+prunes the decision trail: a task started by the app's lifespan deletes rows
+older than `IXORA_AUDIT_RETENTION_DAYS` (default 30) at startup and then every
+24 hours, 10,000 rows per transaction (`auth.audit.prune_decisions`). The boot
+does not prune, and the change trail is kept. An MCP client that polls
+`get_run_status` once a second writes 3 rows a second (the `POST /mcp` row and
+two tool-gate rows): about 50 MB a day, 1.5 GB at the default retention. Under
+`IXORA_AUTH=none` there is no sink: nothing is recorded and the routes answer
+`404`.
 
 ## WebSockets
 
@@ -484,10 +540,11 @@ the request's principal.
 | File | Purpose |
 |---|---|
 | `principals.py` | `Principal`, credential formats, `PrincipalService` (sign-in, codes, users, bootstrap) |
-| `audit.py` | The auth audit trail |
+| `audit.py` | The auth audit trail, agno's audit sink (`audit_sink`, `IxoraAuditSink`) and the decision-trail prune |
+| `decisions.py` | `record_decision`, the helper behind each row ixora writes to the decision trail, and `UnreachedRecorder` |
 | `removal.py` | Removing a user and all their data |
 | `passwords.py` | PBKDF2 password hashing |
-| `issuer.py` | Access JWTs and their signing keys |
+| `issuer.py` | Access JWTs (with their `jti`) and their signing keys |
 | `roles.py` | agno's role store (`role_store`), slugs, the shipped templates and their boot reconcile, scope validation, the roles lock |
 | `scopes.py` | Route policy, `holds`, `missing_scopes`, the scope catalog |
 | `service_accounts.py` | ixora's SQL against agno's service-account and schedule tables: the owner check, the listing, the mint insert, `resync` |

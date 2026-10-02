@@ -128,7 +128,7 @@ belongs to the admin role only (`reserved`), and whether the caller holds it
 |---|---|---|---|
 | Sign-in key | `ixp_…` | `bootstrap`: no expiry; `cli`: 90 days; `browser`: 7 days | `POST /auth/token`, `POST /auth/logout` |
 | One-time code | `ixc_…` | invite 72 h, reset 24 h by default (1 to 720 h per call; `python -m auth invite` defaults to 72 h for both); login link 60 s | `POST /auth/login` |
-| Access JWT | HS256; claims `sub`, `scopes`, `role`, `sid`, `aud`, `iat`, `exp` ([JWT claims](#jwt-claims)) | 900 s (15 minutes) | every non-public route |
+| Access JWT | HS256; claims `sub`, `scopes`, `role`, `sid`, `jti`, `aud`, `iat`, `exp` ([JWT claims](#jwt-claims)) | 900 s (15 minutes) | every non-public route |
 | Service-account token | agno's `agno_pat_…`, holding a role | set at mint: `ixora sa create <name> --role <role>` defaults to 90 days, accepts 1 to 3650 days, or `--never-expires` (a member's: at most 90 days) | every non-public route |
 
 - A sign-in key or code is the prefix, 32 random bytes as 43 base62
@@ -195,9 +195,12 @@ The other sign-in routes:
 ## JWT claims
 
 `sub` is the principal's name, `role` the name of their role at issue time,
-`sid` the sign-in key the JWT was exchanged for, and `aud` the instance
-audience. `scopes` is `["agent_os:admin"]` for an admin and empty for everyone
-else:
+`sid` the sign-in key the JWT was exchanged for, `jti` a unique id for this
+token, and `aud` the instance audience. `jti` is `<sid>.<12 hex>`: agno records
+it as the token reference of each row of the decision trail, and its first 36
+characters are the sign-in key id that `ixora.auth_audit.credential_id`
+records at sign-in, so a row links back to the sign-in. `scopes` is
+`["agent_os:admin"]` for an admin and empty for everyone else:
 
 - agno ORs a token's scopes with the caller's role (`trust_token_scopes`), so
   a non-admin token carries none and the role decides.
@@ -224,17 +227,20 @@ What adding, rotating or removing a keyring line does to live JWTs:
 
 The middleware order in `app.main`, outermost first:
 
-1. MCP routing
-2. trailing slash
-3. agno `AuthMiddleware`: verifies the JWT or service-account token, enforces
+1. `UnreachedRecorder` (`auth/decisions.py`): writes the decision-trail row
+   for a `401` or `403` that agno answers itself for a service-account token
+   or the scheduler
+2. MCP routing
+3. trailing slash
+4. agno `AuthMiddleware`: verifies the JWT or service-account token, enforces
    agno's route scope map on the token's scopes or the caller's role, and
    turns on user isolation
-4. CORS
-5. `CallerMiddleware` (`auth/caller.py`): resolves the principal and enforces
+5. CORS
+6. `CallerMiddleware` (`auth/caller.py`): resolves the principal and enforces
    ixora's route policy
-6. `DefinitionGuardMiddleware`
-7. `RunGuardMiddleware`
-8. routes
+7. `DefinitionGuardMiddleware`
+8. `RunGuardMiddleware`
+9. routes
 
 With `CORS_ORIGINS=*`, the wildcard CORS middleware is moved outermost
 (`app/cors.py`).
@@ -287,6 +293,11 @@ In token mode `CallerMiddleware` does this for each request:
 5. For a route in ixora's scope map, checks the scopes:
    `403 insufficient_scope` if one is missing.
 6. For an unmapped route, refuses every non-admin with `403 route_unmapped`.
+7. When the response starts, writes the request's row of agno's decision
+   trail (`access.denied` for a `401` or `403`, with the refusal's error id;
+   otherwise `access.allowed`), except for a person's allowed request to an
+   agno route, whose row agno's gate wrote. See
+   [auth/README.md](../../auth/README.md#agnos-audit-trail).
 
 The result is `request.state.principal` and the context variable
 `auth.context.current_principal`, set for the life of the request. Code without

@@ -277,6 +277,26 @@ After the removal commits, the API evicts the removed service-account tokens fro
 
 The name is free for a new invite.
 
+## Read the audit trail
+
+Admins read agno's two audit trails with the CLI:
+
+```bash
+ixora audit --limit 20                       # who changed which role or assignment
+ixora audit --search devuser                 # changes that name devuser, or that devuser made
+ixora audit decisions --since 10m            # every request in the last 10 minutes
+ixora audit decisions --search insufficient_scope
+ixora audit decisions --search sa:ci         # one service account's requests
+```
+
+- `ixora audit` and `ixora audit changes` list the change trail: the actor, the action (`role.set_scopes`, `user.assigned`, `service_account.assigned`, …), the role or person, and the change. The migration and the boot show as actors `migration` and `boot`; `python -m auth` shows as `container-exec`.
+- `ixora audit decisions` lists the decision trail: one row for each authenticated request, with the actor, `access.allowed` or `access.denied`, the route (a denial adds its reason, such as `(session_stale)` or `(insufficient_scope)`) and a token reference. A JWT's reference is its `jti`: its first 36 characters are the sign-in key id in `ixora.auth_audit.credential_id`, so a row leads back to the sign-in. An MCP tool call shows as a `POST /mcp` row and a row for the REST route the tool stands for.
+- Each run makes one request for one page, newest first. `--limit` is the page size (1 to 1000, default 20) and `--page` the page. `--search` is a substring of the actor, action or target. `--since` takes `30m`, `24h`, `7d` or an ISO date or time and drops older rows from the page; the API has no date filter, so when the whole page is newer, stderr names the next `--page`.
+- A member, or a service account holding a member role, gets `403`: the trails are admin-only. The routes behind them are `GET /authz/audit` and `GET /authz/decisions`.
+- Reading the decision trail writes a row for each read.
+
+The change trail is kept. The decision trail keeps `IXORA_AUDIT_RETENTION_DAYS` days (default 30): the API deletes older rows when it starts and then every 24 hours. Set the variable in the API's environment (the `.env` of a compose stack, `api.env` in the OpenShift chart) and restart. At roughly 200 bytes a row, an MCP client polling once a second adds about 50 MB a day, so lower the retention on a busy instance. The tables are `ai.agno_authz_audit` and `ai.agno_authz_decisions`, in the database a backup already covers. Details: [auth/README.md → Audit trail](../../auth/README.md#audit-trail).
+
 ## Recover from lockout
 
 When no admin can sign in, run this in the API container:

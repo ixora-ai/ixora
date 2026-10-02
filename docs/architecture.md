@@ -82,7 +82,7 @@ Postgres + pgvector holds all persistent state:
 - **Memory and learning stores.** See [learning.md](learning.md).
 - **Knowledge embeddings.** PgVector hybrid search. See [knowledge.md](knowledge.md).
 - **The `ixora` schema** (`db/tables.py`): principals, sign-in keys, one-time codes, the shipped role templates applied (`role_templates`), each service account's role (`service_account_roles`), vault secrets and audit, connections, toolkits (external MCP servers, see [toolkits.md](toolkits.md)), agent bindings, agent wiring, model providers, the model catalog rows, and the schema's fingerprint (`schema_version`, see [below](#the-ixora-schema)).
-- **Roles** in agno's role store, `ai.agno_authz_*`: each role's scopes, each person's role, and agno's change trail of both. ixora writes them through `auth.roles.role_store()` ([auth/authentication.md → Roles](auth/authentication.md#roles)).
+- **Roles** in agno's role store, `ai.agno_authz_*`: each role's scopes, each person's role, agno's change trail of both, and its decision trail of each authenticated request (pruned past `IXORA_AUDIT_RETENTION_DAYS`; both trails are read by admins at `GET /authz/audit` and `/authz/decisions`). ixora writes them through `auth.roles.role_store()` ([auth/authentication.md → Roles](auth/authentication.md#roles)).
 - **Platform skills** in `ixora_skills`. See [skills.md](skills.md).
 
 The connection URL is built from `DB_*` (or `DATABASE_URL`) in `config/database.py`; the engine and sessions are in `db/`.
@@ -178,7 +178,7 @@ MCPRouting → TrailingSlash → agno AuthMiddleware → CORS → CallerMiddlewa
 ```
 
 - agno's `AuthMiddleware` verifies the credential and checks agno's route scopes.
-- `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), and re-checks a scheduled run's owner.
+- `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), re-checks a scheduled run's owner, and writes each request's row of agno's decision trail (`auth/decisions.py`; `UnreachedRecorder`, outside agno's auth, writes the `401`s and `403`s agno answers for service accounts and the scheduler).
 - `restore_cors` moves CORS outermost when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
 - `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`).
 - Under `app/multi_main.py`, the caller middleware and the guards sit on each mounted instance. The parent app keeps only CORS; its `/instances` needs a person's access token.
