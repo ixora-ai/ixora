@@ -1,5 +1,5 @@
-"""Role scopes, route policy, the grant rule and the scope catalog, against
-agno's scope vocabulary."""
+"""Route policy, the grant rule and the scope catalog, against agno's scope
+vocabulary, with the shipped member role."""
 
 from __future__ import annotations
 
@@ -13,28 +13,31 @@ from agno.os.scopes import (
 )
 from agno.os.service_accounts import DEFAULT_SERVICE_ACCOUNT_SCOPES
 
+from auth.roles import MEMBER_V1, TEMPLATES
 from auth.scopes import (
     ADMIN_SCOPE,
     CATALOG_RESOURCES,
     IXORA_SCOPE_MAPPINGS,
-    ROLE_SCOPES,
     Policy,
     catalog,
+    catalog_cells,
     holds,
     missing_scopes,
     route_policy,
 )
 
+MEMBER = list(MEMBER_V1)
+
 
 def test_admin_scope_is_agnos() -> None:
     assert ADMIN_SCOPE == AgentOSScope.ADMIN.value
-    assert ROLE_SCOPES["admin"] == [ADMIN_SCOPE]
+    assert TEMPLATES["admin"].scopes == [ADMIN_SCOPE]
 
 
-def test_member_bundle_holds_agnos_service_account_defaults() -> None:
-    """A member minting a service account with no ``--scope`` gets agno's
-    defaults, which agno grants only when the caller holds them."""
-    assert set(DEFAULT_SERVICE_ACCOUNT_SCOPES) <= set(ROLE_SCOPES["member"])
+def test_member_role_holds_agnos_service_account_defaults() -> None:
+    """agno's default service-account scopes, which agno grants only when the
+    caller holds them, stay within the shipped member role."""
+    assert set(DEFAULT_SERVICE_ACCOUNT_SCOPES) <= set(MEMBER)
 
 
 # --------------------------------------------------------------------------
@@ -44,7 +47,7 @@ def test_member_bundle_holds_agnos_service_account_defaults() -> None:
 _CALLERS = [
     [],
     [ADMIN_SCOPE],
-    ROLE_SCOPES["member"],
+    MEMBER,
     ["agents:run"],
     ["agents:*:run"],
     ["agents:order-status:run"],
@@ -79,12 +82,12 @@ def test_holds_agrees_with_agnos_grant_rule(caller: list[str], scope: str) -> No
 
 def test_members_hold_the_toolkit_scopes() -> None:
     """Anyone adds toolkits; the handlers enforce ownership and the admin parts."""
-    member = ROLE_SCOPES["member"]
+    member = MEMBER
     assert all(holds(member, f"toolkits:{a}") for a in ("read", "write", "delete"))
 
 
-def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
-    member = ROLE_SCOPES["member"]
+def test_per_resource_scopes_are_grantable_from_the_member_role() -> None:
+    member = MEMBER
     assert holds(member, "agents:order-status:run")
     assert holds(member, "teams:*:run")
     assert not holds(member, "agents:order-status:write")
@@ -251,7 +254,7 @@ def _matrix(rows: list[dict[str, object]]) -> dict[str, dict[str, object]]:
 
 
 def test_catalog_rows_follow_the_matrix() -> None:
-    rows = catalog(ROLE_SCOPES["member"])
+    rows = catalog(MEMBER)
 
     assert [row["resource"] for row in rows] == list(CATALOG_RESOURCES)
     actions = {name: sorted(cells) for name, cells in _matrix(rows).items()}
@@ -266,7 +269,7 @@ def test_catalog_rows_follow_the_matrix() -> None:
 
 
 def test_catalog_marks_privileged_and_held_cells() -> None:
-    member = _matrix(catalog(ROLE_SCOPES["member"]))
+    member = _matrix(catalog(MEMBER))
     admin = _matrix(catalog([ADMIN_SCOPE]))
 
     assert member["agents"]["run"] == {
@@ -287,3 +290,23 @@ def test_catalog_marks_privileged_and_held_cells() -> None:
         for cells in admin.values()
         for cell in cells.values()  # type: ignore[attr-defined]
     )
+
+
+def test_catalog_cells_are_the_matrix() -> None:
+    cells = {
+        f"{row['resource']}:{action}"
+        for row in catalog([])
+        for action in row["actions"]  # type: ignore[attr-defined]
+    }
+
+    assert catalog_cells() == cells
+    assert {"agents:run", "connections:run", "vault:delete"} <= cells
+    assert "agents:x:run" not in cells and ADMIN_SCOPE not in cells
+    # Every member scope is a cell: the member role validates as a role.
+    assert set(MEMBER) <= cells
+
+
+def test_agnos_role_api_reads_are_admin_only() -> None:
+    assert route_policy("GET", "/authz/roles") == Policy("ixora", (ADMIN_SCOPE,))
+    assert route_policy("GET", "/authz/audit") == Policy("ixora", (ADMIN_SCOPE,))
+    assert route_policy("POST", "/authz/roles").kind == "unmapped"

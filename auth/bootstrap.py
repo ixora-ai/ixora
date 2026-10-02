@@ -7,7 +7,9 @@ import logging
 import os
 
 from auth.principals import get_principal_service
+from auth.roles import reconcile_templates
 from config import settings
+from db.engine import get_engine
 
 logger = logging.getLogger(__name__)
 
@@ -17,8 +19,9 @@ _REFUSED_ENV = ("JWT_VERIFICATION_KEY", "JWT_JWKS_FILE")
 
 
 def bootstrap_auth() -> None:
-    """Refuse agno's JWT key variables, then create the principals and keys the
-    configured auth mode needs.
+    """Refuse agno's JWT key variables, bring the shipped roles into agno's role
+    store (:func:`auth.roles.reconcile_templates`), then create the principals
+    and keys the configured auth mode needs.
 
     ``IXORA_AUTH=none`` boots only with ``RUNTIME_ENV=dev``, and needs the
     ``local`` admin (enabled). Token mode disables ``local``, so schedules
@@ -42,6 +45,7 @@ def bootstrap_auth() -> None:
             "needs RUNTIME_ENV=dev. Use IXORA_AUTH=token and invite the first "
             "admin with `python -m auth invite <name> --role admin`."
         )
+    reconcile_templates(get_engine())
     service = get_principal_service()
     if settings.auth.mode == "token":
         service.disable_local_principal()

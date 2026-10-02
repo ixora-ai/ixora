@@ -33,7 +33,6 @@ from auth.principals import (
     IssuedCode,
     KeyHolder,
     Principal,
-    Role,
     RoleChange,
     SignedIn,
     SignInKeyInfo,
@@ -42,7 +41,8 @@ from auth.principals import (
 )
 from auth.rate_limit import RateLimiter
 from auth.removal import Removal
-from auth.scopes import ADMIN_SCOPE, ROLE_SCOPES
+from auth.roles import MEMBER_V1, role_not_found
+from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 
 NOW = datetime(2026, 9, 23, 14, 0, tzinfo=UTC)
@@ -50,7 +50,7 @@ CONNECTION_ID = UUID(int=7)
 PASSWORD = "correct horse battery"
 
 
-def _user(name: str, role: Role = "member", status: str = "active") -> User:
+def _user(name: str, role: str | None = "member", status: str = "active") -> User:
     return User(name, role, status, NOW, NOW, None, 0, None)  # type: ignore[arg-type]
 
 
@@ -58,13 +58,13 @@ class FakeService:
     """The principal service, for the caller middleware and the routes."""
 
     def __init__(self) -> None:
-        self.people: dict[str, tuple[UUID, Role]] = {}
+        self.people: dict[str, tuple[UUID, str]] = {}
         self.sessions: dict[str, str] = {}
         self.keys: dict[str, KeyHolder] = {}  # sign-in key -> holder
         self.accounts: dict[str, Owner] = {}
         self.calls: list[tuple[str, Any]] = []
 
-    def person(self, name: str, role: Role = "member") -> tuple[str, str]:
+    def person(self, name: str, role: str = "member") -> tuple[str, str]:
         """``name`` with a sign-in key; returns (key, key id)."""
         self.people[name] = (uuid4(), role)
         key_id = uuid4()
@@ -74,7 +74,7 @@ class FakeService:
         return key, str(key_id)
 
     # The caller middleware's questions
-    def session(self, name: str, sid: str) -> tuple[UUID, Role] | None:
+    def session(self, name: str, sid: str) -> tuple[UUID, str | None] | None:
         return self.people.get(name) if self.sessions.get(sid) == name else None
 
     def get(self, name: str) -> Principal | None:
@@ -125,14 +125,16 @@ class FakeService:
         return [_user("admin", "admin"), _user("bob")]
 
     def invite(
-        self, name: str, role: Role, *, hours: int, created_by: UUID | None
+        self, name: str, role: str | None, *, hours: int, created_by: UUID | None
     ) -> IssuedCode:
         self.calls.append(("invite", (name, role, hours, created_by)))
+        if role == "owner":
+            raise role_not_found(role)
         return IssuedCode(
-            name, role, "invite", "ixc_invite", NOW + timedelta(hours=hours)
+            name, role or "member", "invite", "ixc_invite", NOW + timedelta(hours=hours)
         )
 
-    def set_role(self, name: str, role: Role) -> RoleChange:
+    def set_role(self, name: str, role: str) -> RoleChange:
         return RoleChange(_user(name, role), [("deploy-bot", "hash-deploy")])
 
     def disable(self, name: str) -> Disabled:
@@ -228,9 +230,7 @@ def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _signed_in(
-    service: FakeService, name: str, role: Role = "member"
-) -> dict[str, str]:
+def _signed_in(service: FakeService, name: str, role: str = "member") -> dict[str, str]:
     key, key_id = service.person(name, role)
     return _bearer(issuer.issue(name, role, UUID(key_id)))
 
@@ -438,7 +438,7 @@ def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
         "name": "bob",
         "kind": "user",
         "role": "member",
-        "scopes": ROLE_SCOPES["member"],
+        "scopes": sorted(MEMBER_V1),  # the role's, not the token's (none)
         "service_account": None,
         "sign_in_key": {
             "id": key_id,
@@ -465,7 +465,14 @@ def test_me_for_a_service_account(
         user_id="bob",
     )
     service.accounts["ci-nightly"] = Owner(
-        "sa-1", int(expires.timestamp()), owner_id, "bob", "member", None
+        "sa-1",
+        int(expires.timestamp()),
+        owner_id,
+        "bob",
+        "member",
+        None,
+        None,
+        account.scopes,
     )
 
     class Verifier:
@@ -616,7 +623,7 @@ def test_invite_returns_the_code_once(client: TestClient, service: FakeService) 
     [
         {"name": "Bob", "role": "member"},
         {"name": "local", "role": "member"},
-        {"name": "bob", "role": "owner"},
+        {"name": "bob", "role": 7},
         {"name": "bob", "role": "member", "expires_in_hours": 721},
     ],
 )
@@ -633,18 +640,32 @@ def test_invalid_invites_are_422(
     )
 
 
-def test_demotion_names_and_evicts_the_revoked_accounts(
+def test_an_invite_takes_any_role_or_the_default(
+    client: TestClient, service: FakeService
+) -> None:
+    headers = _signed_in(service, "admin", "admin")
+
+    default = client.post("/auth/users", json={"name": "devuser"}, headers=headers)
+    unknown = client.post(
+        "/auth/users", json={"name": "ops", "role": "owner"}, headers=headers
+    )
+
+    assert (default.status_code, default.json()["role"]) == (201, "member")
+    assert service.calls[-2][1][:2] == ("devuser", None)  # the service picks
+    assert (unknown.status_code, unknown.json()["error_id"]) == (404, "role_not_found")
+
+
+def test_a_role_change_names_and_evicts_the_resynced_accounts(
     client: TestClient, service: FakeService, verifier: FakeVerifier
 ) -> None:
     headers = _signed_in(service, "admin", "admin")
 
-    response = client.patch(
-        "/auth/users/carol", json={"role": "member"}, headers=headers
-    )
+    response = client.patch("/auth/users/carol", json={"role": "ops"}, headers=headers)
 
     assert response.status_code == 200
-    assert response.json()["revoked_service_accounts"] == ["deploy-bot"]
-    assert response.json()["user"]["role"] == "member"
+    assert response.json()["resynced_service_accounts"] == ["deploy-bot"]
+    assert "revoked_service_accounts" not in response.json()
+    assert response.json()["user"]["role"] == "ops"
     assert verifier.invalidated == ["hash-deploy"]
 
 

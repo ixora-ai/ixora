@@ -43,7 +43,6 @@ from auth.principals import (
     Principal,
     PrincipalService,
     Purpose,
-    Role,
     SignedIn,
     Status,
     User,
@@ -111,7 +110,7 @@ def _bearer(request: Request) -> str | None:
 
 class UserRef(BaseModel):
     name: str
-    role: Role
+    role: str
 
 
 class LoginRequest(BaseModel):
@@ -169,7 +168,8 @@ class Me(BaseModel):
     # The person: the account's owner for a service account.
     name: str
     kind: Literal["user", "service_account", "scheduler"]
-    role: Role
+    # The person's role; a service account's owner's.
+    role: str
     scopes: list[str]
     service_account: ServiceAccountRef | None
     sign_in_key: SignInKeyRef | None
@@ -200,7 +200,8 @@ class InviteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    role: Role
+    # Any existing role; default: the store's default role.
+    role: str | None = None
     expires_in_hours: int = Field(default=72, ge=1, le=720)
 
     @field_validator("name")
@@ -211,7 +212,7 @@ class InviteRequest(BaseModel):
 
 class Invited(BaseModel):
     name: str
-    role: Role
+    role: str
     status: Literal["invited"] = "invited"
     code: str
     expires_at: datetime
@@ -220,12 +221,13 @@ class Invited(BaseModel):
 class RoleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    role: Role
+    role: str
 
 
 class RoleChanged(BaseModel):
     user: User
-    revoked_service_accounts: list[str]
+    # Service accounts whose stored scopes changed with the new role.
+    resynced_service_accounts: list[str]
 
 
 class DisabledUser(BaseModel):
@@ -239,7 +241,7 @@ class DisabledUser(BaseModel):
 
 class RemovedUser(BaseModel):
     name: str
-    role: Role
+    role: str | None
     status: Status
     # True: nothing was changed; the rest is what a removal would delete.
     dry_run: bool
@@ -286,8 +288,9 @@ def _signed_in(signed: SignedIn) -> SignInResponse:
 
 
 def _evict(request: Request, revoked: list[tuple[str, str]]) -> list[str]:
-    """Drop revoked service accounts from agno's verifier cache on this app, so
-    their tokens fail now rather than when the cache entry ages out."""
+    """Drop service accounts that were revoked or re-scoped from agno's
+    verifier cache on this app, so their tokens fail (or change) now rather
+    than when the cache entry ages out."""
     verifier = getattr(request.app.state, "service_account_verifier", None)
     if verifier is not None:
         for _, token_hash in revoked:
@@ -346,7 +349,7 @@ def token(
     request: Request, service: PrincipalService = Depends(get_principal_service)
 ) -> AccessToken:
     """Exchange a sign-in key (``Authorization: Bearer ixp_…``) for a 15-minute
-    access token carrying the user's current role and scopes."""
+    access token carrying the user's current role."""
     key = _bearer(request)
     holder = None if key is None else service.exchange(key)
     if holder is None:
@@ -465,10 +468,12 @@ def invite(
     principal: Principal = Depends(current_principal),
     service: PrincipalService = Depends(get_principal_service),
 ) -> Invited:
-    """Create an invited user; their one-time code is shown once."""
+    """Create an invited user holding an existing role (default: the default
+    role); their one-time code is shown once."""
     issued = service.invite(
         body.name, body.role, hours=body.expires_in_hours, created_by=principal.id
     )
+    assert issued.role is not None  # an invite always assigns one
     return Invited(
         name=issued.name,
         role=issued.role,
@@ -486,7 +491,7 @@ def set_role(
 ) -> RoleChanged:
     change = service.set_role(name, body.role)
     return RoleChanged(
-        user=change.user, revoked_service_accounts=_evict(request, change.revoked)
+        user=change.user, resynced_service_accounts=_evict(request, change.resynced)
     )
 
 

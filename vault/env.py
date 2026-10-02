@@ -37,6 +37,7 @@ from pydantic import SecretStr
 
 import config
 from db.engine import get_engine
+from db.migrate import ensure_authz_tables
 from db.tables import ensure_ixora_tables
 from providers.kinds import NETWORK_VARIABLES, provider_settings
 from vault.boot import get_vault
@@ -101,10 +102,12 @@ def inject_instance_secrets() -> list[str]:
 
     This is the boot's first use of the ``ixora`` tables, ahead of
     :func:`db.migrate.migrate_databases`, so it brings them up to date first:
-    revealing a secret writes an audit row in the current shape. A first boot
-    finds no secrets, and a missing key file exports nothing;
+    revealing a secret writes an audit row in the current shape. agno's
+    authorization tables come before them: a sync can move data into them. A
+    first boot finds no secrets, and a missing key file exports nothing;
     :func:`vault.check_vault_on_boot` reports the key file later.
     """
+    ensure_authz_tables()
     ensure_ixora_tables(get_engine())
     try:
         vault = get_vault()

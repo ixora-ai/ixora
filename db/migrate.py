@@ -15,15 +15,19 @@ tables to the operator entirely.
 first ``create_agent_os``, so every table is current before AgentOS opens it.
 
 Every metadata table migrated is stamped in ``ai.agno_schema_versions``, so the
-call re-runs only what previously failed. Ixora's own tables are brought current
-here too: the ``ixora_skills`` store (``skills.store.migrate_skills_table``) and
-the ``ixora`` schema, which syncs only when its stored fingerprint is stale
-(``db.tables.ensure_ixora_tables``). The vector and skills steps read the
-catalog first, so an already-migrated stack boots without DDL.
+call re-runs only what previously failed. agno's six authorization tables (the
+role store and the audit trails) are created next (:func:`ensure_authz_tables`):
+agno creates them lazily, and the ``ixora`` schema sync writes to two of them.
+Ixora's own tables are brought current here too: the ``ixora_skills`` store
+(``skills.store.migrate_skills_table``) and the ``ixora`` schema, which syncs
+only when its stored fingerprint is stale (``db.tables.ensure_ixora_tables``).
+The vector and skills steps read the catalog first, so an already-migrated
+stack boots without DDL.
 
-``python -m db.migrate`` syncs the ``ixora`` schema by hand, whatever its
-fingerprint; ``--check`` prints the statements a sync would run and exits 1 if
-there are any. Both use the app's database settings.
+``python -m db.migrate`` creates agno's authorization tables and syncs the
+``ixora`` schema by hand, whatever its fingerprint; ``--check`` prints the
+statements a sync would run and exits 1 if there are any, and creates nothing.
+Both use the app's database settings.
 
 Not done here: ``PostgresDb.cleanup_legacy_runs_column()``. The v3.0.0 migration
 keeps the legacy ``agno_sessions.runs`` column as a backup on purpose — drop it
@@ -39,6 +43,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from agno.db.migrations.manager import MigrationManager
+from agno.db.postgres import PostgresDb
 from agno.utils.log import log_info
 from agno.vectordb.pgvector import PgVector
 from sqlalchemy import text
@@ -65,6 +70,7 @@ def migrate_databases() -> None:
     # manager does against a sync ``PostgresDb`` is blocking SQLAlchemy anyway.
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(asyncio.run, _migrate_databases()).result()
+    ensure_authz_tables()
 
     # Imported here, not at module scope: ``skills.store`` imports the ``db``
     # package, so a top-level import would close a cycle.
@@ -73,6 +79,26 @@ def migrate_databases() -> None:
     engine = get_engine()
     migrate_skills_table(engine)
     ensure_ixora_tables(engine)
+
+
+def ensure_authz_tables(db: PostgresDb | None = None) -> None:
+    """Create agno's six authorization tables in ``db`` (default: the main
+    database) when they are missing: the role store's policy, grouping, roles
+    and users tables, and the change and decision trails.
+
+    agno's ``PostgresDb`` creates them on first use, not with its other tables,
+    and the ``ixora`` schema sync writes to the grouping and change-trail
+    tables, so every boot path runs this before its first sync: the instance
+    secrets export (``vault.env``), :func:`migrate_databases`, and ``python -m
+    db.migrate``. Each call below is one cheap read that creates its table
+    first.
+    """
+    db = db or get_postgres_db()
+    db.authz_name_is_role("_")  # policy and grouping
+    db.list_authz_role_meta()
+    db.count_authz_users()
+    db.count_authz_audit_events()
+    db.count_authz_audit_events(decisions=True)
 
 
 async def _migrate_databases() -> None:
@@ -156,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(drift) if drift else "ixora schema: in sync")
         return 1 if drift else 0
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+    ensure_authz_tables()
     sync_ixora_tables(engine)
     return 0
 

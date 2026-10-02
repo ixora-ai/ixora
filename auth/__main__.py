@@ -1,8 +1,9 @@
 """Auth operations for operators, run inside the API container.
 
-    python -m auth invite <name> --role admin|member [--expires-in-hours 72]
+    python -m auth invite <name> --role <role> [--expires-in-hours 72]
 
-For a new name, creates an invited user with that role. For an existing name,
+<role> is any existing role: admin, member, or one an admin created. For a new
+name, creates an invited user with that role. For an existing name,
 sets the role, re-enables the user, and issues a new code: an invite code if
 they never signed in, otherwise a reset code. Either way the user redeems it
 with ``ixora instances add … --invite <code>`` or under "Have an invite code?"
@@ -36,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     invite = commands.add_parser("invite", help="invite a user, or recover one")
     invite.add_argument("name")
-    invite.add_argument("--role", choices=["admin", "member"], required=True)
+    invite.add_argument("--role", required=True, help="an existing role")
     invite.add_argument("--expires-in-hours", type=_hours, default=INVITE_HOURS)
     args = parser.parse_args(argv)
 

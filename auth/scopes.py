@@ -1,8 +1,8 @@
-"""Roles, scopes, and the scope each route requires.
+"""Scopes, and the scope each route requires.
 
 The admin scope is agno's own ``agent_os:admin``: agno treats a caller holding
-it as an admin, and so does ixora (``Principal.is_admin``). A member holds the
-narrow bundle below, which covers agno's default service-account scopes.
+it as an admin, and so does ixora (``Principal.is_admin``). Which scopes a role
+grants lives in agno's role store (:mod:`auth.roles`).
 
 Every route has exactly one policy, looked up in this order:
 
@@ -25,7 +25,8 @@ from __future__ import annotations
 import fnmatch
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from functools import cache
+from typing import Literal
 
 from agno.os.config import MCP_SERVER_CARD_PATH
 from agno.os.interfaces.a2a.scopes import get_a2a_scope_mappings
@@ -39,65 +40,7 @@ from agno.os.scopes import (
 from agno.os.service_accounts import get_privileged_scopes
 
 
-if TYPE_CHECKING:
-    from auth.principals import Role
-
 ADMIN_SCOPE = "agent_os:admin"
-
-ROLE_SCOPES: dict[Role, list[str]] = {
-    "admin": [ADMIN_SCOPE],
-    "member": [
-        "config:read",
-        "agents:read",
-        "agents:run",
-        # Archive: the handler allows only the agent's owner or an admin.
-        "agents:delete",
-        "teams:read",
-        "teams:run",
-        "workflows:read",
-        "workflows:run",
-        "sessions:read",
-        "sessions:write",
-        "sessions:delete",
-        "memories:read",
-        "memories:write",
-        "memories:delete",
-        "schedules:read",
-        "schedules:write",
-        "schedules:delete",
-        "approvals:read",
-        "approvals:write",
-        "traces:read",
-        "components:read",
-        "components:write",
-        "components:delete",
-        # agno's user isolation keeps each of these to the caller's own rows;
-        # shared (unowned) knowledge and learnings stay admin-only to change.
-        "knowledge:read",
-        "knowledge:write",
-        "knowledge:delete",
-        "learnings:read",
-        "learnings:write",
-        "learnings:delete",
-        "evals:read",
-        "evals:write",
-        "evals:delete",
-        "metrics:read",
-        "service_accounts:read",
-        "service_accounts:write",
-        "service_accounts:delete",
-        "connections:read",
-        "connections:write",
-        "connections:delete",
-        "connections:run",
-        "skills:read",
-        "skills:write",
-        "skills:delete",
-        "toolkits:read",
-        "toolkits:write",
-        "toolkits:delete",
-    ],
-}
 
 # Reached with no credential. Passed to agno as ``excluded_route_paths``; agno
 # adds its own defaults (:data:`AGNO_PUBLIC_PATHS`).
@@ -186,6 +129,9 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PATCH /auth/users/*": ["users:write"],
     "POST /auth/users/*": ["users:write"],
     "DELETE /auth/users/*": ["users:delete"],
+    # agno's role API: reads are admin-only, and the caller middleware refuses
+    # every write (ixora's own routes change roles).
+    "GET /authz/*": [ADMIN_SCOPE],
     # agno routes its default map leaves out. Resume and fork also check the
     # run scope inside agno's handlers.
     "POST /agents/*/runs/*/resume": ["agents:run"],
@@ -218,7 +164,7 @@ ANY_CALLER: tuple[tuple[str, str], ...] = (
 # AuthMiddleware when the interface is on (an ``/a2a`` route exists only then).
 _AGNO_SCOPE_MAPPINGS = {**get_default_scope_mappings(), **get_a2a_scope_mappings()}
 
-# The rows of the scope matrix (``ixora sa scopes``), in order.
+# The rows of the scope matrix (``ixora roles scopes``), in order.
 CATALOG_RESOURCES: tuple[str, ...] = (
     "agents",
     "approvals",
@@ -324,15 +270,29 @@ def missing_scopes(
     return missing
 
 
-def catalog(caller_scopes: Sequence[str]) -> list[dict[str, object]]:
-    """The scope matrix: per resource, each action some route requires, with
-    whether granting it is privileged and whether the caller holds it."""
+@cache
+def catalog_cells() -> frozenset[str]:
+    """The cells of the scope matrix: each ``resource:action`` of
+    :data:`CATALOG_RESOURCES` and :data:`CATALOG_ACTIONS` that some route
+    requires."""
     required = {
         scope
         for mapping in (_AGNO_SCOPE_MAPPINGS, IXORA_SCOPE_MAPPINGS)
         for scopes in mapping.values()
         for scope in scopes
     }
+    return frozenset(
+        scope
+        for resource in CATALOG_RESOURCES
+        for action in CATALOG_ACTIONS
+        if (scope := f"{resource}:{action}") in required
+    )
+
+
+def catalog(caller_scopes: Sequence[str]) -> list[dict[str, object]]:
+    """The scope matrix: per resource, each action some route requires, with
+    whether granting it is privileged and whether the caller holds it."""
+    cells = catalog_cells()
     rows: list[dict[str, object]] = []
     for resource in CATALOG_RESOURCES:
         actions = {
@@ -342,7 +302,7 @@ def catalog(caller_scopes: Sequence[str]) -> list[dict[str, object]]:
                 "held": holds(caller_scopes, scope),
             }
             for action in CATALOG_ACTIONS
-            if (scope := f"{resource}:{action}") in required
+            if (scope := f"{resource}:{action}") in cells
         }
         rows.append({"resource": resource, "actions": actions})
     return rows

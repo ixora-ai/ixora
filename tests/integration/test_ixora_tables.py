@@ -28,6 +28,7 @@ from db.tables import (
     toolkits,
     vault_secrets,
 )
+from tests.integration.conftest import add_principal
 
 
 def _columns(engine: Engine, table: str) -> set[str]:
@@ -40,7 +41,7 @@ def older_schema(test_engine: Engine, db_conn: Connection) -> Iterator[Engine]:
     holding one principal's connection and a binding."""
     owner, secret, connection = uuid4(), uuid4(), uuid4()
     with test_engine.begin() as tx:
-        tx.execute(insert(principals).values(id=owner, name="adam", role="member"))
+        add_principal(tx, owner, "adam", "member")
         tx.execute(
             insert(vault_secrets).values(
                 id=secret,
@@ -127,8 +128,8 @@ def unscoped_toolkits(test_engine: Engine, db_conn: Connection) -> Iterator[Engi
     an admin added."""
     alice, admin = uuid4(), uuid4()
     with test_engine.begin() as tx:
-        tx.execute(insert(principals).values(id=alice, name="alice", role="member"))
-        tx.execute(insert(principals).values(id=admin, name="admin", role="admin"))
+        add_principal(tx, alice, "alice", "member")
+        add_principal(tx, admin, "admin", "admin")
         # Drops the partial unique indexes and the check with it.
         tx.execute(text("ALTER TABLE ixora.toolkits DROP COLUMN scope"))
         tx.execute(

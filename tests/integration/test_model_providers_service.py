@@ -19,14 +19,14 @@ from uuid import uuid4
 import pytest
 from agno.exceptions import ModelAuthenticationError
 from pydantic import SecretStr
-from sqlalchemy import insert, select, update
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 import providers.service as service_mod
 from agents.base import get_embedder
 from auth.principals import Principal
 from config import settings
-from db.tables import model_providers, principals, vault_audit, vault_secrets
+from db.tables import model_providers, vault_audit, vault_secrets
 from providers.errors import (
     InvalidProvider,
     ProviderFromEnvironment,
@@ -47,6 +47,7 @@ from toolkits import ssrf
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
+from tests.integration.conftest import add_principal
 
 VLLM_URL = "http://gpu.acmedev.example.com:8000/v1"
 
@@ -83,9 +84,7 @@ def probes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str | None]]
 def admin(bound_engine: Engine) -> Principal:
     person = Principal(id=uuid4(), name="admin", role="admin", is_admin=True)
     with bound_engine.begin() as tx:
-        tx.execute(
-            insert(principals).values(id=person.id, name=person.name, role="admin")
-        )
+        add_principal(tx, person.id, person.name, "admin")
     return person
 
 

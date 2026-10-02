@@ -2,10 +2,10 @@
 
 One transaction on the one database the platform uses, in this order:
 
-1. The user's row, locked, and the refusals: an unknown user (404), the caller
-   themselves, the last active admin, and ``admin`` while
-   ``IXORA_ADMIN_TOKEN_SHA256`` is set (the next boot would re-create it and
-   its key).
+1. The roles lock (:data:`auth.roles.ROLES_LOCK_KEY`), the user's row, locked,
+   and the refusals: an unknown user (404), the caller themselves, the last
+   active admin, and ``admin`` while ``IXORA_ADMIN_TOKEN_SHA256`` is set (the
+   next boot would re-create it and its key).
 2. Instance toolkits the user added stay: each is recorded as the caller's,
    and its header values are sealed again under the caller (the vault binds a
    secret to its owner).
@@ -24,6 +24,10 @@ One transaction on the one database the platform uses, in this order:
    vector rows, and whatever else agno or a knowledge base keys that way.
 5. The user's row. The name is free for a new invite.
 
+After a real removal commits, the user's role assignment leaves agno's role
+store (one ``user.unassigned`` row on agno's change trail); a failure there is
+logged, not answered.
+
 A dry run runs the same statements and rolls back, so its counts are the
 removal's own; it seals nothing again. The caller evicts the process state
 after a real removal: service-account tokens from agno's verifier cache and
@@ -36,6 +40,7 @@ removal commits.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -54,12 +59,12 @@ from auth.principals import (
     Binding,
     Principal,
     PrincipalService,
-    Role,
     Status,
     _refuse_last_admin,
     _status,
 )
 from auth.audit import record
+from auth.roles import lock_roles, role_name, role_slug, role_store
 from config import settings
 from db.session import get_postgres_db
 from vault import Vault, VaultError, VaultUnavailable, get_vault
@@ -76,6 +81,8 @@ from db.tables import (
     vault_audit,
     vault_secrets,
 )
+
+logger = logging.getLogger(__name__)
 
 # ``vault_audit.purpose`` of what a removal does to the vault.
 PURPOSE = "user.remove"
@@ -107,7 +114,8 @@ class Removal:
     """What a removal deleted, or a dry run would delete."""
 
     name: str
-    role: Role
+    # None when the user held no role.
+    role: str | None
     status: Status
     dry_run: bool
     connections: list[str]
@@ -162,6 +170,15 @@ def remove_user(
             )
     except _Rollback as done:
         return done.removal
+    if removal.role is not None:
+        try:
+            role_store().unassign(
+                name, role_slug(removal.role), actor=actor.via or actor.name
+            )
+        except Exception:
+            logger.exception(
+                "Removed %s, but dropping their role assignment failed", name
+            )
     return removal
 
 
@@ -173,6 +190,7 @@ def _remove(
     dry_run: bool,
     vault: Vault | None,
 ) -> Removal:
+    lock_roles(tx)
     row = PrincipalService._row(tx, name)
     user_id: UUID = row.id
     if user_id == actor.id:
@@ -311,7 +329,7 @@ def _remove(
     count(principals.fullname, 1)
     return Removal(
         name=name,
-        role=row.role,
+        role=role_name(row.role_slug),
         status=_status(row),
         dry_run=dry_run,
         connections=[c.name for c in owned_connections],

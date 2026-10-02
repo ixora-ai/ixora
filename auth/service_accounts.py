@@ -4,8 +4,8 @@ agno stores service accounts in ``ai.agno_service_accounts``: times are epoch
 seconds, ``scopes`` is JSONB, and ``user_id`` holds the owner's principal name.
 agno's own reads of that table swallow database errors (a missing row and a
 failed query look the same), so the owner check, the mint guard and the
-cascades on disable and demote read it here instead: every function raises on
-a database error, which callers turn into a refusal (fail closed).
+cascades on disable and reset read it here instead: every function raises on a
+database error, which callers turn into a refusal (fail closed).
 
 A table that does not exist yet (nothing minted, nothing scheduled) has no rows.
 """
@@ -16,31 +16,35 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from auth.roles import grouping, role_name, role_slug
 from db.session import get_postgres_db
-from db.tables import SCHEMA
-
-if TYPE_CHECKING:
-    from auth.principals import Role
+from db.tables import LOCAL_PRINCIPAL_ID, SCHEMA
 
 
 @dataclass(frozen=True)
 class Owner:
     """An unrevoked service account and the principal that owns it (all owner
-    fields ``None`` when no principal has the account's ``user_id``)."""
+    fields ``None`` when no principal has the account's ``user_id``).
+
+    ``role`` is the owner's role (``None`` when they hold none),
+    ``account_role`` the account's own (``None`` for an account minted before
+    roles), and ``scopes`` the account's stored scopes.
+    """
 
     id: str
     expires_at: int | None
     owner_id: UUID | None
     owner_name: str | None
-    role: Role | None
+    role: str | None
     disabled_at: datetime | None
+    account_role: str | None
+    scopes: list[str]
 
     def expired(self) -> bool:
         return self.expires_at is not None and self.expires_at <= time.time()
@@ -75,20 +79,37 @@ def _accounts_table(conn: Connection) -> str | None:
 
 
 def owner(conn: Connection, name: str) -> Owner | None:
-    """The unrevoked account ``name`` with its owner, in one query."""
+    """The unrevoked account ``name`` with its owner and both roles, in one
+    query. An owner with two role assignments raises (fail closed)."""
     table = _accounts_table(conn)
     if table is None:
         return None
+    assignments = conn.dialect.identifier_preparer.format_table(grouping())
     row = conn.execute(
         text(
-            f"SELECT sa.id, sa.expires_at, p.id AS owner_id, p.name AS owner_name, "
-            f"p.role, p.disabled_at FROM {table} sa "
+            "SELECT sa.id, sa.expires_at, p.id AS owner_id, p.name AS owner_name, "
+            f"CASE WHEN p.id = '{LOCAL_PRINCIPAL_ID}' THEN '{role_slug('admin')}' "
+            "ELSE g.role END AS owner_role, p.disabled_at, r.role AS account_role, "
+            f"sa.scopes FROM {table} sa "
             f"LEFT JOIN {SCHEMA}.principals p ON p.name = sa.user_id "
+            f"LEFT JOIN {assignments} g ON g.subject = p.name "
+            f"LEFT JOIN {SCHEMA}.service_account_roles r ON r.account_id = sa.id "
             "WHERE sa.name = :name AND sa.revoked_at IS NULL"
         ),
         {"name": name},
     ).one_or_none()
-    return None if row is None else Owner(*row)
+    if row is None:
+        return None
+    return Owner(
+        row.id,
+        row.expires_at,
+        row.owner_id,
+        row.owner_name,
+        role_name(row.owner_role),
+        row.disabled_at,
+        row.account_role,
+        list(row.scopes or []),
+    )
 
 
 def held_by_other(conn: Connection, name: str, owner_name: str) -> bool:

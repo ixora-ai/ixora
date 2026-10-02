@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 import runtime.models as models_mod
 from auth.principals import Principal
 from config import settings
-from db.tables import agent_wiring, model_providers, principals
+from db.tables import agent_wiring, model_providers
 from runtime.models import (
     ModelCatalog,
     ModelFromEnvironment,
@@ -26,6 +26,7 @@ from runtime.models import (
     catalog_model_ids,
     default_model_id,
 )
+from tests.integration.conftest import add_principal
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +39,7 @@ def _environment(no_provider_env: None, monkeypatch: pytest.MonkeyPatch) -> None
 def alice(bound_engine: Engine) -> Principal:
     person = Principal(id=uuid4(), name="alice", role="admin", is_admin=True)
     with bound_engine.begin() as tx:
-        tx.execute(insert(principals).values(id=person.id, name="alice", role="admin"))
+        add_principal(tx, person.id, "alice", "admin")
     return person
 
 

@@ -26,6 +26,7 @@ from sqlalchemy.engine import Connection, Engine
 import auth.removal as removal_mod
 from app.errors import ApiError
 from auth.principals import Principal, PrincipalService
+from auth.roles import role_slug, role_store
 from db.tables import (
     agent_bindings,
     agent_wiring,
@@ -108,7 +109,7 @@ def vectors(bound_engine: Engine, agno_db: Any) -> Iterator[str]:
 
 
 def _active(service: PrincipalService, name: str, role: str) -> Principal:
-    code = service.recover(name, role, hours=1).code  # type: ignore[arg-type]
+    code = service.recover(name, role, hours=1).code
     service.redeem(code, PASSWORD, client="cli", label="laptop")
     found = service.get(name)
     assert found is not None
@@ -323,9 +324,7 @@ def world(
     service.reset("alice", hours=1, created_by=root.id)  # an unused code
     with bound_engine.begin() as tx:
         tx.execute(
-            insert(principals).values(
-                id=uuid4(), name="bob", role="member", created_by=alice.id
-            )
+            insert(principals).values(id=uuid4(), name="bob", created_by=alice.id)
         )
     bob = _active(service, "bob", "member")
     service.reset("bob", hours=1, created_by=alice.id)
@@ -498,6 +497,7 @@ def test_a_dry_run_counts_and_changes_nothing(
     assert _snapshot(bound_engine) == before
     assert preview.dry_run
     assert (preview.name, preview.role, preview.status) == ("alice", "admin", "active")
+    assert role_store().roles_of("alice") == [role_slug("admin")]
     assert preview.connections == ["dev", "prod"]
     assert preview.service_accounts == ["alice-ci", "alice-old"]
     assert preview.toolkits == ["gh"]
@@ -536,8 +536,18 @@ def test_removal_deletes_everything_of_the_user_and_nothing_else(
         [world["tokens"]["alice-ci"], world["tokens"]["alice-old"]]
     )
     assert {cid for cid, _ in done.pools} == set(world["connections"][:2])
-    # Nothing of alice's is left, anywhere.
+    # Nothing of alice's is left, anywhere: her role assignment left agno's
+    # role store, by root.
     assert service.get("alice") is None
+    assert role_store().roles_of("alice") == []
+    with bound_engine.connect() as conn:
+        unassigned = conn.execute(
+            text(
+                "SELECT actor, before, after FROM ai.agno_authz_audit "
+                "WHERE action = 'user.unassigned' AND target = 'alice'"
+            )
+        ).all()
+    assert [tuple(row) for row in unassigned] == [("root", '["role:admin"]', "[]")]
     assert _references(bound_engine, alice.id) == {}
     assert set(_counts(bound_engine, world["alice_ids"]).values()) == {0}
     # bob's data is as it was.

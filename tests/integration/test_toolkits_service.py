@@ -22,10 +22,11 @@ import agno.tools.mcp.mcp as agno_mcp
 import pytest
 from mcp.types import Tool
 from pydantic import SecretStr
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 
-from auth.principals import Principal
+from auth.principals import LOCAL_PRINCIPAL, Principal, PrincipalService
+from auth.roles import role_slug, role_store
 from config import settings
 from db.tables import principals, toolkits, vault_audit, vault_secrets
 from toolkits import ssrf
@@ -48,6 +49,7 @@ from toolkits.ssrf import UrlRefused
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
+from tests.integration.conftest import add_principal
 
 TOKEN = f"canary-{uuid4().hex}"
 URL = "https://mcp.acmedev.example.com/mcp"
@@ -82,7 +84,7 @@ def people(bound_engine: Engine) -> dict[str, Principal]:
     }
     with bound_engine.begin() as conn:
         for p in people.values():
-            conn.execute(insert(principals).values(id=p.id, name=p.name, role=p.role))
+            add_principal(conn, p.id, p.name, p.role)
     return people
 
 
@@ -452,6 +454,24 @@ def test_private_addresses_follow_the_owners_current_role(
     assert stored is not None and not stored.allow_private and stored.suspended
     shared = service.by_id(wiki.id)
     assert shared is not None and shared.allow_private and not shared.suspended
+
+
+def test_private_addresses_read_the_owners_role_from_the_role_store(
+    service, people, bound_engine, dns
+) -> None:
+    """``local`` (IXORA_AUTH=none) holds no role in agno's store and still owns
+    toolkits as an admin; a demotion in the store takes effect at once."""
+    internal = "https://internal.acmedev.example.com/mcp"
+    PrincipalService(bound_engine).ensure_local_principal()
+    mine = _add(service, LOCAL_PRINCIPAL, name="local_ops", url=internal, headers={})
+    ops = _add(service, people["admin"], name="ops", url=internal, headers={})
+
+    local = service.by_id(mine.id)
+    assert local is not None and local.allow_private
+
+    role_store().set_role("admin", role_slug("member"))
+    demoted = service.by_id(ops.id)
+    assert demoted is not None and not demoted.allow_private
 
 
 class FakeClient:

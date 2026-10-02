@@ -8,7 +8,8 @@ export type AuthMode = 'none' | 'security_key' | 'jwt'
  */
 export type AuthStatus = 'pending' | 'ready' | 'signed_out'
 
-export type Role = 'admin' | 'member'
+/** A role's name: `admin`, `member`, or a role an admin created. */
+export type Role = string
 
 /** `POST /auth/token` 200. */
 export interface TokenResponse {

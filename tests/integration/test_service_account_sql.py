@@ -16,12 +16,14 @@ from agno.db.postgres import PostgresDb
 from agno.db.schemas.scheduler import Schedule
 from agno.db.schemas.service_accounts import ServiceAccount
 from agno.os.service_accounts import generate_token
-from sqlalchemy import text
+from sqlalchemy import insert, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import ProgrammingError
 
 import auth.service_accounts as sa
 from auth.principals import PrincipalService
+from auth.roles import role_slug, role_store
+from db.tables import service_account_roles
 
 
 @pytest.fixture
@@ -97,7 +99,13 @@ def test_absent_tables_have_no_rows(
 
 def test_owner_joins_the_principal(bound_engine: Engine, agno_db: PostgresDb) -> None:
     PrincipalService(bound_engine).recover("bob", "member", hours=1)
-    account = mint(agno_db, "ci-nightly", "bob", expires_at=int(time.time()) + 60)
+    account = mint(
+        agno_db,
+        "ci-nightly",
+        "bob",
+        ["agents:read", "agents:run"],
+        expires_at=int(time.time()) + 60,
+    )
     mint(agno_db, "orphan", "nobody")
 
     with bound_engine.connect() as conn:
@@ -105,16 +113,36 @@ def test_owner_joins_the_principal(bound_engine: Engine, agno_db: PostgresDb) ->
         orphan = sa.owner(conn, "orphan")
 
     assert row is not None
+    # The owner's role from agno's role store, and the account's stored scopes.
     assert (row.id, row.owner_name, row.role, row.disabled_at) == (
         account.id,
         "bob",
         "member",
         None,
     )
+    assert (row.account_role, row.scopes) == (None, ["agents:read", "agents:run"])
     assert row.owner_id is not None
     assert not row.expired()
     assert orphan is not None
     assert (orphan.owner_id, orphan.owner_name, orphan.role) == (None, None, None)
+
+
+def test_owner_reads_the_account_role_and_an_owner_with_none(
+    bound_engine: Engine, agno_db: PostgresDb
+) -> None:
+    PrincipalService(bound_engine).recover("bob", "member", hours=1)
+    account = mint(agno_db, "ci", "bob")
+    with bound_engine.begin() as conn:
+        conn.execute(
+            insert(service_account_roles).values(account_id=account.id, role="member")
+        )
+    role_store().unassign("bob", role_slug("member"))
+
+    with bound_engine.connect() as conn:
+        row = sa.owner(conn, "ci")
+
+    assert row is not None
+    assert (row.owner_name, row.role, row.account_role) == ("bob", None, "member")
 
 
 def test_a_revoked_row_is_no_owner_but_still_holds_the_name(

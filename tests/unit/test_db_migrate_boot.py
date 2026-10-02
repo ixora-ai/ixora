@@ -54,6 +54,12 @@ def patched(monkeypatch: pytest.MonkeyPatch):
     _RecordingManager.raises = None
     monkeypatch.setattr(migrate, "MigrationManager", _RecordingManager)
     monkeypatch.setattr(migrate, "get_postgres_db", lambda: "main-db")
+    # agno's authorization tables, created after its migrations.
+    monkeypatch.setattr(
+        migrate,
+        "ensure_authz_tables",
+        lambda db=None: _RecordingManager.calls.append(("authz", {})),
+    )
     # Ixora-owned DDL runs after the agno migrations on a real engine; this
     # tier has no Postgres, so stub it out (skills.store is imported lazily).
     monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda engine: None)
@@ -77,7 +83,7 @@ def test_runs_from_inside_a_running_event_loop(patched) -> None:
 
     asyncio.run(_boot())
 
-    assert patched.calls == [("main-db", {})]
+    assert patched.calls == [("main-db", {}), ("authz", {})]
 
 
 def test_runs_without_a_loop(patched) -> None:
@@ -87,7 +93,7 @@ def test_runs_without_a_loop(patched) -> None:
 
     migrate_databases()
 
-    assert patched.calls == [("main-db", {})]
+    assert patched.calls == [("main-db", {}), ("authz", {})]
 
 
 def test_migration_failure_stops_boot(patched) -> None:
@@ -141,6 +147,7 @@ def test_contents_db_is_migrated_as_knowledge(
     assert patched.calls == [
         ("main-db", {}),
         ("contents-db", {"table_type": "knowledge"}),
+        ("authz", {}),
     ]
 
 
@@ -158,3 +165,64 @@ def test_skills_table_is_migrated_at_boot(patched, monkeypatch) -> None:
     migrate_databases()
 
     assert migrated == ["engine"]
+
+
+def test_authz_tables_come_before_the_ixora_schema(
+    patched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ``ixora`` sync's role move writes to agno's grouping and audit
+    tables, so they exist first."""
+    import db.migrate as migrate
+    from db.migrate import migrate_databases
+
+    monkeypatch.setattr(
+        migrate,
+        "ensure_ixora_tables",
+        lambda engine: patched.calls.append(("ixora", {})),
+    )
+
+    migrate_databases()
+
+    assert patched.calls[-2:] == [("authz", {}), ("ixora", {})]
+
+
+def test_ensure_authz_tables_touches_each_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from db.migrate import ensure_authz_tables
+
+    class Db:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        def __getattr__(self, name: str) -> object:
+            return lambda *args, **kwargs: self.calls.append((name, kwargs))
+
+    db = Db()
+    ensure_authz_tables(db)  # type: ignore[arg-type]
+
+    assert db.calls == [
+        ("authz_name_is_role", {}),
+        ("list_authz_role_meta", {}),
+        ("count_authz_users", {}),
+        ("count_authz_audit_events", {}),
+        ("count_authz_audit_events", {"decisions": True}),
+    ]
+
+
+@pytest.mark.parametrize(("argv", "created"), [(["--check"], 0), ([], 1)])
+def test_the_command_creates_the_authz_tables_unless_checking(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], created: int
+) -> None:
+    import db.migrate as migrate
+
+    calls: list[object] = []
+    monkeypatch.setattr(migrate, "get_engine", lambda: "engine")
+    monkeypatch.setattr(
+        migrate, "ensure_authz_tables", lambda db=None: calls.append(db)
+    )
+    monkeypatch.setattr(migrate, "ixora_schema_drift", lambda engine: [])
+    monkeypatch.setattr(migrate, "sync_ixora_tables", lambda engine: None)
+
+    assert migrate.main(argv) == 0
+    assert len(calls) == created

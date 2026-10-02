@@ -1,15 +1,17 @@
 """Principals, sign-in keys, one-time codes and the users routes, on Postgres.
 
 The service: invites and their redemption, passwords, resets, login links, key
-exchange and logout, the users list, role changes and the disable cascade
-(against agno's real service-account and schedule tables), the bootstrap key,
-and the operator's ``python -m auth invite``. Then the whole stack end to end:
-the ``/auth`` routes, agno's service-account routes and agno's learnings router
-behind agno's AuthMiddleware and ixora's caller middleware.
+exchange and logout, the users list, role changes (in agno's role store) and
+their guards, the disable cascade (against agno's real service-account and
+schedule tables), the bootstrap key, and the operator's ``python -m auth
+invite``. Then the whole stack end to end: the ``/auth`` routes, agno's
+service-account routes and agno's learnings router behind agno's
+AuthMiddleware (with ixora's roles) and ixora's caller middleware.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -21,6 +23,7 @@ from uuid import UUID, uuid4
 import pytest
 from agno.db.postgres import PostgresDb
 from agno.db.schemas.scheduler import Schedule
+from agno.os.authz._composite import CompositeAuthorizationProvider
 from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
 from agno.os.routers.learnings import get_learnings_router
 from agno.os.routers.service_accounts import get_service_accounts_router
@@ -31,6 +34,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import MultipleResultsFound
 
 import auth.__main__ as auth_cli
 import auth.caller as caller
@@ -43,11 +47,11 @@ from auth.principals import (
     LOCAL_PRINCIPAL,
     Principal,
     PrincipalService,
-    Role,
     generate_token,
     hash_token,
 )
 from auth.rate_limit import RateLimiter
+from auth.roles import grouping, role_slug, role_store
 from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
 from db.tables import (
     agent_bindings,
@@ -84,7 +88,7 @@ def agno_db(bound_engine: Engine) -> Iterator[PostgresDb]:
                 conn.execute(text(f"DELETE FROM {name}"))
 
 
-def _active(service: PrincipalService, name: str, role: Role = "member") -> str:
+def _active(service: PrincipalService, name: str, role: str = "member") -> str:
     """``name`` invited and signed in with a password; returns the sign-in key."""
     code = service.recover(name, role, hours=1).code
     return service.redeem(code, PASSWORD, client="cli", label="laptop").key
@@ -123,6 +127,26 @@ def _count(engine: Engine, table: Any, *where: Any) -> int:
         return conn.execute(
             select(func.count()).select_from(table).where(*where)
         ).scalar_one()
+
+
+def _role_of(engine: Engine, name: str) -> list[str]:
+    """``name``'s assignments in agno's role store."""
+    table = grouping()
+    with engine.connect() as conn:
+        return list(conn.scalars(select(table.c.role).where(table.c.subject == name)))
+
+
+def _changes(engine: Engine, action: str) -> list[tuple[str | None, str, str]]:
+    """(actor, target, after) of agno's change-trail rows for ``action``."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT actor, target, after FROM ai.agno_authz_audit "
+                "WHERE action = :action ORDER BY created_at, event_id"
+            ),
+            {"action": action},
+        ).all()
+    return [tuple(row) for row in rows]
 
 
 def _expire_codes(engine: Engine) -> None:
@@ -405,20 +429,32 @@ def test_the_users_list(service: PrincipalService, agno_db: PostgresDb) -> None:
     assert (users["bob"].status, users["bob"].invited_by) == ("invited", "admin")
 
 
-def test_a_demotion_revokes_only_the_accounts_beyond_the_member_role(
-    service: PrincipalService, agno_db: PostgresDb
+def test_a_role_change_writes_the_store_and_revokes_nothing(
+    service: PrincipalService, agno_db: PostgresDb, bound_engine: Engine
 ) -> None:
     _active(service, "admin", "admin")
     _active(service, "carol", "admin")
-    wide = _mint(agno_db, "deploy-bot", "carol", ["agents:write"])
-    _mint(agno_db, "reader", "carol", ["agents:read", "agents:order-status:run"])
+    _mint(agno_db, "deploy-bot", "carol", ["agents:write"])
 
-    change = service.set_role("carol", "member")
+    change = service.set_role("carol", "member", actor="admin")
 
-    assert change.user.role == "member"
-    assert change.revoked == [("deploy-bot", wide)]
+    assert (change.user.name, change.user.role, change.resynced) == (
+        "carol",
+        "member",
+        [],
+    )
+    assert _role_of(bound_engine, "carol") == [role_slug("member")]
+    assert service.service_account_owner("deploy-bot") is not None  # not revoked
+    assert ("admin", "carol", '["role:member"]') in _changes(
+        bound_engine, "user.assigned"
+    )
+    assert _refusal(lambda: service.set_role("carol", "ops")) == (404, "role_not_found")
+    assert _refusal(lambda: service.set_role("nobody", "member")) == (
+        404,
+        "user_not_found",
+    )
     assert _refusal(lambda: service.set_role("admin", "member")) == (409, "last_admin")
-    assert service.set_role("carol", "admin").revoked == []
+    assert service.set_role("carol", "admin").user.role == "admin"
 
 
 def test_disable_cascades(
@@ -485,9 +521,169 @@ def test_disable_cascades(
 def test_the_last_admin_cannot_be_disabled(service: PrincipalService) -> None:
     _active(service, "admin", "admin")
     service.invite("next", "admin", hours=1, created_by=None)  # not yet active
+    service.ensure_local_principal()  # never counts
 
     assert _refusal(lambda: service.disable("admin")) == (409, "last_admin")
     assert _refusal(lambda: service.disable("nobody")) == (404, "user_not_found")
+
+
+def _slow_rows(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+    """Hold each change for ``seconds`` once it has locked its user's row:
+    two changes started together then each hold one admin's row, and without
+    the roles lock each would wait for the other's (a deadlock)."""
+    read = PrincipalService._row
+
+    def slow(tx: Any, name: str) -> Any:
+        row = read(tx, name)
+        time.sleep(seconds)
+        return row
+
+    monkeypatch.setattr(PrincipalService, "_row", staticmethod(slow))
+
+
+def _race(*calls: Callable[[], Any]) -> list[object]:
+    """Run ``calls`` in threads started together; what each raised (its
+    ``(status, error_id)`` for a refusal), or ``None``."""
+    results: list[object] = [None] * len(calls)
+
+    def run(i: int, call: Callable[[], Any]) -> None:
+        try:
+            call()
+        except ApiError as exc:
+            results[i] = (exc.status_code, exc.error_id)
+        except Exception as exc:
+            results[i] = type(exc).__name__
+
+    threads = [threading.Thread(target=run, args=(i, c)) for i, c in enumerate(calls)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return results
+
+
+def test_two_demotions_cannot_both_pass(
+    service: PrincipalService, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _active(service, "alice", "admin")
+    _active(service, "bob", "admin")
+    _slow_rows(monkeypatch, 0.3)
+
+    results = _race(
+        lambda: service.set_role("alice", "member"),
+        lambda: service.set_role("bob", "member"),
+    )
+
+    assert sorted(map(str, results)) == ["(409, 'last_admin')", "None"]
+    roles = _role_of(bound_engine, "alice") + _role_of(bound_engine, "bob")
+    assert sorted(roles) == [role_slug("admin"), role_slug("member")]
+
+
+def test_a_demotion_and_a_disable_cannot_both_pass(
+    service: PrincipalService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _active(service, "alice", "admin")
+    _active(service, "bob", "admin")
+    _slow_rows(monkeypatch, 0.3)
+
+    results = _race(
+        lambda: service.set_role("bob", "member"),
+        lambda: service.disable("alice"),
+    )
+
+    assert sorted(map(str, results)) == ["(409, 'last_admin')", "None"]
+    admins = [
+        u.name
+        for u in service.list_users()
+        if u.role == "admin" and u.status == "active"
+    ]
+    assert len(admins) == 1
+
+
+def test_invite_takes_the_default_role_and_refuses_an_unknown_one(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    invited = service.invite("devuser", None, hours=1, created_by=None, actor="admin")
+
+    assert invited.role == "member"
+    assert _role_of(bound_engine, "devuser") == [role_slug("member")]
+    assert ("admin", "devuser", '["role:member"]') in _changes(
+        bound_engine, "user.assigned"
+    )
+    assert _refusal(lambda: service.invite("ops", "ops", hours=1, created_by=None)) == (
+        404,
+        "role_not_found",
+    )
+    role_store().set_role_meta(role_slug("member"), is_default=False)
+    assert _refusal(lambda: service.invite("ops", None, hours=1, created_by=None)) == (
+        400,
+        "role_required",
+    )
+    assert _count(bound_engine, principals, principals.c.name == "ops") == 0
+
+
+def test_a_failing_role_write_leaves_no_ixora_row(
+    service: PrincipalService, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(role_store(), "set_role", fail)
+
+    with pytest.raises(RuntimeError, match="store down"):
+        service.invite("devuser", "member", hours=1, created_by=None)
+
+    assert _count(bound_engine, principals) == 0
+    assert _count(bound_engine, one_time_codes) == 0
+    assert _audit(bound_engine) == []
+
+
+def test_a_user_without_a_role_cannot_sign_in(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    key = _active(service, "devuser")
+    holder = service.exchange(key)
+    assert holder is not None
+    code = service.reset("devuser", hours=1, created_by=None).code
+    role_store().unassign("devuser", role_slug("member"))
+
+    with bound_engine.connect() as conn:
+        devuser = conn.execute(
+            select(principals.c.id).where(principals.c.name == "devuser")
+        ).scalar_one()
+    assert service.session("devuser", str(holder.key_id)) == (devuser, None)
+    assert _refusal(lambda: service.exchange(key)) == (403, "no_role")
+    assert _refusal(
+        lambda: service.login("devuser", PASSWORD, client="cli", label="x")
+    ) == (403, "no_role")
+    assert _refusal(
+        lambda: service.redeem(code, "a new password!", client="cli", label="x")
+    ) == (403, "no_role")
+    assert service.get("devuser") is None
+    assert service.list_users()[0].role is None
+
+    service.set_role("devuser", "member")  # the code is still usable
+    signed = service.redeem(code, "a new password!", client="cli", label="x")
+    assert signed.role == "member"
+
+
+def test_two_assignments_fail_closed(
+    service: PrincipalService, bound_engine: Engine
+) -> None:
+    """Only a direct database edit gives a person two roles: their role reads
+    fail rather than pick one."""
+    key = _active(service, "devuser")
+    holder = service.exchange(key)
+    assert holder is not None
+    with bound_engine.begin() as conn:
+        conn.execute(
+            insert(grouping()).values(subject="devuser", role=role_slug("admin"))
+        )
+
+    with pytest.raises(MultipleResultsFound):
+        service.session("devuser", str(holder.key_id))
+    with pytest.raises(MultipleResultsFound):
+        service.exchange(key)
 
 
 def _connection(engine: Engine, owner_id: UUID, name: str) -> UUID:
@@ -677,7 +873,9 @@ def test_bootstrap_auth_in_none_mode(
 
 
 def test_python_m_auth_invite(
-    capsys: pytest.CaptureFixture[str], service: PrincipalService
+    capsys: pytest.CaptureFixture[str],
+    service: PrincipalService,
+    bound_engine: Engine,
 ) -> None:
     assert auth_cli.main(["invite", "ops", "--role", "admin"]) == 0
     out, err = capsys.readouterr()
@@ -697,8 +895,13 @@ def test_python_m_auth_invite(
     assert "New reset code for ops (member)" in err
     signed = service.redeem(out.strip(), "another password", client="cli", label="x")
     assert (signed.name, signed.role) == ("ops", "member")
+    assert ("container-exec", "ops", '["role:member"]') in _changes(
+        bound_engine, "user.assigned"
+    )
 
     assert auth_cli.main(["invite", "Bad Name", "--role", "member"]) == 1
+    assert auth_cli.main(["invite", "ops", "--role", "owner"]) == 1
+    assert "error: no role 'owner'. Roles: admin, member" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         auth_cli.main(["invite", "x", "--role", "member", "--expires-in-hours", "0"])
 
@@ -746,13 +949,17 @@ def stack(
     )
     verifier = ServiceAccountVerifier(agno_db)
     app.state.service_account_verifier = verifier
+    authz = authorization()
+    # What AgentOS seeds from the Authorization object: the token-scope plane
+    # OR the role store.
+    app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
     app.dependency_overrides[router_mod.get_principal_service] = lambda: service
     app.add_middleware(caller.CallerMiddleware)
     app.add_middleware(
         AuthMiddleware,
         user_isolation=True,  # AgentOS adds this flag itself; a hand-built one must
         **build_jwt_middleware_kwargs(
-            authorization().authorization_config(),
+            authz.authorization_config(),
             authorization=True,
             service_account_verifier=verifier,
             excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
@@ -964,3 +1171,20 @@ def test_a_learning_belongs_to_the_caller(stack: SimpleNamespace) -> None:
     assert (named.status_code, named.json()["user_id"]) == (201, "bob")
 
     stack.db.delete_session(session_id)
+
+
+def test_a_person_with_two_roles_is_refused_not_guessed(stack: SimpleNamespace) -> None:
+    """Two assignments (a direct database edit): the request fails closed."""
+    client: TestClient = stack.client
+    admin = _access(client, stack.admin_key)
+    bob = _join(client, admin, "bob")
+    assert client.get("/auth/me", headers=bob).json()["role"] == "member"
+    with stack.engine.begin() as conn:
+        conn.execute(insert(grouping()).values(subject="bob", role=role_slug("admin")))
+
+    refused = client.get("/auth/me", headers=bob)
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        503,
+        "auth_unavailable",
+    )

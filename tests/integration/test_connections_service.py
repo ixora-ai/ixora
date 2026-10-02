@@ -56,6 +56,7 @@ from mapepire import (
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
+from tests.integration.conftest import add_principal
 
 PIN = "sha256:" + "ab" * 32
 NEW_PIN = "sha256:" + "cd" * 32
@@ -129,7 +130,7 @@ def people(bound_engine: Engine) -> dict[str, Principal]:
     }
     with bound_engine.begin() as conn:
         for p in people.values():
-            conn.execute(insert(principals).values(id=p.id, name=p.name, role=p.role))
+            add_principal(conn, p.id, p.name, p.role)
     return people
 
 

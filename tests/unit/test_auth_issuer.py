@@ -11,7 +11,7 @@ import jwt
 import pytest
 
 from auth import issuer
-from auth.scopes import ROLE_SCOPES
+from auth.scopes import ADMIN_SCOPE
 from vault.keyring import KEY_BYTES
 
 
@@ -51,9 +51,26 @@ def test_claims(key_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert claims["sub"] == "bob"
     assert claims["role"] == "member"
     assert claims["sid"] == str(sid)
-    assert claims["scopes"] == ROLE_SCOPES["member"]
+    # agno decides a member by their role, never by the token.
+    assert claims["scopes"] == []
     assert claims["exp"] - claims["iat"] == 900
     assert "session_id" not in claims
+
+
+@pytest.mark.parametrize(
+    ("role", "scopes"), [("admin", [ADMIN_SCOPE]), ("member", []), ("ops", [])]
+)
+def test_only_an_admin_token_carries_a_scope(
+    key_file: Path, role: str, scopes: list[str]
+) -> None:
+    claims = jwt.decode(
+        issuer.issue("devuser", role, uuid4()),
+        issuer.signing_keys()[0],
+        algorithms=["HS256"],
+        audience=issuer.audience(),
+    )
+
+    assert (claims["role"], claims["scopes"]) == (role, scopes)
 
 
 def test_audience_defaults_to_the_default_system(key_file: Path) -> None:

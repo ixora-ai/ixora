@@ -1,10 +1,14 @@
 """What agno 3.1's authorization does to ixora's callers, on the real app.
 
 The app is the one ``app.factory.create_agent_os`` builds in token mode (two
-code agents, an in-memory database), called with real access JWTs and
-service-account tokens. agno enforces these rules itself; the tests pin that
-the roles and service-account scopes ixora hands out meet them:
+code agents, agno's role store with the shipped roles, on a SQLite database),
+called with real access JWTs and service-account tokens. agno enforces these
+rules itself; the tests pin that the roles and service-account scopes ixora
+hands out meet them:
 
+- a member's token carries no scopes: agno decides by their role, and agno's
+  gates that read ``request.state.scopes`` see the role's;
+- agno's ``/authz`` role API is mounted, admin-only to read, refused to write;
 - ``/filesystem/*`` needs ``filesystem:read``, which no member holds;
 - an eval needs ``run`` on its target agent or team, besides ``evals:write``;
 - ``GET /config`` lists only the agents the caller may read.
@@ -38,8 +42,8 @@ ACCOUNT = Principal(
 def client(
     build: Callable[..., FastAPI], callers: Callers, monkeypatch: pytest.MonkeyPatch
 ) -> TestClient:
-    # agno looks service-account tokens up in the AgentOS database, which the
-    # in-memory one cannot hold: give AgentOS the tests' verifier instead.
+    # The tests mint service accounts in a stand-in verifier, not in agno's
+    # table: give AgentOS that verifier.
     monkeypatch.setattr(
         AgentOS, "_get_service_account_verifier", lambda self: callers.verifier
     )
@@ -49,6 +53,67 @@ def client(
 
 def _as(callers: Callers, principal: Principal, *scopes: str) -> dict[str, str]:
     return callers.headers(principal, list(scopes) if scopes else None)
+
+
+# --------------------------------------------------------------------------
+# Roles: a member's token carries no scopes
+# --------------------------------------------------------------------------
+
+
+def test_a_member_schedules_a_run_through_the_role(
+    client: TestClient, callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agno's schedule gate reads ``request.state.scopes``: the role's, put
+    there by the caller middleware, hold ``agents:run``."""
+    import runtime.guard
+
+    # ixora's own check that the target's slots are bound reads Postgres.
+    monkeypatch.setattr(runtime.guard, "_schedule_refusal", lambda body, _id: None)
+    response = client.post(
+        "/schedules",
+        json={
+            "name": "nightly",
+            "cron_expr": "0 9 * * *",
+            "endpoint": f"/agents/{ORDERS}/runs",
+            "method": "POST",
+        },
+        headers=_as(callers, MEMBER),
+    )
+
+    assert response.status_code == 201, response.text
+
+
+def test_a_member_lists_agents_through_the_role(
+    client: TestClient, callers: Callers
+) -> None:
+    assert client.get("/agents", headers=_as(callers, MEMBER)).status_code == 200
+    assert client.get("/secrets", headers=_as(callers, MEMBER)).json()["error_id"] == (
+        "insufficient_scope"
+    )
+
+
+def test_agnos_role_api_reads_for_admins_and_refuses_writes(
+    client: TestClient, callers: Callers
+) -> None:
+    admin, member = _as(callers, ADMIN), _as(callers, MEMBER)
+
+    listed = client.get("/authz/roles", headers=admin)
+    assert listed.status_code == 200, listed.text
+    slugs = {role["slug"] for role in listed.json()["data"]}
+    assert {"role:admin", "role:member"} <= slugs
+
+    refused = client.get("/authz/roles", headers=member)
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "insufficient_scope",
+    )
+    created = client.post(
+        "/authz/roles", json={"slug": "role:ops", "name": "ops"}, headers=admin
+    )
+    assert (created.status_code, created.json()["error_id"]) == (
+        403,
+        "authz_read_only",
+    )
 
 
 # --------------------------------------------------------------------------

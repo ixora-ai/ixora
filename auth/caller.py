@@ -6,11 +6,19 @@ internal scheduler token) and enforced agno's own route scopes. This
 middleware then:
 
 - resolves the ixora :class:`~auth.principals.Principal`, with one indexed
-  query: the JWT's sign-in key must still be usable and the role unchanged; a
-  service account's owner must be enabled and still hold every scope the
-  account carries; a scheduled run's owner must be active;
+  query: the JWT's sign-in key must still be usable, its user must hold a role
+  (``403 no_role``), and that role must be the token's (``401
+  session_stale``); a service account's owner must be enabled, hold a role,
+  and that role must still grant every scope the account carries; a scheduled
+  run's owner must be active;
+- puts a person's role scopes on ``request.state.scopes`` (an admin's token
+  scope stays as it is): a non-admin's access JWT carries no scopes, while
+  agno's schedule, mint and approval gates read them from there;
 - applies ixora's route policy (:func:`auth.scopes.route_policy`): the scopes
-  of ixora's own routes, and default-deny for anything no policy covers;
+  of ixora's own routes, checked against those scopes, and default-deny for
+  anything no policy covers;
+- refuses every write to agno's ``/authz`` role API (``403
+  authz_read_only``): ixora's own routes change roles;
 - guards ``POST /service-accounts``: only people mint, a name stays with its
   first owner, and a member's account expires within
   :data:`MEMBER_SERVICE_ACCOUNT_DAYS` days; records each mint and revoke that
@@ -66,14 +74,8 @@ from auth.principals import (
     Principal,
     get_principal_service,
 )
-from auth.scopes import (
-    ADMIN_SCOPE,
-    ROLE_SCOPES,
-    Policy,
-    holds,
-    missing_scopes,
-    route_policy,
-)
+from auth.roles import missing, no_role, role_scopes
+from auth.scopes import ADMIN_SCOPE, Policy, missing_scopes, route_policy
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -151,6 +153,15 @@ def _outlives_member_cap(payload: dict[str, Any]) -> bool:
         return False
 
 
+def _authz_write(method: str, path: str) -> bool:
+    """A write to agno's ``/authz`` role API."""
+    return (path == "/authz" or path.startswith("/authz/")) and method not in (
+        "GET",
+        "HEAD",
+        "OPTIONS",
+    )
+
+
 def _disabled_in_none_mode(method: str, path: str) -> bool:
     return (
         (method in ("POST", "DELETE") and path.startswith("/service-accounts"))
@@ -186,6 +197,13 @@ class CallerMiddleware:
         method, path = scope["method"], get_route_path(scope)
         state: MutableMapping[str, Any] = scope.setdefault("state", {})
         try:
+            if _authz_write(method, path):
+                raise ApiError(
+                    403,
+                    "authz_read_only",
+                    "agno's /authz API is read-only here. Change roles with "
+                    "`ixora roles` and a person's role with `ixora users role`.",
+                )
             if self._mode == "none":
                 principal = self._none_mode(scope, state, method, path)
             else:
@@ -261,7 +279,7 @@ class CallerMiddleware:
             raise _unauthorized("authentication_required", "Authentication required")
         scopes: list[str] = list(state.get("scopes") or [])
         try:
-            principal = await run_in_threadpool(
+            principal, scopes = await run_in_threadpool(
                 self._resolve, state, scopes, Headers(scope=scope)
             )
         except SQLAlchemyError:
@@ -285,13 +303,18 @@ class CallerMiddleware:
 
     def _resolve(
         self, state: MutableMapping[str, Any], scopes: list[str], headers: Headers
-    ) -> Principal:
-        is_admin = ADMIN_SCOPE in scopes
+    ) -> tuple[Principal, list[str]]:
+        """The caller, and the scopes ixora's route policy checks: the token's,
+        or for a person who is not an admin their role's, which also go on
+        ``state["scopes"]`` for agno's gates downstream."""
         if state.get("user_id") == INTERNAL_SCHEDULER_USER_ID:
-            return self._scheduled(headers.get(SCHEDULE_OWNER_HEADER))
+            return self._scheduled(headers.get(SCHEDULE_OWNER_HEADER)), scopes
         account = state.get("service_account_name")
         if account is not None:
-            return self._service_account(account, scopes, is_admin)
+            return (
+                self._service_account(account, scopes, ADMIN_SCOPE in scopes),
+                scopes,
+            )
         claims = state.get("claims") or {}
         name, sid = str(claims.get("sub", "")), str(claims.get("sid", ""))
         found = self._principals.session(name, sid) if name and sid else None
@@ -300,14 +323,22 @@ class CallerMiddleware:
                 "session_revoked",
                 "Your sign-in was revoked or has expired. Sign in again.",
             )
-        principal_id, current_role = found
-        if claims.get("role") != current_role:
+        principal_id, role = found
+        if role is None:
+            raise no_role(name)
+        if claims.get("role") != role:
             raise _unauthorized(
                 "session_stale",
                 "Your role changed since this access token was issued. Exchange "
                 "your sign-in key for a new one.",
             )
-        return Principal(principal_id, name, current_role, is_admin, credential_id=sid)
+        if ADMIN_SCOPE not in scopes:
+            scopes = role_scopes(role)
+            state["scopes"] = scopes
+        principal = Principal(
+            principal_id, name, role, ADMIN_SCOPE in scopes, credential_id=sid
+        )
+        return principal, scopes
 
     def _scheduled(self, raw_owner: str | None) -> Principal:
         """agno's scheduler firing a schedule: the owner (``X-Schedule-Owner``)
@@ -342,7 +373,7 @@ class CallerMiddleware:
         self, name: str, scopes: list[str], is_admin: bool
     ) -> Principal:
         """A service-account token: it acts for its owner, within the owner's
-        role and never beyond it."""
+        role and never beyond it (the scopes are its stored ones)."""
         row = self._principals.service_account_owner(name)
         if row is None or row.expired():
             raise _unauthorized(
@@ -351,18 +382,25 @@ class CallerMiddleware:
         if (
             row.owner_id is None
             or row.owner_name is None
-            or row.role is None
             or row.disabled_at is not None
         ):
             raise _unauthorized(
                 "service_account_owner_disabled",
                 f"The owner of service account {name!r} is disabled",
             )
-        if not all(holds(ROLE_SCOPES[row.role], s) for s in scopes):
+        if row.role is None:
+            raise ApiError(
+                403,
+                "no_role",
+                f"The owner of service account {name!r}, {row.owner_name}, holds no "
+                f"role. An admin sets one: `ixora users role {row.owner_name} <role>`.",
+            )
+        if missing(role_scopes(row.role), scopes):
             raise _unauthorized(
-                "service_account_exceeds_owner",
-                f"Service account {name!r} holds scopes its owner's role no longer "
-                "grants. Mint a new one.",
+                "service_account_exceeds_role",
+                f"Service account {name!r} holds scopes its owner's role or its own "
+                f"role no longer grants. Set its role again: `ixora sa role {name} "
+                "<role>`.",
             )
         return Principal(
             row.owner_id,

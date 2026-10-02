@@ -5,7 +5,9 @@ builds it (and as ``app.multi_main`` builds each mounted instance), with no
 components and an in-memory database: routes do not depend on either. Each
 (method, path) must be public, in ixora's scope map, in agno's default map, or
 an any-caller route (:func:`auth.scopes.route_policy`). A new route with none
-of these fails here; until it gets one, it is admin-only at runtime.
+of these fails here; until it gets one, it is admin-only at runtime. The one
+exception is a write to agno's ``/authz`` role API: the caller middleware
+refuses every one, for every caller.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount, WebSocketRoute
 
 from app.models_router import install_models_routes
+from auth.caller import _authz_write
 from auth.principals import Principal
 from auth.scopes import route_policy
 from providers.service import ProviderResult
@@ -71,10 +74,18 @@ def test_every_route_has_a_policy(
 ) -> None:
     routes = _http_routes(build(**kwargs))
 
-    unmapped = [f"{m} {p}" for m, p in routes if route_policy(m, p).kind == "unmapped"]
+    unmapped = [
+        f"{m} {p}"
+        for m, p in routes
+        if route_policy(m, p).kind == "unmapped" and not _authz_write(m, p)
+    ]
 
     assert len(routes) > 150  # the walk saw agno's routes, not just ixora's
     assert unmapped == []
+    # agno's role API is mounted: reads are admin-only, writes refused.
+    assert ("GET", "/authz/roles") in routes
+    assert route_policy("GET", "/authz/roles").scopes == ("agent_os:admin",)
+    assert any(_authz_write(m, p) for m, p in routes)
     assert route_policy("POST", "/mcp").kind == "any_caller"
 
 

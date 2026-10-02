@@ -186,6 +186,9 @@ def configure_logging(level: str | None = None) -> None:
     # At DEBUG, websockets logs each handshake's headers: the Mapepire
     # upgrade's carry ``Authorization: Basic <user:password>``.
     logging.getLogger("websockets").setLevel(max(py_level, logging.WARNING))
+    # agno's role engine logs every authorization decision at INFO, with the
+    # user's name: one line per request.
+    logging.getLogger("agno.authz.engine").setLevel(max(py_level, logging.WARNING))
     for name in _IXORA_LOGGERS:
         ixora_logger = logging.getLogger(name)
         ixora_logger.setLevel(py_level)
@@ -263,20 +266,32 @@ def ixora_base_app() -> FastAPI:
 
 def authorization() -> Authorization:
     """agno's authorization object in token mode: HS256 keys derived from the
-    vault keyring, ixora's audience, agno's own admin scope, and ixora's public
-    routes. It verifies tokens and enforces agno's route scopes; it declares no
-    roles, so agno mounts no ``/authz`` routes and creates no tables."""
+    vault keyring, ixora's audience, agno's own admin scope, ixora's public
+    routes, and managed roles in agno's role store on the main database
+    (:mod:`auth.roles`).
+
+    agno decides a request from the token's scopes OR the caller's role
+    (``trust_token_scopes``): an admin's token carries ``agent_os:admin``,
+    which agno's admin detection needs, and every other token carries none, so
+    the role decides. Declaring a role before ``AgentOS(...)`` turns the role
+    plane on and mounts agno's ``/authz`` API; the declaration writes nothing
+    once the role exists (the boot creates the shipped roles)."""
     from auth import issuer
+    from auth.roles import role_slug
     from auth.scopes import ADMIN_SCOPE, PUBLIC_PATHS
 
-    return Authorization(
+    authz = Authorization(
+        db=get_postgres_db(),
         verification_keys=issuer.signing_keys(),
         algorithm=issuer.ALGORITHM,
         verify_audience=True,
         audience=issuer.audience(),
         admin_scope=ADMIN_SCOPE,
         excluded_route_paths=list(PUBLIC_PATHS),
+        trust_token_scopes=True,
     )
+    authz.define_role(role_slug("admin"), [ADMIN_SCOPE], name="admin")
+    return authz
 
 
 def create_agent_os(
@@ -386,8 +401,9 @@ def create_agent_os(
         kwargs["base_app"] = base_app
 
     # Token mode: agno's AuthMiddleware verifies the access JWTs ixora issues
-    # (and service-account tokens), enforces agno's route scopes, and isolates
-    # each user's data; ixora's CallerMiddleware, inside it, does the rest
+    # (and service-account tokens), enforces agno's route scopes against the
+    # token's scopes or the caller's role, and isolates each user's data;
+    # ixora's CallerMiddleware, inside it, does the rest
     # (auth.caller). OS_SECURITY_KEY never applies. ``user_isolation`` is what
     # makes agno's ownership gates (``get_scoped_user_id``) scope a caller's
     # data and refuse another's; without it they return early for everyone.

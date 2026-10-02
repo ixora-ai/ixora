@@ -1,7 +1,8 @@
 """Ixora-owned tables in the Postgres schema ``ixora`` (agno keeps its own).
 
 Principals (people) with their sign-in keys and one-time codes, the auth audit
-trail, the vault
+trail, the shipped role templates applied and each service account's role (a
+person's role lives in agno's role store: :mod:`auth.roles`), the vault
 (encrypted secrets and their audit trail), stored IBM i connections, toolkits
 (external MCP servers), per-agent wiring (profile-slot bindings and model
 overrides), model providers, the models admins add to the catalog, and the
@@ -22,6 +23,7 @@ import hashlib
 import logging
 from datetime import datetime
 from typing import Any
+from uuid import UUID as PyUUID
 
 from psycopg.errors import UndefinedTable
 from sqlalchemy import (
@@ -85,12 +87,17 @@ def _updated_at() -> Column[datetime]:
     )
 
 
+# The id of ``local``, the built-in principal of IXORA_AUTH=none
+# (:data:`auth.principals.LOCAL_PRINCIPAL`). It holds no role in agno's store:
+# whoever reads a principal's role reads ``local``'s as admin.
+LOCAL_PRINCIPAL_ID = PyUUID(int=1)
+
+# A principal's role is not a column: agno's role store holds it (auth.roles).
 principals = Table(
     "principals",
     ixora_metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
     Column("name", Text, nullable=False, unique=True),
-    Column("role", Text, nullable=False),
     _created_at(),
     Column("disabled_at", DateTime(timezone=True)),
     # pbkdf2_sha256$<iterations>$<salt b64>$<hash b64>; null until one is set.
@@ -98,7 +105,6 @@ principals = Table(
     # Set when the principal's first credential is created; null means invited.
     Column("activated_at", DateTime(timezone=True)),
     Column("created_by", ForeignKey("ixora.principals.id")),
-    CheckConstraint("role IN ('admin', 'member')", name="principals_role_check"),
 )
 
 sign_in_keys = Table(
@@ -162,6 +168,31 @@ auth_audit = Table(
     Column("credential_id", Text),
     Column("detail", JSONB),
 )
+
+# The version of each shipped role template (auth.roles.TEMPLATES) last
+# applied to agno's role store: the boot adds only scopes a later version adds.
+role_templates = Table(
+    "role_templates",
+    ixora_metadata,
+    Column("role", Text, primary_key=True),
+    Column("version", Integer, nullable=False),
+    Column(
+        "applied_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+
+# The role each service account holds (its stored scopes follow it). No FK:
+# agno owns agno_service_accounts. An account without a row was minted before
+# roles.
+service_account_roles = Table(
+    "service_account_roles",
+    ixora_metadata,
+    Column("account_id", Text, primary_key=True),
+    # The role's name, not its slug.
+    Column("role", Text, nullable=False),
+    _updated_at(),
+)
+Index("service_account_roles_role_idx", service_account_roles.c.role)
 
 vault_secrets = Table(
     "vault_secrets",
@@ -402,7 +433,7 @@ schema_version = Table(
 
 # Bump when a sync's explicit steps (marked in :func:`_plan`) change: they are
 # not table definitions, so only this makes an existing database sync again.
-SYNC_STEPS = 1
+SYNC_STEPS = 2
 
 # The advisory lock a sync holds ("ixora.db"): of two processes that find the
 # fingerprint stale at once, one syncs and the other then finds it current. Not
@@ -579,6 +610,10 @@ def _plan(conn: Connection, *, full: bool) -> list[_Change]:
         ]
         if (dropped or added) and (full or dropped != [c.name for c in added]):
             changes.append(_replace_checks(conn, table, dropped, added))
+    # Explicit step, after the checks: dropping the column drops
+    # principals_role_check with it, which the check step planned to drop.
+    if "role" in {c["name"] for c in columns.get((SCHEMA, "principals"), [])}:
+        changes.append(_move_principal_roles(conn))
     if full:
         changes.append(_store_fingerprint())
     return changes
@@ -621,6 +656,39 @@ def _scope_toolkits() -> _Change:
                 "DROP CONSTRAINT IF EXISTS toolkits_name_key"
             ),
         ],
+    )
+
+
+def _move_principal_roles(conn: Connection) -> _Change:
+    """Explicit step. A principal's role moves from ``principals.role`` into
+    agno's role store as ``role:<role>`` (``local`` holds none), with one
+    ``user.assigned`` row each on agno's change trail, then the column goes. An
+    assignment already in the store is kept. agno's tables exist by now
+    (:func:`db.migrate.ensure_authz_tables`)."""
+    # Imported here: db.session imports the vault, which imports this module.
+    from db.session import get_postgres_db
+
+    db = get_postgres_db()
+    preparer = conn.dialect.identifier_preparer
+    schema = preparer.quote_schema(db.db_schema)
+    grouping = f"{schema}.{preparer.quote(db.authz_grouping_table_name)}"
+    audit = f"{schema}.{preparer.quote(db.authz_audit_table_name)}"
+    move = text(
+        f"WITH moved AS (INSERT INTO {grouping} (subject, role) "
+        f"SELECT p.name, 'role:' || p.role FROM {SCHEMA}.principals p "
+        f"WHERE p.id <> '{LOCAL_PRINCIPAL_ID}' "
+        f"AND NOT EXISTS (SELECT 1 FROM {grouping} g WHERE g.subject = p.name) "
+        "RETURNING subject, role) "
+        f"INSERT INTO {audit} "
+        "(event_id, created_at, actor, action, target, before, after) "
+        "SELECT replace(gen_random_uuid()::text, '-', ''), "
+        "extract(epoch FROM now())::bigint, 'migration', 'user.assigned', "
+        "subject, '[]', json_build_array(role)::text FROM moved"
+    )
+    drop = text(f"ALTER TABLE {SCHEMA}.principals DROP COLUMN role")
+    return (
+        f"moved {SCHEMA}.principals.role into agno's role store and dropped the column",
+        [move, drop],
     )
 
 

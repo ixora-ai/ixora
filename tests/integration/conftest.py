@@ -15,6 +15,9 @@ The fixtures auto-create the database (and the ``vector`` extension) on
 first run; they do not drop it on teardown — fast reruns over many
 sessions outweigh the few MB of disk.
 
+Roles live in agno's role store: ``db_conn`` empties it with the rest and
+brings the shipped roles back (``auth.roles.reconcile_templates``), and
+:func:`add_principal` writes a principal with its role.
 """
 
 from __future__ import annotations
@@ -24,8 +27,10 @@ import os
 from collections.abc import Iterator
 from os import getenv
 
+from uuid import UUID
+
 import pytest
-from sqlalchemy import text
+from sqlalchemy import insert, text
 from sqlalchemy.engine import Connection, Engine, create_engine
 
 logger = logging.getLogger(__name__)
@@ -159,6 +164,16 @@ _TRUNCATE_TABLES = (
     "ixora.model_providers",
     "ixora.model_catalog",
     "ixora.runtime_settings",
+    "ixora.role_templates",
+    "ixora.service_account_roles",
+    # agno's role store and audit trails: their writes commit on their own
+    # connections.
+    "ai.agno_authz_policy",
+    "ai.agno_authz_grouping",
+    "ai.agno_authz_roles",
+    "ai.agno_authz_users",
+    "ai.agno_authz_audit",
+    "ai.agno_authz_decisions",
 )
 
 
@@ -169,11 +184,13 @@ def _bootstrap_ddl(engine: Engine) -> None:
     from agno.db.migrations.manager import MigrationManager
     from agno.db.postgres import PostgresDb
 
+    from db.migrate import ensure_authz_tables
     from db.tables import ensure_ixora_tables
     from skills.store import migrate_skills_table
 
     # The boot's own upgrade steps, so a test database carried over from an
     # older shape is brought current as a stack's would be.
+    ensure_authz_tables(PostgresDb(db_engine=engine))
     ensure_ixora_tables(engine)
     migrate_skills_table(engine)
 
@@ -212,7 +229,10 @@ def db_conn(test_engine: Engine) -> Iterator[Connection]:
     inspectable until the next run. The schema itself is preserved across
     the whole session by the bootstrap DDL fixture.
     """
+    from auth.roles import reconcile_templates
+
     _truncate_all(test_engine)
+    reconcile_templates(test_engine)
     with test_engine.connect() as conn:
         yield conn
 
@@ -224,3 +244,14 @@ def bound_engine(test_engine: Engine, db_conn: Connection) -> Engine:
     """
     _ = db_conn  # keep dependency on db_conn so TRUNCATE runs first
     return test_engine
+
+
+def add_principal(conn: Connection, id: UUID, name: str, role: str | None) -> None:
+    """Insert principal ``name`` and, unless ``role`` is ``None``, their
+    assignment to role ``role`` in agno's role store, on ``conn``."""
+    from auth.roles import grouping, role_slug
+    from db.tables import principals
+
+    conn.execute(insert(principals).values(id=id, name=name))
+    if role is not None:
+        conn.execute(insert(grouping()).values(subject=name, role=role_slug(role)))
