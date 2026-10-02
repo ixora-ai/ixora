@@ -1,6 +1,6 @@
-# How agno 3.0 lays out its code
+# How agno 3.1 lays out its code
 
-Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked against agno 3.0.11; re-check a path with `rg` before relying on it after an upgrade.
+Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked against agno 3.1.0; re-check a path with `rg` before relying on it after an upgrade.
 
 | Subsystem | Where | Shape |
 |---|---|---|
@@ -14,7 +14,8 @@ Paths are relative to the installed package (`$AGNO` in SKILL.md). Checked again
 | Memory and learning | `memory/manager.py`, `learn/machine.py`, `learn/stores/` | `MemoryManager` and `LearningMachine` are dataclasses; each learning store (user profile, user memory, learned knowledge, decision log, ...) is its own module. |
 | AgentOS | `os/app.py`, `os/routers/<domain>/`, `os/config.py`, `os/settings.py` | `AgentOS` is a plain class that composes routers and lifespans. Each domain exposes `get_<domain>_router(...)` returning an `APIRouter`. `Authorization` is the one object for verification keys, roles and audit (the old `AuthorizationConfig` is deprecated); `MCPConfig` and `AgentOSConfig` are Pydantic; `AgnoAPISettings` is a `BaseSettings`. |
 | Auth | `os/middleware/jwt.py`, `os/scopes.py`, `os/auth.py` | `AuthMiddleware` verifies JWTs and service-account tokens and checks route scopes; `middleware/user_scope.py:get_scoped_user_id` reads the isolated user. |
-| MCP server | `os/mcp.py` | Built-in run and session tools; custom tools come from `MCPConfig(tools=...)`. |
+| Roles and audit | `os/authz/authorization.py`, `os/authz/_role_store.py`, `os/authz/audit.py`, `os/authz/admin_router.py` | `Authorization(db=, trust_token_scopes=, audit=)` plus `define_role(...)` builds the role store, the `/authz` routes and the audit sink; `DbAuditSink` (in `audit.py`) persists the change trail and the decision trail, and `GET /authz/audit` and `/authz/decisions` read them. |
+| MCP server | `os/mcp.py` | Built-in run and session tools (`MCPConfig(default_tools=True)`); custom tools come from `MCPConfig(tools=...)`; the server name and instructions are `MCPConfig` fields. |
 | Registry | `registry/registry.py` | `@dataclass class Registry` of tools, models, dbs, vector dbs, knowledge and learning, used to rehydrate stored components. |
 | Workflows | `workflow/workflow.py`, `workflow/step.py`, `workflow/condition.py` | `Workflow`, `Step`, `Condition` (and `Loop`, `Parallel`, `Router`) are dataclasses that compose into a steps list. |
 | Runs | `run/base.py`, `run/agent.py` | `RunContext` is a dataclass; `RunStatus` is a `str` Enum; events are `*Event` classes. |

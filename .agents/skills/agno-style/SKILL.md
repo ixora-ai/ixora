@@ -1,11 +1,11 @@
 ---
 name: agno-style
-description: Write Ixora platform code the agno way. Find the agno 3.0 API that already covers a need before writing code, extend Ixora's existing wiring instead of adding a parallel path, patch agno narrowly where it falls short, and skip agno patterns that are overkill at Ixora's scale. Use when adding or changing code under app/, auth/, runtime/, registry/, db/, knowledge/, learning/, skills/, vault/, connections/ or agents/utils/; when wiring an agent, team, workflow, route, middleware, model, toolkit, database or knowledge base into AgentOS; when reviewing such a change; when asking "does agno already do this?"; or when upgrading agno.
+description: Write Ixora platform code the agno way. Find the agno 3.1 API that already covers a need before writing code, extend Ixora's existing wiring instead of adding a parallel path, patch agno narrowly where it falls short, and skip agno patterns that are overkill at Ixora's scale. Use when adding or changing code under app/, auth/, runtime/, registry/, db/, knowledge/, learning/, skills/, vault/, connections/ or agents/utils/; when wiring an agent, team, workflow, route, middleware, model, toolkit, database or knowledge base into AgentOS; when reviewing such a change; when asking "does agno already do this?"; or when upgrading agno.
 ---
 
 # agno-style
 
-Ixora is built on agno, pinned in `pyproject.toml` (3.0.x). Most platform needs already have an agno answer, and Ixora's own code is mostly wiring around it plus a few narrow patches. Look for that answer first, then fit the new code to the wiring that exists.
+Ixora is built on agno, pinned in `pyproject.toml` (3.1.x). Most platform needs already have an agno answer, and Ixora's own code is mostly wiring around it plus a few narrow patches. Look for that answer first, then fit the new code to the wiring that exists.
 
 ## Find the agno answer first
 
@@ -24,7 +24,7 @@ Then find where Ixora already wires that part of agno, and extend it:
 | Concern | agno API | Ixora wiring |
 |---|---|---|
 | App assembly | `AgentOS` (`base_app`, `lifespan`, `registry`, `mcp=MCPConfig`, `scheduler`, `tracing`) | `app/factory.py:create_agent_os`, entry points `app/main.py`, `app/multi_main.py` |
-| Auth | `Authorization` (verification keys, audience, admin scope), `AgentOS(user_isolation=)`, `AuthMiddleware` (JWT, scopes), service accounts | `app/factory.py:authorization`, `auth/caller.py`, `auth/scopes.py`, `auth/issuer.py` |
+| Auth | `Authorization` (verification keys, audience, admin scope, `db`, managed roles via `define_role`, `audit=`), `AgentOS(user_isolation=)`, `AuthMiddleware` (JWT, scopes), service accounts | `app/factory.py:authorization`, `auth/roles.py` (role store), `auth/audit.py` (audit sink), `auth/caller.py`, `auth/decisions.py`, `auth/scopes.py`, `auth/issuer.py` |
 | Databases | `PostgresDb`, `MigrationManager` | `db/session.py:get_postgres_db`, `db/migrate.py` |
 | Knowledge | `Knowledge`, `PgVector` | `knowledge/factory.py:create_knowledge` |
 | Learning | `LearningMachine` (`agno.learn`) | `learning/factory.py:get_learning` |
@@ -66,6 +66,9 @@ rg -U -n --type py 'from agno[\w.]* import (\([^)]*|[^\n(]*)\b_[a-z]|agno[\w.]*\
 ## Gotchas
 
 - On an exact method-and-path match, agno's route replaces the `base_app` route (`on_route_conflict` defaults to `preserve_agentos`, logged as a warning). To replace an agno route, splice into `app.router.routes` after `get_app()`, ahead of the root MCP `Mount` (`app/models_router.py:install_models_routes`). A route added with `include_router` after `get_app()` lands behind that Mount: it appears in `/openapi.json` and returns 404.
+- Roles live in agno's role store (`auth/roles.py`). Write them only through ixora's routes and `PrincipalService`, which run the guards (last admin, role exists) and the service-account resync; agno's own `/authz` writes are refused in `auth/caller.py`.
+- agno decides a service-account token on its stored scopes and never applies a managed role to it. `auth/service_accounts.py:resync` keeps the stored scopes equal to the role, so any change to a role's scopes, an owner's role or a mint goes through it.
+- A token carries no scopes except an admin's `agent_os:admin` (`trust_token_scopes=True`). `auth/caller.py` copies a person's role scopes onto `request.state.scopes` so agno's schedule and approval gates see them.
 - Every route needs a policy in `auth/scopes.py`. An unmapped route answers 403 `route_unmapped` to everyone but admins, and `tests/http/test_route_scopes.py` fails.
 - agno gates only its built-in MCP tools. A custom tool passed through `MCPConfig(tools=...)` gets no scope or ownership check; apply the built-ins' gates yourself, as `app/mcp_async/tools.py` does.
 - Build databases only through `db.get_postgres_db()`. agno's registry dedupes databases by `id` and warns about every distinct instance that shares one.
