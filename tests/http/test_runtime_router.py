@@ -271,22 +271,38 @@ def wiring(monkeypatch: pytest.MonkeyPatch) -> _Wiring:
 
 
 @pytest.fixture
-def agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def drafts() -> set[str]:
+    """The stored agents with no published version."""
+    return set()
+
+
+@pytest.fixture
+def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
     """agent id → list[CodeComponent] (code) or StoredAgent (stored).
 
-    ``GET /agents`` lists the stored ones the caller's scoped user id sees
-    (agno's rule, minus published: their own and unowned; an admin,
-    ``None``, sees all) after the code agents its instance serves."""
+    A caller reads the stored ones its scoped user id sees under agno's
+    catalog rule: its own, unowned, and published ones (an admin, ``None``,
+    sees all). ``GET /agents`` lists them after the code agents its instance
+    serves."""
     registry: dict[str, Any] = {"order-holds": MANIFEST_AGENT}
+
+    def visible(agent: StoredAgent, user_id: str | None) -> bool:
+        return (
+            user_id is None or agent.owner in (user_id, None) or agent.id not in drafts
+        )
 
     def stored_agents(user_id: str | None, exclude: list[str]) -> list[StoredAgent]:
         return [
             v
             for a, v in registry.items()
-            if isinstance(v, StoredAgent)
-            and a not in exclude
-            and (user_id is None or v.owner in (user_id, None))
+            if isinstance(v, StoredAgent) and a not in exclude and visible(v, user_id)
         ]
+
+    def stored_agent(agent_id: str, user_id: str | None = None) -> StoredAgent | None:
+        agent = registry.get(agent_id)
+        if isinstance(agent, StoredAgent) and visible(agent, user_id):
+            return agent
+        return None
 
     monkeypatch.setattr(router_mod, "stored_agents", stored_agents)
     monkeypatch.setattr(
@@ -294,13 +310,7 @@ def agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "code_components",
         lambda agent_id: v if isinstance(v := registry.get(agent_id), list) else [],
     )
-    monkeypatch.setattr(
-        router_mod,
-        "stored_agent",
-        lambda agent_id: (
-            v if isinstance(v := registry.get(agent_id), StoredAgent) else None
-        ),
-    )
+    monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules([]))
     return registry
 
@@ -965,21 +975,29 @@ def listed(
     served: dict[str, list[str]],
     bindings: _Bindings,
     agents: dict[str, Any],
+    drafts: set[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A code agent both instances serve, adam's manifest agent (one slot
-    bound, override allowed), eve's, and a shared Studio agent with no IBM i
-    tools; one schedule."""
+    bound, override allowed), eve's, a shared Studio agent with no IBM i
+    tools, and adam's unpublished draft; one schedule."""
     agents["ibmi-agent"] = _code_agent("IBM i Agent")
     agents["eve-agent"] = replace(MANIFEST_AGENT, id="eve-agent", owner="eve")
     agents["studio"] = StoredAgent(
         "studio", "Studio", 1, {"description": "Built in Studio"}, {}, owner=None
     )
+    agents["holds-draft"] = StoredAgent("holds-draft", "Draft", 1, {}, {}, owner="adam")
+    drafts.add("holds-draft")
     for ids in served.values():
         ids.append("ibmi-agent")
     bindings.code.add("ibmi-agent")
     bindings.slots_by_agent.update(
-        {"ibmi-agent": [Slot("default", None, {})], "eve-agent": SLOTS, "studio": []}
+        {
+            "ibmi-agent": [Slot("default", None, {})],
+            "eve-agent": SLOTS,
+            "studio": [],
+            "holds-draft": [],
+        }
     )
     bindings.authors["eve-agent"] = "eve"
     bindings.bound["order-holds"] = {"inspect": INSPECT}
@@ -998,9 +1016,10 @@ def listed(
 @pytest.mark.parametrize(
     ("principal", "ids"),
     [
-        (ADAM, ["ibmi-agent", "order-holds", "studio"]),
-        (EVE, ["ibmi-agent", "eve-agent", "studio"]),
-        (ADMIN, ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        # Every published agent, and the caller's own draft.
+        (ADAM, ["ibmi-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
+        (EVE, ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        (ADMIN, ["ibmi-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
     ],
 )
 def test_the_bulk_view_is_each_listed_agents_single_view(
@@ -1083,10 +1102,12 @@ def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
         (["agents:studio:read"], ["studio"]),
         (["agents:studio:read", "agents:ibmi-agent:run"], ["studio"]),
         (["agents:studio:read", "agents:ibmi-agent:read"], ["ibmi-agent", "studio"]),
-        (["agents:*:read"], ["ibmi-agent", "studio"]),
-        (["agents:read"], ["ibmi-agent", "studio"]),
-        # Readable, but user isolation keeps adam's agent from sa:ci-nightly.
-        (["agents:order-holds:read"], []),
+        (["agents:*:read"], ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        (["agents:read"], ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        # adam's published agent: his account reads it.
+        (["agents:order-holds:read"], ["order-holds"]),
+        # adam's draft is his alone, not his account's (sa:ci-nightly).
+        (["agents:holds-draft:read"], []),
     ],
 )
 def test_the_bulk_view_lists_the_agents_an_account_may_read(
@@ -1098,8 +1119,8 @@ def test_the_bulk_view_lists_the_agents_an_account_may_read(
     ids: list[str],
 ) -> None:
     """As agno's ``GET /agents``: a per-agent read scope lists that agent,
-    the global or wildcard one every agent the account sees (the code agent
-    and the shared one)."""
+    the global or wildcard one every agent the account sees (the code agent,
+    the published ones and the shared one)."""
     _call_as(client, callers, ADAM_SA, scopes)
 
     views = client.get("/agents:runtime")
