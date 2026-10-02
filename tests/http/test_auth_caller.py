@@ -33,6 +33,7 @@ from auth.roles import MEMBER_V1
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
+from tests.fakes.audit_sink import RecordingSink
 from tests.http.conftest import FakeStore, FakeVerifier
 
 NOW = datetime(2026, 9, 23, tzinfo=UTC)
@@ -982,3 +983,356 @@ def test_without_agnos_verification_nothing_passes(
 
 def _member_unverified() -> dict[str, str]:
     return {"Authorization": "Bearer not-checked-by-anyone"}
+
+
+# --------------------------------------------------------------------------
+# Decision trail: one row per authenticated request
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def trail(
+    add_auth: Callable[..., FastAPI], verifier: FakeVerifier, store: FakeStore
+) -> tuple[TestClient, RecordingSink]:
+    """An app with the error handlers and routes ixora's own routes have, and
+    a recording sink where AgentOS puts the sink of ``Authorization(audit=)``."""
+    from fastapi import APIRouter
+
+    from app.errors import ApiError, ApiRoute, install_error_handlers
+
+    app = FastAPI()
+    install_error_handlers(app)
+    _routes(app)
+    app.state.internal_service_token = INTERNAL
+
+    ixora_routes = APIRouter(route_class=ApiRoute)
+
+    @ixora_routes.get("/connections/refused")
+    def _refused() -> None:
+        raise ApiError(403, "not_yours", "That connection is not yours")
+
+    @ixora_routes.get("/connections/gone")
+    def _gone() -> None:
+        raise ApiError(404, "connection_not_found", "No such connection")
+
+    app.include_router(ixora_routes)
+
+    @app.get("/connections/plain-refusal")
+    def _plain() -> None:
+        raise ApiError(403, "agno_style", "Refused outside an ApiRoute")
+
+    @app.get("/connections/boom")
+    def _boom() -> None:
+        raise RuntimeError("boom")
+
+    sink = RecordingSink()
+    app.state.authz_audit = sink
+    add_auth(app, verifier=verifier)
+    return TestClient(app, raise_server_exceptions=False), sink
+
+
+def _jti(headers: dict[str, str]) -> str:
+    import jwt
+
+    token = headers["Authorization"].removeprefix("Bearer ")
+    return str(jwt.decode(token, options={"verify_signature": False})["jti"])
+
+
+def test_a_members_allowed_request_to_an_ixora_route_is_one_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+    headers = _member(store)
+
+    assert client.get("/connections", headers=headers).status_code == 200
+
+    assert sink.decisions() == [
+        ("access.allowed", "bob", "GET /connections", ["connections:read"], None)
+    ]
+    # The token reference is the JWT's jti: the row links to the token.
+    assert {e.metadata["token"] for e in sink.events} == {_jti(headers)}
+
+
+def test_a_refusal_by_the_middleware_is_a_denied_row_with_its_error_id(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.get("/secrets", headers=_member(store)).status_code == 403
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "bob",
+            "GET /secrets",
+            ["vault:read"],
+            "insufficient_scope",
+        )
+    ]
+    # The row carries the scopes that were held, for the admin who reads it.
+    [row] = [e for e in sink.events if e.action == "access.denied"]
+    assert "agents:read" in row.metadata["scopes"]
+
+
+def test_a_members_request_to_an_agno_route_is_agnos_row_alone(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.get("/agents", headers=_member(store)).status_code == 200
+
+    assert sink.decisions() == [
+        ("access.allowed", "bob", "GET /agents", ["agents:read"], None)
+    ]
+    # agno's gate wrote it, before the role's scopes were materialized.
+    assert [e.metadata["scopes"] for e in sink.events] == [[]]
+
+
+def test_an_agno_route_refused_after_agnos_gate_has_both_rows(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """agno admits the request; the caller middleware then finds the sign-in
+    revoked."""
+    client, sink = trail
+    headers = _member(store)
+    store.sessions.clear()
+
+    assert client.get("/agents", headers=headers).status_code == 401
+
+    assert sink.decisions() == [
+        ("access.allowed", "bob", "GET /agents", ["agents:read"], None),
+        ("access.denied", "bob", "GET /agents", ["agents:read"], "session_revoked"),
+    ]
+
+
+def test_a_service_accounts_request_is_ixoras_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore, verifier: FakeVerifier
+) -> None:
+    client, sink = trail
+    headers = _account(store, verifier, "ci", ["agents:read"])
+
+    assert client.get("/agents", headers=headers).status_code == 200
+
+    assert sink.decisions() == [
+        ("access.allowed", "sa:ci", "GET /agents", ["agents:read"], None)
+    ]
+    # No claims: the reference is a hash of the token, not a jti.
+    assert len(sink.events[0].metadata["token"]) == 12
+
+
+def test_a_service_account_refused_by_the_middleware_is_a_denied_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore, verifier: FakeVerifier
+) -> None:
+    client, sink = trail
+    headers = _account(store, verifier, "ci", ["agents:read"])
+
+    assert client.get("/connections", headers=headers).status_code == 403
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "sa:ci",
+            "GET /connections",
+            ["connections:read"],
+            "insufficient_scope",
+        )
+    ]
+
+
+def test_a_scheduled_run_is_the_schedulers_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+    store.person("bob")
+
+    response = client.post(
+        "/agents/a/runs",
+        headers={
+            "Authorization": f"Bearer {INTERNAL}",
+            "X-Schedule-Owner": "bob",
+        },
+    )
+
+    assert response.status_code == 200
+    assert sink.decisions() == [
+        (
+            "access.allowed",
+            "__scheduler__",
+            "POST /agents/a/runs",
+            ["agents:run"],
+            None,
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "required"),
+    [
+        ("GET", "/auth/me", []),
+        ("POST", "/mcp", []),
+        ("GET", "/test-only/unmapped", [ADMIN_SCOPE]),
+    ],
+)
+def test_a_route_with_no_scope_is_ixoras_row_with_the_policys_scopes(
+    trail: tuple[TestClient, RecordingSink],
+    store: FakeStore,
+    method: str,
+    path: str,
+    required: list[str],
+) -> None:
+    client, sink = trail
+
+    client.request(method, path, headers=_admin(store))
+
+    assert sink.decisions() == [
+        ("access.allowed", "admin", f"{method} {path}", required, None)
+    ]
+
+
+def test_a_unmapped_route_is_denied_to_a_member_with_its_error_id(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    client.get("/test-only/unmapped", headers=_member(store))
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "bob",
+            "GET /test-only/unmapped",
+            [ADMIN_SCOPE],
+            "route_unmapped",
+        )
+    ]
+
+
+def test_a_write_to_agnos_role_api_is_a_denied_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.post("/authz/roles", headers=_admin(store)).status_code == 403
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "admin",
+            "POST /authz/roles",
+            [ADMIN_SCOPE],
+            "authz_read_only",
+        )
+    ]
+
+
+def test_a_handlers_403_is_a_denied_row_with_its_error_id(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The route's own refusal, on ``ApiRoute`` and through the app's
+    ``HTTPException`` handler."""
+    client, sink = trail
+    headers = _member(store)
+
+    assert client.get("/connections/refused", headers=headers).status_code == 403
+    assert client.get("/connections/plain-refusal", headers=headers).status_code == 403
+
+    assert [(d[0], d[2], d[4]) for d in sink.decisions()] == [
+        ("access.denied", "GET /connections/refused", "not_yours"),
+        ("access.denied", "GET /connections/plain-refusal", "agno_style"),
+    ]
+
+
+def test_any_other_status_is_allowed(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The decision is about access: a 404 the handler answers passed the gate."""
+    client, sink = trail
+
+    assert client.get("/connections/gone", headers=_member(store)).status_code == 404
+
+    assert [(d[0], d[2]) for d in sink.decisions()] == [
+        ("access.allowed", "GET /connections/gone")
+    ]
+
+
+def test_a_request_that_fails_inside_the_app_still_has_its_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The 500 is answered by an outer middleware, so the response never
+    passes the caller middleware: the row is written as the error leaves it."""
+    client, sink = trail
+
+    assert client.get("/connections/boom", headers=_member(store)).status_code == 500
+
+    assert [(d[0], d[2]) for d in sink.decisions()] == [
+        ("access.allowed", "GET /connections/boom")
+    ]
+
+
+def test_a_request_without_a_credential_or_with_a_bad_jwt_has_no_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+    expired = issuer.issue("bob", "member", UUID(store.person("bob")))
+    import jwt
+
+    claims = jwt.decode(expired, options={"verify_signature": False})
+    stale = jwt.encode(
+        {**claims, "exp": claims["iat"] - 10},
+        issuer.signing_keys()[0],
+        algorithm="HS256",
+    )
+
+    assert client.get("/agents").status_code == 401
+    assert (
+        client.get("/agents", headers={"Authorization": f"Bearer {stale}"}).status_code
+        == 401
+    )
+    assert (
+        client.get("/agents", headers={"Authorization": "Bearer junk"}).status_code
+        == 401
+    )
+
+    assert sink.events == []
+
+
+def test_public_paths_and_preflights_have_no_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.get("/healthz").status_code == 200
+    assert client.post("/auth/login").status_code == 200
+    # A preflight is not a request for the route, even with a credential.
+    client.options("/agents", headers=_member(store))
+
+    assert sink.events == []
+
+
+def test_the_caller_middleware_alone_records_nothing_for_an_unverified_bearer(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    """No credential agno verified: a 401 the caller middleware answers is
+    not a decision about anyone."""
+    app = build_app(_routes)
+    sink = RecordingSink()
+    app.state.authz_audit = sink
+
+    response = TestClient(app).get("/auth/me", headers=_member_unverified())
+
+    assert response.status_code == 401
+    assert sink.events == []
+
+
+def test_none_mode_records_nothing(
+    monkeypatch: pytest.MonkeyPatch, build_app: Callable[..., FastAPI]
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    app = build_app(_routes)
+    sink = RecordingSink()
+    app.state.authz_audit = sink
+
+    response = TestClient(app).get("/auth/me", headers={"Host": "localhost:8000"})
+
+    assert response.status_code == 200
+    assert sink.events == []

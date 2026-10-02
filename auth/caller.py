@@ -25,6 +25,10 @@ middleware then:
   holds a role, minted through ``POST /auth/service-accounts``;
 - records each revoke agno accepts (``DELETE /service-accounts/{id}``) in the
   auth audit trail (:mod:`auth.audit`);
+- writes one row of agno's decision trail for each authenticated request, when
+  the response starts: allowed unless it is a 401 or 403, with the refusal's
+  error id as the reason. agno's own gate has the row of a person's request to
+  an agno route that is not refused (:mod:`auth.decisions`);
 - sets ``request.state.principal`` and :data:`auth.context.current_principal`,
   and :data:`auth.context.client_ip` for every request.
 
@@ -69,6 +73,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
 from auth.context import client_ip, current_principal
+from auth.decisions import RECORDED, record_decision, required_scopes
 from auth.principals import (
     LOCAL_PRINCIPAL,
     SCHEDULER_PRINCIPAL,
@@ -204,6 +209,12 @@ class CallerMiddleware:
     async def _http(self, scope: Scope, receive: Receive, send: Send) -> None:
         method, path = scope["method"], get_route_path(scope)
         state: MutableMapping[str, Any] = scope.setdefault("state", {})
+        policy = route_policy(method, path)
+        recording = (
+            self._mode == "token" and method != "OPTIONS" and policy.kind != "public"
+        )
+        if recording:
+            send = self._decided(scope, send, policy)
         try:
             if _authz_write(method, path):
                 raise ApiError(
@@ -222,7 +233,6 @@ class CallerMiddleware:
             if self._mode == "none":
                 principal = self._none_mode(scope, state, method, path)
             else:
-                policy = route_policy(method, path)
                 if method == "OPTIONS" or policy.kind == "public":
                     await self.app(scope, receive, send)
                     return
@@ -240,6 +250,7 @@ class CallerMiddleware:
                 method,
                 path,
             )
+            state["error_id"] = refusal.error_id
             await refusal.response()(scope, receive, send)
             return
 
@@ -247,8 +258,45 @@ class CallerMiddleware:
         reset = current_principal.set(principal)
         try:
             await self.app(scope, receive, send)
+        except Exception:
+            # Answered by an outer middleware, so no response start passed
+            # through here: the gate passed.
+            if recording:
+                await self._decide(scope, policy, None)
+            raise
         finally:
             current_principal.reset(reset)
+
+    def _decided(self, scope: Scope, send: Send, policy: Policy) -> Send:
+        """``send``, writing the request's decision row as the response
+        starts."""
+
+        async def decided_send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                await self._decide(scope, policy, message["status"])
+            await send(message)
+
+        return decided_send
+
+    @staticmethod
+    async def _decide(scope: Scope, policy: Policy, status: int | None) -> None:
+        """The request's decision row (:mod:`auth.decisions`): allowed unless
+        ``status`` is 401 or 403 (``None``: no response started, the gate
+        passed). None for a request that is not authenticated, one already
+        recorded, or a person's allowed request to an agno route, whose row
+        agno's gate wrote."""
+        state = scope["state"]
+        if state.get(RECORDED) or not state.get("authenticated"):
+            return
+        denied = status in (401, 403)
+        if not denied and policy.kind == "agno" and state.get("claims") is not None:
+            return
+        await record_decision(
+            scope,
+            allowed=not denied,
+            required=required_scopes(policy),
+            reason=state.get("error_id") if denied else None,
+        )
 
     async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Refuse a WebSocket upgrade in token mode, or in none mode one not

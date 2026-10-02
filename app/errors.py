@@ -19,7 +19,9 @@ downstream clients (agentos-sdk, ixora-cli) consume.
 ixora's own routes (auth, vault, connections, runtime, manifests) refuse with
 :class:`ApiError` and run on :class:`ApiRoute`, which answers every refusal —
 and a request body that fails validation — as ``{"detail": "<message>",
-"error_id": "<code>", ...}`` whichever app mounts them.
+"error_id": "<code>", ...}`` whichever app mounts them. A refusal that carries an
+``error_id`` also leaves it on ``request.state.error_id``, which ixora's
+decision trail records as the reason (:mod:`auth.decisions`).
 """
 
 from __future__ import annotations
@@ -86,6 +88,7 @@ class ApiRoute(APIRoute):
             try:
                 return await handler(request)
             except ApiError as exc:
+                request.state.error_id = exc.error_id
                 return exc.response()
             except RequestValidationError as exc:
                 return _invalid_request(exc).response()
@@ -118,12 +121,15 @@ def install_error_handlers(app: FastAPI) -> None:
     """
 
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
+    async def http_exception_handler(
+        request: Request, exc: HTTPException
+    ) -> JSONResponse:
         logger.error("HTTP exception: %s %s", exc.status_code, exc.detail)
+        body = _error_body(str(exc.detail), exc)
+        if "error_id" in body:
+            request.state.error_id = body["error_id"]
         return JSONResponse(
-            status_code=exc.status_code,
-            content=_error_body(str(exc.detail), exc),
-            headers=exc.headers,
+            status_code=exc.status_code, content=body, headers=exc.headers
         )
 
     @app.exception_handler(Exception)

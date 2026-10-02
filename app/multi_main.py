@@ -22,6 +22,7 @@ from app.instances import InstancesConfigError, load_multi_instance_config
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.caller import CallerMiddleware
+from auth.decisions import UnreachedRecorder
 from auth.dependencies import person_access_token
 from config import settings
 from knowledge.guard import KnowledgeUrlGuardMiddleware
@@ -67,7 +68,7 @@ for spec in multi_config.instances:
     # live in.
     # Starlette LIFO, as in app.main: caller → knowledge URL guard →
     # definition guard → run guard → gzip, inside the instance's agno
-    # AuthMiddleware.
+    # AuthMiddleware (and the unreached-decision recorder, added below).
     base_app = ixora_base_app()
     base_app.add_middleware(RunGuardMiddleware)
     base_app.add_middleware(DefinitionGuardMiddleware)
@@ -84,6 +85,9 @@ for spec in multi_config.instances:
     )
     mounted_app = agent_os.get_app()
     mounted_app.state.knowledge = agent_os.knowledge_instances
+    # Outside the instance's agno auth: records the refusals it answers for
+    # service accounts and the scheduler (auth.decisions).
+    mounted_app.add_middleware(UnreachedRecorder)
     # Add ixora's model catalog routes (GET, POST and DELETE /models) and the
     # team model-override PATCH route — per mounted instance, spliced in ahead
     # of each instance's root MCP Mount.

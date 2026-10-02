@@ -1,0 +1,120 @@
+"""agno's decision trail: the rows ixora writes where agno's gates do not.
+
+agno records ``access.allowed`` and ``access.denied`` to the sink on
+``app.state.authz_audit`` (:func:`auth.audit.audit_sink`, set by AgentOS from
+``Authorization(audit=...)``) at its route gate and its MCP tool gate, for a
+JWT. It writes nothing for a route it maps to no scope, for what ixora refuses
+after its gate, or for a service-account or scheduler request. Two writers of
+ixora's fill that in, so every authenticated request has a row:
+
+- :class:`~auth.caller.CallerMiddleware` records each request it handles when
+  the response starts, with :func:`record_decision`: allowed unless the
+  response is 401 or 403, and the refusal's ``error_id`` as the reason;
+- :class:`UnreachedRecorder` sits outside agno's ``AuthMiddleware`` and
+  records the 401 and 403 that agno answers itself for a service account or the
+  scheduler, which never reach the caller middleware.
+
+Not recorded: a request with no credential, and a JWT that does not verify, so
+that nobody without a valid credential can grow the trail. A failed service
+account token is recorded (agno's throttle bounds those).
+
+None mode has no sink: every writer here does nothing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
+from agno.os.authz.audit import arecord_decision, resolve_audit_sink
+from agno.os.service_accounts import TOKEN_PREFIX as SERVICE_ACCOUNT_TOKEN_PREFIX
+from starlette._utils import get_route_path
+from starlette.datastructures import Headers
+from starlette.requests import Request
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from auth.scopes import ADMIN_SCOPE, Policy, route_policy
+
+# ``scope["state"]`` key: a decision row exists for this request.
+RECORDED = "decision_recorded"
+
+
+def bearer_token(scope: Scope) -> str | None:
+    """The bearer token of the request, if it sends one."""
+    scheme, _, token = Headers(scope=scope).get("authorization", "").partition(" ")
+    return token.strip() or None if scheme.lower() == "bearer" else None
+
+
+def required_scopes(policy: Policy) -> list[str]:
+    """The scopes the route's policy asks for: none for a route any caller may
+    use, the admin scope for one with no policy."""
+    if policy.kind == "unmapped":
+        return [ADMIN_SCOPE]
+    return list(policy.scopes)
+
+
+async def record_decision(
+    scope: Scope, *, allowed: bool, required: Sequence[str], reason: str | None = None
+) -> None:
+    """Write one decision row for the request in ``scope`` and mark it
+    recorded. The principal, scopes and token reference come from what agno's
+    middleware left on ``scope["state"]``. A write that fails is logged by the
+    sink and never refuses the request."""
+    state = scope.setdefault("state", {})
+    state[RECORDED] = True
+    await arecord_decision(
+        Request(scope),
+        allowed=allowed,
+        target=f"{scope['method']} {get_route_path(scope)}",
+        principal=state.get("user_id"),
+        required_scopes=list(required),
+        scopes=state.get("scopes"),
+        claims=state.get("claims"),
+        token=bearer_token(scope),
+        reason=reason,
+    )
+
+
+class UnreachedRecorder:
+    """Record the 401 and 403 agno answers for a service-account token or the
+    scheduler's, which no gate of agno's records and the caller middleware
+    never sees (a revoked token, a scope the account lacks, a scheduled run
+    agno refuses).
+
+    A pure ASGI middleware, added outside agno's ``AuthMiddleware``. It writes
+    ``access.denied`` when the response is 401 or 403, nothing recorded the
+    request yet, and the bearer is a service-account token or the principal is
+    the scheduler. The row's token reference is the first 12 hex of the token's
+    SHA-256, which is the first 12 characters of the account's ``token_hash``.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or resolve_audit_sink(scope["app"]) is None:
+            await self.app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})
+
+        async def recording_send(message: Message) -> None:
+            if (
+                message["type"] == "http.response.start"
+                and message["status"] in (401, 403)
+                and not state.get(RECORDED)
+                and self._unreached(scope, state)
+            ):
+                required = state.get("required_scopes") or required_scopes(
+                    route_policy(scope["method"], get_route_path(scope))
+                )
+                await record_decision(scope, allowed=False, required=required)
+            await send(message)
+
+        await self.app(scope, receive, recording_send)
+
+    @staticmethod
+    def _unreached(scope: Scope, state: dict[str, object]) -> bool:
+        token = bearer_token(scope)
+        return state.get("user_id") == INTERNAL_SCHEDULER_USER_ID or (
+            token is not None and token.startswith(SERVICE_ACCOUNT_TOKEN_PREFIX)
+        )

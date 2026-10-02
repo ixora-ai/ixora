@@ -66,11 +66,14 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     error logging; this layer only enforces the gather semantics.
 
     Also runs the poller that applies a default model another process stored,
-    and, with ``IXORA_LOOPBACK_PORT`` set, the plain-HTTP loopback listener
-    (:mod:`app.loopback`).
+    in token mode the daily prune of agno's decision trail
+    (:func:`auth.audit.prune_decisions`), and, with ``IXORA_LOOPBACK_PORT`` set,
+    the plain-HTTP loopback listener (:mod:`app.loopback`).
     """
     from agents.utils.context import context_registry
     from app.loopback import loopback_listener
+    from auth.audit import prune_decisions_daily
+    from db.engine import get_engine
     from mapepire import close_all_pools, start_sweeper
 
     backends = context_registry.backends()
@@ -80,11 +83,19 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # pool (one per stored connection) the in-process Mapepire backend opened.
     sweeper = start_sweeper()
     default_poller = asyncio.create_task(poll_default_model())
+    # Only token mode has a decision trail to prune.
+    pruner = (
+        asyncio.create_task(prune_decisions_daily(get_engine()))
+        if settings.auth.mode == "token"
+        else None
+    )
     try:
         async with loopback_listener(app):
             yield
     finally:
         default_poller.cancel()
+        if pruner is not None:
+            pruner.cancel()
         sweeper.cancel()
         closed = await close_all_pools()
         if closed:
@@ -279,8 +290,15 @@ def authorization() -> Authorization:
     which agno's admin detection needs, and every other token carries none, so
     the role decides. Declaring a role before ``AgentOS(...)`` turns the role
     plane on and mounts agno's ``/authz`` API; the declaration writes nothing
-    once the role exists (the boot creates the shipped roles)."""
+    once the role exists (the boot creates the shipped roles).
+
+    ``audit`` turns agno's audit trail on, both halves: the change trail of
+    role and assignment changes, and the decision trail of each request
+    (:mod:`auth.audit`, :mod:`auth.decisions`). It also has AgentOS serve
+    ``GET /authz/audit`` and ``GET /authz/decisions``, which ixora's route
+    policy leaves to admins."""
     from auth import issuer
+    from auth.audit import audit_sink
     from auth.roles import role_slug
     from auth.scopes import ADMIN_SCOPE, PUBLIC_PATHS
 
@@ -293,6 +311,7 @@ def authorization() -> Authorization:
         admin_scope=ADMIN_SCOPE,
         excluded_route_paths=list(PUBLIC_PATHS),
         trust_token_scopes=True,
+        audit=audit_sink(),
     )
     authz.define_role(role_slug("admin"), [ADMIN_SCOPE], name="admin")
     return authz

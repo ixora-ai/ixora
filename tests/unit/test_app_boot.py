@@ -160,3 +160,34 @@ def test_each_entry_point_boots_before_its_first_agent_os(entry_point: str) -> N
 
     assert calls.count("boot") == 1
     assert calls.index("boot") < calls.index("create_agent_os")
+
+
+def _method_calls(source: Path) -> list[tuple[str, str | None]]:
+    """``(method, first argument's name)`` of each ``x.method(...)`` call in the
+    module's top-level statements, in order (``for`` bodies included)."""
+    calls: list[tuple[str, str | None]] = []
+    for node in ast.parse(source.read_text()).body:
+        if isinstance(node, ast.FunctionDef | ast.ClassDef | ast.If):
+            continue
+        for child in ast.walk(node):
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
+                first = child.args[0] if child.args else None
+                calls.append(
+                    (child.func.attr, first.id if isinstance(first, ast.Name) else None)
+                )
+    return calls
+
+
+@pytest.mark.parametrize("entry_point", ["main.py", "multi_main.py"])
+def test_each_entry_point_records_unreached_decisions_outside_agnos_auth(
+    entry_point: str,
+) -> None:
+    """The recorder is added after ``get_app()``, so it sits outside the
+    middleware agno adds there (its auth included): it sees the 401 and 403
+    agno answers itself for service accounts and the scheduler."""
+    calls = _method_calls(APP_DIR / entry_point)
+
+    assert calls.count(("add_middleware", "UnreachedRecorder")) == 1
+    assert calls.index(("get_app", None)) < calls.index(
+        ("add_middleware", "UnreachedRecorder")
+    )
