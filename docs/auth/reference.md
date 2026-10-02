@@ -54,6 +54,10 @@ The audit trail is read here, by admins only (a member, or a member-role service
 
 Both take `limit` (1 to 1000, default 100), `page` (from 1), `search` (case-insensitive substring of actor, action and target, up to 200 characters; `%` and `_` match literally), `sort_by` (`created_at`, `actor`, `action` or `target`) and `sort_order` (`asc` or `desc`, default `desc`). `created_at` is epoch seconds and rows carry no id, so rows within one second can move between pages. There is no date filter. Reading the decision trail writes a row for the read itself. Under `IXORA_AUTH=none` the routes are not mounted (`404`). What the rows hold: [auth/README.md → Audit trail](../../auth/README.md#audit-trail).
 
+### agno's filesystem routes (`/filesystem`)
+
+agno mounts `GET /filesystem/files`, `/entries`, `/content` and `/search` on every instance. No agent here has a filesystem, so `CallerMiddleware` refuses `/filesystem` and every path under it, on every method and under any mount prefix, for every caller, admins and service accounts included: `403 filesystem_disabled`. agno's own gate answers first for a caller without `filesystem:read` (any role but `admin`), with its `403` for that scope. agno's handlers never run.
+
 ### Service accounts (`auth/sa_router.py`, and agno routes)
 
 | Route | Scope | Notes |
@@ -69,12 +73,11 @@ Under `IXORA_AUTH=none`, `DELETE /service-accounts*` answers `409 auth_disabled`
 
 An account's stored scopes follow its role and its owner's role: every role scopes edit or reset, owner role change and boot resyncs them (clamping or widening, never revoking), and the routes evict the re-scoped accounts from agno's verifier cache. An account minted before roles holds none until `PATCH /auth/service-accounts/{name}` gives it one.
 
-agno checks more than a route's own scope on four routes. Give an account a role with these in mind:
+agno checks more than a route's own scope on three routes. Give an account a role with these in mind:
 
 - `POST /eval-runs` needs `run` on the target agent or team (`agents:<id>:run`) as well as `evals:write`; otherwise `403 Access denied to run this agent`.
 - Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
 - `GET /config` lists only the agents, teams and workflows the account can read: an account scoped to `agents:<id>:read` sees that agent.
-- `GET /filesystem/*` needs `filesystem:read`. It is no cell of the scope matrix, so no role can hold it and only admins call it.
 
 ### Connections (`connections/router.py`)
 

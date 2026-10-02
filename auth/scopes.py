@@ -6,14 +6,15 @@ grants lives in agno's role store (:mod:`auth.roles`).
 
 Every route has exactly one policy, looked up in this order:
 
-1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
+1. **disabled** (:data:`DISABLED_PATHS`): refused for every caller;
+2. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
    description and ``/info`` included): no caller;
-2. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
+3. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
    the scopes, since agno's ``Authorization`` takes no extra mappings;
-3. **agno** (agno's default map and the A2A interface's): agno's
+4. **agno** (agno's default map and the A2A interface's): agno's
    ``AuthMiddleware`` checked them;
-4. **any caller** (:data:`ANY_CALLER`): authenticated, no scope;
-5. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
+5. **any caller** (:data:`ANY_CALLER`): authenticated, no scope;
+6. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
 
 Map lookups follow agno's rules: an exact ``METHOD /path`` key first, then
 fnmatch patterns in insertion order, where ``*`` also matches ``/``. Paths are
@@ -78,6 +79,13 @@ AGNO_PUBLIC_PATHS: tuple[str, ...] = (
     MCP_SERVER_CARD_PATH,
 )
 
+
+# agno mounts these on every instance, and every caller is refused: agno's gate
+# refuses one without ``filesystem:read`` (any role but admin), the caller
+# middleware everyone else (``403 filesystem_disabled``). No agent here has a
+# filesystem (a stored one is refused, ``runtime.agents``), and an admin's
+# listing builds every stored agent twice to find none.
+DISABLED_PATHS: tuple[str, ...] = ("/filesystem", "/filesystem/*")
 
 _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 
@@ -216,7 +224,7 @@ CATALOG_RESOURCES: tuple[str, ...] = (
 )
 CATALOG_ACTIONS: tuple[str, ...] = ("read", "write", "delete", "run")
 
-PolicyKind = Literal["public", "ixora", "agno", "any_caller", "unmapped"]
+PolicyKind = Literal["disabled", "public", "ixora", "agno", "any_caller", "unmapped"]
 
 
 @dataclass(frozen=True)
@@ -240,6 +248,8 @@ def is_public(path: str) -> bool:
 
 def route_policy(method: str, path: str) -> Policy:
     """The policy of ``method path`` (see the module docs)."""
+    if _matches(path, DISABLED_PATHS):
+        return Policy("disabled")
     if is_public(path):
         return Policy("public")
     if required := get_required_scopes_for_route(IXORA_SCOPE_MAPPINGS, method, path):

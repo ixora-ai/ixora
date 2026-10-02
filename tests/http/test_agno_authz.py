@@ -9,7 +9,9 @@ hands out meet them:
 - a member's token carries no scopes: agno decides by their role, and agno's
   gates that read ``request.state.scopes`` see the role's;
 - agno's ``/authz`` role API is mounted, admin-only to read, refused to write;
-- ``/filesystem/*`` needs ``filesystem:read``, which no member holds;
+- ``/filesystem/*`` is refused for every caller and never reaches agno's
+  handlers: agno's gate refuses a member (only ``admin`` holds
+  ``filesystem:read``), ixora's caller middleware an admin;
 - an eval needs ``run`` on its target agent or team, besides ``evals:write``;
 - ``GET /config`` lists only the agents the caller may read.
 """
@@ -117,26 +119,124 @@ def test_agnos_role_api_reads_for_admins_and_refuses_writes(
 
 
 # --------------------------------------------------------------------------
-# /filesystem: members get 403, admins an empty listing
+# /filesystem: refused for every caller, and agno's handler never runs
 # --------------------------------------------------------------------------
 
+FILESYSTEM_ROUTES = [
+    "/filesystem/files",
+    f"/filesystem/files?agent_id={ORDERS}",
+    "/filesystem/entries?namespace=x",
+    "/filesystem/content?namespace=x&path=a",
+    "/filesystem/search?namespace=x&query=a",
+]
+ADMIN_ACCOUNT = Principal(
+    ADMIN.id, "admin", "admin", True, via="sa:ops", credential_id=str(uuid4())
+)
 
-def test_a_member_is_refused_the_filesystem(
-    client: TestClient, callers: Callers
+
+@pytest.fixture
+def handlers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The calls agno's filesystem handlers make first: each lists the agents
+    to look in, which builds every stored agent."""
+    import agno.os.routers.filesystem.router as filesystem
+
+    calls: list[str] = []
+
+    async def _agent_ids(*args: object) -> list[str]:
+        calls.append("agent_ids")
+        return []
+
+    async def _resolve(*args: object) -> None:
+        calls.append("resolve")
+
+    monkeypatch.setattr(filesystem, "_get_global_filesystem_agent_ids", _agent_ids)
+    monkeypatch.setattr(filesystem, "_resolve_filesystem", _resolve)
+    return calls
+
+
+@pytest.mark.parametrize("route", FILESYSTEM_ROUTES)
+@pytest.mark.parametrize(
+    ("principal", "scopes"),
+    [(ADMIN, ()), (ADMIN_ACCOUNT, ("agent_os:admin",))],
+    ids=["admin", "admin service account"],
+)
+def test_an_admin_is_refused_the_filesystem(
+    client: TestClient,
+    callers: Callers,
+    handlers: list[str],
+    route: str,
+    principal: Principal,
+    scopes: tuple[str, ...],
 ) -> None:
-    """No agent holds a filesystem (stored ones are refused), so no role
-    grants ``filesystem:read``."""
-    response = client.get("/filesystem/files", headers=_as(callers, MEMBER))
+    response = client.get(route, headers=_as(callers, principal, *scopes))
 
     assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Agent filesystems are not enabled on this instance.",
+        "error_id": "filesystem_disabled",
+    }
+    assert handlers == []
 
 
-def test_an_admin_lists_no_files(client: TestClient, callers: Callers) -> None:
-    response = client.get("/filesystem/files", headers=_as(callers, ADMIN))
+@pytest.mark.parametrize("route", FILESYSTEM_ROUTES)
+@pytest.mark.parametrize(
+    ("principal", "scopes"),
+    [(MEMBER, ()), (ACCOUNT, ("agents:read", "sessions:read"))],
+    ids=["member", "member service account"],
+)
+def test_a_member_is_refused_the_filesystem(
+    client: TestClient,
+    callers: Callers,
+    handlers: list[str],
+    route: str,
+    principal: Principal,
+    scopes: tuple[str, ...],
+) -> None:
+    """No role but ``admin`` holds ``filesystem:read``, so agno's own gate
+    refuses a member before ixora's middleware."""
+    response = client.get(route, headers=_as(callers, principal, *scopes))
 
-    assert response.status_code == 200
-    assert response.json()["entries"] == []
-    assert response.json()["meta"]["total_count"] == 0
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Insufficient permissions. Required scope(s): filesystem:read"
+    )
+    assert handlers == []
+
+
+def test_a_mounted_instance_refuses_the_filesystem(
+    build: Callable[..., FastAPI], callers: Callers, handlers: list[str]
+) -> None:
+    """As ``app.multi_main`` mounts instances (``/full/filesystem/files``)."""
+    parent = FastAPI()
+    parent.mount("/full", build(agents=[Agent(id=ORDERS, name=ORDERS)]))
+
+    response = TestClient(parent).get(
+        "/full/filesystem/files", headers=_as(callers, ADMIN)
+    )
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "filesystem_disabled",
+    )
+    assert handlers == []
+
+
+def test_none_mode_refuses_the_filesystem(
+    build: Callable[..., FastAPI],
+    handlers: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every request there runs as the local admin."""
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    app = build(agents=[Agent(id=ORDERS, name=ORDERS)])
+
+    response = TestClient(app, base_url="http://localhost").get("/filesystem/files")
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "filesystem_disabled",
+    )
+    assert handlers == []
 
 
 # --------------------------------------------------------------------------

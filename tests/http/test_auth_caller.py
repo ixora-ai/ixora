@@ -1225,6 +1225,25 @@ def test_a_write_to_agnos_role_api_is_a_denied_row(
     ]
 
 
+def test_an_admins_filesystem_request_has_agnos_row_and_a_denied_one(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """agno's gate admits an admin; the caller middleware refuses every
+    caller. No scope would do, so ixora's row requires none."""
+    client, sink = trail
+
+    response = client.get("/filesystem/files", headers=_admin(store))
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "filesystem_disabled",
+    )
+    assert sink.decisions() == [
+        ("access.allowed", "admin", "GET /filesystem/files", ["filesystem:read"], None),
+        ("access.denied", "admin", "GET /filesystem/files", [], "filesystem_disabled"),
+    ]
+
+
 def test_a_handlers_403_is_a_denied_row_with_its_error_id(
     trail: tuple[TestClient, RecordingSink], store: FakeStore
 ) -> None:

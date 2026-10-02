@@ -159,6 +159,14 @@ def test_per_resource_scopes_are_grantable_from_the_member_role() -> None:
         ("GET", "/mcp/sse", "any_caller", ()),
         ("GET", "/somewhere/new", "unmapped", ()),
         ("POST", "/auth/me", "unmapped", ()),
+        ("GET", "/filesystem", "disabled", ()),
+        ("GET", "/filesystem/", "disabled", ()),
+        ("GET", "/filesystem/files", "disabled", ()),
+        ("GET", "/filesystem/entries", "disabled", ()),
+        ("GET", "/filesystem/content", "disabled", ()),
+        ("GET", "/filesystem/search", "disabled", ()),
+        ("POST", "/filesystem/files/x/y", "disabled", ()),
+        ("GET", "/filesystems", "unmapped", ()),
     ],
 )
 def test_route_policy(

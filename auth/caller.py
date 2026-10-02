@@ -19,6 +19,10 @@ middleware then:
 - applies ixora's route policy (:func:`auth.scopes.route_policy`): the scopes
   of ixora's own routes, checked against those scopes, and default-deny for
   anything no policy covers;
+- refuses agno's ``/filesystem`` routes (:data:`auth.scopes.DISABLED_PATHS`)
+  for every caller it sees, admins included (``403 filesystem_disabled``): no
+  agent here has a filesystem. A caller without ``filesystem:read``, which no
+  role but ``admin`` holds, gets agno's own 403 before this middleware;
 - refuses every write to agno's ``/authz`` role API (``403
   authz_read_only``): ixora's own routes change roles; and agno's mint,
   ``POST /service-accounts`` (``403 service_account_mint_moved``): an account
@@ -216,6 +220,12 @@ class CallerMiddleware:
         if recording:
             send = self._decided(scope, send, policy)
         try:
+            if policy.kind == "disabled":
+                raise ApiError(
+                    403,
+                    "filesystem_disabled",
+                    "Agent filesystems are not enabled on this instance.",
+                )
             if _authz_write(method, path):
                 raise ApiError(
                     403,

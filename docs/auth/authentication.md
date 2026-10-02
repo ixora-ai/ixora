@@ -246,10 +246,11 @@ With `CORS_ORIGINS=*`, the wildcard CORS middleware is moved outermost
 
 In token mode `CallerMiddleware` does this for each request:
 
-1. Refuses every method other than GET, HEAD and OPTIONS on `/authz` and
-   `/authz/*` with `403 authz_read_only`, and agno's own mint,
-   `POST /service-accounts`, with `403 service_account_mint_moved`, for every
-   caller.
+1. Refuses agno's `/filesystem` and `/filesystem/*` with
+   `403 filesystem_disabled`, every method other than GET, HEAD and OPTIONS
+   on `/authz` and `/authz/*` with `403 authz_read_only`, and agno's own
+   mint, `POST /service-accounts`, with `403 service_account_mint_moved`, for
+   every caller.
 2. Refuses WebSocket upgrades (close code 1008; see
    [auth/README.md](../../auth/README.md#websockets)), and passes `OPTIONS`
    requests and public routes through without resolving a principal.
@@ -309,12 +310,18 @@ a `Request` reads the context variable. Routes take the FastAPI dependency
 Every route has exactly one policy, looked up in this order
 (`route_policy` in `auth/scopes.py`):
 
-1. **Public.** No credential. ixora's `PUBLIC_PATHS`: `/auth/login`,
+1. **Disabled** (`DISABLED_PATHS`). agno's `/filesystem` and `/filesystem/*`,
+   on every method. `CallerMiddleware` refuses them for every caller, admins
+   and service accounts included, with `403 filesystem_disabled`: no agent
+   here has a filesystem, and agno's listing would build every stored agent
+   twice to find none. agno's own gate answers first for a caller without
+   `filesystem:read` (any role but `admin`), with its `403`.
+2. **Public.** No credential. ixora's `PUBLIC_PATHS`: `/auth/login`,
    `/auth/token`, `/auth/logout`, `/healthz`, `/favicon.ico` (passed to agno as
    `excluded_route_paths`). agno's own public paths (`AGNO_PUBLIC_PATHS`): `/`,
    `/health`, `/info`, `/docs`, `/redoc`, `/openapi.json`,
    `/docs/oauth2-redirect`, and the MCP server card path.
-2. **ixora** (`IXORA_SCOPE_MAPPINGS`). `CallerMiddleware` checks these scopes,
+3. **ixora** (`IXORA_SCOPE_MAPPINGS`). `CallerMiddleware` checks these scopes,
    because agno's `Authorization` takes no extra mappings: against the token's
    scopes for an admin or a service account, and against the role's scopes
    for any other person. It covers connections, bindings, the model override,
@@ -326,13 +333,13 @@ Every route has exactly one policy, looked up in this order
    - `GET /authz/*`, agno's role API, admin only (`agent_os:admin`); every
      write there is refused before the policy lookup;
    - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`).
-3. **agno.** agno's default map merged with the A2A interface's map. agno's
+4. **agno.** agno's default map merged with the A2A interface's map. agno's
    `AuthMiddleware` has already checked these, on the token's scopes or the
    caller's role.
-4. **Any caller.** Authenticated, no scope: `GET /auth/me`, `GET /auth/scopes`,
+5. **Any caller.** Authenticated, no scope: `GET /auth/me`, `GET /auth/scopes`,
    `POST /auth/login-links`, and every method on `/mcp` and `/mcp/*`. Each MCP
    tool checks the scope of the REST route it stands for.
-5. **Unmapped.** Admins only.
+6. **Unmapped.** Admins only.
 
 Paths are matched relative to the AgentOS mount (`/agents`, never
 `/full/agents`), with agno's rules: an exact `METHOD /path` key first, then
