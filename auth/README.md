@@ -170,10 +170,10 @@ downstream (schedules, approvals) read them.
 Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
 
 1. **Disabled**: agno's `/filesystem` and `/filesystem/*`. `CallerMiddleware`
-   refuses them for every caller, admins included
-   (`403 filesystem_disabled`): no agent here has a filesystem. A caller
-   without `filesystem:read` (any role but `admin`) gets agno's own `403`
-   first.
+   refuses them for every caller, admins and service accounts included
+   (`403 filesystem_disabled`): no agent here has a filesystem. agno's
+   `AuthMiddleware` still authenticates the request, but asks no scope there
+   (`AGNO_SCOPE_OVERRIDES`).
 2. **Public**: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`,
    `/favicon.ico`, and agno's own public paths (`/`, `/health`,
    `/info`, `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`,
@@ -371,7 +371,7 @@ own refusals carry `detail` only, for example
 | 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
 | 403 | `no_role` | The person (or a service account's owner) holds no role. An admin sets one: `ixora users role <name> <role>`. |
 | 403 | `authz_read_only` | A write to agno's `/authz` API: change roles through ixora's routes. |
-| 403 | `filesystem_disabled` | agno's `/filesystem` routes: agent filesystems are not enabled on this instance. Every caller is refused, admins included; a caller without `filesystem:read` gets agno's own `403` first. |
+| 403 | `filesystem_disabled` | agno's `/filesystem` routes: agent filesystems are not enabled on this instance. Every caller is refused, admins included. |
 | 404 | `user_not_found` | No such user. |
 | 404 | `role_not_found` | No such role, or one the caller may not see. |
 | 404 | `service_account_not_found` | No active account of that name is the caller's (an admin's: anyone's). |

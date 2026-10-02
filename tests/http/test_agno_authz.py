@@ -9,9 +9,9 @@ hands out meet them:
 - a member's token carries no scopes: agno decides by their role, and agno's
   gates that read ``request.state.scopes`` see the role's;
 - agno's ``/authz`` role API is mounted, admin-only to read, refused to write;
-- ``/filesystem/*`` is refused for every caller and never reaches agno's
-  handlers: agno's gate refuses a member (only ``admin`` holds
-  ``filesystem:read``), ixora's caller middleware an admin;
+- ``/filesystem/*`` is refused for every caller alike, by ixora's caller
+  middleware (agno's gate asks no scope there), and never reaches agno's
+  handlers;
 - an eval needs ``run`` on its target agent or team, besides ``evals:write``;
 - ``GET /config`` lists only the agents the caller may read.
 """
@@ -157,10 +157,15 @@ def handlers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.mark.parametrize("route", FILESYSTEM_ROUTES)
 @pytest.mark.parametrize(
     ("principal", "scopes"),
-    [(ADMIN, ()), (ADMIN_ACCOUNT, ("agent_os:admin",))],
-    ids=["admin", "admin service account"],
+    [
+        (ADMIN, ()),
+        (ADMIN_ACCOUNT, ("agent_os:admin",)),
+        (MEMBER, ()),
+        (ACCOUNT, ("agents:read", "sessions:read")),
+    ],
+    ids=["admin", "admin service account", "member", "member service account"],
 )
-def test_an_admin_is_refused_the_filesystem(
+def test_every_caller_is_refused_the_filesystem(
     client: TestClient,
     callers: Callers,
     handlers: list[str],
@@ -168,6 +173,8 @@ def test_an_admin_is_refused_the_filesystem(
     principal: Principal,
     scopes: tuple[str, ...],
 ) -> None:
+    """A member holds no ``filesystem:read``, but agno's gate asks none there,
+    so the caller middleware answers every caller with the same refusal."""
     response = client.get(route, headers=_as(callers, principal, *scopes))
 
     assert response.status_code == 403
@@ -178,28 +185,11 @@ def test_an_admin_is_refused_the_filesystem(
     assert handlers == []
 
 
-@pytest.mark.parametrize("route", FILESYSTEM_ROUTES)
-@pytest.mark.parametrize(
-    ("principal", "scopes"),
-    [(MEMBER, ()), (ACCOUNT, ("agents:read", "sessions:read"))],
-    ids=["member", "member service account"],
-)
-def test_a_member_is_refused_the_filesystem(
-    client: TestClient,
-    callers: Callers,
-    handlers: list[str],
-    route: str,
-    principal: Principal,
-    scopes: tuple[str, ...],
+def test_the_filesystem_still_needs_a_credential(
+    client: TestClient, handlers: list[str]
 ) -> None:
-    """No role but ``admin`` holds ``filesystem:read``, so agno's own gate
-    refuses a member before ixora's middleware."""
-    response = client.get(route, headers=_as(callers, principal, *scopes))
-
-    assert response.status_code == 403
-    assert response.json()["detail"] == (
-        "Insufficient permissions. Required scope(s): filesystem:read"
-    )
+    """agno's gate still authenticates the request."""
+    assert client.get("/filesystem/files").status_code == 401
     assert handlers == []
 
 
@@ -211,7 +201,7 @@ def test_a_mounted_instance_refuses_the_filesystem(
     parent.mount("/full", build(agents=[Agent(id=ORDERS, name=ORDERS)]))
 
     response = TestClient(parent).get(
-        "/full/filesystem/files", headers=_as(callers, ADMIN)
+        "/full/filesystem/files", headers=_as(callers, MEMBER)
     )
 
     assert (response.status_code, response.json()["error_id"]) == (

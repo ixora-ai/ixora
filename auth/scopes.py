@@ -81,11 +81,11 @@ AGNO_PUBLIC_PATHS: tuple[str, ...] = (
 )
 
 
-# agno mounts these on every instance, and every caller is refused: agno's gate
-# refuses one without ``filesystem:read`` (any role but admin), the caller
-# middleware everyone else (``403 filesystem_disabled``). No agent here has a
-# filesystem (a stored one is refused, ``runtime.agents``), and an admin's
-# listing builds every stored agent twice to find none.
+# agno mounts these on every instance, and the caller middleware refuses every
+# caller there alike (``403 filesystem_disabled``; agno's gate asks no scope,
+# :data:`AGNO_SCOPE_OVERRIDES`). No agent here has a filesystem (a stored one
+# is refused, ``runtime.agents``), and an admin's listing builds every stored
+# agent twice to find none.
 DISABLED_PATHS: tuple[str, ...] = ("/filesystem", "/filesystem/*")
 
 _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -249,6 +249,18 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
         fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path.rstrip("/"), pattern)
         for pattern in patterns
     )
+
+
+# Passed to agno's ``AuthMiddleware`` as ``scope_mappings``, which override its
+# own map (``app.factory.ungate_disabled_paths``): no scope on agno's routes
+# under the disabled paths. agno gates ``GET /filesystem/*`` on
+# ``filesystem:read``, which only ``admin`` holds, so its gate would refuse
+# everyone else first, with its own 403. agno still authenticates the request.
+AGNO_SCOPE_OVERRIDES: dict[str, list[str]] = {
+    route: []
+    for route in _AGNO_SCOPE_MAPPINGS
+    if _matches(route.split(" ", 1)[1], DISABLED_PATHS)
+}
 
 
 def is_public(path: str) -> bool:

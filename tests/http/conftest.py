@@ -193,7 +193,7 @@ def roles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Authoriza
 
 
 def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
-    from app.factory import authorization
+    from app.factory import authorization, ungate_disabled_paths
     from auth.caller import CallerMiddleware
     from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
 
@@ -216,6 +216,7 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
             excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
         ),
     )
+    ungate_disabled_paths(app)
     return app
 
 
@@ -338,6 +339,7 @@ def build(
             name="routes", deployment_config_path=None, base_app=base, **kwargs
         )
         app = agent_os.get_app()
+        factory.ungate_disabled_paths(app)
         install_models_routes(app, agent_os)
         return app
 

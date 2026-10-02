@@ -1225,22 +1225,40 @@ def test_a_write_to_agnos_role_api_is_a_denied_row(
     ]
 
 
-def test_an_admins_filesystem_request_has_agnos_row_and_a_denied_one(
-    trail: tuple[TestClient, RecordingSink], store: FakeStore
+@pytest.mark.parametrize(
+    ("credential", "actor"),
+    [
+        (lambda store, verifier: _admin(store), "admin"),
+        (lambda store, verifier: _member(store, "devuser"), "devuser"),
+        (
+            lambda store, verifier: _account(
+                store, verifier, "ci", ["agents:read"], owner="devuser"
+            ),
+            "sa:ci",
+        ),
+    ],
+    ids=["admin", "member", "member service account"],
+)
+def test_a_filesystem_request_is_one_denied_row(
+    trail: tuple[TestClient, RecordingSink],
+    store: FakeStore,
+    verifier: FakeVerifier,
+    credential: Callable[[FakeStore, FakeVerifier], dict[str, str]],
+    actor: str,
 ) -> None:
-    """agno's gate admits an admin; the caller middleware refuses every
-    caller. No scope would do, so ixora's row requires none."""
+    """agno's gate asks no scope there, so it admits every caller and keeps
+    no row; the caller middleware refuses every caller. No scope would do, so
+    the row requires none."""
     client, sink = trail
 
-    response = client.get("/filesystem/files", headers=_admin(store))
+    response = client.get("/filesystem/files", headers=credential(store, verifier))
 
     assert (response.status_code, response.json()["error_id"]) == (
         403,
         "filesystem_disabled",
     )
     assert sink.decisions() == [
-        ("access.allowed", "admin", "GET /filesystem/files", ["filesystem:read"], None),
-        ("access.denied", "admin", "GET /filesystem/files", [], "filesystem_disabled"),
+        ("access.denied", actor, "GET /filesystem/files", [], "filesystem_disabled"),
     ]
 
 

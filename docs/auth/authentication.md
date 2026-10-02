@@ -320,8 +320,10 @@ Every route has exactly one policy, looked up in this order
    on every method. `CallerMiddleware` refuses them for every caller, admins
    and service accounts included, with `403 filesystem_disabled`: no agent
    here has a filesystem, and agno's listing would build every stored agent
-   twice to find none. agno's own gate answers first for a caller without
-   `filesystem:read` (any role but `admin`), with its `403`.
+   twice to find none. agno's `AuthMiddleware` still authenticates the
+   request, but asks no scope there: `app.factory.ungate_disabled_paths`
+   passes it `AGNO_SCOPE_OVERRIDES` (`GET /filesystem/*` needs no scope),
+   because agno's own map asks `filesystem:read`, which only `admin` holds.
 2. **Public.** No credential. ixora's `PUBLIC_PATHS`: `/auth/login`,
    `/auth/token`, `/auth/logout`, `/healthz`, `/favicon.ico` (passed to agno as
    `excluded_route_paths`). agno's own public paths (`AGNO_PUBLIC_PATHS`): `/`,

@@ -7,6 +7,7 @@ import pytest
 from agno.os.routers.service_accounts.router import _caller_holds_scope
 from agno.os.scopes import (
     AgentOSScope,
+    get_default_scope_mappings,
     get_required_scopes_for_route,
     get_resource_context_from_path,
     has_required_scopes,
@@ -16,6 +17,7 @@ from agno.os.service_accounts import DEFAULT_SERVICE_ACCOUNT_SCOPES
 from auth.roles import MEMBER_V1, TEMPLATES
 from auth.scopes import (
     ADMIN_ONLY_SCOPES,
+    AGNO_SCOPE_OVERRIDES,
     ADMIN_SCOPE,
     CATALOG_RESOURCES,
     IXORA_SCOPE_MAPPINGS,
@@ -173,6 +175,13 @@ def test_route_policy(
     method: str, path: str, kind: str, scopes: tuple[str, ...]
 ) -> None:
     assert route_policy(method, path) == Policy(kind, scopes)  # type: ignore[arg-type]
+
+
+def test_agnos_gate_asks_no_scope_on_the_disabled_paths() -> None:
+    """agno's own map gates them on ``filesystem:read``, which only ``admin``
+    holds; the override leaves every caller to the caller middleware."""
+    assert get_default_scope_mappings()["GET /filesystem/*"] == ["filesystem:read"]
+    assert AGNO_SCOPE_OVERRIDES == {"GET /filesystem/*": []}
 
 
 def test_the_runtime_listing_lists_agents() -> None:

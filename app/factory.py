@@ -15,6 +15,7 @@ from typing import Any
 
 from agno.os import AgentOS, Authorization
 from agno.os.config import MCPConfig
+from agno.os.middleware.jwt import AuthMiddleware
 from agno.os.settings import AgnoAPISettings
 from agno.utils.log import (
     set_log_level_to_debug,
@@ -345,6 +346,26 @@ def authorization() -> Authorization:
     )
     authz.define_role(role_slug("admin"), [ADMIN_SCOPE], name="admin")
     return authz
+
+
+def ungate_disabled_paths(app: FastAPI) -> None:
+    """In token mode, have agno's ``AuthMiddleware`` ask no scope on the
+    disabled paths (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`), so the caller
+    middleware refuses every caller there alike, while agno still
+    authenticates the request.
+
+    Call it on the app ``AgentOS.get_app()`` returns, which installed the
+    middleware: agno's ``Authorization`` takes no scope mappings."""
+    from auth.scopes import AGNO_SCOPE_OVERRIDES
+
+    if settings.auth.mode != "token":
+        return
+    auth = next(m for m in app.user_middleware if m.cls is AuthMiddleware)
+    kwargs: dict[str, Any] = auth.kwargs
+    kwargs["scope_mappings"] = {
+        **(kwargs.get("scope_mappings") or {}),
+        **AGNO_SCOPE_OVERRIDES,
+    }
 
 
 def create_agent_os(

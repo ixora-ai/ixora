@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from agno.agent import Agent
 from agno.os.utils import flatten_routes
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -110,6 +111,22 @@ def test_token_mode_wires_agnos_auth_outside_ixoras(
     assert auth.kwargs["admin_scope"] == "agent_os:admin"
     assert "/auth/login" in auth.kwargs["excluded_route_paths"]
     assert "/mcp/server-card" in auth.kwargs["excluded_route_paths"]
+    # agno's gate asks no scope on /filesystem: the caller middleware refuses
+    # every caller there alike.
+    assert auth.kwargs["scope_mappings"] == {"GET /filesystem/*": []}
+
+
+def test_the_filesystem_override_keeps_the_a2a_interfaces_scopes(
+    build: Callable[..., FastAPI],
+) -> None:
+    """With the A2A interface on, agno passes its middleware the interface's
+    scope map; the override adds to it."""
+    app = build(agents=[Agent(id="a", name="a")], a2a_interface=True)
+
+    auth = next(m for m in app.user_middleware if m.cls.__name__ == "AuthMiddleware")
+    mappings = auth.kwargs["scope_mappings"]
+    assert mappings["GET /filesystem/*"] == []
+    assert mappings["POST /a2a/agents/*/v1/message:send"] == ["agents:run"]
 
 
 def test_token_mode_boots_without_an_agno_warning(

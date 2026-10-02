@@ -17,6 +17,7 @@ from app.factory import (
     _context_provider_lifespan,
     create_agent_os,
     ixora_base_app,
+    ungate_disabled_paths,
 )
 from app.instances import InstancesConfigError, load_multi_instance_config
 from app.manifest.guard import DefinitionGuardMiddleware
@@ -84,6 +85,9 @@ for spec in multi_config.instances:
         base_app=base_app,
     )
     mounted_app = agent_os.get_app()
+    # agno's gate asks no scope on /filesystem: the caller middleware refuses
+    # every caller there alike.
+    ungate_disabled_paths(mounted_app)
     mounted_app.state.knowledge = agent_os.knowledge_instances
     # Outside the instance's agno auth: records the refusals it answers for
     # service accounts and the scheduler (auth.decisions).

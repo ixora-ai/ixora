@@ -21,9 +21,10 @@ middleware then:
   also admits a caller who may read only some, :data:`auth.scopes.LISTINGS`),
   and default-deny for anything no policy covers;
 - refuses agno's ``/filesystem`` routes (:data:`auth.scopes.DISABLED_PATHS`)
-  for every caller it sees, admins included (``403 filesystem_disabled``): no
-  agent here has a filesystem. A caller without ``filesystem:read``, which no
-  role but ``admin`` holds, gets agno's own 403 before this middleware;
+  for every caller, admins included (``403 filesystem_disabled``): no agent
+  here has a filesystem. agno's gate asks no scope there
+  (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`), so every caller reaches this
+  refusal;
 - refuses every write to agno's ``/authz`` role API (``403
   authz_read_only``): ixora's own routes change roles; and agno's mint,
   ``POST /service-accounts`` (``403 service_account_mint_moved``): an account
