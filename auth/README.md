@@ -429,8 +429,9 @@ for the user can still write its session after the removal.
 agno's `AuthMiddleware` sets `request.state.authenticated`, `user_id` (the
 JWT's `sub`, `sa:<name>`, or `__scheduler__`), `scopes`, `admin_scope`
 (`agent_os:admin`) and `user_isolation_enabled` (on). Isolation scopes
-sessions, memories, traces, schedules, components and service accounts to the
-caller; admins see everything.
+sessions, memories, traces, schedules and service accounts to the caller. So is
+a component until it is published; then every caller its scopes allow sees and
+runs it, and only its owner changes it. Admins see everything.
 
 `CallerMiddleware` then sets `request.state.principal` and the
 `auth.context.current_principal` context variable, for code without a

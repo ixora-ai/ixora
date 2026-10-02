@@ -361,9 +361,10 @@ route with no policy.
 ## Ownership and isolation
 
 - agno runs with `user_isolation=True`. It scopes sessions, memories, traces,
-  schedules, approvals, components, knowledge, learnings, evals and service
-  accounts to the caller's agno `user_id`. Callers holding `agent_os:admin` see
-  everything.
+  schedules, approvals, knowledge, learnings, evals and service accounts to the
+  caller's agno `user_id`. So is a component until it is published; then every
+  caller its scopes allow sees and runs it, and only its owner changes it.
+  Callers holding `agent_os:admin` see everything.
 - A service account's own sessions, memories and traces are keyed by
   `sa:<name>`. On IBM i it acts for its owner: the owner's connections and
   default connection. A binding that allows override keeps its own connection
