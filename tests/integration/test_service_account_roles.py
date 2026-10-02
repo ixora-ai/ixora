@@ -3,8 +3,9 @@
 The mint insert, the listing, the active-account lookup, the holders count,
 and :func:`auth.service_accounts.resync`: which accounts it selects, the
 pending state it takes, clamping and widening, the hashes it returns for
-eviction, accounts minted before roles, an owner with two roles, and the boot
-resync that heals a sync a crash interrupted.
+eviction, the operator's ``python -m auth invite``, accounts minted before
+roles, an owner with two roles, and the boot resync that heals a sync a crash
+interrupted.
 """
 
 from __future__ import annotations
@@ -290,6 +291,21 @@ def test_resync_takes_the_pending_owner_role_to_clamp_and_widen(
     widened = _resync(bound_engine, owner="root", pending_owner_role="admin")
     assert widened == [("deployer", deployer.token_hash)]
     assert _stored(agno_db, deployer) == [ADMIN_SCOPE]
+
+
+def test_the_operator_invite_resyncs_an_existing_owners_accounts(
+    bound_engine: Engine, agno_db: PostgresDb, people: PrincipalService
+) -> None:
+    """``python -m auth invite`` on an owner who has accounts: their stored
+    scopes follow the new role, narrowed and widened back."""
+    role_store().set_role_scopes(role_slug("viewer"), ["agents:read"], name="viewer")
+    ci = _mint(bound_engine, "ci", "bob", "ops", OPS)
+
+    people.recover("bob", "viewer", hours=1)
+    assert _stored(agno_db, ci) == ["agents:read"]  # meet(ops, viewer)
+
+    people.recover("bob", "member", hours=1)
+    assert _stored(agno_db, ci) == OPS  # meet(ops, member)
 
 
 def test_resync_keeps_a_per_resource_scope_the_owner_covers(
