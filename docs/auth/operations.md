@@ -167,33 +167,42 @@ This calls `POST /auth/users/{name}:reset`.
 
 ## Service accounts for CI and products
 
-A service account is a machine identity with its own token. A person mints it with scopes they hold.
+A service account is a machine identity with its own token. It holds one role. A person mints it with a role their own role covers.
 
-1. List the scopes you can grant:
+1. Pick a role. List the roles you can give an account (`GRANTABLE`):
 
    ```bash
-   ixora sa scopes
+   ixora roles list
    ```
 
-   This reads `GET /auth/scopes`.
+   This reads `GET /auth/roles`. For one agent only, an admin creates a role once:
+
+   ```bash
+   ixora roles create orders-portal --scope agents:read --scope agents:order-status:run
+   ```
+
+   This calls `POST /auth/roles`. Per-resource scopes take the form `agents:<id>:run`.
 2. Create the account:
 
    ```bash
-   ixora sa create ci-runner --scope agents:read --scope agents:order-status:run
+   ixora sa create ci-runner --role orders-portal
    ```
 
-   This calls `POST /service-accounts`. The token lasts 90 days by default. Set `--expires-in-days` (1 to 3650) or `--never-expires`. Write, delete, `service_accounts` and `agent_os:admin` scopes are privileged and need `--allow-privileged`. Per-resource scopes take the form `agents:<id>:run`.
+   This calls `POST /auth/service-accounts`. The token lasts 90 days by default. Set `--expires-in-days` (1 to 3650; a member's at most 90) or `--never-expires` (admins only). A role with write, delete, `service_accounts` or `agent_os:admin` scopes is privileged and needs `--allow-privileged`.
 3. Store the `agno_pat_…` token in the CI secret store. It is shown once. Pass it with `ixora --key <token> …` or as `Authorization: Bearer <token>` on HTTP calls.
-4. Replace the token with `ixora sa rotate ci-runner`. Retire the account with `ixora sa revoke ci-runner`.
+4. Replace the token with `ixora sa rotate ci-runner`. Retire the account with `ixora sa revoke ci-runner`. Give it another role with `ixora sa role ci-runner <role>`.
 
 Rules:
 
-- Only people mint. A service account or a scheduled run gets `403 people_only`.
-- A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`.
-- On every request, the owner must be enabled (`401 service_account_owner_disabled`) and hold a role (`403 no_role`), and the owner's role must still grant every scope the account stores (`401 service_account_exceeds_role`).
+- Only people mint and set roles. A service account or a scheduled run gets `403 people_only`. agno's own `POST /service-accounts` is refused (`403 service_account_mint_moved`).
+- The role must exist (`404 role_not_found`), and your role must hold every scope of it (`403 role_exceeds_owner`).
+- The account stores the scopes both its role and its owner's role grant. When an admin edits the role, or changes the owner's role, the account's scopes follow at once, narrower or wider: the response lists the re-scoped accounts. Nothing is revoked; an owner demoted below the account's role leaves it clamped (`ixora sa list` shows `(clamped)`), and promoting the owner back restores it.
+- A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`; your own active account of that name gives `409 service_account_exists`.
+- On every request, the owner must be enabled (`401 service_account_owner_disabled`) and hold a role (`403 no_role`), and the owner's role and the account's role must still grant every scope the account stores (`401 service_account_exceeds_role`).
+- An account minted before roles shows no role. It keeps its scopes until its owner's role no longer grants one of them; then it is refused until you bind it: `ixora sa role <name> <role>`. `ixora sa rotate` needs that first.
 - The account runs as `sa:<name>`, with its own sessions, memories and traces. On IBM i it acts for its owner: the agent's bindings, or the owner's default connection for agents the owner applied or code-defined agents.
-- Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`).
-- `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, scopes and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
+- Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`), or when the account no longer holds the route's scopes (`403 schedule_owner_denied`).
+- `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, role and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
 - A revocation takes effect on the next request on every instance (`401 invalid_token`). The one exception, `ixora sa rotate` under `app.multi_main`, is in [security-model.md → Known limits](security-model.md#known-limits).
 
 ## Disable and enable
@@ -295,7 +304,7 @@ Set `IXORA_AUTH=none` in the repo's `.env` and restart `agentos-api`. Every requ
 What stops working, with `409 auth_disabled`:
 
 - `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/login-links`: `ixora login` and `ixora logout`. `ixora ui` opens the UI without a login link.
-- `/auth/users` and `/auth/users/*`: every `ixora users` command.
-- `POST` and `DELETE` on `/service-accounts*`: `ixora sa create`, `revoke` and `rotate`.
+- `/auth/users*`, `/auth/roles*` and `/auth/service-accounts*`: every `ixora users`, `ixora roles` and `ixora sa` command except `sa revoke`.
+- `DELETE /service-accounts*`: `ixora sa revoke` and `rotate`.
 
 Scheduled runs under `none` use bindings only, never a default connection. The name `local` is reserved and cannot be invited.

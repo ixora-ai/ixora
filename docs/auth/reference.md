@@ -14,38 +14,58 @@ Paths are relative to the AgentOS mount. The scope column is the scope the route
 | `POST /auth/token` | public | `Authorization: Bearer ixp_…`. Returns a 15-minute access JWT with the user's current role. Rate limited. |
 | `POST /auth/logout` | public | `Authorization: Bearer ixp_…`. Revokes that key; `204`, idempotent. Rate limited. |
 | `GET /auth/me` | any caller | User, kind (`user`, `service_account`, `scheduler`), role, scopes, credential and default connection. |
-| `GET /auth/scopes` | any caller | The scope matrix: per resource and action, `{scope, privileged, held}`. |
+| `GET /auth/scopes` | any caller | The scope matrix: per resource and action, `{scope, privileged, reserved, held}`. `reserved`: only the admin role holds it. |
 | `POST /auth/login-links` | any caller | A 60-second browser sign-in code. Service accounts and scheduled runs get `403 people_only`. |
 | `GET /auth/users` | `users:read` | List users. |
 | `POST /auth/users` | `users:write` | Invite `{name, role?, expires_in_hours?}`: any existing role, or the default role; returns the `ixc_` code. |
-| `PATCH /auth/users/{name}` | `users:write` | Set `{role}`: any existing role. Revokes nothing; returns `{user, resynced_service_accounts}`. |
+| `PATCH /auth/users/{name}` | `users:write` | Set `{role}`: any existing role. Resyncs the user's service accounts to it and revokes nothing; returns `{user, resynced_service_accounts}`. |
 | `POST /auth/users/{name}:disable` | `users:write` | Sign out everywhere, void unused codes, revoke service accounts. Idempotent. |
 | `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at`. Returns no credential. |
 | `POST /auth/users/{name}:reset` | `users:write` | Issue an invite code (not yet activated) or a reset code. |
 | `DELETE /auth/users/{name}[?dry_run=true]` | `users:delete` | Remove the user and all their data in one transaction. A dry run rolls back. |
 
-Under `IXORA_AUTH=none`, `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/login-links` and `/auth/users*` answer `409 auth_disabled`.
+Every user write also refuses a service account or a scheduled run (`403 people_only`), admin-role accounts included.
+
+Under `IXORA_AUTH=none`, `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/login-links`, `/auth/users*`, `/auth/roles*` and `/auth/service-accounts*` answer `409 auth_disabled`.
+
+### Roles (`auth/roles_router.py`)
+
+| Route | Scope | Notes |
+|---|---|---|
+| `GET /auth/roles` | any caller | Every role for an admin; for anyone else the roles they may give their service accounts (`grantable`) and their own. Holder counts are `null` for a non-admin. |
+| `GET /auth/roles/{name}` | any caller | `404 role_not_found` also for a role the caller may not see. |
+| `POST /auth/roles` | `agent_os:admin` | Create `{name, scopes, description?}`. Names: 1-32 characters of a-z, 0-9, `_`, `-`, starting with a letter; not `admin` or `member`. |
+| `PATCH /auth/roles/{name}` | `agent_os:admin` | `{scopes?, description?, default?: true}`. A scopes edit resyncs the service accounts it reaches; returns `{role, resynced_service_accounts}`. `409 role_locked` for `admin`. |
+| `DELETE /auth/roles/{name}` | `agent_os:admin` | `409 role_locked`, `409 role_default`, or `409 role_in_use` (with `users` and `service_accounts`). |
+| `POST /auth/roles/{name}:reset` | `agent_os:admin` | `admin` or `member` back to the shipped template, re-created if deleted; `409 role_not_builtin` otherwise. |
+
+The four writes refuse a service account (`403 people_only`). A role's scopes are allow-only: cells of the scope matrix or `<agents|teams|workflows>:<id>:<action>` (`400 invalid_scope`), never `agent_os:admin`, `users:write`, `users:delete`, `config:write`, `vault:write` or `vault:delete` (`400 scope_reserved`).
 
 ### agno's role API (`/authz`)
 
 Mounted in token mode. Every `GET /authz/*` needs `agent_os:admin`. Every other method on `/authz` and `/authz/*` gets `403 authz_read_only`: roles and role assignments change through ixora's routes only. Roles show there as slugs (`role:member`).
 
-### Service accounts (agno routes)
+### Service accounts (`auth/sa_router.py`, and agno routes)
 
 | Route | Scope | Notes |
 |---|---|---|
-| `GET /service-accounts` | `service_accounts:read` | agno's route and scope map. |
-| `POST /service-accounts` | `service_accounts:write` | ixora's mint guard (`auth/caller.py`) runs first: `403 people_only` for a service account or scheduled run, `409 service_account_name_taken` for a name another owner holds or ever held, `503 auth_unavailable` if the check cannot query the database. |
-| `DELETE /service-accounts/{id}` | `service_accounts:delete` | agno's route. |
+| `GET /auth/service-accounts[?include_revoked=true]` | `service_accounts:read` | Accounts with their `role` and `clamped`, by owner then name: an admin's every account, anyone else's their own. |
+| `POST /auth/service-accounts` | `service_accounts:write` | Mint `{name, role, allow_privileged?, expires_in_days?, never_expires?}`, people only. Stored scopes: the meet of the role's scopes and the caller's role's. `403 role_exceeds_owner`, `400 privileged_scopes`, `403 service_account_lifetime` (a member's account lives at most 90 days), `409 service_account_name_taken`, `409 service_account_exists`, `404 role_not_found`. Returns the token once. |
+| `PATCH /auth/service-accounts/{name}` | `service_accounts:write` | Set `{role, allow_privileged?}` on the caller's active account (an admin: anyone's), people only, under the mint's checks against the owner's role. |
+| `GET /service-accounts` | `service_accounts:read` | agno's listing. |
+| `POST /service-accounts` | `service_accounts:write` | agno's mint: refused for every caller, `403 service_account_mint_moved`. |
+| `DELETE /service-accounts/{id}` | `service_accounts:delete` | agno's revoke; recorded in the auth audit trail. |
 
-Under `IXORA_AUTH=none`, `POST` and `DELETE` on `/service-accounts*` answer `409 auth_disabled`.
+Under `IXORA_AUTH=none`, `DELETE /service-accounts*` answers `409 auth_disabled`.
 
-agno checks more than a route's own scope on four routes. Mint an account with these in mind:
+An account's stored scopes follow its role and its owner's role: every role scopes edit or reset, owner role change and boot resyncs them (clamping or widening, never revoking), and the routes evict the re-scoped accounts from agno's verifier cache. An account minted before roles holds none until `PATCH /auth/service-accounts/{name}` gives it one.
+
+agno checks more than a route's own scope on four routes. Give an account a role with these in mind:
 
 - `POST /eval-runs` needs `run` on the target agent or team (`agents:<id>:run`) as well as `evals:write`; otherwise `403 Access denied to run this agent`.
 - Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
 - `GET /config` lists only the agents, teams and workflows the account can read: an account scoped to `agents:<id>:read` sees that agent.
-- `GET /filesystem/*` needs `filesystem:read`. No role holds it and `ixora sa scopes` does not list it, so only admins call it.
+- `GET /filesystem/*` needs `filesystem:read`. It is no cell of the scope matrix, so no role can hold it and only admins call it.
 
 ### Connections (`connections/router.py`)
 
@@ -112,17 +132,20 @@ Global flags on every AgentOS command:
 | `ixora whoami` | `GET /auth/me` | any caller |
 | `ixora ui [--ui-url]` | `POST /auth/login-links` | people |
 | `ixora users list` | `GET /auth/users` | admin |
-| `ixora users invite [name] [--role member\|admin] [--expires-in-hours]` (role default `member`) | `POST /auth/users` | admin |
+| `ixora users invite [name] [--role <role>] [--expires-in-hours]` (no `--role`: the default role) | `POST /auth/users` | admin |
 | `ixora users role [name] [role]` | `PATCH /auth/users/{name}` | admin |
 | `ixora users disable [name] [--yes]` | `POST /auth/users/{name}:disable` | admin |
 | `ixora users enable [name]` | `POST /auth/users/{name}:enable` | admin |
 | `ixora users reset [name] [--expires-in-hours]` | `POST /auth/users/{name}:reset` | admin |
 | `ixora users remove [name] [--yes]` | `DELETE /auth/users/{name}` (previewed with `?dry_run=true` unless `--yes`) | admin |
-| `ixora service-accounts scopes` (alias `sa`) | `GET /auth/scopes` | any caller |
-| `ixora sa create [name] --scope … [--allow-privileged] [--expires-in-days\|--never-expires]` | `POST /service-accounts` | people |
-| `ixora sa list [--all] [--mine]` | `GET /service-accounts` | own accounts; admins see every owner's |
+| `ixora roles list \| show [name]` | `GET /auth/roles`, `GET /auth/roles/{name}` | any caller |
+| `ixora roles create <name> --scope …` \| `edit [name]` \| `delete [name]` \| `reset [name]` | `POST`, `PATCH`, `DELETE /auth/roles…`, `POST /auth/roles/{name}:reset` | admin |
+| `ixora roles scopes [--role <name>]` | `GET /auth/scopes` | any caller |
+| `ixora service-accounts create [name] --role <role> [--allow-privileged] [--expires-in-days\|--never-expires]` (alias `sa`) | `POST /auth/service-accounts` | people |
+| `ixora sa role [name] [role] [--allow-privileged]` | `PATCH /auth/service-accounts/{name}` | owner; admins any |
+| `ixora sa list [--all] [--mine]` | `GET /auth/service-accounts` | own accounts; admins see every owner's |
 | `ixora sa revoke [name\|id]` | `DELETE /service-accounts/{id}` | `service_accounts:delete` (agno isolation: own accounts; admins any) |
-| `ixora sa rotate [name]` | `DELETE`, then `POST /service-accounts` | owner |
+| `ixora sa rotate [name]` | `DELETE /service-accounts/{id}`, then `POST /auth/service-accounts` with the same role | owner |
 | `ixora connections add --host --user [--port] [--name] [--option k=v] [--trust fp\|--yes]` | `POST /connections/probe`, then `POST /connections` | `connections:write` |
 | `ixora connections list [--all]` | `GET /connections` | own; admin for `--all` |
 | `ixora connections get [name]` | `GET /connections/{ref}` | own; admin for `<owner>/<name>` |

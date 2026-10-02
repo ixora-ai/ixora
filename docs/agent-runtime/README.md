@@ -186,7 +186,7 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 | `ixora agents pending \| continue` | Paused runs awaiting approval, and approving them |
 | `ixora login \| logout \| whoami \| ui` | Sign in (password or one-time code), sign out, show who you are, open the UI signed in |
 | `ixora users list \| invite \| role \| disable \| enable \| reset \| remove` | The people who sign in (admin). `remove` deletes a user and all their data for good |
-| `ixora sa scopes \| create \| list \| revoke \| rotate` | Service accounts for CI and products. Per-agent scopes look like `agents:<id>:run` |
+| `ixora sa create \| role \| list \| revoke \| rotate` | Service accounts for CI and products. Each holds a role (`ixora roles`); a per-agent role holds scopes like `agents:<id>:run` |
 | `ixora secrets set \| list \| remove` | Instance secrets such as integration keys (admin; applied at restart). Model provider settings are refused |
 | `ixora models list \| add \| remove` | The model catalog. `add` and `remove` are admin-only and apply at once |
 | `ixora models default [<provider:id>] [--clear]` | Show, set or clear the default model (setting and clearing are admin-only). Agents on the default use a change on their next request |

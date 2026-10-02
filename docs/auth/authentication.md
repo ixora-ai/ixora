@@ -118,8 +118,9 @@ over a route's own agent, team or workflow is checked for that one resource
 scopes decides as agno's role engine does.
 
 `GET /auth/scopes` returns the live matrix: for each resource and each action
-some route requires, the scope, whether granting it is privileged, and whether
-the caller holds it (for a person, through their role).
+some route requires, the scope, whether granting it is privileged, whether it
+belongs to the admin role only (`reserved`), and whether the caller holds it
+(for a person, through their role).
 
 ## Credentials
 
@@ -128,7 +129,7 @@ the caller holds it (for a person, through their role).
 | Sign-in key | `ixp_…` | `bootstrap`: no expiry; `cli`: 90 days; `browser`: 7 days | `POST /auth/token`, `POST /auth/logout` |
 | One-time code | `ixc_…` | invite 72 h, reset 24 h by default (1 to 720 h per call; `python -m auth invite` defaults to 72 h for both); login link 60 s | `POST /auth/login` |
 | Access JWT | HS256; claims `sub`, `scopes`, `role`, `sid`, `aud`, `iat`, `exp` ([JWT claims](#jwt-claims)) | 900 s (15 minutes) | every non-public route |
-| Service-account token | agno's `agno_pat_…` | set at mint: `ixora sa create` defaults to 90 days, accepts 1 to 3650 days, or `--never-expires` | every non-public route |
+| Service-account token | agno's `agno_pat_…`, holding a role | set at mint: `ixora sa create <name> --role <role>` defaults to 90 days, accepts 1 to 3650 days, or `--never-expires` (a member's: at most 90 days) | every non-public route |
 
 - A sign-in key or code is the prefix, 32 random bytes as 43 base62
   characters, and a 6-character base62 CRC32 checksum. A malformed or mistyped
@@ -241,7 +242,9 @@ With `CORS_ORIGINS=*`, the wildcard CORS middleware is moved outermost
 In token mode `CallerMiddleware` does this for each request:
 
 1. Refuses every method other than GET, HEAD and OPTIONS on `/authz` and
-   `/authz/*` with `403 authz_read_only`, for every caller.
+   `/authz/*` with `403 authz_read_only`, and agno's own mint,
+   `POST /service-accounts`, with `403 service_account_mint_moved`, for every
+   caller.
 2. Refuses WebSocket upgrades (close code 1008; see
    [auth/README.md](../../auth/README.md#websockets)), and passes `OPTIONS`
    requests and public routes through without resolving a principal.
@@ -256,8 +259,11 @@ In token mode `CallerMiddleware` does this for each request:
      `X-Schedule-Owner` header names the owner: a person who is not disabled
      (an invited person counts), or a service account that is unrevoked and
      unexpired and whose owner is enabled. Otherwise
-     `401 schedule_owner_inactive`. The principal is that person (for a
-     service account, its owner) with
+     `401 schedule_owner_inactive`. The owner must still hold the route's
+     scopes, a person through their role and a service account through its
+     stored scopes within its roles (`403 schedule_owner_denied`; agno skips
+     its own owner re-check while it trusts token scopes). The principal is
+     that person (for a service account, its owner) with
      `is_admin=False` and `via="__scheduler__"`. With no header, the run
      executes as the built-in `__scheduler__` principal. IBM i tool calls in a
      scheduled run use bindings only, never a default connection.
@@ -265,9 +271,9 @@ In token mode `CallerMiddleware` does this for each request:
      (`401 invalid_token`). Its owner must exist and be enabled
      (`401 service_account_owner_disabled`) and hold a role
      (`403 no_role`). Every scope the account stores must still be granted by
-     the owner's current role, as the store reads it now
-     (`401 service_account_exceeds_role`). The principal is the owner with
-     `via="sa:<name>"`. The scopes stay the account's stored ones.
+     the owner's current role and by the account's own role, as the store
+     reads them now (`401 service_account_exceeds_role`). The principal is the
+     owner with `via="sa:<name>"`. The scopes stay the account's stored ones.
    - **Access JWT.** One join query checks that the sign-in key `sid` belongs
      to `sub`, is unrevoked and unexpired, and that the principal is enabled,
      and reads their role from agno's store; otherwise
@@ -276,14 +282,11 @@ In token mode `CallerMiddleware` does this for each request:
      `401 session_stale`: the client exchanges its sign-in key again. For a
      person who is not an admin, the role's scopes replace the token's
      (empty) scopes on `request.state.scopes`: ixora's policy checks them, and
-     agno's gates downstream read them (the schedule gate, the
-     service-account mint rule, the approval bypass, `GET /auth/me`).
+     agno's gates downstream read them (the schedule gate, the approval
+     bypass, `GET /auth/me`).
 5. For a route in ixora's scope map, checks the scopes:
    `403 insufficient_scope` if one is missing.
 6. For an unmapped route, refuses every non-admin with `403 route_unmapped`.
-7. Reads the body of `POST /service-accounts`: only people mint
-   (`403 people_only`), and a name another owner has ever held is refused
-   (`409 service_account_name_taken`).
 
 The result is `request.state.principal` and the context variable
 `auth.context.current_principal`, set for the life of the request. Code without
@@ -358,8 +361,9 @@ Local development only.
 - A request carrying agno's internal scheduler token resolves to the
   `__scheduler__` principal with agno's internal service scopes instead.
 - These routes answer `409 auth_disabled`: `/auth/login`, `/auth/token`,
-  `/auth/logout`, `/auth/login-links`, `/auth/users` and `/auth/users/*`, and
-  `POST` or `DELETE` on `/service-accounts*`.
+  `/auth/logout`, `/auth/login-links`, `/auth/users*`, `/auth/roles*`,
+  `/auth/service-accounts*`, and `DELETE` on `/service-accounts*` (agno's
+  `POST /service-accounts` is `403 service_account_mint_moved` in both modes).
 - The boot inserts the `local` principal row with its fixed id and logs a
   warning. `local` holds no role in agno's store: wherever ixora reads its
   role (toolkit ownership, for one), it reads as `admin`.
