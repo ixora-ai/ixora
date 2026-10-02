@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ADMIN_SCOPE,
   REFRESH_LEAD_MS,
+  effectiveRole,
   endpointBase,
   holds,
   isSignInKey,
@@ -53,6 +54,30 @@ describe('holds', () => {
 
   it('holds everything with the admin scope', () => {
     expect(holds([ADMIN_SCOPE], 'vault:delete')).toBe(true)
+  })
+})
+
+describe('effectiveRole', () => {
+  const account = (role: string | null) => ({
+    id: 'a1',
+    name: 'ci',
+    expires_at: null,
+    role
+  })
+
+  it('is the person\'s role for a person, whatever its name', () => {
+    expect(effectiveRole({ role: 'admin', service_account: null })).toBe('admin')
+    expect(effectiveRole({ role: 'probe-only', service_account: null })).toBe('probe-only')
+  })
+
+  it('is the account\'s own role, not its owner\'s', () => {
+    expect(effectiveRole({ role: 'admin', service_account: account('probe-only') })).toBe(
+      'probe-only'
+    )
+  })
+
+  it('falls back to the owner\'s role for an account minted before roles', () => {
+    expect(effectiveRole({ role: 'member', service_account: account(null) })).toBe('member')
   })
 })
 
