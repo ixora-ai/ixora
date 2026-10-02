@@ -193,7 +193,6 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /teams/*/runs/*/resume": ["teams:run"],
     "POST /teams/*/sessions/*/fork": ["teams:run"],
     "POST /workflows/*/runs/*/resume": ["workflows:run"],
-    "POST /knowledge/content/*/refresh": ["knowledge:write"],
     # agno's placeholder for the durable run queue ixora does not enable.
     **{
         f"{method} {path}": [ADMIN_SCOPE]

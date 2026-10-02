@@ -15,8 +15,6 @@ middleware then:
   first owner, and a member's account expires within
   :data:`MEMBER_SERVICE_ACCOUNT_DAYS` days; records each mint and revoke that
   agno accepts in the auth audit trail (:mod:`auth.audit`);
-- stamps a non-admin's ``POST /learnings`` with the caller's ``user_id`` when
-  the body names none, so the learning is theirs, never a shared row;
 - sets ``request.state.principal`` and :data:`auth.context.current_principal`,
   and :data:`auth.context.client_ip` for every request.
 
@@ -42,7 +40,6 @@ WebSocket's credential once, at the start, and no ixora client uses one.
 from __future__ import annotations
 
 import hmac
-import json
 import logging
 import re
 from collections.abc import MutableMapping
@@ -210,12 +207,6 @@ class CallerMiddleware:
                         "service_account.revoke",
                         credential_id=path.removeprefix("/service-accounts/"),
                     )
-                if (
-                    method == "POST"
-                    and path.rstrip("/") == "/learnings"
-                    and not principal.is_admin
-                ):
-                    receive = await self._own_learning(scope, state, receive)
         except ApiError as refusal:
             logger.warning(
                 "auth_refused error_id=%s method=%s path=%s",
@@ -381,35 +372,6 @@ class CallerMiddleware:
             via=f"{SERVICE_ACCOUNT_PRINCIPAL_PREFIX}{name}",
             credential_id=row.id,
         )
-
-    @staticmethod
-    async def _own_learning(
-        scope: Scope, state: MutableMapping[str, Any], receive: Receive
-    ) -> Receive:
-        """``POST /learnings`` by a non-admin: a body with no ``user_id`` gets
-        the caller's (agno's ``user_id``: the name, or ``sa:<name>``). agno
-        creates a learning without one as shared, which every agent reads and
-        only admins change; agno itself refuses another user's id. Returns the
-        ``receive`` that hands agno the stamped body."""
-        body, replay = await buffered(receive)
-        payload = json_object(body)
-        if payload is None or payload.get("user_id") is not None:
-            return replay
-        payload["user_id"] = state["user_id"]
-        stamped = json.dumps(payload).encode()
-        scope["headers"] = [
-            (key, value) for key, value in scope["headers"] if key != b"content-length"
-        ] + [(b"content-length", str(len(stamped)).encode())]
-        sent = False
-
-        async def stamped_receive() -> Message:
-            nonlocal sent
-            if sent:
-                return await receive()
-            sent = True
-            return {"type": "http.request", "body": stamped, "more_body": False}
-
-        return stamped_receive
 
     def _audited(
         self,

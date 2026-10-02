@@ -61,8 +61,8 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
   - read on traces and metrics;
   - knowledge, learnings and evals: read, write, delete. agno's user
     isolation keeps writes to the caller's own rows; shared (unowned) rows
-    stay admin-only to change. A member's `POST /learnings` without a
-    `user_id` gets theirs (`auth/caller.py`), so it never creates a shared
+    stay admin-only to change. agno's learnings router gives a member's
+    `POST /learnings` their own `user_id`, so it never creates a shared
     learning;
   - connections: read, write, delete, and `connections:run` (explore);
   - skills and service accounts: read, write, delete. Every member reads

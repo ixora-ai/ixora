@@ -129,7 +129,7 @@ def test_per_resource_scopes_are_grantable_from_the_member_bundle() -> None:
         ("POST", "/auth/users/bob:disable", "ixora", ("users:write",)),
         ("DELETE", "/auth/users/bob", "ixora", ("users:delete",)),
         ("POST", "/agents/a/runs/r/resume", "ixora", ("agents:run",)),
-        ("POST", "/knowledge/content/c/refresh", "ixora", ("knowledge:write",)),
+        ("POST", "/knowledge/content/c/refresh", "agno", ("knowledge:write",)),
         ("GET", "/queue/jobs", "ixora", (ADMIN_SCOPE,)),
         ("GET", "/models", "agno", ("config:read",)),
         ("POST", "/a2a/agents/a/v1/message:send", "agno", ("agents:run",)),

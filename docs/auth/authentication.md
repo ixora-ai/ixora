@@ -231,11 +231,9 @@ In token mode `CallerMiddleware` does this for each request:
 4. For a route in ixora's scope map, checks the scopes:
    `403 insufficient_scope` if one is missing.
 5. For an unmapped route, refuses every non-admin with `403 route_unmapped`.
-6. Reads the body of two routes:
-   - `POST /service-accounts`: only people mint (`403 people_only`), and a name
-     another owner has ever held is refused (`409 service_account_name_taken`).
-   - A non-admin's `POST /learnings` whose body has no `user_id` gets the
-     caller's agno `user_id` (see [Ownership](#ownership-and-isolation)).
+6. Reads the body of `POST /service-accounts`: only people mint
+   (`403 people_only`), and a name another owner has ever held is refused
+   (`409 service_account_name_taken`).
 
 The result is `request.state.principal` and the context variable
 `auth.context.current_principal`, set for the life of the request. Code without
@@ -260,7 +258,6 @@ Every route has exactly one policy, looked up in this order
    and agno routes that agno's own map leaves out:
    - agent, team and workflow run resume, and agent and team session fork
      (`agents:run`, `teams:run`, `workflows:run`);
-   - `POST /knowledge/content/*/refresh` (`knowledge:write`);
    - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`).
 3. **agno.** agno's default map merged with the A2A interface's map. agno's
    `AuthMiddleware` has already checked these.
@@ -288,9 +285,10 @@ route with no policy.
   `sa:<name>`. On IBM i it acts for its owner: the owner's connections and
   default connection. A binding that allows override keeps its own connection
   for a service account; only a person's own runs switch to their default.
-- A non-admin's `POST /learnings` without a `user_id` is stamped with the
-  caller's agno `user_id` (the name, or `sa:<name>`), so a member never creates
-  a shared learning.
+- agno's learnings router pins a non-admin's `POST /learnings` to the caller's
+  agno `user_id` (the name, or `sa:<name>`): a body without a `user_id` is
+  theirs, another user's `user_id` or session is refused, and only an admin
+  creates a shared learning.
 - Handler-level owner rules (apply, rollback, archive, model and bindings) live
   in their routers: [Owners and models](../agent-runtime/README.md#owners-and-models).
 

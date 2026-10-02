@@ -4,12 +4,13 @@ The service: invites and their redemption, passwords, resets, login links, key
 exchange and logout, the users list, role changes and the disable cascade
 (against agno's real service-account and schedule tables), the bootstrap key,
 and the operator's ``python -m auth invite``. Then the whole stack end to end:
-the ``/auth`` routes and agno's service-account routes behind agno's
-AuthMiddleware and ixora's caller middleware.
+the ``/auth`` routes, agno's service-account routes and agno's learnings router
+behind agno's AuthMiddleware and ixora's caller middleware.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,9 +22,11 @@ import pytest
 from agno.db.postgres import PostgresDb
 from agno.db.schemas.scheduler import Schedule
 from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
+from agno.os.routers.learnings import get_learnings_router
 from agno.os.routers.service_accounts import get_service_accounts_router
 from agno.os.service_accounts import ServiceAccountVerifier
 from agno.os.settings import AgnoAPISettings
+from agno.session.agent import AgentSession
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, insert, select, text, update
@@ -69,7 +72,11 @@ def agno_db(bound_engine: Engine) -> Iterator[PostgresDb]:
     db = PostgresDb(db_engine=bound_engine)
     yield db
     with bound_engine.begin() as conn:
-        for table in (db.service_accounts_table_name, db.schedules_table_name):
+        for table in (
+            db.service_accounts_table_name,
+            db.schedules_table_name,
+            db.learnings_table_name,
+        ):
             name = f"{db.db_schema}.{table}"
             if conn.execute(
                 text("SELECT to_regclass(:t) IS NOT NULL"), {"t": name}
@@ -731,6 +738,12 @@ def stack(
             os_db=agno_db, settings=AgnoAPISettings(authorization_enabled=True)
         )
     )
+    app.include_router(
+        get_learnings_router(
+            {agno_db.id: [agno_db]},
+            settings=AgnoAPISettings(authorization_enabled=True),
+        )
+    )
     verifier = ServiceAccountVerifier(agno_db)
     app.state.service_account_verifier = verifier
     app.dependency_overrides[router_mod.get_principal_service] = lambda: service
@@ -748,7 +761,11 @@ def stack(
     key = generate_token()
     service.ensure_bootstrap_admin(hash_token(key))
     yield SimpleNamespace(
-        client=TestClient(app), service=service, admin_key=key, engine=bound_engine
+        client=TestClient(app),
+        service=service,
+        admin_key=key,
+        engine=bound_engine,
+        db=agno_db,
     )
     issuer.signing_keys.cache_clear()
 
@@ -876,3 +893,74 @@ def test_end_to_end(stack: SimpleNamespace) -> None:
         ("admin", "user.disable", "bob", "testclient"),
         ("admin", "role.change", "carol", "testclient"),
     ]
+
+
+def test_a_learning_belongs_to_the_caller(stack: SimpleNamespace) -> None:
+    """agno's learnings router pins a non-admin's learning to the caller, so
+    ixora adds nothing: a body that names no user is theirs, another user's id
+    and another user's session are refused, and an admin's learning is shared.
+    A service account is a caller of its own (``sa:<name>``)."""
+    client: TestClient = stack.client
+    admin = _access(client, stack.admin_key)
+    bob = _join(client, admin, "bob")
+    carol = _join(client, admin, "carol")
+    minted = client.post(
+        "/service-accounts",
+        json={
+            "name": "ci",
+            "scopes": [{"scope": "learnings:write", "effect": "allow"}],
+            "allow_privileged_scopes": True,  # every write scope is privileged
+        },
+        headers=bob,
+    )
+    assert minted.status_code == 201, minted.text
+    account = _bearer(minted.json()["token"])
+    session_id = str(uuid4())
+    now = int(time.time())
+    stack.db.upsert_session(
+        AgentSession(
+            session_id=session_id,
+            agent_id="a",
+            user_id="carol",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+    def create(headers: dict[str, str], **body: Any) -> Any:
+        return client.post(
+            "/learnings",
+            headers=headers,
+            json={
+                "learning_type": "learned_knowledge",
+                "namespace": "ibmi",
+                "content": {"note": "n"},
+                **body,
+            },
+        )
+
+    mine = create(bob)
+    assert (mine.status_code, mine.json()["user_id"]) == (201, "bob")
+    assert create(carol, user_id="carol").json()["user_id"] == "carol"
+    by_account = create(account)
+    assert (by_account.status_code, by_account.json()["user_id"]) == (201, "sa:ci")
+
+    other = create(bob, user_id="carol")
+    assert (other.status_code, other.json()["detail"]) == (
+        403,
+        "Cannot create learnings for another user",
+    )
+    foreign = create(bob, learning_type="session_context", session_id=session_id)
+    assert (foreign.status_code, foreign.json()["detail"]) == (
+        404,
+        "Session not found",
+    )
+    own = create(carol, learning_type="session_context", session_id=session_id)
+    assert (own.status_code, own.json()["user_id"]) == (201, "carol")
+
+    shared = create(admin)
+    assert (shared.status_code, shared.json()["user_id"]) == (201, None)
+    named = create(admin, user_id="bob")
+    assert (named.status_code, named.json()["user_id"]) == (201, "bob")
+
+    stack.db.delete_session(session_id)

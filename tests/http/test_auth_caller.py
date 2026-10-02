@@ -8,7 +8,6 @@ store is an in-memory fake. ``tests/integration/test_principals.py`` and
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -70,10 +69,6 @@ def _routes(app: FastAPI) -> None:
     def _revoke(account_id: str) -> None:
         if account_id == "unknown":
             raise HTTPException(404)
-
-    @app.post("/learnings")
-    async def _learn(request: Request) -> dict[str, Any]:
-        return {"body": (await request.body()).decode()}
 
     @app.websocket("/workflows/ws")
     async def _ws(websocket: WebSocket) -> None:
@@ -534,55 +529,6 @@ def test_a_revoke_agno_accepts_is_recorded(
     )
 
     assert store.events == [("service_account.revoke", None, "sa-1")]
-
-
-# --------------------------------------------------------------------------
-# A member's learning is their own
-# --------------------------------------------------------------------------
-
-
-def _learn(client: TestClient, headers: dict[str, str], body: Any) -> Any:
-    response = client.post("/learnings", headers=headers, json=body)
-    assert response.status_code == 200
-    return json.loads(response.json()["body"])
-
-
-def test_a_members_learning_is_stamped_with_their_id(
-    client: TestClient, store: FakeStore
-) -> None:
-    body = {"learning_type": "learned_knowledge", "namespace": "ibmi"}
-
-    assert _learn(client, _member(store), body) == {**body, "user_id": "bob"}
-
-
-def test_a_service_accounts_learning_is_stamped_with_its_id(
-    client: TestClient, store: FakeStore, verifier: FakeVerifier
-) -> None:
-    headers = _account(store, verifier, "ci", ["learnings:write"])
-
-    assert _learn(client, headers, {"namespace": "ibmi"})["user_id"] == "sa:ci"
-
-
-def test_a_named_user_id_is_left_for_agno_to_check(
-    client: TestClient, store: FakeStore
-) -> None:
-    body = {"namespace": "ibmi", "user_id": "eve"}
-
-    assert _learn(client, _member(store), body) == body
-
-
-def test_an_admins_learning_may_be_shared(client: TestClient, store: FakeStore) -> None:
-    body = {"namespace": "ibmi"}
-
-    assert _learn(client, _admin(store), body) == body
-
-
-def test_a_body_that_is_not_an_object_reaches_agno_unchanged(
-    client: TestClient, store: FakeStore
-) -> None:
-    response = client.post("/learnings", headers=_member(store), content=b"not json")
-
-    assert response.json() == {"body": "not json"}
 
 
 def test_only_people_mint(
