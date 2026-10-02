@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
@@ -55,6 +56,26 @@ def test_claims(key_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert claims["scopes"] == []
     assert claims["exp"] - claims["iat"] == 900
     assert "session_id" not in claims
+
+
+def test_every_token_has_its_own_jti_under_its_sign_in_keys_id(key_file: Path) -> None:
+    """``<sid>.<12 hex>``: agno records it as the token reference of each
+    decision row, and the prefix links the row to the sign-in key."""
+    sid = uuid4()
+
+    jtis = [
+        jwt.decode(
+            issuer.issue("bob", "member", sid),
+            issuer.signing_keys()[0],
+            algorithms=["HS256"],
+            audience=issuer.audience(),
+        )["jti"]
+        for _ in range(3)
+    ]
+
+    assert all(re.fullmatch(f"{sid}\\.[0-9a-f]{{12}}", jti) for jti in jtis)
+    assert len(set(jtis)) == 3
+    assert all(len(jti) == 49 and jti[:36] == str(sid) for jti in jtis)
 
 
 @pytest.mark.parametrize(
