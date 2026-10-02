@@ -11,12 +11,12 @@ ixora's fill that in, so every authenticated request has a row:
   the response starts, with :func:`record_decision`: allowed unless the
   response is 401 or 403, and the refusal's ``error_id`` as the reason;
 - :class:`UnreachedRecorder` sits outside agno's ``AuthMiddleware`` and
-  records the 401 and 403 that agno answers itself for a service account or the
-  scheduler, which never reach the caller middleware.
+  records the 401 and 403 that agno answers itself for a service account it
+  verified or the scheduler, which never reach the caller middleware.
 
-Not recorded: a request with no credential, and a JWT that does not verify, so
-that nobody without a valid credential can grow the trail. A failed service
-account token is recorded (agno's throttle bounds those).
+Not recorded: a request with no credential, a JWT that does not verify, and a
+service-account token agno does not verify (unknown, revoked or expired), so
+that nobody without a valid credential can grow the trail.
 
 None mode has no sink: every writer here does nothing.
 """
@@ -27,7 +27,6 @@ from collections.abc import Sequence
 
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from agno.os.authz.audit import arecord_decision, resolve_audit_sink
-from agno.os.service_accounts import TOKEN_PREFIX as SERVICE_ACCOUNT_TOKEN_PREFIX
 from starlette._utils import get_route_path
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -76,16 +75,17 @@ async def record_decision(
 
 
 class UnreachedRecorder:
-    """Record the 401 and 403 agno answers for a service-account token or the
-    scheduler's, which no gate of agno's records and the caller middleware
-    never sees (a revoked token, a scope the account lacks, a scheduled run
-    agno refuses).
+    """Record the 401 and 403 agno answers for a service account it verified
+    or the scheduler, which no gate of agno's records and the caller
+    middleware never sees (a scope the account lacks, a scheduled run agno
+    refuses).
 
     A pure ASGI middleware, added outside agno's ``AuthMiddleware``. It writes
     ``access.denied`` when the response is 401 or 403, nothing recorded the
-    request yet, and the bearer is a service-account token or the principal is
-    the scheduler. The row's token reference is the first 12 hex of the token's
-    SHA-256, which is the first 12 characters of the account's ``token_hash``.
+    request yet, and agno verified a service-account token (it sets
+    ``service_account_name`` only then) or the principal is the scheduler. The
+    row's token reference is the first 12 hex of the token's SHA-256, which is
+    the first 12 characters of the account's ``token_hash``.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -102,7 +102,7 @@ class UnreachedRecorder:
                 message["type"] == "http.response.start"
                 and message["status"] in (401, 403)
                 and not state.get(RECORDED)
-                and self._unreached(scope, state)
+                and self._unreached(state)
             ):
                 required = state.get("required_scopes") or required_scopes(
                     route_policy(scope["method"], get_route_path(scope))
@@ -113,8 +113,8 @@ class UnreachedRecorder:
         await self.app(scope, receive, recording_send)
 
     @staticmethod
-    def _unreached(scope: Scope, state: dict[str, object]) -> bool:
-        token = bearer_token(scope)
-        return state.get("user_id") == INTERNAL_SCHEDULER_USER_ID or (
-            token is not None and token.startswith(SERVICE_ACCOUNT_TOKEN_PREFIX)
+    def _unreached(state: dict[str, object]) -> bool:
+        return (
+            state.get("user_id") == INTERNAL_SCHEDULER_USER_ID
+            or state.get("service_account_name") is not None
         )

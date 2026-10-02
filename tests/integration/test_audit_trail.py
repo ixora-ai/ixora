@@ -382,7 +382,8 @@ def test_an_account_outside_its_scopes_is_the_outer_recorders_row(
     assert row.token_ref == _token_hash(served.engine, "reader-bot")[:12]
 
 
-def test_a_revoked_token_is_the_outer_recorders_row(served: SimpleNamespace) -> None:
+def test_a_revoked_token_leaves_no_row(served: SimpleNamespace) -> None:
+    """agno no longer verifies it, so it is no credential at all."""
     admin = _admin(served)
     client = served.client
     account = _mint(served, admin, "ci", "admin")
@@ -397,9 +398,18 @@ def test_a_revoked_token_is_the_outer_recorders_row(served: SimpleNamespace) -> 
     )
 
     assert client.get("/agents", headers=account).status_code == 401
+    assert (
+        client.get("/agents", headers=_bearer("agno_pat_" + "x" * 40)).status_code
+        == 401
+    )
 
-    [row] = _decisions(served.engine, "token_ref = :ref", ref=token_ref)
-    assert (row.actor, row.action, row.target) == (None, "access.denied", "GET /agents")
+    assert (
+        _decisions(
+            served.engine, "token_ref = :ref AND target = 'GET /agents'", ref=token_ref
+        )
+        == []
+    )
+    assert _decisions(served.engine, "actor IS NULL") == []
 
 
 def test_a_refusal_by_a_handler_carries_its_error_id(served: SimpleNamespace) -> None:

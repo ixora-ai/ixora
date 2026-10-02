@@ -228,7 +228,7 @@ The middleware order in `app.main`, outermost first:
 
 1. `UnreachedRecorder` (`auth/decisions.py`): writes the decision-trail row
    for a `401` or `403` that agno answers itself for a service-account token
-   or the scheduler
+   it verified or the scheduler
 2. MCP routing
 3. trailing slash
 4. agno `AuthMiddleware`: verifies the JWT or service-account token, enforces

@@ -480,8 +480,7 @@ slugs held. An assignment that changes nothing writes no row. Rows are kept.
 
 **Decision trail** (`ai.agno_authz_decisions`): one `access.allowed` or
 `access.denied` row for each authenticated request, with `actor` (the agno
-`user_id`: the name, `sa:<name>` or `__scheduler__`; NULL for a service-account
-token agno could not verify), `target` (`METHOD /path`, with a reason after it
+`user_id`: the name, `sa:<name>` or `__scheduler__`), `target` (`METHOD /path`, with a reason after it
 on a denial: `GET /connections (session_stale)`), `required` (the scopes the
 route needs), `scopes` (what the caller held; NULL on an allowed row, to keep
 the table small) and `token_ref`: a JWT's `jti`, or for a service-account token
@@ -500,12 +499,12 @@ row for a route agno maps to no scope, which ixora's own row replaces:
 | A person's request refused by agno's gate | agno's route gate |
 | A person's request to an ixora, any-caller or unmapped route; any request of a service account or the scheduler that reaches the caller middleware | `CallerMiddleware`, when the response starts: denied when it is `401` or `403` (the reason is the refusal's `error_id`), else allowed |
 | A person's request to an agno route that the caller middleware or the route then refuses | agno's allowed row, and the caller middleware's denied row |
-| A `401` or `403` agno answers itself for a service-account token or the scheduler (a revoked token, a scope the account lacks) | `UnreachedRecorder` (`auth/decisions.py`), outside agno's `AuthMiddleware` |
+| A `401` or `403` agno answers itself for a service-account token it verified or the scheduler (a scope the account lacks) | `UnreachedRecorder` (`auth/decisions.py`), outside agno's `AuthMiddleware` |
 
 Not recorded: a request with no credential, a JWT that does not verify (expired
-or forged), a `429`, `OPTIONS`, a WebSocket (refused in token mode) and the
-public paths, so nobody without a valid credential can grow the trail. A
-failed service-account token is recorded; agno's `429` throttle bounds those.
+or forged), a service-account token agno does not verify (unknown, revoked or
+expired), a `429`, `OPTIONS`, a WebSocket (refused in token mode) and the
+public paths, so nobody without a valid credential can grow the trail.
 The tool name of an MCP call is not recorded. A handler's `404` or `500` is an
 allowed row: the decision is about access. The caller middleware writes its
 row before the response starts; a failed write is logged by agno's sink and

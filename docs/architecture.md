@@ -177,7 +177,7 @@ UnreachedRecorder → MCPRouting → TrailingSlash → agno AuthMiddleware → C
   → CallerMiddleware → KnowledgeUrlGuard → DefinitionGuard → RunGuard → routes
 ```
 
-- `UnreachedRecorder` (`auth/decisions.py`) sits outside agno's auth and records the `401`s and `403`s agno answers for service-account tokens and the scheduler.
+- `UnreachedRecorder` (`auth/decisions.py`) sits outside agno's auth and records the `401`s and `403`s agno answers for service-account tokens it verified and the scheduler.
 - agno's `AuthMiddleware` verifies the credential and checks agno's route scopes.
 - `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), re-checks a scheduled run's owner, and writes each request's row of agno's decision trail (`auth/decisions.py`).
 - `restore_cors` moves CORS outermost when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.

@@ -1,6 +1,6 @@
 """``UnreachedRecorder``: the refusals agno answers itself for service accounts
-and the scheduler, which no gate of agno's records and the caller middleware
-never sees.
+it verified and the scheduler, which no gate of agno's records and the caller
+middleware never sees.
 
 The app has agno's real ``AuthMiddleware`` and ixora's caller middleware (the
 ``callers`` fixture), the recorder outside both, and a recording sink where
@@ -16,6 +16,7 @@ import pytest
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
 from agno.os.service_accounts import ServiceAccountVerification, VerificationStatus
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from auth.decisions import UnreachedRecorder
@@ -40,6 +41,11 @@ def _routes(app: FastAPI) -> None:
         ("GET", "/connections"),
     ]:
         app.add_api_route(path, ok, methods=[method])
+
+    def bad_login() -> JSONResponse:
+        return JSONResponse({"error_id": "invalid_credentials"}, status_code=401)
+
+    app.add_api_route("/auth/login", bad_login, methods=["POST"])
 
 
 @pytest.fixture
@@ -78,19 +84,31 @@ def test_an_account_refused_by_agnos_scope_gate_is_one_denied_row(
     assert sink.events[0].metadata["scopes"] == ["agents:read"]
 
 
-def test_an_unknown_or_revoked_token_is_a_denied_row_with_no_principal(
+def test_an_unknown_or_revoked_token_has_no_row(
     served: tuple[TestClient, RecordingSink],
 ) -> None:
+    """agno never verified it: anyone could send one, and grow the trail."""
     client, sink = served
     token = "agno_pat_revoked" + "x" * 20
 
     response = client.get("/agents", headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 401
-    assert sink.decisions() == [
-        ("access.denied", None, "GET /agents", ["agents:read"], None)
-    ]
-    assert sink.events[0].metadata["token"] == _hash(token)
+    assert sink.events == []
+
+
+def test_a_public_path_refusal_with_a_token_has_no_row(
+    served: tuple[TestClient, RecordingSink],
+) -> None:
+    """agno passes a public path through without looking at the bearer."""
+    client, sink = served
+
+    response = client.post(
+        "/auth/login", headers={"Authorization": "Bearer agno_pat_made" + "x" * 20}
+    )
+
+    assert response.status_code == 401
+    assert sink.events == []
 
 
 def test_a_scheduled_run_agno_refuses_is_a_denied_row(
