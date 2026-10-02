@@ -9,9 +9,10 @@ that rolls back leaves no row. Recorded (``action``):
 - ``invite.issue``, ``reset.issue``, ``login.issue``: a one-time code issued;
   ``invite.redeem``, ``reset.redeem``, ``login.redeem``: one redeemed;
 - ``role.change``, ``user.disable``, ``user.enable``, ``user.remove``;
-- ``service_account.mint``, ``service_account.revoke``: through agno's routes
-  (recorded after agno answers, :mod:`auth.caller`); the accounts a disable,
-  reset or removal revokes are in that row's ``detail``;
+- ``service_account.mint``: written by ``POST /auth/service-accounts`` in the
+  mint transaction (:mod:`auth.sa_router`); ``service_account.revoke``: agno's
+  route, recorded by :mod:`auth.caller` once agno answers 2xx; the accounts a
+  disable, reset or removal revokes are in that row's ``detail``;
 - ``bootstrap.register``, ``bootstrap.revoke``: the bootstrap sign-in key.
 
 ``actor`` defaults to the request's principal; the boot records ``boot``, and
