@@ -59,8 +59,8 @@ Both take `limit` (1 to 1000, default 100), `page` (from 1), `search` (case-inse
 | Route | Scope | Notes |
 |---|---|---|
 | `GET /auth/service-accounts[?include_revoked=true]` | `service_accounts:read` | Accounts with their `role` and `clamped`, by owner then name: an admin's every account, anyone else's their own. |
-| `POST /auth/service-accounts` | `service_accounts:write` | Mint `{name, role, allow_privileged?, expires_in_days?, never_expires?}`, people only. Stored scopes: the meet of the role's scopes and the caller's role's. `403 role_exceeds_owner`, `400 privileged_scopes`, `403 service_account_lifetime` (a member's account lives at most 90 days), `409 service_account_name_taken`, `409 service_account_exists`, `404 role_not_found`. Returns the token once. |
-| `PATCH /auth/service-accounts/{name}` | `service_accounts:write` | Set `{role, allow_privileged?}` on the caller's active account (an admin: anyone's), people only, under the mint's checks against the owner's role. |
+| `POST /auth/service-accounts` | `service_accounts:write` | Mint `{name, role, allow_privileged?, expires_in_days?, never_expires?}`, people only. Stored scopes: the meet of the role's scopes and the caller's role's. `404 role_not_found` (also for a role beyond the caller's, which the role routes hide), `400 privileged_scopes`, `403 service_account_lifetime` (a member's account lives at most 90 days), `409 service_account_name_taken`, `409 service_account_exists`. Returns the token once. |
+| `PATCH /auth/service-accounts/{name}` | `service_accounts:write` | Set `{role, allow_privileged?}` on the caller's active account (an admin: anyone's), people only, under the mint's checks against the owner's role. An admin gets `403 role_exceeds_owner` for a role beyond the owner's. |
 | `GET /service-accounts` | `service_accounts:read` | agno's listing. |
 | `POST /service-accounts` | `service_accounts:write` | agno's mint: refused for every caller, `403 service_account_mint_moved`. |
 | `DELETE /service-accounts/{id}` | `service_accounts:delete` | agno's revoke; recorded in the auth audit trail. |

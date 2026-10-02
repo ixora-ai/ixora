@@ -479,20 +479,29 @@ def test_a_member_cannot_reach_past_their_role_through_an_account(
     def mint(headers: dict[str, str], **body: Any) -> Any:
         return client.post("/auth/service-accounts", json=body, headers=headers)
 
-    to_admin = mint(bob, name="x", role="admin", allow_privileged=True)
-    assert _refusal(to_admin) == (403, "role_exceeds_owner")
-    assert to_admin.json()["missing"] == [ADMIN_SCOPE]
-    to_wide = mint(bob, name="x", role="wide")
-    assert to_wide.json()["missing"] == ["registry:read"]
-    assert "Role 'wide' grants scopes bob's role does not" in to_wide.json()["detail"]
+    # A role beyond bob's is one the role routes hide from him: minting or
+    # moving an account to it answers as GET /auth/roles/{name} does, and
+    # names none of its scopes.
     _, ci = _mint(client, bob, "ci", "ops")
     for role in ("admin", "wide"):
+        hidden = client.get(f"/auth/roles/{role}", headers=bob)
+        assert _refusal(hidden) == (404, "role_not_found")
+        minted = mint(bob, name="x", role=role, allow_privileged=True)
         moved = client.patch(
             "/auth/service-accounts/ci",
             json={"role": role, "allow_privileged": True},
             headers=bob,
         )
-        assert _refusal(moved) == (403, "role_exceeds_owner")
+        assert minted.json() == moved.json() == hidden.json()
+        assert minted.status_code == moved.status_code == 404
+    assert _stored(stack.engine, "ci") == OPS
+    # An admin sees every role, and is told what the owner's role lacks.
+    to_wide = client.patch(
+        "/auth/service-accounts/ci", json={"role": "wide"}, headers=admin
+    )
+    assert _refusal(to_wide) == (403, "role_exceeds_owner")
+    assert to_wide.json()["missing"] == ["registry:read"]
+    assert "Role 'wide' grants scopes bob's role does not" in to_wide.json()["detail"]
     assert _stored(stack.engine, "ci") == OPS
     # Another person's account is not there for carol; agno's mint is gone.
     other = client.patch(

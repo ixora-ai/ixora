@@ -220,7 +220,7 @@ A service account is a machine identity with its own token. It holds one role. A
 Rules:
 
 - Only people mint and set roles. A service account or a scheduled run gets `403 people_only`. agno's own `POST /service-accounts` is refused (`403 service_account_mint_moved`).
-- The role must exist (`404 role_not_found`), and your role must hold every scope of it (`403 role_exceeds_owner`).
+- The role must exist, and your role must hold every scope of it: otherwise it is `404 role_not_found`, as for a role `ixora roles list` does not show you. An admin setting the role of another person's account gets `403 role_exceeds_owner` with the scopes that person's role lacks.
 - The account stores the scopes both its role and its owner's role grant. When an admin edits the role, or changes the owner's role, the account's scopes follow at once, narrower or wider: the response lists the re-scoped accounts. Nothing is revoked; an owner demoted below the account's role leaves it clamped (`ixora sa list` shows `(clamped)`), and promoting the owner back restores it.
 - A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`; your own active account of that name gives `409 service_account_exists`.
 - On every request, the owner must be enabled (`401 service_account_owner_disabled`) and hold a role (`403 no_role`), and the owner's role and the account's role must still grant every scope the account stores (`401 service_account_exceeds_role`).

@@ -8,14 +8,17 @@ own mint (``POST /service-accounts``) is refused; agno's list and revoke stay.
 - ``GET`` lists accounts as agno's own listing scopes them: an admin sees
   every account, anyone else their own, a service account none. Revoked
   accounts only with ``include_revoked``.
-- ``POST`` mints an account for the caller, a person. The role must exist, the
-  caller's role must hold every scope of it (``403 role_exceeds_owner``), and
-  a role with privileged scopes (write, delete, service accounts, admin) needs
-  ``allow_privileged`` (``400 privileged_scopes``). A member's account expires
+- ``POST`` mints an account for the caller, a person. The role must exist and
+  the caller's role must hold every scope of it: a role it does not is one
+  the role routes hide from the caller, so the answer is the same ``404
+  role_not_found``. A role with privileged scopes (write, delete, service
+  accounts, admin) needs ``allow_privileged`` (``400 privileged_scopes``). A member's account expires
   within :data:`MEMBER_SERVICE_ACCOUNT_DAYS` days, and a name stays with its
   first owner, revoked accounts included.
 - ``PATCH`` sets the role of an active account (the caller's own, or anyone's
-  for an admin), under the same checks against the account owner's role.
+  for an admin), under the same checks against the account owner's role. An
+  admin, who sees every role, gets ``403 role_exceeds_owner`` with the scopes
+  the owner's role lacks.
 
 Each write runs in one transaction under the roles lock (:mod:`auth.roles`)
 and reads the owner's role there. The assignment also goes to agno's change
@@ -120,17 +123,28 @@ class RoleRequest(BaseModel):
 
 
 def _grant(
-    tx: Connection, owner: str | None, role: str, allow_privileged: bool
+    tx: Connection,
+    owner: str | None,
+    role: str,
+    allow_privileged: bool,
+    *,
+    reveal: bool,
 ) -> list[str]:
     """The scopes an account of ``owner`` holding ``role`` stores: the meet of
     the role's scopes and the owner's role's, read under the roles lock.
     Refuses a role that does not exist, one with scopes the owner's role does
-    not hold, and a privileged one without ``allow_privileged``."""
+    not hold, and a privileged one without ``allow_privileged``.
+
+    Without ``reveal`` (a caller who is not an admin, so the owner is the
+    caller), a role beyond the owner's is one the role routes hide from the
+    caller, and the refusal is theirs: ``404 role_not_found``."""
     if not role_exists(role):
         raise role_not_found(role)
     wanted = role_scopes(role)
     ceiling = role_scopes(None if owner is None else assigned_role(tx, owner))
     if lacking := missing(ceiling, wanted):
+        if not reveal:
+            raise role_not_found(role)
         raise ApiError(
             403,
             "role_exceeds_owner",
@@ -240,7 +254,13 @@ def mint(
             name=name,
             token_hash=token_hash,
             token_prefix=token_prefix,
-            scopes=_grant(tx, principal.name, body.role, body.allow_privileged),
+            scopes=_grant(
+                tx,
+                principal.name,
+                body.role,
+                body.allow_privileged,
+                reveal=principal.is_admin,
+            ),
             user_id=principal.name,
             created_at=now,
             expires_at=None
@@ -287,7 +307,13 @@ def set_role(
                 "service_account_not_found",
                 f"No active service account '{name}' of yours. Run `ixora sa list`.",
             )
-        scopes = _grant(tx, row["user_id"], body.role, body.allow_privileged)
+        scopes = _grant(
+            tx,
+            row["user_id"],
+            body.role,
+            body.allow_privileged,
+            reveal=principal.is_admin,
+        )
         sa.set_account_role(tx, row["id"], body.role, scopes)
     evict(request, [(name, row["token_hash"])])
     if row["account_role"] != body.role:

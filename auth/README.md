@@ -207,11 +207,11 @@ narrower form. agno never applies a managed role to a service-account token,
 so ixora keeps the stored scopes in sync.
 
 - **Mint** (`POST /auth/service-accounts`, `auth/sa_router.py`). Only people
-  mint (`403 people_only`). The role must exist (`404 role_not_found`), the
-  caller's role must hold every scope of it (`403 role_exceeds_owner`, with
-  `missing`), and a role with privileged scopes (write, delete,
-  `service_accounts:*`, `agent_os:admin`) needs `allow_privileged`
-  (`400 privileged_scopes`, with `scopes`). A member's account expires within
+  mint (`403 people_only`). The role must exist and the caller's role must
+  hold every scope of it: a role it does not is one `GET /auth/roles` hides
+  from the caller, so it answers the same `404 role_not_found`. A role with
+  privileged scopes (write, delete, `service_accounts:*`, `agent_os:admin`)
+  needs `allow_privileged` (`400 privileged_scopes`, with `scopes`). A member's account expires within
   90 days: `never_expires` or `expires_in_days` over 90 is
   `403 service_account_lifetime` (admins: 1 to 3650 days, or never). A name
   belongs to the first owner who used it, revoked accounts included
@@ -221,7 +221,9 @@ so ixora keeps the stored scopes in sync.
   no role. agno's list and revoke routes stay.
 - **Role set** (`PATCH /auth/service-accounts/{name}`). The owner, or an
   admin, gives an active account another role, under the same checks against
-  the owner's role. It is also how an account minted before roles gets one.
+  the owner's role. An admin, who sees every role, gets `403
+  role_exceeds_owner` (with `missing`) for a role beyond the owner's. It is
+  also how an account minted before roles gets one.
 - **Resync.** The stored scopes follow both roles: on every role scopes edit
   and reset (the accounts holding the role, or whose owner holds it), every
   owner role change (`PATCH /auth/users/{name}`, `python -m auth invite`), and
@@ -356,7 +358,7 @@ own refusals carry `detail` only, for example
 | 403 | `route_unmapped` | The route has no policy and the caller is not an admin. |
 | 403 | `people_only` | A service account or schedule tried to change a user, a role or an account's role, or to mint an account or a login link. |
 | 403 | `service_account_lifetime` | A member asked for an account that never expires or lives more than 90 days. |
-| 403 | `role_exceeds_owner` | The role grants scopes the account owner's role does not. Carries `missing`. |
+| 403 | `role_exceeds_owner` | An admin set a role that grants scopes the account owner's role does not. Carries `missing`. A person who is not an admin gets `404 role_not_found` for such a role. |
 | 403 | `service_account_mint_moved` | agno's `POST /service-accounts`: mint at `POST /auth/service-accounts` with a role. |
 | 403 | `schedule_owner_denied` | A schedule fired for an owner whose role (or account) no longer holds the route's scopes. |
 | 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
