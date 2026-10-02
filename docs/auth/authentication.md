@@ -166,8 +166,7 @@ belongs to the admin role only (`reserved`), and whether the caller holds it
    - A reset code also revokes every sign-in key and service account the user
      holds.
    - A login code needs no password.
-   - A user who holds no role gets `403 no_role`, and the code stays unused.
-4. A user who holds no role gets `403 no_role` and no key.
+4. A user who holds no role gets `403 no_role` and no key; a code stays unused.
 5. The server creates a sign-in key of kind `cli` or `browser` and returns
    `access_token`, `token_type` (`bearer`), `expires_in` (900), `user`
    (`{name, role}`), and the plaintext `sign_in_key` with `sign_in_key_id` and

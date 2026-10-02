@@ -4,17 +4,19 @@ Start here if you deploy, operate or contribute to an Ixora v1 instance. This pa
 
 ## What this covers
 
-- **Auth** decides who can call the API: people with access JWTs, machines with service-account tokens. Package: `auth/`.
+- **Auth** decides who can call the API and what each caller may do: people with access JWTs, machines with service-account tokens, and a role for each. Every authenticated request lands on an audit trail that admins read. Package: `auth/`.
 - **Connections** decide which IBM i user profile a tool call runs as: a stored sign-on chosen per agent profile slot. Packages: `connections/` and `runtime/`.
 - **The vault** holds the secrets for both: connection passwords, toolkit header values, model provider keys and instance secrets, plus the key the JWT signing keys derive from. Package: `vault/`.
 
 ## The pieces
 
-- **Principal**: a person with role `admin` or `member`, stored in `ixora.principals`. Under `IXORA_AUTH=none` every request runs as the built-in admin `local` (a scheduled run as `__scheduler__`).
+- **Principal**: a person, stored in `ixora.principals`, with one role. Under `IXORA_AUTH=none` every request runs as the built-in admin `local` (a scheduled run as `__scheduler__`).
+- **Role**: a named list of allow-only scopes, held with each person's assignment in agno's role store (`ai.agno_authz_*`). `admin` (locked) and `member` (the default for invites) ship with the platform; an admin creates others. An edit applies on the next request.
 - **Sign-in key** (`ixp_…`): a long-lived credential a person gets from `POST /auth/login` and exchanges for access JWTs. The CLI stack's `admin` also has a `bootstrap` key with no expiry, registered at boot from `IXORA_ADMIN_TOKEN_SHA256`. Stored as SHA-256 in `ixora.sign_in_keys`.
 - **One-time code** (`ixc_…`): an invite, a reset or a browser login link. Redeemed at `POST /auth/login`.
 - **Access JWT**: a 15-minute HS256 token, issued by `POST /auth/login` and by `POST /auth/token` in exchange for a sign-in key. It is the bearer on every other route.
-- **Service account token** (`agno_pat_…`): an agno machine identity a person mints with scopes they hold. It runs as `sa:<name>` and acts for its owner on IBM i. Stored in `ai.agno_service_accounts`.
+- **Service account token** (`agno_pat_…`): an agno machine identity a person mints with a role their own role covers. It runs as `sa:<name>` and acts for its owner on IBM i. Stored in `ai.agno_service_accounts`; its scopes follow its role and its owner's role.
+- **Audit trails**: agno's change trail (who changed which role or assignment) and decision trail (the outcome of each authenticated request, with a token reference), in `ai.agno_authz_audit` and `ai.agno_authz_decisions`. Only admins read them: `ixora audit`.
 - **Connection**: one stored IBM i sign-on owned by a principal: host, Mapepire port (default `8076`), user profile, JDBC options (`access` defaults to `read call`), a pinned TLS certificate fingerprint, and a password sealed in the vault. Stored in `ixora.connections`.
 - **Profile slot**: the authority a set of an agent's tools needs, declared in its definition. A code-defined IBM i agent has one slot, `default`.
 - **Binding**: slot to connection, for every user and every schedule. The agent's owner or an admin binds it, and only with a connection of their own. Stored in `ixora.agent_bindings`.
@@ -34,8 +36,9 @@ agno AuthMiddleware ─────── verifies the JWT (signature, aud ixora
         ▼
 CallerMiddleware ────────── resolves the Principal from ixora.principals,
         │  auth/caller.py   ixora.sign_in_keys, ai.agno_service_accounts;
-        │                   enforces ixora's scope map; refuses unmapped routes
-        ▼                   to non-admins
+        │                   reads the role from agno's store; enforces ixora's
+        │                   scope map; refuses unmapped routes to non-admins;
+        ▼                   writes the request's row of the decision trail
 DefinitionGuard · RunGuard ─ manifest-managed definitions stay read-only;
         │                    runs and schedules with unbound slots are refused
         ▼
@@ -69,8 +72,9 @@ CORS sits between `AuthMiddleware` and `CallerMiddleware`, and moves outermost w
 3. agno's `AuthMiddleware` verifies the signature, the audience `ixora:<IXORA_SYSTEM_ID>` (`ixora:default` when unset) and agno's route scopes.
 4. `CallerMiddleware` resolves the principal from the database:
    - For a JWT, the sign-in key `sid` must be unrevoked and unexpired and its principal enabled (else `401 session_revoked`), and the role must match the JWT's (else `401 session_stale`).
-   - For a service account, the account must be live, its owner enabled, and the owner's role must still hold every scope the account carries.
-   - It then enforces ixora's scope map (`403 insufficient_scope`) and refuses unmapped routes to non-admins (`403 route_unmapped`). A database error returns `503 auth_unavailable`.
+   - For a service account, the account must be live, its owner enabled, and the owner's role and the account's own role must still hold every scope the account carries.
+   - It reads a person's role from agno's role store and checks ixora's scope map against that role's scopes (`403 insufficient_scope`), and refuses unmapped routes to non-admins (`403 route_unmapped`). A database error returns `503 auth_unavailable`.
+   - When the response starts, it writes the request's row of the decision trail.
 5. `RunGuardMiddleware` refuses `POST /agents/{id}/runs` when a slot runs on nothing for this caller: `409 profile_unbound`, with the bind command. A run that pins a `version` passes and is decided at each tool call. A scheduled run needs a binding on every slot, else `409 bindings_required`.
 6. On each IBM i tool call, the slot resolves to its binding, or to the caller's default connection when the agent is code-defined or the caller applied it. A binding with `allow_override` yields to the caller's own default when the caller is a person (not a schedule or service account) who has one and the agent uses no personal toolkit. Details: [connections.md → How a tool call picks a connection](connections.md#how-a-tool-call-picks-a-connection).
 7. On a cache miss, the connection's password is revealed from the vault with purpose `tool.call` (one audit row), and a pooled Mapepire job runs the SQL. The statement gate follows the connection's `access`.
@@ -94,7 +98,7 @@ Every check in steps 3 to 5, with its refusal: [authentication.md → Request li
 | [authentication.md](authentication.md) | You need the model: principals, roles, credentials, lifetimes and the checks each request passes. |
 | [connections.md](connections.md) | You add, check, update, re-trust or remove a connection, or need to know which connection a tool call picked. |
 | [vault.md](vault.md) | You decide where the key file lives, rotate it, back it up, or respond to a compromise. |
-| [operations.md](operations.md) | You perform an access task: get the first admin, invite a user, mint a service account, connect IBM i and bind an agent, offboard a user, recover a lockout. |
+| [operations.md](operations.md) | You perform an access task: get the first admin, invite a user, manage roles, mint a service account, connect an MCP client, connect IBM i and bind an agent, read the audit trail, offboard a user, recover a lockout. |
 | [security-model.md](security-model.md) | You need what each layer guarantees, what it does not, and its known limits. |
 | [reference.md](reference.md) | You look up a route, env var, table, error id or CLI command. |
 
@@ -108,7 +112,7 @@ Every check in steps 3 to 5, with its refusal: [authentication.md → Request li
 - [docs/docker-guide.md](../docker-guide.md#auth): first-admin walkthrough for the repo's compose stack.
 - [docs/instances.md](../instances.md#auth-and-shared-state): auth under `app.multi_main`.
 - [docs/architecture.md](../architecture.md#authentication): middleware order and calling the HTTP API.
-- `ixora-cli` repo, `docs/runtime/access.md` and `docs/runtime/connections.md`: per-command CLI reference.
+- `ixora-cli` repo, `docs/runtime/access.md`, `roles.md`, `audit.md`, `mcp.md` and `connections.md`: per-command CLI reference.
 
 ## Coming from main
 

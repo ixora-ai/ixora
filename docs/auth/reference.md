@@ -115,6 +115,15 @@ The run guard's refusals on runs and schedules (`409 profile_unbound`, `409 bind
 | `GET /vault/status` | `vault:read` | `active_key_id`, `key_ids`, `rows_by_key_id`, `secrets`. |
 | `POST /vault/rotate` | `vault:write` | Re-encrypt every secret sealed with another key under the active key, all or nothing. `409 rotation_failed`. |
 
+### MCP (agno's server, `/mcp`)
+
+| Route | Scope | Notes |
+|---|---|---|
+| `/mcp`, `/mcp/*` (streamable HTTP) | any caller | 12 tools: agno's eight built-ins and `run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`. Each tool checks the scope of the REST route it stands for, and ownership. Server name `ixora` (`ixora-<name>` for another instance name), with instructions. |
+| `GET /mcp/server-card` | public | The card's `title` is the server name and `remotes[0].url` the URL a client connects to. |
+
+`ixora mcp add <client> --role <role>` mints a service account for a client and prints its configuration ([operations.md](operations.md#connect-an-mcp-client)). `/mcp` answers on any `Host` in token mode; no setting restricts it.
+
 ## Public paths
 
 These paths take no credential (`auth/scopes.py`):
@@ -126,7 +135,7 @@ Every other route needs a credential in token mode. A route with no policy is ad
 
 ## CLI commands
 
-Commands use the release names (`ixora`, `~/.ixora`). The v1-dev build installs as `ixora-v1` with `~/.ixora-v1`. Flags and output for each command are in the ixora-cli repo: `docs/runtime/access.md`, `docs/runtime/connections.md`, `docs/runtime/agents.md`, `docs/runtime/explore.md`, `docs/runtime/secrets.md`, `docs/stack/secrets.md` and `docs/stack/systems.md`.
+Commands use the release names (`ixora`, `~/.ixora`). The v1-dev build installs as `ixora-v1` with `~/.ixora-v1`. Flags and output for each command are in the ixora-cli repo: `docs/runtime/access.md`, `docs/runtime/roles.md`, `docs/runtime/audit.md`, `docs/runtime/mcp.md`, `docs/runtime/connections.md`, `docs/runtime/agents.md`, `docs/runtime/explore.md`, `docs/runtime/secrets.md`, `docs/stack/secrets.md` and `docs/stack/systems.md`.
 
 Global flags on every AgentOS command:
 
@@ -154,6 +163,7 @@ Global flags on every AgentOS command:
 | `ixora service-accounts create [name] --role <role> [--allow-privileged] [--expires-in-days\|--never-expires]` (alias `sa`) | `POST /auth/service-accounts` | people |
 | `ixora sa role [name] [role] [--allow-privileged]` | `PATCH /auth/service-accounts/{name}` | owner; admins any |
 | `ixora sa list [--all] [--mine]` | `GET /auth/service-accounts` | own accounts; admins see every owner's |
+| `ixora mcp add <client> [--role <role>] [--name <account>] [--server <key>] [--allow-privileged] [--expires-in-days\|--never-expires]` | `GET /mcp/server-card`, then `POST /auth/service-accounts` | people; the role must be grantable and not hold `agent_os:admin` |
 | `ixora sa revoke [name\|id]` | `DELETE /service-accounts/{id}` | `service_accounts:delete` (agno isolation: own accounts; admins any) |
 | `ixora sa rotate [name]` | `DELETE /service-accounts/{id}`, then `POST /auth/service-accounts` with the same role | owner |
 | `ixora connections add --host --user [--port] [--name] [--option k=v] [--trust fp\|--yes]` | `POST /connections/probe`, then `POST /connections` | `connections:write` |
@@ -326,7 +336,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 
 | Path | Holds |
 |---|---|
-| `auth/` | Principals, credentials, the JWT issuer, route policy and scopes, `CallerMiddleware`, the `/auth` routes, user removal, `python -m auth`. Layout in [auth/README.md → Module layout](../../auth/README.md#module-layout). |
+| `auth/` | Principals, credentials, the JWT issuer, the role store and shipped roles, route policy and scopes, `CallerMiddleware`, the audit sink and decision rows, the `/auth`, `/auth/roles` and `/auth/service-accounts` routes, user removal, `python -m auth`. Layout in [auth/README.md → Module layout](../../auth/README.md#module-layout). |
 | `connections/` | The connection service (add, check, update, remove, default, targets), sign-on SQL, exploration, the `/connections` routes. |
 | `runtime/` | Profile slots and bindings, tool-call connection resolution, authority checks, the run guard, the `/agents/{id}/bindings`, `/runtime` and `/model` routes. |
 | `vault/` | The keyring, sealing and audit, boot checks, instance-secret export, log redaction, the `/secrets` and `/vault` routes, `python -m vault`. |
@@ -335,7 +345,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `toolkits/` | External MCP toolkits, whose header values the vault seals as `toolkit.header`. |
 | `app/_instance_secrets.py` | Exports `instance.env` secrets into `os.environ` before any settings module loads. |
 | `app/_boot.py` | Boot under an advisory lock: migrate, vault check, auth bootstrap, skill seeding. |
-| `app/factory.py` | `create_agent_os` and `authorization()`: agno's `Authorization` object (JWT verification keys, audience, admin scope and public paths), with `user_isolation=True` set on `AgentOS` in token mode only. |
+| `app/factory.py` | `create_agent_os` and `authorization()`: agno's `Authorization` object (JWT verification keys, audience, admin scope and public paths, the role store, `trust_token_scopes` and the audit sink), with `user_isolation=True` set on `AgentOS` in token mode only. It also builds the `MCPConfig`. |
 
 ## Related pages
 
