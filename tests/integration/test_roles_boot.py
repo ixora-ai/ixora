@@ -257,7 +257,9 @@ def test_the_check_command_prints_the_move_and_changes_nothing(
     assert "role" not in _columns(pre_roles, "principals")
 
 
-def test_ensure_authz_tables_creates_the_six_tables(test_engine: Engine) -> None:
+def test_ensure_authz_tables_creates_agnos_auth_tables(test_engine: Engine) -> None:
+    """The six authorization tables, and the service-accounts table ixora's
+    mint inserts into (agno creates it in a lifespan multi_main never runs)."""
     schema = f"authz_{uuid4().hex[:8]}"
     db = PostgresDb(db_engine=test_engine, db_schema=schema)
     try:
@@ -265,7 +267,11 @@ def test_ensure_authz_tables_creates_the_six_tables(test_engine: Engine) -> None
         ensure_authz_tables(db)  # idempotent
         tables = set(inspect(test_engine).get_table_names(schema=schema))
         # agno stamps each table it creates in its versions table.
-        assert tables == {*AUTHZ_TABLES, "agno_schema_versions"}
+        assert tables == {
+            *AUTHZ_TABLES,
+            "agno_service_accounts",
+            "agno_schema_versions",
+        }
     finally:
         with test_engine.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

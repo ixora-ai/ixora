@@ -28,6 +28,8 @@ import auth.service_accounts as sa
 from auth.principals import PrincipalService
 from auth.roles import MEMBER_V1, grouping, role_slug, role_store
 from auth.scopes import ADMIN_SCOPE
+from db.migrate import ensure_authz_tables
+from db.session import get_postgres_db
 from db.tables import service_account_roles
 
 OPS = ["agents:read", "agents:run", "connections:read"]
@@ -36,8 +38,6 @@ OPS = ["agents:read", "agents:run", "connections:read"]
 @pytest.fixture
 def agno_db(bound_engine: Engine) -> Iterator[PostgresDb]:
     db = PostgresDb(db_engine=bound_engine)
-    # agno creates its table at startup (db_lifespan); the first mint here.
-    db._get_table("service_accounts", create_table_if_not_found=True)
     yield db
     with bound_engine.begin() as conn:
         conn.execute(
@@ -117,6 +117,28 @@ def test_an_inserted_account_holds_its_role(
     assert (stored["name"], stored["user_id"], stored["scopes"]) == ("ci", "bob", OPS)
     owner = people.service_account_owner("ci")
     assert owner is not None and owner.account_role == "ops"
+
+
+def test_the_boot_creates_the_table_the_mint_inserts_into(
+    bound_engine: Engine, people: PrincipalService
+) -> None:
+    """agno creates it in its lifespan, which app.multi_main never runs."""
+    table = (
+        f"{get_postgres_db().db_schema}.{get_postgres_db().service_accounts_table_name}"
+    )
+    with bound_engine.begin() as conn:
+        conn.execute(text(f"DROP TABLE {table}"))
+    try:
+        with bound_engine.connect() as conn:
+            assert sa._accounts_table(conn) is None
+
+        ensure_authz_tables(PostgresDb(db_engine=bound_engine))
+
+        _mint(bound_engine, "ci", "bob", "ops", OPS)
+    finally:
+        ensure_authz_tables(PostgresDb(db_engine=bound_engine))
+        with bound_engine.begin() as conn:
+            conn.execute(text(f"DELETE FROM {table}"))
 
 
 def test_a_second_active_account_of_one_name_is_refused(

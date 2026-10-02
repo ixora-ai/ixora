@@ -207,6 +207,10 @@ def test_ensure_authz_tables_touches_each_table(
         ("count_authz_users", {}),
         ("count_authz_audit_events", {}),
         ("count_authz_audit_events", {"decisions": True}),
+        (
+            "_get_table",
+            {"table_type": "service_accounts", "create_table_if_not_found": True},
+        ),
     ]
 
 
