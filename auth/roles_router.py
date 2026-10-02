@@ -336,7 +336,9 @@ def delete_role(
                 409,
                 "role_in_use",
                 f"Role '{name}' is held by {len(users)} user(s) and {len(accounts)} "
-                "service account(s). Move them to another role first.",
+                "service account(s). Move them to another role, or revoke the "
+                "accounts (`ixora sa revoke <name>`; an expired account can only "
+                "be revoked), first.",
                 users=users,
                 service_accounts=accounts,
             )

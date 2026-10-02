@@ -173,7 +173,7 @@ These call `GET /auth/roles`, `POST /auth/roles`, `PATCH /auth/roles/{name}`, `D
 - `agent_os:admin`, `users:write`, `users:delete`, `config:write`, `vault:write` and `vault:delete` cannot be put in a role (`400 scope_reserved`). Only the `admin` role holds them, through `agent_os:admin`.
 - Two roles are shipped. `admin` is locked (`409 role_locked`). `member` is editable and is the default for invites.
 - A scopes edit re-scopes the service accounts that hold the role or whose owner holds it, narrower or wider, and the response names them. `roles edit` asks before it adds a privileged scope (write, delete or `service_accounts`) to a role that service accounts hold; `--yes` skips the prompt.
-- A role cannot be deleted while it is the default (`409 role_default`) or while a person or an unrevoked service account holds it (`409 role_in_use`, which lists them). Move the holders first: `ixora users role <user> <role>`, `ixora sa role <account> <role>`.
+- A role cannot be deleted while it is the default (`409 role_default`) or while a person or an unrevoked service account holds it (`409 role_in_use`, which lists them; an expired account still holds its role). Move the holders first: `ixora users role <user> <role>`, `ixora sa role <account> <role>`, or revoke an account with `ixora sa revoke <account>`. An expired account can only be revoked.
 - `roles reset member` restores the shipped scopes and re-creates a deleted `member`. `roles reset admin` repairs the admin role. A release that adds scopes to a shipped role adds only those scopes at the next start; a scope an admin removed stays removed.
 - Every role and assignment change is on the change trail with its actor: [Read the audit trail](#read-the-audit-trail).
 

@@ -13,6 +13,7 @@ member or a service account might try.
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -323,13 +324,28 @@ def test_a_role_held_by_a_user_or_an_account_cannot_be_deleted(
 
     client.patch("/auth/users/bob", json={"role": "member"}, headers=admin)
     view, _ = _mint(client, admin, "ci", "ops")
+    # An expired account still holds its role, and cannot be moved: the
+    # refusal says to revoke it.
+    with stack.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE ai.agno_service_accounts SET expires_at = :past "
+                "WHERE name = 'ci'"
+            ),
+            {"past": int(time.time()) - 60},
+        )
     by_account = client.delete("/auth/roles/ops", headers=admin)
     assert (by_account.json()["users"], by_account.json()["service_accounts"]) == (
         [],
         ["ci"],
     )
+    assert "`ixora sa revoke <name>`" in by_account.json()["detail"]
+    moved = client.patch(
+        "/auth/service-accounts/ci", json={"role": "member"}, headers=admin
+    )
+    assert _refusal(moved) == (404, "service_account_not_found")
 
-    # A revoked account holds nothing.
+    # A revoked account holds nothing; agno's revoke reaches an expired one.
     assert (
         client.delete(f"/service-accounts/{view['id']}", headers=admin).status_code
         == 204

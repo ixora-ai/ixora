@@ -377,7 +377,7 @@ own refusals carry `detail` only, for example
 | 409 | `role_exists` | A role of that name exists. |
 | 409 | `role_locked` | The admin role cannot be edited or deleted. |
 | 409 | `role_default` | The default role cannot be deleted: make another the default first. |
-| 409 | `role_in_use` | People or unrevoked accounts hold the role. Carries `users` and `service_accounts`. |
+| 409 | `role_in_use` | People or unrevoked accounts (expired ones included) hold the role. Carries `users` and `service_accounts`. Move them, or revoke the accounts; an expired account can only be revoked. |
 | 409 | `role_not_builtin` | Only `admin` and `member` can be reset. |
 | 409 | `auth_disabled` | `IXORA_AUTH=none` has no credentials to issue or check. |
 | 422 | `invalid_request` | The body failed validation. |
