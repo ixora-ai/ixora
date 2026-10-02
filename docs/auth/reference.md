@@ -73,11 +73,13 @@ Under `IXORA_AUTH=none`, `DELETE /service-accounts*` answers `409 auth_disabled`
 
 An account's stored scopes follow its role and its owner's role: every role scopes edit or reset, owner role change and boot resyncs them (clamping or widening, never revoking), and the routes evict the re-scoped accounts from agno's verifier cache. An account minted before roles holds none until `PATCH /auth/service-accounts/{name}` gives it one.
 
+An account's agno identity is `sa:<name>`, not its owner's. It sees what agno shows any caller, within its role's scopes: its own components, unowned ones, and every published one, its owner's included. A role holding `agents:<id>:read` and `agents:<id>:run` lists, reads and runs that agent over REST and `/mcp`, and nothing else. The account changes only the components it created (owned by `sa:<name>`); a write to its owner's gets `403`. A draft or an archived component stays its owner's: the account gets `404`, as every other caller does. Its sessions, memories and traces are stored under `sa:<name>`, apart from its owner's.
+
 agno checks more than a route's own scope on three routes. Give an account a role with these in mind:
 
 - `POST /eval-runs` needs `run` on the target agent or team (`agents:<id>:run`) as well as `evals:write`; otherwise `403 Access denied to run this agent`.
 - Continuing a workflow run that has a pending admin-required approval needs `approvals:write` as well as `workflows:run`.
-- `GET /config` lists only the agents, teams and workflows the account can read: an account scoped to `agents:<id>:read` sees that agent.
+- `GET /config` lists only the code-defined agents, teams and workflows the account can read. Stored ones are on `GET /agents`, `GET /teams` and `GET /workflows` (`ixora agents list`) and in the `/mcp` tool `get_agentos_config`, filtered the same way.
 
 ### Connections (`connections/router.py`)
 

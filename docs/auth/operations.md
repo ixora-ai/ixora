@@ -226,6 +226,7 @@ Rules:
 - On every request, the owner must be enabled (`401 service_account_owner_disabled`) and hold a role (`403 no_role`), and the owner's role and the account's role must still grant every scope the account stores (`401 service_account_exceeds_role`).
 - An account minted before roles shows no role. It keeps its scopes until its owner's role no longer grants one of them; then it is refused until you bind it: `ixora sa role <name> <role>`. `ixora sa rotate` needs that first.
 - The account runs as `sa:<name>`, with its own sessions, memories and traces. On IBM i it acts for its owner: the agent's bindings, or the owner's default connection for agents the owner applied or code-defined agents.
+- The account reads and runs the published agents, teams and workflows its role allows, its owner's included. It changes only the components it created. Its owner's drafts stay the owner's.
 - Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`), or when the account no longer holds the route's scopes (`403 schedule_owner_denied`).
 - `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, role and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
 - A revocation takes effect on the next request on every instance (`401 invalid_token`). The one exception, `ixora sa rotate` under `app.multi_main`, is in [security-model.md → Known limits](security-model.md#known-limits).

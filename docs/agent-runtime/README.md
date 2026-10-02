@@ -22,7 +22,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 | principal | A person who signs in, with one role | `ixora.principals`; the role in agno's role store |
 | role | A named list of allow-only scopes. `admin` (locked) and `member` ship; admins create others. Edits apply on the next request | agno `ai.agno_authz_*` |
 | sign-in key | `ixp_…`, shown once, stored as SHA-256. Exchanged at `POST /auth/token` for a 15-minute access JWT | `ixora.sign_in_keys` |
-| service account | An agno machine identity (`agno_pat_…`), minted by a principal, holding a role that principal's own role covers. It runs as `sa:<name>` (its own sessions and traces) and acts for its owner on IBM i | agno `agno_service_accounts` |
+| service account | An agno machine identity (`agno_pat_…`), minted by a principal, holding a role that principal's own role covers. It runs as `sa:<name>` (its own sessions and traces), sees the published components its role reaches (its owner's included), and acts for its owner on IBM i | agno `agno_service_accounts` |
 | owner | The principal (or `sa:<name>`) that first applied a stored agent: agno's `components.user_id`. Only the owner or an admin changes the agent. Code agents have no owner | agno `components` |
 | connection | One IBM i system, user profile, stored password, JDBC options and pinned certificate, owned by a principal | `ixora.connections`; password in `ixora.vault_secrets` |
 | default connection | At most one per principal, never shared. It runs that principal's own agents (versions they applied) and code-defined agents, on slots no binding fills, and any agent's slot whose binding allows override. A principal's first connection becomes it | `ixora.connections.is_default` |
