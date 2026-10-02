@@ -239,8 +239,11 @@ Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight 
    ```bash
    ixora roles create mcp-client \
      --scope config:read --scope agents:read --scope agents:run \
-     --scope teams:read --scope teams:run --scope workflows:run --scope sessions:read
+     --scope teams:read --scope teams:run \
+     --scope workflows:read --scope workflows:run --scope sessions:read
    ```
+
+   `get_agentos_config` lists only the agents, teams and workflows the role can read, so each kind the client runs needs its `:read` scope as well as `:run`.
 
 2. Anyone whose role holds those scopes connects a client:
 
