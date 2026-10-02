@@ -106,7 +106,7 @@ Default connections and bindings:
 To add people and machines:
 
 - An admin invites others: `ixora users invite alice`.
-- Any person mints a service account for CI: `ixora sa create ci-bot --scope agents:run`.
+- Any person mints a service account for CI, holding a role their own role covers: `ixora sa create ci-bot --role member`. An admin defines narrower roles with `ixora roles create`.
 
 Reference: [auth/README.md](auth/README.md) and [docs/agent-runtime/README.md](docs/agent-runtime/README.md).
 
