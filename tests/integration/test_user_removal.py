@@ -526,6 +526,21 @@ def test_a_dry_run_counts_and_changes_nothing(
     assert preview.rows["ai.removal_test_vectors"] == 3
 
 
+def test_a_rotated_service_account_is_listed_once(
+    world: dict[str, Any], service: PrincipalService, agno_db: Any
+) -> None:
+    """Rotation revokes a token and mints another under the same name: both
+    rows go, and the plan names the account once."""
+    old = _mint(agno_db, "alice-rot", "alice", revoked=True)
+    new = _mint(agno_db, "alice-rot", "alice")
+
+    preview = service.remove("alice", world["root"], dry_run=True)
+
+    assert preview.service_accounts == ["alice-ci", "alice-old", "alice-rot"]
+    assert {old, new} <= set(preview.token_hashes)
+    assert preview.rows["ai.agno_service_accounts"] == 4
+
+
 def test_removal_deletes_everything_of_the_user_and_nothing_else(
     world: dict[str, Any],
     service: PrincipalService,

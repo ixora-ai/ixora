@@ -338,7 +338,7 @@ def _remove(
         status=_status(row),
         dry_run=dry_run,
         connections=[c.name for c in owned_connections],
-        service_accounts=sorted(n for n, _ in accounts),
+        service_accounts=sorted({n for n, _ in accounts}),
         toolkits=toolkit_names,
         agents=sorted(cid for cid, _ in owned_agents),
         bindings=bindings,
