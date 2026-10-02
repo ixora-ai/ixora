@@ -15,6 +15,7 @@ from agno.os.service_accounts import DEFAULT_SERVICE_ACCOUNT_SCOPES
 
 from auth.roles import MEMBER_V1, TEMPLATES
 from auth.scopes import (
+    ADMIN_ONLY_SCOPES,
     ADMIN_SCOPE,
     CATALOG_RESOURCES,
     IXORA_SCOPE_MAPPINGS,
@@ -142,6 +143,16 @@ def test_per_resource_scopes_are_grantable_from_the_member_role() -> None:
         ("GET", "/models", "agno", ("config:read",)),
         ("POST", "/a2a/agents/a/v1/message:send", "agno", ("agents:run",)),
         ("GET", "/a2a/teams/t/.well-known/agent-card.json", "agno", ("teams:read",)),
+        ("GET", "/auth/roles", "any_caller", ()),
+        ("GET", "/auth/roles/ops", "any_caller", ()),
+        ("POST", "/auth/roles", "ixora", (ADMIN_SCOPE,)),
+        ("PATCH", "/auth/roles/ops", "ixora", (ADMIN_SCOPE,)),
+        ("DELETE", "/auth/roles/ops", "ixora", (ADMIN_SCOPE,)),
+        ("POST", "/auth/roles/member:reset", "ixora", (ADMIN_SCOPE,)),
+        ("GET", "/auth/service-accounts", "ixora", ("service_accounts:read",)),
+        ("POST", "/auth/service-accounts", "ixora", ("service_accounts:write",)),
+        ("PATCH", "/auth/service-accounts/ci", "ixora", ("service_accounts:write",)),
+        ("GET", "/service-accounts", "agno", ("service_accounts:read",)),
         ("GET", "/auth/me", "any_caller", ()),
         ("POST", "/auth/login-links", "any_caller", ()),
         ("POST", "/mcp", "any_caller", ()),
@@ -275,11 +286,13 @@ def test_catalog_marks_privileged_and_held_cells() -> None:
     assert member["agents"]["run"] == {
         "scope": "agents:run",
         "privileged": False,
+        "reserved": False,
         "held": True,
     }
     assert member["agents"]["write"] == {
         "scope": "agents:write",
         "privileged": True,
+        "reserved": False,
         "held": False,
     }
     assert member["service_accounts"]["read"]["privileged"] is True  # type: ignore[index]
@@ -290,6 +303,18 @@ def test_catalog_marks_privileged_and_held_cells() -> None:
         for cells in admin.values()
         for cell in cells.values()  # type: ignore[attr-defined]
     )
+
+
+def test_catalog_marks_the_admin_only_cells_reserved() -> None:
+    reserved = {
+        cell["scope"]  # type: ignore[index]
+        for row in catalog([])
+        for cell in row["actions"].values()  # type: ignore[attr-defined]
+        if cell["reserved"]  # type: ignore[index]
+    }
+
+    # agent_os:admin is no cell of the matrix.
+    assert reserved == set(ADMIN_ONLY_SCOPES) - {ADMIN_SCOPE}
 
 
 def test_catalog_cells_are_the_matrix() -> None:

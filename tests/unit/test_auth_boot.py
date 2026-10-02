@@ -22,6 +22,7 @@ class FakeService:
         self.can_sign_in = can_sign_in
         self.activated = activated
         self.calls: list[tuple[str, Any]] = []
+        self.resynced: list[str] = []
 
     def ensure_local_principal(self) -> None:
         self.calls.append(("local", None))
@@ -51,11 +52,17 @@ class FakeService:
 def _use(monkeypatch: pytest.MonkeyPatch, fake: FakeService) -> FakeService:
     monkeypatch.setattr(bootstrap, "get_principal_service", lambda: fake)
     monkeypatch.setattr(auth_cli, "get_principal_service", lambda: fake)
-    # The shipped roles come first, before any principal work.
+    # The shipped roles come first, then the accounts that hold them, before
+    # any principal work.
     monkeypatch.setattr(
         bootstrap,
         "reconcile_templates",
         lambda engine: fake.calls.append(("roles", None)),
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "resync_service_accounts",
+        lambda engine: fake.calls.append(("resync", None)) or fake.resynced,
     )
     monkeypatch.setattr(bootstrap, "get_engine", lambda: "engine")
     return fake
@@ -70,6 +77,7 @@ def test_token_mode_warns_when_no_admin_can_sign_in(
 
     assert fake.calls == [
         ("roles", None),
+        ("resync", None),
         ("disable local", None),
         ("revoke bootstrap", None),
     ]
@@ -86,6 +94,7 @@ def test_the_bootstrap_hash_is_registered_and_quiets_the_warning(
 
     assert fake.calls == [
         ("roles", None),
+        ("resync", None),
         ("disable local", None),
         ("bootstrap", "a" * 64),
     ]
@@ -102,9 +111,26 @@ def test_none_mode_creates_the_local_admin_and_allows_jwt_variables(
 
     bootstrap.bootstrap_auth()
 
-    assert fake.calls == [("roles", None), ("local", None), ("revoke bootstrap", None)]
+    assert fake.calls == [
+        ("roles", None),
+        ("resync", None),
+        ("local", None),
+        ("revoke bootstrap", None),
+    ]
     assert "IXORA_AUTH=none" in caplog.text
     assert "No admin can sign in" not in caplog.text
+
+
+def test_the_boot_logs_the_accounts_it_resynced(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = _use(monkeypatch, FakeService(can_sign_in=True))
+    fake.resynced = ["ci", "deploy-bot"]
+
+    with caplog.at_level("INFO", logger="auth.bootstrap"):
+        bootstrap.bootstrap_auth()
+
+    assert "Resynced 2 service account(s) to their roles: ci, deploy-bot" in caplog.text
 
 
 def test_none_mode_refuses_to_boot_outside_dev(

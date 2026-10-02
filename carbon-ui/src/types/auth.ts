@@ -38,7 +38,13 @@ export interface AuthMe {
   kind: 'user' | 'service_account' | 'scheduler'
   role: Role
   scopes: string[]
-  service_account: { id: string; name: string; expires_at: string | null } | null
+  // `role`: the account's own; null for one minted before roles.
+  service_account: {
+    id: string
+    name: string
+    expires_at: string | null
+    role: string | null
+  } | null
   sign_in_key: {
     id: string
     kind: 'bootstrap' | 'cli' | 'browser'

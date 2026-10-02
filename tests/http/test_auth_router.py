@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 import jwt
 import pytest
 from agno.db.schemas.service_accounts import ServiceAccount
+from agno.os.authz import Authorization
 from agno.os.service_accounts import ServiceAccountVerification, VerificationStatus
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -82,9 +83,6 @@ class FakeService:
 
     def service_account_owner(self, name: str) -> Owner | None:
         return self.accounts.get(name)
-
-    def service_account_name_taken(self, name: str, owner_name: str) -> bool:
-        return False
 
     # The routes'
     def login(self, name: str, password: str, *, client: str, label: str) -> SignedIn:
@@ -452,8 +450,9 @@ def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
 
 
 def test_me_for_a_service_account(
-    add_auth: Callable[..., FastAPI], service: FakeService
+    add_auth: Callable[..., FastAPI], service: FakeService, roles: Authorization
 ) -> None:
+    roles.set_role_scopes("role:runner", ["agents:run", "sessions:read"], name="runner")
     owner_id, _ = service.people.setdefault("bob", (uuid4(), "member"))
     expires = NOW + timedelta(days=30)
     account = ServiceAccount(
@@ -471,7 +470,7 @@ def test_me_for_a_service_account(
         "bob",
         "member",
         None,
-        None,
+        "runner",
         account.scopes,
     )
 
@@ -498,6 +497,7 @@ def test_me_for_a_service_account(
             "id": "sa-1",
             "name": "ci-nightly",
             "expires_at": "2026-10-23T14:00:00Z",
+            "role": "runner",  # its own; "role" above is its owner's
         },
         "sign_in_key": None,
         "default_connection": "prod-ro",
@@ -545,9 +545,12 @@ def test_scopes_mark_what_the_caller_holds(
     assert agents["actions"]["run"] == {
         "scope": "agents:run",
         "privileged": False,
+        "reserved": False,
         "held": True,
     }
     assert agents["actions"]["write"]["held"] is False
+    users = next(r for r in rows["resources"] if r["resource"] == "users")
+    assert users["actions"]["write"]["reserved"] is True
 
 
 def test_login_links_are_for_people(client: TestClient, service: FakeService) -> None:
@@ -575,6 +578,62 @@ def test_members_cannot_manage_users(client: TestClient, service: FakeService) -
         "Insufficient permissions. Required scope(s): users:read"
     )
     assert invited.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/auth/users", {"name": "carol"}),
+        ("PATCH", "/auth/users/bob", {"role": "member"}),
+        ("POST", "/auth/users/bob:disable", None),
+        ("POST", "/auth/users/bob:enable", None),
+        ("POST", "/auth/users/bob:reset", None),
+        ("DELETE", "/auth/users/bob", None),
+    ],
+)
+def test_an_admin_service_account_cannot_manage_users(
+    add_auth: Callable[..., FastAPI],
+    service: FakeService,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
+) -> None:
+    """An admin-role account holds agent_os:admin, and so every user scope;
+    only a person changes people."""
+    owner_id, _ = service.people.setdefault("admin", (uuid4(), "admin"))
+    account = ServiceAccount(
+        id="sa-ops",
+        name="ops",
+        token_hash="h",
+        token_prefix="agno_pat_ops",
+        scopes=[ADMIN_SCOPE],
+        user_id="admin",
+    )
+    service.accounts["ops"] = Owner(
+        "sa-ops", None, owner_id, "admin", "admin", None, "admin", [ADMIN_SCOPE]
+    )
+
+    class Verifier:
+        async def verify(
+            self, token: str, client_key: str | None = None
+        ) -> ServiceAccountVerification:
+            return ServiceAccountVerification(VerificationStatus.OK, account)
+
+    app = FastAPI()
+    app.include_router(router_mod.auth_router)
+    app.dependency_overrides[get_principal_service] = lambda: service
+    add_auth(app, verifier=Verifier())
+
+    response = TestClient(app).request(
+        method, path, json=body, headers=_bearer("agno_pat_ops")
+    )
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "people_only",
+    )
+    assert response.json()["detail"] == "Only people manage users"
+    assert service.calls == []
 
 
 def test_list_users(client: TestClient, service: FakeService) -> None:

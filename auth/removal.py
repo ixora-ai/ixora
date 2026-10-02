@@ -12,8 +12,9 @@ One transaction on the one database the platform uses, in this order:
 3. The ``ixora`` schema: bindings on the user's connections and on their
    stored agents, those agents' model overrides, their connections (their
    default among them), personal toolkits, vault secrets (a ``vault_audit`` row
-   each; the audit trail stays), sign-in keys and one-time codes. Every other
-   reference to the user (who invited, bound, or set something) becomes NULL.
+   each; the audit trail stays), sign-in keys, one-time codes, and the role
+   rows of the service accounts they ever owned. Every other reference to the
+   user (who invited, bound, or set something) becomes NULL.
 4. agno's tables and the other tables keyed by an agno ``user_id``, for the
    user's name and each ``sa:<name>`` of a service account they ever owned:
    the stored agents, teams and workflows they own (links, versions, and the
@@ -76,6 +77,7 @@ from db.tables import (
     ixora_metadata,
     one_time_codes,
     principals,
+    service_account_roles,
     sign_in_keys,
     toolkits,
     vault_audit,
@@ -311,6 +313,9 @@ def _remove(
             tx.execute(delete(table).where(table.c.principal_id == user_id)).rowcount,
         )
     _clear_references(tx, user_id)
+
+    # The role rows of their service accounts, before the accounts go.
+    count(service_account_roles.fullname, sa.drop_roles(tx, name))
 
     # agno, and every other table keyed by an agno user id.
     disabled = _remove_components(tx, db, owned_agents, count)

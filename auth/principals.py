@@ -489,22 +489,11 @@ class PrincipalService:
         with self._engine.connect() as conn:
             return sa.owner(conn, name)
 
-    def service_account_name_taken(self, name: str, owner_name: str) -> bool:
-        """Whether an account named ``name`` ever belonged to another owner."""
-        with self._engine.connect() as conn:
-            return sa.held_by_other(conn, name, owner_name)
-
-    def record_event(
-        self,
-        action: str,
-        *,
-        target: str | None = None,
-        credential_id: str | None = None,
-    ) -> None:
+    def record_event(self, action: str, *, credential_id: str) -> None:
         """An auth audit row, by the request's principal, for a change agno's
         own routes made (:mod:`auth.audit`)."""
         with self._engine.begin() as tx:
-            record(tx, action, target=target, credential_id=credential_id)
+            record(tx, action, credential_id=credential_id)
 
     def sign_in_key(self, key_id: UUID) -> SignInKeyInfo | None:
         with self._engine.connect() as conn:
@@ -897,9 +886,10 @@ class PrincipalService:
         return IssuedCode(name, role, "invite", code, expires_at)
 
     def set_role(self, name: str, role: str, *, actor: str | None = None) -> RoleChange:
-        """Give ``name`` the existing role ``role``. Refuses to demote the last
-        active admin. ``actor`` (default: the request's) is the change
-        trail's."""
+        """Give ``name`` the existing role ``role`` and resync their service
+        accounts to it, also when the role is unchanged (a retry heals a sync
+        that failed). Refuses to demote the last active admin. ``actor``
+        (default: the request's) is the change trail's."""
         with self._engine.begin() as tx:
             lock_roles(tx)
             row = self._row(tx, name)
@@ -907,7 +897,7 @@ class PrincipalService:
                 raise role_not_found(role)
             if role != "admin":
                 _refuse_last_admin(tx, row, name)
-            resynced: list[tuple[str, str]] = []
+            resynced = sa.resync(tx, owner=name, pending_owner_role=role)
             record(
                 tx,
                 "role.change",
@@ -1057,8 +1047,10 @@ class PrincipalService:
 
     def recover(self, name: str, role: str, *, hours: int) -> IssuedCode:
         """``python -m auth invite``: create ``name`` (invited) or, when it
-        exists, set its role, enable it, and issue a fresh code. ``role`` must
-        exist (``ValueError`` otherwise)."""
+        exists, set its role (resyncing their service accounts), enable it,
+        and issue a fresh code. ``role`` must exist (``ValueError``
+        otherwise). This runs in another process than the API: agno's
+        verifier there picks up re-scoped accounts within 30 seconds."""
         validate_principal_name(name)
         store = role_store()
         with self._engine.begin() as tx:
@@ -1088,6 +1080,7 @@ class PrincipalService:
                 target=name,
                 detail={"role": role},
             )
+            sa.resync(tx, owner=name, pending_owner_role=role)
             store.set_role(name, role_slug(role), actor=CONTAINER_EXEC)
         logger.info("Issued an operator %s code for %s (%s)", purpose, name, role)
         return IssuedCode(name, role, purpose, code, expires_at)

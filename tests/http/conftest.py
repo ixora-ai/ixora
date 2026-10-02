@@ -61,10 +61,9 @@ class FakeStore:
         self.sessions: dict[str, str] = {}  # usable sign-in key id -> name
         self.accounts: dict[str, Owner] = {}
         self.disabled: set[str] = set()
-        self.taken: set[str] = set()
         self.error: Exception | None = None
-        # (action, target, credential_id) of each auth audit row recorded.
-        self.events: list[tuple[str, str | None, str | None]] = []
+        # (action, credential_id) of each auth audit row recorded.
+        self.events: list[tuple[str, str]] = []
 
     def person(self, name: str, role: str = "member") -> str:
         """Add ``name`` with one usable sign-in key; returns its id."""
@@ -97,19 +96,8 @@ class FakeStore:
             raise self.error
         return self.accounts.get(name)
 
-    def service_account_name_taken(self, name: str, owner_name: str) -> bool:
-        if self.error:
-            raise self.error
-        return name in self.taken
-
-    def record_event(
-        self,
-        action: str,
-        *,
-        target: str | None = None,
-        credential_id: str | None = None,
-    ) -> None:
-        self.events.append((action, target, credential_id))
+    def record_event(self, action: str, *, credential_id: str) -> None:
+        self.events.append((action, credential_id))
 
 
 class FakeVerifier:

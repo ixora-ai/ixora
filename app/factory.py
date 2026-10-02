@@ -236,7 +236,9 @@ def ixora_base_app() -> FastAPI:
     from app.agents_builder_router import agents_builder_router
     from app.errors import install_error_handlers
     from app.manifest import manifest_router
+    from auth.roles_router import roles_router
     from auth.router import auth_router
+    from auth.sa_router import service_accounts_router
     from connections.router import connections_router
     from providers.router import providers_router
     from runtime.router import runtime_router
@@ -251,6 +253,8 @@ def ixora_base_app() -> FastAPI:
     base_app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     for router in (
         auth_router,
+        roles_router,
+        service_accounts_router,
         vault_router,
         connections_router,
         providers_router,

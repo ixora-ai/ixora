@@ -35,6 +35,7 @@ from db.tables import (
     model_catalog,
     principals,
     runtime_settings,
+    service_account_roles,
     toolkits,
     vault_audit,
     vault_secrets,
@@ -345,6 +346,15 @@ def world(
         "alice-old": _mint(agno_db, "alice-old", "alice", revoked=True),
         "bob-ci": _mint(agno_db, "bob-ci", "bob"),
     }
+    # Each account holds a role.
+    with bound_engine.begin() as tx:
+        tx.execute(
+            text(
+                f"INSERT INTO {service_account_roles.fullname} (account_id, role) "
+                f"SELECT id, 'member' FROM {agno_db.db_schema}."
+                f"{agno_db.service_accounts_table_name}"
+            )
+        )
     config = {"name": "x", "model": {"provider": "openai", "id": "gpt-4o"}}
     for cid, owner in (
         ("alice-agent", "alice"),
@@ -511,6 +521,7 @@ def test_a_dry_run_counts_and_changes_nothing(
     assert preview.rows["ixora.connections"] == 2
     assert preview.rows["ixora.principals"] == 1
     assert preview.rows["ai.agno_service_accounts"] == 2
+    assert preview.rows["ixora.service_account_roles"] == 2  # revoked one too
     assert preview.rows["ai.agno_sessions"] == 3  # alice and her two accounts
     assert preview.rows["ai.removal_test_vectors"] == 3
 
@@ -550,6 +561,15 @@ def test_removal_deletes_everything_of_the_user_and_nothing_else(
     assert [tuple(row) for row in unassigned] == [("root", '["role:admin"]', "[]")]
     assert _references(bound_engine, alice.id) == {}
     assert set(_counts(bound_engine, world["alice_ids"]).values()) == {0}
+    # Only bob's account still holds a role.
+    with bound_engine.connect() as conn:
+        assert conn.execute(
+            text(
+                f"SELECT sa.name FROM {service_account_roles.fullname} r JOIN "
+                f"{agno_db.db_schema}.{agno_db.service_accounts_table_name} sa "
+                "ON sa.id = r.account_id"
+            )
+        ).scalars().all() == ["bob-ci"]
     # bob's data is as it was.
     assert _counts(bound_engine, world["bob_ids"]) == bob_before
     with bound_engine.connect() as conn:

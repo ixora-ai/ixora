@@ -25,9 +25,10 @@ next request: agno reads the store fresh, and so does the caller middleware.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cache
+from typing import Any
 
 from agno.os.authz import Authorization
 from agno.os.authz.authorization import ScopeInput
@@ -38,9 +39,9 @@ from sqlalchemy.engine import Connection, Engine
 
 from app.errors import ApiError
 from auth.audit import BOOT, audit_sink
-from auth.scopes import ADMIN_SCOPE, catalog_cells, holds
+from auth.scopes import ADMIN_ONLY_SCOPES, ADMIN_SCOPE, catalog_cells, holds
 from db.session import get_postgres_db
-from db.tables import LOCAL_PRINCIPAL_ID, role_templates
+from db.tables import LOCAL_PRINCIPAL_ID, principals, role_templates
 
 ROLE_PREFIX = "role:"
 ROLE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -48,19 +49,6 @@ ROLE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 # The pg_advisory_xact_lock every ixora transaction takes first when it writes
 # a role or an assignment, or runs the last-admin guard ("ixora.rl").
 ROLES_LOCK_KEY = 0x69786F72612E726C
-
-# Admin-equivalent scopes: only the admin role holds them, through
-# agent_os:admin. users:write resets a peer's password; config:write repoints
-# model providers (every prompt goes there); vault:write and vault:delete
-# replace or drop instance secrets.
-ADMIN_ONLY_SCOPES: tuple[str, ...] = (
-    ADMIN_SCOPE,
-    "users:write",
-    "users:delete",
-    "config:write",
-    "vault:write",
-    "vault:delete",
-)
 
 # Resources a role may name one of (``agents:<id>:run``).
 _PER_RESOURCE = ("agents", "teams", "workflows")
@@ -114,6 +102,50 @@ def principal_role_slug(principals: Table) -> ColumnElement[str]:
 def lock_roles(tx: Connection) -> None:
     """Take :data:`ROLES_LOCK_KEY` until ``tx`` ends."""
     tx.execute(select(func.pg_advisory_xact_lock(ROLES_LOCK_KEY)))
+
+
+def assigned_role(conn: Connection, subject: str) -> str | None:
+    """The role ``subject`` holds in the store now, read on ``conn``; ``None``
+    for none. Inside the roles lock no role write is pending, so the read is
+    current. Two assignments raise (fail closed)."""
+    table = grouping()
+    return role_name(
+        conn.execute(
+            select(table.c.role).where(table.c.subject == subject)
+        ).scalar_one_or_none()
+    )
+
+
+def role_users(conn: Connection) -> dict[str, list[str]]:
+    """The principals holding each role, by role name, names sorted."""
+    table = grouping()
+    rows = conn.execute(
+        select(table.c.role, principals.c.name)
+        .join(principals, principals.c.name == table.c.subject)
+        .order_by(principals.c.name)
+    )
+    users: dict[str, list[str]] = {}
+    for slug, name in rows:
+        if (role := role_name(slug)) is not None:
+            users.setdefault(role, []).append(name)
+    return users
+
+
+def role_meta() -> dict[str, dict[str, Any]]:
+    """The roles that exist, by name: each ``role:`` slug with a metadata row
+    in the store (its name, description and default flag), in one read. An
+    assignment to a role that was never defined does not make one."""
+    return {
+        name: row
+        for row in get_postgres_db().list_authz_role_meta()
+        if (name := role_name(row["slug"])) is not None
+    }
+
+
+def ordered(names: Iterable[str]) -> list[str]:
+    """``admin``, ``member``, then the other roles by name."""
+    builtin = {name: i for i, name in enumerate(TEMPLATES)}
+    return sorted(names, key=lambda name: (builtin.get(name, len(builtin)), name))
 
 
 def role_scopes(name: str | None) -> list[str]:
@@ -340,11 +372,15 @@ def reconcile_templates(engine: Engine) -> None:
                 if missing(current, sorted(new)):
                     widened: list[ScopeInput] = [*sorted(set(current) | new)]
                     store.set_role_scopes(slug, widened, actor=BOOT)
-            values = {"version": template.version, "applied_at": func.now()}
-            tx.execute(
-                insert(role_templates)
-                .values(role=template.name, **values)
-                .on_conflict_do_update(
-                    index_elements=[role_templates.c.role], set_=values
-                )
-            )
+            record_template(tx, template)
+
+
+def record_template(tx: Connection, template: Template) -> None:
+    """Record ``template``'s version as the one applied
+    (``ixora.role_templates``)."""
+    values = {"version": template.version, "applied_at": func.now()}
+    tx.execute(
+        insert(role_templates)
+        .values(role=template.name, **values)
+        .on_conflict_do_update(index_elements=[role_templates.c.role], set_=values)
+    )

@@ -15,7 +15,6 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -23,25 +22,15 @@ from uuid import UUID, uuid4
 import pytest
 from agno.db.postgres import PostgresDb
 from agno.db.schemas.scheduler import Schedule
-from agno.os.authz._composite import CompositeAuthorizationProvider
-from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
-from agno.os.routers.learnings import get_learnings_router
-from agno.os.routers.service_accounts import get_service_accounts_router
-from agno.os.service_accounts import ServiceAccountVerifier
-from agno.os.settings import AgnoAPISettings
 from agno.session.agent import AgentSession
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import MultipleResultsFound
 
 import auth.__main__ as auth_cli
-import auth.caller as caller
-import auth.router as router_mod
 import config
 from app.errors import ApiError
-from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.principals import (
     LOCAL_PRINCIPAL,
@@ -50,9 +39,7 @@ from auth.principals import (
     generate_token,
     hash_token,
 )
-from auth.rate_limit import RateLimiter
 from auth.roles import grouping, role_slug, role_store
-from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
 from db.tables import (
     agent_bindings,
     auth_audit,
@@ -907,74 +894,9 @@ def test_python_m_auth_invite(
 
 
 # --------------------------------------------------------------------------
-# End to end: /auth and agno's /service-accounts behind both middlewares
+# End to end: /auth, /auth/roles, /auth/service-accounts and agno's
+# /service-accounts behind both middlewares (the ``stack`` fixture)
 # --------------------------------------------------------------------------
-
-
-@pytest.fixture
-def stack(
-    bound_engine: Engine,
-    agno_db: PostgresDb,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[SimpleNamespace]:
-    from app.factory import authorization
-    from vault.keyring import create_key_file
-
-    create_key_file(tmp_path / "vault.key")
-    monkeypatch.setenv("IXORA_VAULT_KEY_FILE", str(tmp_path / "vault.key"))
-    config.reload()
-    issuer.signing_keys.cache_clear()
-    service = PrincipalService(bound_engine)
-    monkeypatch.setattr(caller, "get_principal_service", lambda: service)
-    monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
-    monkeypatch.setattr(
-        router_mod,
-        "get_connections_service",
-        lambda: SimpleNamespace(default=lambda principal: None),
-    )
-
-    app = FastAPI()
-    app.include_router(router_mod.auth_router)
-    app.include_router(
-        get_service_accounts_router(
-            os_db=agno_db, settings=AgnoAPISettings(authorization_enabled=True)
-        )
-    )
-    app.include_router(
-        get_learnings_router(
-            {agno_db.id: [agno_db]},
-            settings=AgnoAPISettings(authorization_enabled=True),
-        )
-    )
-    verifier = ServiceAccountVerifier(agno_db)
-    app.state.service_account_verifier = verifier
-    authz = authorization()
-    # What AgentOS seeds from the Authorization object: the token-scope plane
-    # OR the role store.
-    app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
-    app.dependency_overrides[router_mod.get_principal_service] = lambda: service
-    app.add_middleware(caller.CallerMiddleware)
-    app.add_middleware(
-        AuthMiddleware,
-        user_isolation=True,  # AgentOS adds this flag itself; a hand-built one must
-        **build_jwt_middleware_kwargs(
-            authz.authorization_config(),
-            authorization=True,
-            service_account_verifier=verifier,
-            excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
-        ),
-    )
-    key = generate_token()
-    service.ensure_bootstrap_admin(hash_token(key))
-    yield SimpleNamespace(
-        client=TestClient(app),
-        service=service,
-        admin_key=key,
-        engine=bound_engine,
-        db=agno_db,
-    )
-    issuer.signing_keys.cache_clear()
 
 
 def _bearer(token: str) -> dict[str, str]:
@@ -997,16 +919,27 @@ def _join(client: TestClient, admin: dict[str, str], name: str) -> dict[str, str
 
 
 def _mint_via_api(
-    client: TestClient, headers: dict[str, str], name: str, scopes: list[str]
+    client: TestClient,
+    headers: dict[str, str],
+    name: str,
+    role: str,
+    *,
+    allow_privileged: bool = False,
 ) -> Any:
     return client.post(
-        "/service-accounts",
-        json={
-            "name": name,
-            "scopes": [{"scope": s, "effect": "allow"} for s in scopes],
-        },
+        "/auth/service-accounts",
+        json={"name": name, "role": role, "allow_privileged": allow_privileged},
         headers=headers,
     )
+
+
+def _role(
+    client: TestClient, admin: dict[str, str], name: str, scopes: list[str]
+) -> None:
+    created = client.post(
+        "/auth/roles", json={"name": name, "scopes": scopes}, headers=admin
+    )
+    assert created.status_code == 201, created.text
 
 
 def test_end_to_end(stack: SimpleNamespace) -> None:
@@ -1019,12 +952,14 @@ def test_end_to_end(stack: SimpleNamespace) -> None:
     me = client.get("/auth/me", headers=bob).json()
     assert (me["name"], me["kind"], me["sign_in_key"]["kind"]) == ("bob", "user", "cli")
 
-    # Members mint within their role; agno applies its own rules.
-    minted = _mint_via_api(client, bob, "ci-nightly", ["agents:run", "sessions:read"])
+    # Members mint accounts holding a role within their own.
+    _role(client, admin, "runner", ["agents:run", "sessions:read"])
+    minted = _mint_via_api(client, bob, "ci-nightly", "runner")
     assert minted.status_code == 201, minted.text
+    assert minted.json()["role"] == "runner"
     pat = _bearer(minted.json()["token"])
-    denied = _mint_via_api(client, bob, "ci-cfg", ["config:write"])
-    assert denied.status_code == 400  # privileged, needs allow_privileged_scopes
+    denied = _mint_via_api(client, bob, "ci-cfg", "member")
+    assert (denied.status_code, denied.json()["error_id"]) == (400, "privileged_scopes")
 
     who = client.get("/auth/me", headers=pat).json()
     assert (who["user_id"], who["name"], who["kind"]) == (
@@ -1035,9 +970,11 @@ def test_end_to_end(stack: SimpleNamespace) -> None:
     assert client.get("/auth/users", headers=pat).status_code == 403
 
     # Isolation: each person sees and revokes only their own accounts.
-    carols = _mint_via_api(client, carol, "carol-bot", ["agents:run"]).json()
+    carols = _mint_via_api(client, carol, "carol-bot", "runner").json()
     bob_list = client.get("/service-accounts", headers=bob).json()["data"]
     assert [a["name"] for a in bob_list] == ["ci-nightly"]
+    ours = client.get("/auth/service-accounts", headers=bob).json()
+    assert [(a["name"], a["role"]) for a in ours] == [("ci-nightly", "runner")]
     assert (
         client.delete(f"/service-accounts/{carols['id']}", headers=bob).status_code
         == 404
@@ -1051,12 +988,12 @@ def test_end_to_end(stack: SimpleNamespace) -> None:
         client.delete(f"/service-accounts/{bob_account}", headers=bob).status_code
         == 204
     )
-    taken = _mint_via_api(client, carol, "ci-nightly", ["agents:run"])
+    taken = _mint_via_api(client, carol, "ci-nightly", "runner")
     assert (taken.status_code, taken.json()["error_id"]) == (
         409,
         "service_account_name_taken",
     )
-    rotated = _mint_via_api(client, bob, "ci-nightly", ["agents:run"])
+    rotated = _mint_via_api(client, bob, "ci-nightly", "runner")
     assert rotated.status_code == 201
     pat = _bearer(rotated.json()["token"])
 
@@ -1111,15 +1048,9 @@ def test_a_learning_belongs_to_the_caller(stack: SimpleNamespace) -> None:
     admin = _access(client, stack.admin_key)
     bob = _join(client, admin, "bob")
     carol = _join(client, admin, "carol")
-    minted = client.post(
-        "/service-accounts",
-        json={
-            "name": "ci",
-            "scopes": [{"scope": "learnings:write", "effect": "allow"}],
-            "allow_privileged_scopes": True,  # every write scope is privileged
-        },
-        headers=bob,
-    )
+    _role(client, admin, "learner", ["learnings:write"])
+    # Every write scope is privileged.
+    minted = _mint_via_api(client, bob, "ci", "learner", allow_privileged=True)
     assert minted.status_code == 201, minted.text
     account = _bearer(minted.json()["token"])
     session_id = str(uuid4())

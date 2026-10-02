@@ -151,8 +151,10 @@ def _account(
     *,
     owner: str = "bob",
     role: str = "member",
+    account_role: str | None = None,
 ) -> dict[str, str]:
-    """A service-account token ``name`` owned by ``owner``."""
+    """A service-account token ``name`` owned by ``owner`` (holding role
+    ``account_role``; none: minted before roles)."""
     if owner not in store.people:
         store.person(owner, role)
     owner_id, owner_role = store.people[owner]
@@ -167,7 +169,7 @@ def _account(
     )
     verifier.tokens[token] = account
     store.accounts[name] = Owner(
-        account.id, None, owner_id, owner, owner_role, None, None, scopes
+        account.id, None, owner_id, owner, owner_role, None, account_role, scopes
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -554,6 +556,39 @@ def test_an_account_follows_its_owners_role_as_edited(
     assert response.json()["error_id"] == "service_account_exceeds_role"
 
 
+def test_an_account_stays_within_its_own_role(
+    client: TestClient,
+    store: FakeStore,
+    verifier: FakeVerifier,
+    roles: Authorization,
+) -> None:
+    """An account that holds a role is bounded by it as well as by its
+    owner's: the stored scopes left over from before a role edit are refused
+    (a resync stores the new meet; this is the window before it)."""
+    roles.set_role_scopes("role:runner", ["agents:read", "agents:run"], name="runner")
+    headers = _account(
+        store, verifier, "ci", ["agents:read", "agents:run"], account_role="runner"
+    )
+    assert client.post("/agents/a/runs", headers=headers).status_code == 200
+
+    roles.set_role_scopes("role:runner", ["agents:read"])
+
+    response = client.post("/agents/a/runs", headers=headers)
+    assert (response.status_code, response.json()["error_id"]) == (
+        401,
+        "service_account_exceeds_role",
+    )
+    assert "`ixora sa role ci <role>`" in response.json()["detail"]
+
+
+def test_an_account_minted_before_roles_has_only_its_owners_bound(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier
+) -> None:
+    headers = _account(store, verifier, "legacy", ["agents:run", "metrics:read"])
+
+    assert client.post("/agents/a/runs", headers=headers).status_code == 200
+
+
 def test_an_account_whose_owner_holds_no_role_is_refused(
     client: TestClient, store: FakeStore, verifier: FakeVerifier
 ) -> None:
@@ -582,64 +617,33 @@ def test_an_expired_account_row_is_refused(
 
 
 # --------------------------------------------------------------------------
-# The mint guard
+# agno's service-account routes: mint refused, revoke recorded
 # --------------------------------------------------------------------------
 
 
-def test_people_mint_and_the_body_reaches_agno(
-    client: TestClient, store: FakeStore
+@pytest.mark.parametrize("caller", ["member", "admin", "account"])
+def test_agnos_mint_is_refused_for_every_caller(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier, caller: str
 ) -> None:
-    body = {"name": "ci-nightly", "scopes": [{"scope": "agents:run"}]}
+    """An account holds a role: ``POST /auth/service-accounts`` mints it. agno's
+    own mint would store raw scopes and no role."""
+    headers = {
+        "member": lambda: _member(store),
+        "admin": lambda: _admin(store),
+        "account": lambda: _account(
+            store, verifier, "minter", ["service_accounts:write"]
+        ),
+    }[caller]()
+    body = {"name": "ci", "scopes": [{"scope": "agents:run"}]}
 
-    response = client.post("/service-accounts", headers=_member(store), json=body)
+    response = client.post("/service-accounts", headers=headers, json=body)
 
-    assert response.status_code == 200
-    assert response.json() == {"body": body}
-    assert store.events == [("service_account.mint", "sa:ci-nightly", None)]
-
-
-@pytest.mark.parametrize(
-    "lifetime",
-    [
-        {"never_expires": True},
-        {"never_expires": "true"},
-        {"expires_in_days": 91},
-        {"expires_in_days": "365"},
-        {"expires_in_days": 30, "never_expires": 1},
-    ],
-)
-def test_a_members_account_expires_within_90_days(
-    client: TestClient, store: FakeStore, lifetime: dict[str, Any]
-) -> None:
-    body = {"name": "ci", **lifetime}
-
-    response = client.post("/service-accounts", headers=_member(store), json=body)
-
-    assert response.status_code == 403
-    assert response.json()["error_id"] == "service_account_lifetime"
-    assert store.events == []
-
-
-@pytest.mark.parametrize(
-    ("headers", "lifetime"),
-    [
-        (_member, {"expires_in_days": 90, "never_expires": False}),
-        (_member, {}),
-        (_admin, {"never_expires": True}),
-        (_admin, {"expires_in_days": 3650}),
-    ],
-)
-def test_lifetimes_within_the_cap_and_any_for_admins(
-    client: TestClient,
-    store: FakeStore,
-    headers: Callable[[FakeStore], dict[str, str]],
-    lifetime: dict[str, Any],
-) -> None:
-    response = client.post(
-        "/service-accounts", headers=headers(store), json={"name": "ci", **lifetime}
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "service_account_mint_moved",
     )
-
-    assert response.status_code == 200
+    assert "POST /auth/service-accounts" in response.json()["detail"]
+    assert store.events == []
 
 
 def test_a_revoke_agno_accepts_is_recorded(
@@ -652,45 +656,7 @@ def test_a_revoke_agno_accepts_is_recorded(
         client.delete("/service-accounts/unknown", headers=headers).status_code == 404
     )
 
-    assert store.events == [("service_account.revoke", None, "sa-1")]
-
-
-def test_only_people_mint(
-    client: TestClient, store: FakeStore, verifier: FakeVerifier
-) -> None:
-    headers = _account(store, verifier, "minter", ["service_accounts:write"])
-
-    response = client.post("/service-accounts", headers=headers, json={"name": "x"})
-
-    assert (response.status_code, response.json()["error_id"]) == (403, "people_only")
-
-
-def test_a_name_stays_with_its_first_owner(
-    client: TestClient, store: FakeStore
-) -> None:
-    store.taken.add("ci")
-
-    response = client.post(
-        "/service-accounts", headers=_member(store), json={"name": "ci"}
-    )
-
-    assert response.status_code == 409
-    assert response.json()["error_id"] == "service_account_name_taken"
-
-
-def test_the_mint_guard_fails_closed(client: TestClient, store: FakeStore) -> None:
-    headers = _member(store)
-
-    def broken(name: str, owner: str) -> bool:
-        raise OperationalError("SELECT", {}, Exception("down"))
-
-    store.service_account_name_taken = broken  # type: ignore[method-assign]
-    response = client.post("/service-accounts", headers=headers, json={"name": "ci"})
-
-    assert (response.status_code, response.json()["error_id"]) == (
-        503,
-        "auth_unavailable",
-    )
+    assert store.events == [("service_account.revoke", "sa-1")]
 
 
 # --------------------------------------------------------------------------
@@ -751,6 +717,71 @@ def test_a_revoked_accounts_schedule_is_refused(
     assert response.json()["error_id"] == "schedule_owner_inactive"
 
 
+def test_a_schedule_stops_once_its_owners_role_loses_the_scope(
+    client: TestClient, store: FakeStore, roles: Authorization
+) -> None:
+    """agno skips its owner re-check while token scopes are trusted; the
+    caller middleware re-checks the owner's role on each firing."""
+    store.person("bob")
+    assert client.post("/agents/a/runs", headers=_scheduled("bob")).status_code == 200
+
+    roles.set_role_scopes("role:member", [s for s in MEMBER_V1 if s != "agents:run"])
+
+    response = client.post("/agents/a/runs", headers=_scheduled("bob"))
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "schedule_owner_denied",
+    )
+    assert response.json()["detail"] == (
+        "Schedule owner 'bob' no longer holds agents:run for POST /agents/a/runs."
+    )
+    # ixora's own routes too.
+    roles.set_role_scopes("role:member", ["agents:run"])
+    listing = client.get("/connections", headers=_scheduled("bob"))
+    assert listing.json()["error_id"] == "schedule_owner_denied"
+
+
+def test_an_accounts_schedule_runs_on_its_stored_scopes(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier
+) -> None:
+    _account(store, verifier, "reader", ["agents:read"])
+    _account(store, verifier, "runner", ["agents:run"])
+
+    denied = client.post("/agents/a/runs", headers=_scheduled("sa:reader"))
+    assert (denied.status_code, denied.json()["error_id"]) == (
+        403,
+        "schedule_owner_denied",
+    )
+    assert "'sa:reader' no longer holds agents:run" in denied.json()["detail"]
+    ran = client.post("/agents/a/runs", headers=_scheduled("sa:runner"))
+    assert ran.status_code == 200
+
+
+def test_an_accounts_schedule_stays_within_its_roles(
+    client: TestClient,
+    store: FakeStore,
+    verifier: FakeVerifier,
+    roles: Authorization,
+) -> None:
+    roles.set_role_scopes("role:runner", ["agents:read"], name="runner")
+    _account(store, verifier, "ci", ["agents:run"], account_role="runner")
+
+    response = client.post("/agents/a/runs", headers=_scheduled("sa:ci"))
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        401,
+        "service_account_exceeds_role",
+    )
+
+
+def test_an_admins_schedule_passes_the_owner_check(
+    client: TestClient, store: FakeStore
+) -> None:
+    store.person("admin", "admin")
+
+    assert client.post("/agents/a/runs", headers=_scheduled("admin")).status_code == 200
+
+
 # --------------------------------------------------------------------------
 # Public paths, WebSockets, mounts, none mode, boot
 # --------------------------------------------------------------------------
@@ -809,7 +840,6 @@ def test_none_mode_runs_as_the_local_admin(
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("POST", "/service-accounts"),
         ("DELETE", "/service-accounts/x"),
         ("POST", "/auth/login"),
         ("POST", "/auth/token"),
@@ -817,6 +847,11 @@ def test_none_mode_runs_as_the_local_admin(
         ("POST", "/auth/login-links"),
         ("GET", "/auth/users"),
         ("POST", "/auth/users/bob:disable"),
+        ("GET", "/auth/roles"),
+        ("POST", "/auth/roles"),
+        ("POST", "/auth/roles/member:reset"),
+        ("GET", "/auth/service-accounts"),
+        ("PATCH", "/auth/service-accounts/ci"),
     ],
 )
 def test_none_mode_refuses_the_credential_routes(
@@ -830,6 +865,17 @@ def test_none_mode_refuses_the_credential_routes(
     response = client.request(method, path)
 
     assert (response.status_code, response.json()["error_id"]) == (409, "auth_disabled")
+
+
+def test_none_mode_refuses_agnos_mint_too(
+    monkeypatch: pytest.MonkeyPatch, build_app: Callable[..., FastAPI]
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    client = TestClient(build_app(_routes), base_url="http://localhost")
+
+    response = client.post("/service-accounts", json={"name": "ci"})
+
+    assert response.json()["error_id"] == "service_account_mint_moved"
 
 
 @pytest.mark.parametrize(

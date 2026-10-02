@@ -42,6 +42,19 @@ from agno.os.service_accounts import get_privileged_scopes
 
 ADMIN_SCOPE = "agent_os:admin"
 
+# Admin-equivalent scopes: only the admin role holds them, through
+# agent_os:admin, and no role may name them. users:write resets a peer's
+# password; config:write repoints model providers (every prompt goes there);
+# vault:write and vault:delete replace or drop instance secrets.
+ADMIN_ONLY_SCOPES: tuple[str, ...] = (
+    ADMIN_SCOPE,
+    "users:write",
+    "users:delete",
+    "config:write",
+    "vault:write",
+    "vault:delete",
+)
+
 # Reached with no credential. Passed to agno as ``excluded_route_paths``; agno
 # adds its own defaults (:data:`AGNO_PUBLIC_PATHS`).
 PUBLIC_PATHS: tuple[str, ...] = (
@@ -129,6 +142,17 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PATCH /auth/users/*": ["users:write"],
     "POST /auth/users/*": ["users:write"],
     "DELETE /auth/users/*": ["users:delete"],
+    # Role writes (POST /auth/roles/*: reset); the handlers also refuse a
+    # service account. Any caller reads roles.
+    "POST /auth/roles": [ADMIN_SCOPE],
+    "PATCH /auth/roles/*": [ADMIN_SCOPE],
+    "DELETE /auth/roles/*": [ADMIN_SCOPE],
+    "POST /auth/roles/*": [ADMIN_SCOPE],
+    # Service accounts holding a role; agno's own POST /service-accounts is
+    # refused (the caller middleware), its list and revoke stay.
+    "GET /auth/service-accounts": ["service_accounts:read"],
+    "POST /auth/service-accounts": ["service_accounts:write"],
+    "PATCH /auth/service-accounts/*": ["service_accounts:write"],
     # agno's role API: reads are admin-only, and the caller middleware refuses
     # every write (ixora's own routes change roles).
     "GET /authz/*": [ADMIN_SCOPE],
@@ -147,14 +171,16 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     },
 }
 
-# Authenticated, no scope: who-am-I, the scope catalog, a person's own login
-# link, and MCP. Each MCP tool checks the scopes of the REST route it stands
+# Authenticated, no scope: who-am-I, the scope catalog, the roles the caller
+# may see, a person's own login link, and MCP. Each MCP tool checks the scopes of the REST route it stands
 # for: agno's built-in tools themselves, ixora's async tools through the same
 # agno helpers (app/mcp_async). A custom MCP tool without that gate is open to
 # every authenticated caller.
 ANY_CALLER: tuple[tuple[str, str], ...] = (
     ("GET", "/auth/me"),
     ("GET", "/auth/scopes"),
+    ("GET", "/auth/roles"),
+    ("GET", "/auth/roles/*"),
     ("POST", "/auth/login-links"),
     ("*", "/mcp"),
     ("*", "/mcp/*"),
@@ -291,7 +317,8 @@ def catalog_cells() -> frozenset[str]:
 
 def catalog(caller_scopes: Sequence[str]) -> list[dict[str, object]]:
     """The scope matrix: per resource, each action some route requires, with
-    whether granting it is privileged and whether the caller holds it."""
+    whether granting it is privileged, whether it belongs to the admin role
+    only (:data:`ADMIN_ONLY_SCOPES`), and whether the caller holds it."""
     cells = catalog_cells()
     rows: list[dict[str, object]] = []
     for resource in CATALOG_RESOURCES:
@@ -299,6 +326,7 @@ def catalog(caller_scopes: Sequence[str]) -> list[dict[str, object]]:
             action: {
                 "scope": scope,
                 "privileged": bool(get_privileged_scopes([scope], ADMIN_SCOPE)),
+                "reserved": scope in ADMIN_ONLY_SCOPES,
                 "held": holds(caller_scopes, scope),
             }
             for action in CATALOG_ACTIONS

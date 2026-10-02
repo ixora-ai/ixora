@@ -7,7 +7,9 @@ and at most :data:`PASSWORD_CHECKS` password checks (PBKDF2) run at once. Any ca
 ``GET /auth/me``, ``GET /auth/scopes``, ``POST /auth/login-links`` (people
 only). ``/auth/users*`` need ``users:read`` / ``users:write`` /
 ``users:delete``, which only admins hold; the caller middleware enforces them
-(:mod:`auth.scopes`).
+(:mod:`auth.scopes`), and every user write refuses a service account
+(``403 people_only``). Roles and service accounts have their own routers
+(:mod:`auth.roles_router`, :mod:`auth.sa_router`).
 
 Refusals are ``{"detail", "error_id", …}``; the ids are listed in
 ``auth/README.md``.
@@ -35,7 +37,7 @@ from pydantic import (
 
 from app.errors import ApiError, ApiRoute
 from auth import issuer
-from auth.dependencies import current_principal
+from auth.dependencies import current_principal, require_person
 from auth.principals import (
     Binding,
     Client,
@@ -152,6 +154,8 @@ class ServiceAccountRef(BaseModel):
     id: str
     name: str
     expires_at: datetime | None
+    # The account's own role; None for an account minted before roles.
+    role: str | None
 
 
 class SignInKeyRef(BaseModel):
@@ -179,6 +183,8 @@ class Me(BaseModel):
 class ScopeCell(BaseModel):
     scope: str
     privileged: bool
+    # Belongs to the admin role only: no role may name it.
+    reserved: bool
     held: bool
 
 
@@ -287,7 +293,7 @@ def _signed_in(signed: SignedIn) -> SignInResponse:
     )
 
 
-def _evict(request: Request, revoked: list[tuple[str, str]]) -> list[str]:
+def evict(request: Request, revoked: list[tuple[str, str]]) -> list[str]:
     """Drop service accounts that were revoked or re-scoped from agno's
     verifier cache on this app, so their tokens fail (or change) now rather
     than when the cache entry ages out."""
@@ -320,7 +326,7 @@ def login(
         signed = service.redeem(
             body.code.get_secret_value(), password, client=body.client, label=label
         )
-        _evict(request, signed.revoked)
+        evict(request, signed.revoked)
         return _signed_in(signed)
     name = body.name or ""
     lockout = f"{name}@{_client_ip(request)}"
@@ -406,6 +412,7 @@ def me(
             expires_at=None
             if expires is None
             else datetime.fromtimestamp(expires, UTC),
+            role=None if row is None else row.account_role,
         )
     key = None
     if kind == "user" and principal.credential_id is not None:
@@ -433,7 +440,9 @@ def me(
 
 @auth_router.get("/scopes", response_model=ScopeCatalog)
 def scopes(request: Request) -> ScopeCatalog:
-    """The scope matrix, with the scopes the caller holds (and so may grant)."""
+    """The scope matrix, with the scopes the caller holds (a person's role's,
+    an admin's ``agent_os:admin``, an account's stored ones) and those only
+    the admin role holds."""
     rows = catalog(list(getattr(request.state, "scopes", None) or []))
     return ScopeCatalog.model_validate({"resources": rows})
 
@@ -444,15 +453,16 @@ def login_link(
     service: PrincipalService = Depends(get_principal_service),
 ) -> LoginLink:
     """A single-use browser sign-in code, valid for 60 seconds (``ixora ui``)."""
-    if principal.via is not None:
-        raise ApiError(403, "people_only", "Only people sign in to the UI")
+    require_person(principal, "Only people sign in to the UI")
     issued = service.login_link(principal)
     return LoginLink(code=issued.code, expires_at=issued.expires_at)
 
 
 # --------------------------------------------------------------------------
-# Users (users:read / users:write)
+# Users (users:read / users:write; writes by people only)
 # --------------------------------------------------------------------------
+
+_PEOPLE_MANAGE_USERS = "Only people manage users"
 
 
 @auth_router.get("/users", response_model=list[User])
@@ -470,6 +480,7 @@ def invite(
 ) -> Invited:
     """Create an invited user holding an existing role (default: the default
     role); their one-time code is shown once."""
+    require_person(principal, _PEOPLE_MANAGE_USERS)
     issued = service.invite(
         body.name, body.role, hours=body.expires_in_hours, created_by=principal.id
     )
@@ -487,11 +498,15 @@ def set_role(
     name: str,
     body: RoleRequest,
     request: Request,
+    principal: Principal = Depends(current_principal),
     service: PrincipalService = Depends(get_principal_service),
 ) -> RoleChanged:
+    """Give ``name`` an existing role; their service accounts are resynced to
+    it (and evicted from agno's verifier cache), never revoked."""
+    require_person(principal, _PEOPLE_MANAGE_USERS)
     change = service.set_role(name, body.role)
     return RoleChanged(
-        user=change.user, resynced_service_accounts=_evict(request, change.resynced)
+        user=change.user, resynced_service_accounts=evict(request, change.resynced)
     )
 
 
@@ -499,8 +514,10 @@ def set_role(
 def disable(
     name: str,
     request: Request,
+    principal: Principal = Depends(current_principal),
     service: PrincipalService = Depends(get_principal_service),
 ) -> DisabledUser:
+    require_person(principal, _PEOPLE_MANAGE_USERS)
     done = service.disable(name)
     # Committed: a failure to drop their connections' cached targets and pools
     # is logged, not answered (nothing runs on them while they are disabled).
@@ -513,7 +530,7 @@ def disable(
     return DisabledUser(
         user=done.user,
         revoked_sign_in_keys=done.revoked_sign_in_keys,
-        revoked_service_accounts=_evict(request, done.revoked),
+        revoked_service_accounts=evict(request, done.revoked),
         bindings=done.bindings,
         connections=done.connections,
         schedule_owners=done.schedule_owners,
@@ -522,8 +539,11 @@ def disable(
 
 @auth_router.post("/users/{name}:enable", response_model=UserOnly)
 def enable(
-    name: str, service: PrincipalService = Depends(get_principal_service)
+    name: str,
+    principal: Principal = Depends(current_principal),
+    service: PrincipalService = Depends(get_principal_service),
 ) -> UserOnly:
+    require_person(principal, _PEOPLE_MANAGE_USERS)
     return UserOnly(user=service.enable(name))
 
 
@@ -536,6 +556,7 @@ def reset(
 ) -> CodeIssued:
     """A new invite code (never activated) or reset code; earlier unused codes
     stop working."""
+    require_person(principal, _PEOPLE_MANAGE_USERS)
     issued = service.reset(
         name,
         hours=None if body is None else body.expires_in_hours,
@@ -562,12 +583,13 @@ def remove(
     personal toolkits, stored agents, sessions, memories, learnings, traces,
     schedules. Instance toolkits they added become the caller's. The name is
     free for a new invite."""
+    require_person(principal, _PEOPLE_MANAGE_USERS)
     done = service.remove(name, principal, dry_run=dry_run)
     if not done.dry_run:
         # The removal has committed, and nothing here outlives it (every
         # request re-reads the rows): a failure is logged, not answered.
         try:
-            _evict(request, [("", token_hash) for token_hash in done.token_hashes])
+            evict(request, [("", token_hash) for token_hash in done.token_hashes])
             connections = get_connections_service()
             for connection_id, version in done.pools:
                 connections.retire(connection_id, version)
