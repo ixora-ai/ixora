@@ -35,7 +35,7 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | Doc | Covers |
 |---|---|
 | [Auth, connections and the vault](auth/README.md) | Start here: architecture, request flow, operations, security model, reference |
-| [Authentication](../auth/README.md) | Principals, roles, credentials, route scopes, refusals |
+| [Authentication](../auth/README.md) | Principals, roles, credentials, route scopes, refusals, the audit trails |
 | [Agent runtime](agent-runtime/README.md) | Connections, profile slots, bindings, default connections, exploration |
 | [Vault](agent-runtime/vault.md) | Encrypted secrets, the key file, rotation, backup, threat model |
 | [Decision log](agent-runtime/DECISIONS.md) | Why the agent runtime works the way it does |

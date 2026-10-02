@@ -266,6 +266,7 @@ Source: `db/tables.py`, except `ai.agno_service_accounts` and the `ai.agno_authz
 | Table | Key columns and constraints |
 |---|---|
 | `ixora.principals` | `id` PK, `name` unique, `password_hash`, `activated_at`, `disabled_at`, `created_by` FK principals. Status is derived: disabled, invited (no `activated_at`) or active. No role column: the role is in `ai.agno_authz_grouping`. |
+| `ixora.auth_audit` | Identity PK, `at`, `actor` (a name, `container-exec`, `boot`, or NULL), `via` (`sa:<name>` or `__scheduler__`), `action`, `target` (no FK: it outlives the principal), `source_ip`, `credential_id` (a sign-in key or service account id), `detail` JSONB. Sign-ins, code redemptions, user changes and service-account mints and revokes. Kept; agno's two trails are separate (below). |
 | `ixora.role_templates` | `role` PK (`admin`, `member`), `version` (the shipped template version last applied), `applied_at`. |
 | `ixora.service_account_roles` | `account_id` PK (an `agno_service_accounts` id; no FK), `role` (the role's name), `updated_at`. An account without a row was minted before roles. |
 | `ai.agno_authz_policy`, `ai.agno_authz_grouping`, `ai.agno_authz_roles` | agno-owned role store: each role's scopes as `(resource, action, effect)`, who holds which role (`subject` = principal name, `role` = `role:<name>`), each role's name, description and default flag. |
