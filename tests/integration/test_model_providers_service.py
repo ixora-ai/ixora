@@ -263,16 +263,19 @@ def test_a_name_the_environment_holds_is_refused(
 def test_a_new_key_bumps_the_version(
     add: Callable[..., Any], service: ProvidersService, admin: Principal
 ) -> None:
-    add("openai", "sk-1")
-    assert _key(service, "openai") == "sk-1"
+    # Fresh values: the vault registers every key it stores in the process-wide
+    # mask set, and a short fixed key would mask other tests' random keys.
+    first, second = f"sk-{uuid4().hex}", f"sk-{uuid4().hex}"
+    add("openai", first)
+    assert _key(service, "openai") == first
 
-    result = service.update(admin, "openai", api_key=SecretStr("sk-2"))
+    result = service.update(admin, "openai", api_key=SecretStr(second))
     service.invalidate()
 
     assert result.credential_version == 2
     credential = service.credential("openai")
     assert credential is not None
-    assert (credential.version, _key(service, "openai")) == (2, "sk-2")
+    assert (credential.version, _key(service, "openai")) == (2, second)
 
 
 def test_a_new_url_needs_the_key_again_and_reseals_it(
