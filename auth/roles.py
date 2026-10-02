@@ -24,6 +24,7 @@ next request: agno reads the store fresh, and so does the caller middleware.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -42,6 +43,8 @@ from auth.audit import BOOT, audit_sink
 from auth.scopes import ADMIN_ONLY_SCOPES, ADMIN_SCOPE, catalog_cells, holds
 from db.session import get_postgres_db
 from db.tables import LOCAL_PRINCIPAL_ID, principals, role_templates
+
+logger = logging.getLogger(__name__)
 
 ROLE_PREFIX = "role:"
 ROLE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -340,6 +343,7 @@ def reconcile_templates(engine: Engine) -> None:
     applied at an earlier version adds only the scopes its later versions add,
     to a role that still exists: an admin's removals stick, and a deleted role
     stays deleted. ``ixora.role_templates`` records each version applied.
+    Each role it changes logs one line at INFO.
     """
     store = role_store()
     with engine.begin() as tx:
@@ -367,12 +371,23 @@ def reconcile_templates(engine: Engine) -> None:
                         description=template.description,
                         is_default=True if template.default else None,
                     )
+                    _log_applied(template, template.scopes)
             elif store.get_role(slug) is not None:
                 new = {s for added in template.added[version:] for s in added}
                 if missing(current, sorted(new)):
                     widened: list[ScopeInput] = [*sorted(set(current) | new)]
                     store.set_role_scopes(slug, widened, actor=BOOT)
+                    _log_applied(template, sorted(new - set(current)))
             record_template(tx, template)
+
+
+def _log_applied(template: Template, added: Sequence[str]) -> None:
+    logger.info(
+        "Role %s: applied template version %d, added %s",
+        template.name,
+        template.version,
+        ", ".join(added),
+    )
 
 
 def record_template(tx: Connection, template: Template) -> None:

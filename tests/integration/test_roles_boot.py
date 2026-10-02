@@ -368,6 +368,63 @@ def test_a_boot_that_stopped_between_its_writes_records_the_version(
         assert conn.scalar(select(func.count()).select_from(role_templates)) == 2
 
 
+def _role_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "auth.roles"]
+
+
+def test_the_first_boot_logs_each_role_it_creates(
+    pre_roles: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO", logger="auth.roles")
+
+    _boot(pre_roles)
+
+    assert _role_lines(caplog) == [
+        "Role admin: applied template version 1, added agent_os:admin",
+        "Role member: applied template version 1, added "
+        + ", ".join(sorted(MEMBER_V1)),
+    ]
+    assert all(r.levelname == "INFO" for r in caplog.records if r.name == "auth.roles")
+
+    caplog.clear()
+    _boot(pre_roles)  # nothing to change
+    assert _role_lines(caplog) == []
+
+
+def test_a_template_bump_logs_the_scopes_it_adds(
+    bound_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    caplog.set_level("INFO", logger="auth.roles")
+    reconcile_templates(bound_engine)  # current: no change, no line
+    assert _role_lines(caplog) == []
+
+    _bump_member(monkeypatch, "registry:read", "agents:read")
+    reconcile_templates(bound_engine)
+    assert _role_lines(caplog) == [
+        "Role member: applied template version 2, added registry:read"
+    ]
+
+    caplog.clear()
+    reconcile_templates(bound_engine)
+    assert _role_lines(caplog) == []
+
+
+def test_a_bump_of_a_deleted_role_logs_nothing(
+    bound_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    caplog.set_level("INFO", logger="auth.roles")
+    role_store().remove_role(role_slug("member"), actor="admin")
+    _bump_member(monkeypatch, "registry:read")
+
+    reconcile_templates(bound_engine)
+
+    assert _role_lines(caplog) == []
+
+
 def test_add_principal_writes_the_assignment(bound_engine: Engine) -> None:
     from tests.integration.conftest import add_principal
 

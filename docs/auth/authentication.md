@@ -81,6 +81,9 @@ per person.
   `auth/roles.py`, each with a template version. The boot creates them on a
   new database and records the version in `ixora.role_templates`. A later
   template version adds only the scopes it adds; an admin's removals stay.
+  Each role the boot creates or widens logs one INFO line:
+  `Role member: applied template version 2, added <scopes>`. A boot that
+  changes no role logs none.
 
 The shipped roles:
 
