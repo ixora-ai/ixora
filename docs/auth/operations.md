@@ -2,7 +2,7 @@
 
 Procedures for the access work done on a running instance: the first admin, people, roles, machines, MCP clients, IBM i connections and bindings, the audit trail, lockout and offboarding. Each procedure names the CLI command, the route it calls and what it changes. For the model behind them (principals, roles, credentials, the request lifecycle), see [authentication.md](authentication.md). The rules behind the connection steps are in [connections.md](connections.md). Auth refusal ids are listed in [auth/README.md → Refusals](../../auth/README.md#refusals); connection, runtime and vault ids in [reference.md → Error ids](reference.md#error-ids).
 
-Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Role writes and the audit trail need an admin signed in as a person. Connections are per person: members and admins add and manage their own.
+Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Role writes need an admin signed in as a person (a service account gets `403 people_only`). The audit trail needs the admin role: an admin, or a service account holding the `admin` role. Connections are per person: members and admins add and manage their own.
 
 ## Get the first admin
 
