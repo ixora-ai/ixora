@@ -88,7 +88,7 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 | `GET /agents:runtime` | The same view for every agent `GET /agents` lists for the caller, in its order: the instance's code agents, then the stored agents the caller sees. One request, a fixed number of queries |
 
 - `GET /agents/{id}/runtime` needs `agents:read` or `agents:<id>:read`.
-- `GET /agents/{id}/runtime`, `GET` and `PUT /agents/{id}/bindings`, `PUT /agents/{id}/model`, `GET /agents/{id}/versions`, `POST /agents/{id}/versions/{v}/current` and `DELETE /agents/{id}` read a stored agent as agno's routes do: the caller's own, unowned or published. Another caller's draft is `404 agent_not_found`, for a service account its owner's included.
+- `GET /agents/{id}/runtime`, `GET` and `PUT /agents/{id}/bindings`, `PUT /agents/{id}/model`, `GET /agents/{id}/versions`, `POST /agents/{id}/versions/{v}/current` and `DELETE /agents/{id}` read a stored agent as agno's routes do: the caller's own, unowned or published. Another caller's draft is `404 agent_not_found`, for a service account its owner's included. `GET /agents/{id}/versions` lists a published agent's draft versions only to its owner and admins (an unowned agent's to everyone), as agno's `GET /components/{id}/configs` does.
 - `GET /agents:runtime` admits a caller who may read some agents, as `GET /agents` does: `agents:read` (or `agents:*:read`) lists every agent the caller sees, and per-agent scopes (`agents:<id>:read`, from a role or a service account) list only those agents. A caller who may read no agent gets `403 insufficient_scope`.
 - `GET /agents` leaves out a stored agent whose config agno cannot build; `GET /agents:runtime` still lists it.
 

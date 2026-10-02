@@ -13,7 +13,10 @@ user_id``); only its owner or an admin may apply to it or roll it back
 (:func:`runtime.agents.require_owner`), and an agent with no owner only an
 admin. Versions and rollback read the agent as agno's routes do (its catalog
 rule: own, unowned, or published), so another caller's draft is
-``agent_not_found``. A binding keeps covering the definition only when its connection's
+``agent_not_found``. Versions lists draft versions only to the agent's owner
+or an admin, or to anyone when it has no owner, as agno's ``GET
+/components/{id}/configs`` does; other callers read its published versions.
+A binding keeps covering the definition only when its connection's
 owner applies or rolls back to it, or the tool surface is unchanged
 (:mod:`runtime.bindings`). Mounted before AgentOS so these paths win.
 
@@ -32,6 +35,7 @@ from typing import Any
 
 from agno.db.base import ComponentType, project_config_identity
 from agno.os.middleware.user_scope import get_scoped_user_id
+from agno.os.utils import may_read_draft_configs
 from fastapi import APIRouter, Depends, Path, Request
 
 from app.errors import ApiError, ApiRoute
@@ -119,8 +123,11 @@ def _agent_component(agent_id: str, scoped_user_id: str | None) -> dict[str, Any
 
 
 def _versions(agent_id: str, scoped_user_id: str | None) -> list[VersionInfo]:
-    current = _agent_component(agent_id, scoped_user_id).get("current_version")
+    component = _agent_component(agent_id, scoped_user_id)
+    current = component.get("current_version")
     rows = get_postgres_db().list_configs(agent_id, include_config=True)
+    if not may_read_draft_configs(component, scoped_user_id):
+        rows = [row for row in rows if row.get("stage") == "published"]
     infos: list[VersionInfo] = []
     for row in rows:
         source = ixora_metadata(row.get("config") or {}).get("source") or {}

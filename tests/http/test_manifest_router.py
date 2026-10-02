@@ -1086,6 +1086,42 @@ def test_a_draft_is_its_owners_on_versions_and_rollback(
     db.set_current_version.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("principal", "owner", "stages"),
+    [
+        (ADAM, "adam", ["draft", "published"]),
+        (ADMIN, "adam", ["draft", "published"]),
+        (EVE, "adam", ["published"]),
+        # adam's own account: the agent is adam's, not sa:ci-nightly's.
+        (ADAM_SA, "adam", ["published"]),
+        (EVE, None, ["draft", "published"]),
+    ],
+)
+def test_a_published_agents_draft_versions_are_its_owners(
+    client,
+    db,
+    callers: Callers,
+    principal: Principal,
+    owner: str | None,
+    stages: list[str],
+) -> None:
+    """As agno's ``GET /components/{id}/configs``: every caller who sees a
+    published agent reads its published versions, and only its owner, an
+    admin, or anyone for an unowned agent reads its draft versions."""
+    db.get_component.return_value = {"current_version": 1, "user_id": owner}
+    db.list_configs.return_value = [
+        {"version": 2, "stage": "draft", "created_at": 1790000100, "config": {}},
+        {"version": 1, "stage": "published", "created_at": 1790000000, "config": {}},
+    ]
+    scopes = ["agents:read", *SA_SCOPES] if principal.via else None
+    client.headers.update(callers.headers(principal, scopes))
+
+    resp = client.get("/agents/order-holds/versions")
+
+    assert resp.status_code == 200, resp.text
+    assert [v["stage"] for v in resp.json()] == stages
+
+
 def test_rollback_refusals(client, db) -> None:
     assert client.post("/agents/ghost/versions/1/current").status_code == 404
     db.get_component.return_value = {"current_version": 4, "user_id": "adam"}

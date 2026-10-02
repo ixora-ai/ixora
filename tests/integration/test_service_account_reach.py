@@ -649,6 +649,39 @@ def test_a_draft_stays_visible_to_its_owner_and_an_admin(
         assert archived.status_code == 204, archived.text
 
 
+def test_a_published_agents_draft_versions_stay_its_owners(
+    cast: SimpleNamespace,
+) -> None:
+    """devuser adds a draft version to the published order-status. Every
+    caller who sees the agent reads its published version; only devuser and
+    an admin read the draft, as on agno's ``GET /components/{id}/configs``."""
+    client = cast.client
+    drafted = client.post(
+        "/components/order-status/configs",
+        json={"config": {"name": "order-status", "model": ECHO}, "stage": "draft"},
+        headers=cast.devuser,
+    )
+    assert drafted.status_code == 201, drafted.text
+
+    def stages(headers: dict[str, str], path: str) -> list[tuple[int, str]]:
+        listed = client.get(path, headers=headers)
+        assert listed.status_code == 200, listed.text
+        return [(row["version"], row["stage"]) for row in listed.json()]
+
+    for headers in (cast.devuser2, cast.member, cast.portal):
+        assert stages(headers, "/agents/order-status/versions") == [(1, "published")]
+    for headers in (cast.devuser, cast.admin):
+        assert stages(headers, "/agents/order-status/versions") == [
+            (2, "draft"),
+            (1, "published"),
+        ]
+    # agno's own listing agrees.
+    for headers in (cast.devuser2, cast.member, cast.devuser, cast.admin):
+        assert stages(headers, "/agents/order-status/versions") == stages(
+            headers, "/components/order-status/configs"
+        )
+
+
 def test_a_run_of_anothers_ibmi_draft_is_not_found(cast: SimpleNamespace) -> None:
     """The run guard reads the agent as the caller may see it: another
     caller's IBM i draft is agno's 404, not a 409 that names its slots. Its
