@@ -16,6 +16,7 @@ The code is printed once on stdout; the message goes to stderr.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
 from auth.principals import INVITE_HOURS, get_principal_service
@@ -40,6 +41,10 @@ def main(argv: list[str] | None = None) -> int:
     invite.add_argument("--role", required=True, help="an existing role")
     invite.add_argument("--expires-in-hours", type=_hours, default=INVITE_HOURS)
     args = parser.parse_args(argv)
+    # agno's role engine logs each decision at INFO through agno's stdout
+    # handler, and the role checks in recover() would land on stdout ahead of
+    # the code. The API quiets this logger too (app/factory.py).
+    logging.getLogger("agno.authz.engine").setLevel(logging.WARNING)
 
     try:
         issued = get_principal_service().recover(

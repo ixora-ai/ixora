@@ -11,6 +11,8 @@ AuthMiddleware (with ixora's roles) and ixora's caller middleware.
 
 from __future__ import annotations
 
+import logging
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -891,6 +893,32 @@ def test_python_m_auth_invite(
     assert "error: no role 'owner'. Roles: admin, member" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         auth_cli.main(["invite", "x", "--role", "member", "--expires-in-hours", "0"])
+
+
+def test_python_m_auth_invite_prints_only_the_code(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    service: PrincipalService,
+) -> None:
+    """``CODE=$(docker exec … python -m auth invite …)`` captures the code alone.
+    In the container agno's log handler writes to the process's stdout and its
+    role engine logs each decision at INFO: both recreated here."""
+    engine_log = logging.getLogger("agno.authz.engine")
+    level = engine_log.level
+    with monkeypatch.context() as patch:
+        for handler in logging.getLogger("agno").handlers:
+            if isinstance(handler, logging.StreamHandler):
+                patch.setattr(handler, "stream", sys.stdout)
+        engine_log.setLevel(logging.INFO)
+        try:
+            assert auth_cli.main(["invite", "devuser", "--role", "member"]) == 0
+        finally:
+            engine_log.setLevel(level)
+    out, err = capsys.readouterr()
+    lines = out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("ixc_"), out
+    assert "Invited devuser (member)" in err
+    service.redeem(lines[0], PASSWORD, client="cli", label="x")
 
 
 # --------------------------------------------------------------------------
