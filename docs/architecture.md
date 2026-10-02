@@ -213,6 +213,7 @@ Each AgentOS instance serves MCP over streamable HTTP at `<mount>/mcp` (`app/fac
 - **Tools.** 12: agno's eight built-ins (`default_tools=True`: `get_agentos_config`, `run_agent`, `run_team`, `run_workflow`, `continue_run`, `cancel_run`, `get_sessions`, `get_session_runs`) and four async tools from `app/mcp_async/` (`run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`) for clients that time out a long call. The async tools carry MCP annotations: the kickoffs are not read-only, the polls are.
 - **Name and instructions.** The server is named `ixora`, or `ixora-<name>` for an instance with another name, so a client can tell instances apart. `MCP_INSTRUCTIONS` is sent in the initialize response. `GET <mount>/mcp/server-card` is public and shows the name (`title`).
 - **Auth.** The same bearer-token check as every route, on any `Host` header. In token mode no setting restricts hosts. Each tool checks the scope and ownership of the REST route it stands for.
+- **Logs.** A tool call refused for a missing scope logs one WARNING line, `Error calling tool '<name>': Insufficient permissions. Required scope(s): …` (a log filter in `app/factory.py`). Any other tool error logs fastmcp's ERROR line with its traceback.
 - **Clients.** `ixora mcp add <client> --role <role>` mints a role-bound service account and prints the client's configuration ([auth/operations.md](auth/operations.md#connect-an-mcp-client)).
 
 ## Entry points

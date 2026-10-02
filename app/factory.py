@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -149,6 +150,34 @@ class _ExtraFormatter(logging.Formatter):
 _IXORA_HANDLER = logging.StreamHandler()
 _IXORA_HANDLER.setFormatter(_ExtraFormatter("%(levelname)s %(name)s: %(message)s"))
 
+
+class _McpScopeDenial(logging.Filter):
+    """One WARNING line, not an ERROR traceback, for an MCP tool call agno's
+    scope gate refuses.
+
+    fastmcp logs each exception a tool raises at ERROR with its traceback
+    (about 40 lines). agno's gate (``_require_tool_scopes``, for its own tools
+    and ixora's async ones) refuses with a bare ``Exception`` whose message is
+    its ``Insufficient permissions`` detail; only that record changes, to
+    ``Error calling tool '<name>': <detail>``. Every other tool error keeps
+    its level and traceback.
+    """
+
+    _DETAIL = re.compile(r"Insufficient permissions(\. Required scope\(s\): .+)?")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if type(exc) is Exception and self._DETAIL.fullmatch(str(exc)):
+            record.msg, record.args = f"{record.getMessage()}: {exc}", ()
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+            record.exc_info, record.exc_text = None, None
+        return True
+
+
+# fastmcp's server logger: it logs the tool errors.
+_MCP_LOGGER = "fastmcp.server.server"
+_MCP_SCOPE_DENIAL = _McpScopeDenial()
+
 # Uncaught exceptions go through logging, so the record factory masks them;
 # Python's default hooks write them to stderr directly.
 _UNCAUGHT = logging.getLogger("uncaught")
@@ -204,6 +233,7 @@ def configure_logging(level: str | None = None) -> None:
         ixora_logger = logging.getLogger(name)
         ixora_logger.setLevel(py_level)
         ixora_logger.addHandler(_IXORA_HANDLER)  # once: addHandler skips a repeat
+    logging.getLogger(_MCP_LOGGER).addFilter(_MCP_SCOPE_DENIAL)  # once, as above
 
 
 # Apply on import so logging is configured before agents load

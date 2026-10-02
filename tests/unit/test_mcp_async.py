@@ -20,10 +20,11 @@ run machinery, so we mock the Agent/Team objects and assert that our tools:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -669,3 +670,136 @@ async def test_a_poll_writes_the_decisions_of_both_routes_it_stands_for() -> Non
         ("access.allowed", "GET /agents/a/runs/r1"),
         ("access.allowed", "POST /agents/a/runs"),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Logs: a scope denial is one WARNING line; any other tool error keeps its
+# ERROR traceback (app.factory.configure_logging)
+# ---------------------------------------------------------------------------
+
+_POLL_ARGS = {
+    "run_id": "r1",
+    "session_id": "s1",
+    "component_type": "agent",
+    "component_id": "a",
+}
+
+
+class _Records(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: List[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+@pytest.fixture
+def logged(monkeypatch: pytest.MonkeyPatch) -> Dict[str, List[logging.LogRecord]]:
+    """What fastmcp's and agno's loggers emit, under ixora's log config. The
+    handlers replace fastmcp's console handler and agno's."""
+    from agno.utils.log import logger as agno_logger
+
+    from app.factory import configure_logging
+
+    configure_logging("INFO")
+    fastmcp, agno = _Records(), _Records()
+    monkeypatch.setattr(logging.getLogger("fastmcp"), "handlers", [fastmcp])
+    monkeypatch.setattr(agno_logger, "handlers", [agno])
+    return {"fastmcp": fastmcp.records, "agno": agno.records}
+
+
+def _lines(records: List[logging.LogRecord]) -> List[Tuple[str, str, bool]]:
+    return [(r.levelname, r.getMessage(), r.exc_info is not None) for r in records]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "arguments", "required"),
+    [
+        ("run_agent_async", {"agent_id": "a", "message": "hi"}, "agents:run"),
+        ("get_run_status", _POLL_ARGS, "agents:read"),
+    ],
+)
+async def test_a_refused_call_logs_one_warning_line(
+    logged: Dict[str, List[logging.LogRecord]],
+    tool: str,
+    arguments: Dict[str, Any],
+    required: str,
+) -> None:
+    server = _build_server(_make_os(agents=[_make_agent_mock("a")]))
+
+    with _caller(["sessions:read"]):
+        with pytest.raises(Exception, match="Insufficient permissions"):
+            await _call(server, tool, arguments)
+
+    assert _lines(logged["fastmcp"]) == [
+        (
+            "WARNING",
+            f"Error calling tool {tool!r}: Insufficient permissions. "
+            f"Required scope(s): {required}",
+            False,
+        )
+    ]
+    assert logged["agno"] == []
+
+
+@pytest.mark.asyncio
+async def test_any_other_tool_error_keeps_its_error_traceback(
+    logged: Dict[str, List[logging.LogRecord]],
+) -> None:
+    agent = _make_agent_mock("a")
+    agent.aget_run_output.return_value = RunOutput(
+        run_id="r1", session_id="s1", status=RunStatus.running
+    )
+    server = _build_server(_make_os(agents=[agent]))
+
+    with _caller(["agents:read", "agents:run"]):
+        with pytest.raises(Exception, match="is RUNNING"):
+            await _call(server, "get_run_result", _POLL_ARGS)
+
+    assert _lines(logged["fastmcp"]) == [
+        ("ERROR", "Error calling tool 'get_run_result'", True)
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raised", "line"),
+    [
+        (
+            Exception("Insufficient permissions. Required scope(s): sessions:read"),
+            (
+                "WARNING",
+                "Error calling tool 'list_sessions': Insufficient permissions. "
+                "Required scope(s): sessions:read",
+                False,
+            ),
+        ),
+        (
+            Exception("Session s1 not found"),
+            ("ERROR", "Error calling tool 'list_sessions'", True),
+        ),
+        (
+            PermissionError("Insufficient permissions"),
+            ("ERROR", "Error calling tool 'list_sessions'", True),
+        ),
+    ],
+)
+async def test_only_agnos_scope_denial_is_shortened(
+    logged: Dict[str, List[logging.LogRecord]],
+    raised: Exception,
+    line: Tuple[str, str, bool],
+) -> None:
+    """agno's built-in tools register as plain functions; its gate raises a
+    bare ``Exception`` with its ``Insufficient permissions`` detail."""
+    server: FastMCP = FastMCP("test-os")
+
+    @server.tool(name="list_sessions")
+    async def _tool() -> str:
+        raise raised
+
+    with pytest.raises(Exception):
+        await _call(server, "list_sessions")
+
+    assert _lines(logged["fastmcp"]) == [line]

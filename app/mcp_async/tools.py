@@ -11,9 +11,9 @@ Four custom tools registered on Agno's AgentOS MCP server through
                         (human-in-the-loop confirmation)
 
 Each tool is thin — the heavy lifting (DB persistence, status transitions)
-is already implemented in Agno; we just surface it over MCP. Each publishes
-MCP behaviour hints (``@tool(annotations=...)``): the kickoffs are not
-read-only, the polls are. Cancellation
+is already implemented in Agno; we just surface it over MCP. Each is an agno
+``Function`` built directly (:func:`_function`), with MCP behaviour hints:
+the kickoffs are not read-only, the polls are. Cancellation
 and HITL continuation are NOT re-implemented here: agno's built-in
 ``cancel_run`` and ``continue_run`` tools cover both, and the kickoff
 payloads return the ``session_id`` + component id they require.
@@ -56,8 +56,7 @@ from agno.os.mcp_results import trimmed_structured_content
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
 from agno.team import Team
-from agno.tools import tool
-from agno.tools.function import Function
+from agno.tools.function import Function, get_entrypoint_docstring
 from agno.utils.serialize import json_serializer
 
 if TYPE_CHECKING:
@@ -105,6 +104,19 @@ def _has_content(run: RunOutput) -> bool:
     return False
 
 
+def _function(entrypoint: Callable[..., Any], annotations: Dict[str, Any]) -> Function:
+    """The agno ``Function`` of an MCP tool: its name, docstring and MCP
+    behaviour hints. Built directly rather than with ``@tool``, whose wrapper
+    logs every exception the tool raises at ERROR, a second time after
+    fastmcp logs it."""
+    return Function(
+        name=entrypoint.__name__,
+        description=get_entrypoint_docstring(entrypoint),
+        entrypoint=entrypoint,
+        annotations=annotations,
+    )
+
+
 def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
     """Build the four async-run tools plus a binder for the AgentOS instance.
 
@@ -126,7 +138,6 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
             )
         return agent_os
 
-    @tool(annotations=_KICKOFF)
     async def run_agent_async(
         agent_id: str,
         message: str,
@@ -148,7 +159,6 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
             "suggested_poll_interval_seconds": _AGENT_POLL_SECONDS,
         }
 
-    @tool(annotations=_KICKOFF)
     async def run_team_async(
         team_id: str,
         message: str,
@@ -169,7 +179,6 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
             "suggested_poll_interval_seconds": _TEAM_POLL_SECONDS,
         }
 
-    @tool(annotations=_POLL)
     async def get_run_status(
         run_id: str,
         session_id: str,
@@ -188,7 +197,6 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
             "created_at": run.created_at,
         }
 
-    @tool(annotations=_POLL)
     async def get_run_result(
         run_id: str,
         session_id: str,
@@ -235,7 +243,12 @@ def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
     def bind(agent_os: "AgentOS") -> None:
         holder["os"] = agent_os
 
-    return [run_agent_async, run_team_async, get_run_status, get_run_result], bind
+    return [
+        _function(run_agent_async, _KICKOFF),
+        _function(run_team_async, _KICKOFF),
+        _function(get_run_status, _POLL),
+        _function(get_run_result, _POLL),
+    ], bind
 
 
 _Kind = Tuple[Literal["agents", "teams"], type[Agent] | type[Team], SessionType]
