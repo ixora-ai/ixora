@@ -670,6 +670,58 @@ def test_a_run_of_anothers_ibmi_draft_is_not_found(cast: SimpleNamespace) -> Non
         assert ran.json()["unbound"] == ["default"]
 
 
+def test_a_schedule_of_anothers_ibmi_draft_is_left_to_agno(
+    cast: SimpleNamespace, bound_engine: Engine
+) -> None:
+    """The schedule guard reads the agent and the stored schedule as the
+    caller may see them. Scheduling another caller's IBM i draft answers as
+    scheduling an agent that does not exist; repointing another caller's
+    schedule at it is agno's 404. Its owner and an admin, who see the draft,
+    get ``bindings_required``."""
+    client = cast.client
+    _component(
+        client,
+        cast.devuser,
+        "order-ibmi-draft",
+        stage="draft",
+        tools=[{"toolkit": "ibmi"}],
+    )
+    for headers in (cast.devuser2, cast.ops, cast.member):
+        hidden = _schedule(client, headers, "hidden", "order-ibmi-draft")
+        missing = _schedule(client, headers, "missing", "no-such-agent")
+        assert hidden.status_code == missing.status_code, hidden.text
+        assert "bindings_required" not in hidden.text
+    for headers in (cast.devuser, cast.admin):
+        refused = _schedule(client, headers, "refused", "order-ibmi-draft")
+        assert (refused.status_code, refused.json()["error_id"]) == (
+            409,
+            "bindings_required",
+        )
+        assert refused.json()["unbound"] == ["default"]
+
+    # devuser's schedule, aimed at the draft as only its owner could aim it.
+    created = _schedule(client, cast.devuser, "daily", "order-status")
+    assert created.status_code == 201, created.text
+    schedule_id = created.json()["id"]
+    with bound_engine.begin() as conn:
+        conn.execute(
+            text("UPDATE ai.agno_schedules SET endpoint = :e WHERE id = :i"),
+            {"e": "/agents/order-ibmi-draft/runs", "i": schedule_id},
+        )
+    for headers in (cast.devuser2, cast.member):
+        patched = client.patch(
+            f"/schedules/{schedule_id}", json={"method": "POST"}, headers=headers
+        )
+        assert patched.status_code == 404, patched.text
+    patched = client.patch(
+        f"/schedules/{schedule_id}", json={"method": "POST"}, headers=cast.devuser
+    )
+    assert (patched.status_code, patched.json()["error_id"]) == (
+        409,
+        "bindings_required",
+    )
+
+
 def test_archiving_withdraws_an_agent_from_the_account(
     cast: SimpleNamespace,
 ) -> None:

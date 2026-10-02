@@ -140,7 +140,11 @@ class _Bindings:
     def slots(self, agent_id: str) -> list[Slot] | None:
         return self.slots_by_agent.get(agent_id)
 
-    def bindings(self, agent_id: str) -> dict[str, Connection | None]:
+    def bindings(
+        self, agent_id: str, user_id: str | None = None
+    ) -> dict[str, Connection | None]:
+        if user_id is not None and self.drafts.get(agent_id, user_id) != user_id:
+            return {}
         bound = self.bound.get(agent_id, {})
         return {s.name: bound.get(s.name) for s in self.slots(agent_id) or []}
 
@@ -1610,7 +1614,9 @@ def test_schedule_updates_that_run_nothing_unbound_pass(
     stored_schedules: list[dict[str, Any]],
     body: dict[str, Any],
 ) -> None:
-    stored_schedules.append({"id": "s1", "endpoint": "/sessions", "method": "POST"})
+    stored_schedules.append(
+        {"id": "s1", "endpoint": "/sessions", "method": "POST", "user_id": "adam"}
+    )
     resp = client.patch("/schedules/s1", json=body)
     assert resp.status_code == 200
     assert resp.json() == {"received": body}
@@ -1619,7 +1625,9 @@ def test_schedule_updates_that_run_nothing_unbound_pass(
 def test_repointing_a_schedule_at_an_unbound_agent_is_refused(
     client: TestClient, stored_schedules: list[dict[str, Any]]
 ) -> None:
-    stored_schedules.append({"id": "s1", "endpoint": "/sessions", "method": "POST"})
+    stored_schedules.append(
+        {"id": "s1", "endpoint": "/sessions", "method": "POST", "user_id": "adam"}
+    )
     resp = client.patch("/schedules/s1", json={"endpoint": "/agents/order-holds/runs"})
     assert resp.status_code == 409
     assert resp.json()["error_id"] == "bindings_required"
@@ -1631,9 +1639,16 @@ def test_an_update_is_checked_against_the_schedule_it_leaves(
     """A method-only PATCH that makes a GET schedule POST to an agent's runs,
     or an endpoint-only PATCH on a POST schedule, runs the agent."""
     stored_schedules.append(
-        {"id": "s1", "endpoint": "/agents/order-holds/runs", "method": "GET"}
+        {
+            "id": "s1",
+            "endpoint": "/agents/order-holds/runs",
+            "method": "GET",
+            "user_id": "adam",
+        }
     )
-    stored_schedules.append({"id": "s2", "endpoint": "/sessions", "method": "GET"})
+    stored_schedules.append(
+        {"id": "s2", "endpoint": "/sessions", "method": "GET", "user_id": "adam"}
+    )
     resp = client.patch("/schedules/s1", json={"method": "post"})
     assert resp.status_code == 409
     assert resp.json()["unbound"] == ["inspect", "release"]
@@ -1644,6 +1659,54 @@ def test_an_update_is_checked_against_the_schedule_it_leaves(
         ("missing", {"method": "POST"}),  # agno answers 404
     ):
         assert client.patch(f"/schedules/{schedule_id}", json=body).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "found"),
+    [
+        (ADAM, None, True),
+        (ADMIN, None, True),
+        (EVE, None, False),
+        # adam's own account: the draft and the schedule are adam's.
+        (ADAM_SA, ["schedules:write"], False),
+    ],
+)
+def test_the_schedule_guard_finds_only_what_the_caller_may_see(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    stored_schedules: list[dict[str, Any]],
+    principal: Principal,
+    scopes: list[str] | None,
+    found: bool,
+) -> None:
+    """The guard reads the agent and the stored schedule with the caller's
+    scoped user id, as agno's schedule routes do: another caller's draft or
+    schedule passes to agno rather than a 409 that names its slots."""
+    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
+    bindings.drafts["holds-draft"] = "adam"
+    stored_schedules.append(
+        {
+            "id": "s1",
+            "endpoint": "/agents/order-holds/runs",
+            "method": "GET",
+            "user_id": "adam",
+        }
+    )
+    _call_as(client, callers, principal, scopes)
+
+    for resp in (
+        client.post("/schedules", json=_schedule("/agents/holds-draft/runs")),
+        client.patch("/schedules/s1", json={"method": "POST"}),
+    ):
+        if found:
+            assert (resp.status_code, resp.json()["error_id"]) == (
+                409,
+                "bindings_required",
+            )
+        else:
+            assert resp.status_code == 200
+            assert "received" in resp.json()
 
 
 @pytest.mark.parametrize(

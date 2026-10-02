@@ -395,11 +395,14 @@ class BindingsService:
     def binding(self, agent_id: str, slot: str) -> Binding | None:
         return self.rows(agent_id).get(slot)
 
-    def bindings(self, agent_id: str) -> dict[str, Connection | None]:
+    def bindings(
+        self, agent_id: str, user_id: str | None = None
+    ) -> dict[str, Connection | None]:
         """Each declared slot and the connection bound to it, in declaration
         order; ``None`` when unbound or its binding no longer covers the
-        agent's surface."""
-        definition = self._definition(agent_id)
+        agent's surface. Empty when no agent has this id, or, with
+        ``user_id`` (agno's scoped user id), none that caller may see."""
+        definition = self._definition(agent_id, user_id)
         if definition is None:
             return {}
         rows = self.rows(agent_id)

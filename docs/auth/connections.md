@@ -191,7 +191,7 @@ For the full walk-through, including the statement gate and the vault audit row,
 
 - `POST /agents/{id}/runs` is refused with 409 `profile_unbound` when some slot runs on nothing for the caller. The body carries `unbound` and `bind_command`. A run that pins a version (form field `version`) passes, and its tool calls decide.
 - A run from the scheduler loopback (`POST /agents|teams|workflows/{id}/runs`) is refused with 409 `bindings_required` when any slot lacks a binding in force. For a code-defined team or workflow this covers every IBM i agent it runs, reported as `<agent>/<slot>`.
-- `POST /schedules`, and `PATCH /schedules/{id}` that sets `endpoint` or `method`, are refused with 409 `bindings_required` on the same rule. The endpoint is percent-decoded first. A stored team or workflow names its members only when it runs, so its unbound slots are refused at fire time by each tool call.
+- `POST /schedules`, and `PATCH /schedules/{id}` that sets `endpoint` or `method`, are refused with 409 `bindings_required` on the same rule. The endpoint is percent-decoded first. The agent and the stored schedule are read as the caller may see them, so another caller's draft or schedule passes, and agno answers. A stored team or workflow names its members only when it runs, so its unbound slots are refused at fire time by each tool call.
 
 `GET /agents/{id}/runtime` reports `runnable` (every slot runs on something for the caller), `schedulable` (every slot has a binding), `unbound`, `bind_command`, `can_bind` and `override_ignored`.
 

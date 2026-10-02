@@ -70,7 +70,9 @@ def test_a_member_schedules_a_run_through_the_role(
     import runtime.guard
 
     # ixora's own check that the target's slots are bound reads Postgres.
-    monkeypatch.setattr(runtime.guard, "_schedule_refusal", lambda body, _id: None)
+    monkeypatch.setattr(
+        runtime.guard, "_schedule_refusal", lambda body, _id, request: None
+    )
     response = client.post(
         "/schedules",
         json={
