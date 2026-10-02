@@ -10,6 +10,7 @@ role assignments, and every user still signs in with their role.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -51,7 +52,8 @@ AUTHZ_TABLES = {
 
 def _changes(engine: Engine) -> list[tuple[str | None, str, str, list, list]]:
     """(actor, action, target, before, after) of agno's change trail, oldest
-    first."""
+    first. ``created_at`` is epoch seconds and ``event_id`` a random uuid, so
+    rows written within one second have no stable order: assert by content."""
     with engine.connect() as conn:
         rows = conn.execute(
             text(
@@ -300,7 +302,7 @@ def test_a_template_bump_adds_only_its_new_scopes(
     assert "metrics:read" not in store.get_role_scopes(slug)  # nothing to add yet
 
     _bump_member(monkeypatch, "filesystem:read")
-    before = len(_changes(bound_engine))
+    before = [c[:3] for c in _changes(bound_engine)]
     reconcile_templates(bound_engine)
 
     assert store.get_role_scopes(slug) == sorted([*edited, "filesystem:read"])
@@ -313,10 +315,14 @@ def test_a_template_bump_adds_only_its_new_scopes(
             )
             == 2
         )
-    assert _changes(bound_engine)[before:][-1][:3] == ("boot", "role.set_scopes", slug)
+    # One new row, written by boot. The admin's edit above can share its
+    # created_at second, and rows within one second have no stable order, so
+    # compare by content, not position.
+    after = [c[:3] for c in _changes(bound_engine)]
+    assert Counter(after) == Counter([*before, ("boot", "role.set_scopes", slug)])
 
     reconcile_templates(bound_engine)  # current: nothing more
-    assert len(_changes(bound_engine)) == before + 1
+    assert len(_changes(bound_engine)) == len(after)
 
 
 def test_a_deleted_member_stays_deleted(
