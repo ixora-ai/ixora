@@ -11,7 +11,9 @@
 The first apply makes the caller the agent's owner (agno's ``components.
 user_id``); only its owner or an admin may apply to it or roll it back
 (:func:`runtime.agents.require_owner`), and an agent with no owner only an
-admin. A binding keeps covering the definition only when its connection's
+admin. Versions and rollback read the agent as agno's routes do (its catalog
+rule: own, unowned, or published), so another caller's draft is
+``agent_not_found``. A binding keeps covering the definition only when its connection's
 owner applies or rolls back to it, or the tool surface is unchanged
 (:mod:`runtime.bindings`). Mounted before AgentOS so these paths win.
 
@@ -105,17 +107,19 @@ async def get_manifest_schema() -> dict[str, Any]:
     return manifest_json_schema()
 
 
-def _agent_component(agent_id: str) -> dict[str, Any]:
+def _agent_component(agent_id: str, scoped_user_id: str | None) -> dict[str, Any]:
+    """The agent's component row if the caller may see it (agno's catalog
+    rule); 404 otherwise."""
     component = get_postgres_db().get_component(
-        agent_id, component_type=ComponentType.AGENT
+        agent_id, component_type=ComponentType.AGENT, user_id=scoped_user_id
     )
     if component is None:
         raise ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
     return component
 
 
-def _versions(agent_id: str) -> list[VersionInfo]:
-    current = _agent_component(agent_id).get("current_version")
+def _versions(agent_id: str, scoped_user_id: str | None) -> list[VersionInfo]:
+    current = _agent_component(agent_id, scoped_user_id).get("current_version")
     rows = get_postgres_db().list_configs(agent_id, include_config=True)
     infos: list[VersionInfo] = []
     for row in rows:
@@ -140,17 +144,18 @@ def _versions(agent_id: str) -> list[VersionInfo]:
     dependencies=[Depends(current_principal)],
 )
 async def list_versions(
+    request: Request,
     agent_id: str = Path(description="Agent id"),
 ) -> list[VersionInfo]:
     """An agent's versions, newest first, with stage and git source."""
-    return await asyncio.to_thread(_versions, agent_id)
+    return await asyncio.to_thread(_versions, agent_id, get_scoped_user_id(request))
 
 
 def _set_current(
     agent_id: str, version: int, principal: Principal, scoped_user_id: str | None
 ) -> RollbackResult:
     db = get_postgres_db()
-    component = _agent_component(agent_id)
+    component = _agent_component(agent_id, scoped_user_id)
     try:
         require_owner(agent_id, component.get("user_id"), scoped_user_id)
     except NotAgentOwner as exc:

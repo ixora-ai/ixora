@@ -161,6 +161,39 @@ def test_an_admin_archives_anyones_agent(as_caller, monkeypatch, bindings):
     db.delete_component.assert_called_once_with("foo")
 
 
+@pytest.mark.parametrize(
+    ("user_id", "admin", "status"),
+    [
+        ("devuser", False, 204),
+        ("admin", True, 204),
+        ("devuser2", False, 404),
+        # devuser's own account: the draft is devuser's, not sa:member-sa's.
+        ("sa:member-sa", False, 404),
+    ],
+)
+def test_another_callers_draft_is_not_found(
+    as_caller, monkeypatch, bindings, user_id, admin, status
+):
+    """The agent is read as agno's routes read it: another caller's draft is
+    404, as an unknown id is, not a 403 that says it exists."""
+    db = mock_db(monkeypatch)
+
+    def get_component(component_id, user_id=None):
+        # agno's catalog rule for a draft: its owner, or an unscoped caller.
+        draft = {"component_id": component_id, "user_id": "devuser"}
+        return draft if user_id in (None, "devuser") else None
+
+    db.get_component.side_effect = get_component
+
+    resp = as_caller(user_id, admin=admin).delete("/agents/foo")
+
+    assert resp.status_code == status, resp.text
+    if status == 404:
+        assert resp.json()["detail"] == "Agent 'foo' not found"
+        db.delete_component.assert_not_called()
+        bindings.forget_agent.assert_not_called()
+
+
 def test_apply_route_is_gone(client):
     resp = client.post("/agents:apply", json={"name": "x"})
     assert resp.status_code in (404, 405)

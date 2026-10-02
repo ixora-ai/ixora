@@ -1048,6 +1048,44 @@ def test_rollback_moves_current_and_the_row_identity(client, db, wiring) -> None
     assert wiring.bindings.reconfirmed == [("adam", "order-holds")]
 
 
+@pytest.mark.parametrize(
+    ("principal", "found"),
+    [(ADAM, True), (ADMIN, True), (EVE, False), (ADAM_SA, False)],
+)
+def test_a_draft_is_its_owners_on_versions_and_rollback(
+    client, db, wiring, callers: Callers, principal: Principal, found: bool
+) -> None:
+    """As on agno's routes: another caller's draft is not found, its history
+    unread and nothing made current. adam's own account is another caller:
+    the draft is adam's, not sa:ci-nightly's."""
+
+    def get_component(agent_id, component_type=None, user_id=None):
+        # agno's catalog rule for a draft: its owner, or an unscoped caller.
+        draft = {"current_version": None, "user_id": "adam"}
+        return draft if user_id in (None, "adam") else None
+
+    db.get_component.side_effect = get_component
+    db.set_current_version.side_effect = ValueError(
+        "Cannot set draft config as current"
+    )
+    scopes = ["agents:read", *SA_SCOPES] if principal.via else None
+    client.headers.update(callers.headers(principal, scopes))
+
+    responses = [
+        client.get("/agents/order-holds/versions"),
+        client.post("/agents/order-holds/versions/1/current"),
+    ]
+
+    if found:
+        assert [r.status_code for r in responses] == [200, 400]
+        return
+    assert [(r.status_code, r.json()["error_id"]) for r in responses] == [
+        (404, "agent_not_found")
+    ] * 2
+    db.list_configs.assert_not_called()
+    db.set_current_version.assert_not_called()
+
+
 def test_rollback_refusals(client, db) -> None:
     assert client.post("/agents/ghost/versions/1/current").status_code == 404
     db.get_component.return_value = {"current_version": 4, "user_id": "adam"}

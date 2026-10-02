@@ -506,11 +506,18 @@ def test_an_account_changes_none_of_its_owners_components(
         assert patched.status_code == 403, patched.text
         deleted = client.delete(f"/components/{component_id}", headers=member)
         assert deleted.status_code == 403, deleted.text
-    archived = client.delete("/agents/order-status", headers=member)
-    assert (archived.status_code, archived.json()["error_id"]) == (
-        403,
-        "not_agent_owner",
-    )
+    # Published, so found: the account reads its history, and ownership
+    # refuses the archive and the rollback.
+    history = client.get("/agents/order-status/versions", headers=member)
+    assert history.status_code == 200, history.text
+    for refused in (
+        client.delete("/agents/order-status", headers=member),
+        client.post("/agents/order-status/versions/1/current", headers=member),
+    ):
+        assert (refused.status_code, refused.json()["error_id"]) == (
+            403,
+            "not_agent_owner",
+        )
     versioned = client.post(
         "/components/order-status/configs",
         json={"config": {"name": "order-status", "model": ECHO}, "stage": "published"},
@@ -545,12 +552,13 @@ def test_an_account_changes_none_of_its_owners_components(
 
 
 def _hidden(client: TestClient, headers: dict[str, str], agent_id: str) -> None:
-    """``agent_id`` is not found by any read or run of the caller's."""
+    """``agent_id`` is not found by any read, run or change of the caller's."""
     for path in (
         f"/agents/{agent_id}",
         f"/components/{agent_id}",
         f"/agents/{agent_id}/runtime",
         f"/agents/{agent_id}/bindings",
+        f"/agents/{agent_id}/versions",
     ):
         assert client.get(path, headers=headers).status_code == 404, path
     assert agent_id not in _ids(client, "/agents", headers)
@@ -559,6 +567,14 @@ def _hidden(client: TestClient, headers: dict[str, str], agent_id: str) -> None:
         assert _run(client, "agents", agent_id, headers, **form).status_code == 404
     refused = _Mcp(client, headers).call("run_agent", agent_id=agent_id, message="hi")
     assert refused["isError"] is True
+    for changed in (
+        client.post(f"/agents/{agent_id}/versions/1/current", headers=headers),
+        client.delete(f"/agents/{agent_id}", headers=headers),
+    ):
+        assert (changed.status_code, changed.json().get("error_id")) == (
+            404,
+            "agent_not_found",
+        ), changed.text
 
 
 @pytest.mark.parametrize(
@@ -593,9 +609,19 @@ def test_a_draft_stays_visible_to_its_owner_and_an_admin(
             f"/components/{draft}",
             f"/agents/{draft}/runtime",
             f"/agents/{draft}/bindings",
+            f"/agents/{draft}/versions",
         ):
             assert client.get(path, headers=headers).status_code == 200, path
+        # Found, and a draft version cannot be made current.
+        current = client.post(f"/agents/{draft}/versions/1/current", headers=headers)
+        assert (current.status_code, current.json()["error_id"]) == (
+            400,
+            "invalid_version",
+        )
     assert set(DRAFTS) <= set(_ids(client, "/agents", cast.admin))
+    for headers, draft in ((cast.devuser, "order-draft"), (cast.admin, "other-draft")):
+        archived = client.delete(f"/agents/{draft}", headers=headers)
+        assert archived.status_code == 204, archived.text
 
 
 def test_archiving_withdraws_an_agent_from_the_account(
