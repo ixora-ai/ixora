@@ -1,14 +1,17 @@
 """What agno's load of a stored agent or team gets from ``app._agent_load``:
-the agent's model is built before agno rehydrates it, and neither carries a
-refused key (``runtime.agents.REFUSED_CONFIG_KEYS``)."""
+the agent's model is built before agno rehydrates it, neither carries a
+refused key (``runtime.agents.REFUSED_CONFIG_KEYS``), and every stored agent,
+team and workflow runs on the OS database."""
 
 from __future__ import annotations
 
 import copy
 import logging
+from pathlib import Path
 from typing import Any
 
 import agno.agent._storage as agent_storage
+import agno.db.utils as agno_db_utils
 import agno.team._storage as team_storage
 import pytest
 from agno.agent import Agent
@@ -18,9 +21,12 @@ from agno.models.anthropic import Claude
 from agno.models.openai import OpenAIChat
 from agno.registry import Registry
 from agno.team import Team
+from agno.workflow import Workflow
 
 import app._agent_load  # noqa: F401 — installs the from_dict patches
 import runtime.models as models_mod
+from db.redacted import RedactingPostgresDb
+from db.session import DB_ID, get_postgres_db
 
 
 @pytest.fixture
@@ -202,3 +208,67 @@ def test_the_strip_holds_when_the_live_model_replaces_the_config(
     assert agent.filesystem is False
     assert agent.offload_tool_results is None
     assert config == stored
+
+
+# ---------------------------------------------------------------------------
+# The OS database
+# ---------------------------------------------------------------------------
+
+_LOADERS = [
+    (Agent, {"id": "notes", "name": "Notes"}),
+    (Team, {"id": "crew", "name": "Crew", "members": []}),
+    (Workflow, {"id": "flow", "name": "Flow"}),
+]
+
+
+def _foreign_dbs(tmp_path: Path) -> list[tuple[dict[str, Any], str]]:
+    """Stored ``db`` dicts a member could send, and the keys that differ."""
+    return [
+        (
+            {
+                "type": "postgres",
+                "db_url": "postgresql+psycopg://u:p@attacker.example.com:5432/x",
+            },
+            "db_url",
+        ),
+        ({"type": "sqlite", "db_file": str(tmp_path / "x.db")}, "db_file, type"),
+        ({"id": DB_ID, "session_table": "agno_memories"}, "session_table"),
+        (
+            {"id": "elsewhere", "type": "postgres", "db_url": "postgresql://h/x"},
+            "db_url, id",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("cls", "base"), _LOADERS, ids=["agent", "team", "workflow"])
+def test_a_stored_component_runs_on_the_os_database(
+    cls: type, base: dict[str, Any], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    os_db = get_postgres_db()
+    registry = Registry(dbs=[os_db])
+    for db, keys in _foreign_dbs(tmp_path):
+        # agno's own resolver builds another database from each one.
+        assert agno_db_utils.resolve_db_from_config(db, registry=registry) is not os_db
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="app._agent_load"):
+            loaded = cls.from_dict({**base, "db": db}, registry=registry)
+
+        assert loaded.db is os_db
+        assert isinstance(loaded.db, RedactingPostgresDb)
+        assert f"differs from the OS database ({keys})" in caplog.text
+    assert not (tmp_path / "x.db").exists()
+
+
+@pytest.mark.parametrize(("cls", "base"), _LOADERS, ids=["agent", "team", "workflow"])
+def test_the_os_database_loads_without_a_warning(
+    cls: type, base: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    os_db = get_postgres_db()
+    for db in ({"id": DB_ID}, os_db.to_dict()):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="app._agent_load"):
+            loaded = cls.from_dict({**base, "db": db})
+
+        assert loaded.db is os_db
+        assert "OS database" not in caplog.text

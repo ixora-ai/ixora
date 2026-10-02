@@ -23,8 +23,10 @@ who applied each version, which decides whose default connection may run it
 
 The same routes refuse with 400 ``config_refused`` a body that sets a key no
 stored agent or team carries (:data:`runtime.agents.REFUSED_CONFIG_KEYS`,
-``filesystem`` among them), in the body or its config. A row stored before
-the refusal loads without them (``app._agent_load``).
+``filesystem`` among them), or a ``db`` other than the OS database
+(:func:`runtime.agents.db_divergence`), in the body or its config. A row
+stored before the refusal loads without them, on the OS database
+(``app._agent_load``).
 
 Paths match with any mount prefix (``app.multi_main`` mounts AgentOS
 instances under their own paths).
@@ -41,9 +43,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.asgi import buffered, json_object
 from app.errors import ApiError
 from db import get_postgres_db
+from db.session import DB_ID
 from runtime.agents import (
     REFUSED_CONFIG_KEYS,
     code_components,
+    db_divergence,
     is_manifest_managed,
 )
 from runtime.bindings import get_bindings_service
@@ -72,8 +76,9 @@ def forget_bindings(agent_id: str) -> None:
 
 
 def _refusal(body: bytes) -> ApiError | None:
-    """Why a component or config write is refused: it sets ``metadata.ixora``
-    or a key of :data:`REFUSED_CONFIG_KEYS`, in the body or its ``config``."""
+    """Why a component or config write is refused: it sets ``metadata.ixora``,
+    a key of :data:`REFUSED_CONFIG_KEYS`, or a ``db`` other than the OS
+    database, in the body or its ``config``."""
     request = json_object(body)
     if request is None:
         return None  # agno answers a malformed body itself
@@ -95,6 +100,22 @@ def _refusal(body: bytes) -> ApiError | None:
             "config_refused",
             f"Stored agents and teams cannot set {', '.join(refused)}; "
             f"remove {'it' if len(refused) == 1 else 'them'} from the request.",
+        )
+    differing = sorted(
+        {
+            key
+            for part in parts
+            if isinstance(db := part.get("db"), dict)
+            for key in db_divergence(db)
+        }
+    )
+    if differing:
+        return ApiError(
+            400,
+            "config_refused",
+            "Stored agents, teams and workflows run on the instance database; "
+            f"db cannot set {', '.join(differing)}. "
+            f'Send {{"id": "{DB_ID}"}} or leave db out.',
         )
     return None
 

@@ -1,6 +1,6 @@
 """Finish DB-backed agents when agno loads them: refused keys, skills, model,
-surface, author; drop refused keys from DB-backed teams; and give one agent run
-the model it picked.
+surface, author; drop refused keys from DB-backed teams; run every stored
+component on the OS database; and give one agent run the model it picked.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
 it through a late module-attribute lookup, so one rebinding covers every load
@@ -64,7 +64,16 @@ After the original builds the agent:
 A failure in the skills, toolkits, or model step is logged and never breaks
 the load.
 
-**Per-run model.** A second patch wraps the ``resolve_agent`` the agents
+**The OS database.** ``agno.agent._storage``, ``agno.team._storage`` and
+``agno.workflow.workflow`` each look up ``resolve_db_from_config`` by name at
+call time; it is rebound in all three to :func:`_os_db`, so every stored agent,
+team and workflow (and every member or step loaded through them) runs on the OS
+database. agno's own resolver would build a ``db`` the config names with its
+own ``db_url``, ``db_file`` or table names as a fresh engine, unmasked by
+``db.redacted``. A ``db`` that differs from the OS database logs a warning; the
+definition guard refuses one on write.
+
+**Per-run model.** A third patch wraps the ``resolve_agent`` the agents
 router calls. It returns a copy of the agent built for the request (a
 ``deep_copy`` of a code-defined agent, or a fresh load of a stored one). When
 the run guard set :data:`runtime.models.run_model` for this agent, the copy
@@ -132,6 +141,21 @@ def _without_refused(kind: str, data: dict[str, Any]) -> dict[str, Any]:
             ", ".join(refused),
         )
     return {key: value for key, value in data.items() if key not in refused}
+
+
+def _os_db(db_data: dict[str, Any], registry: Any = None) -> Any:
+    """agno's ``resolve_db_from_config`` for ixora: the OS database, whatever
+    the stored ``db`` names."""
+    from db.session import get_postgres_db
+    from runtime.agents import db_divergence
+
+    if differing := db_divergence(db_data):
+        logger.warning(
+            "A stored component's db differs from the OS database (%s); "
+            "it runs on the OS database.",
+            ", ".join(differing),
+        )
+    return get_postgres_db()
 
 
 def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
@@ -205,6 +229,15 @@ def _install_team() -> None:
     setattr(storage, sentinel, True)
 
 
+def _install_db() -> None:
+    import agno.agent._storage as agent_storage
+    import agno.team._storage as team_storage
+    import agno.workflow.workflow as workflow_module
+
+    for module in (agent_storage, team_storage, workflow_module):
+        module.resolve_db_from_config = _os_db  # type: ignore[attr-defined]
+
+
 def _install_run_model() -> None:
     import agno.os.routers.agents.router as agents_router
     from agno.agent import Agent
@@ -230,4 +263,5 @@ def _install_run_model() -> None:
 
 _install()
 _install_team()
+_install_db()
 _install_run_model()

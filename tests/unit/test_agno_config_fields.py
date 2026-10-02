@@ -89,5 +89,7 @@ def test_team_parameters_match_the_reviewed_snapshot() -> None:
 
 
 def test_every_refused_key_is_an_agent_or_team_parameter() -> None:
-    """A renamed parameter would leave its refusal matching nothing."""
-    assert set(REFUSED_CONFIG_KEYS) <= _parameters(Agent) | _parameters(Team)
+    """A renamed parameter would leave its refusal matching nothing. ``db`` is
+    held to the OS database (``runtime.agents.db_divergence``)."""
+    watched = {*REFUSED_CONFIG_KEYS, "db"}
+    assert watched <= _parameters(Agent) | _parameters(Team)

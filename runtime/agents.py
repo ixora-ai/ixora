@@ -55,10 +55,29 @@ AUTHOR_KEY = "ixora_applied_by"
 # ``offload_tool_results`` writes tool output through the database engine,
 # past the masking of ``db.redacted``. The definition guard refuses them on
 # write, the manifest compiler in ``options``, and agno's load drops them
-# (``app._agent_load``).
+# (``app._agent_load``). A stored ``db`` may only name the OS database
+# (:func:`db_divergence`).
 REFUSED_CONFIG_KEYS = ("filesystem", "offload_tool_results", "save_response_to_file")
 # Slot declarations: what a slot needs is guidance, not what runs.
 _NOT_SURFACE = frozenset({"ibmi_profiles"})
+
+
+def db_divergence(db_config: Mapping[str, Any]) -> list[str]:
+    """The keys on which a stored config's ``db`` differs from the OS
+    database's serialized form, sorted; empty when it names that database.
+
+    Every stored agent, team and workflow runs on the OS database. agno would
+    build a ``db`` with its own ``db_url``, ``db_file``, ``type``, schema, id
+    or table names as a fresh engine, past the masking of ``db.redacted``. The
+    definition guard refuses such a ``db`` on write, and agno's load runs the
+    component on the OS database whatever it names (``app._agent_load``).
+    """
+    expected = get_postgres_db().to_dict()
+    return sorted(
+        key
+        for key, value in db_config.items()
+        if value is not None and expected.get(key) != value
+    )
 
 
 @dataclass(frozen=True)

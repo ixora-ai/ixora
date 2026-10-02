@@ -169,6 +169,7 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 - Delete archives the agent, disables its schedules, and forgets its bindings. The id stays reserved. `ixora components restore <id>` brings the agent and its schedules back; bind it again after a restore. A delete is refused with 409 while a live team still includes the agent.
 - agno's routes that edit a definition directly (`PATCH /components/{id}`, `POST /components/{id}/configs`, `PATCH /components/{id}/configs/{version}`) answer 409 `definition_managed` for a manifest agent.
 - No stored agent or team carries `filesystem`, `offload_tool_results` or `save_response_to_file`. A stored `filesystem` or `save_response_to_file` names files on the API host or in any database schema; offloaded tool results are stored unmasked ([architecture.md](architecture.md#redaction)). `POST /components` and the routes above answer 400 `config_refused` for a body or config that sets one. A row stored earlier loads without them, and the API logs a warning naming the component.
+- Every stored agent, team and workflow runs on the instance database. A `db` in a body or config may only name it (`{"id": "agentos-db"}`, or its full serialized form): one with its own `db_url`, `db_file`, `type`, schema, id or table names answers 400 `config_refused`. agno would otherwise open that database and store the component's sessions and runs there, unmasked. A row stored earlier runs on the instance database whatever its `db` names, and the API logs a warning.
 
 ## SQL tool YAML
 

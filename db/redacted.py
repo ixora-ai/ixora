@@ -4,8 +4,9 @@ agno keeps a run's input, messages, tool calls and results, the session
 summary, and every trace span (the OpenInference ``input.value``,
 ``output.value`` and ``tool.parameters`` attributes) verbatim. Every one of
 those writes goes through this database object, whatever the run path (agents,
-teams, workflows, the job queue, MCP, A2A), so the masking lives here: the
-write methods run :func:`vault.redact.redact_value` over what they store.
+teams, workflows, the job queue, MCP, A2A) and whatever a stored component's
+``db`` names (``app._agent_load``), so the masking lives here: the write
+methods run :func:`vault.redact.redact_value` over what they store.
 
 - **Runs** are masked once they end. A pending, running or paused run is stored
   as is: the job queue reads its input back to run it, and a paused run's tool
