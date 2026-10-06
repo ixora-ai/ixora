@@ -186,7 +186,7 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 | `ixora agents apply \| diff <manifest \| dir>` | Send the definition; a new version only if it changed. Reports change classes and authority findings |
 | `ixora agents bind <agent> [slot=]<connection>… [--allow-override]` | Fill profile slots for every user and schedule; with override, people run them on their own default connection |
 | `ixora agents get \| versions \| rollback \| set-model` | Bindings, resolved model, version history |
-| `ixora agents inspect <agent> [--all \| --changed]` | Every agno setting the agent runs with, its default and where it comes from |
+| `ixora agents inspect [<agent>] [--all \| --changed]` | Every agno setting the agent runs with, its default and where it comes from |
 | `ixora agents run <agent> '<message>' [--model <provider:id>]` | Run an agent, optionally on another catalog model |
 | `ixora agents pending \| continue` | Paused runs awaiting approval, and approving them |
 | `ixora login \| logout \| whoami \| ui` | Sign in (password or one-time code), sign out, show who you are, open the UI signed in |
