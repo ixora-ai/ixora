@@ -489,7 +489,7 @@ def create_agent_os(
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
     if base_app is not None:
-        from runtime.router import CODE_AGENT_IDS
+        from runtime.router import AGENT_REGISTRY, CODE_AGENT_IDS
 
         # What this instance's GET /agents lists first, for /agents:runtime.
         setattr(
@@ -497,6 +497,8 @@ def create_agent_os(
             CODE_AGENT_IDS,
             [aid for a in agent_os.agents or [] if (aid := getattr(a, "id", None))],
         )
+        # What /agents/{id}/inspect rebuilds a stored agent with.
+        setattr(base_app.state, AGENT_REGISTRY, agent_os.registry)
     if bind_async_tools is not None:
         bind_async_tools(agent_os)
     return agent_os, deployment
