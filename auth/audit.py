@@ -9,25 +9,45 @@ that rolls back leaves no row. Recorded (``action``):
 - ``invite.issue``, ``reset.issue``, ``login.issue``: a one-time code issued;
   ``invite.redeem``, ``reset.redeem``, ``login.redeem``: one redeemed;
 - ``role.change``, ``user.disable``, ``user.enable``, ``user.remove``;
-- ``service_account.mint``, ``service_account.revoke``: through agno's routes
-  (recorded after agno answers, :mod:`auth.caller`); the accounts a disable,
-  demotion, reset or removal revokes are in that row's ``detail``;
+- ``service_account.mint``: written by ``POST /auth/service-accounts`` in the
+  mint transaction (:mod:`auth.sa_router`); ``service_account.revoke``: agno's
+  route, recorded by :mod:`auth.caller` once agno answers 2xx; the accounts a
+  disable, reset or removal revokes are in that row's ``detail``;
 - ``bootstrap.register``, ``bootstrap.revoke``: the bootstrap sign-in key.
 
 ``actor`` defaults to the request's principal; the boot records ``boot``, and
 ``python -m auth`` records :data:`CONTAINER_EXEC`. ``source_ip`` is the
 request's client address.
+
+Role and role-assignment changes are on agno's change trail instead
+(``ai.agno_authz_audit``), written by agno's role store through
+:func:`audit_sink`. The same sink writes agno's decision trail
+(``ai.agno_authz_decisions``): one ``access.allowed`` or ``access.denied`` row
+per authenticated request, written by agno's gates and by
+:mod:`auth.caller` and :mod:`auth.decisions`. :class:`IxoraAuditSink` shapes
+those rows, and :func:`prune_decisions` bounds the trail. Both trails are read
+through agno's admin-only ``GET /authz/audit`` and ``GET /authz/decisions``.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
+from dataclasses import replace
+from functools import cache
 from typing import Any
 
-from sqlalchemy import insert
-from sqlalchemy.engine import Connection
+from agno.os.authz.audit import AuditEvent, DbAuditSink
+from sqlalchemy import BigInteger, Column, MetaData, Table, Text, delete, insert, select
+from sqlalchemy.engine import Connection, Engine
 
 from auth.context import client_ip, current_principal
+from config import settings
+from db.session import get_postgres_db
 from db.tables import auth_audit
+
+logger = logging.getLogger(__name__)
 
 # The actor of an operator command run inside the API container.
 CONTAINER_EXEC = "container-exec"
@@ -60,3 +80,103 @@ def record(
             detail=detail,
         )
     )
+
+
+# agno's reason for an allowed request on a route it maps to no scope.
+_NO_SCOPES_REQUIRED = "no_scopes_required"
+
+# Rows a prune deletes per transaction, and the time between prunes.
+PRUNE_BATCH = 10_000
+PRUNE_INTERVAL_SECONDS = 24 * 3600
+
+
+def _shaped(event: AuditEvent) -> AuditEvent | None:
+    """The decision event as ixora stores it, or ``None`` to drop it; any other
+    event as it is.
+
+    - An allowed request on a route agno maps to no scope is dropped:
+      :mod:`auth.caller` records those requests itself, once each.
+    - An allowed row stores no scopes (``scopes`` NULL, ``required`` stays): the
+      member bundle on every row would dominate the table.
+    - A denied row carries its reason in the target
+      (``GET /connections (session_stale)``), which agno does not persist
+      otherwise, and ``--search`` then finds it.
+
+    The reason is consumed, so shaping an event twice changes nothing more.
+    """
+    if event.action not in ("access.allowed", "access.denied"):
+        return event
+    metadata = dict(event.metadata)
+    reason = metadata.pop("reason", None)
+    if event.action == "access.allowed":
+        if reason == _NO_SCOPES_REQUIRED:
+            return None
+        metadata["scopes"] = None
+        return replace(event, metadata=metadata)
+    target = f"{event.target} ({reason})" if reason else event.target
+    return replace(event, target=target, metadata=metadata)
+
+
+class IxoraAuditSink(DbAuditSink):
+    """agno's database audit sink, with ixora's rules for the decision trail
+    (:func:`_shaped`)."""
+
+    def record(self, event: AuditEvent) -> None:
+        if (shaped := _shaped(event)) is not None:
+            super().record(shaped)
+
+    async def arecord(self, event: AuditEvent) -> None:
+        if (shaped := _shaped(event)) is not None:
+            await super().arecord(shaped)
+
+
+@cache
+def audit_sink() -> IxoraAuditSink:
+    """The audit sink on the main database, one per process: agno's role store
+    writes its change trail through it, and agno's gates and ixora's
+    middleware write the decision trail."""
+    return IxoraAuditSink(db=get_postgres_db())
+
+
+def prune_decisions(engine: Engine) -> int:
+    """Delete the decision rows older than ``IXORA_AUDIT_RETENTION_DAYS``, in
+    batches of :data:`PRUNE_BATCH`, each in its own transaction; returns how
+    many went. agno never deletes a row, so this is the trail's only bound.
+    The change trail is kept."""
+    db = get_postgres_db()
+    decisions = Table(
+        db.authz_decisions_table_name,
+        MetaData(schema=db.db_schema),
+        Column("event_id", Text, primary_key=True),
+        Column("created_at", BigInteger),
+    )
+    days = settings.auth.audit_retention_days
+    cutoff = int(time.time()) - days * 86400
+    expired = (
+        select(decisions.c.event_id)
+        .where(decisions.c.created_at < cutoff)
+        .limit(PRUNE_BATCH)
+    )
+    total = 0
+    while True:
+        with engine.begin() as conn:
+            deleted = conn.execute(
+                delete(decisions).where(decisions.c.event_id.in_(expired))
+            ).rowcount
+        total += deleted
+        if deleted < PRUNE_BATCH:
+            break
+    if total:
+        logger.info("Pruned %d decision row(s) older than %d day(s)", total, days)
+    return total
+
+
+async def prune_decisions_daily(engine: Engine) -> None:
+    """Prune the decision trail now and then every day (a lifespan task: one
+    per process, never under the boot lock, and off the event loop)."""
+    while True:
+        try:
+            await asyncio.to_thread(prune_decisions, engine)
+        except Exception:
+            logger.exception("Pruning the decision trail failed")
+        await asyncio.sleep(PRUNE_INTERVAL_SECONDS)

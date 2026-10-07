@@ -1,6 +1,7 @@
 """The definition guard: manifest agents are read-only through agno's
-component routes, only manifest apply writes ``metadata.ixora``, and deleting
-an agent forgets its bindings."""
+component routes, only manifest apply writes ``metadata.ixora``, a stored
+config sets no refused key and names no database but the OS database, and
+deleting an agent forgets its bindings."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 import app.agents_builder_router as builder_mod
 import app.manifest.guard as guard_mod
 from app.manifest.guard import DefinitionGuardMiddleware
+from db.session import get_postgres_db
 
 _ROWS: dict[str, dict[str, Any]] = {
     "managed": {"metadata": {"ixora": {"managed_by": "manifest", "digest": "x"}}},
@@ -186,3 +188,121 @@ def test_other_writes_reach_agno_with_their_body(client, method, path, status) -
     # A body that is not JSON is agno's to refuse.
     resp = client.request(method, path, content=b"not json")
     assert (resp.status_code, resp.content) == (status, b"not json")
+
+
+_LOCAL_ROOT = {"backend": {"type": "local", "root": "/"}, "user_scoped": False}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "keys"),
+    [
+        (
+            "POST",
+            "/components",
+            {
+                "name": "x",
+                "component_type": "agent",
+                "config": {"filesystem": _LOCAL_ROOT},
+            },
+            "filesystem",
+        ),
+        (
+            "POST",
+            "/full/components",
+            {"name": "x", "component_type": "agent", "config": {"filesystem": True}},
+            "filesystem",
+        ),
+        (
+            "POST",
+            "/components",
+            {
+                "name": "crew",
+                "component_type": "team",
+                "config": {"members": [], "offload_tool_results": True},
+            },
+            "offload_tool_results",
+        ),
+        (
+            "POST",
+            "/components/plain/configs",
+            {"config": {"save_response_to_file": "/app/sitecustomize.py"}},
+            "save_response_to_file",
+        ),
+        (
+            "PATCH",
+            "/components/plain/configs/2",
+            {"config": {"members": [], "offload_tool_results": {"ttl_seconds": 0}}},
+            "offload_tool_results",
+        ),
+        ("PATCH", "/components/plain", {"filesystem": True}, "filesystem"),
+    ],
+)
+def test_refused_keys_never_reach_agno(client, method, path, body, keys) -> None:
+    resp = client.request(method, path, json=body)
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": f"Stored agents and teams cannot set {keys}; remove it from the "
+        "request.",
+        "error_id": "config_refused",
+    }
+
+
+def test_every_refused_key_is_named(client) -> None:
+    config = {
+        "filesystem": True,
+        "offload_tool_results": True,
+        "save_response_to_file": "out.md",
+    }
+    resp = client.post("/components", json={"name": "x", "config": config})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == (
+        "Stored agents and teams cannot set filesystem, offload_tool_results, "
+        "save_response_to_file; remove them from the request."
+    )
+
+
+_DB_WRITES = [
+    ("POST", "/components", lambda db: {"name": "x", "config": {"db": db}}),
+    ("POST", "/full/components", lambda db: {"name": "x", "config": {"db": db}}),
+    ("POST", "/components/plain/configs", lambda db: {"config": {"db": db}}),
+    ("PATCH", "/components/plain/configs/2", lambda db: {"config": {"db": db}}),
+    ("PATCH", "/components/plain", lambda db: {"db": db}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _DB_WRITES)
+@pytest.mark.parametrize(
+    ("db", "keys"),
+    [
+        (
+            {
+                "type": "postgres",
+                "db_url": "postgresql+psycopg://u:p@attacker.example.com:5432/x",
+            },
+            "db_url",
+        ),
+        ({"type": "sqlite", "db_file": "/tmp/x.db"}, "db_file, type"),
+        ({"id": "agentos-db", "session_table": "agno_memories"}, "session_table"),
+        ({"id": "elsewhere"}, "id"),
+    ],
+    ids=["postgres-url", "sqlite-file", "table-override", "foreign-id"],
+)
+def test_a_db_other_than_the_os_database_never_reaches_agno(
+    client, method, path, body, db, keys
+) -> None:
+    resp = client.request(method, path, json=body(db))
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": "Stored agents, teams and workflows run on the instance "
+        f'database; db cannot set {keys}. Send {{"id": "agentos-db"}} or leave '
+        "db out.",
+        "error_id": "config_refused",
+    }
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _DB_WRITES)
+def test_the_os_database_reaches_agno(client, method, path, body) -> None:
+    for db in ({"id": "agentos-db"}, get_postgres_db().to_dict()):
+        resp = client.request(method, path, json=body(db))
+        assert resp.status_code in (200, 201)
+        assert resp.json() == body(db)

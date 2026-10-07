@@ -19,14 +19,14 @@ from uuid import uuid4
 import pytest
 from agno.exceptions import ModelAuthenticationError
 from pydantic import SecretStr
-from sqlalchemy import insert, select, update
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 import providers.service as service_mod
 from agents.base import get_embedder
 from auth.principals import Principal
 from config import settings
-from db.tables import model_providers, principals, vault_audit, vault_secrets
+from db.tables import model_providers, vault_audit, vault_secrets
 from providers.errors import (
     InvalidProvider,
     ProviderFromEnvironment,
@@ -47,6 +47,7 @@ from toolkits import ssrf
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
+from tests.integration.conftest import add_principal
 
 VLLM_URL = "http://gpu.acmedev.example.com:8000/v1"
 
@@ -83,9 +84,7 @@ def probes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str | None]]
 def admin(bound_engine: Engine) -> Principal:
     person = Principal(id=uuid4(), name="admin", role="admin", is_admin=True)
     with bound_engine.begin() as tx:
-        tx.execute(
-            insert(principals).values(id=person.id, name=person.name, role="admin")
-        )
+        add_principal(tx, person.id, person.name, "admin")
     return person
 
 
@@ -264,16 +263,19 @@ def test_a_name_the_environment_holds_is_refused(
 def test_a_new_key_bumps_the_version(
     add: Callable[..., Any], service: ProvidersService, admin: Principal
 ) -> None:
-    add("openai", "sk-1")
-    assert _key(service, "openai") == "sk-1"
+    # Fresh values: the vault registers every key it stores in the process-wide
+    # mask set, and a short fixed key would mask other tests' random keys.
+    first, second = f"sk-{uuid4().hex}", f"sk-{uuid4().hex}"
+    add("openai", first)
+    assert _key(service, "openai") == first
 
-    result = service.update(admin, "openai", api_key=SecretStr("sk-2"))
+    result = service.update(admin, "openai", api_key=SecretStr(second))
     service.invalidate()
 
     assert result.credential_version == 2
     credential = service.credential("openai")
     assert credential is not None
-    assert (credential.version, _key(service, "openai")) == (2, "sk-2")
+    assert (credential.version, _key(service, "openai")) == (2, second)
 
 
 def test_a_new_url_needs_the_key_again_and_reseals_it(

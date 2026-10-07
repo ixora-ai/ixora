@@ -117,6 +117,8 @@ railway logs --service ixora --lines 100             # --build for build logs
 
 A changed Railway variable needs a new deployment (`redeploy`, `up` or the script); `restart` keeps the variables the deployment started with.
 
+Back up the database before deploying a build that moves roles into agno's role store: its first boot drops `ixora.principals.role`, so the previous image cannot boot against the migrated database. The overlap, the migration and the checks after it are in the [release note](release-notes/roles-audit-mcp.md#upgrade-a-running-instance).
+
 ## Auto-deploy from `main`
 
 Railway's GitHub trigger deploys `ixora` on every push to a branch, from the repo's `Dockerfile`, with the same variables, start command and volume. **Connect it only once v1 is on `main`**: before that, `main` builds the preview API against the v1 database.
@@ -147,8 +149,7 @@ Check the service's source before assuming a merge deployed: the trigger can be 
 | `DB_PORT`, `WAIT_FOR_DB` | `railway_up.sh` | `5432`, `True` |
 | `PORT` | `railway_up.sh` | `8000`. Railway routes the domain and health check to it; the scheduler calls the API on `127.0.0.1:8000`. |
 | `IXORA_SCHEDULER` | `railway_up.sh` | `true`: schedules fire |
-| `FORWARDED_ALLOW_IPS` | `railway_up.sh` | `*`: Railway's edge proxy is the only way in, so the rate limit trusts its client IPs |
-| `IXORA_MCP_ALLOWED_HOSTS` | `railway_up.sh` | `${{RAILWAY_PUBLIC_DOMAIN}}`: `/mcp` answers on the public domain |
+| `FORWARDED_ALLOW_IPS` | `railway_up.sh` | `*`: Railway's edge proxy is the only way in, so the rate limit trusts its client IPs, and `/mcp/server-card` publishes an `https` URL |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | `.env.railway` | Optional. A key set here makes that provider an environment provider: it wins over a stored provider, and changing it needs a redeploy. Otherwise add providers after sign-in with `ixora models providers add`, with no redeploy. |
 | `LOG_LEVEL` | `.env.railway` | `ERROR` in the template. Railway drops logs above 500 lines per second. |
 | `PARALLEL_API_KEY`, `SLACK_TOKEN`, `CORS_ORIGINS`, `IXORA_*` models | `.env.railway` | Optional; see [config.md](config.md) |

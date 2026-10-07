@@ -43,6 +43,7 @@ Stored = Callable[..., "_FakeVault"]
 @pytest.fixture
 def stored(monkeypatch: pytest.MonkeyPatch) -> Stored:
     monkeypatch.setattr(env, "get_engine", lambda: None)
+    monkeypatch.setattr(env, "ensure_authz_tables", lambda: None)
     monkeypatch.setattr(env, "ensure_ixora_tables", lambda engine: None)
 
     def _use(values: dict[str, str], **kwargs: Any) -> _FakeVault:
@@ -217,6 +218,8 @@ def test_the_tables_are_brought_up_to_date_before_the_vault_opens(
 ) -> None:
     calls: list[str] = []
     monkeypatch.setattr(env, "get_engine", lambda: None)
+    # agno's authorization tables first: the ixora sync moves roles into them.
+    monkeypatch.setattr(env, "ensure_authz_tables", lambda: calls.append("authz"))
     monkeypatch.setattr(
         env, "ensure_ixora_tables", lambda engine: calls.append("tables")
     )
@@ -227,11 +230,12 @@ def test_the_tables_are_brought_up_to_date_before_the_vault_opens(
 
     monkeypatch.setattr(env, "get_vault", _vault)
     assert env.inject_instance_secrets() == []
-    assert calls == ["tables", "vault"]
+    assert calls == ["authz", "tables", "vault"]
 
 
 def test_missing_key_file_exports_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(env, "get_engine", lambda: None)
+    monkeypatch.setattr(env, "ensure_authz_tables", lambda: None)
     monkeypatch.setattr(env, "ensure_ixora_tables", lambda engine: None)
 
     def _unavailable() -> None:

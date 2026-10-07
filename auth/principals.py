@@ -1,6 +1,8 @@
 """Principals (people), their sign-in keys, and one-time codes.
 
-A principal is a named person with a role, ``admin`` or ``member``. They own
+A principal is a named person. Their role (``admin``, ``member``, or a custom
+role) lives in agno's role store (:mod:`auth.roles`), not in this schema: every
+read joins it, and every write runs here, after ixora's guards. They own
 their sign-in keys, their stored IBM i connections and those connections'
 secrets, and the service accounts they mint (agno's table, ``user_id`` = the
 name). A principal's status is derived: ``disabled`` once ``disabled_at`` is
@@ -34,23 +36,35 @@ import logging
 import re
 import secrets
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID
-from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine, Row
 
 from app.errors import ApiError
 from auth import service_accounts as sa
 from auth.audit import BOOT, CONTAINER_EXEC, record
+from auth.context import current_principal
 from auth.passwords import check_strength, hash_password, verify_password
-from auth.scopes import ROLE_SCOPES, holds
+from auth.roles import (
+    grouping,
+    lock_roles,
+    no_role,
+    principal_role_slug,
+    role_exists,
+    role_name,
+    role_not_found,
+    role_slug,
+    role_store,
+)
 from db.engine import get_engine
 from db.tables import (
+    LOCAL_PRINCIPAL_ID,
     agent_bindings,
     connections,
     one_time_codes,
@@ -65,7 +79,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-Role = Literal["admin", "member"]
 Status = Literal["active", "invited", "disabled"]
 KeyKind = Literal["bootstrap", "cli", "browser"]
 Client = Literal["cli", "browser"]
@@ -93,17 +106,19 @@ _LAST_USED_INTERVAL = timedelta(minutes=5)
 
 @dataclass(frozen=True)
 class Principal:
-    """Who is calling: the person, their role, and the credential presented.
+    """Who is calling: the person, their role's name, and the credential
+    presented.
 
     ``is_admin`` comes from the request's scopes (they hold ``agent_os:admin``),
     not from ``role``. ``via`` names what acts for the person: ``sa:<name>`` or
-    ``__scheduler__``. ``credential_id`` is the sign-in key id (the JWT's
-    ``sid``) or the service-account id.
+    ``__scheduler__``; it is agno's ``user_id`` for the request when set.
+    ``credential_id`` is the sign-in key id (the JWT's ``sid``) or the
+    service-account id.
     """
 
     id: UUID
     name: str
-    role: Role
+    role: str
     is_admin: bool
     via: str | None = None
     credential_id: str | None = None
@@ -111,7 +126,7 @@ class Principal:
 
 # The built-in principal of IXORA_AUTH=none. Its id is fixed and its name is
 # reserved, so the caller middleware needs no lookup to act as it.
-LOCAL_PRINCIPAL = Principal(UUID(int=1), "local", "admin", is_admin=True)
+LOCAL_PRINCIPAL = Principal(LOCAL_PRINCIPAL_ID, "local", "admin", is_admin=True)
 
 # The caller of an unowned schedule's run; no database row.
 SCHEDULER_PRINCIPAL = Principal(
@@ -125,10 +140,11 @@ SCHEDULER_PRINCIPAL = Principal(
 
 @dataclass(frozen=True)
 class User:
-    """A principal as the users list shows it."""
+    """A principal as the users list shows it; ``role`` is ``None`` when they
+    hold none."""
 
     name: str
-    role: Role
+    role: str | None
     status: Status
     created_at: datetime
     activated_at: datetime | None
@@ -139,10 +155,11 @@ class User:
 
 @dataclass(frozen=True)
 class IssuedCode:
-    """A new one-time code; ``code`` is shown once and never stored."""
+    """A new one-time code; ``code`` is shown once and never stored. ``role``
+    is ``None`` only on a reset code for a user who holds no role."""
 
     name: str
-    role: Role
+    role: str | None
     purpose: Purpose
     code: str
     expires_at: datetime
@@ -153,7 +170,7 @@ class SignedIn:
     """A new sign-in key; ``key`` is shown once and never stored."""
 
     name: str
-    role: Role
+    role: str
     key: str
     key_id: UUID
     key_expires_at: datetime | None
@@ -166,7 +183,7 @@ class KeyHolder:
     """Who a sign-in key belongs to, for an access JWT."""
 
     name: str
-    role: Role
+    role: str
     key_id: UUID
 
 
@@ -191,9 +208,9 @@ class Binding:
 @dataclass(frozen=True)
 class RoleChange:
     user: User
-    # (name, token_hash) of each service account revoked: its scopes exceed
-    # the new role.
-    revoked: list[tuple[str, str]]
+    # (name, token_hash) of each service account whose stored scopes changed
+    # with the role: the caller evicts them from agno's verifier cache.
+    resynced: list[tuple[str, str]]
 
 
 @dataclass(frozen=True)
@@ -292,6 +309,28 @@ def _not_found(name: str) -> ApiError:
     return ApiError(404, "user_not_found", f"No user {name!r}")
 
 
+def _role() -> ColumnElement[str]:
+    """A principal's role slug, as ``role_slug``; select it from
+    :func:`_with_role`."""
+    return principal_role_slug(principals).label("role_slug")
+
+
+def _with_role(query: Select[Any]) -> Select[Any]:
+    """``query`` with agno's grouping table outer-joined to ``principals``, so
+    :func:`_role` reads each principal's role. A principal with two
+    assignments (only a direct database edit makes one) yields two rows: a
+    ``one_or_none()`` read then fails closed."""
+    table = grouping()
+    return query.outerjoin(table, table.c.subject == principals.c.name)
+
+
+def _actor() -> str | None:
+    """agno's ``user_id`` of the request's principal (the change trail's actor),
+    or ``None`` outside a request."""
+    principal = current_principal.get()
+    return None if principal is None else principal.via or principal.name
+
+
 def _invalid_code() -> ApiError:
     return ApiError(
         400,
@@ -371,24 +410,27 @@ def _new_code(
 
 
 def _other_active_admins(tx: Connection, principal_id: UUID) -> int:
-    """Active admins other than ``principal_id``, locked until commit so two
-    concurrent demotions cannot both pass."""
+    """Active admins other than ``principal_id`` (and ``local``). The caller
+    holds :data:`auth.roles.ROLES_LOCK_KEY`, so two concurrent demotions or
+    disables cannot both pass; the principal rows are locked too."""
     rows = tx.execute(
-        select(principals.c.id)
+        _with_role(select(principals.c.id))
         .where(
-            principals.c.role == "admin",
+            grouping().c.role == role_slug("admin"),
             principals.c.disabled_at.is_(None),
             principals.c.activated_at.is_not(None),
             principals.c.id != principal_id,
+            principals.c.id != LOCAL_PRINCIPAL_ID,
         )
-        .with_for_update()
+        .with_for_update(of=principals)
     ).all()
     return len(rows)
 
 
 def _refuse_last_admin(tx: Connection, row: Row[Any], name: str) -> None:
+    """``row`` comes from :meth:`PrincipalService._row`."""
     if (
-        row.role == "admin"
+        role_name(row.role_slug) == "admin"
         and _status(row) == "active"
         and _other_active_admins(tx, row.id) == 0
     ):
@@ -410,27 +452,29 @@ class PrincipalService:
     # ------------------------------------------------------------------
 
     def get(self, name: str) -> Principal | None:
-        """The active (not disabled) principal ``name``."""
+        """The active (not disabled) principal ``name``, when they hold a role."""
         with self._engine.connect() as conn:
             row = conn.execute(
-                select(principals.c.id, principals.c.role).where(
+                _with_role(select(principals.c.id, _role())).where(
                     principals.c.name == name, principals.c.disabled_at.is_(None)
                 )
             ).one_or_none()
-        if row is None:
+        role = None if row is None else role_name(row.role_slug)
+        if row is None or role is None:
             return None
-        return Principal(row.id, name, row.role, is_admin=row.role == "admin")
+        return Principal(row.id, name, role, is_admin=role == "admin")
 
-    def session(self, name: str, sid: str) -> tuple[UUID, Role] | None:
-        """The id and current role of ``name`` when sign-in key ``sid`` is
-        theirs and still usable (the JWT's session); ``None`` otherwise."""
+    def session(self, name: str, sid: str) -> tuple[UUID, str | None] | None:
+        """The id and current role of ``name`` (``None`` when they hold none)
+        when sign-in key ``sid`` is theirs and still usable (the JWT's
+        session); ``None`` otherwise."""
         try:
             key_id = UUID(sid)
         except (TypeError, ValueError):
             return None
         with self._engine.connect() as conn:
             row = conn.execute(
-                select(principals.c.id, principals.c.role)
+                _with_role(select(principals.c.id, _role()))
                 .join(sign_in_keys, sign_in_keys.c.principal_id == principals.c.id)
                 .where(
                     principals.c.name == name,
@@ -438,29 +482,18 @@ class PrincipalService:
                     _usable_key(_now()),
                 )
             ).one_or_none()
-        return None if row is None else (row.id, row.role)
+        return None if row is None else (row.id, role_name(row.role_slug))
 
     def service_account_owner(self, name: str) -> sa.Owner | None:
         """Service account ``name`` (unrevoked) and its owner."""
         with self._engine.connect() as conn:
             return sa.owner(conn, name)
 
-    def service_account_name_taken(self, name: str, owner_name: str) -> bool:
-        """Whether an account named ``name`` ever belonged to another owner."""
-        with self._engine.connect() as conn:
-            return sa.held_by_other(conn, name, owner_name)
-
-    def record_event(
-        self,
-        action: str,
-        *,
-        target: str | None = None,
-        credential_id: str | None = None,
-    ) -> None:
+    def record_event(self, action: str, *, credential_id: str) -> None:
         """An auth audit row, by the request's principal, for a change agno's
         own routes made (:mod:`auth.audit`)."""
         with self._engine.begin() as tx:
-            record(tx, action, target=target, credential_id=credential_id)
+            record(tx, action, credential_id=credential_id)
 
     def sign_in_key(self, key_id: UUID) -> SignInKeyInfo | None:
         with self._engine.connect() as conn:
@@ -486,15 +519,18 @@ class PrincipalService:
 
         A wrong password, an unknown or disabled user, and a user with no
         password yet are one refusal (``invalid_credentials``), and take the
-        same time.
+        same time. A user who holds no role gets ``403 no_role`` after the
+        password check, and no key.
         """
         with self._engine.connect() as conn:
             row = conn.execute(
-                select(
-                    principals.c.id,
-                    principals.c.role,
-                    principals.c.password_hash,
-                    principals.c.disabled_at,
+                _with_role(
+                    select(
+                        principals.c.id,
+                        _role(),
+                        principals.c.password_hash,
+                        principals.c.disabled_at,
+                    )
                 ).where(principals.c.name == name)
             ).one_or_none()
         stored = None if row is None or row.disabled_at else row.password_hash
@@ -502,6 +538,9 @@ class PrincipalService:
             with self._engine.begin() as tx:
                 record(tx, "sign_in.failed", target=name)
             raise ApiError(401, "invalid_credentials", "Invalid user name or password")
+        role = role_name(row.role_slug)
+        if role is None:
+            raise no_role(name)
         with self._engine.begin() as tx:
             key, key_id, expires_at = _new_key(
                 tx, row.id, client, label, lifetime=KEY_LIFETIMES[client]
@@ -515,7 +554,7 @@ class PrincipalService:
                 detail={"client": client},
             )
         logger.info("Signed in %s (%s key %s)", name, client, key[:_DISPLAY_LEN])
-        return SignedIn(name, row.role, key, key_id, expires_at)
+        return SignedIn(name, role, key, key_id, expires_at)
 
     def redeem(
         self, code: str, password: str | None, *, client: Client, label: str
@@ -526,26 +565,28 @@ class PrincipalService:
         password (a reset also revokes their sign-in keys and service
         accounts); without one the refusal (``password_required``) leaves the
         code unused. A login code needs no password, and its key is the child
-        of the key the link was issued with, which must still be usable.
+        of the key the link was issued with, which must still be usable. For a
+        user who holds no role the refusal (``no_role``) leaves the code unused
+        too.
         """
         if not is_well_formed(code, CODE_PREFIX):
             raise _invalid_code()
         now = _now()
         with self._engine.connect() as conn:
             row = conn.execute(
-                select(
-                    one_time_codes.c.id,
-                    one_time_codes.c.purpose,
-                    one_time_codes.c.used_at,
-                    one_time_codes.c.expires_at,
-                    one_time_codes.c.parent_key_id,
-                    principals.c.id.label("principal_id"),
-                    principals.c.name,
-                    principals.c.role,
-                    principals.c.disabled_at,
-                )
-                .join(principals, principals.c.id == one_time_codes.c.principal_id)
-                .where(one_time_codes.c.code_hash == hash_token(code))
+                _with_role(
+                    select(
+                        one_time_codes.c.id,
+                        one_time_codes.c.purpose,
+                        one_time_codes.c.used_at,
+                        one_time_codes.c.expires_at,
+                        one_time_codes.c.parent_key_id,
+                        principals.c.id.label("principal_id"),
+                        principals.c.name,
+                        _role(),
+                        principals.c.disabled_at,
+                    ).join(principals, principals.c.id == one_time_codes.c.principal_id)
+                ).where(one_time_codes.c.code_hash == hash_token(code))
             ).one_or_none()
         if (
             row is None
@@ -554,6 +595,9 @@ class PrincipalService:
             or row.disabled_at is not None
         ):
             raise _invalid_code()
+        role = role_name(row.role_slug)
+        if role is None:
+            raise no_role(row.name)
         password_hash = None
         if row.purpose != "login":
             if password is None:
@@ -562,7 +606,7 @@ class PrincipalService:
                     "password_required",
                     f"Choose a password for {row.name} to finish signing in",
                     name=row.name,
-                    role=row.role,
+                    role=role,
                     purpose=row.purpose,
                 )
             if weak := check_strength(password):
@@ -637,11 +681,12 @@ class PrincipalService:
                 },
             )
         logger.info("Redeemed a %s code for %s", row.purpose, row.name)
-        return SignedIn(row.name, row.role, key, key_id, expires_at, revoked)
+        return SignedIn(row.name, role, key, key_id, expires_at, revoked)
 
     def exchange(self, key: str) -> KeyHolder | None:
         """Who sign-in key ``key`` belongs to, or ``None`` when it is malformed,
-        unknown, revoked, expired, or its user is disabled.
+        unknown, revoked, expired, or its user is disabled. A user who holds no
+        role gets ``403 no_role``.
 
         Records ``last_used_at`` at most once per five minutes per key.
         """
@@ -650,14 +695,14 @@ class PrincipalService:
         now = _now()
         with self._engine.begin() as tx:
             row = tx.execute(
-                select(
-                    sign_in_keys.c.id,
-                    sign_in_keys.c.last_used_at,
-                    principals.c.name,
-                    principals.c.role,
-                )
-                .join(principals, principals.c.id == sign_in_keys.c.principal_id)
-                .where(sign_in_keys.c.token_hash == hash_token(key), _usable_key(now))
+                _with_role(
+                    select(
+                        sign_in_keys.c.id,
+                        sign_in_keys.c.last_used_at,
+                        principals.c.name,
+                        _role(),
+                    ).join(principals, principals.c.id == sign_in_keys.c.principal_id)
+                ).where(sign_in_keys.c.token_hash == hash_token(key), _usable_key(now))
             ).one_or_none()
             if row is None:
                 known = tx.execute(
@@ -670,6 +715,9 @@ class PrincipalService:
                         tx, "token.refused", target=known.name, credential_id=known.id
                     )
                 return None
+            role = role_name(row.role_slug)
+            if role is None:
+                raise no_role(row.name)
             if (
                 row.last_used_at is None
                 or now - row.last_used_at >= _LAST_USED_INTERVAL
@@ -679,7 +727,7 @@ class PrincipalService:
                     .where(sign_in_keys.c.id == row.id)
                     .values(last_used_at=now)
                 )
-        return KeyHolder(row.name, row.role, row.id)
+        return KeyHolder(row.name, role, row.id)
 
     def logout(self, key: str) -> None:
         """Revoke sign-in key ``key``; nothing happens for an unknown key."""
@@ -726,14 +774,16 @@ class PrincipalService:
             .scalar_subquery()
         )
         query = (
-            select(
-                principals.c.name,
-                principals.c.role,
-                principals.c.created_at,
-                principals.c.activated_at,
-                principals.c.disabled_at,
-                last_sign_in.label("last_sign_in_at"),
-                inviter.c.name.label("invited_by"),
+            _with_role(
+                select(
+                    principals.c.name,
+                    _role(),
+                    principals.c.created_at,
+                    principals.c.activated_at,
+                    principals.c.disabled_at,
+                    last_sign_in.label("last_sign_in_at"),
+                    inviter.c.name.label("invited_by"),
+                )
             )
             .outerjoin(inviter, inviter.c.id == principals.c.created_by)
             .where(principals.c.id != LOCAL_PRINCIPAL.id)
@@ -745,7 +795,7 @@ class PrincipalService:
         return [
             User(
                 name=row.name,
-                role=row.role,
+                role=role_name(row.role_slug),
                 status=_status(row),
                 created_at=row.created_at,
                 activated_at=row.activated_at,
@@ -766,31 +816,56 @@ class PrincipalService:
 
     @staticmethod
     def _row(tx: Connection, name: str) -> Row[Any]:
-        """``name``'s id, role, activated_at and disabled_at, locked; 404
-        when there is no such user."""
+        """``name``'s id, role slug (``role_slug``), activated_at and
+        disabled_at, the principal row locked; 404 when there is no such user.
+
+        Only the principal row is locked: Postgres refuses ``FOR UPDATE`` on
+        the nullable side of an outer join, and a lock on the grouping row
+        would block the transaction's own role write (agno's, on another
+        connection)."""
         row = tx.execute(
-            select(
-                principals.c.id,
-                principals.c.role,
-                principals.c.activated_at,
-                principals.c.disabled_at,
+            _with_role(
+                select(
+                    principals.c.id,
+                    _role(),
+                    principals.c.activated_at,
+                    principals.c.disabled_at,
+                )
             )
             .where(principals.c.name == name, principals.c.id != LOCAL_PRINCIPAL.id)
-            .with_for_update()
+            .with_for_update(of=principals)
         ).one_or_none()
         if row is None:
             raise _not_found(name)
         return row
 
     def invite(
-        self, name: str, role: Role, *, hours: int, created_by: UUID | None
+        self,
+        name: str,
+        role: str | None,
+        *,
+        hours: int,
+        created_by: UUID | None,
+        actor: str | None = None,
     ) -> IssuedCode:
-        """Create the invited user ``name`` and their invite code."""
+        """Create the invited user ``name`` holding ``role`` (default: the
+        store's default role), and their invite code. ``actor`` (default: the
+        request's) is the change trail's."""
         validate_principal_name(name)
+        store = role_store()
         with self._engine.begin() as tx:
+            lock_roles(tx)
+            if role is None:
+                role = role_name(store.default_role())
+                if role is None:
+                    raise ApiError(
+                        400, "role_required", "No default role is set. Pass a role."
+                    )
+            if not role_exists(role):
+                raise role_not_found(role)
             principal_id = tx.execute(
                 insert(principals)
-                .values(id=uuid4(), name=name, role=role, created_by=created_by)
+                .values(id=uuid4(), name=name, created_by=created_by)
                 .on_conflict_do_nothing(index_elements=[principals.c.name])
                 .returning(principals.c.id)
             ).scalar_one_or_none()
@@ -806,45 +881,43 @@ class PrincipalService:
                 tx, principal_id, "invite", timedelta(hours=hours), created_by
             )
             record(tx, "invite.issue", target=name, detail={"role": role})
+            store.set_role(name, role_slug(role), actor=actor or _actor())
         logger.info("Invited %s (%s)", name, role)
         return IssuedCode(name, role, "invite", code, expires_at)
 
-    def set_role(self, name: str, role: Role) -> RoleChange:
-        """Change ``name``'s role. A demotion to member revokes their service
-        accounts whose scopes the member role does not hold."""
+    def set_role(self, name: str, role: str, *, actor: str | None = None) -> RoleChange:
+        """Give ``name`` the existing role ``role`` and resync their service
+        accounts to it, also when the role is unchanged (a retry heals a sync
+        that failed). Refuses to demote the last active admin. ``actor``
+        (default: the request's) is the change trail's."""
         with self._engine.begin() as tx:
+            lock_roles(tx)
             row = self._row(tx, name)
+            if not role_exists(role):
+                raise role_not_found(role)
             if role != "admin":
                 _refuse_last_admin(tx, row, name)
-            tx.execute(
-                update(principals).where(principals.c.name == name).values(role=role)
-            )
-            revoked: list[tuple[str, str]] = []
-            if role != "admin":
-                exceeding = [
-                    account.id
-                    for account in sa.unrevoked(tx, name)
-                    if not all(holds(ROLE_SCOPES[role], s) for s in account.scopes)
-                ]
-                revoked = sa.revoke_owned(tx, name, ids=exceeding)
+            resynced = sa.resync(tx, owner=name, pending_owner_role=role)
             record(
                 tx,
                 "role.change",
                 target=name,
                 detail={
                     "role": role,
-                    "revoked_service_accounts": [n for n, _ in revoked],
+                    "resynced_service_accounts": [n for n, _ in resynced],
                 },
             )
-            user = self._user(tx, name)
+            user = replace(self._user(tx, name), role=role)
+            role_store().set_role(name, role_slug(role), actor=actor or _actor())
         logger.info("Set %s's role to %s", name, role)
-        return RoleChange(user, revoked)
+        return RoleChange(user, resynced)
 
     def disable(self, name: str) -> Disabled:
         """Disable ``name``: void their codes and revoke their sign-in keys and
         service accounts. What they own stays (connections, secrets); bindings
         on their connections refuse at the next tool call. Idempotent."""
         with self._engine.begin() as tx:
+            lock_roles(tx)
             row = self._row(tx, name)
             principal_id: UUID = row.id
             _refuse_last_admin(tx, row, name)
@@ -956,7 +1029,7 @@ class PrincipalService:
                 created_by,
             )
             record(tx, f"{purpose}.issue", target=name)
-        return IssuedCode(name, row.role, purpose, code, expires_at)
+        return IssuedCode(name, role_name(row.role_slug), purpose, code, expires_at)
 
     def remove(self, name: str, actor: Principal, *, dry_run: bool) -> Removal:
         """Remove ``name`` and everything stored for them (:mod:`auth.removal`);
@@ -972,20 +1045,28 @@ class PrincipalService:
     # Boot and operator recovery
     # ------------------------------------------------------------------
 
-    def recover(self, name: str, role: Role, *, hours: int) -> IssuedCode:
+    def recover(self, name: str, role: str, *, hours: int) -> IssuedCode:
         """``python -m auth invite``: create ``name`` (invited) or, when it
-        exists, set its role, enable it, and issue a fresh code."""
+        exists, set its role (resyncing their service accounts), enable it,
+        and issue a fresh code. ``role`` must exist (``ValueError``
+        otherwise). This runs in another process than the API: agno's
+        verifier there picks up re-scoped accounts within 30 seconds."""
         validate_principal_name(name)
+        store = role_store()
         with self._engine.begin() as tx:
+            lock_roles(tx)
+            if not role_exists(role):
+                roles = [r for slug in store.list_roles() if (r := role_name(slug))]
+                raise ValueError(f"no role {role!r}. Roles: {', '.join(roles)}")
             tx.execute(
                 insert(principals)
-                .values(id=uuid4(), name=name, role=role)
+                .values(id=uuid4(), name=name)
                 .on_conflict_do_nothing(index_elements=[principals.c.name])
             )
             row = tx.execute(
                 update(principals)
                 .where(principals.c.name == name)
-                .values(role=role, disabled_at=None)
+                .values(disabled_at=None)
                 .returning(principals.c.id, principals.c.activated_at)
             ).one()
             purpose: Purpose = "invite" if row.activated_at is None else "reset"
@@ -999,6 +1080,8 @@ class PrincipalService:
                 target=name,
                 detail={"role": role},
             )
+            sa.resync(tx, owner=name, pending_owner_role=role)
+            store.set_role(name, role_slug(role), actor=CONTAINER_EXEC)
         logger.info("Issued an operator %s code for %s (%s)", purpose, name, role)
         return IssuedCode(name, role, purpose, code, expires_at)
 
@@ -1019,9 +1102,9 @@ class PrincipalService:
         )
         with self._engine.connect() as conn:
             row = conn.execute(
-                select(principals.c.id)
+                _with_role(select(principals.c.id))
                 .where(
-                    principals.c.role == "admin",
+                    grouping().c.role == role_slug("admin"),
                     principals.c.disabled_at.is_(None),
                     principals.c.id != LOCAL_PRINCIPAL.id,
                     or_(
@@ -1036,15 +1119,11 @@ class PrincipalService:
 
     def ensure_local_principal(self) -> Principal:
         """Create, or enable, the ``local`` admin that IXORA_AUTH=none runs every
-        request as."""
+        request as. It holds no role in the store: its role reads as admin."""
         with self._engine.begin() as tx:
             tx.execute(
                 insert(principals)
-                .values(
-                    id=LOCAL_PRINCIPAL.id,
-                    name=LOCAL_PRINCIPAL.name,
-                    role=LOCAL_PRINCIPAL.role,
-                )
+                .values(id=LOCAL_PRINCIPAL.id, name=LOCAL_PRINCIPAL.name)
                 .on_conflict_do_update(
                     index_elements=[principals.c.id], set_={"disabled_at": None}
                 )
@@ -1112,8 +1191,13 @@ class PrincipalService:
         A hash that names a key someone signed in for (``ixora login`` on a
         stack instance stores that key where the bootstrap key was) changes
         nothing: that key is not a bootstrap key, and the bootstrap key stays.
+
+        A newly created ``admin`` gets the admin role; an existing ``admin``
+        must hold it already.
         """
+        created = False
         with self._engine.begin() as tx:
+            lock_roles(tx)
             registered = tx.execute(
                 select(sign_in_keys.c.kind).where(
                     sign_in_keys.c.token_hash == key_sha256
@@ -1127,17 +1211,24 @@ class PrincipalService:
                 )
                 return
             if not registered:
-                tx.execute(
-                    insert(principals)
-                    .values(id=uuid4(), name=BOOTSTRAP_ADMIN, role="admin")
-                    .on_conflict_do_nothing(index_elements=[principals.c.name])
+                created = (
+                    tx.execute(
+                        insert(principals)
+                        .values(id=uuid4(), name=BOOTSTRAP_ADMIN)
+                        .on_conflict_do_nothing(index_elements=[principals.c.name])
+                        .returning(principals.c.id)
+                    ).scalar_one_or_none()
+                    is not None
                 )
                 admin = tx.execute(
-                    select(
-                        principals.c.id, principals.c.role, principals.c.disabled_at
+                    _with_role(
+                        select(principals.c.id, _role(), principals.c.disabled_at)
                     ).where(principals.c.name == BOOTSTRAP_ADMIN)
                 ).one()
-                if admin.role != "admin" or admin.disabled_at is not None:
+                if not created and (
+                    role_name(admin.role_slug) != "admin"
+                    or admin.disabled_at is not None
+                ):
                     raise ValueError(
                         f"User {BOOTSTRAP_ADMIN!r} is not an enabled admin; the "
                         "bootstrap sign-in key cannot be registered for it"
@@ -1199,6 +1290,8 @@ class PrincipalService:
                     target=BOOTSTRAP_ADMIN,
                     credential_id=revoked_id,
                 )
+            if created:
+                role_store().set_role(BOOTSTRAP_ADMIN, role_slug("admin"), actor=BOOT)
         if not registered:
             logger.info("Registered the bootstrap sign-in key for %s", BOOTSTRAP_ADMIN)
         if revoked:

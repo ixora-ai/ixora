@@ -1,19 +1,30 @@
-"""Finish DB-backed agents when agno loads them: skills, model, surface, author;
-and give one agent run the model it picked.
+"""Finish DB-backed agents when agno loads them: refused keys, skills, model,
+surface, author; drop refused keys from DB-backed teams; run every stored
+component on the OS database; and give one agent run the model it picked.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
 it through a late module-attribute lookup, so one rebinding covers every load
-path (the agents router, team member rehydration, Studio, listings).
+path (the agents router, team member rehydration, Studio, listings). A second
+wraps ``agno.team._storage.from_dict`` the same way for ``Team.from_dict``
+(the teams router, nested teams, workflow steps).
 
-- **Model.** Before the original runs, the config's model is replaced by the
-  live model it runs with (:func:`runtime.models.stored_model`), and agno
-  keeps a model instance as it is. A manifest agent runs the model D8
-  resolves — override, else its manifest's preference when the catalog holds
-  it, else the instance default — not the one frozen into its config at apply
-  time; the first of those that builds wins. Another stored config whose model
-  names a model provider, an ``IXORA_ENDPOINTS`` name, or a name agno does not
-  know is built through ixora's resolver, so it gets its URL and key without
-  agno's registry; other agno providers stay with agno.
+Before the original runs:
+
+- **Refused keys.** A copy of the config without the keys of
+  :data:`runtime.agents.REFUSED_CONFIG_KEYS` (``filesystem`` among them) goes
+  to agno, with a warning naming the component, for agents and teams alike.
+  The write routes refuse those keys (``app.manifest.guard``,
+  ``app.manifest.compile``); this covers a row stored before the refusal, or
+  by any other path. The caller's dict is never changed.
+- **Model.** The config's model is replaced by the live model it runs with
+  (:func:`runtime.models.stored_model`), and agno keeps a model instance as
+  it is. A manifest agent runs the model D8 resolves — override, else its
+  manifest's preference when the catalog holds it, else the instance
+  default — not the one frozen into its config at apply time; the first of
+  those that builds wins. Another stored config whose model names a model
+  provider, an ``IXORA_ENDPOINTS`` name, or a name agno does not know is built
+  through ixora's resolver, so it gets its URL and key without agno's
+  registry; other agno providers stay with agno.
 
 After the original builds the agent:
 
@@ -53,7 +64,16 @@ After the original builds the agent:
 A failure in the skills, toolkits, or model step is logged and never breaks
 the load.
 
-**Per-run model.** A second patch wraps the ``resolve_agent`` the agents
+**The OS database.** ``agno.agent._storage``, ``agno.team._storage`` and
+``agno.workflow.workflow`` each look up ``resolve_db_from_config`` by name at
+call time; it is rebound in all three to :func:`_os_db`, so every stored agent,
+team and workflow (and every member or step loaded through them) runs on the OS
+database. agno's own resolver would build a ``db`` the config names with its
+own ``db_url``, ``db_file`` or table names as a fresh engine, unmasked by
+``db.redacted``. A ``db`` that differs from the OS database logs a warning; the
+definition guard refuses one on write.
+
+**Per-run model.** A third patch wraps the ``resolve_agent`` the agents
 router calls. It returns a copy of the agent built for the request (a
 ``deep_copy`` of a code-defined agent, or a fresh load of a stored one). When
 the run guard set :data:`runtime.models.run_model` for this agent, the copy
@@ -63,6 +83,7 @@ memory manager, which ``deep_copy`` shares with the shared agent.
 
 from __future__ import annotations
 
+import functools
 import logging
 from typing import Any
 
@@ -107,6 +128,36 @@ def _attach_toolkits(agent: Any, data: dict[str, Any]) -> None:
         logger.exception("Could not attach toolkits to agent %r", data.get("name"))
 
 
+def _without_refused(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A copy of ``data`` without the keys no stored component carries."""
+    from runtime.agents import REFUSED_CONFIG_KEYS
+
+    refused = [key for key in REFUSED_CONFIG_KEYS if key in data]
+    if refused:
+        logger.warning(
+            "Stored %s %r sets refused keys (%s); it loads without them.",
+            kind,
+            data.get("id") or data.get("name"),
+            ", ".join(refused),
+        )
+    return {key: value for key, value in data.items() if key not in refused}
+
+
+def _os_db(db_data: dict[str, Any], registry: Any = None) -> Any:
+    """agno's ``resolve_db_from_config`` for ixora: the OS database, whatever
+    the stored ``db`` names."""
+    from db.session import get_postgres_db
+    from runtime.agents import db_divergence
+
+    if differing := db_divergence(db_data):
+        logger.warning(
+            "A stored component's db differs from the OS database (%s); "
+            "it runs on the OS database.",
+            ", ".join(differing),
+        )
+    return get_postgres_db()
+
+
 def _with_live_model(data: dict[str, Any]) -> dict[str, Any]:
     """``data`` with its model replaced by the live model it runs with, or
     ``data`` itself when agno keeps the stored model or the build fails."""
@@ -129,6 +180,7 @@ def _install() -> None:
 
     original = storage.from_dict
 
+    @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from runtime.agents import (
             AUTHOR_KEY,
@@ -139,7 +191,8 @@ def _install() -> None:
 
         surface = definition_surface(data or {})
         author = ixora_metadata(data or {}).get("applied_by")
-        agent = original(cls, _with_live_model(data), *args, **kwargs)
+        config = _with_live_model(_without_refused("agent", data))
+        agent = original(cls, config, *args, **kwargs)
         _attach_skills(agent, data)
         _attach_toolkits(agent, data)
         dependencies = {
@@ -157,6 +210,32 @@ def _install() -> None:
 
     storage.from_dict = _patched  # type: ignore[assignment]
     setattr(storage, sentinel, True)
+
+
+def _install_team() -> None:
+    import agno.team._storage as storage
+
+    sentinel = "_ixora_team_load_patched"
+    if getattr(storage, sentinel, False):
+        return
+
+    original = storage.from_dict
+
+    @functools.wraps(original)
+    def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        return original(cls, _without_refused("team", data), *args, **kwargs)
+
+    storage.from_dict = _patched  # type: ignore[assignment]
+    setattr(storage, sentinel, True)
+
+
+def _install_db() -> None:
+    import agno.agent._storage as agent_storage
+    import agno.team._storage as team_storage
+    import agno.workflow.workflow as workflow_module
+
+    for module in (agent_storage, team_storage, workflow_module):
+        module.resolve_db_from_config = _os_db  # type: ignore[attr-defined]
 
 
 def _install_run_model() -> None:
@@ -183,4 +262,6 @@ def _install_run_model() -> None:
 
 
 _install()
+_install_team()
+_install_db()
 _install_run_model()

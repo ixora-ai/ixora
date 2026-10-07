@@ -7,7 +7,9 @@ The two builder routes agno's native ``/components`` surface does not cover:
 - ``DELETE /agents/{id}`` — archive a DB-backed agent (agno disables every
   schedule aimed at it in the same transaction) and forget its bindings, so
   the connections they held can be removed. Only its owner or an admin may
-  (:func:`runtime.agents.require_owner`, 403 ``not_agent_owner``).
+  (:func:`runtime.agents.require_owner`, 403 ``not_agent_owner``). The agent
+  is read as agno's routes read it (its catalog rule: own, unowned, or
+  published), so another caller's draft is 404 ``agent_not_found``.
 - ``GET /toolsets`` / ``GET /toolsets/{name}`` — the curated IBM i toolset
   catalog manifests validate against; one toolset carries each tool's SQL
   ``statement``, so choosing a toolset over a custom tool rests on the SQL.
@@ -38,11 +40,15 @@ logger = logging.getLogger(__name__)
 agents_builder_router = APIRouter(tags=["agents-builder"])
 
 
+def _agent_not_found(component_id: str) -> ApiError:
+    return ApiError(404, "agent_not_found", f"Agent '{component_id}' not found")
+
+
 def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     db = get_postgres_db()
-    existing = db.get_component(component_id)
+    existing = db.get_component(component_id, user_id=scoped_user_id)
     if existing is None:
-        raise HTTPException(status_code=404, detail=f"Agent '{component_id}' not found")
+        raise _agent_not_found(component_id)
     try:
         require_owner(component_id, existing.get("user_id"), scoped_user_id)
     except NotAgentOwner as exc:
@@ -61,7 +67,7 @@ def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
         # A live team still pins this agent; agno's own delete route answers 409.
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not archived:
-        raise HTTPException(status_code=404, detail=f"Agent '{component_id}' not found")
+        raise _agent_not_found(component_id)
     logger.info("Archived agent '%s'", component_id)
     forget_bindings(component_id)
 

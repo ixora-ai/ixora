@@ -17,6 +17,7 @@ from agno.run.agent import RunInput, RunOutput
 from agno.run.base import RunStatus
 from agno.session.agent import AgentSession
 from agno.session.summary import SessionSummary
+from agno.session.workflow import WorkflowSession
 from agno.tracing.schemas import Span
 
 from db.redacted import RedactingPostgresDb
@@ -134,6 +135,23 @@ def test_sessions_are_masked(db: RedactingPostgresDb, calls: Calls) -> None:
     assert session.session_data == {"session_state": {"last": CL}}
 
 
+def test_workflow_sessions_are_masked(db: RedactingPostgresDb, calls: Calls) -> None:
+    """A workflow session has no summary."""
+    session = WorkflowSession(
+        session_id="w1",
+        workflow_id="order-flow",
+        session_data={"session_state": {"last": CL}},
+        metadata={"note": SQL},
+    )
+
+    db.upsert_session(session=session)
+
+    stored = calls["upsert_session"][0]
+    assert isinstance(stored, WorkflowSession)
+    assert stored.workflow_id == "order-flow"
+    assert _clean(stored)
+
+
 def test_spans_and_tool_results_are_masked(
     db: RedactingPostgresDb, calls: Calls
 ) -> None:
@@ -155,7 +173,25 @@ def test_spans_and_tool_results_are_masked(
 
     db.create_span(span)
     db.create_spans([span])
-    db.upsert_tool_result({"result_id": "x", "result": CL})
+    db.upsert_tool_result(
+        {
+            "result_id": "x",
+            "namespace": "tool-results/s1",
+            "path": "results/r1/x.txt",
+            "session_id": "s1",
+            "run_id": "r1",
+            "tool_call_id": "c1",
+            "tool_name": "run_cl",
+            "args_hash": "0" * 64,
+            "content_type": "text",
+            "size_bytes": len(CL),
+            "line_count": 1,
+            "preview": CL,
+            "user_id": "devuser",
+            "created_at": 0,
+            "expires_at": None,
+        }
+    )
 
     assert _clean(calls["create_span"][0])
     assert _clean(calls["create_spans"][0])

@@ -1,8 +1,8 @@
 # Operating access
 
-Procedures for the access work done on a running instance: the first admin, people, machines, IBM i connections and bindings, lockout and offboarding. Each procedure names the CLI command, the route it calls and what it changes. For the model behind them (principals, roles, credentials, the request lifecycle), see [authentication.md](authentication.md). The rules behind the connection steps are in [connections.md](connections.md). Auth refusal ids are listed in [auth/README.md → Refusals](../../auth/README.md#refusals); connection, runtime and vault ids in [reference.md → Error ids](reference.md#error-ids).
+Procedures for the access work done on a running instance: the first admin, people, roles, machines, MCP clients, IBM i connections and bindings, the audit trail, lockout and offboarding. Each procedure names the CLI command, the route it calls and what it changes. For the model behind them (principals, roles, credentials, the request lifecycle), see [authentication.md](authentication.md). The rules behind the connection steps are in [connections.md](connections.md). Auth refusal ids are listed in [auth/README.md → Refusals](../../auth/README.md#refusals); connection, runtime and vault ids in [reference.md → Error ids](reference.md#error-ids).
 
-Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Connections are per person: members and admins add and manage their own.
+Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Role writes need an admin signed in as a person (a service account gets `403 people_only`). The audit trail needs the admin role: an admin, or a service account holding the `admin` role. Connections are per person: members and admins add and manage their own.
 
 ## Get the first admin
 
@@ -22,7 +22,7 @@ The stack's `admin` has no password. The CLI exchanges the bootstrap key for acc
    docker compose exec agentos-api python -m auth invite admin --role admin
    ```
 
-   `--role` is required (`admin` or `member`). `--expires-in-hours` takes 1 to 720 and defaults to 72.
+   `--role` is required and names an existing role (`admin`, `member`, or one an admin created). `--expires-in-hours` takes 1 to 720 and defaults to 72.
 2. Redeem the code from your workstation. Register the instance and sign in in one step:
 
    ```bash
@@ -81,7 +81,7 @@ The per-command reference is `docs/runtime/access.md` in the ixora-cli repo.
    ixora users invite devuser --role member
    ```
 
-   This calls `POST /auth/users` and prints a one-time invite code on stdout. `--role` defaults to `member`. `--expires-in-hours` takes 1 to 720 and defaults to 72. A taken name is refused with `409 user_exists`.
+   This calls `POST /auth/users` and prints a one-time invite code on stdout. `--role` takes any existing role and defaults to the default role (`member` until an admin changes it with `ixora roles edit <role> --default`). `--expires-in-hours` takes 1 to 720 and defaults to 72. A taken name is refused with `409 user_exists`.
 2. Send the code and the API URL over a private channel.
 3. The person redeems it and sets a password (12 to 1024 characters):
 
@@ -146,11 +146,36 @@ ixora users role devuser admin
 ixora users role devuser member
 ```
 
-This calls `PATCH /auth/users/{name}`.
+This calls `PATCH /auth/users/{name}`, which takes any existing role and writes it to agno's role store.
 
-- A demotion to `member` revokes the user's service accounts that carry a scope the member role lacks. Their token hashes are evicted from agno's verifier cache on the instance that handled the request.
+- The response names the user's service accounts that were re-scoped to the new role. A role change revokes none: an account's scopes narrow to what the new role grants, and widen again when the role does.
 - The user's next request with an access JWT issued under the old role gets `401 session_stale`. The CLI exchanges its sign-in key for a new JWT and retries once.
 - The last active admin cannot be demoted (`409 last_admin`). Promote another user first.
+
+## Manage roles
+
+A role is a named list of allow-only scopes, held in agno's role store. Each person and each service account holds one. Only an admin signed in as a person writes roles; a service account gets `403 people_only`, an admin-role one included. An edit applies to every holder on their next request.
+
+```bash
+ixora roles list                                # roles, holders and which ones you can grant
+ixora roles show ops
+ixora roles scopes --role ops                   # the scope matrix, marked for one role
+ixora roles create ops --scope agents:read --scope agents:run --description 'Runs agents'
+ixora roles edit ops --add sessions:read --remove agents:run
+ixora roles edit member --default               # the role an invite gets without --role
+ixora roles delete ops
+ixora roles reset member
+```
+
+These call `GET /auth/roles`, `POST /auth/roles`, `PATCH /auth/roles/{name}`, `DELETE /auth/roles/{name}` and `POST /auth/roles/{name}:reset`.
+
+- A scope is `<resource>:<action>` (a cell of `ixora roles scopes`) or `<agents|teams|workflows>:<id>:<action>` for one agent, team or workflow. A role needs at least one.
+- `agent_os:admin`, `users:write`, `users:delete`, `config:write`, `vault:write` and `vault:delete` cannot be put in a role (`400 scope_reserved`). Only the `admin` role holds them, through `agent_os:admin`.
+- Two roles are shipped. `admin` is locked (`409 role_locked`). `member` is editable and is the default for invites.
+- A scopes edit re-scopes the service accounts that hold the role or whose owner holds it, narrower or wider, and the response names them. `roles edit` asks before it adds a privileged scope (write, delete or `service_accounts`) to a role that service accounts hold; `--yes` skips the prompt.
+- A role cannot be deleted while it is the default (`409 role_default`) or while a person or an unrevoked service account holds it (`409 role_in_use`, which lists them; an expired account still holds its role). Move the holders first: `ixora users role <user> <role>`, `ixora sa role <account> <role>`, or revoke an account with `ixora sa revoke <account>`. An expired account can only be revoked.
+- `roles reset member` restores the shipped scopes and re-creates a deleted `member`. `roles reset admin` repairs the admin role. A release that adds scopes to a shipped role adds only those scopes at the next start; a scope an admin removed stays removed.
+- Every role and assignment change is on the change trail with its actor: [Read the audit trail](#read-the-audit-trail).
 
 ## Reset a password or reissue an invite
 
@@ -162,39 +187,81 @@ This calls `POST /auth/users/{name}:reset`.
 
 - A user who never signed in gets a new invite code (72 hours by default).
 - Any other user gets a reset code (24 hours by default).
-- The user redeems either with `ixora login --invite <code>` and sets a new password. Redeeming a reset code revokes all of the user's sign-in keys.
+- The user redeems either with `ixora login --invite <code>` and sets a new password. Redeeming a reset code revokes all of the user's sign-in keys and service accounts.
 - A disabled user is refused with `409 user_disabled`. Run `ixora users enable devuser` first.
 
 ## Service accounts for CI and products
 
-A service account is a machine identity with its own token. A person mints it with scopes they hold.
+A service account is a machine identity with its own token. It holds one role. A person mints it with a role their own role covers.
 
-1. List the scopes you can grant:
+1. Pick a role. List the roles you can give an account (`GRANTABLE`):
 
    ```bash
-   ixora sa scopes
+   ixora roles list
    ```
 
-   This reads `GET /auth/scopes`.
+   This reads `GET /auth/roles`. For one agent only, an admin creates a role once:
+
+   ```bash
+   ixora roles create orders-portal --scope agents:read --scope agents:order-status:run
+   ```
+
+   This calls `POST /auth/roles`. Per-resource scopes take the form `agents:<id>:run`.
 2. Create the account:
 
    ```bash
-   ixora sa create ci-runner --scope agents:read --scope agents:order-status:run
+   ixora sa create ci-runner --role orders-portal
    ```
 
-   This calls `POST /service-accounts`. The token lasts 90 days by default. Set `--expires-in-days` (1 to 3650) or `--never-expires`. Write, delete, `service_accounts` and `agent_os:admin` scopes are privileged and need `--allow-privileged`. Per-resource scopes take the form `agents:<id>:run`.
+   This calls `POST /auth/service-accounts`. The token lasts 90 days by default. Set `--expires-in-days` (1 to 3650; a member's at most 90) or `--never-expires` (admins only). A role with write, delete, `service_accounts` or `agent_os:admin` scopes is privileged and needs `--allow-privileged`.
 3. Store the `agno_pat_…` token in the CI secret store. It is shown once. Pass it with `ixora --key <token> …` or as `Authorization: Bearer <token>` on HTTP calls.
-4. Replace the token with `ixora sa rotate ci-runner`. Retire the account with `ixora sa revoke ci-runner`.
+4. Replace the token with `ixora sa rotate ci-runner`. Retire the account with `ixora sa revoke ci-runner`. Give it another role with `ixora sa role ci-runner <role>`.
 
 Rules:
 
-- Only people mint. A service account or a scheduled run gets `403 people_only`.
-- A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`.
-- On every request, the owner must be enabled (`401 service_account_owner_disabled`) and the owner's role must still hold every scope the account carries (`401 service_account_exceeds_owner`).
+- Only people mint and set roles. A service account or a scheduled run gets `403 people_only`. agno's own `POST /service-accounts` is refused (`403 service_account_mint_moved`).
+- The role must exist, and your role must hold every scope of it: otherwise it is `404 role_not_found`, as for a role `ixora roles list` does not show you. An admin setting the role of another person's account gets `403 role_exceeds_owner` with the scopes that person's role lacks.
+- The account stores the scopes both its role and its owner's role grant. When an admin edits the role, or changes the owner's role, the account's scopes follow at once, narrower or wider: the response lists the re-scoped accounts. Nothing is revoked; an owner demoted below the account's role leaves it clamped (`ixora sa list` shows `(clamped)`), and promoting the owner back restores it.
+- A name stays with its first owner, including after revocation. Another owner gets `409 service_account_name_taken`; your own active account of that name gives `409 service_account_exists`.
+- On every request, the owner must be enabled (`401 service_account_owner_disabled`) and hold a role (`403 no_role`), and the owner's role and the account's role must still grant every scope the account stores (`401 service_account_exceeds_role`).
+- An account minted before roles shows no role. It keeps its scopes until its owner's role no longer grants one of them; then it is refused until you bind it: `ixora sa role <name> <role>`. `ixora sa rotate` needs that first.
 - The account runs as `sa:<name>`, with its own sessions, memories and traces. On IBM i it acts for its owner: the agent's bindings, or the owner's default connection for agents the owner applied or code-defined agents.
-- Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`).
-- `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, scopes and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
+- The account reads and runs the published agents, teams and workflows its role allows, its owner's included. It changes only the components it created. Its owner's drafts stay the owner's.
+- Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`), or when the account no longer holds the route's scopes (`403 schedule_owner_denied`).
+- `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, role and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
 - A revocation takes effect on the next request on every instance (`401 invalid_token`). The one exception, `ixora sa rotate` under `app.multi_main`, is in [security-model.md → Known limits](security-model.md#known-limits).
+
+## Connect an MCP client
+
+Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight built-in tools (`get_agentos_config`, `run_agent`, `run_team`, `run_workflow`, `continue_run`, `cancel_run`, `get_sessions`, `get_session_runs`) and four async tools (`run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`). The server is named `ixora`, or `ixora-<name>` for an instance with another name, and sends instructions to the client. A client authenticates with a service-account token, so it holds a role.
+
+1. An admin creates a narrow role once. `member` holds far more than a client needs.
+
+   ```bash
+   ixora roles create mcp-client \
+     --scope config:read --scope agents:read --scope agents:run \
+     --scope teams:read --scope teams:run \
+     --scope workflows:read --scope workflows:run --scope sessions:read
+   ```
+
+   `get_agentos_config` lists only the agents, teams and workflows the role can read, so each kind the client runs needs its `:read` scope as well as `:run`.
+
+2. Anyone whose role holds those scopes connects a client:
+
+   ```bash
+   ixora mcp add claude-code --role mcp-client
+   ```
+
+   `<client>` is `claude-code`, `bob`, `langflow` or `generic`.
+
+- `mcp add` mints a service account (`mcp-<client>-<you>` unless `--name` is given) through `POST /auth/service-accounts` and prints the client's configuration on stdout, with the token inline. The token is shown once. Lifetime is as for any account: 90 days by default.
+- A role that holds `agent_os:admin` is refused: the configuration would hold a standing admin credential.
+- Each tool needs the scope of the REST route it stands for (`agents:run` for `run_agent`, and so on), within the account's role. IBM i tools run on the connection bound to the agent, else on the owner's default connection.
+- Rotate or revoke the account like any other: `ixora sa rotate <name>`, `ixora sa revoke <name>`.
+- `GET <api-url>/mcp/server-card` is public. Its `title` is the server name, and its `remotes[0].url` should be the public `https` URL. Behind a proxy, uvicorn must trust the proxy's `X-Forwarded-Proto` (`FORWARDED_ALLOW_IPS`) or the card shows `http`.
+- A tool call shows in the decision trail as a `POST /mcp` row and a row for the REST route the tool stands for.
+
+Per-command reference: `docs/runtime/mcp.md` in the ixora-cli repo.
 
 ## Disable and enable
 
@@ -268,6 +335,26 @@ After the removal commits, the API evicts the removed service-account tokens fro
 
 The name is free for a new invite.
 
+## Read the audit trail
+
+Admins read agno's two audit trails with the CLI:
+
+```bash
+ixora audit --limit 20                       # who changed which role or assignment
+ixora audit --search devuser                 # changes that name devuser, or that devuser made
+ixora audit decisions --since 10m            # every request in the last 10 minutes
+ixora audit decisions --search insufficient_scope
+ixora audit decisions --search sa:ci         # one service account's requests
+```
+
+- `ixora audit` and `ixora audit changes` list the change trail: the actor, the action (`role.set_scopes`, `user.assigned`, `service_account.assigned`, …), the role or person, and the change. The migration and the boot show as actors `migration` and `boot`; `python -m auth` shows as `container-exec`.
+- `ixora audit decisions` lists the decision trail: one row for each authenticated request, with the actor, `access.allowed` or `access.denied`, the route (a denial adds its reason, such as `(session_stale)` or `(insufficient_scope)`) and a token reference. A JWT's reference is its `jti`: its first 36 characters are the sign-in key id in `ixora.auth_audit.credential_id`, so a row leads back to the sign-in. An MCP tool call shows as a `POST /mcp` row and a row for the REST route the tool stands for.
+- Each run makes one request for one page, newest first. `--limit` is the page size (1 to 1000, default 20) and `--page` the page. `--search` is a substring of the actor, action or target. `--since` takes `30m`, `24h`, `7d` or an ISO date or time and drops older rows from the page; the API has no date filter, so when the whole page is newer, stderr names the next `--page`.
+- A member, or a service account holding a member role, gets `403`: the trails are admin-only. The routes behind them are `GET /authz/audit` and `GET /authz/decisions`.
+- Reading the decision trail writes a row for each read.
+
+The change trail is kept. The decision trail keeps `IXORA_AUDIT_RETENTION_DAYS` days (default 30): the API deletes older rows when it starts and then every 24 hours. Set the variable in the API's environment (the `.env` of a compose stack, `api.env` in the OpenShift chart) and restart. At roughly 200 bytes a row, an MCP client polling once a second adds about 50 MB a day, so lower the retention on a busy instance. The tables are `ai.agno_authz_audit` and `ai.agno_authz_decisions`, in the database a backup already covers. Details: [auth/README.md → Audit trail](../../auth/README.md#audit-trail).
+
 ## Recover from lockout
 
 When no admin can sign in, run this in the API container:
@@ -295,7 +382,7 @@ Set `IXORA_AUTH=none` in the repo's `.env` and restart `agentos-api`. Every requ
 What stops working, with `409 auth_disabled`:
 
 - `/auth/login`, `/auth/token`, `/auth/logout`, `/auth/login-links`: `ixora login` and `ixora logout`. `ixora ui` opens the UI without a login link.
-- `/auth/users` and `/auth/users/*`: every `ixora users` command.
-- `POST` and `DELETE` on `/service-accounts*`: `ixora sa create`, `revoke` and `rotate`.
+- `/auth/users*`, `/auth/roles*` and `/auth/service-accounts*`: every `ixora users`, `ixora roles` and `ixora sa` command except `sa revoke`.
+- `DELETE /service-accounts*`: `ixora sa revoke` and `rotate`.
 
 Scheduled runs under `none` use bindings only, never a default connection. The name `local` is reserved and cannot be invited.

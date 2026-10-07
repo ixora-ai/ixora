@@ -14,10 +14,11 @@ import app._startup as _startup  # noqa: F401  # Early-boot patches and log conf
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app._boot import boot
 from app.cors import add_cors, restore_cors
-from app.factory import create_agent_os, ixora_base_app
+from app.factory import create_agent_os, ixora_base_app, ungate_disabled_paths
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
 from auth.caller import CallerMiddleware
+from auth.decisions import UnreachedRecorder
 from config import settings
 from knowledge.guard import KnowledgeUrlGuardMiddleware
 from runtime.guard import RunGuardMiddleware
@@ -34,7 +35,8 @@ boot()
 base_app = ixora_base_app()
 
 # Starlette LIFO: the last middleware added runs first. get_app() then adds
-# agno's own outside these, so the order, outermost first, is: MCP routing →
+# agno's own outside these, and the unreached-decision recorder goes outside
+# those, so the order, outermost first, is: unreached recorder → MCP routing →
 # trailing slash → agno auth (credential, agno's route scopes) → CORS → caller
 # (principal, ixora's route scopes) → knowledge URL guard → definition guard →
 # run guard → gzip (ixora_base_app) → routes.
@@ -64,8 +66,14 @@ agent_os, _deployment = create_agent_os(
 )
 
 app = agent_os.get_app()
+# agno's gate asks no scope on /filesystem: the caller middleware refuses every
+# caller there alike.
+ungate_disabled_paths(app)
 # The knowledge bases agno serves, for the knowledge URL guard.
 app.state.knowledge = agent_os.knowledge_instances
+# Outside agno's auth: records the refusals it answers for service accounts
+# and the scheduler (auth.decisions).
+app.add_middleware(UnreachedRecorder)
 
 # get_app() rebuilt the CORS middleware: put wildcard (dropped) or none mode's
 # loopback origins (merged with agno's) back.

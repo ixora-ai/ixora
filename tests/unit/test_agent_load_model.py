@@ -1,16 +1,32 @@
-"""A stored agent's model is built before agno rehydrates it (``app._agent_load``)."""
+"""What agno's load of a stored agent or team gets from ``app._agent_load``:
+the agent's model is built before agno rehydrates it, neither carries a
+refused key (``runtime.agents.REFUSED_CONFIG_KEYS``), and every stored agent,
+team and workflow runs on the OS database."""
 
 from __future__ import annotations
 
+import copy
+import logging
+from pathlib import Path
 from typing import Any
 
+import agno.agent._storage as agent_storage
+import agno.db.utils as agno_db_utils
+import agno.team._storage as team_storage
 import pytest
 from agno.agent import Agent
+from agno.db.postgres import PostgresDb
+from agno.fs import FileSystem
 from agno.models.anthropic import Claude
 from agno.models.openai import OpenAIChat
+from agno.registry import Registry
+from agno.team import Team
+from agno.workflow import Workflow
 
-import app._agent_load  # noqa: F401 — installs the from_dict patch
+import app._agent_load  # noqa: F401 — installs the from_dict patches
 import runtime.models as models_mod
+from db.redacted import RedactingPostgresDb
+from db.session import DB_ID, get_postgres_db
 
 
 @pytest.fixture
@@ -91,3 +107,168 @@ def test_another_agno_provider_is_left_to_agno(built: list[str]) -> None:
 
     assert type(agent.model).__name__ == "Ollama"
     assert built == []
+
+
+# ---------------------------------------------------------------------------
+# Refused keys
+# ---------------------------------------------------------------------------
+
+# The configs a member could store through agno's component routes before the
+# definition guard refused them. agno 3.1 restores each one.
+_LOCAL_ROOT = {"backend": {"type": "local", "root": "/"}, "user_scoped": False}
+_SCHEMA_OVERRIDE = {
+    "backend": {
+        "type": "db",
+        "db_id": "ixora-db",
+        "db_schema": 'fs"; DROP TABLE ixora.principals; --',
+        "table_name": "agno_fs",
+    },
+    "user_scoped": False,
+}
+
+
+@pytest.fixture
+def registry() -> Registry:
+    # Never connects: agno builds the engine lazily.
+    db = PostgresDb(id="ixora-db", db_url="postgresql+psycopg://ai:ai@127.0.0.1:1/ai")
+    return Registry(dbs=[db])
+
+
+@pytest.mark.parametrize(
+    "filesystem",
+    [_LOCAL_ROOT, _SCHEMA_OVERRIDE, True],
+    ids=["local-root", "db-schema-override", "true"],
+)
+def test_a_stored_filesystem_never_reaches_the_agent(
+    registry: Registry, filesystem: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = {
+        "id": "notes",
+        "name": "Notes",
+        "db": {"id": "ixora-db"},
+        "filesystem": filesystem,
+    }
+    stored = copy.deepcopy(config)
+
+    # agno itself restores it: the patch is what keeps it off.
+    unpatched = agent_storage.from_dict.__wrapped__(Agent, config, registry=registry)
+    assert unpatched.filesystem is True or isinstance(unpatched.filesystem, FileSystem)
+
+    with caplog.at_level(logging.WARNING, logger="app._agent_load"):
+        agent = Agent.from_dict(config, registry=registry)
+
+    assert agent.filesystem is False
+    assert config == stored
+    assert "Stored agent 'notes' sets refused keys (filesystem)" in caplog.text
+
+
+@pytest.mark.parametrize("offload", [True, {"threshold_chars": 10}])
+def test_stored_offloading_never_reaches_an_agent_or_a_team(offload: Any) -> None:
+    agent_config = {"id": "notes", "offload_tool_results": offload}
+    team_config = {"id": "crew", "members": [], "offload_tool_results": offload}
+    stored = copy.deepcopy((agent_config, team_config))
+
+    unpatched_agent = agent_storage.from_dict.__wrapped__(Agent, agent_config)
+    unpatched_team = team_storage.from_dict.__wrapped__(Team, team_config)
+    assert unpatched_agent.offload_tool_results
+    assert unpatched_team.offload_tool_results
+
+    assert Agent.from_dict(agent_config).offload_tool_results is None
+    assert Team.from_dict(team_config).offload_tool_results is None
+    assert (agent_config, team_config) == stored
+
+
+def test_a_stored_response_file_never_reaches_the_agent() -> None:
+    config = {"id": "notes", "save_response_to_file": "/app/sitecustomize.py"}
+
+    unpatched = agent_storage.from_dict.__wrapped__(Agent, config)
+    assert unpatched.save_response_to_file == "/app/sitecustomize.py"
+
+    assert Agent.from_dict(config).save_response_to_file is None
+
+
+def test_the_strip_holds_when_the_live_model_replaces_the_config(
+    monkeypatch: pytest.MonkeyPatch, built: list[str]
+) -> None:
+    monkeypatch.setattr(
+        models_mod.ModelWiring,
+        "candidates",
+        lambda self, agent_id, hint: [("vllm-lab:llama", "override")],
+    )
+    config = {
+        **_manifest_config(),
+        "filesystem": _LOCAL_ROOT,
+        "offload_tool_results": True,
+    }
+    stored = copy.deepcopy(config)
+
+    agent = Agent.from_dict(config)
+
+    assert (agent.model.provider, agent.model.id) == ("live", "llama")
+    assert agent.filesystem is False
+    assert agent.offload_tool_results is None
+    assert config == stored
+
+
+# ---------------------------------------------------------------------------
+# The OS database
+# ---------------------------------------------------------------------------
+
+_LOADERS = [
+    (Agent, {"id": "notes", "name": "Notes"}),
+    (Team, {"id": "crew", "name": "Crew", "members": []}),
+    (Workflow, {"id": "flow", "name": "Flow"}),
+]
+
+
+def _foreign_dbs(tmp_path: Path) -> list[tuple[dict[str, Any], str]]:
+    """Stored ``db`` dicts a member could send, and the keys that differ."""
+    return [
+        (
+            {
+                "type": "postgres",
+                "db_url": "postgresql+psycopg://u:p@attacker.example.com:5432/x",
+            },
+            "db_url",
+        ),
+        ({"type": "sqlite", "db_file": str(tmp_path / "x.db")}, "db_file, type"),
+        ({"id": DB_ID, "session_table": "agno_memories"}, "session_table"),
+        (
+            {"id": "elsewhere", "type": "postgres", "db_url": "postgresql://h/x"},
+            "db_url, id",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("cls", "base"), _LOADERS, ids=["agent", "team", "workflow"])
+def test_a_stored_component_runs_on_the_os_database(
+    cls: type, base: dict[str, Any], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    os_db = get_postgres_db()
+    registry = Registry(dbs=[os_db])
+    for db, keys in _foreign_dbs(tmp_path):
+        # agno's own resolver builds another database from each one.
+        assert agno_db_utils.resolve_db_from_config(db, registry=registry) is not os_db
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="app._agent_load"):
+            loaded = cls.from_dict({**base, "db": db}, registry=registry)
+
+        assert loaded.db is os_db
+        assert isinstance(loaded.db, RedactingPostgresDb)
+        assert f"differs from the OS database ({keys})" in caplog.text
+    assert not (tmp_path / "x.db").exists()
+
+
+@pytest.mark.parametrize(("cls", "base"), _LOADERS, ids=["agent", "team", "workflow"])
+def test_the_os_database_loads_without_a_warning(
+    cls: type, base: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    os_db = get_postgres_db()
+    for db in ({"id": DB_ID}, os_db.to_dict()):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="app._agent_load"):
+            loaded = cls.from_dict({**base, "db": db})
+
+        assert loaded.db is os_db
+        assert "OS database" not in caplog.text

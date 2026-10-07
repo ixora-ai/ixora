@@ -22,6 +22,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from agno.os.authz import Authorization
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -29,6 +30,7 @@ import runtime.guard as guard_mod
 import runtime.models as models_mod
 import runtime.router as router_mod
 from auth.principals import SCHEDULER_PRINCIPAL, Principal
+from auth.roles import role_slug
 from connections.service import Connection, ConnectionNotFound
 from runtime.agents import CodeComponent, StoredAgent
 from runtime.authority import Finding
@@ -55,6 +57,10 @@ ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
 # adam's service account, acting for adam; its agno identity is sa:ci-nightly.
 ADAM_SA = Principal(
     ADAM.id, "adam", "member", False, via="sa:ci-nightly", credential_id=str(uuid4())
+)
+# A member whose role is not member (the tests define it).
+DEVUSER = Principal(
+    uuid4(), "devuser", "studio-users", False, credential_id=str(uuid4())
 )
 
 INSPECT = Connection(
@@ -106,10 +112,13 @@ MANIFEST_AGENT = StoredAgent(
 
 class _Bindings:
     """Slots and bindings in memory; ``for_caller`` follows the real rule: a
-    caller's default fills unbound slots of a code agent or one they applied."""
+    caller's default fills unbound slots of a code agent or one they applied,
+    and a scoped caller finds no other caller's draft."""
 
     def __init__(self) -> None:
         self.slots_by_agent: dict[str, list[Slot]] = {"order-holds": SLOTS}
+        # Draft agent id -> its owner.
+        self.drafts: dict[str, str] = {}
         self.bound: dict[str, dict[str, Connection]] = {}
         self.defaults: dict[str, Connection] = {}
         self.authors: dict[str, str] = {"order-holds": "adam"}
@@ -131,15 +140,20 @@ class _Bindings:
     def slots(self, agent_id: str) -> list[Slot] | None:
         return self.slots_by_agent.get(agent_id)
 
-    def bindings(self, agent_id: str) -> dict[str, Connection | None]:
+    def bindings(
+        self, agent_id: str, user_id: str | None = None
+    ) -> dict[str, Connection | None]:
+        if user_id is not None and self.drafts.get(agent_id, user_id) != user_id:
+            return {}
         bound = self.bound.get(agent_id, {})
         return {s.name: bound.get(s.name) for s in self.slots(agent_id) or []}
 
     def for_caller(
-        self, agent_id: str, caller: Principal | None
+        self, agent_id: str, caller: Principal | None, user_id: str | None = None
     ) -> CallerWiring | None:
         slots = self.slots(agent_id)
-        if slots is None:
+        owner = self.drafts.get(agent_id, user_id)
+        if slots is None or (user_id is not None and owner != user_id):
             return None
         bound = self.bindings(agent_id)
         default = None if caller is None else self.defaults.get(caller.name)
@@ -232,17 +246,26 @@ class _Wiring:
 
 
 class _Schedules:
-    """agno's paginated ``get_schedules``, and ``get_schedule`` by id."""
+    """agno's paginated ``get_schedules``, and ``get_schedule`` by id: with a
+    ``user_id``, only that owner's rows."""
 
     def __init__(self, rows: list[dict[str, Any]]) -> None:
         self.rows = rows
 
-    def get_schedules(self, *, limit: int, page: int) -> tuple[list[dict], int]:
-        start = (page - 1) * limit
-        return self.rows[start : start + limit], len(self.rows)
+    def _owned(self, user_id: str | None) -> list[dict[str, Any]]:
+        return [r for r in self.rows if user_id is None or r.get("user_id") == user_id]
 
-    def get_schedule(self, schedule_id: str) -> dict[str, Any] | None:
-        return next((row for row in self.rows if row["id"] == schedule_id), None)
+    def get_schedules(
+        self, *, limit: int, page: int, user_id: str | None = None
+    ) -> tuple[list[dict], int]:
+        rows = self._owned(user_id)
+        start = (page - 1) * limit
+        return rows[start : start + limit], len(rows)
+
+    def get_schedule(
+        self, schedule_id: str, user_id: str | None = None
+    ) -> dict[str, Any] | None:
+        return next((r for r in self._owned(user_id) if r["id"] == schedule_id), None)
 
 
 @pytest.fixture
@@ -265,22 +288,38 @@ def wiring(monkeypatch: pytest.MonkeyPatch) -> _Wiring:
 
 
 @pytest.fixture
-def agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def drafts() -> set[str]:
+    """The stored agents with no published version."""
+    return set()
+
+
+@pytest.fixture
+def agents(monkeypatch: pytest.MonkeyPatch, drafts: set[str]) -> dict[str, Any]:
     """agent id → list[CodeComponent] (code) or StoredAgent (stored).
 
-    ``GET /agents`` lists the stored ones the caller's scoped user id sees
-    (agno's rule, minus published: their own and unowned; an admin,
-    ``None``, sees all) after the code agents its instance serves."""
+    A caller reads the stored ones its scoped user id sees under agno's
+    catalog rule: its own, unowned, and published ones (an admin, ``None``,
+    sees all). ``GET /agents`` lists them after the code agents its instance
+    serves."""
     registry: dict[str, Any] = {"order-holds": MANIFEST_AGENT}
+
+    def visible(agent: StoredAgent, user_id: str | None) -> bool:
+        return (
+            user_id is None or agent.owner in (user_id, None) or agent.id not in drafts
+        )
 
     def stored_agents(user_id: str | None, exclude: list[str]) -> list[StoredAgent]:
         return [
             v
             for a, v in registry.items()
-            if isinstance(v, StoredAgent)
-            and a not in exclude
-            and (user_id is None or v.owner in (user_id, None))
+            if isinstance(v, StoredAgent) and a not in exclude and visible(v, user_id)
         ]
+
+    def stored_agent(agent_id: str, user_id: str | None = None) -> StoredAgent | None:
+        agent = registry.get(agent_id)
+        if isinstance(agent, StoredAgent) and visible(agent, user_id):
+            return agent
+        return None
 
     monkeypatch.setattr(router_mod, "stored_agents", stored_agents)
     monkeypatch.setattr(
@@ -288,13 +327,7 @@ def agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "code_components",
         lambda agent_id: v if isinstance(v := registry.get(agent_id), list) else [],
     )
-    monkeypatch.setattr(
-        router_mod,
-        "stored_agent",
-        lambda agent_id: (
-            v if isinstance(v := registry.get(agent_id), StoredAgent) else None
-        ),
-    )
+    monkeypatch.setattr(router_mod, "stored_agent", stored_agent)
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules([]))
     return registry
 
@@ -790,7 +823,7 @@ def test_runtime_view_of_a_manifest_agent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bindings.bound["order-holds"] = {"inspect": INSPECT}
-    other = {"endpoint": "/agents/other/runs"}
+    other = {"endpoint": "/agents/other/runs", "user_id": "adam"}
     schedules = [
         *(
             {
@@ -808,6 +841,7 @@ def test_runtime_view_of_a_manifest_agent(
             "cron_expr": "0 7 * * 1-5",
             "enabled": True,
             "endpoint": "/agents/order-holds/runs",
+            "user_id": "adam",
         },
     ]
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules(schedules))
@@ -836,6 +870,53 @@ def test_runtime_view_of_a_manifest_agent(
             "enabled": True,
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "ids"),
+    [
+        (ADAM, None, ["adams"]),
+        (EVE, None, ["eves"]),
+        # adam's account: its own, not its owner's.
+        (ADAM_SA, ["agents:read"], ["accounts"]),
+        (ADMIN, None, ["adams", "eves", "accounts"]),
+    ],
+)
+def test_the_runtime_view_lists_the_callers_own_schedules(
+    client: TestClient,
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+    principal: Principal,
+    scopes: list[str] | None,
+    ids: list[str],
+) -> None:
+    """Scoped as agno's ``GET /schedules`` scopes them: seeing an agent shows
+    no other caller's schedule of it."""
+    schedules = [
+        {
+            "id": schedule_id,
+            "name": schedule_id,
+            "cron_expr": "0 7 * * *",
+            "enabled": True,
+            "endpoint": "/agents/order-holds/runs",
+            "user_id": owner,
+        }
+        for schedule_id, owner in (
+            ("adams", "adam"),
+            ("eves", "eve"),
+            ("accounts", "sa:ci-nightly"),
+        )
+    ]
+    monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules(schedules))
+    _call_as(client, callers, principal, scopes)
+
+    single = client.get("/agents/order-holds/runtime").json()
+    [bulk] = [
+        v for v in client.get("/agents:runtime").json() if v["id"] == "order-holds"
+    ]
+
+    assert [s["id"] for s in single["schedules"]] == ids
+    assert bulk["schedules"] == single["schedules"]
 
 
 def test_runtime_view_of_a_code_agent(
@@ -959,21 +1040,29 @@ def listed(
     served: dict[str, list[str]],
     bindings: _Bindings,
     agents: dict[str, Any],
+    drafts: set[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A code agent both instances serve, adam's manifest agent (one slot
-    bound, override allowed), eve's, and a shared Studio agent with no IBM i
-    tools; one schedule."""
+    bound, override allowed), eve's, a shared Studio agent with no IBM i
+    tools, and adam's unpublished draft; one schedule."""
     agents["ibmi-agent"] = _code_agent("IBM i Agent")
     agents["eve-agent"] = replace(MANIFEST_AGENT, id="eve-agent", owner="eve")
     agents["studio"] = StoredAgent(
         "studio", "Studio", 1, {"description": "Built in Studio"}, {}, owner=None
     )
+    agents["holds-draft"] = StoredAgent("holds-draft", "Draft", 1, {}, {}, owner="adam")
+    drafts.add("holds-draft")
     for ids in served.values():
         ids.append("ibmi-agent")
     bindings.code.add("ibmi-agent")
     bindings.slots_by_agent.update(
-        {"ibmi-agent": [Slot("default", None, {})], "eve-agent": SLOTS, "studio": []}
+        {
+            "ibmi-agent": [Slot("default", None, {})],
+            "eve-agent": SLOTS,
+            "studio": [],
+            "holds-draft": [],
+        }
     )
     bindings.authors["eve-agent"] = "eve"
     bindings.bound["order-holds"] = {"inspect": INSPECT}
@@ -985,6 +1074,7 @@ def listed(
         "cron_expr": "0 7 * * *",
         "enabled": True,
         "endpoint": "/agents/order-holds/runs",
+        "user_id": "adam",
     }
     monkeypatch.setattr(router_mod, "get_postgres_db", lambda: _Schedules([schedule]))
 
@@ -992,9 +1082,10 @@ def listed(
 @pytest.mark.parametrize(
     ("principal", "ids"),
     [
-        (ADAM, ["ibmi-agent", "order-holds", "studio"]),
-        (EVE, ["ibmi-agent", "eve-agent", "studio"]),
-        (ADMIN, ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        # Every published agent, and the caller's own draft.
+        (ADAM, ["ibmi-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
+        (EVE, ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        (ADMIN, ["ibmi-agent", "order-holds", "eve-agent", "studio", "holds-draft"]),
     ],
 )
 def test_the_bulk_view_is_each_listed_agents_single_view(
@@ -1071,15 +1162,137 @@ def test_the_bulk_view_lists_the_code_agents_its_instance_serves(
     ]
 
 
-def test_the_bulk_view_needs_agents_read(
-    client: TestClient, callers: Callers, listed: None
+@pytest.mark.parametrize(
+    ("scopes", "ids"),
+    [
+        (["agents:studio:read"], ["studio"]),
+        (["agents:studio:read", "agents:ibmi-agent:run"], ["studio"]),
+        (["agents:studio:read", "agents:ibmi-agent:read"], ["ibmi-agent", "studio"]),
+        (["agents:*:read"], ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        (["agents:read"], ["ibmi-agent", "order-holds", "eve-agent", "studio"]),
+        # adam's published agent: his account reads it.
+        (["agents:order-holds:read"], ["order-holds"]),
+        # adam's draft is his alone, not his account's (sa:ci-nightly).
+        (["agents:holds-draft:read"], []),
+    ],
+)
+def test_the_bulk_view_lists_the_agents_an_account_may_read(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    listed: None,
+    scopes: list[str],
+    ids: list[str],
 ) -> None:
-    """A per-agent scope reads that agent's view, not the list."""
-    _call_as(client, callers, ADAM_SA, ["agents:order-holds:read"])
-    assert client.get("/agents/order-holds/runtime").status_code == 200
-    assert client.get("/agents:runtime").status_code == 403
-    _call_as(client, callers, ADAM_SA, ["agents:read"])
-    assert client.get("/agents:runtime").status_code == 200
+    """As agno's ``GET /agents``: a per-agent read scope lists that agent,
+    the global or wildcard one every agent the account sees (the code agent,
+    the published ones and the shared one)."""
+    _call_as(client, callers, ADAM_SA, scopes)
+
+    views = client.get("/agents:runtime")
+
+    assert views.status_code == 200, views.text
+    assert [v["id"] for v in views.json()] == ids
+    assert bindings.batches == [ids]
+    assert [v["id"] for v in client.get("/full/agents:runtime").json()] == ids
+
+
+def test_the_bulk_view_lists_the_agents_a_role_may_read(
+    client: TestClient,
+    callers: Callers,
+    roles: Authorization,
+    listed: None,
+) -> None:
+    """A member whose role grants read on one agent, not ``agents:read``."""
+    roles.set_role_scopes(
+        role_slug("studio-users"),
+        ["agents:studio:read", "agents:studio:run"],
+        name="studio-users",
+    )
+    _call_as(client, callers, DEVUSER)
+
+    views = client.get("/agents:runtime")
+
+    assert views.status_code == 200, views.text
+    assert [v["id"] for v in views.json()] == ["studio"]
+    assert client.get("/agents/studio/runtime").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "scopes",
+    [["sessions:read"], ["teams:read"], ["agents:order-holds:run"]],
+)
+def test_the_bulk_view_refuses_an_account_that_reads_no_agent(
+    client: TestClient, callers: Callers, listed: None, scopes: list[str]
+) -> None:
+    _call_as(client, callers, ADAM_SA, scopes)
+
+    refused = client.get("/agents:runtime")
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "insufficient_scope",
+    )
+
+
+def test_the_bulk_view_refuses_a_role_that_reads_no_agent(
+    client: TestClient, callers: Callers, roles: Authorization, listed: None
+) -> None:
+    roles.set_role_scopes(
+        role_slug("studio-users"), ["teams:read"], name="studio-users"
+    )
+    _call_as(client, callers, DEVUSER)
+
+    refused = client.get("/agents:runtime")
+
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "insufficient_scope",
+    )
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "found"),
+    [
+        (ADAM, None, True),
+        (ADMIN, None, True),
+        (EVE, None, False),
+        # adam's own account: the draft is adam's, not sa:ci-nightly's.
+        (ADAM_SA, ["agents:read", "connections:write", "components:write"], False),
+    ],
+)
+def test_a_draft_is_its_owners_on_every_single_agent_route(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    wiring: _Wiring,
+    listed: None,
+    principal: Principal,
+    scopes: list[str] | None,
+    found: bool,
+) -> None:
+    """As on agno's routes: another caller's draft is not found, read or
+    changed, and nothing is bound or set on it."""
+    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
+    _call_as(client, callers, principal, scopes)
+
+    responses = [
+        client.get("/agents/holds-draft/runtime"),
+        client.get("/agents/holds-draft/bindings"),
+        client.put(
+            "/agents/holds-draft/bindings", json={"bindings": {"": "mine@acmedev"}}
+        ),
+        client.put("/agents/holds-draft/model", json={"model": "anthropic:claude-x"}),
+    ]
+
+    if found:
+        assert [r.status_code for r in responses[:2]] == [200, 200]
+        assert all(r.status_code != 404 for r in responses), responses[-1].text
+    else:
+        assert [(r.status_code, r.json()["error_id"]) for r in responses] == [
+            (404, "agent_not_found")
+        ] * 4
+        assert (bindings.bind_calls, wiring.overrides) == ([], {})
 
 
 def test_routes_need_a_principal(
@@ -1141,6 +1354,39 @@ def test_another_users_default_does_not_run_your_agent(
         f"shipped with the instance. Run: {BIND_BOTH} (a binding applies to "
         "every user of this instance)"
     )
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "found"),
+    [
+        (ADAM, None, True),
+        (ADMIN, None, True),
+        (EVE, None, False),
+        # adam's own account: the draft is adam's, not sa:ci-nightly's.
+        (ADAM_SA, ["agents:run"], False),
+    ],
+)
+def test_the_guard_finds_only_a_draft_the_caller_may_see(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    principal: Principal,
+    scopes: list[str] | None,
+    found: bool,
+) -> None:
+    """The guard reads the agent with the caller's scoped user id, as agno's
+    run route does: another caller's draft passes to agno (which answers 404)
+    rather than a 409 that names its slots."""
+    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
+    bindings.drafts["holds-draft"] = "adam"
+    _call_as(client, callers, principal, scopes)
+
+    resp = client.post("/agents/holds-draft/runs", data={"message": "hi"})
+
+    if found:
+        assert (resp.status_code, resp.json()["error_id"]) == (409, "profile_unbound")
+    else:
+        assert resp.json() == {"ran": "holds-draft"}
 
 
 def test_scheduled_runs_need_every_slot_bound(
@@ -1368,7 +1614,9 @@ def test_schedule_updates_that_run_nothing_unbound_pass(
     stored_schedules: list[dict[str, Any]],
     body: dict[str, Any],
 ) -> None:
-    stored_schedules.append({"id": "s1", "endpoint": "/sessions", "method": "POST"})
+    stored_schedules.append(
+        {"id": "s1", "endpoint": "/sessions", "method": "POST", "user_id": "adam"}
+    )
     resp = client.patch("/schedules/s1", json=body)
     assert resp.status_code == 200
     assert resp.json() == {"received": body}
@@ -1377,7 +1625,9 @@ def test_schedule_updates_that_run_nothing_unbound_pass(
 def test_repointing_a_schedule_at_an_unbound_agent_is_refused(
     client: TestClient, stored_schedules: list[dict[str, Any]]
 ) -> None:
-    stored_schedules.append({"id": "s1", "endpoint": "/sessions", "method": "POST"})
+    stored_schedules.append(
+        {"id": "s1", "endpoint": "/sessions", "method": "POST", "user_id": "adam"}
+    )
     resp = client.patch("/schedules/s1", json={"endpoint": "/agents/order-holds/runs"})
     assert resp.status_code == 409
     assert resp.json()["error_id"] == "bindings_required"
@@ -1389,9 +1639,16 @@ def test_an_update_is_checked_against_the_schedule_it_leaves(
     """A method-only PATCH that makes a GET schedule POST to an agent's runs,
     or an endpoint-only PATCH on a POST schedule, runs the agent."""
     stored_schedules.append(
-        {"id": "s1", "endpoint": "/agents/order-holds/runs", "method": "GET"}
+        {
+            "id": "s1",
+            "endpoint": "/agents/order-holds/runs",
+            "method": "GET",
+            "user_id": "adam",
+        }
     )
-    stored_schedules.append({"id": "s2", "endpoint": "/sessions", "method": "GET"})
+    stored_schedules.append(
+        {"id": "s2", "endpoint": "/sessions", "method": "GET", "user_id": "adam"}
+    )
     resp = client.patch("/schedules/s1", json={"method": "post"})
     assert resp.status_code == 409
     assert resp.json()["unbound"] == ["inspect", "release"]
@@ -1402,6 +1659,54 @@ def test_an_update_is_checked_against_the_schedule_it_leaves(
         ("missing", {"method": "POST"}),  # agno answers 404
     ):
         assert client.patch(f"/schedules/{schedule_id}", json=body).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "found"),
+    [
+        (ADAM, None, True),
+        (ADMIN, None, True),
+        (EVE, None, False),
+        # adam's own account: the draft and the schedule are adam's.
+        (ADAM_SA, ["schedules:write"], False),
+    ],
+)
+def test_the_schedule_guard_finds_only_what_the_caller_may_see(
+    client: TestClient,
+    callers: Callers,
+    bindings: _Bindings,
+    stored_schedules: list[dict[str, Any]],
+    principal: Principal,
+    scopes: list[str] | None,
+    found: bool,
+) -> None:
+    """The guard reads the agent and the stored schedule with the caller's
+    scoped user id, as agno's schedule routes do: another caller's draft or
+    schedule passes to agno rather than a 409 that names its slots."""
+    bindings.slots_by_agent["holds-draft"] = [Slot("default", None, {})]
+    bindings.drafts["holds-draft"] = "adam"
+    stored_schedules.append(
+        {
+            "id": "s1",
+            "endpoint": "/agents/order-holds/runs",
+            "method": "GET",
+            "user_id": "adam",
+        }
+    )
+    _call_as(client, callers, principal, scopes)
+
+    for resp in (
+        client.post("/schedules", json=_schedule("/agents/holds-draft/runs")),
+        client.patch("/schedules/s1", json={"method": "POST"}),
+    ):
+        if found:
+            assert (resp.status_code, resp.json()["error_id"]) == (
+                409,
+                "bindings_required",
+            )
+        else:
+            assert resp.status_code == 200
+            assert "received" in resp.json()
 
 
 @pytest.mark.parametrize(

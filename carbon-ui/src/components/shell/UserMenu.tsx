@@ -4,6 +4,7 @@ import { HeaderGlobalAction, Tag } from '@carbon/react'
 import { Logout, UserAvatar } from '@carbon/icons-react'
 import { useStore } from '@/store'
 import { logoutAPI } from '@/api/auth'
+import { effectiveRole } from '@/lib/auth'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 
 /**
@@ -19,6 +20,7 @@ export default function UserMenu() {
   const authMode = useStore((s) => s.authMode)
 
   if (!me) return null
+  const role = effectiveRole(me)
 
   async function signOut() {
     const store = useStore.getState()
@@ -52,8 +54,8 @@ export default function UserMenu() {
       <span style={{ fontSize: '0.875rem', whiteSpace: 'nowrap' }}>
         {me.kind === 'service_account' ? me.user_id : me.name}
       </span>
-      <Tag size="sm" type={me.role === 'admin' ? 'purple' : 'gray'}>
-        {me.role}
+      <Tag size="sm" type={role === 'admin' ? 'purple' : 'gray'}>
+        {role}
       </Tag>
       {authMode !== 'none' && (
         <HeaderGlobalAction

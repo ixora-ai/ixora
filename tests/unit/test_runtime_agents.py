@@ -287,7 +287,9 @@ def test_ownership_follows_agnos_write_rule(
 
 def test_stored_agents_carry_their_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Db:
-        def get_component(self, agent_id: str, component_type: Any = None) -> dict:
+        def get_component(
+            self, agent_id: str, component_type: Any = None, user_id: Any = None
+        ) -> dict:
             return {"component_id": agent_id, "user_id": "adam", "metadata": {}}
 
         def get_config(self, agent_id: str) -> dict:
@@ -296,6 +298,27 @@ def test_stored_agents_carry_their_owner(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(agents_mod, "get_postgres_db", _Db)
     stored = agents_mod.stored_agent("order-holds")
     assert stored is not None and stored.owner == "adam"
+
+
+def test_a_scoped_read_is_agnos_catalog_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``user_id`` goes to agno's ``get_component``, whose catalog rule
+    decides; what it hides is no agent. Unscoped reads pass ``None``."""
+    asked: list[Any] = []
+
+    class _Db:
+        def get_component(
+            self, agent_id: str, component_type: Any = None, user_id: Any = None
+        ) -> dict | None:
+            asked.append(user_id)
+            return None if user_id == "sa:ci-nightly" else {"user_id": "adam"}
+
+        def get_config(self, agent_id: str) -> dict:
+            return {"version": 1, "config": {}}
+
+    monkeypatch.setattr(agents_mod, "get_postgres_db", _Db)
+    assert agents_mod.stored_agent("holds-draft", "sa:ci-nightly") is None
+    assert agents_mod.stored_agent("holds-draft") is not None
+    assert asked == ["sa:ci-nightly", None]
 
 
 def test_stored_agents_page_through_what_the_caller_sees(

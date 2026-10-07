@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -12,8 +13,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from agno.os import AgentOS
-from agno.os.config import AuthorizationConfig, MCPConfig
+from agno.os import AgentOS, Authorization
+from agno.os.config import MCPConfig
+from agno.os.middleware.jwt import AuthMiddleware
 from agno.os.settings import AgnoAPISettings
 from agno.utils.log import (
     set_log_level_to_debug,
@@ -33,6 +35,17 @@ from runtime.models import get_model_wiring, poll_default_model, sync_default_mo
 from vault import redact
 
 logger = logging.getLogger(__name__)
+
+# Sent to MCP clients in the initialize response: the only usage guidance a
+# client model gets in-protocol.
+MCP_INSTRUCTIONS = (
+    "Ixora runs AI agents and teams that work on IBM i. "
+    "Call get_agentos_config first: it lists the agents, teams and workflows you can run, with their ids. "
+    "run_agent and run_team wait for the reply. If your client times out a call sooner than a run takes, "
+    "start it with run_agent_async or run_team_async, poll get_run_status, then call get_run_result. "
+    "A run that returns PAUSED waits for a decision on a tool call: resolve its requirements and call continue_run. "
+    "IBM i tools run on the connection bound to the agent, else on the default connection of the person who owns your token."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -55,11 +68,14 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     error logging; this layer only enforces the gather semantics.
 
     Also runs the poller that applies a default model another process stored,
-    and, with ``IXORA_LOOPBACK_PORT`` set, the plain-HTTP loopback listener
-    (:mod:`app.loopback`).
+    in token mode the daily prune of agno's decision trail
+    (:func:`auth.audit.prune_decisions`), and, with ``IXORA_LOOPBACK_PORT`` set,
+    the plain-HTTP loopback listener (:mod:`app.loopback`).
     """
     from agents.utils.context import context_registry
     from app.loopback import loopback_listener
+    from auth.audit import prune_decisions_daily
+    from db.engine import get_engine
     from mapepire import close_all_pools, start_sweeper
 
     backends = context_registry.backends()
@@ -69,11 +85,19 @@ async def _context_provider_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # pool (one per stored connection) the in-process Mapepire backend opened.
     sweeper = start_sweeper()
     default_poller = asyncio.create_task(poll_default_model())
+    # Only token mode has a decision trail to prune.
+    pruner = (
+        asyncio.create_task(prune_decisions_daily(get_engine()))
+        if settings.auth.mode == "token"
+        else None
+    )
     try:
         async with loopback_listener(app):
             yield
     finally:
         default_poller.cancel()
+        if pruner is not None:
+            pruner.cancel()
         sweeper.cancel()
         closed = await close_all_pools()
         if closed:
@@ -127,6 +151,34 @@ class _ExtraFormatter(logging.Formatter):
 _IXORA_HANDLER = logging.StreamHandler()
 _IXORA_HANDLER.setFormatter(_ExtraFormatter("%(levelname)s %(name)s: %(message)s"))
 
+
+class _McpScopeDenial(logging.Filter):
+    """One WARNING line, not an ERROR traceback, for an MCP tool call agno's
+    scope gate refuses.
+
+    fastmcp logs each exception a tool raises at ERROR with its traceback
+    (about 40 lines). agno's gate (``_require_tool_scopes``, for its own tools
+    and ixora's async ones) refuses with a bare ``Exception`` whose message is
+    its ``Insufficient permissions`` detail; only that record changes, to
+    ``Error calling tool '<name>': <detail>``. Every other tool error keeps
+    its level and traceback.
+    """
+
+    _DETAIL = re.compile(r"Insufficient permissions(\. Required scope\(s\): .+)?")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if type(exc) is Exception and self._DETAIL.fullmatch(str(exc)):
+            record.msg, record.args = f"{record.getMessage()}: {exc}", ()
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+            record.exc_info, record.exc_text = None, None
+        return True
+
+
+# fastmcp's server logger: it logs the tool errors.
+_MCP_LOGGER = "fastmcp.server.server"
+_MCP_SCOPE_DENIAL = _McpScopeDenial()
+
 # Uncaught exceptions go through logging, so the record factory masks them;
 # Python's default hooks write them to stderr directly.
 _UNCAUGHT = logging.getLogger("uncaught")
@@ -175,10 +227,14 @@ def configure_logging(level: str | None = None) -> None:
     # At DEBUG, websockets logs each handshake's headers: the Mapepire
     # upgrade's carry ``Authorization: Basic <user:password>``.
     logging.getLogger("websockets").setLevel(max(py_level, logging.WARNING))
+    # agno's role engine logs every authorization decision at INFO, with the
+    # user's name: one line per request.
+    logging.getLogger("agno.authz.engine").setLevel(max(py_level, logging.WARNING))
     for name in _IXORA_LOGGERS:
         ixora_logger = logging.getLogger(name)
         ixora_logger.setLevel(py_level)
         ixora_logger.addHandler(_IXORA_HANDLER)  # once: addHandler skips a repeat
+    logging.getLogger(_MCP_LOGGER).addFilter(_MCP_SCOPE_DENIAL)  # once, as above
 
 
 # Apply on import so logging is configured before agents load
@@ -222,7 +278,9 @@ def ixora_base_app() -> FastAPI:
     from app.agents_builder_router import agents_builder_router
     from app.errors import install_error_handlers
     from app.manifest import manifest_router
+    from auth.roles_router import roles_router
     from auth.router import auth_router
+    from auth.sa_router import service_accounts_router
     from connections.router import connections_router
     from providers.router import providers_router
     from runtime.router import runtime_router
@@ -237,6 +295,8 @@ def ixora_base_app() -> FastAPI:
     base_app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     for router in (
         auth_router,
+        roles_router,
+        service_accounts_router,
         vault_router,
         connections_router,
         providers_router,
@@ -250,22 +310,62 @@ def ixora_base_app() -> FastAPI:
     return base_app
 
 
-def authorization_config() -> AuthorizationConfig:
-    """agno's JWT settings in token mode: HS256 keys derived from the vault
-    keyring, ixora's audience, agno's own admin scope, per-user isolation, and
-    ixora's public routes."""
+def authorization() -> Authorization:
+    """agno's authorization object in token mode: HS256 keys derived from the
+    vault keyring, ixora's audience, agno's own admin scope, ixora's public
+    routes, and managed roles in agno's role store on the main database
+    (:mod:`auth.roles`).
+
+    agno decides a request from the token's scopes OR the caller's role
+    (``trust_token_scopes``): an admin's token carries ``agent_os:admin``,
+    which agno's admin detection needs, and every other token carries none, so
+    the role decides. Declaring a role before ``AgentOS(...)`` turns the role
+    plane on and mounts agno's ``/authz`` API; the declaration writes nothing
+    once the role exists (the boot creates the shipped roles).
+
+    ``audit`` turns agno's audit trail on, both halves: the change trail of
+    role and assignment changes, and the decision trail of each request
+    (:mod:`auth.audit`, :mod:`auth.decisions`). It also has AgentOS serve
+    ``GET /authz/audit`` and ``GET /authz/decisions``, which ixora's route
+    policy leaves to admins."""
     from auth import issuer
+    from auth.audit import audit_sink
+    from auth.roles import role_slug
     from auth.scopes import ADMIN_SCOPE, PUBLIC_PATHS
 
-    return AuthorizationConfig(
+    authz = Authorization(
+        db=get_postgres_db(),
         verification_keys=issuer.signing_keys(),
         algorithm=issuer.ALGORITHM,
         verify_audience=True,
         audience=issuer.audience(),
         admin_scope=ADMIN_SCOPE,
-        user_isolation=True,
         excluded_route_paths=list(PUBLIC_PATHS),
+        trust_token_scopes=True,
+        audit=audit_sink(),
     )
+    authz.define_role(role_slug("admin"), [ADMIN_SCOPE], name="admin")
+    return authz
+
+
+def ungate_disabled_paths(app: FastAPI) -> None:
+    """In token mode, have agno's ``AuthMiddleware`` ask no scope on the
+    disabled paths (:data:`auth.scopes.AGNO_SCOPE_OVERRIDES`), so the caller
+    middleware refuses every caller there alike, while agno still
+    authenticates the request.
+
+    Call it on the app ``AgentOS.get_app()`` returns, which installed the
+    middleware: agno's ``Authorization`` takes no scope mappings."""
+    from auth.scopes import AGNO_SCOPE_OVERRIDES
+
+    if settings.auth.mode != "token":
+        return
+    auth = next(m for m in app.user_middleware if m.cls is AuthMiddleware)
+    kwargs: dict[str, Any] = auth.kwargs
+    kwargs["scope_mappings"] = {
+        **(kwargs.get("scope_mappings") or {}),
+        **AGNO_SCOPE_OVERRIDES,
+    }
 
 
 def create_agent_os(
@@ -326,10 +426,14 @@ def create_agent_os(
         else str(Path(__file__).parent / "config/app.yaml")
     )
 
-    # MCP server: agno's MCPConfig registers our custom async tools alongside
-    # the 8 built-ins (run/continue/cancel + read-only sessions) on the same
-    # /mcp mount, auth, and lifespan. The tools need the constructed AgentOS,
-    # so they're bound right after AgentOS(...) returns.
+    # MCP server: /mcp serves 12 tools. ``default_tools=True`` adds agno's 8
+    # (get_agentos_config, run_agent, run_team, run_workflow, continue_run,
+    # cancel_run, get_sessions, get_session_runs), which MCPConfig leaves off
+    # by default; ``tools`` adds our 4 async kickoff and poll tools
+    # (app.mcp_async). Mount, auth and lifespan are agno's. The async tools need
+    # the constructed AgentOS, so they are bound right after AgentOS(...)
+    # returns. The server name is set here, not on AgentOS, whose name is its
+    # os_id; it differs per instance so clients can tell servers apart.
     mcp_config: MCPConfig | bool = False
     bind_async_tools = None
     if mcp_server:
@@ -337,10 +441,10 @@ def create_agent_os(
 
         async_tools, bind_async_tools = build_async_tools()
         mcp_config = MCPConfig(
+            name="ixora" if name == "AgentOS" else f"ixora-{name}",
+            instructions=MCP_INSTRUCTIONS,
             tools=async_tools,
-            # Setting allowed_hosts turns on agno's DNS-rebinding guard: /mcp
-            # refuses (400 invalid_host) any Host not listed here or localhost.
-            allowed_hosts=settings.runtime.mcp_allowed_hosts,
+            default_tools=True,
         )
 
     kwargs: dict[str, object] = {
@@ -371,12 +475,16 @@ def create_agent_os(
         kwargs["base_app"] = base_app
 
     # Token mode: agno's AuthMiddleware verifies the access JWTs ixora issues
-    # (and service-account tokens), enforces agno's route scopes, and isolates
-    # each user's data; ixora's CallerMiddleware, inside it, does the rest
-    # (auth.caller). OS_SECURITY_KEY never applies.
+    # (and service-account tokens), enforces agno's route scopes against the
+    # token's scopes or the caller's role, and isolates each user's data;
+    # ixora's CallerMiddleware, inside it, does the rest
+    # (auth.caller). OS_SECURITY_KEY never applies. ``user_isolation`` is what
+    # makes agno's ownership gates (``get_scoped_user_id``) scope a caller's
+    # data and refuse another's; without it they return early for everyone.
+    # None mode has no sign-in and one local admin, so it sets neither.
     if settings.auth.mode == "token":
-        kwargs["authorization"] = True
-        kwargs["authorization_config"] = authorization_config()
+        kwargs["authorization"] = authorization()
+        kwargs["user_isolation"] = True
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]

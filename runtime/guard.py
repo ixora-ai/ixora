@@ -10,7 +10,10 @@ Runs, before agno loads the component (``POST /{agents|teams|workflows}/{id}/run
   by the caller's default connection (the agent is code-defined, or they
   applied its current version), else 409 ``profile_unbound``. A run that pins
   a version (agno's ``version`` form field) passes: that version's own author
-  and surface decide, at each tool call.
+  and surface decide, at each tool call. The agent is read as agno's run
+  route reads it (its catalog rule: own, unowned, or published), so an agent
+  the caller cannot see (another caller's draft) passes, and agno answers
+  404.
 
 An agent run may pick its model (form field ``model``): a model not in the
 instance catalog, or one that cannot be built, is refused with 400
@@ -29,8 +32,10 @@ Schedules: ``POST /schedules``, and ``PATCH /schedules/{id}`` that sets the
 endpoint or method, are refused with 409 ``bindings_required`` when the
 schedule then POSTs to the run endpoint of an agent, or a code-defined team or
 workflow, with a slot no binding fills. The endpoint is percent-decoded first,
-as the server decodes the path the schedule fires at. The request body is read
-here and replayed to agno. A stored team or workflow names its members by
+as the server decodes the path the schedule fires at. The stored schedule and
+the agent are read as agno's schedule routes read them, scoped to the caller,
+so another caller's schedule or draft passes and agno answers. The request
+body is read here and replayed to agno. A stored team or workflow names its members by
 reference, resolved only when it runs: its unbound slots are refused at fire
 time, by each tool call.
 
@@ -50,7 +55,10 @@ from typing import Any
 from urllib.parse import unquote
 
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID, RUN_ENDPOINT_RE
+from agno.os.middleware.user_scope import get_scoped_user_id
+from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.asgi import buffered, form_field, json_object, without_form_field
@@ -93,7 +101,7 @@ class RunGuardMiddleware:
                 kind, component_id = runs.groups()
                 principal = _principal(scope)
                 refusal = await run_in_threadpool(
-                    _run_refusal, kind, component_id, principal
+                    _run_refusal, kind, component_id, principal, Request(scope)
                 )
                 if kind == "agents":
                     body, receive = await buffered(receive)
@@ -126,7 +134,7 @@ class RunGuardMiddleware:
             ):
                 body, receive = await buffered(receive)
                 refusal = await run_in_threadpool(
-                    _schedule_refusal, body, schedules["id"]
+                    _schedule_refusal, body, schedules["id"], Request(scope)
                 )
         if refusal is not None:
             await refusal.response()(scope, receive, send)
@@ -148,14 +156,18 @@ def _scheduled(principal: Principal | None) -> bool:
 
 
 def _run_refusal(
-    kind: str, component_id: str, principal: Principal | None
+    kind: str, component_id: str, principal: Principal | None, request: Request
 ) -> ApiError | None:
     if _scheduled(principal):
         return _bindings_required(kind, component_id, "Scheduled run refused")
     if kind != "agents":
         return None
-    view = get_bindings_service().for_caller(component_id, principal)
-    if view is None or view.runnable:  # agno answers an unknown agent
+    try:
+        user_id = get_scoped_user_id(request)
+    except HTTPException:
+        return None  # agno's run route refuses the caller itself
+    view = get_bindings_service().for_caller(component_id, principal, user_id)
+    if view is None or view.runnable:  # agno answers an unknown or unseen agent
         return None
     unbound = view.unbound
     command = bind_command(component_id, [s.name for s in view.slots], unbound)
@@ -188,13 +200,21 @@ def _eval_refusal(body: bytes) -> ApiError | None:
     )
 
 
-def _schedule_refusal(body: bytes, schedule_id: str | None) -> ApiError | None:
+def _schedule_refusal(
+    body: bytes, schedule_id: str | None, request: Request
+) -> ApiError | None:
     """The refusal of a schedule create (``schedule_id`` ``None``) or update
     body, if the schedule it leaves runs something with a slot no binding
-    fills."""
+    fills. The stored schedule and the agent are read as agno's schedule
+    routes read them, scoped to the caller: another caller's schedule or
+    draft passes, and agno answers."""
     schedule = json_object(body)
     if schedule is None:
         return None
+    try:
+        user_id = get_scoped_user_id(request)
+    except HTTPException:
+        return None  # agno's schedule route refuses the caller itself
     if schedule_id is not None:
         # An update runs the stored endpoint and method unless it sets them.
         changes = {
@@ -202,8 +222,8 @@ def _schedule_refusal(body: bytes, schedule_id: str | None) -> ApiError | None:
         }
         if not changes:
             return None
-        stored = get_postgres_db().get_schedule(schedule_id)
-        if stored is None:  # agno answers
+        stored = get_postgres_db().get_schedule(schedule_id, user_id=user_id)
+        if stored is None:  # agno answers 404
             return None
         current = {"endpoint": stored.get("endpoint"), "method": stored.get("method")}
         schedule = {**current, **changes}
@@ -219,21 +239,27 @@ def _schedule_refusal(body: bytes, schedule_id: str | None) -> ApiError | None:
     if match is None:
         return None
     kind, component_id = match.groups()
-    return _bindings_required(kind, component_id, "Cannot schedule")
+    return _bindings_required(kind, component_id, "Cannot schedule", user_id)
 
 
-def _bindings_required(kind: str, component_id: str, lead: str) -> ApiError | None:
+def _bindings_required(
+    kind: str, component_id: str, lead: str, user_id: str | None = None
+) -> ApiError | None:
     """409 ``bindings_required`` when running ``/{kind}/{component_id}/runs``
     on a schedule would reach a slot no binding fills; ``None`` otherwise, and
-    for a stored team or workflow (its members are known only when it runs)."""
+    for a stored team or workflow (its members are known only when it runs).
+    With ``user_id`` (agno's scoped user id), an agent that caller may not see
+    (another caller's draft) is ``None``; a code team's or workflow's agents
+    are code-defined, so every caller sees them."""
     runners = (
         [component_id] if kind == "agents" else code_ibmi_runners(kind, component_id)
     )
+    scoped = user_id if kind == "agents" else None
     service = get_bindings_service()
     unbound: list[str] = []
     commands: list[str] = []
     for agent_id in runners or ():
-        bound = service.bindings(agent_id)
+        bound = service.bindings(agent_id, scoped)
         slots = unbound_slots(bound)
         if slots:
             unbound += slots if kind == "agents" else [f"{agent_id}/{s}" for s in slots]

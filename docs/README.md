@@ -28,13 +28,14 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [RAG pipeline](rag-integration.md) | The optional OpenSearch documentation index (`rag` profile). No deployed agent uses it |
 | [Railway](railway.md) | Internal test deployment only |
 | [Release note: Mapepire execution](release-notes/mapepire-backend.md) | What changed when IBM i execution moved into the API, and what to do after upgrading |
+| [Release note: roles, audit trail, MCP](release-notes/roles-audit-mcp.md) | What changed with agno 3.1 roles, service-account roles, the audit trail and `ixora mcp add`, and how a running instance upgrades |
 
 ## Security and the agent runtime
 
 | Doc | Covers |
 |---|---|
 | [Auth, connections and the vault](auth/README.md) | Start here: architecture, request flow, operations, security model, reference |
-| [Authentication](../auth/README.md) | Principals, roles, credentials, route scopes, refusals |
+| [Authentication](../auth/README.md) | Principals, roles, credentials, route scopes, refusals, the audit trails |
 | [Agent runtime](agent-runtime/README.md) | Connections, profile slots, bindings, default connections, exploration |
 | [Vault](agent-runtime/vault.md) | Encrypted secrets, the key file, rotation, backup, threat model |
 | [Decision log](agent-runtime/DECISIONS.md) | Why the agent runtime works the way it does |

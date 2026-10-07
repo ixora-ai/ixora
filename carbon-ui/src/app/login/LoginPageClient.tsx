@@ -14,7 +14,7 @@ import {
 import { toast } from 'sonner'
 import { useStore } from '@/store'
 import { AuthAPIError, getMeAPI, loginAPI, resolveBearer } from '@/api/auth'
-import { endpointBase, parseLoginLink } from '@/lib/auth'
+import { effectiveRole, endpointBase, parseLoginLink } from '@/lib/auth'
 import type { LoginRequest } from '@/types/auth'
 
 // Login-link codes this page load has read. Next's router can restore the URL
@@ -102,7 +102,7 @@ export default function LoginPageClient() {
       const me = await getMeAPI(base, bearer.token)
       if (!me) throw new Error('The endpoint refused this token or key.')
       // A service account's user_id is sa:<name>; a person's is their name.
-      signedIn(base, value, { name: me.user_id, role: me.role })
+      signedIn(base, value, { name: me.user_id, role: effectiveRole(me) })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setBusy(false)

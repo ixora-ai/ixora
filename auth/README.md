@@ -7,7 +7,8 @@ ixora principal, enforces the scopes of ixora's own routes, and refuses every
 route without an access policy to anyone but an admin.
 
 The `ixora` CLI wraps these routes: `ixora login`, `logout`, `whoami`, `ui`,
-`users`, and `service-accounts` (alias `sa`).
+`users`, `roles`, `service-accounts` (alias `sa`), `mcp add` (which mints a
+service account) and `audit` (agno's audit trails).
 
 For the architecture, operator procedures and security model across auth,
 connections and the vault, start at [docs/auth/](../docs/auth/README.md). This
@@ -38,18 +39,54 @@ running as it (`401 schedule_owner_inactive`); a `none` boot enables it again.
 
 ## Principals, roles and scopes
 
-A principal is a person: a name (`^[a-z0-9][a-z0-9._-]{0,63}$`) and a role,
-`admin` or `member`. A principal owns their sign-in keys, their stored IBM i
-connections and those connections' passwords, their personal skills and
-toolkits and those toolkits' header values, and the service accounts they
-mint. A service account's skills and toolkits belong to its person. Status is
-derived: `disabled` once disabled, `invited` until the first credential
-exists, otherwise `active`.
+A principal is a person: a name (`^[a-z0-9][a-z0-9._-]{0,63}$`) and one role.
+A principal owns their sign-in keys, their stored IBM i connections and those
+connections' passwords, their personal skills and toolkits and those toolkits'
+header values, and the service accounts they mint. A service account's skills
+and toolkits belong to its person. Status is derived: `disabled` once
+disabled, `invited` until the first credential exists, otherwise `active`.
 
-A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
+Roles live in agno's role store (`auth/roles.py`), in the main database
+(`ai.agno_authz_*`):
 
-- `admin` holds agno's `agent_os:admin`, which covers every scope.
-- `member` holds:
+- **One record.** The store holds each person's role and each role's scopes.
+  `ixora.principals` has no role column. agno's gate and ixora's caller
+  middleware both read the store on each request, so a role edit applies on
+  the next request, with no new token.
+- **Slugs.** A role named `member` is stored as `role:member`. agno keeps
+  subjects and roles in one namespace, and a principal name cannot hold a
+  colon, so no person can collide with a role. ixora's API speaks bare names.
+- **Allow-only scopes.** A scope is a cell of the scope matrix
+  (`resource:action`) or `<agents|teams|workflows>:<id>:<action>`.
+- **Admin-only scopes.** `agent_os:admin`, `users:write`, `users:delete`,
+  `config:write`, `vault:write` and `vault:delete` cannot be put in a role.
+  Only the `admin` role holds them, through `agent_os:admin`. Each is
+  admin-equivalent: `users:write` resets a peer's password, `config:write`
+  repoints model providers, the vault scopes replace or drop instance secrets.
+- **Writes.** ixora's routes are the only write path: `/auth/roles` for roles,
+  `PATCH /auth/users/{name}` for a person's role, `/auth/service-accounts` for
+  an account's. Only an admin, signed in as a person, changes a role; a
+  service account gets `403 people_only`, admin-role ones included. agno's
+  `/authz` API is read-only here (`403 authz_read_only` for every write) and
+  admin-only to read.
+- **Locked and default.** `admin` is locked: it always holds
+  `agent_os:admin`, and cannot be edited or deleted (`409 role_locked`). The
+  default role (the one an invite without a role gets) cannot be deleted
+  (`409 role_default`), nor can a role a person or an unrevoked service
+  account holds (`409 role_in_use`, with the holders). `POST
+  /auth/roles/{name}:reset` restores `admin` or `member` to its shipped
+  template, re-creating a deleted `member`.
+- **Shipped templates** (`TEMPLATES`, with a template version each). The boot
+  creates `admin` and `member` once and records the version applied in
+  `ixora.role_templates`. A later template version adds only the scopes that
+  version adds: scopes an admin removed stay removed, and a deleted `member`
+  stays deleted.
+
+The shipped roles:
+
+- `admin` holds agno's `agent_os:admin`, which covers every scope. It is
+  locked.
+- `member` is the default role for invites. It holds:
   - `config:read`;
   - read and run on agents, teams and workflows;
   - `agents:delete`, `components:read`, `components:write` and
@@ -61,8 +98,8 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
   - read on traces and metrics;
   - knowledge, learnings and evals: read, write, delete. agno's user
     isolation keeps writes to the caller's own rows; shared (unowned) rows
-    stay admin-only to change. A member's `POST /learnings` without a
-    `user_id` gets theirs (`auth/caller.py`), so it never creates a shared
+    stay admin-only to change. agno's learnings router gives a member's
+    `POST /learnings` their own `user_id`, so it never creates a shared
     learning;
   - connections: read, write, delete, and `connections:run` (explore);
   - skills and service accounts: read, write, delete. Every member reads
@@ -78,6 +115,11 @@ A role is a bundle of agno scopes (`auth/scopes.py:ROLE_SCOPES`):
   team or workflow deletes, `metrics:write`, `registry:read`, `config:write`,
   `users:*` or `vault:*`.
 
+A person with no role (only a direct database edit, or a failed write, leaves
+one) cannot sign in or call anything: `403 no_role`. A person with two
+assignments (only a direct database edit) is refused with
+`503 auth_unavailable`: no role is picked.
+
 `config:write` ("administrative writes") guards the model catalog
 (`POST /models`, `DELETE /models/{model}`), the default model
 (`PUT` and `DELETE /models/default`) and every model provider route,
@@ -89,7 +131,11 @@ every model call that provider serves: grant it only to automation you trust
 with the instance's model traffic.
 
 `Principal.is_admin` comes from the request's scopes, not from the role: an
-admin's service account scoped to `connections:read` has no admin reach.
+admin's service account scoped to `connections:read` has no admin reach. An
+admin's access JWT carries `agent_os:admin`; every other access JWT carries no
+scopes. For a person who is not an admin, the caller middleware puts the role's
+scopes on `request.state.scopes`, where ixora's route policy and agno's gates
+downstream (schedules, approvals) read them.
 
 ## Credentials
 
@@ -98,8 +144,8 @@ admin's service account scoped to `connections:read` has no admin reach.
 | Password | PBKDF2-HMAC-SHA256, 600,000 iterations, 12 to 1024 characters | until reset | `POST /auth/login` |
 | Sign-in key | `ixp_` + 43 base62 characters + a 6-character CRC32 checksum | bootstrap: never; `cli`: 90 days; `browser`: 7 days; from a login link: no later than its parent key | `POST /auth/token`, `POST /auth/logout` |
 | One-time code | `ixc_` + the same body and checksum | invite 72 h, reset 24 h (1 to 720 h per call); login link 60 s | `POST /auth/login` |
-| Access JWT | HS256; claims `sub`, `scopes`, `role`, `sid`, `aud`, `iat`, `exp` | 15 minutes | every other route |
-| Service-account token | agno's `agno_pat_…` | 90 days by default; an admin's 1 to 3650 days, or never; a member's at most 90 days | every other route |
+| Access JWT | HS256; claims `sub`, `scopes` (`["agent_os:admin"]` for an admin, else empty), `role` (the role's name), `sid`, `jti` (`<sid>.<12 hex>`), `aud`, `iat`, `exp` | 15 minutes | every other route |
+| Service-account token | agno's `agno_pat_…`, minted at `POST /auth/service-accounts` holding a role | 90 days by default; an admin's 1 to 3650 days, or never; a member's at most 90 days | every other route |
 
 - Only the SHA-256 of a sign-in key or code is stored. A new one is returned
   once.
@@ -123,19 +169,37 @@ admin's service account scoped to `connections:read` has no admin reach.
 
 Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
 
-1. **Public**: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`,
+1. **Disabled**: agno's `/filesystem` and `/filesystem/*`. `CallerMiddleware`
+   refuses them for every caller, admins and service accounts included
+   (`403 filesystem_disabled`): no agent here has a filesystem. agno's
+   `AuthMiddleware` still authenticates the request, but asks no scope there
+   (`AGNO_SCOPE_OVERRIDES`).
+2. **Public**: `/auth/login`, `/auth/token`, `/auth/logout`, `/healthz`,
    `/favicon.ico`, and agno's own public paths (`/`, `/health`,
    `/info`, `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`,
    `/mcp/server-card`).
-2. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
+3. **ixora's map** (`IXORA_SCOPE_MAPPINGS`): connections, bindings, the model
    override, versions, manifests, toolsets, skills, toolkits, the vault, users,
-   and agno routes that agno's map leaves out (resume, fork, knowledge refresh,
-   the disabled `/queue`). `CallerMiddleware` checks these scopes.
-3. **agno's default map and the A2A interface's**: agno's `AuthMiddleware` has
-   already checked it.
-4. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `POST /auth/login-links`,
-   and `/mcp` (agno checks each MCP tool's scope itself).
-5. **Unmapped**: admins only; everyone else gets `403 route_unmapped`.
+   role writes (`agent_os:admin`), `/auth/service-accounts`
+   (`service_accounts:read` and `:write`), reads of agno's `/authz` role API
+   (`agent_os:admin`), and agno routes that agno's map leaves out (resume,
+   fork, the disabled `/queue`).
+   `CallerMiddleware` checks these scopes against the token's scopes (an
+   admin's, or a service account's stored ones) or, for any other person,
+   their role's scopes. `GET /agents:runtime` also admits a caller who may
+   read only some agents (`agents:<id>:read`) and lists only those, as agno's
+   `GET /agents` does.
+4. **agno's default map and the A2A interface's**: agno's `AuthMiddleware` has
+   already checked it, on the token's scopes or the caller's role.
+5. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `GET /auth/roles`,
+   `GET /auth/roles/{name}`, `POST /auth/login-links`, and `/mcp` (agno checks
+   each MCP tool's scope itself).
+6. **Unmapped**: admins only; everyone else gets `403 route_unmapped`.
+
+Before any of these, `CallerMiddleware` refuses, for every caller, every
+method other than GET, HEAD and OPTIONS on `/authz` and `/authz/*`
+(`403 authz_read_only`), and agno's own mint, `POST /service-accounts`
+(`403 service_account_mint_moved`).
 
 Paths are matched relative to the AgentOS mount, so the same policy applies
 under an `app.multi_main` prefix such as `/full`.
@@ -143,32 +207,58 @@ under an `app.multi_main` prefix such as `/full`.
 
 ## Service accounts
 
-People mint service accounts through agno's `/service-accounts` routes. agno
-validates the scopes, requires `allow_privileged_scopes` for write, delete and
-service-account scopes, grants only scopes the caller holds (per-resource forms
-such as `agents:order-status:run` included), and records the caller as owner.
-With user isolation on, each person lists and revokes only their own accounts;
-admins see all of them.
+A service account holds one role. Its stored scopes, the scopes agno decides
+its requests on, are the meet of its role's scopes and its owner's role's
+scopes (`auth/service_accounts.py`, `resync`): each scope both grant, in its
+narrower form. agno never applies a managed role to a service-account token,
+so ixora keeps the stored scopes in sync.
 
-ixora adds:
-
-- **Mint guard.** Only people mint (`403 people_only`). A member's account
-  expires within 90 days: `never_expires` or `expires_in_days` over 90 is
-  `403 service_account_lifetime` (admins keep agno's range). A name belongs to
-  the first owner who used it, revoked accounts included
-  (`409 service_account_name_taken`). The check reads agno's table with ixora's
-  own SQL (`auth/service_accounts.py`), which raises on a database error, so it
-  fails closed (`503 auth_unavailable`).
+- **Mint** (`POST /auth/service-accounts`, `auth/sa_router.py`). Only people
+  mint (`403 people_only`). The role must exist and the caller's role must
+  hold every scope of it: a role it does not is one `GET /auth/roles` hides
+  from the caller, so it answers the same `404 role_not_found`. A role with
+  privileged scopes (write, delete, `service_accounts:*`, `agent_os:admin`)
+  needs `allow_privileged` (`400 privileged_scopes`, with `scopes`). A member's account expires within
+  90 days: `never_expires` or `expires_in_days` over 90 is
+  `403 service_account_lifetime` (admins: 1 to 3650 days, or never). A name
+  belongs to the first owner who used it, revoked accounts included
+  (`409 service_account_name_taken`); an active account of the same name is
+  `409 service_account_exists`. agno's own mint, `POST /service-accounts`, is
+  refused (`403 service_account_mint_moved`): it would store raw scopes and
+  no role. agno's list and revoke routes stay.
+- **Role set** (`PATCH /auth/service-accounts/{name}`). The owner, or an
+  admin, gives an active account another role, under the same checks against
+  the owner's role. An admin, who sees every role, gets `403
+  role_exceeds_owner` (with `missing`) for a role beyond the owner's. It is
+  also how an account minted before roles gets one.
+- **Resync.** The stored scopes follow both roles: on every role scopes edit
+  and reset (the accounts holding the role, or whose owner holds it), every
+  owner role change (`PATCH /auth/users/{name}`, `python -m auth invite`), and
+  at boot. A resync clamps and widens; it never revokes, and an account whose
+  meet is empty keeps working with no scopes. It also runs when nothing
+  changed, so retrying a request heals a sync that did not commit. The routes
+  name the re-scoped accounts (`resynced_service_accounts`) and evict them
+  from agno's 30-second verifier cache; `python -m auth invite` runs in
+  another process, so there the cache converges within 30 seconds. Widening
+  reaches the accounts too: the admin who adds a scope to a role consents
+  for the accounts that hold it.
 - **Acting for the owner.** A service account's agno identity is `sa:<name>`:
   its sessions, memories and traces are its own. On IBM i it acts for its
   owner: the owner's connections, default connection and bindings. The vault
   audit records the owner as principal and `sa:<name>` as `via`.
 - **Checks on every request.** The account must be unrevoked and unexpired, its
-  owner enabled (`401 service_account_owner_disabled`), and every scope it
-  carries still held by the owner's role (`401 service_account_exceeds_owner`).
+  owner enabled (`401 service_account_owner_disabled`), the owner must hold a
+  role (`403 no_role`), and every scope the account stores must still be
+  granted by the owner's role and by the account's own role, as the store
+  reads them now (`401 service_account_exceeds_role`). agno decides an
+  account's requests on its stored scopes, never on a role.
+- **Accounts minted before roles** have no role. They keep their stored
+  scopes and never resync; only the owner's role bounds them. After the
+  owner's role narrows, such an account is refused until the role widens
+  again or `PATCH /auth/service-accounts/{name}` gives it a role.
 - **Cascades.** Disabling a user, and a password reset (when the reset code is
-  redeemed), revokes all of their accounts. Demoting a user to member revokes
-  the accounts whose scopes the member role does not hold.
+  redeemed), revokes all of their accounts; removing a user deletes them. A
+  role change revokes nothing.
   Revocation takes effect at once on the instance that handled it and within
   agno's 30-second verifier cache elsewhere.
 
@@ -193,11 +283,15 @@ ixora adds:
   python -m auth invite <name> --role admin
   ```
 
-  It prints a one-time code on stdout. `--role` is required (`admin` or
-  `member`); `--expires-in-hours` (1 to 720) defaults to 72. For an existing user it sets
+  It prints a one-time code on stdout. `--role` is required and takes any
+  existing role (`error: no role 'x'. Roles: admin, member, …` otherwise);
+  `--expires-in-hours` (1 to 720) defaults to 72. For an existing user it sets
   the role, re-enables them, and issues a new invite code (never signed in) or
   reset code. Redeem the code with `ixora login --invite <code>` or
   `ixora instances add … --invite <code>`.
+
+  A new `admin` principal created for the bootstrap key gets the `admin` role.
+  The boot never grants admin otherwise.
 
 In token mode, a boot where no admin can sign in logs a warning naming that
 command.
@@ -207,18 +301,33 @@ command.
 | Route | Who | Result |
 |---|---|---|
 | `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. |
-| `POST /auth/token` with `Bearer ixp_…` | public | `200 {access_token, token_type, expires_in, user}` with the user's current role and scopes. |
+| `POST /auth/token` with `Bearer ixp_…` | public | `200 {access_token, token_type, expires_in, user}` with the user's current role. A user with no role gets `403 no_role`. |
 | `POST /auth/logout` with `Bearer ixp_…` | public | `204`; revokes that key. Idempotent. |
-| `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. |
-| `GET /auth/scopes` | any caller | The scope matrix: per resource, each action with `{scope, privileged, held}`. |
+| `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |
+| `GET /auth/scopes` | any caller | The scope matrix: per resource, each action with `{scope, privileged, reserved, held}`. `reserved`: only the admin role holds it. |
 | `POST /auth/login-links` | people | `201 {code, expires_at}`, a 60-second browser sign-in code. |
 | `GET /auth/users` | `users:read` | `[{name, role, status, created_at, activated_at, last_sign_in_at, service_accounts, invited_by}]` |
-| `POST /auth/users` `{name, role, expires_in_hours}` | `users:write` | `201 {name, role, status, code, expires_at}` |
-| `PATCH /auth/users/{name}` `{role}` | `users:write` | `200 {user, revoked_service_accounts}` |
-| `POST /auth/users/{name}:disable` | `users:write` | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
-| `POST /auth/users/{name}:enable` | `users:write` | `200 {user}`; no credential comes back. |
-| `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write` | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
-| `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete` | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
+| `POST /auth/users` `{name, role?, expires_in_hours?}` | `users:write`, people | `201 {name, role, status, code, expires_at}`. `role` is any existing role (`404 role_not_found`); without it, the default role (`400 role_required` when none is set). |
+| `PATCH /auth/users/{name}` `{role}` | `users:write`, people | `200 {user, resynced_service_accounts}`. Any existing role. Resyncs the user's service accounts to it (also when the role is unchanged) and revokes none. |
+| `POST /auth/users/{name}:disable` | `users:write`, people | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
+| `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; no credential comes back. |
+| `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write`, people | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
+| `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete`, people | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
+| `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |
+| `GET /auth/roles/{name}` | any caller | `200 Role`; `404 role_not_found` also for a role the caller may not see. |
+| `POST /auth/roles` `{name, scopes, description?}` | `agent_os:admin`, people | `201 Role`. |
+| `PATCH /auth/roles/{name}` `{scopes?, description?, default?: true}` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`. At least one field. `description: ""` clears it. `default: true` makes it the invite default. A scopes edit resyncs the accounts it reaches, also when the scopes are unchanged. |
+| `DELETE /auth/roles/{name}` | `agent_os:admin`, people | `204`. |
+| `POST /auth/roles/{name}:reset` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`: `admin` or `member` back to its shipped template. |
+| `GET /auth/service-accounts?include_revoked=false` | `service_accounts:read` | `200 [View]`, by owner then name: an admin's every account, anyone else's their own, a service account's none. View: agno's account fields (`id, name, principal, user_id, token_prefix, scopes, created_at, expires_at, last_used_at, revoked_at, created_by`) plus `role` (`null`: minted before roles) and `clamped` (the owner's role narrows the account below its role). |
+| `POST /auth/service-accounts` `{name, role, allow_privileged?, expires_in_days?, never_expires?}` | `service_accounts:write`, people | `201` View plus `token`, shown once. `expires_in_days` 1 to 3650, default 90; not with `never_expires: true`. |
+| `PATCH /auth/service-accounts/{name}` `{role, allow_privileged?}` | `service_accounts:write`, people | `200` View. The caller's active account, or anyone's for an admin. |
+
+"people" means the handler also refuses a service account or a scheduled run
+(`403 people_only`), whatever scopes it holds: an admin-role service account
+cannot manage people, roles or other accounts. Under `IXORA_AUTH=none`,
+`/auth/users*`, `/auth/roles*` and `/auth/service-accounts*` answer
+`409 auth_disabled`.
 
 The public routes are rate limited per client IP (`AUTH_RATE_LIMIT`, default
 `100/60`, in memory; keys whose window passed are dropped). A name that fails
@@ -242,23 +351,42 @@ own refusals carry `detail` only, for example
 | 401 | `session_stale` | The user's role changed after the JWT was issued; exchange the key again. |
 | 401 | `invalid_token` | The service account was revoked or expired. |
 | 401 | `service_account_owner_disabled` | The account's owner is disabled or gone. |
-| 401 | `service_account_exceeds_owner` | The account carries a scope its owner's role no longer holds. |
+| 401 | `service_account_exceeds_role` | The account stores a scope its owner's role or its own role no longer grants. `ixora sa role <name> <role>` stores the meet again. |
 | 401 | `schedule_owner_inactive` | A schedule fired for an owner who is no longer active. |
 | 400 | `invalid_code` | The code is unknown, used, expired, or its user is disabled. |
 | 400 | `password_required` | The code needs a password; carries `name`, `role`, `purpose`. |
 | 400 | `weak_password` | The password is not 12 to 1024 characters. |
+| 400 | `role_required` | An invite named no role and no default role is set. |
+| 400 | `invalid_role_name` | 1-32 characters of a-z, 0-9, `_` and `-`, starting with a letter; `admin` and `member` are built in. |
+| 400 | `invalid_scope` | A scope that is no cell of the scope matrix nor `<agents\|teams\|workflows>:<id>:<action>`, or a role with no scope. |
+| 400 | `scope_reserved` | `agent_os:admin`, `users:write`, `users:delete`, `config:write`, `vault:write` and `vault:delete` belong to the admin role only. |
+| 400 | `privileged_scopes` | The account's role grants privileged scopes: pass `allow_privileged`. Carries `scopes`. |
 | 403 | `insufficient_scope` | The caller lacks a scope of ixora's map. |
 | 403 | `route_unmapped` | The route has no policy and the caller is not an admin. |
-| 403 | `people_only` | A service account or schedule tried to mint an account or a login link. |
+| 403 | `people_only` | A service account or schedule tried to change a user, a role or an account's role, or to mint an account or a login link. |
 | 403 | `service_account_lifetime` | A member asked for an account that never expires or lives more than 90 days. |
+| 403 | `role_exceeds_owner` | An admin set a role that grants scopes the account owner's role does not. Carries `missing`. A person who is not an admin gets `404 role_not_found` for such a role. |
+| 403 | `service_account_mint_moved` | agno's `POST /service-accounts`: mint at `POST /auth/service-accounts` with a role. |
+| 403 | `schedule_owner_denied` | A schedule fired for an owner whose role (or account) no longer holds the route's scopes. |
 | 403 | `loopback_only` | `IXORA_AUTH=none`: the request's `Host` or `Origin` is not on this machine. |
+| 403 | `no_role` | The person (or a service account's owner) holds no role. An admin sets one: `ixora users role <name> <role>`. |
+| 403 | `authz_read_only` | A write to agno's `/authz` API: change roles through ixora's routes. |
+| 403 | `filesystem_disabled` | agno's `/filesystem` routes: agent filesystems are not enabled on this instance. Every caller is refused, admins included. |
 | 404 | `user_not_found` | No such user. |
+| 404 | `role_not_found` | No such role, or one the caller may not see. |
+| 404 | `service_account_not_found` | No active account of that name is the caller's (an admin's: anyone's). |
 | 409 | `user_exists` | The name is taken; reset or enable the user instead. |
 | 409 | `user_disabled` | Enable the user before issuing a code. |
 | 409 | `last_admin` | The last active admin cannot be demoted, disabled or removed. |
 | 409 | `cannot_remove_self` | An admin cannot remove themselves. |
 | 409 | `bootstrap_admin` | `admin` cannot be removed while `IXORA_ADMIN_TOKEN_SHA256` is set: the next boot would re-create it. |
 | 409 | `service_account_name_taken` | Another user's account holds or held the name. |
+| 409 | `service_account_exists` | An active account has the name: rotate it, or revoke it first. |
+| 409 | `role_exists` | A role of that name exists. |
+| 409 | `role_locked` | The admin role cannot be edited or deleted. |
+| 409 | `role_default` | The default role cannot be deleted: make another the default first. |
+| 409 | `role_in_use` | People or unrevoked accounts (expired ones included) hold the role. Carries `users` and `service_accounts`. Move them, or revoke the accounts; an expired account can only be revoked. |
+| 409 | `role_not_builtin` | Only `admin` and `member` can be reset. |
 | 409 | `auth_disabled` | `IXORA_AUTH=none` has no credentials to issue or check. |
 | 422 | `invalid_request` | The body failed validation. |
 | 429 | `rate_limited` | Too many requests, failed sign-ins, or sign-ins at once. |
@@ -301,12 +429,14 @@ for the user can still write its session after the removal.
 agno's `AuthMiddleware` sets `request.state.authenticated`, `user_id` (the
 JWT's `sub`, `sa:<name>`, or `__scheduler__`), `scopes`, `admin_scope`
 (`agent_os:admin`) and `user_isolation_enabled` (on). Isolation scopes
-sessions, memories, traces, schedules, components and service accounts to the
-caller; admins see everything.
+sessions, memories, traces, schedules and service accounts to the caller. So is
+a component until it is published; then every caller its scopes allow sees and
+runs it, and only its owner changes it. Admins see everything.
 
 `CallerMiddleware` then sets `request.state.principal` and the
 `auth.context.current_principal` context variable, for code without a
-`Request`. The principal is always the person: for a service account it is the
+`Request`, and, for a person who is not an admin, replaces
+`request.state.scopes` with their role's scopes. The principal is always the person: for a service account it is the
 owner with `via="sa:<name>"`.
 
 ## Scheduled runs
@@ -314,7 +444,10 @@ owner with `via="sa:<name>"`.
 agno's scheduler fires a schedule by calling the server's own run endpoint
 with the internal service token. The caller middleware attributes the run to
 the schedule's owner (`X-Schedule-Owner`): a person, who must be active, or a
-service account, whose account and owner must be active. The principal is then
+service account, whose account and owner must be active and within their
+roles. The owner must still hold the route's scopes, a person through their
+role and an account through its stored scopes (`403 schedule_owner_denied`):
+agno skips its own owner re-check while it trusts token scopes. The principal is then
 that person with `via="__scheduler__"` and no admin reach; an unowned schedule
 runs as `__scheduler__`. Under `IXORA_AUTH=none` the loopback also runs as
 `__scheduler__`: a scheduled run uses bindings only, never a default
@@ -330,12 +463,76 @@ transaction of the change: `at`, `actor` (the principal, `container-exec` for
 `sign_in`, `sign_in.failed`, `token.refused` (a known sign-in key that is
 revoked, expired or whose user is disabled), `invite.issue`, `reset.issue`,
 `login.issue`, `invite.redeem`, `reset.redeem`, `login.redeem`, `role.change`,
-`user.disable`, `user.enable`, `user.remove`, `service_account.mint`,
-`service_account.revoke` (through agno's routes, recorded once agno answers
-2xx), `bootstrap.register` and `bootstrap.revoke`. The accounts a disable,
-demotion, reset or removal revokes are in that row's `detail`. The rows outlive
-the users they name. `python -m vault rotate` records `container-exec` in the
+`user.disable`, `user.enable`, `user.remove`, `service_account.mint`
+(`POST /auth/service-accounts`), `service_account.revoke` (agno's route,
+recorded once agno answers 2xx), `bootstrap.register` and
+`bootstrap.revoke`. `role.change` carries the role and the
+`resynced_service_accounts`. The accounts a disable,
+reset or removal revokes are in that row's `detail`. The rows outlive the
+users they name. `python -m vault rotate` records `container-exec` in the
 vault audit.
+
+### agno's audit trail
+
+agno's audit trail is on in token mode: `app.factory.authorization()` passes
+`audit=audit_sink()` (`auth/audit.py`, an `IxoraAuditSink` on the main
+database), which also has AgentOS serve the admin-only reads below. It has two
+tables, in the main database, and both outlive the processes that write them.
+
+**Change trail** (`ai.agno_authz_audit`): who changed which role or
+assignment, written by agno's role store with the actor: the caller's agno
+`user_id` (the name, or `sa:<name>`), `boot`, `container-exec`, or `migration`
+(the move of `principals.role` into the store). `action` is `role.set_scopes`
+(a role created, edited or reset), `role.updated` (description or default),
+`role.removed`, `user.assigned`, `user.unassigned` or
+`service_account.assigned` (a service account's role, at mint and at each role
+set; target `sa:<name>`). `before` and `after` hold the scopes, or the role
+slugs held. An assignment that changes nothing writes no row. Rows are kept.
+
+**Decision trail** (`ai.agno_authz_decisions`): one `access.allowed` or
+`access.denied` row for each authenticated request, with `actor` (the agno
+`user_id`: the name, `sa:<name>` or `__scheduler__`), `target` (`METHOD /path`, with a reason after it
+on a denial: `GET /connections (session_stale)`), `required` (the scopes the
+route needs), `scopes` (what the caller held; NULL on an allowed row, to keep
+the table small) and `token_ref`: a JWT's `jti`, or for a service-account token
+the first 12 hex of the token's SHA-256, which are the first 12 characters of
+the account's `token_hash`. The `jti` links a row to its token and, through its
+first 36 characters, to the sign-in key that `ixora.auth_audit.credential_id`
+records.
+
+Three writers cover every authenticated request. `IxoraAuditSink` drops agno's
+row for a route agno maps to no scope, which ixora's own row replaces:
+
+| Request | Row |
+|---|---|
+| A person's request to an agno route, allowed | agno's route gate |
+| An MCP tool call | agno's tool gate (under the REST route the tool stands for, for example `POST /agents/<id>/runs`), and `POST /mcp` from the caller middleware |
+| A person's request refused by agno's gate | agno's route gate |
+| A person's request to an ixora, any-caller or unmapped route; any request of a service account or the scheduler that reaches the caller middleware | `CallerMiddleware`, when the response starts: denied when it is `401` or `403` (the reason is the refusal's `error_id`), else allowed |
+| A person's request to an agno route that the caller middleware or the route then refuses | agno's allowed row, and the caller middleware's denied row |
+| A `401` or `403` agno answers itself for a service-account token it verified or the scheduler (a scope the account lacks) | `UnreachedRecorder` (`auth/decisions.py`), outside agno's `AuthMiddleware` |
+
+Not recorded: a request with no credential, a JWT that does not verify (expired
+or forged), a service-account token agno does not verify (unknown, revoked or
+expired), a `429`, `OPTIONS`, a WebSocket (refused in token mode) and the
+public paths, so nobody without a valid credential can grow the trail.
+The tool name of an MCP call is not recorded. A handler's `404` or `500` is an
+allowed row: the decision is about access. The caller middleware writes its
+row before the response starts; a failed write is logged by agno's sink and
+never refuses the request.
+
+**Reading and retention.** `GET /authz/audit` and `GET /authz/decisions` (and
+`ixora audit` and `ixora audit decisions`) answer admins only: `403
+insufficient_scope` for a member or a member-role service account. Each admin
+read writes a row to the decision trail. agno never deletes a row, so the API
+prunes the decision trail: a task started by the app's lifespan deletes rows
+older than `IXORA_AUDIT_RETENTION_DAYS` (default 30) at startup and then every
+24 hours, 10,000 rows per transaction (`auth.audit.prune_decisions`). The boot
+does not prune, and the change trail is kept. An MCP client that polls
+`get_run_status` once a second writes 3 rows a second (the `POST /mcp` row and
+two tool-gate rows): about 50 MB a day, 1.5 GB at the default retention. Under
+`IXORA_AUTH=none` there is no sink: nothing is recorded and the routes answer
+`404`.
 
 ## WebSockets
 
@@ -354,16 +551,20 @@ the request's principal.
 | File | Purpose |
 |---|---|
 | `principals.py` | `Principal`, credential formats, `PrincipalService` (sign-in, codes, users, bootstrap) |
-| `audit.py` | The auth audit trail |
+| `audit.py` | The auth audit trail, agno's audit sink (`audit_sink`, `IxoraAuditSink`) and the decision-trail prune |
+| `decisions.py` | `record_decision`, the helper behind each row ixora writes to the decision trail, and `UnreachedRecorder` |
 | `removal.py` | Removing a user and all their data |
 | `passwords.py` | PBKDF2 password hashing |
-| `issuer.py` | Access JWTs and their signing keys |
-| `scopes.py` | Role bundles, route policy, `holds`, the scope catalog |
-| `service_accounts.py` | ixora's SQL against agno's service-account and schedule tables |
+| `issuer.py` | Access JWTs (with their `jti`) and their signing keys |
+| `roles.py` | agno's role store (`role_store`), slugs, the shipped templates and their boot reconcile, scope validation, the roles lock |
+| `scopes.py` | Route policy, `holds`, `missing_scopes`, the scope catalog |
+| `service_accounts.py` | ixora's SQL against agno's service-account and schedule tables: the owner check, the listing, the mint insert, `resync` |
 | `caller.py` | `CallerMiddleware` |
-| `router.py` | The `/auth` routes |
-| `dependencies.py` | The `current_principal` FastAPI dependency (401), and `person_access_token` for `app.multi_main`'s `/instances` |
+| `router.py` | The `/auth` routes: sign-in, who am I, the scope catalog, users |
+| `roles_router.py` | The `/auth/roles` routes |
+| `sa_router.py` | The `/auth/service-accounts` routes |
+| `dependencies.py` | The `current_principal` FastAPI dependency (401), `require_person` (`403 people_only`), and `person_access_token` for `app.multi_main`'s `/instances` |
 | `context.py` | The `current_principal` and `client_ip` context variables |
-| `bootstrap.py` | Boot step: refuse planted JWT keys and `none` outside dev, the `local` principal, the bootstrap key |
+| `bootstrap.py` | Boot step: refuse planted JWT keys and `none` outside dev, the shipped roles, the service-account resync, the `local` principal, the bootstrap key |
 | `__main__.py` | `python -m auth invite` |
 | `rate_limit.py` | In-memory sliding-window rate limiter |

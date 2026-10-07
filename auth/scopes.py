@@ -1,19 +1,20 @@
-"""Roles, scopes, and the scope each route requires.
+"""Scopes, and the scope each route requires.
 
 The admin scope is agno's own ``agent_os:admin``: agno treats a caller holding
-it as an admin, and so does ixora (``Principal.is_admin``). A member holds the
-narrow bundle below, which covers agno's default service-account scopes.
+it as an admin, and so does ixora (``Principal.is_admin``). Which scopes a role
+grants lives in agno's role store (:mod:`auth.roles`).
 
 Every route has exactly one policy, looked up in this order:
 
-1. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
+1. **disabled** (:data:`DISABLED_PATHS`): refused for every caller;
+2. **public** (:data:`PUBLIC_PATHS` and agno's own public paths, the API
    description and ``/info`` included): no caller;
-2. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
-   the scopes, since agno's ``AuthorizationConfig`` takes no extra mappings;
-3. **agno** (agno's default map and the A2A interface's): agno's
+3. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
+   the scopes, since agno's ``Authorization`` takes no extra mappings;
+4. **agno** (agno's default map and the A2A interface's): agno's
    ``AuthMiddleware`` checked them;
-4. **any caller** (:data:`ANY_CALLER`): authenticated, no scope;
-5. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
+5. **any caller** (:data:`ANY_CALLER`): authenticated, no scope;
+6. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
 
 Map lookups follow agno's rules: an exact ``METHOD /path`` key first, then
 fnmatch patterns in insertion order, where ``*`` also matches ``/``. Paths are
@@ -25,11 +26,13 @@ from __future__ import annotations
 import fnmatch
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from functools import cache
+from typing import Literal
 
 from agno.os.config import MCP_SERVER_CARD_PATH
 from agno.os.interfaces.a2a.scopes import get_a2a_scope_mappings
 from agno.os.scopes import (
+    get_accessible_resource_ids,
     get_default_scope_mappings,
     get_required_scopes_for_route,
     get_resource_context_from_path,
@@ -39,65 +42,20 @@ from agno.os.scopes import (
 from agno.os.service_accounts import get_privileged_scopes
 
 
-if TYPE_CHECKING:
-    from auth.principals import Role
-
 ADMIN_SCOPE = "agent_os:admin"
 
-ROLE_SCOPES: dict[Role, list[str]] = {
-    "admin": [ADMIN_SCOPE],
-    "member": [
-        "config:read",
-        "agents:read",
-        "agents:run",
-        # Archive: the handler allows only the agent's owner or an admin.
-        "agents:delete",
-        "teams:read",
-        "teams:run",
-        "workflows:read",
-        "workflows:run",
-        "sessions:read",
-        "sessions:write",
-        "sessions:delete",
-        "memories:read",
-        "memories:write",
-        "memories:delete",
-        "schedules:read",
-        "schedules:write",
-        "schedules:delete",
-        "approvals:read",
-        "approvals:write",
-        "traces:read",
-        "components:read",
-        "components:write",
-        "components:delete",
-        # agno's user isolation keeps each of these to the caller's own rows;
-        # shared (unowned) knowledge and learnings stay admin-only to change.
-        "knowledge:read",
-        "knowledge:write",
-        "knowledge:delete",
-        "learnings:read",
-        "learnings:write",
-        "learnings:delete",
-        "evals:read",
-        "evals:write",
-        "evals:delete",
-        "metrics:read",
-        "service_accounts:read",
-        "service_accounts:write",
-        "service_accounts:delete",
-        "connections:read",
-        "connections:write",
-        "connections:delete",
-        "connections:run",
-        "skills:read",
-        "skills:write",
-        "skills:delete",
-        "toolkits:read",
-        "toolkits:write",
-        "toolkits:delete",
-    ],
-}
+# Admin-equivalent scopes: only the admin role holds them, through
+# agent_os:admin, and no role may name them. users:write resets a peer's
+# password; config:write repoints model providers (every prompt goes there);
+# vault:write and vault:delete replace or drop instance secrets.
+ADMIN_ONLY_SCOPES: tuple[str, ...] = (
+    ADMIN_SCOPE,
+    "users:write",
+    "users:delete",
+    "config:write",
+    "vault:write",
+    "vault:delete",
+)
 
 # Reached with no credential. Passed to agno as ``excluded_route_paths``; agno
 # adds its own defaults (:data:`AGNO_PUBLIC_PATHS`).
@@ -122,6 +80,13 @@ AGNO_PUBLIC_PATHS: tuple[str, ...] = (
     MCP_SERVER_CARD_PATH,
 )
 
+
+# agno mounts these on every instance, and the caller middleware refuses every
+# caller there alike (``403 filesystem_disabled``; agno's gate asks no scope,
+# :data:`AGNO_SCOPE_OVERRIDES`). No agent here has a filesystem (a stored one
+# is refused, ``runtime.agents``), and an admin's listing builds every stored
+# agent twice to find none.
+DISABLED_PATHS: tuple[str, ...] = ("/filesystem", "/filesystem/*")
 
 _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 
@@ -186,6 +151,20 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PATCH /auth/users/*": ["users:write"],
     "POST /auth/users/*": ["users:write"],
     "DELETE /auth/users/*": ["users:delete"],
+    # Role writes (POST /auth/roles/*: reset); the handlers also refuse a
+    # service account. Any caller reads roles.
+    "POST /auth/roles": [ADMIN_SCOPE],
+    "PATCH /auth/roles/*": [ADMIN_SCOPE],
+    "DELETE /auth/roles/*": [ADMIN_SCOPE],
+    "POST /auth/roles/*": [ADMIN_SCOPE],
+    # Service accounts holding a role; agno's own POST /service-accounts is
+    # refused (the caller middleware), its list and revoke stay.
+    "GET /auth/service-accounts": ["service_accounts:read"],
+    "POST /auth/service-accounts": ["service_accounts:write"],
+    "PATCH /auth/service-accounts/*": ["service_accounts:write"],
+    # agno's role API: reads are admin-only, and the caller middleware refuses
+    # every write (ixora's own routes change roles).
+    "GET /authz/*": [ADMIN_SCOPE],
     # agno routes its default map leaves out. Resume and fork also check the
     # run scope inside agno's handlers.
     "POST /agents/*/runs/*/resume": ["agents:run"],
@@ -193,7 +172,6 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /teams/*/runs/*/resume": ["teams:run"],
     "POST /teams/*/sessions/*/fork": ["teams:run"],
     "POST /workflows/*/runs/*/resume": ["workflows:run"],
-    "POST /knowledge/content/*/refresh": ["knowledge:write"],
     # agno's placeholder for the durable run queue ixora does not enable.
     **{
         f"{method} {path}": [ADMIN_SCOPE]
@@ -202,14 +180,23 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     },
 }
 
-# Authenticated, no scope: who-am-I, the scope catalog, a person's own login
-# link, and MCP. Each MCP tool checks the scopes of the REST route it stands
+# ixora's listings of agents, teams or workflows, with the kind each lists. As
+# in agno's own listings (``GET /agents``), a caller without the global read
+# scope who may read some of them (``agents:<id>:read``) is let through and
+# sees only those (:func:`readable`); one who may read none gets ``403
+# insufficient_scope``.
+LISTINGS: dict[str, str] = {"GET /agents:runtime": "agents"}
+
+# Authenticated, no scope: who-am-I, the scope catalog, the roles the caller
+# may see, a person's own login link, and MCP. Each MCP tool checks the scopes of the REST route it stands
 # for: agno's built-in tools themselves, ixora's async tools through the same
 # agno helpers (app/mcp_async). A custom MCP tool without that gate is open to
 # every authenticated caller.
 ANY_CALLER: tuple[tuple[str, str], ...] = (
     ("GET", "/auth/me"),
     ("GET", "/auth/scopes"),
+    ("GET", "/auth/roles"),
+    ("GET", "/auth/roles/*"),
     ("POST", "/auth/login-links"),
     ("*", "/mcp"),
     ("*", "/mcp/*"),
@@ -219,7 +206,7 @@ ANY_CALLER: tuple[tuple[str, str], ...] = (
 # AuthMiddleware when the interface is on (an ``/a2a`` route exists only then).
 _AGNO_SCOPE_MAPPINGS = {**get_default_scope_mappings(), **get_a2a_scope_mappings()}
 
-# The rows of the scope matrix (``ixora sa scopes``), in order.
+# The rows of the scope matrix (``ixora roles scopes``), in order.
 CATALOG_RESOURCES: tuple[str, ...] = (
     "agents",
     "approvals",
@@ -245,13 +232,15 @@ CATALOG_RESOURCES: tuple[str, ...] = (
 )
 CATALOG_ACTIONS: tuple[str, ...] = ("read", "write", "delete", "run")
 
-PolicyKind = Literal["public", "ixora", "agno", "any_caller", "unmapped"]
+PolicyKind = Literal["disabled", "public", "ixora", "agno", "any_caller", "unmapped"]
 
 
 @dataclass(frozen=True)
 class Policy:
     kind: PolicyKind
     scopes: tuple[str, ...] = ()
+    # The kind an ixora listing lists (:data:`LISTINGS`).
+    listing: str | None = None
 
 
 def _matches(path: str, patterns: Sequence[str]) -> bool:
@@ -262,6 +251,18 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
     )
 
 
+# Passed to agno's ``AuthMiddleware`` as ``scope_mappings``, which override its
+# own map (``app.factory.ungate_disabled_paths``): no scope on agno's routes
+# under the disabled paths. agno gates ``GET /filesystem/*`` on
+# ``filesystem:read``, which only ``admin`` holds, so its gate would refuse
+# everyone else first, with its own 403. agno still authenticates the request.
+AGNO_SCOPE_OVERRIDES: dict[str, list[str]] = {
+    route: []
+    for route in _AGNO_SCOPE_MAPPINGS
+    if _matches(route.split(" ", 1)[1], DISABLED_PATHS)
+}
+
+
 def is_public(path: str) -> bool:
     """Whether ``path`` needs no credential."""
     return _matches(path, (*PUBLIC_PATHS, *AGNO_PUBLIC_PATHS))
@@ -269,10 +270,12 @@ def is_public(path: str) -> bool:
 
 def route_policy(method: str, path: str) -> Policy:
     """The policy of ``method path`` (see the module docs)."""
+    if _matches(path, DISABLED_PATHS):
+        return Policy("disabled")
     if is_public(path):
         return Policy("public")
     if required := get_required_scopes_for_route(IXORA_SCOPE_MAPPINGS, method, path):
-        return Policy("ixora", tuple(required))
+        return Policy("ixora", tuple(required), LISTINGS.get(f"{method} {path}"))
     if required := get_required_scopes_for_route(_AGNO_SCOPE_MAPPINGS, method, path):
         return Policy("agno", tuple(required))
     if any(
@@ -325,25 +328,50 @@ def missing_scopes(
     return missing
 
 
-def catalog(caller_scopes: Sequence[str]) -> list[dict[str, object]]:
-    """The scope matrix: per resource, each action some route requires, with
-    whether granting it is privileged and whether the caller holds it."""
+def readable(caller_scopes: Sequence[str], kind: str) -> set[str]:
+    """The ids of the agents, teams or workflows (``kind``) the caller may
+    read, as agno's listings count them: ``{"*"}`` for every one, through the
+    global, wildcard or admin scope."""
+    return get_accessible_resource_ids(
+        list(caller_scopes), kind, admin_scope=ADMIN_SCOPE, action="read"
+    )
+
+
+@cache
+def catalog_cells() -> frozenset[str]:
+    """The cells of the scope matrix: each ``resource:action`` of
+    :data:`CATALOG_RESOURCES` and :data:`CATALOG_ACTIONS` that some route
+    requires."""
     required = {
         scope
         for mapping in (_AGNO_SCOPE_MAPPINGS, IXORA_SCOPE_MAPPINGS)
         for scopes in mapping.values()
         for scope in scopes
     }
+    return frozenset(
+        scope
+        for resource in CATALOG_RESOURCES
+        for action in CATALOG_ACTIONS
+        if (scope := f"{resource}:{action}") in required
+    )
+
+
+def catalog(caller_scopes: Sequence[str]) -> list[dict[str, object]]:
+    """The scope matrix: per resource, each action some route requires, with
+    whether granting it is privileged, whether it belongs to the admin role
+    only (:data:`ADMIN_ONLY_SCOPES`), and whether the caller holds it."""
+    cells = catalog_cells()
     rows: list[dict[str, object]] = []
     for resource in CATALOG_RESOURCES:
         actions = {
             action: {
                 "scope": scope,
                 "privileged": bool(get_privileged_scopes([scope], ADMIN_SCOPE)),
+                "reserved": scope in ADMIN_ONLY_SCOPES,
                 "held": holds(caller_scopes, scope),
             }
             for action in CATALOG_ACTIONS
-            if (scope := f"{resource}:{action}") in required
+            if (scope := f"{resource}:{action}") in cells
         }
         rows.append({"resource": resource, "actions": actions})
     return rows

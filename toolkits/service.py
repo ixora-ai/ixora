@@ -54,11 +54,12 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
-from sqlalchemy import ColumnElement, Row, delete, insert, select, text, update
+from sqlalchemy import ColumnElement, Row, Select, delete, insert, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from auth.principals import Principal
+from auth.roles import grouping, principal_role_slug, role_name
 from config import settings
 from db.engine import get_engine
 from db.tables import principals, toolkits
@@ -407,12 +408,20 @@ def _violates(exc: IntegrityError, constraint: str) -> bool:
     return getattr(diag, "constraint_name", None) == constraint
 
 
-_ROWS = select(
-    toolkits,
-    principals.c.name.label("owner"),
-    principals.c.role.label("owner_role"),
-    principals.c.disabled_at.label("owner_disabled_at"),
-).join(principals, toolkits.c.owner_id == principals.c.id)
+@cache
+def _rows() -> Select[Any]:
+    """Toolkits with their owner's name, role slug (agno's role store; ``local``
+    reads as admin) and disabled time."""
+    return (
+        select(
+            toolkits,
+            principals.c.name.label("owner"),
+            principal_role_slug(principals).label("owner_role"),
+            principals.c.disabled_at.label("owner_disabled_at"),
+        )
+        .join(principals, toolkits.c.owner_id == principals.c.id)
+        .outerjoin(grouping(), grouping().c.subject == principals.c.name)
+    )
 
 
 def _to_stored(row: Row[Any]) -> StoredToolkit:
@@ -439,7 +448,7 @@ def _to_stored(row: Row[Any]) -> StoredToolkit:
     return StoredToolkit(
         toolkit,
         row.owner_id,
-        row.owner_role == "admin" and row.owner_disabled_at is None,
+        role_name(row.owner_role) == "admin" and row.owner_disabled_at is None,
         row.owner_disabled_at is not None,
     )
 
@@ -464,7 +473,7 @@ class ToolkitsService:
 
     def _one(self, where: ColumnElement[bool]) -> StoredToolkit | None:
         with self._db().connect() as db:
-            row = db.execute(_ROWS.where(where)).one_or_none()
+            row = db.execute(_rows().where(where)).one_or_none()
         return None if row is None else _to_stored(row)
 
     @staticmethod
@@ -500,7 +509,7 @@ class ToolkitsService:
             if scope is not None:
                 where &= toolkits.c.scope == scope
         with self._db().connect() as db:
-            rows = [_to_stored(row) for row in db.execute(_ROWS.where(where))]
+            rows = [_to_stored(row) for row in db.execute(_rows().where(where))]
         rows.sort(key=lambda stored: SCOPES.index(stored.toolkit.scope))
         return rows[0] if rows else None
 
@@ -592,7 +601,7 @@ class ToolkitsService:
             if scope is not None:
                 where &= toolkits.c.scope == scope
         with self._db().connect() as db:
-            rows = [_to_stored(row).toolkit for row in db.execute(_ROWS.where(where))]
+            rows = [_to_stored(row).toolkit for row in db.execute(_rows().where(where))]
         rows.sort(key=lambda t: (t.name, SCOPES.index(t.scope), t.owner or ""))
         if owner is not None or scope not in (None, BUILTIN):
             return rows

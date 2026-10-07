@@ -15,6 +15,12 @@ The fixtures auto-create the database (and the ``vector`` extension) on
 first run; they do not drop it on teardown — fast reruns over many
 sessions outweigh the few MB of disk.
 
+Roles live in agno's role store: ``db_conn`` empties it with the rest and
+brings the shipped roles back (``auth.roles.reconcile_templates``), and
+:func:`add_principal` writes a principal with its role.
+
+``stack`` serves ixora's auth routes and agno's service-account routes behind
+both auth middlewares, end to end on the test database.
 """
 
 from __future__ import annotations
@@ -23,9 +29,14 @@ import logging
 import os
 from collections.abc import Iterator
 from os import getenv
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
 
 import pytest
-from sqlalchemy import text
+from fastapi import Request
+from sqlalchemy import insert, text
 from sqlalchemy.engine import Connection, Engine, create_engine
 
 logger = logging.getLogger(__name__)
@@ -159,6 +170,16 @@ _TRUNCATE_TABLES = (
     "ixora.model_providers",
     "ixora.model_catalog",
     "ixora.runtime_settings",
+    "ixora.role_templates",
+    "ixora.service_account_roles",
+    # agno's role store and audit trails: their writes commit on their own
+    # connections.
+    "ai.agno_authz_policy",
+    "ai.agno_authz_grouping",
+    "ai.agno_authz_roles",
+    "ai.agno_authz_users",
+    "ai.agno_authz_audit",
+    "ai.agno_authz_decisions",
 )
 
 
@@ -169,11 +190,13 @@ def _bootstrap_ddl(engine: Engine) -> None:
     from agno.db.migrations.manager import MigrationManager
     from agno.db.postgres import PostgresDb
 
+    from db.migrate import ensure_authz_tables
     from db.tables import ensure_ixora_tables
     from skills.store import migrate_skills_table
 
     # The boot's own upgrade steps, so a test database carried over from an
     # older shape is brought current as a stack's would be.
+    ensure_authz_tables(PostgresDb(db_engine=engine))
     ensure_ixora_tables(engine)
     migrate_skills_table(engine)
 
@@ -212,7 +235,10 @@ def db_conn(test_engine: Engine) -> Iterator[Connection]:
     inspectable until the next run. The schema itself is preserved across
     the whole session by the bootstrap DDL fixture.
     """
+    from auth.roles import reconcile_templates
+
     _truncate_all(test_engine)
+    reconcile_templates(test_engine)
     with test_engine.connect() as conn:
         yield conn
 
@@ -224,3 +250,113 @@ def bound_engine(test_engine: Engine, db_conn: Connection) -> Engine:
     """
     _ = db_conn  # keep dependency on db_conn so TRUNCATE runs first
     return test_engine
+
+
+def add_principal(conn: Connection, id: UUID, name: str, role: str | None) -> None:
+    """Insert principal ``name`` and, unless ``role`` is ``None``, their
+    assignment to role ``role`` in agno's role store, on ``conn``."""
+    from auth.roles import grouping, role_slug
+    from db.tables import principals
+
+    conn.execute(insert(principals).values(id=id, name=name))
+    if role is not None:
+        conn.execute(insert(grouping()).values(subject=name, role=role_slug(role)))
+
+
+@pytest.fixture
+def stack(
+    bound_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[SimpleNamespace]:
+    """ixora's ``/auth``, ``/auth/roles`` and ``/auth/service-accounts``
+    routes, agno's service-account (list, revoke) and learnings routers, and a
+    stand-in for agno's run route (``POST /agents/{agent_id}/runs``), behind
+    agno's ``AuthMiddleware`` (with ixora's ``Authorization`` object) and
+    ixora's caller middleware, on the test database. The bootstrap admin's
+    sign-in key is ``admin_key``; ``db`` is agno's database, whose
+    service-account, schedule and learnings rows go afterwards."""
+    from agno.db.postgres import PostgresDb
+    from agno.os.authz._composite import CompositeAuthorizationProvider
+    from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
+    from agno.os.routers.learnings import get_learnings_router
+    from agno.os.routers.service_accounts import get_service_accounts_router
+    from agno.os.service_accounts import ServiceAccountVerifier
+    from agno.os.settings import AgnoAPISettings
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import auth.caller as caller
+    import auth.router as router_mod
+    import config
+    from app.factory import authorization
+    from auth import issuer
+    from auth.principals import PrincipalService, generate_token, hash_token
+    from auth.rate_limit import RateLimiter
+    from auth.roles_router import roles_router
+    from auth.sa_router import service_accounts_router
+    from auth.scopes import AGNO_PUBLIC_PATHS, PUBLIC_PATHS
+    from vault.keyring import create_key_file
+
+    db = PostgresDb(db_engine=bound_engine)
+    create_key_file(tmp_path / "vault.key")
+    monkeypatch.setenv("IXORA_VAULT_KEY_FILE", str(tmp_path / "vault.key"))
+    config.reload()
+    issuer.signing_keys.cache_clear()
+    service = PrincipalService(bound_engine)
+    monkeypatch.setattr(caller, "get_principal_service", lambda: service)
+    monkeypatch.setattr(router_mod, "_client_limiter", RateLimiter(1000, 60))
+    monkeypatch.setattr(
+        router_mod,
+        "get_connections_service",
+        lambda: SimpleNamespace(default=lambda principal: None),
+    )
+
+    app = FastAPI()
+    for router in (router_mod.auth_router, roles_router, service_accounts_router):
+        app.include_router(router)
+    settings = AgnoAPISettings(authorization_enabled=True)
+    app.include_router(get_service_accounts_router(os_db=db, settings=settings))
+    app.include_router(get_learnings_router({db.id: [db]}, settings=settings))
+
+    @app.post("/agents/{agent_id}/runs")
+    def _run(agent_id: str, request: Request) -> dict[str, Any]:
+        return {"agent_id": agent_id, "user_id": request.state.user_id}
+
+    verifier = ServiceAccountVerifier(db)
+    app.state.service_account_verifier = verifier
+    authz = authorization()
+    # What AgentOS seeds from the Authorization object: the token-scope plane
+    # OR the role store.
+    app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
+    app.dependency_overrides[router_mod.get_principal_service] = lambda: service
+    app.add_middleware(caller.CallerMiddleware)
+    app.add_middleware(
+        AuthMiddleware,
+        user_isolation=True,  # AgentOS adds this flag itself; a hand-built one must
+        **build_jwt_middleware_kwargs(
+            authz.authorization_config(),
+            authorization=True,
+            service_account_verifier=verifier,
+            excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
+        ),
+    )
+    key = generate_token()
+    service.ensure_bootstrap_admin(hash_token(key))
+    yield SimpleNamespace(
+        client=TestClient(app),
+        service=service,
+        admin_key=key,
+        engine=bound_engine,
+        db=db,
+    )
+    issuer.signing_keys.cache_clear()
+    with bound_engine.begin() as conn:
+        for table in (
+            db.service_accounts_table_name,
+            db.schedules_table_name,
+            db.learnings_table_name,
+        ):
+            name = f"{db.db_schema}.{table}"
+            if conn.execute(
+                text("SELECT to_regclass(:t) IS NOT NULL"), {"t": name}
+            ).scalar_one():
+                conn.execute(text(f"DELETE FROM {name}"))

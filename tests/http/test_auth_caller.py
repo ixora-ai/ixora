@@ -2,13 +2,14 @@
 
 Access JWTs are signed by :mod:`auth.issuer` against a throwaway vault key;
 service-account tokens go through a stand-in for agno's verifier; the principal
-store is an in-memory fake. ``tests/integration/test_principals.py`` and
-``test_service_account_sql.py`` run the store's SQL against Postgres.
+store is an in-memory fake, and agno's role store (which agno's gate and the
+caller middleware both read) is on a throwaway SQLite database.
+``tests/integration/test_principals.py`` and ``test_service_account_sql.py``
+run the store's SQL against Postgres.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -17,6 +18,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from agno.db.schemas.service_accounts import ServiceAccount
+from agno.os.authz import Authorization
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
@@ -26,18 +28,20 @@ import auth.caller as caller
 from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.context import current_principal
-from auth.principals import Principal, Role
-from auth.scopes import ADMIN_SCOPE, ROLE_SCOPES
+from auth.principals import Principal
+from auth.roles import MEMBER_V1
+from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
+from tests.fakes.audit_sink import RecordingSink
 from tests.http.conftest import FakeStore, FakeVerifier
 
 NOW = datetime(2026, 9, 23, tzinfo=UTC)
 
 
 @pytest.fixture
-def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
-    fake = FakeStore()
+def store(monkeypatch: pytest.MonkeyPatch, roles: Authorization) -> FakeStore:
+    fake = FakeStore(roles)
     monkeypatch.setattr(caller, "get_principal_service", lambda: fake)
     return fake
 
@@ -66,14 +70,15 @@ def _routes(app: FastAPI) -> None:
     async def _mint(request: Request) -> dict[str, Any]:
         return {"body": await request.json()}
 
+    # An agno route (sessions:read) that shows the scopes its handler sees.
+    @app.get("/sessions")
+    def _sessions(request: Request) -> dict[str, Any]:
+        return {"scopes": request.state.scopes}
+
     @app.delete("/service-accounts/{account_id}", status_code=204)
     def _revoke(account_id: str) -> None:
         if account_id == "unknown":
             raise HTTPException(404)
-
-    @app.post("/learnings")
-    async def _learn(request: Request) -> dict[str, Any]:
-        return {"body": (await request.body()).decode()}
 
     @app.websocket("/workflows/ws")
     async def _ws(websocket: WebSocket) -> None:
@@ -127,7 +132,7 @@ def client(app: FastAPI, store: FakeStore) -> TestClient:
     return TestClient(app)
 
 
-def _jwt(name: str, role: Role, sid: str) -> dict[str, str]:
+def _jwt(name: str, role: str, sid: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {issuer.issue(name, role, UUID(sid))}"}
 
 
@@ -146,9 +151,11 @@ def _account(
     scopes: list[str],
     *,
     owner: str = "bob",
-    role: Role = "member",
+    role: str = "member",
+    account_role: str | None = None,
 ) -> dict[str, str]:
-    """A service-account token ``name`` owned by ``owner``."""
+    """A service-account token ``name`` owned by ``owner`` (holding role
+    ``account_role``; none: minted before roles)."""
     if owner not in store.people:
         store.person(owner, role)
     owner_id, owner_role = store.people[owner]
@@ -162,7 +169,9 @@ def _account(
         user_id=owner,
     )
     verifier.tokens[token] = account
-    store.accounts[name] = Owner(account.id, None, owner_id, owner, owner_role, None)
+    store.accounts[name] = Owner(
+        account.id, None, owner_id, owner, owner_role, None, account_role, scopes
+    )
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -287,11 +296,87 @@ def test_a_role_change_makes_the_access_token_stale(
 ) -> None:
     sid = store.person("bob")
     headers = _jwt("bob", "member", sid)
-    store.people["bob"] = (store.people["bob"][0], "admin")
+    store.set_role("bob", "admin")
 
     response = client.get("/auth/me", headers=headers)
 
     assert (response.status_code, response.json()["error_id"]) == (401, "session_stale")
+
+
+def test_a_person_without_a_role_is_refused(
+    client: TestClient, store: FakeStore
+) -> None:
+    sid = store.person("bob")
+    headers = _jwt("bob", "member", sid)
+    store.people["bob"] = (store.people["bob"][0], None)  # type: ignore[assignment]
+
+    response = client.get("/auth/me", headers=headers)
+
+    assert (response.status_code, response.json()["error_id"]) == (403, "no_role")
+    assert "ixora users role bob <role>" in response.json()["detail"]
+
+
+def test_a_members_handler_sees_the_role_scopes(
+    client: TestClient, store: FakeStore, roles: Authorization
+) -> None:
+    """A member's token carries no scopes; agno's role plane admits them, and
+    the caller middleware puts the role's scopes where agno's handlers and
+    gates read them."""
+    member = client.get("/sessions", headers=_member(store))
+    admin = client.get("/sessions", headers=_admin(store))
+
+    assert member.status_code == 200
+    assert member.json()["scopes"] == sorted(MEMBER_V1)
+    assert admin.json()["scopes"] == [ADMIN_SCOPE]  # the token's, unchanged
+
+    # A role edit applies on the next request, with the same token.
+    roles.set_role_scopes("role:member", ["agents:read"])
+    headers = _member(store, "carol")
+    assert client.get("/sessions", headers=headers).status_code == 403
+    assert client.get("/agents", headers=headers).status_code == 200
+
+
+def test_a_custom_role_decides_ixora_and_agno_routes(
+    client: TestClient, store: FakeStore, roles: Authorization
+) -> None:
+    roles.set_role_scopes(
+        "role:ops", ["connections:read", "agents:order-status:run"], name="ops"
+    )
+    headers = _jwt("devuser", "ops", store.person("devuser", "ops"))
+
+    assert client.get("/connections", headers=headers).status_code == 200
+    assert client.post("/connections/devuser/x/explore", headers=headers).json()[
+        "error_id"
+    ] == ("insufficient_scope")
+    assert client.post("/agents/order-status/runs", headers=headers).status_code == 200
+    assert client.post("/agents/other/runs", headers=headers).status_code == 403
+    resume = client.post("/agents/order-status/runs/r/resume", headers=headers)
+    assert resume.status_code == 200
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+@pytest.mark.parametrize("path", ["/authz/roles", "/authz/subjects/bob/role"])
+def test_agnos_role_api_is_read_only(
+    client: TestClient, store: FakeStore, method: str, path: str
+) -> None:
+    for headers in (_admin(store), _member(store)):
+        response = client.request(method, path, headers=headers)
+        assert (response.status_code, response.json()["error_id"]) == (
+            403,
+            "authz_read_only",
+        )
+
+
+def test_agnos_role_api_reads_are_admin_only(
+    client: TestClient, store: FakeStore
+) -> None:
+    member = client.get("/authz/roles", headers=_member(store))
+    assert (member.status_code, member.json()["error_id"]) == (
+        403,
+        "insufficient_scope",
+    )
+    # An admin passes the gate (this test app mounts no /authz route).
+    assert client.get("/authz/roles", headers=_admin(store)).status_code == 404
 
 
 def test_a_database_error_refuses_rather_than_passing(
@@ -428,7 +513,9 @@ def test_a_disabled_owner_stops_their_accounts(
 ) -> None:
     headers = _account(store, verifier, "ci", ["agents:run"])
     row = store.accounts["ci"]
-    store.accounts["ci"] = Owner(row.id, None, row.owner_id, "bob", "member", NOW)
+    store.accounts["ci"] = Owner(
+        row.id, None, row.owner_id, "bob", "member", NOW, None, row.scopes
+    )
 
     response = client.get("/auth/me", headers=headers)
 
@@ -438,18 +525,84 @@ def test_a_disabled_owner_stops_their_accounts(
 def test_an_account_beyond_its_owners_role_is_refused(
     client: TestClient, store: FakeStore, verifier: FakeVerifier
 ) -> None:
-    """The owner was demoted in SQL, bypassing the demote cascade."""
+    """The owner's role no longer grants what the account stores."""
     headers = _account(
         store, verifier, "deploy", ["agents:write"], owner="carol", role="admin"
     )
     row = store.accounts["deploy"]
     store.accounts["deploy"] = Owner(
-        row.id, None, row.owner_id, "carol", "member", None
+        row.id, None, row.owner_id, "carol", "member", None, None, row.scopes
     )
 
     response = client.get("/auth/me", headers=headers)
 
-    assert response.json()["error_id"] == "service_account_exceeds_owner"
+    assert (response.status_code, response.json()["error_id"]) == (
+        401,
+        "service_account_exceeds_role",
+    )
+
+
+def test_an_account_follows_its_owners_role_as_edited(
+    client: TestClient,
+    store: FakeStore,
+    verifier: FakeVerifier,
+    roles: Authorization,
+) -> None:
+    headers = _account(store, verifier, "ci", ["agents:read", "metrics:read"])
+    assert client.get("/auth/me", headers=headers).status_code == 200
+
+    roles.set_role_scopes("role:member", [s for s in MEMBER_V1 if s != "metrics:read"])
+
+    response = client.get("/auth/me", headers=headers)
+    assert response.json()["error_id"] == "service_account_exceeds_role"
+
+
+def test_an_account_stays_within_its_own_role(
+    client: TestClient,
+    store: FakeStore,
+    verifier: FakeVerifier,
+    roles: Authorization,
+) -> None:
+    """An account that holds a role is bounded by it as well as by its
+    owner's: the stored scopes left over from before a role edit are refused
+    (a resync stores the new meet; this is the window before it)."""
+    roles.set_role_scopes("role:runner", ["agents:read", "agents:run"], name="runner")
+    headers = _account(
+        store, verifier, "ci", ["agents:read", "agents:run"], account_role="runner"
+    )
+    assert client.post("/agents/a/runs", headers=headers).status_code == 200
+
+    roles.set_role_scopes("role:runner", ["agents:read"])
+
+    response = client.post("/agents/a/runs", headers=headers)
+    assert (response.status_code, response.json()["error_id"]) == (
+        401,
+        "service_account_exceeds_role",
+    )
+    assert "`ixora sa role ci <role>`" in response.json()["detail"]
+
+
+def test_an_account_minted_before_roles_has_only_its_owners_bound(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier
+) -> None:
+    headers = _account(store, verifier, "legacy", ["agents:run", "metrics:read"])
+
+    assert client.post("/agents/a/runs", headers=headers).status_code == 200
+
+
+def test_an_account_whose_owner_holds_no_role_is_refused(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier
+) -> None:
+    headers = _account(store, verifier, "ci", ["agents:read"])
+    row = store.accounts["ci"]
+    store.accounts["ci"] = Owner(
+        row.id, None, row.owner_id, "bob", None, None, None, row.scopes
+    )
+
+    response = client.get("/auth/me", headers=headers)
+
+    assert (response.status_code, response.json()["error_id"]) == (403, "no_role")
+    assert "bob, holds no role" in response.json()["detail"]
 
 
 def test_an_expired_account_row_is_refused(
@@ -457,70 +610,41 @@ def test_an_expired_account_row_is_refused(
 ) -> None:
     headers = _account(store, verifier, "ci", ["agents:run"])
     row = store.accounts["ci"]
-    store.accounts["ci"] = Owner(row.id, 1, row.owner_id, "bob", "member", None)
+    store.accounts["ci"] = Owner(
+        row.id, 1, row.owner_id, "bob", "member", None, None, row.scopes
+    )
 
     assert client.get("/auth/me", headers=headers).json()["error_id"] == "invalid_token"
 
 
 # --------------------------------------------------------------------------
-# The mint guard
+# agno's service-account routes: mint refused, revoke recorded
 # --------------------------------------------------------------------------
 
 
-def test_people_mint_and_the_body_reaches_agno(
-    client: TestClient, store: FakeStore
+@pytest.mark.parametrize("caller", ["member", "admin", "account"])
+def test_agnos_mint_is_refused_for_every_caller(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier, caller: str
 ) -> None:
-    body = {"name": "ci-nightly", "scopes": [{"scope": "agents:run"}]}
+    """An account holds a role: ``POST /auth/service-accounts`` mints it. agno's
+    own mint would store raw scopes and no role."""
+    headers = {
+        "member": lambda: _member(store),
+        "admin": lambda: _admin(store),
+        "account": lambda: _account(
+            store, verifier, "minter", ["service_accounts:write"]
+        ),
+    }[caller]()
+    body = {"name": "ci", "scopes": [{"scope": "agents:run"}]}
 
-    response = client.post("/service-accounts", headers=_member(store), json=body)
+    response = client.post("/service-accounts", headers=headers, json=body)
 
-    assert response.status_code == 200
-    assert response.json() == {"body": body}
-    assert store.events == [("service_account.mint", "sa:ci-nightly", None)]
-
-
-@pytest.mark.parametrize(
-    "lifetime",
-    [
-        {"never_expires": True},
-        {"never_expires": "true"},
-        {"expires_in_days": 91},
-        {"expires_in_days": "365"},
-        {"expires_in_days": 30, "never_expires": 1},
-    ],
-)
-def test_a_members_account_expires_within_90_days(
-    client: TestClient, store: FakeStore, lifetime: dict[str, Any]
-) -> None:
-    body = {"name": "ci", **lifetime}
-
-    response = client.post("/service-accounts", headers=_member(store), json=body)
-
-    assert response.status_code == 403
-    assert response.json()["error_id"] == "service_account_lifetime"
-    assert store.events == []
-
-
-@pytest.mark.parametrize(
-    ("headers", "lifetime"),
-    [
-        (_member, {"expires_in_days": 90, "never_expires": False}),
-        (_member, {}),
-        (_admin, {"never_expires": True}),
-        (_admin, {"expires_in_days": 3650}),
-    ],
-)
-def test_lifetimes_within_the_cap_and_any_for_admins(
-    client: TestClient,
-    store: FakeStore,
-    headers: Callable[[FakeStore], dict[str, str]],
-    lifetime: dict[str, Any],
-) -> None:
-    response = client.post(
-        "/service-accounts", headers=headers(store), json={"name": "ci", **lifetime}
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "service_account_mint_moved",
     )
-
-    assert response.status_code == 200
+    assert "POST /auth/service-accounts" in response.json()["detail"]
+    assert store.events == []
 
 
 def test_a_revoke_agno_accepts_is_recorded(
@@ -533,94 +657,7 @@ def test_a_revoke_agno_accepts_is_recorded(
         client.delete("/service-accounts/unknown", headers=headers).status_code == 404
     )
 
-    assert store.events == [("service_account.revoke", None, "sa-1")]
-
-
-# --------------------------------------------------------------------------
-# A member's learning is their own
-# --------------------------------------------------------------------------
-
-
-def _learn(client: TestClient, headers: dict[str, str], body: Any) -> Any:
-    response = client.post("/learnings", headers=headers, json=body)
-    assert response.status_code == 200
-    return json.loads(response.json()["body"])
-
-
-def test_a_members_learning_is_stamped_with_their_id(
-    client: TestClient, store: FakeStore
-) -> None:
-    body = {"learning_type": "learned_knowledge", "namespace": "ibmi"}
-
-    assert _learn(client, _member(store), body) == {**body, "user_id": "bob"}
-
-
-def test_a_service_accounts_learning_is_stamped_with_its_id(
-    client: TestClient, store: FakeStore, verifier: FakeVerifier
-) -> None:
-    headers = _account(store, verifier, "ci", ["learnings:write"])
-
-    assert _learn(client, headers, {"namespace": "ibmi"})["user_id"] == "sa:ci"
-
-
-def test_a_named_user_id_is_left_for_agno_to_check(
-    client: TestClient, store: FakeStore
-) -> None:
-    body = {"namespace": "ibmi", "user_id": "eve"}
-
-    assert _learn(client, _member(store), body) == body
-
-
-def test_an_admins_learning_may_be_shared(client: TestClient, store: FakeStore) -> None:
-    body = {"namespace": "ibmi"}
-
-    assert _learn(client, _admin(store), body) == body
-
-
-def test_a_body_that_is_not_an_object_reaches_agno_unchanged(
-    client: TestClient, store: FakeStore
-) -> None:
-    response = client.post("/learnings", headers=_member(store), content=b"not json")
-
-    assert response.json() == {"body": "not json"}
-
-
-def test_only_people_mint(
-    client: TestClient, store: FakeStore, verifier: FakeVerifier
-) -> None:
-    headers = _account(store, verifier, "minter", ["service_accounts:write"])
-
-    response = client.post("/service-accounts", headers=headers, json={"name": "x"})
-
-    assert (response.status_code, response.json()["error_id"]) == (403, "people_only")
-
-
-def test_a_name_stays_with_its_first_owner(
-    client: TestClient, store: FakeStore
-) -> None:
-    store.taken.add("ci")
-
-    response = client.post(
-        "/service-accounts", headers=_member(store), json={"name": "ci"}
-    )
-
-    assert response.status_code == 409
-    assert response.json()["error_id"] == "service_account_name_taken"
-
-
-def test_the_mint_guard_fails_closed(client: TestClient, store: FakeStore) -> None:
-    headers = _member(store)
-
-    def broken(name: str, owner: str) -> bool:
-        raise OperationalError("SELECT", {}, Exception("down"))
-
-    store.service_account_name_taken = broken  # type: ignore[method-assign]
-    response = client.post("/service-accounts", headers=headers, json={"name": "ci"})
-
-    assert (response.status_code, response.json()["error_id"]) == (
-        503,
-        "auth_unavailable",
-    )
+    assert store.events == [("service_account.revoke", "sa-1")]
 
 
 # --------------------------------------------------------------------------
@@ -681,6 +718,71 @@ def test_a_revoked_accounts_schedule_is_refused(
     assert response.json()["error_id"] == "schedule_owner_inactive"
 
 
+def test_a_schedule_stops_once_its_owners_role_loses_the_scope(
+    client: TestClient, store: FakeStore, roles: Authorization
+) -> None:
+    """agno skips its owner re-check while token scopes are trusted; the
+    caller middleware re-checks the owner's role on each firing."""
+    store.person("bob")
+    assert client.post("/agents/a/runs", headers=_scheduled("bob")).status_code == 200
+
+    roles.set_role_scopes("role:member", [s for s in MEMBER_V1 if s != "agents:run"])
+
+    response = client.post("/agents/a/runs", headers=_scheduled("bob"))
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "schedule_owner_denied",
+    )
+    assert response.json()["detail"] == (
+        "Schedule owner 'bob' no longer holds agents:run for POST /agents/a/runs."
+    )
+    # ixora's own routes too.
+    roles.set_role_scopes("role:member", ["agents:run"])
+    listing = client.get("/connections", headers=_scheduled("bob"))
+    assert listing.json()["error_id"] == "schedule_owner_denied"
+
+
+def test_an_accounts_schedule_runs_on_its_stored_scopes(
+    client: TestClient, store: FakeStore, verifier: FakeVerifier
+) -> None:
+    _account(store, verifier, "reader", ["agents:read"])
+    _account(store, verifier, "runner", ["agents:run"])
+
+    denied = client.post("/agents/a/runs", headers=_scheduled("sa:reader"))
+    assert (denied.status_code, denied.json()["error_id"]) == (
+        403,
+        "schedule_owner_denied",
+    )
+    assert "'sa:reader' no longer holds agents:run" in denied.json()["detail"]
+    ran = client.post("/agents/a/runs", headers=_scheduled("sa:runner"))
+    assert ran.status_code == 200
+
+
+def test_an_accounts_schedule_stays_within_its_roles(
+    client: TestClient,
+    store: FakeStore,
+    verifier: FakeVerifier,
+    roles: Authorization,
+) -> None:
+    roles.set_role_scopes("role:runner", ["agents:read"], name="runner")
+    _account(store, verifier, "ci", ["agents:run"], account_role="runner")
+
+    response = client.post("/agents/a/runs", headers=_scheduled("sa:ci"))
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        401,
+        "service_account_exceeds_role",
+    )
+
+
+def test_an_admins_schedule_passes_the_owner_check(
+    client: TestClient, store: FakeStore
+) -> None:
+    store.person("admin", "admin")
+
+    assert client.post("/agents/a/runs", headers=_scheduled("admin")).status_code == 200
+
+
 # --------------------------------------------------------------------------
 # Public paths, WebSockets, mounts, none mode, boot
 # --------------------------------------------------------------------------
@@ -739,7 +841,6 @@ def test_none_mode_runs_as_the_local_admin(
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("POST", "/service-accounts"),
         ("DELETE", "/service-accounts/x"),
         ("POST", "/auth/login"),
         ("POST", "/auth/token"),
@@ -747,6 +848,11 @@ def test_none_mode_runs_as_the_local_admin(
         ("POST", "/auth/login-links"),
         ("GET", "/auth/users"),
         ("POST", "/auth/users/bob:disable"),
+        ("GET", "/auth/roles"),
+        ("POST", "/auth/roles"),
+        ("POST", "/auth/roles/member:reset"),
+        ("GET", "/auth/service-accounts"),
+        ("PATCH", "/auth/service-accounts/ci"),
     ],
 )
 def test_none_mode_refuses_the_credential_routes(
@@ -760,6 +866,17 @@ def test_none_mode_refuses_the_credential_routes(
     response = client.request(method, path)
 
     assert (response.status_code, response.json()["error_id"]) == (409, "auth_disabled")
+
+
+def test_none_mode_refuses_agnos_mint_too(
+    monkeypatch: pytest.MonkeyPatch, build_app: Callable[..., FastAPI]
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    client = TestClient(build_app(_routes), base_url="http://localhost")
+
+    response = client.post("/service-accounts", json={"name": "ci"})
+
+    assert response.json()["error_id"] == "service_account_mint_moved"
 
 
 @pytest.mark.parametrize(
@@ -836,15 +953,18 @@ def test_boot_refuses_a_planted_jwt_key(
         bootstrap_auth()
 
 
-def test_the_member_bundle_is_what_a_member_jwt_carries(
+def test_only_an_admins_jwt_carries_a_scope(
     client: TestClient, store: FakeStore
 ) -> None:
     import jwt
 
-    token = issuer.issue("bob", "member", uuid4())
-    claims = jwt.decode(token, options={"verify_signature": False})
+    def claims(role: str) -> dict[str, Any]:
+        token = issuer.issue("bob", role, uuid4())
+        return jwt.decode(token, options={"verify_signature": False})
 
-    assert claims["scopes"] == ROLE_SCOPES["member"]
+    assert (claims("member")["scopes"], claims("member")["role"]) == ([], "member")
+    assert claims("ops")["scopes"] == []
+    assert claims("admin")["scopes"] == [ADMIN_SCOPE]
 
 
 def test_without_agnos_verification_nothing_passes(
@@ -863,3 +983,393 @@ def test_without_agnos_verification_nothing_passes(
 
 def _member_unverified() -> dict[str, str]:
     return {"Authorization": "Bearer not-checked-by-anyone"}
+
+
+# --------------------------------------------------------------------------
+# Decision trail: one row per authenticated request
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def trail(
+    add_auth: Callable[..., FastAPI], verifier: FakeVerifier, store: FakeStore
+) -> tuple[TestClient, RecordingSink]:
+    """An app with the error handlers and routes ixora's own routes have, and
+    a recording sink where AgentOS puts the sink of ``Authorization(audit=)``."""
+    from fastapi import APIRouter
+
+    from app.errors import ApiError, ApiRoute, install_error_handlers
+
+    app = FastAPI()
+    install_error_handlers(app)
+    _routes(app)
+    app.state.internal_service_token = INTERNAL
+
+    ixora_routes = APIRouter(route_class=ApiRoute)
+
+    @ixora_routes.get("/connections/refused")
+    def _refused() -> None:
+        raise ApiError(403, "not_yours", "That connection is not yours")
+
+    @ixora_routes.get("/connections/gone")
+    def _gone() -> None:
+        raise ApiError(404, "connection_not_found", "No such connection")
+
+    app.include_router(ixora_routes)
+
+    @app.get("/connections/plain-refusal")
+    def _plain() -> None:
+        raise ApiError(403, "agno_style", "Refused outside an ApiRoute")
+
+    @app.get("/connections/boom")
+    def _boom() -> None:
+        raise RuntimeError("boom")
+
+    sink = RecordingSink()
+    app.state.authz_audit = sink
+    add_auth(app, verifier=verifier)
+    return TestClient(app, raise_server_exceptions=False), sink
+
+
+def _jti(headers: dict[str, str]) -> str:
+    import jwt
+
+    token = headers["Authorization"].removeprefix("Bearer ")
+    return str(jwt.decode(token, options={"verify_signature": False})["jti"])
+
+
+def test_a_members_allowed_request_to_an_ixora_route_is_one_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+    headers = _member(store)
+
+    assert client.get("/connections", headers=headers).status_code == 200
+
+    assert sink.decisions() == [
+        ("access.allowed", "bob", "GET /connections", ["connections:read"], None)
+    ]
+    # The token reference is the JWT's jti: the row links to the token.
+    assert {e.metadata["token"] for e in sink.events} == {_jti(headers)}
+
+
+def test_a_refusal_by_the_middleware_is_a_denied_row_with_its_error_id(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.get("/secrets", headers=_member(store)).status_code == 403
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "bob",
+            "GET /secrets",
+            ["vault:read"],
+            "insufficient_scope",
+        )
+    ]
+    # The row carries the scopes that were held, for the admin who reads it.
+    [row] = [e for e in sink.events if e.action == "access.denied"]
+    assert "agents:read" in row.metadata["scopes"]
+
+
+def test_a_members_request_to_an_agno_route_is_agnos_row_alone(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.get("/agents", headers=_member(store)).status_code == 200
+
+    assert sink.decisions() == [
+        ("access.allowed", "bob", "GET /agents", ["agents:read"], None)
+    ]
+    # agno's gate wrote it, before the role's scopes were materialized.
+    assert [e.metadata["scopes"] for e in sink.events] == [[]]
+
+
+def test_an_agno_route_refused_after_agnos_gate_has_both_rows(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """agno admits the request; the caller middleware then finds the sign-in
+    revoked."""
+    client, sink = trail
+    headers = _member(store)
+    store.sessions.clear()
+
+    assert client.get("/agents", headers=headers).status_code == 401
+
+    assert sink.decisions() == [
+        ("access.allowed", "bob", "GET /agents", ["agents:read"], None),
+        ("access.denied", "bob", "GET /agents", ["agents:read"], "session_revoked"),
+    ]
+
+
+def test_a_service_accounts_request_is_ixoras_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore, verifier: FakeVerifier
+) -> None:
+    client, sink = trail
+    headers = _account(store, verifier, "ci", ["agents:read"])
+
+    assert client.get("/agents", headers=headers).status_code == 200
+
+    assert sink.decisions() == [
+        ("access.allowed", "sa:ci", "GET /agents", ["agents:read"], None)
+    ]
+    # No claims: the reference is a hash of the token, not a jti.
+    assert len(sink.events[0].metadata["token"]) == 12
+
+
+def test_a_service_account_refused_by_the_middleware_is_a_denied_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore, verifier: FakeVerifier
+) -> None:
+    client, sink = trail
+    headers = _account(store, verifier, "ci", ["agents:read"])
+
+    assert client.get("/connections", headers=headers).status_code == 403
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "sa:ci",
+            "GET /connections",
+            ["connections:read"],
+            "insufficient_scope",
+        )
+    ]
+
+
+def test_a_scheduled_run_is_the_schedulers_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+    store.person("bob")
+
+    response = client.post(
+        "/agents/a/runs",
+        headers={
+            "Authorization": f"Bearer {INTERNAL}",
+            "X-Schedule-Owner": "bob",
+        },
+    )
+
+    assert response.status_code == 200
+    assert sink.decisions() == [
+        (
+            "access.allowed",
+            "__scheduler__",
+            "POST /agents/a/runs",
+            ["agents:run"],
+            None,
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "required"),
+    [
+        ("GET", "/auth/me", []),
+        ("POST", "/mcp", []),
+        ("GET", "/test-only/unmapped", [ADMIN_SCOPE]),
+    ],
+)
+def test_a_route_with_no_scope_is_ixoras_row_with_the_policys_scopes(
+    trail: tuple[TestClient, RecordingSink],
+    store: FakeStore,
+    method: str,
+    path: str,
+    required: list[str],
+) -> None:
+    client, sink = trail
+
+    client.request(method, path, headers=_admin(store))
+
+    assert sink.decisions() == [
+        ("access.allowed", "admin", f"{method} {path}", required, None)
+    ]
+
+
+def test_a_unmapped_route_is_denied_to_a_member_with_its_error_id(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    client.get("/test-only/unmapped", headers=_member(store))
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "bob",
+            "GET /test-only/unmapped",
+            [ADMIN_SCOPE],
+            "route_unmapped",
+        )
+    ]
+
+
+def test_a_write_to_agnos_role_api_is_a_denied_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.post("/authz/roles", headers=_admin(store)).status_code == 403
+
+    assert sink.decisions() == [
+        (
+            "access.denied",
+            "admin",
+            "POST /authz/roles",
+            [ADMIN_SCOPE],
+            "authz_read_only",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("credential", "actor"),
+    [
+        (lambda store, verifier: _admin(store), "admin"),
+        (lambda store, verifier: _member(store, "devuser"), "devuser"),
+        (
+            lambda store, verifier: _account(
+                store, verifier, "ci", ["agents:read"], owner="devuser"
+            ),
+            "sa:ci",
+        ),
+    ],
+    ids=["admin", "member", "member service account"],
+)
+def test_a_filesystem_request_is_one_denied_row(
+    trail: tuple[TestClient, RecordingSink],
+    store: FakeStore,
+    verifier: FakeVerifier,
+    credential: Callable[[FakeStore, FakeVerifier], dict[str, str]],
+    actor: str,
+) -> None:
+    """agno's gate asks no scope there, so it admits every caller and keeps
+    no row; the caller middleware refuses every caller. No scope would do, so
+    the row requires none."""
+    client, sink = trail
+
+    response = client.get("/filesystem/files", headers=credential(store, verifier))
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        403,
+        "filesystem_disabled",
+    )
+    assert sink.decisions() == [
+        ("access.denied", actor, "GET /filesystem/files", [], "filesystem_disabled"),
+    ]
+
+
+def test_a_handlers_403_is_a_denied_row_with_its_error_id(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The route's own refusal, on ``ApiRoute`` and through the app's
+    ``HTTPException`` handler."""
+    client, sink = trail
+    headers = _member(store)
+
+    assert client.get("/connections/refused", headers=headers).status_code == 403
+    assert client.get("/connections/plain-refusal", headers=headers).status_code == 403
+
+    assert [(d[0], d[2], d[4]) for d in sink.decisions()] == [
+        ("access.denied", "GET /connections/refused", "not_yours"),
+        ("access.denied", "GET /connections/plain-refusal", "agno_style"),
+    ]
+
+
+def test_any_other_status_is_allowed(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The decision is about access: a 404 the handler answers passed the gate."""
+    client, sink = trail
+
+    assert client.get("/connections/gone", headers=_member(store)).status_code == 404
+
+    assert [(d[0], d[2]) for d in sink.decisions()] == [
+        ("access.allowed", "GET /connections/gone")
+    ]
+
+
+def test_a_request_that_fails_inside_the_app_still_has_its_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    """The 500 is answered by an outer middleware, so the response never
+    passes the caller middleware: the row is written as the error leaves it."""
+    client, sink = trail
+
+    assert client.get("/connections/boom", headers=_member(store)).status_code == 500
+
+    assert [(d[0], d[2]) for d in sink.decisions()] == [
+        ("access.allowed", "GET /connections/boom")
+    ]
+
+
+def test_a_request_without_a_credential_or_with_a_bad_jwt_has_no_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+    expired = issuer.issue("bob", "member", UUID(store.person("bob")))
+    import jwt
+
+    claims = jwt.decode(expired, options={"verify_signature": False})
+    stale = jwt.encode(
+        {**claims, "exp": claims["iat"] - 10},
+        issuer.signing_keys()[0],
+        algorithm="HS256",
+    )
+
+    assert client.get("/agents").status_code == 401
+    assert (
+        client.get("/agents", headers={"Authorization": f"Bearer {stale}"}).status_code
+        == 401
+    )
+    assert (
+        client.get("/agents", headers={"Authorization": "Bearer junk"}).status_code
+        == 401
+    )
+
+    assert sink.events == []
+
+
+def test_public_paths_and_preflights_have_no_row(
+    trail: tuple[TestClient, RecordingSink], store: FakeStore
+) -> None:
+    client, sink = trail
+
+    assert client.get("/healthz").status_code == 200
+    assert client.post("/auth/login").status_code == 200
+    # A preflight is not a request for the route, even with a credential.
+    client.options("/agents", headers=_member(store))
+
+    assert sink.events == []
+
+
+def test_the_caller_middleware_alone_records_nothing_for_an_unverified_bearer(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    """No credential agno verified: a 401 the caller middleware answers is
+    not a decision about anyone."""
+    app = build_app(_routes)
+    sink = RecordingSink()
+    app.state.authz_audit = sink
+
+    response = TestClient(app).get("/auth/me", headers=_member_unverified())
+
+    assert response.status_code == 401
+    assert sink.events == []
+
+
+def test_none_mode_records_nothing(
+    monkeypatch: pytest.MonkeyPatch, build_app: Callable[..., FastAPI]
+) -> None:
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    app = build_app(_routes)
+    sink = RecordingSink()
+    app.state.authz_audit = sink
+
+    response = TestClient(app).get("/auth/me", headers={"Host": "localhost:8000"})
+
+    assert response.status_code == 200
+    assert sink.events == []

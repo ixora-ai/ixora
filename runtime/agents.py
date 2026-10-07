@@ -48,8 +48,36 @@ MANAGED_BY = "manifest"
 # principal who applied the loaded version, under.
 SURFACE_KEY = "ixora_surface"
 AUTHOR_KEY = "ixora_applied_by"
+# agno Agent and Team config keys a stored component never carries. A stored
+# ``filesystem`` roots the agent's files at any host path or database schema
+# the config names, and ``save_response_to_file`` writes each response to any
+# host path: either lets a run write a file the API runs at its next start.
+# ``offload_tool_results`` writes tool output through the database engine,
+# past the masking of ``db.redacted``. The definition guard refuses them on
+# write, the manifest compiler in ``options``, and agno's load drops them
+# (``app._agent_load``). A stored ``db`` may only name the OS database
+# (:func:`db_divergence`).
+REFUSED_CONFIG_KEYS = ("filesystem", "offload_tool_results", "save_response_to_file")
 # Slot declarations: what a slot needs is guidance, not what runs.
 _NOT_SURFACE = frozenset({"ibmi_profiles"})
+
+
+def db_divergence(db_config: Mapping[str, Any]) -> list[str]:
+    """The keys on which a stored config's ``db`` differs from the OS
+    database's serialized form, sorted; empty when it names that database.
+
+    Every stored agent, team and workflow runs on the OS database. agno would
+    build a ``db`` with its own ``db_url``, ``db_file``, ``type``, schema, id
+    or table names as a fresh engine, past the masking of ``db.redacted``. The
+    definition guard refuses such a ``db`` on write, and agno's load runs the
+    component on the OS database whatever it names (``app._agent_load``).
+    """
+    expected = get_postgres_db().to_dict()
+    return sorted(
+        key
+        for key, value in db_config.items()
+        if value is not None and expected.get(key) != value
+    )
 
 
 @dataclass(frozen=True)
@@ -230,11 +258,17 @@ class StoredAgent:
         return author if isinstance(author, str) else None
 
 
-def stored_agent(agent_id: str) -> StoredAgent | None:
+def stored_agent(agent_id: str, user_id: str | None = None) -> StoredAgent | None:
     """The stored agent ``agent_id`` with its current version (current
-    published, else latest draft), or ``None`` when there is no such agent."""
+    published, else latest draft), or ``None`` when there is no such agent.
+
+    ``user_id`` is agno's ``get_scoped_user_id``: when set, ``None`` also for
+    an agent that caller may not see under agno's catalog rule (another
+    caller's draft). ``None`` reads unscoped (an admin, or the server)."""
     db = get_postgres_db()
-    component = db.get_component(agent_id, component_type=ComponentType.AGENT)
+    component = db.get_component(
+        agent_id, component_type=ComponentType.AGENT, user_id=user_id
+    )
     if component is None:
         return None
     return _stored(agent_id, component, db.get_config(agent_id))

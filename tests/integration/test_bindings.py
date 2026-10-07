@@ -62,6 +62,7 @@ from runtime.resolve import (
     UnboundProfile,
     resolve_target,
 )
+from tests.integration.conftest import add_principal
 
 MODEL = {"id": "claude-sonnet-4-6", "name": "Claude", "provider": "Anthropic"}
 IBMI_TOOLS = [{"name": "run_tool", "toolkit": "ibmi"}]
@@ -71,14 +72,9 @@ PROFILES = [INSPECT, RELEASE]
 
 
 def _principal(db: Engine, name: str, role: str = "member") -> Principal:
-    principal = Principal(
-        id=uuid4(),
-        name=name,
-        role=role,  # type: ignore[arg-type]
-        is_admin=role == "admin",
-    )
+    principal = Principal(id=uuid4(), name=name, role=role, is_admin=role == "admin")
     with db.begin() as tx:
-        tx.execute(insert(principals).values(id=principal.id, name=name, role=role))
+        add_principal(tx, principal.id, name, role)
     return principal
 
 

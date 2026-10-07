@@ -40,6 +40,7 @@ from runtime.agents import AUTHOR_KEY, ixora_metadata
 from runtime.authority import SYSTEM_TABLE_NAMES
 from runtime.bindings import Binding, BindingsService
 from tests.fixtures.manifests import ORDER_HOLDS_DIR, load_bundle
+from tests.integration.conftest import add_principal
 
 AGENT = "order-holds"
 
@@ -524,14 +525,12 @@ def test_findings_as_a_profile_without_allobj_carry_no_note(
 @pytest.fixture
 def catalog(agno_db, bound_engine, no_provider_env):  # type: ignore[no-untyped-def]
     """The catalog, and the admin who changes it."""
-    from sqlalchemy import insert
 
-    from db.tables import principals
     from runtime.models import ModelCatalog
 
     admin = Principal(id=uuid4(), name="admin", role="admin", is_admin=True)
     with bound_engine.begin() as tx:
-        tx.execute(insert(principals).values(id=admin.id, name="admin", role="admin"))
+        add_principal(tx, admin.id, "admin", "admin")
     return SimpleNamespace(service=ModelCatalog(), admin=admin)
 
 

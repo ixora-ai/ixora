@@ -20,11 +20,12 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 import vault.boot as boot
-from db.tables import ensure_ixora_tables, principals, vault_audit, vault_secrets
+from db.tables import ensure_ixora_tables, vault_audit, vault_secrets
 from vault.env import INSTANCE_ENV, inject_instance_secrets
 from vault.errors import SecretNotFound, VaultError, VaultUnavailable
 from vault.keyring import KEY_BYTES, Keyring, create_key_file
 from vault.service import Vault
+from tests.integration.conftest import add_principal
 
 BOUND = {"host": "acmedev.example.com", "port": 8076, "user": "ADAM"}
 KIND = "connection.password"
@@ -39,9 +40,7 @@ def keyring() -> Keyring:
 def owner(bound_engine: Engine) -> UUID:
     principal_id = uuid4()
     with bound_engine.begin() as conn:
-        conn.execute(
-            insert(principals).values(id=principal_id, name="adam", role="member")
-        )
+        add_principal(conn, principal_id, "adam", "member")
     return principal_id
 
 

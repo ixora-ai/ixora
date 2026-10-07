@@ -19,9 +19,10 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
 
 | Term | Meaning | Stored in |
 |---|---|---|
-| principal | A person who signs in, with role `admin` or `member` | `ixora.principals` |
+| principal | A person who signs in, with one role | `ixora.principals`; the role in agno's role store |
+| role | A named list of allow-only scopes. `admin` (locked) and `member` ship; admins create others. Edits apply on the next request | agno `ai.agno_authz_*` |
 | sign-in key | `ixp_…`, shown once, stored as SHA-256. Exchanged at `POST /auth/token` for a 15-minute access JWT | `ixora.sign_in_keys` |
-| service account | An agno machine identity (`agno_pat_…`), minted by a principal with scopes that principal holds. It runs as `sa:<name>` (its own sessions and traces) and acts for its owner on IBM i | agno `agno_service_accounts` |
+| service account | An agno machine identity (`agno_pat_…`), minted by a principal, holding a role that principal's own role covers. It runs as `sa:<name>` (its own sessions and traces), sees the published components its role reaches (its owner's included), and acts for its owner on IBM i | agno `agno_service_accounts` |
 | owner | The principal (or `sa:<name>`) that first applied a stored agent: agno's `components.user_id`. Only the owner or an admin changes the agent. Code agents have no owner | agno `components` |
 | connection | One IBM i system, user profile, stored password, JDBC options and pinned certificate, owned by a principal | `ixora.connections`; password in `ixora.vault_secrets` |
 | default connection | At most one per principal, never shared. It runs that principal's own agents (versions they applied) and code-defined agents, on slots no binding fills, and any agent's slot whose binding allows override. A principal's first connection becomes it | `ixora.connections.is_default` |
@@ -70,12 +71,12 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 
 ## Runs and schedules
 
-- `POST /agents/{id}/runs` is refused before the agent loads when a slot has neither a binding nor the caller's default (`409 profile_unbound`). A run pinned to a version is left to its tool calls, which judge that version.
+- `POST /agents/{id}/runs` is refused before the agent loads when a slot has neither a binding nor the caller's default (`409 profile_unbound`). A run pinned to a version is left to its tool calls, which judge that version. The guard reads the agent as agno's run route does: another caller's draft is agno's `404`, never a `409` that names its slots.
 - A single user needs no bind for the agents they apply or those shipped with the instance: their first connection is their default.
 - Bind a slot for other users, for a service profile, and for schedules.
 - Override (`ixora agents bind <agent> <connection> --allow-override`, `"allow_override": true` in `PUT /agents/{id}/bindings`) lets each person run the bound slots on their own default connection, under their own authority. People without a default, service accounts, and schedules still run on the binding. It applies to the slots in that request; binding them again without it turns it off.
 - Bind refuses override (`400 override_personal_toolkit`) while the agent's current version uses a personal toolkit: a caller's IBM i data would reach a host only the toolkit's owner approved. When a later apply by the binder adds one, override is ignored at run time and `ixora agents get` says so.
-- Scheduled runs use bindings only. Creating a schedule (`POST /schedules`, or a `PATCH` of its endpoint or method) for an agent with an unbound slot is refused (`409 bindings_required`). So is the scheduler's own run of it.
+- Scheduled runs use bindings only. Creating a schedule (`POST /schedules`, or a `PATCH` of its endpoint or method) for an agent with an unbound slot is refused (`409 bindings_required`). So is the scheduler's own run of it. The guard reads the agent and the stored schedule as agno's schedule routes do: another caller's draft or schedule gets no `409`, and agno answers.
 - A code-defined team or workflow is checked through every IBM i agent it runs. A stored team's members are known only when it runs, so each tool call refuses its unbound slots.
 - `ixora agents get` shows each slot's effective connection for you, and whether the agent can be scheduled. The agent's owner and admins see the binding marked `(override allowed)`; a person override runs on their own default sees `(your default)`.
 
@@ -83,10 +84,12 @@ The read-only rule protects against a building assistant's mistakes. It is not a
 
 | Route | Returns |
 |---|---|
-| `GET /agents/{id}/runtime` | One agent as the caller runs it: `id`, `name`, `description`, `source` (`code`, `manifest`, `stored`), `version`, git source, `profiles` (each slot's binding, `allow_override`, and `effective` connection), `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, `override_ignored`, `model` (`id`, `rule`), `schedules`. 404 `agent_not_found` |
+| `GET /agents/{id}/runtime` | One agent as the caller runs it: `id`, `name`, `description`, `source` (`code`, `manifest`, `stored`), `version`, git source, `profiles` (each slot's binding, `allow_override`, and `effective` connection), `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, `override_ignored`, `model` (`id`, `rule`), `schedules` (the caller's own, as `GET /schedules` scopes them; an admin's lists every one). 404 `agent_not_found` |
 | `GET /agents:runtime` | The same view for every agent `GET /agents` lists for the caller, in its order: the instance's code agents, then the stored agents the caller sees. One request, a fixed number of queries |
 
-- Both need `agents:read`. A per-agent scope (`agents:<id>:read`) reads that agent's single view only.
+- `GET /agents/{id}/runtime` needs `agents:read` or `agents:<id>:read`.
+- `GET /agents/{id}/runtime`, `GET` and `PUT /agents/{id}/bindings`, `PUT /agents/{id}/model`, `GET /agents/{id}/versions`, `POST /agents/{id}/versions/{v}/current` and `DELETE /agents/{id}` read a stored agent as agno's routes do: the caller's own, unowned or published. Another caller's draft is `404 agent_not_found`, for a service account its owner's included. `GET /agents/{id}/versions` lists a published agent's draft versions only to its owner and admins (an unowned agent's to everyone), as agno's `GET /components/{id}/configs` does.
+- `GET /agents:runtime` admits a caller who may read some agents, as `GET /agents` does: `agents:read` (or `agents:*:read`) lists every agent the caller sees, and per-agent scopes (`agents:<id>:read`, from a role or a service account) list only those agents. A caller who may read no agent gets `403 insufficient_scope`.
 - `GET /agents` leaves out a stored agent whose config agno cannot build; `GET /agents:runtime` still lists it.
 
 ## Owners and models
@@ -186,7 +189,10 @@ Routes, scopes and error ids behind these commands: [docs/auth/reference.md](../
 | `ixora agents pending \| continue` | Paused runs awaiting approval, and approving them |
 | `ixora login \| logout \| whoami \| ui` | Sign in (password or one-time code), sign out, show who you are, open the UI signed in |
 | `ixora users list \| invite \| role \| disable \| enable \| reset \| remove` | The people who sign in (admin). `remove` deletes a user and all their data for good |
-| `ixora sa scopes \| create \| list \| revoke \| rotate` | Service accounts for CI and products. Per-agent scopes look like `agents:<id>:run` |
+| `ixora roles list \| show \| create \| edit \| delete \| reset \| scopes` | Roles: who holds what, and what each grants (writes are admin-only) |
+| `ixora sa create \| role \| list \| revoke \| rotate` | Service accounts for CI and products. Each holds a role (`ixora roles`); a per-agent role holds scopes like `agents:<id>:run` |
+| `ixora mcp add <client> --role <role>` | Mint a role-bound service account and print the configuration for an MCP client |
+| `ixora audit [changes \| decisions]` | agno's audit trails: role and assignment changes, and every authenticated request (admin) |
 | `ixora secrets set \| list \| remove` | Instance secrets such as integration keys (admin; applied at restart). Model provider settings are refused |
 | `ixora models list \| add \| remove` | The model catalog. `add` and `remove` are admin-only and apply at once |
 | `ixora models default [<provider:id>] [--clear]` | Show, set or clear the default model (setting and clearing are admin-only). Agents on the default use a change on their next request |

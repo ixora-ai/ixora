@@ -8,7 +8,8 @@ export type AuthMode = 'none' | 'security_key' | 'jwt'
  */
 export type AuthStatus = 'pending' | 'ready' | 'signed_out'
 
-export type Role = 'admin' | 'member'
+/** A role's name: `admin`, `member`, or a role an admin created. */
+export type Role = string
 
 /** `POST /auth/token` 200. */
 export interface TokenResponse {
@@ -37,7 +38,13 @@ export interface AuthMe {
   kind: 'user' | 'service_account' | 'scheduler'
   role: Role
   scopes: string[]
-  service_account: { id: string; name: string; expires_at: string | null } | null
+  // `role`: the account's own; null for one minted before roles.
+  service_account: {
+    id: string
+    name: string
+    expires_at: string | null
+    role: string | null
+  } | null
   sign_in_key: {
     id: string
     kind: 'bootstrap' | 'cli' | 'browser'

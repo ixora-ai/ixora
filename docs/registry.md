@@ -54,6 +54,8 @@ agno 3.0 restores `tools`, `knowledge`, `learning`, and `db` through the registr
 
 Stored toolkits (external MCP servers) are not registry entries either. The same wrapper reads the config's `dependencies.toolkits` marker and appends an agno `MCPTools` for each stored toolkit, the provider's `query_web` tool for `web`, and a fresh `SlackTools` narrowed by the marker for `slack`. Details: [toolkits.md](toolkits.md#at-run-time).
 
+Before agno builds a stored agent, the wrapper drops the config keys no stored component carries: `filesystem`, `offload_tool_results` and `save_response_to_file` (`runtime.agents.REFUSED_CONFIG_KEYS`). A second wrapper, of `agno.team._storage.from_dict`, drops them from stored teams. `resolve_db_from_config` is rebound in agno's agent, team and workflow loaders, so every stored component runs on the OS database whatever its `db` names. See [agent-builder.md](agent-builder.md#ownership-versions-and-wiring).
+
 ## YAML tools are not in the registry
 
 The curated IBM i tools in `tools/*.yaml` are data the `ibmi` toolkit reads, not registry entries. After editing one:

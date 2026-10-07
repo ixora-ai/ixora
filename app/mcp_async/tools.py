@@ -1,7 +1,7 @@
 """Async kickoff / poll MCP tools.
 
 Four custom tools registered on Agno's AgentOS MCP server through
-``MCPServerConfig(tools=...)`` (see ``app/factory.py``):
+``MCPConfig(tools=...)`` (see ``app/factory.py``):
 
 - ``run_agent_async``   kickoff; returns ``run_id`` immediately
 - ``run_team_async``    kickoff; returns ``run_id`` immediately
@@ -11,8 +11,10 @@ Four custom tools registered on Agno's AgentOS MCP server through
                         (human-in-the-loop confirmation)
 
 Each tool is thin — the heavy lifting (DB persistence, status transitions)
-is already implemented in Agno; we just surface it over MCP. Cancellation
-and HITL continuation are NOT re-implemented here: agno 2.8's built-in
+is already implemented in Agno; we just surface it over MCP. Each is an agno
+``Function`` built directly (:func:`_function`), with MCP behaviour hints:
+the kickoffs are not read-only, the polls are. Cancellation
+and HITL continuation are NOT re-implemented here: agno's built-in
 ``cancel_run`` and ``continue_run`` tools cover both, and the kickoff
 payloads return the ``session_id`` + component id they require.
 
@@ -29,7 +31,7 @@ agno's own helpers, against the REST route each call stands for:
   the run as the caller: a caller scoped by user isolation reads only their
   own sessions.
 
-``MCPServerConfig`` must be built before ``AgentOS`` is constructed, but the
+``MCPConfig`` must be built before ``AgentOS`` is constructed, but the
 tools need the constructed instance to resolve agents and teams — so
 :func:`build_async_tools` returns closures over a holder plus a binder the
 factory calls immediately after ``AgentOS(...)`` returns. One holder per
@@ -54,6 +56,7 @@ from agno.os.mcp_results import trimmed_structured_content
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
 from agno.team import Team
+from agno.tools.function import Function, get_entrypoint_docstring
 from agno.utils.serialize import json_serializer
 
 if TYPE_CHECKING:
@@ -67,6 +70,17 @@ _AGENT_POLL_SECONDS = 3
 _TEAM_POLL_SECONDS = 5
 
 _TERMINAL_STATUSES = {RunStatus.completed, RunStatus.error, RunStatus.cancelled}
+
+# MCP behaviour hints, published in tools/list. A kickoff starts a run that can
+# act on IBM i and persists a session; a poll only reads a stored run. A client
+# that is not told a tool is read-only treats it as destructive.
+_KICKOFF = {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}
+_POLL = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
 
 
 def _status_value(status: Any) -> str:
@@ -90,10 +104,23 @@ def _has_content(run: RunOutput) -> bool:
     return False
 
 
-def build_async_tools() -> Tuple[List[Callable[..., Any]], Callable[["AgentOS"], None]]:
+def _function(entrypoint: Callable[..., Any], annotations: Dict[str, Any]) -> Function:
+    """The agno ``Function`` of an MCP tool: its name, docstring and MCP
+    behaviour hints. Built directly rather than with ``@tool``, whose wrapper
+    logs every exception the tool raises at ERROR, a second time after
+    fastmcp logs it."""
+    return Function(
+        name=entrypoint.__name__,
+        description=get_entrypoint_docstring(entrypoint),
+        entrypoint=entrypoint,
+        annotations=annotations,
+    )
+
+
+def build_async_tools() -> Tuple[List[Function], Callable[["AgentOS"], None]]:
     """Build the four async-run tools plus a binder for the AgentOS instance.
 
-    Returns ``(tools, bind)``. Pass ``tools`` to ``MCPServerConfig(tools=...)``
+    Returns ``(tools, bind)``. Pass ``tools`` to ``MCPConfig(tools=...)``
     and call ``bind(agent_os)`` right after ``AgentOS(...)`` returns; the
     tools raise if used before binding.
 
@@ -216,7 +243,12 @@ def build_async_tools() -> Tuple[List[Callable[..., Any]], Callable[["AgentOS"],
     def bind(agent_os: "AgentOS") -> None:
         holder["os"] = agent_os
 
-    return [run_agent_async, run_team_async, get_run_status, get_run_result], bind
+    return [
+        _function(run_agent_async, _KICKOFF),
+        _function(run_team_async, _KICKOFF),
+        _function(get_run_status, _POLL),
+        _function(get_run_result, _POLL),
+    ], bind
 
 
 _Kind = Tuple[Literal["agents", "teams"], type[Agent] | type[Team], SessionType]
@@ -246,7 +278,7 @@ async def _kickoff(
     """Start a background run on a per-request copy, gated as agno's
     ``run_agent`` / ``run_team`` tools gate theirs."""
     route, cls, session_type = _kind(component_type)
-    _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
+    await _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
     component = await _resolve_run_component(
         os, route, component_id, user_id=user_id, session_id=session_id
     )
@@ -273,8 +305,8 @@ async def _load_run(
     route, cls, _ = _kind(component_type)
     # agno's REST poll needs both: the route map's read scope and the route's
     # own run-scope dependency.
-    _require_tool_scopes("GET", f"/{route}/{component_id}/runs/{run_id}")
-    _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
+    await _require_tool_scopes("GET", f"/{route}/{component_id}/runs/{run_id}")
+    await _require_tool_scopes("POST", f"/{route}/{component_id}/runs")
     component = await _resolve_run_component(
         os,
         route,

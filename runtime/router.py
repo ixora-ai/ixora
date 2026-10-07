@@ -13,9 +13,13 @@ allows override (``allow_override``), and what the slot runs on for the caller
 or when the agent is theirs or code-defined). The runtime view adds
 ``runnable`` (for the caller), ``schedulable`` (every slot bound: scheduled
 runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
-admin), and ``override_ignored`` (a personal toolkit keeps every caller on the
-binding). ``/agents:runtime`` is the runtime view of every agent ``GET
-/agents`` lists for the caller, read in a fixed number of queries.
+admin), ``override_ignored`` (a personal toolkit keeps every caller on the
+binding), and ``schedules`` (the caller's own that run the agent, as agno's
+``GET /schedules`` scopes them; an admin's lists everyone's). ``/agents:runtime`` is the runtime view of every agent ``GET
+/agents`` lists for the caller, read in a fixed number of queries: a caller
+who may read only some agents (``agents:<id>:read``) gets those. Every route
+reads a stored agent as agno's routes do (its catalog rule: own, unowned, or
+published), so another caller's draft is ``agent_not_found``.
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
 ``connection_not_owned`` / ``not_agent_owner`` (403), ``unknown_slot`` /
@@ -38,6 +42,7 @@ from starlette.concurrency import run_in_threadpool
 from app.errors import ApiError, ApiRoute
 from auth.dependencies import current_principal
 from auth.principals import Principal
+from auth.scopes import readable
 from connections.service import Connection, ConnectionNotFound
 from db.session import get_postgres_db
 from runtime.agents import (
@@ -205,13 +210,14 @@ def _agent_not_found(agent_id: str) -> ApiError:
     return ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
 
 
-def _definition(agent_id: str) -> Definition:
+def _definition(agent_id: str, scoped_user_id: str | None) -> Definition:
     """The agent's code components (AgentOS prefers them), else its stored
-    component; 404 when neither exists."""
+    component if the caller may see it (agno's catalog rule, as on agno's own
+    routes: another caller's draft is not found); 404 otherwise."""
     code = code_components(agent_id)
     if code:
         return code
-    stored = stored_agent(agent_id)
+    stored = stored_agent(agent_id, scoped_user_id)
     if stored is None:
         raise _agent_not_found(agent_id)
     return stored
@@ -288,15 +294,21 @@ def _models(
     return models
 
 
-def _schedules(agent_ids: Iterable[str]) -> dict[str, list[ScheduleInfo]]:
-    """agno schedules that run each agent (``POST /agents/{id}/runs``): one
-    pass over the schedules, whatever the number of agents."""
+def _schedules(
+    agent_ids: Iterable[str], scoped_user_id: str | None
+) -> dict[str, list[ScheduleInfo]]:
+    """The caller's agno schedules that run each agent (``POST
+    /agents/{id}/runs``), as agno's ``GET /schedules`` scopes them (an admin,
+    ``None``, reads every schedule): one pass over the schedules, whatever the
+    number of agents."""
     endpoints = {f"/agents/{agent_id}/runs": agent_id for agent_id in agent_ids}
     db = get_postgres_db()
     found: dict[str, list[ScheduleInfo]] = {}
     page = 1
     while True:
-        rows, total = db.get_schedules(limit=_SCHEDULE_PAGE, page=page)
+        rows, total = db.get_schedules(
+            limit=_SCHEDULE_PAGE, page=page, user_id=scoped_user_id
+        )
         for row in rows:
             agent_id = endpoints.get(str(row.get("endpoint") or "").rstrip("/"))
             if agent_id is not None:
@@ -315,10 +327,11 @@ def _schedules(agent_ids: Iterable[str]) -> dict[str, list[ScheduleInfo]]:
 
 @runtime_router.get("/agents/{agent_id}/bindings", response_model=list[BindingRow])
 def get_bindings(
-    agent_id: str, principal: Principal = Depends(current_principal)
+    agent_id: str, request: Request, principal: Principal = Depends(current_principal)
 ) -> list[BindingRow]:
     """Each profile slot of the agent, the connection bound to it, and what it
     runs on for the caller."""
+    _definition(agent_id, get_scoped_user_id(request))
     return _rows(_for_caller(agent_id, principal))
 
 
@@ -333,10 +346,11 @@ async def put_bindings(
 
     A binding is wiring every caller runs on, so, like the default model, only
     the agent's owner or an admin sets it: code agents are admin-only."""
-    definition = await run_in_threadpool(_definition, agent_id)
+    scoped_user_id = get_scoped_user_id(request)
+    definition = await run_in_threadpool(_definition, agent_id, scoped_user_id)
     owner = definition.owner if isinstance(definition, StoredAgent) else None
     try:
-        require_owner(agent_id, owner, get_scoped_user_id(request))
+        require_owner(agent_id, owner, scoped_user_id)
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from None
     service = get_bindings_service()
@@ -395,10 +409,11 @@ def put_model(
 ) -> ModelResponse:
     """Set the agent's default model (persists across applies and restarts),
     or clear it with ``null``; returns the model the agent now runs with."""
-    definition = _definition(agent_id)
+    scoped_user_id = get_scoped_user_id(request)
+    definition = _definition(agent_id, scoped_user_id)
     owner = definition.owner if isinstance(definition, StoredAgent) else None
     try:
-        require_owner(agent_id, owner, get_scoped_user_id(request))
+        require_owner(agent_id, owner, scoped_user_id)
     except NotAgentOwner as exc:
         raise ApiError(403, "not_agent_owner", str(exc)) from None
     _refuse_studio_agent(agent_id, definition)
@@ -425,7 +440,7 @@ def _runtime_views(
     order: its bindings, models and schedules read once for all of them."""
     wirings = get_bindings_service().for_callers(definitions, principal)
     models = _models(definitions)
-    schedules = _schedules(definitions)
+    schedules = _schedules(definitions, scoped_user_id)
     return [
         _runtime_view(
             agent_id,
@@ -492,7 +507,8 @@ def list_runtime(
 ) -> list[RuntimeView]:
     """The runtime view of every agent ``GET /agents`` lists for the caller,
     in its order: the code-defined agents, then the stored ones they may see
-    (their own, shared, and published)."""
+    (their own, shared, and published), each one the caller may read (a
+    caller scoped to ``agents:<id>:read`` sees that agent)."""
     scoped_user_id = get_scoped_user_id(request)
     # This instance's own: multi_main mounts instances with other agents.
     code_ids = list(getattr(request.app.state, CODE_AGENT_IDS, ()))
@@ -503,6 +519,9 @@ def list_runtime(
         # A code-defined team member or step agent wins over a stored agent
         # with its id, as in the single view.
         definitions[stored.id] = code_components(stored.id) or stored
+    ids = readable(getattr(request.state, "scopes", None) or [], "agents")
+    if "*" not in ids:
+        definitions = {k: v for k, v in definitions.items() if k in ids}
     return _runtime_views(definitions, principal, scoped_user_id)
 
 
@@ -512,6 +531,7 @@ def get_runtime(
 ) -> RuntimeView:
     """The agent's version, bindings (and what each slot runs on for the
     caller), resolved model, and schedules (J5)."""
-    definitions = {agent_id: _definition(agent_id)}
-    [view] = _runtime_views(definitions, principal, get_scoped_user_id(request))
+    scoped_user_id = get_scoped_user_id(request)
+    definitions = {agent_id: _definition(agent_id, scoped_user_id)}
+    [view] = _runtime_views(definitions, principal, scoped_user_id)
     return view

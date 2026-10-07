@@ -155,10 +155,9 @@ API_VARS+=(
     PORT=8000
     IXORA_SCHEDULER=true
 
-    # Railway's edge proxy is the only way in: trust its client IPs, and let
-    # /mcp answer on the public domain.
+    # Railway's edge proxy is the only way in: trust its client IPs, so the
+    # rate limit sees real clients and /mcp/server-card publishes https.
     'FORWARDED_ALLOW_IPS=*'
-    'IXORA_MCP_ALLOWED_HOSTS=${{RAILWAY_PUBLIC_DOMAIN}}'
 )
 
 # Railway's start command replaces the image's ENTRYPOINT, so it names the

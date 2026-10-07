@@ -23,6 +23,13 @@ def current_principal(request: Request) -> Principal:
     return principal
 
 
+def require_person(principal: Principal, refusal: str) -> None:
+    """``403 people_only`` (``refusal`` its detail) for a service account or a
+    scheduled run: only a person may make the change."""
+    if principal.via is not None:
+        raise ApiError(403, "people_only", refusal)
+
+
 def person_access_token(request: Request) -> None:
     """Token mode: 401 unless the request carries a person's access JWT whose
     sign-in key is still usable. For a route outside every AgentOS app

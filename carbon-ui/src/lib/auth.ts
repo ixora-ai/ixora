@@ -1,4 +1,5 @@
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
+import type { AuthMe, Role } from '@/types/auth'
 
 /** A sign-in key: exchanged at `POST /auth/token`, never sent as a bearer. */
 export const SIGN_IN_KEY_PREFIX = 'ixp_'
@@ -43,6 +44,15 @@ export function holds(scopes: readonly string[], scope: string): boolean {
     scopes.includes(scope) ||
     scopes.includes(`${resource}:*:${action}`)
   )
+}
+
+/**
+ * The role the caller acts under. `me.role` is the person's (a service
+ * account's owner's); a service account holds its own role, null when it was
+ * minted before roles, and is then bounded by its owner's.
+ */
+export function effectiveRole(me: Pick<AuthMe, 'role' | 'service_account'>): Role {
+  return me.service_account?.role ?? me.role
 }
 
 /**

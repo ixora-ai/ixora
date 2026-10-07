@@ -26,6 +26,7 @@ from sqlalchemy.engine import Connection, Engine
 import auth.removal as removal_mod
 from app.errors import ApiError
 from auth.principals import Principal, PrincipalService
+from auth.roles import role_slug, role_store
 from db.tables import (
     agent_bindings,
     agent_wiring,
@@ -34,6 +35,7 @@ from db.tables import (
     model_catalog,
     principals,
     runtime_settings,
+    service_account_roles,
     toolkits,
     vault_audit,
     vault_secrets,
@@ -108,7 +110,7 @@ def vectors(bound_engine: Engine, agno_db: Any) -> Iterator[str]:
 
 
 def _active(service: PrincipalService, name: str, role: str) -> Principal:
-    code = service.recover(name, role, hours=1).code  # type: ignore[arg-type]
+    code = service.recover(name, role, hours=1).code
     service.redeem(code, PASSWORD, client="cli", label="laptop")
     found = service.get(name)
     assert found is not None
@@ -323,9 +325,7 @@ def world(
     service.reset("alice", hours=1, created_by=root.id)  # an unused code
     with bound_engine.begin() as tx:
         tx.execute(
-            insert(principals).values(
-                id=uuid4(), name="bob", role="member", created_by=alice.id
-            )
+            insert(principals).values(id=uuid4(), name="bob", created_by=alice.id)
         )
     bob = _active(service, "bob", "member")
     service.reset("bob", hours=1, created_by=alice.id)
@@ -346,6 +346,15 @@ def world(
         "alice-old": _mint(agno_db, "alice-old", "alice", revoked=True),
         "bob-ci": _mint(agno_db, "bob-ci", "bob"),
     }
+    # Each account holds a role.
+    with bound_engine.begin() as tx:
+        tx.execute(
+            text(
+                f"INSERT INTO {service_account_roles.fullname} (account_id, role) "
+                f"SELECT id, 'member' FROM {agno_db.db_schema}."
+                f"{agno_db.service_accounts_table_name}"
+            )
+        )
     config = {"name": "x", "model": {"provider": "openai", "id": "gpt-4o"}}
     for cid, owner in (
         ("alice-agent", "alice"),
@@ -498,6 +507,7 @@ def test_a_dry_run_counts_and_changes_nothing(
     assert _snapshot(bound_engine) == before
     assert preview.dry_run
     assert (preview.name, preview.role, preview.status) == ("alice", "admin", "active")
+    assert role_store().roles_of("alice") == [role_slug("admin")]
     assert preview.connections == ["dev", "prod"]
     assert preview.service_accounts == ["alice-ci", "alice-old"]
     assert preview.toolkits == ["gh"]
@@ -511,8 +521,24 @@ def test_a_dry_run_counts_and_changes_nothing(
     assert preview.rows["ixora.connections"] == 2
     assert preview.rows["ixora.principals"] == 1
     assert preview.rows["ai.agno_service_accounts"] == 2
+    assert preview.rows["ixora.service_account_roles"] == 2  # revoked one too
     assert preview.rows["ai.agno_sessions"] == 3  # alice and her two accounts
     assert preview.rows["ai.removal_test_vectors"] == 3
+
+
+def test_a_rotated_service_account_is_listed_once(
+    world: dict[str, Any], service: PrincipalService, agno_db: Any
+) -> None:
+    """Rotation revokes a token and mints another under the same name: both
+    rows go, and the plan names the account once."""
+    old = _mint(agno_db, "alice-rot", "alice", revoked=True)
+    new = _mint(agno_db, "alice-rot", "alice")
+
+    preview = service.remove("alice", world["root"], dry_run=True)
+
+    assert preview.service_accounts == ["alice-ci", "alice-old", "alice-rot"]
+    assert {old, new} <= set(preview.token_hashes)
+    assert preview.rows["ai.agno_service_accounts"] == 4
 
 
 def test_removal_deletes_everything_of_the_user_and_nothing_else(
@@ -536,10 +562,29 @@ def test_removal_deletes_everything_of_the_user_and_nothing_else(
         [world["tokens"]["alice-ci"], world["tokens"]["alice-old"]]
     )
     assert {cid for cid, _ in done.pools} == set(world["connections"][:2])
-    # Nothing of alice's is left, anywhere.
+    # Nothing of alice's is left, anywhere: her role assignment left agno's
+    # role store, by root.
     assert service.get("alice") is None
+    assert role_store().roles_of("alice") == []
+    with bound_engine.connect() as conn:
+        unassigned = conn.execute(
+            text(
+                "SELECT actor, before, after FROM ai.agno_authz_audit "
+                "WHERE action = 'user.unassigned' AND target = 'alice'"
+            )
+        ).all()
+    assert [tuple(row) for row in unassigned] == [("root", '["role:admin"]', "[]")]
     assert _references(bound_engine, alice.id) == {}
     assert set(_counts(bound_engine, world["alice_ids"]).values()) == {0}
+    # Only bob's account still holds a role.
+    with bound_engine.connect() as conn:
+        assert conn.execute(
+            text(
+                f"SELECT sa.name FROM {service_account_roles.fullname} r JOIN "
+                f"{agno_db.db_schema}.{agno_db.service_accounts_table_name} sa "
+                "ON sa.id = r.account_id"
+            )
+        ).scalars().all() == ["bob-ci"]
     # bob's data is as it was.
     assert _counts(bound_engine, world["bob_ids"]) == bob_before
     with bound_engine.connect() as conn:

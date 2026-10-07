@@ -59,7 +59,7 @@ from app.manifest.schema import (
 from auth.principals import Principal
 from db import get_postgres_db
 from skills import secret_scan
-from runtime.agents import MANAGED_BY
+from runtime.agents import MANAGED_BY, REFUSED_CONFIG_KEYS
 from runtime.bindings import DEFAULT_SLOT
 from runtime.models import catalog_model_ids
 
@@ -77,7 +77,8 @@ _KNOWN_OPTION_KEYS: tuple[str, ...] = (
     "update_memory_on_run",
 )
 # Keys a manifest says another way, so ``options`` cannot contradict them or
-# overwrite what the compiler owns (the IBM i toolkit wiring and the stamp).
+# overwrite what the compiler owns (the IBM i toolkit wiring and the stamp),
+# and the keys no stored agent carries.
 _REFUSED_OPTION_KEYS: dict[str, str] = {
     **dict.fromkeys(
         ("learning", "learning_name", "enable_learning"),
@@ -90,6 +91,7 @@ _REFUSED_OPTION_KEYS: dict[str, str] = {
     **dict.fromkeys(
         ("tools", "dependencies", "db", DEFINITION_KEY), "set by the compiler"
     ),
+    **dict.fromkeys(REFUSED_CONFIG_KEYS, "a stored agent cannot set it"),
 }
 
 

@@ -160,3 +160,66 @@ def test_each_entry_point_boots_before_its_first_agent_os(entry_point: str) -> N
 
     assert calls.count("boot") == 1
     assert calls.index("boot") < calls.index("create_agent_os")
+
+
+def _method_calls(source: Path) -> list[tuple[str, str | None]]:
+    """``(method, first argument's name)`` of each ``x.method(...)`` call in the
+    module's top-level statements, in order (``for`` bodies included)."""
+    calls: list[tuple[str, str | None]] = []
+    for node in ast.parse(source.read_text()).body:
+        if isinstance(node, ast.FunctionDef | ast.ClassDef | ast.If):
+            continue
+        for child in ast.walk(node):
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
+                first = child.args[0] if child.args else None
+                calls.append(
+                    (child.func.attr, first.id if isinstance(first, ast.Name) else None)
+                )
+    return calls
+
+
+@pytest.mark.parametrize("entry_point", ["main.py", "multi_main.py"])
+def test_each_entry_point_records_unreached_decisions_outside_agnos_auth(
+    entry_point: str,
+) -> None:
+    """The recorder is added after ``get_app()``, so it sits outside the
+    middleware agno adds there (its auth included): it sees the 401 and 403
+    agno answers itself for service accounts and the scheduler."""
+    calls = _method_calls(APP_DIR / entry_point)
+
+    assert calls.count(("add_middleware", "UnreachedRecorder")) == 1
+    assert calls.index(("get_app", None)) < calls.index(
+        ("add_middleware", "UnreachedRecorder")
+    )
+
+
+def _call_names(source: Path) -> list[str]:
+    """Names of the functions and methods (``f(...)`` and ``x.f(...)`` alike)
+    called by the module's top-level statements, in source order (``for``
+    bodies included)."""
+    calls: list[tuple[int, int, str]] = []
+    for node in ast.parse(source.read_text()).body:
+        if isinstance(node, ast.FunctionDef | ast.ClassDef | ast.If):
+            continue
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Call):
+                continue
+            if isinstance(child.func, ast.Name):
+                calls.append((child.lineno, child.col_offset, child.func.id))
+            elif isinstance(child.func, ast.Attribute):
+                calls.append((child.lineno, child.col_offset, child.func.attr))
+    return [name for *_, name in sorted(calls)]
+
+
+@pytest.mark.parametrize("entry_point", ["main.py", "multi_main.py"])
+def test_each_entry_point_ungates_the_disabled_paths_after_get_app(
+    entry_point: str,
+) -> None:
+    """``ungate_disabled_paths`` edits the ``AuthMiddleware`` that ``get_app()``
+    installs, so a member gets ``filesystem_disabled`` on /filesystem instead of
+    agno's plain 403. The tests/http fixtures call it themselves, so only this
+    test fails when an entry point drops the call."""
+    calls = _call_names(APP_DIR / entry_point)
+
+    assert calls.count("ungate_disabled_paths") == 1
+    assert calls.index("get_app") < calls.index("ungate_disabled_paths")

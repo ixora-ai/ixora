@@ -4,15 +4,20 @@ agno keeps a run's input, messages, tool calls and results, the session
 summary, and every trace span (the OpenInference ``input.value``,
 ``output.value`` and ``tool.parameters`` attributes) verbatim. Every one of
 those writes goes through this database object, whatever the run path (agents,
-teams, workflows, the job queue, MCP, A2A), so the masking lives here: the
-write methods run :func:`vault.redact.redact_value` over what they store.
+teams, workflows, the job queue, MCP, A2A) and whatever a stored component's
+``db`` names (``app._agent_load``), so the masking lives here: the write
+methods run :func:`vault.redact.redact_value` over what they store.
 
 - **Runs** are masked once they end. A pending, running or paused run is stored
   as is: the job queue reads its input back to run it, and a paused run's tool
   call runs from its stored arguments once the user confirms it. Its final save
   masks it.
-- **Sessions** (state, summary, metadata), offloaded **tool results**, and
-  **trace spans** are masked on every write.
+- **Sessions** (state, summary, metadata) and **trace spans** are masked on
+  every write, and so is the index row of an offloaded **tool result** (its
+  preview). The offloaded payload itself, like every agno filesystem write,
+  goes through the database engine directly and is never masked: Ixora
+  refuses ``offload_tool_results`` and ``filesystem`` on stored agents and
+  teams (:data:`runtime.agents.REFUSED_CONFIG_KEYS`).
 - **Learnings** (entity memory, user memory and profile, decision logs, and
   ``POST /learnings``) are shared across users, so they are masked with
   :func:`skills.secret_scan.redact` (credential shapes and password syntax)
@@ -43,19 +48,19 @@ def _run(run: Any) -> Any:
 
 
 def _session(session: Any) -> Any:
-    summary = session.summary
+    masked: dict[str, Any] = {
+        "session_data": redact_value(session.session_data),
+        "metadata": redact_value(session.metadata),
+    }
+    # A WorkflowSession has no summary.
+    summary = getattr(session, "summary", None)
     if summary is not None:
-        summary = replace(
+        masked["summary"] = replace(
             summary,
             summary=redact(summary.summary),
             topics=redact_value(summary.topics),
         )
-    return replace(
-        session,
-        session_data=redact_value(session.session_data),
-        metadata=redact_value(session.metadata),
-        summary=summary,
-    )
+    return replace(session, **masked)
 
 
 def _span(span: Any) -> Any:

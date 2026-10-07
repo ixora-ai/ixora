@@ -23,7 +23,7 @@ from agno.agent.agent import get_agent_by_id
 from agno.db.base import ComponentType
 from agno.tools.slack import SlackTools
 from pydantic import SecretStr
-from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.engine import Engine
 
 import app._agent_load  # noqa: F401  — installs the from_dict patch
@@ -37,6 +37,7 @@ from toolkits.runtime import IxoraMCPTools
 from toolkits.service import HEADER_KIND, SLACK_ID, ToolkitInUse, ToolkitsService
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
+from tests.integration.conftest import add_principal
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +62,7 @@ def people(bound_engine: Engine) -> dict[str, Principal]:
     }
     with bound_engine.begin() as conn:
         for p in people.values():
-            conn.execute(insert(principals).values(id=p.id, name=p.name, role=p.role))
+            add_principal(conn, p.id, p.name, p.role)
     return people
 
 

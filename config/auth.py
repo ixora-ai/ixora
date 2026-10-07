@@ -30,6 +30,11 @@ class AuthSettings(BaseSettings):
         default=None, alias="IXORA_ADMIN_TOKEN_SHA256", pattern=r"^[0-9a-f]{64}$"
     )
     rate_limit: str = Field(default="100/60", alias="AUTH_RATE_LIMIT")
+    # Days agno's decision trail keeps a row (``auth.audit.prune_decisions``);
+    # the change trail is never pruned.
+    audit_retention_days: int = Field(
+        default=30, ge=1, le=3650, alias="IXORA_AUDIT_RETENTION_DAYS"
+    )
 
     @field_validator("admin_token_sha256", mode="before")
     @classmethod
