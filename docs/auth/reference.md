@@ -106,6 +106,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 | `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. |
 | `PUT /agents/{agent_id}/bindings` | `connections:write` | Body `{bindings: {slot: ref}, allow_override}`. Agent owner or admin only; each connection must be the caller's own. Returns authority findings. |
 | `GET /agents/{agent_id}/runtime` | `agents:read` | Same agno mapping as `GET …/bindings`. Slots, `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, model and the caller's own schedules. |
+| `GET /agents/{agent_id}/inspect` | `agents:read` | Same agno mapping as `GET …/bindings`. Every agno setting the agent runs with, agno's default and the value's source. `422 agent_not_loadable` when agno cannot rebuild a stored agent. |
 | `GET /agents:runtime` | `agents:read`, or read on some agents | In ixora's map. The runtime view of each agent `GET /agents` lists for the caller, limited to the agents the caller may read: per-agent scopes (`agents:<id>:read`) list those agents. A caller who may read no agent gets `403 insufficient_scope`. |
 | `PUT /agents/{agent_id}/model` | `components:write` | Set or clear the agent's model. Agent owner or admin only. `409 model_not_overridable` for an agent built in Studio. |
 
@@ -345,7 +346,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 |---|---|
 | `auth/` | Principals, credentials, the JWT issuer, the role store and shipped roles, route policy and scopes, `CallerMiddleware`, the audit sink and decision rows, the `/auth`, `/auth/roles` and `/auth/service-accounts` routes, user removal, `python -m auth`. Layout in [auth/README.md → Module layout](../../auth/README.md#module-layout). |
 | `connections/` | The connection service (add, check, update, remove, default, targets), sign-on SQL, exploration, the `/connections` routes. |
-| `runtime/` | Profile slots and bindings, tool-call connection resolution, authority checks, the run guard, the `/agents/{id}/bindings`, `/runtime` and `/model` routes. |
+| `runtime/` | Profile slots and bindings, tool-call connection resolution, authority checks, the run guard, the `/agents/{id}/bindings`, `/runtime`, `/inspect` and `/model` routes. |
 | `vault/` | The keyring, sealing and audit, boot checks, instance-secret export, log redaction, the `/secrets` and `/vault` routes, `python -m vault`. |
 | `mapepire/` | The Mapepire wire client, certificate probe and pinning, and the per-process job pools. |
 | `providers/` | Model providers, whose keys the vault seals as `model.credential`. |

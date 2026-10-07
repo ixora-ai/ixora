@@ -1,5 +1,5 @@
 """``/agents/{id}/bindings``, ``/agents/{id}/model``, ``/agents/{id}/runtime``,
-``/agents:runtime``.
+``/agents:runtime``, ``/agents/{id}/inspect``.
 
 Wiring routes: they change which connection fills an agent's profile slots and
 which model it runs, never its definition. Only a connection's owner may bind
@@ -22,6 +22,7 @@ reads a stored agent as agno's routes do (its catalog rule: own, unowned, or
 published), so another caller's draft is ``agent_not_found``.
 
 Refusals: ``agent_not_found`` / ``connection_not_found`` (404),
+``agent_not_loadable`` (422, a stored agent agno cannot rebuild in full),
 ``connection_not_owned`` / ``not_agent_owner`` (403), ``unknown_slot`` /
 ``not_an_ibmi_agent`` / ``override_personal_toolkit`` /
 ``model_not_in_catalog`` / ``model_unavailable`` (400), ``profile_bound``
@@ -34,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
+from agno.exceptions import ComponentRehydrationError
 from agno.os.middleware.user_scope import get_scoped_user_id
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -67,6 +69,7 @@ from runtime.bindings import (
     bind_command,
     get_bindings_service,
 )
+from runtime.inspection import InspectView, build_agent, inspect_view
 from runtime.models import (
     ModelNotInCatalog,
     ModelRule,
@@ -83,6 +86,9 @@ Definition = list[CodeComponent] | StoredAgent
 # The ``app.state`` key of the code-defined agents the instance's ``GET /agents``
 # lists, in its order (``app.factory.create_agent_os`` sets it).
 CODE_AGENT_IDS = "code_agent_ids"
+# The ``app.state`` key of the instance's agno registry, which a stored agent
+# is rebuilt with (``app.factory.create_agent_os`` sets it).
+AGENT_REGISTRY = "agent_registry"
 
 runtime_router = APIRouter(
     tags=["runtime"], route_class=ApiRoute, dependencies=[Depends(current_principal)]
@@ -535,3 +541,19 @@ def get_runtime(
     definitions = {agent_id: _definition(agent_id, scoped_user_id)}
     [view] = _runtime_views(definitions, principal, scoped_user_id)
     return view
+
+
+@runtime_router.get("/agents/{agent_id}/inspect", response_model=InspectView)
+def inspect_agent(agent_id: str, request: Request) -> InspectView:
+    """Every agno setting of the agent as this instance builds it, with agno's
+    default and where each value comes from (:mod:`runtime.inspection`)."""
+    definition = _definition(agent_id, get_scoped_user_id(request))
+    registry = getattr(request.app.state, AGENT_REGISTRY, None)
+    try:
+        agent = build_agent(agent_id, definition, registry)
+    except ComponentRehydrationError as exc:
+        raise ApiError(422, "agent_not_loadable", str(exc)) from None
+    if agent is None:
+        raise _agent_not_found(agent_id)
+    _, rule = _models({agent_id: definition})[agent_id]
+    return inspect_view(agent_id, agent, definition, rule)

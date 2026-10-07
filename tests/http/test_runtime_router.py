@@ -1,4 +1,4 @@
-"""``/agents/{id}/bindings|model|runtime`` and the run and schedule guard,
+"""``/agents/{id}/bindings|model|runtime|inspect`` and the run and schedule guard,
 over HTTP.
 
 Requests authenticate as in token mode (the ``callers`` fixture): an access
@@ -22,7 +22,11 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from agno.agent import Agent
+from agno.exceptions import ComponentRehydrationError
+from agno.models.anthropic import Claude
 from agno.os.authz import Authorization
+from agno.team import Team
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -1025,6 +1029,140 @@ def test_runtime_view_of_an_unknown_agent_is_404(client: TestClient) -> None:
     assert resp.json()["error_id"] == "agent_not_found"
 
 
+# ---------------------------------------------------------------------------
+# inspect
+# ---------------------------------------------------------------------------
+
+
+def _settings(view: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {setting["name"]: setting for setting in view["settings"]}
+
+
+def test_inspect_a_manifest_agent(
+    client: TestClient, agents: dict[str, Any], wiring: _Wiring
+) -> None:
+    agents["order-holds"] = replace(
+        MANIFEST_AGENT,
+        config={
+            "name": "Order Holds",
+            "instructions": "Report held orders.",
+            "add_history_to_context": True,
+            "num_history_runs": 5,
+        },
+    )
+
+    view = client.get("/agents/order-holds/inspect").json()
+
+    assert (view["id"], view["name"], view["source"], view["version"]) == (
+        "order-holds",
+        "Order Holds",
+        "manifest",
+        4,
+    )
+    settings = _settings(view)
+    assert settings["add_history_to_context"] == {
+        "name": "add_history_to_context",
+        "section": "history",
+        "value": True,
+        "default": False,
+        "source": "manifest",
+    }
+    assert settings["num_history_runs"]["value"] == 5
+    assert settings["instructions"]["source"] == "manifest"
+    assert (settings["markdown"]["value"], settings["markdown"]["source"]) == (
+        False,
+        "default",
+    )
+    # agno's loader default for a stored agent, not the constructor's None.
+    assert settings["filesystem"]["source"] == "default"
+    # The catalog holds the manifest's model hint.
+    assert settings["model"]["source"] == "manifest"
+    assert settings["telemetry"]["section"] == "other"
+    sections = [setting["section"] for setting in view["settings"]]
+    assert sections[0] == "model" and sections[-1] == "other"
+    assert sections == sorted(sections, key=sections.index)  # grouped
+    assert not {"id", "name", "dependencies"} & settings.keys()
+
+
+def test_inspect_a_code_agent(
+    client: TestClient, agents: dict[str, Any], wiring: _Wiring
+) -> None:
+    model = Claude(id="claude-code", api_key="sk-ant-not-shown", temperature=0.2)
+    agents["ibmi-agent"] = [
+        CodeComponent(
+            obj=Agent(id="ibmi-agent", name="IBM i Agent", model=model, markdown=True),
+            default_model=model,
+            carries_ibmi=True,
+        )
+    ]
+
+    resp = client.get("/agents/ibmi-agent/inspect")
+
+    view = resp.json()
+    assert (view["source"], view["version"]) == ("code", None)
+    settings = _settings(view)
+    assert (settings["markdown"]["value"], settings["markdown"]["source"]) == (
+        True,
+        "code",
+    )
+    # agno's computed default: 3 runs when neither history count is set.
+    assert settings["num_history_runs"] == {
+        "name": "num_history_runs",
+        "section": "history",
+        "value": 3,
+        "default": 3,
+        "source": "default",
+    }
+    assert settings["model"]["source"] == "code"
+    assert settings["model"]["value"]["id"] == "claude-code"
+    assert settings["model"]["value"]["temperature"] == 0.2
+    assert "sk-ant-not-shown" not in resp.text
+
+    wiring.overrides["ibmi-agent"] = "openai:gpt-x"
+    settings = _settings(client.get("/agents/ibmi-agent/inspect").json())
+    assert settings["model"]["source"] == "override"
+
+
+@pytest.mark.parametrize("agent_id", ["nope", "ops-team"])
+def test_inspect_of_no_agent_is_404(
+    client: TestClient, agents: dict[str, Any], wiring: _Wiring, agent_id: str
+) -> None:
+    """An unknown id, or one only a code-defined team carries."""
+    agents["ops-team"] = [
+        CodeComponent(
+            obj=Team(id="ops-team", members=[]), default_model=None, carries_ibmi=False
+        )
+    ]
+
+    resp = client.get(f"/agents/{agent_id}/inspect")
+
+    assert (resp.status_code, resp.json()["error_id"]) == (404, "agent_not_found")
+
+
+def test_inspect_of_an_agent_agno_cannot_rebuild_is_422(
+    client: TestClient, wiring: _Wiring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: Any) -> None:
+        raise ComponentRehydrationError("Tool 'gone' is not in the registry")
+
+    monkeypatch.setattr(router_mod, "build_agent", refuse)
+
+    resp = client.get("/agents/order-holds/inspect")
+
+    assert resp.status_code == 422
+    assert resp.json()["error_id"] == "agent_not_loadable"
+    assert "'gone'" in resp.json()["detail"]
+
+
+def test_inspect_needs_read_on_that_agent(
+    client: TestClient, callers: Callers, wiring: _Wiring, listed: None
+) -> None:
+    _call_as(client, callers, ADAM_SA, ["agents:order-holds:read"])
+
+    assert client.get("/agents/order-holds/inspect").status_code == 200
+    assert client.get("/agents/studio/inspect").status_code == 403
+
+
 def _code_agent(name: str) -> list[CodeComponent]:
     return [
         CodeComponent(
@@ -1279,6 +1417,7 @@ def test_a_draft_is_its_owners_on_every_single_agent_route(
     responses = [
         client.get("/agents/holds-draft/runtime"),
         client.get("/agents/holds-draft/bindings"),
+        client.get("/agents/holds-draft/inspect"),
         client.put(
             "/agents/holds-draft/bindings", json={"bindings": {"": "mine@acmedev"}}
         ),
@@ -1286,12 +1425,12 @@ def test_a_draft_is_its_owners_on_every_single_agent_route(
     ]
 
     if found:
-        assert [r.status_code for r in responses[:2]] == [200, 200]
+        assert [r.status_code for r in responses[:3]] == [200, 200, 200]
         assert all(r.status_code != 404 for r in responses), responses[-1].text
     else:
         assert [(r.status_code, r.json()["error_id"]) for r in responses] == [
             (404, "agent_not_found")
-        ] * 4
+        ] * 5
         assert (bindings.bind_calls, wiring.overrides) == ([], {})
 
 
@@ -1303,6 +1442,7 @@ def test_routes_need_a_principal(
     resp = TestClient(app).get("/agents/order-holds/runtime")
     assert resp.status_code == 401
     assert TestClient(app).get("/agents:runtime").status_code == 401
+    assert TestClient(app).get("/agents/order-holds/inspect").status_code == 401
     assert resp.json() == {
         "detail": "Authentication required",
         "error_id": "authentication_required",
