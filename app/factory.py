@@ -388,6 +388,9 @@ def create_agent_os(
         durable_queue: agno's durable run queue on the main database, with
                  its default timeout and attempts: a background run becomes
                  a row of ``ai.agno_jobs`` that this process's worker runs.
+                 Jobs carry the instance id (``IXORA_SYSTEM_ID``), so under
+                 ``IXORA_DB_ISOLATION=shared`` an instance's worker claims
+                 only its own instance's jobs.
         base_app: Optional pre-built FastAPI app. When provided, AgentOS merges
                   its routes and middleware into this app instead of creating a new one.
                   Used to add ixora's routes and middleware (the caller middleware
@@ -470,7 +473,11 @@ def create_agent_os(
         # loopback to this server's own API — see config/runtime.py.
         "scheduler": scheduler,
         "scheduler_base_url": scheduler_base_url,
-        "queue": QueueConfig(durable=True) if durable_queue else None,
+        "queue": (
+            QueueConfig(durable=True, deployment_id=settings.system.system_id or None)
+            if durable_queue
+            else None
+        ),
         # Owns asetup/aclose for every ContextBackend registered on
         # context_registry (see _context_provider_lifespan).
         # Combined with AgentOS's other lifespans by agno's

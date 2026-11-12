@@ -39,7 +39,7 @@ ixora --instance prod connections add --host <ibmi-host> --user <USER>
 Each stack instance gets:
 
 - its own API container, `api-<id>`, on the next API port: 18000, 18001, and so on;
-- its own database, `ai_<id>`, in the shared `agentos-db` container (set `IXORA_DB_ISOLATION=shared` for one shared `ai` database);
+- its own database, `ai_<id>`, in the shared `agentos-db` container (set `IXORA_DB_ISOLATION=shared` for one shared `ai` database: the instances then share one Company and one durable run queue table, and each instance's queue worker claims only the background runs submitted to that instance);
 - its own `/data` volume (one shared volume under `IXORA_DB_ISOLATION=shared`);
 - its own vault key, `~/.ixora/secrets/<id>.vault.key` (one `shared.vault.key` under `IXORA_DB_ISOLATION=shared`);
 - its own bootstrap `admin` sign-in key, `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (mode 0600). The container sees only its SHA-256.
