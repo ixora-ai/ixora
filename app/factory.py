@@ -13,9 +13,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from agno.os import AgentOS, Authorization
+from agno.os import AgentOS, Authorization, QueueConfig
 from agno.os.config import MCPConfig
 from agno.os.settings import AgnoAPISettings
+from agno.registry._reserved import _listed
 from agno.utils.log import (
     set_log_level_to_debug,
     set_log_level_to_error,
@@ -374,11 +375,19 @@ def create_agent_os(
     a2a_interface: bool = False,
     scheduler: bool = False,
     scheduler_base_url: str | None = None,
+    company: bool = False,
+    durable_queue: bool = False,
     base_app: FastAPI | None = None,
 ) -> tuple[AgentOS, Deployment]:
     """Create an AgentOS instance for one logical deployment group.
 
     Args:
+        company: Company OS and Super Agent (:mod:`app.company`). Routines
+                 fire only with ``scheduler``, and Tasks run only with
+                 ``durable_queue``.
+        durable_queue: agno's durable run queue on the main database, with
+                 its default timeout and attempts: a background run becomes
+                 a row of ``ai.agno_jobs`` that this process's worker runs.
         base_app: Optional pre-built FastAPI app. When provided, AgentOS merges
                   its routes and middleware into this app instead of creating a new one.
                   Used to add ixora's routes and middleware (the caller middleware
@@ -456,11 +465,12 @@ def create_agent_os(
         "config": config_path,
         "mcp": mcp_config,
         "a2a_interface": a2a_interface,
-        # Start the agno cron scheduler poller (off by default; only the
-        # single-instance app.main entrypoint opts in). scheduler_base_url is
-        # an internal loopback to this server's own API — see config/runtime.py.
+        # Start the agno cron scheduler poller (only the single-instance
+        # app.main entrypoint opts in). scheduler_base_url is an internal
+        # loopback to this server's own API — see config/runtime.py.
         "scheduler": scheduler,
         "scheduler_base_url": scheduler_base_url,
+        "queue": QueueConfig(durable=True) if durable_queue else None,
         # Owns asetup/aclose for every ContextBackend registered on
         # context_registry (see _context_provider_lifespan).
         # Combined with AgentOS's other lifespans by agno's
@@ -469,6 +479,24 @@ def create_agent_os(
     }
     if base_app is not None:
         kwargs["base_app"] = base_app
+    if company:
+        from app.company import company_options
+
+        kwargs.update(company_options())
+        off = [
+            flag
+            for flag, on in (
+                ("IXORA_SCHEDULER", scheduler),
+                ("IXORA_DURABLE_QUEUE", durable_queue),
+            )
+            if not on
+        ]
+        if off:
+            logger.warning(
+                "Company is on with %s off: Routines fire only with "
+                "IXORA_SCHEDULER, and Tasks run only with IXORA_DURABLE_QUEUE.",
+                " and ".join(off),
+            )
 
     # Token mode: agno's AuthMiddleware verifies the access JWTs ixora issues
     # (and service-account tokens), enforces agno's route scopes against the
@@ -484,14 +512,19 @@ def create_agent_os(
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
+    if company:
+        from app.company import wire_company
+
+        wire_company(agent_os)
     if base_app is not None:
         from runtime.router import AGENT_REGISTRY, CODE_AGENT_IDS
 
-        # What this instance's GET /agents lists first, for /agents:runtime.
+        # What this instance's GET /agents lists first, for /agents:runtime:
+        # agno's listing, which leaves out Mini Agent (served for Company only).
         setattr(
             base_app.state,
             CODE_AGENT_IDS,
-            [aid for a in agent_os.agents or [] if (aid := getattr(a, "id", None))],
+            [aid for a in _listed(agent_os.agents) if (aid := getattr(a, "id", None))],
         )
         # What /agents/{id}/inspect rebuilds a stored agent with.
         setattr(base_app.state, AGENT_REGISTRY, agent_os.registry)

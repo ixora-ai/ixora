@@ -63,6 +63,8 @@ agent_os, _deployment = create_agent_os(
     a2a_interface=a2a_interface,
     scheduler=scheduler,
     scheduler_base_url=settings.runtime.scheduler_base_url,
+    company=settings.features.company,
+    durable_queue=settings.features.durable_queue,
     base_app=base_app,
 )
 

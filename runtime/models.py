@@ -24,7 +24,9 @@ fallback). A process reads the stored value through a snapshot at most
 (:func:`sync_default_model`): the writing process at once, every other one
 from its lifespan poller (:func:`poll_default_model`). Every holder built from
 the default follows it: code-defined agents, team members and leaders with no
-override, the shared learning machine and the web-context sub-agent. Pinned
+override, the shared learning machine, the web-context sub-agent, and agno's
+built-in Super Agent, Platform Builder and Mini Agent (:func:`follow_default`).
+Pinned
 models (a per-agent YAML model, ``IXORA_TEAM_MODEL``, ``IXORA_LEADER_MODEL``,
 ``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
 not. A run in flight finishes on the model it started with.
@@ -245,6 +247,17 @@ _warned: str | None = None
 # The stored default applied to this process's holders; None = environment.
 _applied: str | None = None
 _apply_lock = threading.Lock()
+# Live objects outside the code registry that hold a model built from the
+# default (:func:`follow_default`): agno's built-in Super Agent, Platform
+# Builder and Mini Agent, and the Company config.
+_followers: list[Any] = []
+
+
+def follow_default(*holders: Any) -> None:
+    """Have each holder's model follow the platform default, as code-defined
+    agents do (:func:`_apply_default`): each that holds a model built from
+    the default gets a new one when the default changes."""
+    _followers.extend(holders)
 
 
 def environment_default_model_id() -> str:
@@ -358,6 +371,9 @@ def _apply_default(stored: str | None) -> None:
     for component in all_code_components():
         if on_default(component.obj.model):
             swap_model(component.obj, get_model())
+    for holder in _followers:
+        if on_default(holder.model):
+            swap_model(holder, get_model())
     learning_follow(get_model)
     web_follow(get_model)
     logger.info(

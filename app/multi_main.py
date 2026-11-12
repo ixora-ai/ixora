@@ -75,6 +75,10 @@ for spec in multi_config.instances:
     base_app.add_middleware(DefinitionGuardMiddleware)
     base_app.add_middleware(KnowledgeUrlGuardMiddleware)
     base_app.add_middleware(CallerMiddleware)
+    # No scheduler, durable queue or Company here: their agno lifespans would
+    # not run (Starlette never runs a mounted app's lifespan), and every
+    # instance shares one database, which holds one Company and one jobs
+    # table. They are app.main features.
     agent_os, deployment = create_agent_os(
         name=spec.name,
         deployment_config_path=spec.deployment_config_path,

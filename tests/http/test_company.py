@@ -1,0 +1,447 @@
+"""Company OS and Super Agent on the app ``app.factory.create_agent_os``
+builds in token mode (agno's role store with the shipped roles, on SQLite).
+
+- With ``company=True``, AgentOS serves Company and Super Agent; without it,
+  neither. Mini Agent is served for Company only and never listed.
+- A member reads Company records and changes none, through the REST routes
+  and through Super Agent's Company tools alike; an admin changes them.
+- Platform Builder writes no ``metadata.ixora`` and edits no manifest agent.
+- Super Agent, Platform Builder, Mini Agent and the Company config follow a
+  change of the platform default model.
+- A scheduler-fired run (a Routine's) passes the caller middleware and the
+  run guard as its owner; a Task's dispatch needs the owner's tasks:write.
+- A background run that the durable queue worker would run refuses a
+  per-run model.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from agno.agent import Agent
+from agno.os import AgentOS
+from agno.os.authz import Authorization
+from agno.os.authz._composite import CompositeAuthorizationProvider
+from agno.os.authz.provider import AuthorizationContext
+from agno.os.utils import flatten_routes
+from agno.registry._reserved import MINI_AGENT_ID
+from agno.run.authorization import RunAuthorization, authorization_scope
+from agno.tools.company import CompanyTools
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+import agents.base as base
+import runtime.models as models_mod
+from app.company import _BuilderStudioTools
+from auth.principals import Principal
+from auth.roles import TEMPLATES
+from auth.scopes import ADMIN_SCOPE
+from runtime.router import CODE_AGENT_IDS
+from tests.http.conftest import INTERNAL_TOKEN, Callers
+
+MEMBER = Principal(uuid4(), "devuser", "member", False, credential_id=str(uuid4()))
+ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+COMPANY = {
+    "scheduler": True,
+    "scheduler_base_url": "http://127.0.0.1:8000",
+    "company": True,
+    "durable_queue": True,
+}
+
+
+@pytest.fixture
+def followers(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The default-model followers this test registers, apart from other
+    tests' apps."""
+    registered: list[Any] = []
+    monkeypatch.setattr(models_mod, "_followers", registered)
+    return registered
+
+
+@pytest.fixture
+def company(
+    build: Callable[..., FastAPI], callers: Callers, followers: list[Any]
+) -> FastAPI:
+    app = build(agents=[Agent(id="ibmi-agent", name="ibmi-agent")], **COMPANY)
+    app.state.internal_service_token = INTERNAL_TOKEN
+    return app
+
+
+def _os(app: FastAPI) -> AgentOS:
+    agent_os: AgentOS = app.state.test_agent_os
+    return agent_os
+
+
+# --------------------------------------------------------------------------
+# Construction
+# --------------------------------------------------------------------------
+
+
+def test_company_serves_super_agent_and_hides_mini_agent(company: FastAPI) -> None:
+    agent_os = _os(company)
+
+    assert agent_os.company is not None
+    assert agent_os.company.name == "Ixora"
+    assert agent_os.queue is not None and agent_os.queue.durable
+    assert [t.id for t in agent_os.teams or []] == ["superagent"]
+    assert MINI_AGENT_ID in [a.id for a in agent_os.agents or []]
+    # GET /agents:runtime lists what GET /agents lists: no Mini Agent.
+    assert getattr(company.state, CODE_AGENT_IDS) == ["ibmi-agent"]
+    # Super Agent has no documentation server: the API makes no outbound call.
+    assert agent_os._manager is not None
+    assert agent_os._manager.config.access_docs is False
+
+
+def test_without_company_neither_is_served(
+    build: Callable[..., FastAPI], followers: list[Any]
+) -> None:
+    app = build(scheduler=True, scheduler_base_url="http://127.0.0.1:8000")
+    agent_os = _os(app)
+
+    assert agent_os.company is None and agent_os.manager is None
+    assert agent_os.queue is None
+    assert not any(
+        isinstance(r, APIRoute) and r.path.startswith("/company")
+        for r in flatten_routes(app.routes)
+    )
+    assert followers == []
+
+
+def test_the_multi_main_instance_has_no_company(
+    build: Callable[..., FastAPI], followers: list[Any]
+) -> None:
+    """app.multi_main passes none of company, the queue or the scheduler:
+    their lifespans would not run under a mount."""
+    agent_os = _os(build())
+
+    assert agent_os.company is None and agent_os.manager is None
+    assert agent_os.queue is None
+
+
+# --------------------------------------------------------------------------
+# Members read, and change nothing
+# --------------------------------------------------------------------------
+
+
+def test_a_member_reads_company_records_and_cannot_write_them(
+    company: FastAPI, callers: Callers
+) -> None:
+    client = TestClient(company)
+    member, admin = callers.headers(MEMBER), callers.headers(ADMIN)
+
+    assert client.get("/company/products", headers=member).status_code == 200
+    assert client.get("/company/details", headers=member).status_code in (200, 404)
+    refused = client.post("/company/products", json={"name": "x"}, headers=member)
+    assert refused.status_code == 403, refused.text
+    for method, path in (
+        ("PATCH", "/company/details"),
+        ("POST", "/company/setup"),
+        ("POST", "/company/tasks"),
+        ("POST", "/company/routines"),
+        ("PUT", "/company/wiki/home.md"),
+    ):
+        response = client.request(method, path, json={}, headers=member)
+        assert response.status_code == 403, (method, path, response.text)
+
+    created = client.post(
+        "/company/products", json={"name": "Order desk"}, headers=admin
+    )
+    assert created.status_code in (200, 201), created.text
+    listed = client.get("/company/products", headers=member).json()
+    assert [p["name"] for p in listed["data"]] == ["Order desk"]
+
+
+def test_setup_creates_a_product_with_a_routine_on_mini_agent(
+    company: FastAPI, callers: Callers
+) -> None:
+    client = TestClient(company)
+    admin = callers.headers(ADMIN)
+
+    setup = client.post(
+        "/company/setup",
+        json={
+            "name": "ACMEDEV operations",
+            "purpose": "Watch the ACMEDEV system.",
+            "sources": [
+                {"type": "website", "reference": "https://www.ibm.com/docs/en/i"}
+            ],
+            "routines": [
+                {
+                    "name": "daily-summary",
+                    "template": "summary",
+                    "cron_expr": "0 9 * * *",
+                }
+            ],
+        },
+        headers=admin,
+    )
+    assert setup.status_code == 201, setup.text
+
+    routines = client.get("/company/routines", headers=callers.headers(MEMBER))
+    assert routines.status_code == 200, routines.text
+    [routine] = routines.json()["data"]
+    assert routine["name"].endswith("daily-summary")
+    assert routine["endpoint"] == f"/agents/{MINI_AGENT_ID}/runs"
+
+
+def _authority(roles: Authorization, principal: str, scopes: list[str]) -> Any:
+    """The caller authority agno gives Super Agent's tools for a request: the
+    role plane with the scopes the caller middleware put on the request."""
+    return RunAuthorization(
+        CompositeAuthorizationProvider(roles.provider),
+        AuthorizationContext(
+            principal_id=principal, scopes=scopes, admin_scope=ADMIN_SCOPE
+        ),
+        enforce_tools=True,
+    )
+
+
+def test_super_agent_refuses_a_members_company_writes(
+    company: FastAPI, roles: Authorization
+) -> None:
+    """Super Agent's Company tools check the chatting caller's scopes: a
+    member asking it to create a Product is refused as the REST route
+    refuses them, and an admin is not."""
+    team = _os(company).manager
+    assert team is not None
+    [tools] = [t for t in team.tools or [] if isinstance(t, CompanyTools)]
+    run_context = SimpleNamespace(user_id="devuser", metadata=None)
+
+    member = _authority(roles, "devuser", TEMPLATES["member"].scopes)
+    with authorization_scope(lambda: member):
+        with pytest.raises(PermissionError, match="products:write"):
+            tools.create_company_product(
+                name="Shadow desk", _agno_run_context=run_context
+            )
+
+    admin = _authority(roles, "admin", [ADMIN_SCOPE])
+    with authorization_scope(lambda: admin):
+        created = tools.create_company_product(
+            name="Order desk", _agno_run_context=SimpleNamespace(user_id="admin")
+        )
+    assert "Order desk" in created
+
+
+# --------------------------------------------------------------------------
+# Platform Builder
+# --------------------------------------------------------------------------
+
+
+def test_platform_builder_writes_no_ixora_metadata(company: FastAPI) -> None:
+    """metadata.ixora names who applied a definition, which decides whose
+    default connection and personal toolkits an agent may use: only
+    ``ixora agents apply`` writes it."""
+    manager = _os(company)._manager
+    assert manager is not None
+    [studio] = [t for t in manager.builder.tools or [] if hasattr(t, "create_agent")]
+    assert type(studio) is _BuilderStudioTools
+
+    forged = {"ixora": {"managed_by": "manifest", "applied_by": "admin"}}
+    refused = json.loads(
+        studio._apply_component_fields(
+            Agent(id="x"), is_edit=False, replaced_keys=set(), metadata=forged
+        )
+    )
+    assert refused["error"]["code"] == "invalid_request"
+    assert "metadata.ixora" in refused["error"]["message"]
+
+    managed = Agent(id="order-holds", metadata=forged)
+    edit = json.loads(
+        studio._apply_component_fields(
+            managed, is_edit=True, replaced_keys=set(), instructions="x"
+        )
+    )
+    assert "ixora agents apply" in edit["error"]["message"]
+
+    plain = Agent(id="y")
+    assert (
+        studio._apply_component_fields(
+            plain, is_edit=False, replaced_keys=set(), metadata={"team": "ops"}
+        )
+        is None
+    )
+    assert plain.metadata == {"team": "ops"}
+
+
+# --------------------------------------------------------------------------
+# Model follow
+# --------------------------------------------------------------------------
+
+
+def test_the_built_in_agents_follow_the_default_model(
+    company: FastAPI, followers: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agents.utils.web_context as web_context
+    import learning.factory as learning_factory
+
+    monkeypatch.setattr(base, "_stored_default", None)
+    monkeypatch.setattr(models_mod, "all_code_components", lambda: [])
+    monkeypatch.setattr(learning_factory, "follow_default_model", lambda build: None)
+    monkeypatch.setattr(web_context, "follow_default_model", lambda build: None)
+    agent_os = _os(company)
+    manager = agent_os._manager
+    assert manager is not None and agent_os.company is not None
+    holders = [
+        agent_os.company,
+        manager.config,
+        manager.team,
+        manager.builder,
+        agent_os._mini_agent,
+    ]
+    assert followers == holders
+    assert all(base.on_default(h.model) for h in holders)
+
+    models_mod._apply_default("anthropic:claude-followed")
+
+    assert {h.model.id for h in holders} == {"claude-followed"}
+    assert all(base.on_default(h.model) for h in holders)
+    # Each holder gets its own model object.
+    assert len({id(h.model) for h in holders}) == len(holders)
+
+
+# --------------------------------------------------------------------------
+# Scheduler-fired runs
+# --------------------------------------------------------------------------
+
+
+def _reached(app: FastAPI, path: str) -> list[Any]:
+    """Replace the handler of ``POST path`` with one that records the
+    request's principal: what passed agno's gate, the caller middleware and
+    the run guard."""
+    seen: list[Any] = []
+
+    async def handler(scope: Any, receive: Any, send: Any) -> None:
+        seen.append(scope["state"]["principal"])
+        await JSONResponse({"run_id": "r"}, status_code=202)(scope, receive, send)
+
+    [route] = [
+        r
+        for r in flatten_routes(app.routes)
+        if isinstance(r, APIRoute) and r.path == path and "POST" in r.methods
+    ]
+    route.handle = handler  # type: ignore[method-assign]
+    return seen
+
+
+@pytest.fixture
+def bindings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
+    """The run guard's bindings, by agent id: none unbound unless set."""
+    import runtime.guard
+
+    slots: dict[str, dict[str, Any]] = {}
+    monkeypatch.setattr(
+        runtime.guard,
+        "get_bindings_service",
+        lambda: SimpleNamespace(
+            bindings=lambda agent_id, user_id=None: slots.get(agent_id, {})
+        ),
+    )
+    return slots
+
+
+def test_a_routine_fires_as_its_owner(
+    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
+) -> None:
+    """The scheduler fires a Routine at its executor's run route with agno's
+    internal token and the owner's name; the caller middleware runs it as
+    the owner, never as an admin, and the run guard lets Mini Agent (no
+    profile slots) through."""
+    seen = _reached(company, "/agents/{agent_id}/runs")
+    client = TestClient(company)
+    owner = Principal(ADMIN.id, "admin", "admin", False, via="__scheduler__")
+
+    fired = client.post(
+        f"/agents/{MINI_AGENT_ID}/runs",
+        data={"message": "run", "stream": "false", "background": "true"},
+        headers=callers.headers(owner),
+    )
+
+    assert fired.status_code == 202, fired.text
+    [principal] = seen
+    assert (principal.name, principal.is_admin, principal.via) == (
+        "admin",
+        False,
+        "__scheduler__",
+    )
+
+
+def test_a_routine_on_an_unbound_ibmi_agent_is_refused_at_the_door(
+    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
+) -> None:
+    bindings["ibmi-agent"] = {"default": None}
+    seen = _reached(company, "/agents/{agent_id}/runs")
+    owner = Principal(ADMIN.id, "admin", "admin", False, via="__scheduler__")
+
+    fired = TestClient(company).post(
+        "/agents/ibmi-agent/runs",
+        data={"message": "run", "stream": "false", "background": "true"},
+        headers=callers.headers(owner),
+    )
+
+    assert (fired.status_code, fired.json()["error_id"]) == (409, "bindings_required")
+    assert seen == []
+
+
+def test_a_task_dispatch_needs_the_accepters_task_scopes(callers: Callers) -> None:
+    """Company's automation tick dispatches an accepted Task as its accepter
+    (``POST /company/tasks/{id}/runs``): the caller middleware checks the
+    accepter still holds tasks:write and wiki:read."""
+    from app.errors import ApiError
+    from auth.caller import CallerMiddleware
+    from auth.scopes import route_policy
+
+    callers.store.person("devuser", "member")
+    callers.store.person("admin", "admin")
+    middleware = CallerMiddleware(FastAPI())
+    route = "POST /company/tasks/t1/runs"
+    policy = route_policy("POST", "/company/tasks/t1/runs")
+
+    with pytest.raises(ApiError) as refused:
+        middleware._scheduled("devuser", policy, route)
+    assert refused.value.error_id == "schedule_owner_denied"
+    accepted = middleware._scheduled("admin", policy, route)
+    assert (accepted.name, accepted.is_admin) == ("admin", False)
+
+
+# --------------------------------------------------------------------------
+# Background runs with the durable queue
+# --------------------------------------------------------------------------
+
+
+def test_a_background_run_in_the_queue_refuses_a_per_run_model(
+    company: FastAPI,
+    callers: Callers,
+    bindings: dict[str, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queue worker runs the agent's own model, outside the request, so a
+    ``model`` on a queued background run would be dropped: it is refused."""
+    import runtime.guard
+
+    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *args: None)
+    monkeypatch.setattr(models_mod, "catalog_model_ids", lambda: ["anthropic:x"])
+    seen = _reached(company, "/agents/{agent_id}/runs")
+    client = TestClient(company)
+    member = callers.headers(MEMBER)
+    form = {"message": "hi", "stream": "false", "model": "anthropic:claude-x"}
+
+    company.state.queue_worker = object()  # what the queue lifespan sets
+    refused = client.post(
+        "/agents/ibmi-agent/runs", data={**form, "background": "true"}, headers=member
+    )
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        400,
+        "model_not_supported_in_background",
+    )
+    assert seen == []
+
+    # In the foreground, the model is checked against the catalog as before.
+    foreground = client.post("/agents/ibmi-agent/runs", data=form, headers=member)
+    assert foreground.json()["error_id"] == "model_not_in_catalog"

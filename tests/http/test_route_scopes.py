@@ -66,8 +66,17 @@ def _http_routes(app: FastAPI) -> list[tuple[str, str]]:
     "kwargs",
     [
         pytest.param(
-            {"scheduler": True, "scheduler_base_url": "http://127.0.0.1:8000"},
+            {
+                "scheduler": True,
+                "scheduler_base_url": "http://127.0.0.1:8000",
+                "company": True,
+                "durable_queue": True,
+            },
             id="app.main",
+        ),
+        pytest.param(
+            {"scheduler": True, "scheduler_base_url": "http://127.0.0.1:8000"},
+            id="app.main without Company or the queue",
         ),
         pytest.param({"scheduler": False}, id="app.multi_main instance"),
     ],
@@ -90,6 +99,37 @@ def test_every_route_has_a_policy(
     assert route_policy("GET", "/authz/roles").scopes == ("agent_os:admin",)
     assert any(_authz_write(m, p) for m, p in routes)
     assert route_policy("POST", "/mcp").kind == "any_caller"
+
+
+def test_company_and_queue_routes_have_their_own_policies(
+    build: Callable[..., FastAPI],
+) -> None:
+    """With Company and the durable queue on, every /company route is in
+    agno's map (agno's gate checks it, and the caller middleware checks a
+    schedule owner's scopes against it), and the /queue operator routes are
+    admin-only. Super Agent adds no route: it is served under /teams."""
+    app = build(
+        scheduler=True,
+        scheduler_base_url="http://127.0.0.1:8000",
+        company=True,
+        durable_queue=True,
+    )
+    routes = _http_routes(app)
+    company = [(m, p) for m, p in routes if p.startswith("/company")]
+    queue = [(m, p) for m, p in routes if p.startswith("/queue")]
+
+    assert len(company) >= 50
+    assert {route_policy(m, p).kind for m, p in company} == {"agno"}
+    assert route_policy("POST", "/company/tasks/x/runs").scopes == (
+        "tasks:write",
+        "wiki:read",
+    )
+    assert route_policy("DELETE", "/company/routines/x").scopes == ("agent_os:admin",)
+    assert ("GET", "/queue/jobs") in queue
+    assert {route_policy(m, p).scopes for m, p in queue} == {("agent_os:admin",)}
+    assert not any(p.startswith("/manager") for _, p in routes)
+    # agno's gate reads the same /company entries.
+    assert app.state.scope_mappings["POST /company/products"] == ["products:write"]
 
 
 def test_token_mode_wires_agnos_auth_outside_ixoras(

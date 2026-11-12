@@ -206,7 +206,7 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
     app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
     # What ``get_app()`` leaves on app state: the route map its middleware
     # reads, which ``ungate_disabled_paths`` edits.
-    app.state.scope_mappings = get_default_scope_mappings()
+    app.state.scope_mappings = get_default_scope_mappings(company=True)
     ungate_disabled_paths(app)
     app.add_middleware(CallerMiddleware)
     app.add_middleware(
@@ -346,6 +346,7 @@ def build(
         app = agent_os.get_app()
         factory.ungate_disabled_paths(app)
         install_models_routes(app, agent_os)
+        app.state.test_agent_os = agent_os  # for a test that reads it
         return app
 
     return _build
