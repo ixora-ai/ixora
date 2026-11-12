@@ -160,3 +160,34 @@ def test_ensure_metrics_tables_creates_agnos_metrics_tables(
     finally:
         with test_engine.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
+def test_ensure_company_tables_creates_company_queue_and_file_tables(
+    test_engine: Engine,
+) -> None:
+    """agno 3.2's Company, job-queue and file-store tables, which it otherwise
+    creates on first use or at worker start. The file store keeps its own
+    schema, ``fs``."""
+    from agno.db.postgres import PostgresDb
+
+    from db.migrate import ensure_company_tables
+
+    schema = f"company_{uuid4().hex[:8]}"
+    db = PostgresDb(db_engine=test_engine, db_schema=schema)
+    try:
+        ensure_company_tables(db)
+        ensure_company_tables(db)  # idempotent
+        tables = set(inspect(test_engine).get_table_names(schema=schema))
+        assert tables == {
+            "agno_company_products_details",
+            "agno_company_products",
+            "agno_company_sources",
+            "agno_company_projects",
+            "agno_company_tasks",
+            "agno_jobs",
+            "agno_schema_versions",
+        }
+        assert inspect(test_engine).has_table("agno_fs", schema="fs")
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
