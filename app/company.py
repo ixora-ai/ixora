@@ -17,7 +17,9 @@ Agent run then fails at the provider.
   (``app.manifest.guard``): a ``metadata`` argument may not carry the
   ``ixora`` key, which says who applied a version and so whose default
   connection and personal toolkits the agent may use, and a component a
-  manifest defines is not edited.
+  manifest defines is not edited. The boot stops when agno's ``AgentOS`` no
+  longer exposes Platform Builder's ``StudioTools`` where this module looks
+  for it, rather than serve Platform Builder without the guard.
 """
 
 from __future__ import annotations
@@ -86,8 +88,19 @@ def wire_company(agent_os: Any) -> None:
     ]
     follow_default(*holders)
     builder = getattr(manager, "builder", None)
+    guarded = False
     for tool in getattr(builder, "tools", None) or []:
         # The registered tool functions call _apply_component_fields through
         # self, so the subclass applies to them and to each per-run copy.
         if type(tool) is StudioTools:
             tool.__class__ = _BuilderStudioTools
+            guarded = True
+    if not guarded or not callable(
+        getattr(StudioTools, "_apply_component_fields", None)
+    ):
+        raise RuntimeError(
+            "Platform Builder's StudioTools could not be held to the definition "
+            "guard (agno's AgentOS._manager.builder or "
+            "StudioTools._apply_component_fields changed). Set "
+            "IXORA_COMPANY=false to boot without Company and Super Agent."
+        )
