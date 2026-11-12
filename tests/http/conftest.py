@@ -37,6 +37,7 @@ from agno.db.sqlite import SqliteDb
 from agno.os.authz import Authorization
 from agno.os.authz._composite import CompositeAuthorizationProvider
 from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
+from agno.os.scopes import get_default_scope_mappings
 from agno.os.service_accounts import ServiceAccountVerification, VerificationStatus
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -203,12 +204,17 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
     # What AgentOS seeds from the Authorization object: the token-scope plane
     # OR the role store.
     app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
+    # What ``get_app()`` leaves on app state: the route map its middleware
+    # reads, which ``ungate_disabled_paths`` edits.
+    app.state.scope_mappings = get_default_scope_mappings()
+    ungate_disabled_paths(app)
     app.add_middleware(CallerMiddleware)
     app.add_middleware(
         AuthMiddleware,
         # AgentOS adds the top-level ``user_isolation`` flag itself; a
         # hand-built middleware must pass it.
         user_isolation=True,
+        scope_mappings=app.state.scope_mappings,
         **build_jwt_middleware_kwargs(
             authz.authorization_config(),
             authorization=True,
@@ -216,7 +222,6 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
             excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
         ),
     )
-    ungate_disabled_paths(app)
     return app
 
 

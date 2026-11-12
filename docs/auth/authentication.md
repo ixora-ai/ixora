@@ -336,17 +336,17 @@ Every route has exactly one policy, looked up in this order
    versions, manifests, toolsets, skills, toolkits, model providers and the
    catalog writes, the vault, users, and agno routes that agno's own map
    leaves out:
-   - agent, team and workflow run resume, and agent and team session fork
-     (`agents:run`, `teams:run`, `workflows:run`);
+   - agent, team and workflow run resume, agent and team session fork, and
+     agent session compaction (`agents:run`, `teams:run`, `workflows:run`);
    - `GET /authz/*`, agno's role API, admin only (`agent_os:admin`); every
      write there is refused before the policy lookup;
    - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`).
-4. **agno.** agno's default map merged with the A2A interface's map. agno's
-   `AuthMiddleware` has already checked these, on the token's scopes or the
-   caller's role.
+4. **agno.** agno's default map. agno's `AuthMiddleware` has already checked
+   these, on the token's scopes or the caller's role.
 5. **Any caller.** Authenticated, no scope: `GET /auth/me`, `GET /auth/scopes`,
-   `POST /auth/login-links`, and every method on `/mcp` and `/mcp/*`. Each MCP
-   tool checks the scope of the REST route it stands for.
+   `POST /auth/login-links`, every method on `/mcp` and `/mcp/*`, and the A2A
+   routes under `/a2a/*`. Each MCP tool checks the scope of the REST route it
+   stands for; agno checks each A2A method's scope inside its route.
 6. **Unmapped.** Admins only.
 
 Paths are matched relative to the AgentOS mount (`/agents`, never

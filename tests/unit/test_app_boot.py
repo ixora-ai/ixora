@@ -215,8 +215,8 @@ def _call_names(source: Path) -> list[str]:
 def test_each_entry_point_ungates_the_disabled_paths_after_get_app(
     entry_point: str,
 ) -> None:
-    """``ungate_disabled_paths`` edits the ``AuthMiddleware`` that ``get_app()``
-    installs, so a member gets ``filesystem_disabled`` on /filesystem instead of
+    """``ungate_disabled_paths`` edits the scope map that ``get_app()`` puts on
+    app state for its ``AuthMiddleware``, so a member gets ``filesystem_disabled`` on /filesystem instead of
     agno's plain 403. The tests/http fixtures call it themselves, so only this
     test fails when an entry point drops the call."""
     calls = _call_names(APP_DIR / entry_point)

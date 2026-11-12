@@ -66,6 +66,8 @@ CUSTOM = {
     "deepinfra": "DEEPINFRA_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "fireworks": "FIREWORKS_API_KEY",
+    "flexai": "FLEXAI_API_KEY",
+    "heabsy": "HEABSY_API_KEY",
     "inception": "INCEPTION_API_KEY",
     "internlm": "INTERNLM_API_KEY",
     "minimax": "MINIMAX_API_KEY",
