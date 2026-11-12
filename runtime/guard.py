@@ -21,7 +21,10 @@ instance catalog, or one that cannot be built, is refused with 400
 out of the body before agno reads it (agno would pass it on to the agent's
 ``arun``), and :data:`runtime.models.run_model` carries the model for the
 request (``app._agent_load`` puts it on agno's per-request copy of the agent).
-An agent run's body is read, and replayed to agno.
+A background run (``background=true``) while agno's durable queue worker is up
+runs in that worker, outside the request, so a ``model`` there is refused with
+400 ``model_not_supported_in_background``. An agent run's body is read, and
+replayed to agno.
 
 Evals: ``POST /eval-runs`` with both ``model_id`` and ``model_provider`` runs
 the agent or team on that model, which agno builds as
@@ -116,7 +119,15 @@ class RunGuardMiddleware:
                         scope, receive = without_form_field(
                             scope, body, "model", receive
                         )
-                    if model:
+                    if model and await _queued(scope, body):
+                        refusal = ApiError(
+                            400,
+                            "model_not_supported_in_background",
+                            "A background run executes in the durable queue's "
+                            "worker, which runs the agent's own model. Drop the "
+                            "model, or run in the foreground.",
+                        )
+                    elif model:
                         try:
                             built = await run_in_threadpool(catalog_model, model)
                         except ModelNotInCatalog as exc:
@@ -149,6 +160,16 @@ class RunGuardMiddleware:
 def _principal(scope: Scope) -> Principal | None:
     principal = scope.get("state", {}).get("principal")
     return principal if isinstance(principal, Principal) else None
+
+
+async def _queued(scope: Scope, body: bytes) -> bool:
+    """Whether agno runs this request in its durable queue's worker: a
+    background run while the worker is up (agno puts it on app state)."""
+    state = getattr(scope.get("app"), "state", None)
+    if getattr(state, "queue_worker", None) is None:
+        return False
+    background = await form_field(scope, body, "background")
+    return (background or "").strip().lower() in ("true", "1", "yes", "on")
 
 
 def _scheduled(principal: Principal | None) -> bool:

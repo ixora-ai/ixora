@@ -395,6 +395,95 @@ def test_the_caller_is_always_local_without_auth(
         assert run_caller("local") is None
 
 
+@contextmanager
+def _queued(
+    monkeypatch: pytest.MonkeyPatch, authority: Any, run_id: str = "run-1"
+) -> Iterator[None]:
+    """Run inside agno's durable queue worker: ``run_id`` is worker-managed
+    and ``authority`` is what agno restored from the job, with no request."""
+    import agno.run.concurrency as concurrency
+    from agno.run.authorization import authorization_scope
+
+    monkeypatch.setattr(concurrency, "is_worker_managed", lambda rid: rid == run_id)
+    with authorization_scope(lambda: authority):
+        yield
+
+
+def _saved(principal_id: str | None, **flags: Any) -> Any:
+    """agno's saved authority of the submitter ``principal_id``."""
+    from agno.os.authz.provider import AuthorizationContext
+    from agno.run.authorization import RunAuthorization
+
+    return RunAuthorization(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        AuthorizationContext(principal_id=principal_id),
+        enforce_tools=False,
+        **flags,
+    )
+
+
+def test_a_queued_run_is_its_submitters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The durable queue worker runs a background run outside any request:
+    its caller is rebuilt from the authority agno saved when it was
+    submitted, and only for the run's own user_id."""
+    active = {"adam": ADAM}
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: active.get(name))
+
+    with _queued(monkeypatch, _saved("adam")):
+        assert run_caller("adam", "run-1") == ADAM
+        assert run_caller("eve", "run-1") is None  # names someone else
+        assert run_caller("adam", "run-2") is None  # not this worker's run
+    active.clear()  # adam was disabled since
+    with _queued(monkeypatch, _saved("adam")):
+        assert run_caller("adam", "run-1") is None
+    with _queued(monkeypatch, None):
+        assert run_caller("adam", "run-1") is None
+
+
+def test_a_queued_service_account_run_is_its_owners(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = SimpleNamespace(
+        owner_id=ADAM.id,
+        owner_name="adam",
+        role="member",
+        disabled_at=None,
+        expired=lambda: False,
+    )
+    monkeypatch.setattr(
+        PrincipalService,
+        "service_account_owner",
+        lambda self, name: owner if name == "ci-nightly" else None,
+    )
+
+    with _queued(monkeypatch, _saved("sa:ci-nightly", service_account=True)):
+        assert run_caller("sa:ci-nightly", "run-1") == ADAM_SA
+        assert run_caller("adam", "run-1") is None
+
+
+@pytest.mark.parametrize("mode", ["token", "none"])
+def test_a_queued_scheduled_or_company_run_has_no_caller(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """A schedule's run, and a Company Task or Routine run, use bindings only
+    in the worker too."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.routines import _RoutineAuthorization
+
+    monkeypatch.setenv("IXORA_AUTH", mode)
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: ADAM)
+    for authority in (
+        _saved("adam", scheduled=True),
+        _ExecutorAuthorization(_saved("adam"), task_id="t1"),
+        _RoutineAuthorization(None, routine_id="r1"),
+    ):
+        with _queued(monkeypatch, authority):
+            assert run_caller("adam", "run-1") is None
+    if mode == "none":
+        with _queued(monkeypatch, None):
+            assert run_caller("adam", "run-1") == LOCAL_PRINCIPAL
+
+
 def test_a_binding_covers_only_the_surface_it_was_bound_to(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
