@@ -14,6 +14,10 @@ set -e
 
 CURR_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "${CURR_DIR}")"
+# The Python of the image (Dockerfile: python:3.12). Resolving for whatever
+# interpreter uv finds drops dependencies gated on the version, such as
+# a2a-sdk's culsans (python < 3.13).
+PYTHON_VERSION="3.12"
 
 # Colors
 ORANGE='\033[38;5;208m'
@@ -27,16 +31,16 @@ echo ""
 
 if [[ "$1" = "upgrade" ]]; then
     echo -e "    ${DIM}Mode: upgrade${NC}"
-    echo -e "    ${DIM}> uv pip compile pyproject.toml --no-cache --upgrade -o requirements.txt${NC}"
+    echo -e "    ${DIM}> uv pip compile pyproject.toml --python-version ${PYTHON_VERSION} --no-cache --upgrade -o requirements.txt${NC}"
     echo ""
     UV_CUSTOM_COMPILE_COMMAND="./scripts/generate_requirements.sh upgrade" \
-        uv pip compile ${REPO_ROOT}/pyproject.toml --no-cache --upgrade -o ${REPO_ROOT}/requirements.txt
+        uv pip compile ${REPO_ROOT}/pyproject.toml --python-version ${PYTHON_VERSION} --no-cache --upgrade -o ${REPO_ROOT}/requirements.txt
 else
     echo -e "    ${DIM}Mode: standard${NC}"
-    echo -e "    ${DIM}> uv pip compile pyproject.toml --no-cache -o requirements.txt${NC}"
+    echo -e "    ${DIM}> uv pip compile pyproject.toml --python-version ${PYTHON_VERSION} --no-cache -o requirements.txt${NC}"
     echo ""
     UV_CUSTOM_COMPILE_COMMAND="./scripts/generate_requirements.sh" \
-        uv pip compile ${REPO_ROOT}/pyproject.toml --no-cache -o ${REPO_ROOT}/requirements.txt
+        uv pip compile ${REPO_ROOT}/pyproject.toml --python-version ${PYTHON_VERSION} --no-cache -o ${REPO_ROOT}/requirements.txt
 fi
 
 ############################################################################
