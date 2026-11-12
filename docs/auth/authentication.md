@@ -232,20 +232,26 @@ The middleware order in `app.main`, outermost first:
 1. `UnreachedRecorder` (`auth/decisions.py`): writes the decision-trail row
    for a `401` or `403` that agno answers itself for a service-account token
    it verified or the scheduler
-2. MCP routing
-3. trailing slash
-4. agno `AuthMiddleware`: verifies the JWT or service-account token, enforces
-   agno's route scope map on the token's scopes or the caller's role, and
-   turns on user isolation
-5. CORS
-6. `CallerMiddleware` (`auth/caller.py`): resolves the principal and enforces
+2. CORS
+3. MCP routing
+4. trailing slash
+5. agno `RunAuthorizationMiddleware`: keeps streamed runs, background tasks
+   and WebSockets inside the caller's authorization
+6. agno `AuthMiddleware`: verifies the JWT or service-account token, enforces
+   agno's route scope map (`app.state.scope_mappings`) on the token's scopes
+   or the caller's role, and turns on user isolation
+7. `CallerMiddleware` (`auth/caller.py`): resolves the principal and enforces
    ixora's route policy
-7. `DefinitionGuardMiddleware`
-8. `RunGuardMiddleware`
-9. routes
+8. `KnowledgeUrlGuardMiddleware`
+9. `DefinitionGuardMiddleware`
+10. `RunGuardMiddleware`
+11. GZip
+12. routes
 
-With `CORS_ORIGINS=*`, the wildcard CORS middleware is moved outermost
-(`app/cors.py`).
+CORS is always outside agno's middleware, so a `401` or `403` from agno's
+auth carries the CORS headers. With `CORS_ORIGINS=*`, or under
+`IXORA_AUTH=none`, `restore_cors` re-installs it outside `UnreachedRecorder`
+too (`app/cors.py`).
 
 In token mode `CallerMiddleware` does this for each request:
 

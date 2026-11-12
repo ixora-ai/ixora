@@ -173,14 +173,16 @@ The first admin: a stack installed by the ixora CLI registers the admin's bootst
 Middleware, outermost first:
 
 ```text
-UnreachedRecorder → MCPRouting → TrailingSlash → agno AuthMiddleware → CORS
-  → CallerMiddleware → KnowledgeUrlGuard → DefinitionGuard → RunGuard → routes
+UnreachedRecorder → CORS → MCPRouting → TrailingSlash → agno RunAuthorization
+  → agno AuthMiddleware → CallerMiddleware → KnowledgeUrlGuard → DefinitionGuard
+  → RunGuard → GZip → routes
 ```
 
 - `UnreachedRecorder` (`auth/decisions.py`) sits outside agno's auth and records the `401`s and `403`s agno answers for service-account tokens it verified and the scheduler.
-- agno's `AuthMiddleware` verifies the credential and checks agno's route scopes.
+- agno's `RunAuthorizationMiddleware` keeps streamed runs, background tasks and WebSockets inside the caller's authorization.
+- agno's `AuthMiddleware` verifies the credential and checks agno's route scopes, read from `app.state.scope_mappings`.
 - `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), re-checks a scheduled run's owner, and writes each request's row of agno's decision trail (`auth/decisions.py`).
-- `restore_cors` moves CORS outermost when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
+- CORS is always outside agno's middleware. `restore_cors` re-installs it outside `UnreachedRecorder` too when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
 - `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`).
 - Under `app/multi_main.py`, the caller middleware and the guards sit on each mounted instance. The parent app keeps only CORS; its `/instances` needs a person's access token.
 

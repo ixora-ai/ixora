@@ -252,11 +252,12 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
     )
 
 
-# Passed to agno's ``AuthMiddleware`` as ``scope_mappings``, which override its
-# own map (``app.factory.ungate_disabled_paths``): no scope on agno's routes
-# under the disabled paths. agno gates ``GET /filesystem/*`` on
-# ``filesystem:read``, which only ``admin`` holds, so its gate would refuse
-# everyone else first, with its own 403. agno still authenticates the request.
+# Written into ``app.state.scope_mappings``, the map agno's ``AuthMiddleware``
+# reads, over its own entries (``app.factory.ungate_disabled_paths``): no
+# scope on agno's routes under the disabled paths. agno gates
+# ``GET /filesystem/*`` on ``filesystem:read``, which only ``admin`` holds, so
+# its gate would refuse everyone else first, with its own 403. agno still
+# authenticates the request.
 AGNO_SCOPE_OVERRIDES: dict[str, list[str]] = {
     route: []
     for route in _AGNO_SCOPE_MAPPINGS

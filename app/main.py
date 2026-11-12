@@ -35,9 +35,10 @@ boot()
 base_app = ixora_base_app()
 
 # Starlette LIFO: the last middleware added runs first. get_app() then adds
-# agno's own outside these, and the unreached-decision recorder goes outside
-# those, so the order, outermost first, is: unreached recorder → MCP routing →
-# trailing slash → agno auth (credential, agno's route scopes) → CORS → caller
+# agno's own outside these and moves CORS outside agno's, and the
+# unreached-decision recorder goes outside those, so the order, outermost
+# first, is: unreached recorder → CORS → MCP routing → trailing slash → agno
+# run authorization → agno auth (credential, agno's route scopes) → caller
 # (principal, ixora's route scopes) → knowledge URL guard → definition guard →
 # run guard → gzip (ixora_base_app) → routes.
 # With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost.
