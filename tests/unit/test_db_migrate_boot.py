@@ -60,6 +60,12 @@ def patched(monkeypatch: pytest.MonkeyPatch):
         "ensure_authz_tables",
         lambda db=None: _RecordingManager.calls.append(("authz", {})),
     )
+    # agno 3.2's metrics tables, created after the authz tables.
+    monkeypatch.setattr(
+        migrate,
+        "ensure_metrics_tables",
+        lambda db=None: _RecordingManager.calls.append(("metrics", {})),
+    )
     # Ixora-owned DDL runs after the agno migrations on a real engine; this
     # tier has no Postgres, so stub it out (skills.store is imported lazily).
     monkeypatch.setattr(migrate, "ensure_ixora_tables", lambda engine: None)
@@ -83,7 +89,7 @@ def test_runs_from_inside_a_running_event_loop(patched) -> None:
 
     asyncio.run(_boot())
 
-    assert patched.calls == [("main-db", {}), ("authz", {})]
+    assert patched.calls == [("main-db", {}), ("authz", {}), ("metrics", {})]
 
 
 def test_runs_without_a_loop(patched) -> None:
@@ -93,7 +99,7 @@ def test_runs_without_a_loop(patched) -> None:
 
     migrate_databases()
 
-    assert patched.calls == [("main-db", {}), ("authz", {})]
+    assert patched.calls == [("main-db", {}), ("authz", {}), ("metrics", {})]
 
 
 def test_migration_failure_stops_boot(patched) -> None:
@@ -148,6 +154,7 @@ def test_contents_db_is_migrated_as_knowledge(
         ("main-db", {}),
         ("contents-db", {"table_type": "knowledge"}),
         ("authz", {}),
+        ("metrics", {}),
     ]
 
 
@@ -183,7 +190,7 @@ def test_authz_tables_come_before_the_ixora_schema(
 
     migrate_databases()
 
-    assert patched.calls[-2:] == [("authz", {}), ("ixora", {})]
+    assert patched.calls[-3:] == [("authz", {}), ("metrics", {}), ("ixora", {})]
 
 
 def test_ensure_authz_tables_touches_each_table_under_the_sync_lock(
@@ -226,6 +233,46 @@ def test_ensure_authz_tables_touches_each_table_under_the_sync_lock(
         (
             "_get_table",
             {"table_type": "service_accounts", "create_table_if_not_found": True},
+        ),
+        ("commit", {}),
+    ]
+
+
+def test_ensure_metrics_tables_creates_each_table_under_the_sync_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agno 3.2 creates its metrics tables on first use; boot creates them
+    first, under the same lock as the authz tables."""
+    from contextlib import contextmanager
+
+    from db.migrate import ensure_metrics_tables
+    from db.tables import SYNC_LOCK_KEY
+
+    class Db:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+            self.db_engine = self
+
+        @contextmanager
+        def begin(self) -> Any:
+            yield self
+            self.calls.append(("commit", {}))
+
+        def execute(self, statement: Any) -> None:
+            self.calls.append(("lock", statement.compile().params))
+
+        def _get_table(self, **kwargs: Any) -> None:
+            self.calls.append(("_get_table", kwargs))
+
+    db = Db()
+    ensure_metrics_tables(db)  # type: ignore[arg-type]
+
+    [(_, params)] = [call for call in db.calls if call[0] == "lock"]
+    assert list(params.values()) == [SYNC_LOCK_KEY]
+    assert db.calls[1:] == [
+        *(
+            ("_get_table", {"table_type": t, "create_table_if_not_found": True})
+            for t in ("component_metrics", "aggregate_metrics", "metrics_refreshes")
         ),
         ("commit", {}),
     ]

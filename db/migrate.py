@@ -18,7 +18,9 @@ Every metadata table migrated is stamped in ``ai.agno_schema_versions``, so the
 call re-runs only what previously failed. agno's six authorization tables (the
 role store and the audit trails) and its service-accounts table are created
 next (:func:`ensure_authz_tables`): agno creates them lazily or in its
-lifespan, and ixora writes to them first.
+lifespan, and ixora writes to them first. agno 3.2's three metrics tables
+follow (:func:`ensure_metrics_tables`): agno creates them on first use, and
+its migrations do not cover them.
 Ixora's own tables are brought current here too: the ``ixora_skills`` store
 (``skills.store.migrate_skills_table``) and the ``ixora`` schema, which syncs
 only when its stored fingerprint is stale (``db.tables.ensure_ixora_tables``).
@@ -77,6 +79,7 @@ def migrate_databases() -> None:
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(asyncio.run, _migrate_databases()).result()
     ensure_authz_tables()
+    ensure_metrics_tables()
 
     # Imported here, not at module scope: ``skills.store`` imports the ``db``
     # package, so a top-level import would close a cycle.
@@ -119,6 +122,29 @@ def ensure_authz_tables(db: PostgresDb | None = None) -> None:
         db.count_authz_audit_events()
         db.count_authz_audit_events(decisions=True)
         db._get_table(table_type="service_accounts", create_table_if_not_found=True)
+
+
+def ensure_metrics_tables(db: PostgresDb | None = None) -> None:
+    """Create agno 3.2's metrics tables in ``db`` (default: the main database)
+    when they are missing: per-component metrics, aggregate metrics, and the
+    refresh lock row.
+
+    agno creates them on first use, in the metrics calculation AgentOS starts
+    at boot and repeats every minute, and no ``MigrationManager`` version
+    covers them. Creating them here keeps that first DDL out of a running
+    instance, where replicas booting against one database would race it.
+    The calls run under :data:`~db.tables.SYNC_LOCK_KEY`, as in
+    :func:`ensure_authz_tables`.
+    """
+    db = db or get_postgres_db()
+    with db.db_engine.begin() as conn:
+        conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
+        for table_type in (
+            "component_metrics",
+            "aggregate_metrics",
+            "metrics_refreshes",
+        ):
+            db._get_table(table_type=table_type, create_table_if_not_found=True)
 
 
 async def _migrate_databases() -> None:

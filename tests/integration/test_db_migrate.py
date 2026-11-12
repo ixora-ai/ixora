@@ -1,4 +1,5 @@
-"""Integration tests for ``db.migrate.migrate_vector_user_id``.
+"""Integration tests for ``db.migrate.migrate_vector_user_id`` and
+``db.migrate.ensure_metrics_tables``.
 
 agno 3.0's PgVector declares ``user_id`` only on a table it creates itself, and
 a scoped call against a table without the column raises instead of falling back
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, inspect, text
@@ -131,3 +133,30 @@ def test_missing_table_is_a_noop(test_engine: Engine) -> None:
     migrate_vector_user_id(_pgvector(test_engine, absent))
 
     assert not inspect(test_engine).has_table(absent, schema="ai")
+
+
+def test_ensure_metrics_tables_creates_agnos_metrics_tables(
+    test_engine: Engine,
+) -> None:
+    """agno 3.2's three metrics tables, which it otherwise creates on first
+    use and its migrations do not cover."""
+    from agno.db.postgres import PostgresDb
+
+    from db.migrate import ensure_metrics_tables
+
+    schema = f"metrics_{uuid4().hex[:8]}"
+    db = PostgresDb(db_engine=test_engine, db_schema=schema)
+    try:
+        ensure_metrics_tables(db)
+        ensure_metrics_tables(db)  # idempotent
+        tables = set(inspect(test_engine).get_table_names(schema=schema))
+        # agno stamps each table it creates in its versions table.
+        assert tables == {
+            "agno_component_metrics",
+            "agno_aggregate_metrics",
+            "agno_metrics_refreshes",
+            "agno_schema_versions",
+        }
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
