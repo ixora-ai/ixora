@@ -19,11 +19,13 @@ from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
+from agno.os.middleware.jwt import AuthMiddleware
 from agno.os.utils import flatten_routes
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount, WebSocketRoute
 
+import config
 from app.models_router import install_models_routes
 from auth.caller import _authz_write
 from auth.principals import Principal
@@ -156,10 +158,14 @@ def test_none_mode_installs_no_agno_auth(
 ) -> None:
     monkeypatch.setenv("IXORA_AUTH", "none")
     monkeypatch.setenv("OS_SECURITY_KEY", "ignored")
+    config.reload()  # the build fixtures already read the settings
+    assert config.settings.auth.mode == "none"
 
-    names = [m.cls.__name__ for m in build().user_middleware]
+    middleware = build().user_middleware
+    names = [m.cls.__name__ for m in middleware]
 
-    assert "AuthMiddleware" not in names
+    # agno installs a subclass of its AuthMiddleware (``_AppAuthMiddleware``).
+    assert not any(issubclass(m.cls, AuthMiddleware) for m in middleware)
     # ``user_isolation`` without authorization would add this one, which
     # scopes data by a self-asserted ``user_id``.
     assert "NoAuthIdentityMiddleware" not in names
