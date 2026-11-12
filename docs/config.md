@@ -197,8 +197,9 @@ With `IXORA_DURABLE_QUEUE` on, a run started with `background=true` is a row of 
 
 The worker runs outside the request that submitted the run:
 
-- IBM i tool calls resolve their connection for the person or service account that submitted the run, as an inline run does (`runtime/resolve.py`). A schedule's run and a Company Task or Routine run use bindings only.
-- A per-run `model` is refused with `400 model_not_supported_in_background`. Run in the foreground to pick a model for one run.
+- IBM i tool calls resolve their connection for the person or service account that submitted the run, as an inline run does (`runtime/resolve.py`). This includes the runs a queued run starts: a team's members, workflow steps, and agents Super Agent runs. A schedule's run and a Company Task or Routine run use bindings only. Exception: under `IXORA_AUTH=none`, agno records nothing that marks a schedule's run, so in the worker it runs as `local` and can use `local`'s default connection.
+- A per-run `model` is refused with `400 model_not_supported_in_background`. Run in the foreground to pick a model for one run. A background run that uploads files is not refused: agno runs it in the API process, not the queue, and the model applies. A schedule whose payload names a `model` for an agent run is refused with the same error when it is created or its payload changes, because the scheduler always submits background runs.
+- Each job carries the instance id (`IXORA_SYSTEM_ID`). Under `IXORA_DB_ISOLATION=shared`, where several instances share one database, each instance's worker claims only its own jobs ([federation.md](federation.md#several-stack-instances)).
 - The job's payload keeps the submitter's authority for the retention period (one day after the run ends): the access token's claims (`sub`, `sid`, `role`, expiry), not the token itself.
 
 `/queue/jobs`, `/queue/jobs/{id}`, `/queue/jobs/{id}/requeue` and `/queue/stats` are admin-only.

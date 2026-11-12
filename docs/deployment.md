@@ -53,7 +53,7 @@ A stack installed by the ixora CLI keeps a per-instance selection in `~/.ixora/p
 
 - **Company** (`/company/*`): Products, Sources, Routines, Projects, Tasks, the wiki and the decision log. The instance declares no Products; they are created at runtime, through Super Agent or the `ixora company` commands. Company's name is `IXORA_SYSTEM_NAME`, else `Ixora`, applied on first boot only.
 - **Mini Agent** (`miniagent`): the default Routine and Task executor. It is served for Company only: `GET /agents` and `GET /agents:runtime` leave it out, and a direct run is refused.
-- **Super Agent** (team `superagent`, member `platform-builder`): listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com.
+- **Super Agent** (team `superagent`, member `platform-builder`): listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com. Every caller who can run it, members included, can write and delete files in its shared `notes/` folder, which it reads in every caller's chat ([auth/README.md](../auth/README.md#company-os-and-super-agent)).
 
 Requirements, all on by default:
 

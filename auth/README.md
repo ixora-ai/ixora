@@ -505,9 +505,12 @@ caller middleware checks a schedule owner against them. `DELETE
   manifest agent, as the definition guard does for REST (`app/company.py`).
   Its edits are limited to the caller's own components. Members can also
   create plain schedules from chat (`schedules:write`).
-- **`notes/` is shared.** Super Agent keeps one `notes/` folder for everyone
-  who chats with it: anyone who can run it can read what it noted in another
-  person's chat.
+- **`notes/` is shared and writable by every caller.** Super Agent keeps
+  one `notes/` folder for everyone who chats with it. Anyone who can run it,
+  members included, can read, write and delete files there (`wiki/` and
+  `products/` need `wiki:write`). Super Agent reads `notes/` in every
+  caller's chat, an admin's included, so a member's note reaches a run that
+  holds the admin's scopes. Treat `notes/` as untrusted input.
 
 ## Audit trail
 
