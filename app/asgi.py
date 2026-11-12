@@ -49,6 +49,19 @@ async def form_field(scope: Scope, body: bytes, name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+async def form_has_file(scope: Scope, body: bytes) -> bool:
+    """Whether the multipart form ``body`` carries an uploaded file."""
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    try:
+        async with Request(scope, receive).form() as form:
+            return any(not isinstance(value, str) for _, value in form.multi_items())
+    except Exception:  # noqa: BLE001 — any parse failure is the app's to answer
+        return False
+
+
 def json_object(body: bytes) -> dict[str, Any] | None:
     """``body`` as a JSON object, or ``None`` when it is not one (the app
     answers the malformed request itself)."""
