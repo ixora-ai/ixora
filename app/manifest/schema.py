@@ -266,7 +266,8 @@ class AgentManifest(_Strict):
         if problem is not None:
             raise ValueError(problem)
         if value in RESERVED_MANAGER_IDS:
-            # agno would store it, then refuse to load, run or list it.
+            # Apply writes through the database layer, which would store it;
+            # agno would then refuse to load, run or list it.
             raise ValueError(
                 f"'{value}' is reserved by agno for its built-in managers; "
                 "choose another id"

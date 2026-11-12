@@ -15,7 +15,8 @@ hands out meet them:
 - an eval needs ``run`` on its target agent or team, besides ``evals:write``;
 - ``GET /config`` lists only the agents the caller may read;
 - an A2A method needs ``read`` (``tasks/get``) or ``run`` (``message/send``)
-  on the agent its route serves: ixora maps no scope on ``/a2a/*``.
+  on the agent its route serves: ixora maps no scope on ``/a2a/*``;
+- ``POST /components`` refuses an id agno reserves for its managers.
 """
 
 from __future__ import annotations
@@ -375,3 +376,27 @@ def test_an_a2a_method_needs_its_scope_on_the_agent(
 
 def test_a2a_still_needs_a_credential(a2a: TestClient) -> None:
     assert a2a.post(f"/a2a/agents/{ORDERS}", json=_SEND).status_code == 401
+
+
+# --------------------------------------------------------------------------
+# POST /components: agno refuses an id it reserves for its managers
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("component_id", ["superagent", "platform-builder-internal"])
+@pytest.mark.parametrize("principal", [MEMBER, ADMIN], ids=["member", "admin"])
+def test_agno_refuses_a_component_id_it_reserves(
+    client: TestClient, callers: Callers, principal: Principal, component_id: str
+) -> None:
+    """agno 3.2 reserves its manager ids even with the managers off; its
+    ``POST /components`` refuses them before storing. Manifest apply writes
+    through the database layer instead, so the manifest validator refuses
+    them itself."""
+    body = {"name": "x", "component_id": component_id, "component_type": "agent"}
+
+    response = client.post("/components", json=body, headers=_as(callers, principal))
+
+    assert (response.status_code, response.json()["detail"]) == (
+        409,
+        "This component is excluded from the registry",
+    )

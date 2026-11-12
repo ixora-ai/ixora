@@ -19,8 +19,8 @@ call re-runs only what previously failed. agno's six authorization tables (the
 role store and the audit trails) and its service-accounts table are created
 next (:func:`ensure_authz_tables`): agno creates them lazily or in its
 lifespan, and ixora writes to them first. agno 3.2's three metrics tables
-follow (:func:`ensure_metrics_tables`): agno creates them on first use, and
-its migrations do not cover them.
+follow (:func:`ensure_metrics_tables`): agno creates them in its lifespan, or
+on first use where no lifespan runs, and its migrations do not cover them.
 Ixora's own tables are brought current here too: the ``ixora_skills`` store
 (``skills.store.migrate_skills_table``) and the ``ixora`` schema, which syncs
 only when its stored fingerprint is stale (``db.tables.ensure_ixora_tables``).
@@ -129,12 +129,13 @@ def ensure_metrics_tables(db: PostgresDb | None = None) -> None:
     when they are missing: per-component metrics, aggregate metrics, and the
     refresh lock row.
 
-    agno creates them on first use, in the metrics calculation AgentOS starts
-    at boot and repeats every minute, and no ``MigrationManager`` version
-    covers them. Creating them here keeps that first DDL out of a running
-    instance, where replicas booting against one database would race it.
-    The calls run under :data:`~db.tables.SYNC_LOCK_KEY`, as in
-    :func:`ensure_authz_tables`.
+    No ``MigrationManager`` version covers them. Under ``app.main`` agno
+    creates them with its other tables when the AgentOS lifespan starts,
+    without a lock; under ``app.multi_main``, whose mounted lifespans do not
+    run, on first use (the first ``GET /metrics`` that calculates). Creating
+    them here, under :data:`~db.tables.SYNC_LOCK_KEY` as in
+    :func:`ensure_authz_tables`, keeps that DDL out of a running instance,
+    where replicas booting against one database would race it.
     """
     db = db or get_postgres_db()
     with db.db_engine.begin() as conn:
