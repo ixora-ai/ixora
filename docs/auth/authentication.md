@@ -102,7 +102,10 @@ The shipped roles:
     `service_accounts:delete`;
   - `connections:read`, `connections:write`, `connections:delete`,
     `connections:run` (exploration);
-  - skills and toolkits: read, write, delete.
+  - skills and toolkits: read, write, delete;
+  - Company OS, read only (template version 2): `company:read`,
+    `products:read`, `sources:read`, `routines:read`, `projects:read`,
+    `tasks:read`, `wiki:read`, `decisions:read`.
 
 Members do not hold:
 
@@ -112,7 +115,12 @@ Members do not hold:
   every `/model-providers` route, `GET` included);
 - `registry:read`, `metrics:write`;
 - `approvals:delete`, `teams:delete`, `workflows:delete`;
-- agent, team and workflow writes through agno's own routes.
+- agent, team and workflow writes through agno's own routes;
+- any Company `:write` or `:delete`. Company records are instance-wide, and
+  `tasks:write` alone is enough to accept and start agent work. Super Agent's
+  Company tools check the chatting caller's scopes too, so a member cannot
+  create a Product or a Routine through it
+  ([auth/README.md](../../auth/README.md#company-os-and-super-agent)).
 
 Per-resource scopes such as `agents:order-status:run` are honoured. A scope
 over a route's own agent, team or workflow is checked for that one resource
@@ -281,7 +289,10 @@ In token mode `CallerMiddleware` does this for each request:
      that person (for a service account, its owner) with
      `is_admin=False` and `via="__scheduler__"`. With no header, the run
      executes as the built-in `__scheduler__` principal. IBM i tool calls in a
-     scheduled run use bindings only, never a default connection.
+     scheduled run use bindings only, never a default connection. Company
+     Routines, the start of an accepted Task by Company's automation tick
+     (`POST /company/tasks/{id}/runs`, as the accepter, who needs
+     `tasks:write` and `wiki:read`), and every Task's run take this path.
    - **Service-account token.** The account must be unrevoked and unexpired
      (`401 invalid_token`). Its owner must exist and be enabled
      (`401 service_account_owner_disabled`) and hold a role
@@ -346,9 +357,11 @@ Every route has exactly one policy, looked up in this order
      agent session compaction (`agents:run`, `teams:run`, `workflows:run`);
    - `GET /authz/*`, agno's role API, admin only (`agent_os:admin`); every
      write there is refused before the policy lookup;
-   - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`).
-4. **agno.** agno's default map. agno's `AuthMiddleware` has already checked
-   these, on the token's scopes or the caller's role.
+   - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`):
+     the durable queue's operator routes.
+4. **agno.** agno's default map, with the `/company/*` routes
+   (`get_default_scope_mappings(company=True)`). agno's `AuthMiddleware` has
+   already checked these, on the token's scopes or the caller's role.
 5. **Any caller.** Authenticated, no scope: `GET /auth/me`, `GET /auth/scopes`,
    `POST /auth/login-links`, every method on `/mcp` and `/mcp/*`, and the A2A
    routes under `/a2a/*`. Each MCP tool checks the scope of the REST route it

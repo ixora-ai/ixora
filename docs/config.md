@@ -60,7 +60,8 @@ The default model is the model agents run on when nothing above sets one. It is 
 Steps 2 to 4 are the environment default (`source: "environment"`).
 
 - **No restart.** The API process that takes the write applies it at once. Every other process on the database reads the stored value every 5 seconds and applies a change. Agents on the default use it on their next request; a run in flight finishes on the model it started with.
-- **What follows it.** Code-defined agents, team members and team leaders with no override and no pin; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set.
+- **What follows it.** Code-defined agents, team members and team leaders with no override and no pin; manifest agents on the default; the learning stores unless `IXORA_LEARNING_MODEL` is set; the `query_web` sub-agent unless `IXORA_CONTEXT_PROVIDER_MODEL` is set; agno's built-in Super Agent, Platform Builder and Mini Agent ([Company OS](deployment.md#company-os-and-super-agent)). `ixora agents set-model` does not apply to the built-in agents. An agent Platform Builder creates is a stored agent and keeps the model stored at creation.
+- **No default configured.** The environment default always resolves to a model, and building a model contacts no provider, so an instance boots with no provider key. The first run on that model, Super Agent's included, then fails at the provider.
 - **Show and clear.** `ixora models default` shows it (`GET /models/default` returns `model` and `source`), and each `GET /models` entry carries `default` (exactly one is `true`). `ixora models default --clear` (`DELETE /models/default`) returns to the environment default.
 - **Removing it from the catalog** is refused with `409 model_in_use`. Change or clear the default first.
 - **A stored model that can no longer run** (it left the catalog, or no longer builds) is logged once, and the environment default applies.
@@ -175,13 +176,32 @@ Read by `config/features.py` at startup. A change needs a container restart.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SCHEDULER` | `false` | Starts the schedule poller so schedules fire. `app.main` only; `app.multi_main` never starts it. A CLI stack defaults it to `true`. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
+| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. `app.main` only; `app.multi_main` never starts it. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
+| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database (`app.main` only). A background run (`background=true`) is stored as a row of `ai.agno_jobs`, answers 202, and runs in the API process's queue worker. Company Tasks run only through it. See [Background runs](#background-runs) |
+| `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Super Agent with Platform Builder (`app.main` only). With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-super-agent) |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000`, or `http://127.0.0.1:<IXORA_LOOPBACK_PORT>` when that is set | URL the poller calls, with agno's internal service token, to run a due schedule. Must be a loopback URL (`127.0.0.1`, `localhost` or `[::1]`; the boot refuses any other) at the internal uvicorn port, not a published port. Read by `config/runtime.py` |
 | `IXORA_LOOPBACK_PORT` | unset | When set, the API also serves plain HTTP on `127.0.0.1:<port>` (a second listener of the same app, `app/loopback.py`), and the scheduler calls it. Set it when the main listener serves TLS (uvicorn `--ssl-certfile`), which the scheduler's loopback call cannot use. Read by `config/runtime.py` |
 | `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main`. Under `app.multi_main`, set `a2a_interface` per instance in `instances.yaml` instead |
 | `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (external MCP servers, [toolkits.md](toolkits.md)) and get 403 `member_toolkits_disabled`; only admins add toolkits. Instance toolkits and members' existing personal ones keep working |
 | `AGNO_TRACING` | `true` | `false` turns off agno's tracing in `app.main` (spans in `agno_spans`, masked as in [architecture.md](architecture.md#redaction)). `app.multi_main` sets `tracing` per instance in `instances.yaml`. Also available to gate a pack (`gated_by="agno_tracing"`) |
+
+### Background runs
+
+With `IXORA_DURABLE_QUEUE` on, a run started with `background=true` is a row of `ai.agno_jobs` before the API answers `202`. The API process's queue worker claims it and runs it. agno's queue defaults apply:
+
+- Up to 32 runs at once per process (`AGNO_BACKGROUND_MAX_CONCURRENCY`), and one at a time per session.
+- A run times out after 1 hour.
+- One attempt: a run interrupted by a restart ends in `ERROR` and is not run again. An admin can requeue it (`POST /queue/jobs/{id}/requeue`).
+- A queued run that has not started survives a restart.
+
+The worker runs outside the request that submitted the run:
+
+- IBM i tool calls resolve their connection for the person or service account that submitted the run, as an inline run does (`runtime/resolve.py`). A schedule's run and a Company Task or Routine run use bindings only.
+- A per-run `model` is refused with `400 model_not_supported_in_background`. Run in the foreground to pick a model for one run.
+- The job's payload keeps the submitter's authority for the retention period (one day after the run ends): the access token's claims (`sub`, `sid`, `role`, expiry), not the token itself.
+
+`/queue/jobs`, `/queue/jobs/{id}`, `/queue/jobs/{id}/requeue` and `/queue/stats` are admin-only.
 
 ## Authentication
 
@@ -270,7 +290,7 @@ What the API container receives:
 
 - Every key in `~/.ixora/.env`, through the generated `~/.ixora/api.env`, except the `SYSTEM_<ID>_AGENTOS_KEY` credentials and keys only the CLI uses (`IXORA_VERSION`, `IXORA_PREVIOUS_VERSION`, `IXORA_PROFILE`, `IXORA_API_PORT`, `IXORA_DB_ISOLATION`, `IXORA_DB_IMAGE`, `GHCR_TOKEN`, `GHCR_TOKEN_EXPIRES`, `IXORA_DEFAULT_INSTANCE`, `IXORA_DEFAULT_SYSTEM`, `IXORA_RUNTIME`). A value stored as a secret reference never enters `api.env`; the CLI resolves it and passes it through compose interpolation. A new variable needs no template change.
 - Values the generated compose file sets, which win over `api.env`: `DB_*`, `IXORA_SYSTEM_ID`, `IXORA_SYSTEM_NAME`, `IAASSIST_DEPLOYMENT_CONFIG`, `DATA_DIR`, `RUNTIME_ENV=docker`, `WAIT_FOR_DB`, `OLLAMA_HOST`, `IXORA_AUTH=token`, `IXORA_ADMIN_TOKEN_SHA256` and `IXORA_VAULT_KEY_FILE=/run/secrets/ixora-vault.key`. A CLI stack always runs token auth.
-- `IXORA_SCHEDULER=true` unless `~/.ixora/.env` sets it, so schedules fire on a CLI stack. `ixora stack config set IXORA_SCHEDULER false` turns them off.
+- `IXORA_SCHEDULER=true` unless `~/.ixora/.env` sets it. It is also the API's own default. `ixora stack config set IXORA_SCHEDULER false` turns schedules and Routines off.
 
 The model provider, key and model chosen at install are not written to `~/.ixora/.env`. Once the stack is healthy, `ixora stack install` adds them through the API: the [model provider](#model-providers), the catalog model, and the [default model](#default-model).
 

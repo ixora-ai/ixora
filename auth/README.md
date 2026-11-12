@@ -109,11 +109,14 @@ The shipped roles:
   - toolkits (external MCP servers): read, write, delete. The handlers keep a
     member to their own personal toolkits, the built-in and instance ones; only
     admins add, change or remove instance toolkits or reach private addresses
-    from a personal one ([docs/toolkits.md](../docs/toolkits.md)).
+    from a personal one ([docs/toolkits.md](../docs/toolkits.md));
+  - Company OS, read only (template version 2): `company`, `products`,
+    `sources`, `routines`, `projects`, `tasks`, `wiki` and `decisions`, each
+    `:read` ([below](#company-os-and-super-agent)).
 
   Members do not hold agent, team or workflow writes through agno's routes,
   team or workflow deletes, `metrics:write`, `registry:read`, `config:write`,
-  `users:*` or `vault:*`.
+  any Company `:write` or `:delete`, `users:*` or `vault:*`.
 
 A person with no role (only a direct database edit, or a failed write, leaves
 one) cannot sign in or call anything: `403 no_role`. A person with two
@@ -183,7 +186,8 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
    role writes (`agent_os:admin`), `/auth/service-accounts`
    (`service_accounts:read` and `:write`), reads of agno's `/authz` role API
    (`agent_os:admin`), and agno routes that agno's map leaves out (resume,
-   fork, session compaction, the disabled `/queue`).
+   fork, session compaction, and the durable queue's `/queue` routes,
+   admin-only).
    `CallerMiddleware` checks these scopes against the token's scopes (an
    admin's, or a service account's stored ones) or, for any other person,
    their role's scopes. `GET /agents:runtime` also admits a caller who may
@@ -452,7 +456,58 @@ agno skips its own owner re-check while it trusts token scopes. The principal is
 that person with `via="__scheduler__"` and no admin reach; an unowned schedule
 runs as `__scheduler__`. Under `IXORA_AUTH=none` the loopback also runs as
 `__scheduler__`: a scheduled run uses bindings only, never a default
-connection.
+connection. A request carrying the internal token is exempt there from the
+loopback `Host` check: agno sends a Company Task's run to itself through an
+in-process ASGI transport whose `Host` is `company`.
+
+Company runs take the same path:
+
+- A **Routine** fires like any schedule, as its owner, at its executor's run
+  route (by default `/agents/miniagent/runs`). The owner needs `agents:run`
+  (or the team or workflow run scope) on the executor.
+- **Company's automation tick** runs in-process. It starts each accepted
+  Task with `POST /company/tasks/{id}/runs`, as the person who accepted it,
+  who must still hold `tasks:write` and `wiki:read`; else `403
+  schedule_owner_denied`, and the Task goes back to the backlog.
+- **Every Task start** (REST, Super Agent or the tick) then calls the
+  executor's run route in-process as the Task's owner. The run guard treats
+  it as a scheduled run: an IBM i executor with an unbound profile slot is
+  refused with `409 bindings_required`, and Company runs never use a default
+  connection. Creating a Routine (`POST /company/routines`,
+  `POST /company/setup`) does not check bindings; an unbound executor fails
+  at each fire.
+
+A background run on the durable queue runs in agno's worker, outside any
+request. Its IBM i calls resolve their connection for the person or service
+account that submitted it, rebuilt from the authority agno saved on the job;
+a schedule's run and a Company run have none ([docs/config.md](../docs/config.md#background-runs)).
+
+## Company OS and Super Agent
+
+With `IXORA_COMPANY` on, agno's `/company/*` routes are in agno's scope map
+(`get_default_scope_mappings(company=True)`): agno's gate checks them, and the
+caller middleware checks a schedule owner against them. `DELETE
+/company/routines/{id}` needs `agent_os:admin`.
+
+- **Records are instance-wide.** agno ignores user isolation for Products,
+  Projects, Tasks and the wiki; `user_id` is attribution only. So members
+  read them and change none: every Company `:write` and `:delete` stays with
+  `admin` and custom roles. `tasks:write` alone is enough to accept and start
+  agent work.
+- **Super Agent** (team `superagent`) is open to every caller with
+  `teams:run`, members included. Its Company tools and Platform Builder act
+  under the chatting caller's scopes: a member asking it to create a Product
+  or a Routine is refused (`Permission required: products:write`), as the
+  REST route refuses them.
+- **Platform Builder** creates agents, teams and workflows under the caller's
+  `components:write`, which members hold: a second way to make agents next
+  to `ixora agents apply`. It refuses `metadata.ixora` and edits of a
+  manifest agent, as the definition guard does for REST (`app/company.py`).
+  Its edits are limited to the caller's own components. Members can also
+  create plain schedules from chat (`schedules:write`).
+- **`notes/` is shared.** Super Agent keeps one `notes/` folder for everyone
+  who chats with it: anyone who can run it can read what it noted in another
+  person's chat.
 
 ## Audit trail
 

@@ -11,8 +11,9 @@ How the API decides which agents, teams, workflows and knowledge bases to load, 
 | `app/config/deployments/full.yaml` | Default selection: `packs: all` |
 | `app/config/deployments/manifest.json` | Pack manifest the ixora CLI reads for its pack picker. Regenerate with `make manifest` |
 | `app/factory.py` | `create_agent_os()`: loads the selection and builds the AgentOS app |
+| `app/company.py` | Company OS and Super Agent for `app.main` |
 | `app/main.py` | Single-app entry point |
-| `app/multi_main.py` | Several apps under one server. See [instances.md](instances.md) |
+| `app/multi_main.py` | Several apps under one server, without Company, the scheduler or the durable queue. See [instances.md](instances.md) |
 
 Override the selection file with `IAASSIST_DEPLOYMENT_CONFIG`.
 
@@ -46,6 +47,29 @@ packs: all
 
 A stack installed by the ixora CLI keeps a per-instance selection in `~/.ixora/profiles/<id>.yaml` (`ixora stack packs`). The CLI mounts it at `app/config/deployments/_user/<id>.yaml` and sets `IAASSIST_DEPLOYMENT_CONFIG` to it.
 
+## Company OS and Super Agent
+
+`app.main` serves agno 3.2's Company OS and Super Agent when `IXORA_COMPANY` is on (the default). `app/company.py` builds both:
+
+- **Company** (`/company/*`): Products, Sources, Routines, Projects, Tasks, the wiki and the decision log. The instance declares no Products; they are created at runtime, through Super Agent or the `ixora company` commands. Company's name is `IXORA_SYSTEM_NAME`, else `Ixora`, applied on first boot only.
+- **Mini Agent** (`miniagent`): the default Routine and Task executor. It is served for Company only: `GET /agents` and `GET /agents:runtime` leave it out, and a direct run is refused.
+- **Super Agent** (team `superagent`, member `platform-builder`): listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com.
+
+Requirements, all on by default:
+
+| Needs | Switch | Without it |
+|---|---|---|
+| Routines fire, `POST /company/routines/{id}/trigger`, automatic acceptance | `IXORA_SCHEDULER` | Routines never fire; trigger answers `503` |
+| Tasks run | `IXORA_DURABLE_QUEUE` | Starting a Task answers `503` |
+
+The boot logs a warning when Company is on and either switch is off.
+
+Super Agent, Platform Builder, Mini Agent and Company run on the platform default model and follow a change of it ([config.md](config.md#default-model)).
+
+`app.multi_main` serves neither, and runs neither the scheduler nor the durable queue. Starlette does not run a mounted app's lifespan, which starts all three, and every instance shares one database, which holds one Company, one schedules table and one jobs table.
+
+Access is in [auth/README.md](../auth/README.md#company-os-and-super-agent).
+
 ## Component IDs
 
 - An agent module declares a plain module-level `AGENT_ID` string. It names the agent and selects its instruction file `agents/instructions/<AGENT_ID>.md`.
@@ -77,6 +101,16 @@ All built-in components are in the `ibmi-core` pack.
 ### Workflows
 
 None deployed. `security-assessment-v2` (`workflows.security_assessment:security_assessment`) is commented out in `ibmi_core.py`; uncomment its entry to deploy it.
+
+### Built-in (agno)
+
+Served with `IXORA_COMPANY` on, by `app/company.py`. Not in a pack.
+
+| ID | Kind |
+|---|---|
+| `superagent` | team: Super Agent |
+| `platform-builder` | Super Agent's member |
+| `miniagent` | agent: Routine and Task executor, never listed |
 
 ### Knowledge
 

@@ -225,7 +225,9 @@ Run these inside the API container, which has the database settings and `IXORA_V
 | `IXORA_SYSTEM_ID` | unset | JWT audience `ixora:<id>`, else `ixora:default`. Also suffixes built-in agent ids. |
 | `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | The vault keyring file. JWT signing keys are derived from it. |
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (`403 member_toolkits_disabled`). |
-| `IXORA_SCHEDULER` | `false` | Starts the schedule poller (`app.main` only). A CLI stack defaults it to `true`. |
+| `IXORA_SCHEDULER` | `true` | Starts the schedule poller (`app.main` only). |
+| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue (`app.main` only). A queued background run keeps its submitter as caller. |
+| `IXORA_COMPANY` | `true` | Company OS and Super Agent (`app.main` only). Members read Company records and change none. |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls; the internal uvicorn port. |
 | `CORS_ORIGINS` | `*` | Allowed origins. `*` echoes any origin with credentials; there are no cookies. |
 | `IBMI_MAX_ROWS` | `1000` | Row cap for SQL and YAML tools; caps explore `--limit`. |
