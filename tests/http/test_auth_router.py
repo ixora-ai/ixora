@@ -42,7 +42,7 @@ from auth.principals import (
 )
 from auth.rate_limit import RateLimiter
 from auth.removal import Removal
-from auth.roles import MEMBER_V1, role_not_found
+from auth.roles import TEMPLATES, role_not_found
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 
@@ -436,7 +436,7 @@ def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
         "name": "bob",
         "kind": "user",
         "role": "member",
-        "scopes": sorted(MEMBER_V1),  # the role's, not the token's (none)
+        "scopes": TEMPLATES["member"].scopes,  # the role's, not the token's (none)
         "service_account": None,
         "sign_in_key": {
             "id": key_id,

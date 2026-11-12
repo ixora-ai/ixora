@@ -9,6 +9,7 @@ from app.errors import ApiError
 from auth.roles import (
     ADMIN_ONLY_SCOPES,
     MEMBER_V1,
+    MEMBER_V2,
     ROLE_NAME,
     TEMPLATES,
     Template,
@@ -171,9 +172,23 @@ def test_the_shipped_templates() -> None:
         True,
         False,
     )
-    assert (member.version, member.locked, member.default) == (1, False, True)
-    assert member.scopes == sorted(MEMBER)
-    assert len(member.scopes) == 46
+    assert (member.version, member.locked, member.default) == (2, False, True)
+    assert member.scopes == sorted({*MEMBER, *MEMBER_V2})
+    assert len(member.scopes) == 54
+
+
+def test_members_read_company_records_and_change_none() -> None:
+    """Company records are instance-wide, and tasks:write alone starts agent
+    work: the member role reads every Company resource and writes none."""
+    company = ("company", "products", "sources", "routines", "projects", "tasks")
+    company += ("wiki", "decisions")
+    member = TEMPLATES["member"].scopes
+
+    assert all(f"{resource}:read" in member for resource in company)
+    assert not any(
+        scope.partition(":")[0] in company and not scope.endswith(":read")
+        for scope in member
+    )
 
 
 def test_a_template_version_counts_its_additions() -> None:

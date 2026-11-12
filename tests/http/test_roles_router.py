@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 import auth.roles_router as roles_router
 from auth.principals import Principal, get_principal_service
-from auth.roles import MEMBER_V1, TEMPLATES
+from auth.roles import TEMPLATES
 from auth.scopes import ADMIN_ONLY_SCOPES, ADMIN_SCOPE
 from tests.http.conftest import Callers
 
@@ -91,7 +91,7 @@ def test_a_member_lists_the_roles_they_may_grant(
         "locked": False,
         "default": True,
         "privileged": True,
-        "scopes": sorted(MEMBER_V1),
+        "scopes": TEMPLATES["member"].scopes,
         "users": None,
         "service_accounts": None,
         "grantable": True,

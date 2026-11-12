@@ -26,13 +26,15 @@ from sqlalchemy.exc import IntegrityError
 
 import auth.service_accounts as sa
 from auth.principals import PrincipalService
-from auth.roles import MEMBER_V1, grouping, role_slug, role_store
+from auth.roles import MEMBER_V1, TEMPLATES, grouping, role_slug, role_store
 from auth.scopes import ADMIN_SCOPE
 from db.migrate import ensure_authz_tables
 from db.session import get_postgres_db
 from db.tables import service_account_roles
 
 OPS = ["agents:read", "agents:run", "connections:read"]
+# The member role as shipped: every template version.
+MEMBER = TEMPLATES["member"].scopes
 
 
 @pytest.fixture
@@ -278,8 +280,8 @@ def test_resync_selects_by_role_and_by_owner(
     assert admin_owned == [("admins", by_owner_role.token_hash)]
     assert owned == [("bobs", bobs.token_hash)]
     assert _stored(agno_db, by_role) == OPS  # meet(ops, member) = ops
-    assert _stored(agno_db, by_owner_role) == sorted(MEMBER_V1)
-    assert _stored(agno_db, bobs) == sorted(MEMBER_V1)
+    assert _stored(agno_db, by_owner_role) == MEMBER
+    assert _stored(agno_db, bobs) == MEMBER
     # In sync now: nothing to write.
     assert _resync(bound_engine) == []
 
@@ -308,7 +310,7 @@ def test_resync_takes_the_pending_owner_role_to_clamp_and_widen(
 
     clamped = _resync(bound_engine, owner="root", pending_owner_role="member")
     assert clamped == [("deployer", deployer.token_hash)]
-    assert _stored(agno_db, deployer) == sorted(MEMBER_V1)
+    assert _stored(agno_db, deployer) == MEMBER
 
     widened = _resync(bound_engine, owner="root", pending_owner_role="admin")
     assert widened == [("deployer", deployer.token_hash)]

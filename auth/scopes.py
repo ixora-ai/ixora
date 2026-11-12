@@ -171,7 +171,9 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "POST /teams/*/runs/*/resume": ["teams:run"],
     "POST /teams/*/sessions/*/fork": ["teams:run"],
     "POST /workflows/*/runs/*/resume": ["workflows:run"],
-    # agno's placeholder for the durable run queue ixora does not enable.
+    # The durable run queue's operator routes (on with IXORA_DURABLE_QUEUE;
+    # agno's 503 placeholder without it). agno's own route dependency also
+    # requires the admin scope; its default map has no entry.
     **{
         f"{method} {path}": [ADMIN_SCOPE]
         for method in _HTTP_METHODS
@@ -204,8 +206,10 @@ ANY_CALLER: tuple[tuple[str, str], ...] = (
     ("*", "/a2a/*"),
 )
 
-# agno's default map, which its AuthMiddleware checks.
-_AGNO_SCOPE_MAPPINGS = get_default_scope_mappings()
+# agno's default map, which its AuthMiddleware checks, with the /company
+# routes. They exist only with IXORA_COMPANY on; the map holds them either
+# way, so the scope catalog and the member role do not depend on the flag.
+_AGNO_SCOPE_MAPPINGS = get_default_scope_mappings(company=True)
 
 # The rows of the scope matrix (``ixora roles scopes``), in order.
 CATALOG_RESOURCES: tuple[str, ...] = (
@@ -225,6 +229,14 @@ CATALOG_RESOURCES: tuple[str, ...] = (
     "teams",
     "traces",
     "workflows",
+    "company",
+    "products",
+    "sources",
+    "routines",
+    "projects",
+    "tasks",
+    "wiki",
+    "decisions",
     "connections",
     "skills",
     "toolkits",
