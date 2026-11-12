@@ -60,18 +60,27 @@ def warn_reserved_component_ids() -> None:
     built-in managers (``RESERVED_MANAGER_IDS``, even with the managers off).
 
     Since agno 3.2 such a component no longer loads, runs or lists: every
-    route that resolves it answers with a rehydration error.
+    route that resolves it answers with a rehydration error. An archived row
+    counts too: agno refuses to enable its managers while one exists, and
+    ``DELETE /components/{id}`` only archives, so the advice is a hard delete.
     """
     db = get_postgres_db()
     for component_id in sorted(RESERVED_MANAGER_IDS):
-        component = db.get_component(component_id)
+        component = db.get_component(component_id, include_deleted=True)
         if component is None:
             continue
         logger.warning(
-            "Stored %s %r uses an id agno reserves for its built-in managers: "
-            "agno no longer loads, runs or lists it. Re-create it under another "
-            "id, then delete it (DELETE /components/%s).",
+            "Stored %s %r (%s) uses an id agno reserves for its built-in "
+            "managers: agno no longer loads, runs or lists it, and refuses to "
+            "enable its managers while the row exists, archived or not. "
+            "Re-create it under another id and move its sessions, then remove "
+            "the row for good (DELETE /components/%s only archives it): "
+            "python -c \"from db import get_postgres_db; "
+            "get_postgres_db().delete_component('%s', hard_delete=True)\" "
+            "in the API container.",
             component.get("component_type") or "component",
+            component_id,
+            "archived" if component.get("deleted_at") is not None else "live",
             component_id,
             component_id,
         )

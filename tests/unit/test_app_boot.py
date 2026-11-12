@@ -144,26 +144,61 @@ def test_no_openai_warning_when_a_provider_exists(
     assert _OPENAI_WARNING not in caplog.text
 
 
+class _Components:
+    """agno's ``get_component``: an archived row only with ``include_deleted``."""
+
+    def __init__(self, rows: dict[str, dict[str, Any]]) -> None:
+        self.rows = rows
+
+    def get_component(
+        self, component_id: str, include_deleted: bool = False
+    ) -> dict[str, Any] | None:
+        row = self.rows.get(component_id)
+        if row is None or (row.get("deleted_at") and not include_deleted):
+            return None
+        return row
+
+
+def _reserved_warning(kind: str, state: str) -> str:
+    return (
+        f"Stored {kind} 'superagent' ({state}) uses an id agno reserves for its "
+        "built-in managers: agno no longer loads, runs or lists it, and refuses "
+        "to enable its managers while the row exists, archived or not. "
+        "Re-create it under another id and move its sessions, then remove the "
+        "row for good (DELETE /components/superagent only archives it): "
+        'python -c "from db import get_postgres_db; '
+        "get_postgres_db().delete_component('superagent', hard_delete=True)\" "
+        "in the API container."
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "state"),
+    [
+        ({"component_type": "team", "deleted_at": None}, "live"),
+        ({"component_type": "team", "deleted_at": 1_700_000_000}, "archived"),
+    ],
+    ids=["live", "archived"],
+)
 def test_a_stored_component_under_a_reserved_id_is_named(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    row: dict[str, Any],
+    state: str,
 ) -> None:
-    rows = {"superagent": {"component_type": "team"}}
-    db = SimpleNamespace(get_component=rows.get)
+    """agno's own collision check reads archived rows too."""
+    db = _Components({"superagent": row})
     monkeypatch.setattr(boot_module, "get_postgres_db", lambda: db)
 
     boot_module.warn_reserved_component_ids()
 
-    assert [r.getMessage() for r in caplog.records] == [
-        "Stored team 'superagent' uses an id agno reserves for its built-in "
-        "managers: agno no longer loads, runs or lists it. Re-create it under "
-        "another id, then delete it (DELETE /components/superagent)."
-    ]
+    assert [r.getMessage() for r in caplog.records] == [_reserved_warning("team", state)]
 
 
 def test_no_reserved_id_warning_without_such_a_component(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    db = SimpleNamespace(get_component=lambda component_id: None)
+    db = _Components({"orders": {"component_type": "agent", "deleted_at": None}})
     monkeypatch.setattr(boot_module, "get_postgres_db", lambda: db)
 
     boot_module.warn_reserved_component_ids()
