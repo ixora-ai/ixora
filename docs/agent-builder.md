@@ -85,7 +85,7 @@ metadata: { team: ops }
 Rules:
 
 - **Unknown keys are refused** at every level. The JSON Schema is `docs/schemas/agent-manifest.v2.schema.json`: `make manifest-schema` regenerates it, CI runs `make manifest-schema-check`, and every instance serves it at `GET /manifests/schema`.
-- **`id`** must not contain whitespace, control characters, or any of `/ \ ? # %`, and must not be `.` or `..`.
+- **`id`** must not contain whitespace, control characters, or any of `/ \ ? # %`, and must not be `.` or `..`. It must not be an id agno reserves for its built-in managers (`superagent`, `platform-builder`, `miniagent`, `product-manager-internal`, `os-manager-internal`, `platform-builder-internal`, `platform-manager-internal`, `company-manager-internal`): apply answers 422 `invalid_request`.
 - **Slots.** Every `profile:` must name a declared slot. With several slots, a tool without `profile:` uses `tools.profile`. Without `tools.profile`, the built-in IBM i tools belong to no slot and `tools.toolsets` is refused.
 - **`requires`** is guidance. Apply checks it against the bound user profile and reports what is missing. It never blocks a run.
 - **Writes.** A tool with `security.readOnly: false` runs only through `run_write_tool`, which asks the user to confirm.
@@ -169,6 +169,7 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 - Delete archives the agent, disables its schedules, and forgets its bindings. The id stays reserved. `ixora components restore <id>` brings the agent and its schedules back; bind it again after a restore. A delete is refused with 409 while a live team still includes the agent.
 - agno's routes that edit a definition directly (`PATCH /components/{id}`, `POST /components/{id}/configs`, `PATCH /components/{id}/configs/{version}`) answer 409 `definition_managed` for a manifest agent.
 - No stored agent or team carries `filesystem`, `offload_tool_results` or `save_response_to_file`. A stored `filesystem` or `save_response_to_file` names files on the API host or in any database schema; offloaded tool results are stored unmasked ([architecture.md](architecture.md#redaction)). `POST /components` and the routes above answer 400 `config_refused` for a body or config that sets one. A row stored earlier loads without them, and the API logs a warning naming the component.
+- agno's `POST /components` answers 409 "This component is excluded from the registry" for an id agno reserves for its built-in managers (the list under [The manifest](#the-manifest)).
 - Every stored agent, team and workflow runs on the instance database. A `db` in a body or config may only name it (`{"id": "agentos-db"}`, or its full serialized form): one with its own `db_url`, `db_file`, `type`, schema, id or table names answers 400 `config_refused`. agno would otherwise open that database and store the component's sessions and runs there, unmasked. A row stored earlier runs on the instance database whatever its `db` names, and the API logs a warning.
 
 ## SQL tool YAML
