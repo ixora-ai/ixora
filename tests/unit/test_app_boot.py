@@ -49,6 +49,9 @@ def test_boot_runs_every_step_in_order_under_the_lock(
     monkeypatch.setattr(
         boot_module, "warn_without_openai", lambda: calls.append("openai")
     )
+    monkeypatch.setattr(
+        boot_module, "warn_reserved_component_ids", lambda: calls.append("reserved")
+    )
     monkeypatch.setattr(boot_module, "bootstrap_auth", lambda: calls.append("auth"))
     monkeypatch.setattr(boot_module, "get_skills_store", Store)
 
@@ -62,6 +65,7 @@ def test_boot_runs_every_step_in_order_under_the_lock(
         "migrate",
         "vault",
         "openai",
+        "reserved",
         "auth",
         ("seed", SKILLS_DIR),
         "commit",
@@ -138,6 +142,33 @@ def test_no_openai_warning_when_a_provider_exists(
     boot_module.warn_without_openai()
 
     assert _OPENAI_WARNING not in caplog.text
+
+
+def test_a_stored_component_under_a_reserved_id_is_named(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    rows = {"superagent": {"component_type": "team"}}
+    db = SimpleNamespace(get_component=rows.get)
+    monkeypatch.setattr(boot_module, "get_postgres_db", lambda: db)
+
+    boot_module.warn_reserved_component_ids()
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "Stored team 'superagent' uses an id agno reserves for its built-in "
+        "managers: agno no longer loads, runs or lists it. Re-create it under "
+        "another id, then delete it (DELETE /components/superagent)."
+    ]
+
+
+def test_no_reserved_id_warning_without_such_a_component(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = SimpleNamespace(get_component=lambda component_id: None)
+    monkeypatch.setattr(boot_module, "get_postgres_db", lambda: db)
+
+    boot_module.warn_reserved_component_ids()
+
+    assert caplog.records == []
 
 
 def _module_calls(source: Path) -> list[str]:

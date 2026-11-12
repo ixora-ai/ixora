@@ -176,6 +176,20 @@ def test_only_manifest_apply_writes_the_stamp(client, method, path, body) -> Non
     }
 
 
+@pytest.mark.parametrize("path", ["/components", "/full/components"])
+@pytest.mark.parametrize("component_id", ["superagent", "platform-builder-internal"])
+def test_a_component_id_agno_reserves_is_refused(client, path, component_id) -> None:
+    """agno would store it, then refuse to load, run or list it."""
+    body = {"name": "x", "component_id": component_id, "component_type": "agent"}
+    resp = client.post(path, json=body)
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": f"'{component_id}' is reserved by agno for its built-in "
+        "managers; choose another component_id.",
+        "error_id": "component_id_reserved",
+    }
+
+
 @pytest.mark.parametrize(
     ("method", "path", "status"),
     [("POST", "/components", 201), ("POST", "/components/plain/configs", 200)],

@@ -24,6 +24,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
+from agno.registry._reserved import RESERVED_MANAGER_IDS
 from agno.utils.string import validate_component_id
 from pydantic import (
     BaseModel,
@@ -264,6 +265,12 @@ class AgentManifest(_Strict):
         problem = validate_component_id(value)
         if problem is not None:
             raise ValueError(problem)
+        if value in RESERVED_MANAGER_IDS:
+            # agno would store it, then refuse to load, run or list it.
+            raise ValueError(
+                f"'{value}' is reserved by agno for its built-in managers; "
+                "choose another id"
+            )
         return value
 
 

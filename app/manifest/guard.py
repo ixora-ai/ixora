@@ -21,6 +21,11 @@ who applied each version, which decides whose default connection may run it
 ``metadata_reserved`` when the body carries it, in the component's
 ``metadata`` or its config's.
 
+``POST /components`` is refused with 400 ``component_id_reserved`` when its
+``component_id`` is one agno reserves for its built-in managers
+(``RESERVED_MANAGER_IDS``): agno would store it, then refuse to load, run or
+list it.
+
 The same routes refuse with 400 ``config_refused`` a body that sets a key no
 stored agent or team carries (:data:`runtime.agents.REFUSED_CONFIG_KEYS`,
 ``filesystem`` among them), or a ``db`` other than the OS database
@@ -38,6 +43,7 @@ import asyncio
 import logging
 import re
 
+from agno.registry._reserved import RESERVED_MANAGER_IDS
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.asgi import buffered, json_object
@@ -76,12 +82,21 @@ def forget_bindings(agent_id: str) -> None:
 
 
 def _refusal(body: bytes) -> ApiError | None:
-    """Why a component or config write is refused: it sets ``metadata.ixora``,
-    a key of :data:`REFUSED_CONFIG_KEYS`, or a ``db`` other than the OS
-    database, in the body or its ``config``."""
+    """Why a component or config write is refused: it names a reserved
+    ``component_id``, or sets ``metadata.ixora``, a key of
+    :data:`REFUSED_CONFIG_KEYS`, or a ``db`` other than the OS database, in
+    the body or its ``config``."""
     request = json_object(body)
     if request is None:
         return None  # agno answers a malformed body itself
+    component_id = request.get("component_id")
+    if isinstance(component_id, str) and component_id in RESERVED_MANAGER_IDS:
+        return ApiError(
+            400,
+            "component_id_reserved",
+            f"'{component_id}' is reserved by agno for its built-in managers; "
+            "choose another component_id.",
+        )
     parts = [p for p in (request, request.get("config")) if isinstance(p, dict)]
     if any(
         isinstance(metadata := part.get("metadata"), dict) and "ixora" in metadata
