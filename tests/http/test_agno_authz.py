@@ -16,7 +16,8 @@ hands out meet them:
 - ``GET /config`` lists only the agents the caller may read;
 - an A2A method needs ``read`` (``tasks/get``) or ``run`` (``message/send``)
   on the agent its route serves: ixora maps no scope on ``/a2a/*``;
-- ``POST /components`` refuses an id agno reserves for its managers.
+- ``POST /components`` refuses an id agno reserves for its managers;
+- a stored external-SDK agent is never served or run on the host.
 """
 
 from __future__ import annotations
@@ -400,3 +401,36 @@ def test_agno_refuses_a_component_id_it_reserves(
         409,
         "This component is excluded from the registry",
     )
+
+
+# --------------------------------------------------------------------------
+# External-SDK agents: storable, never run on the host
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("sdk", ["claude-agent-sdk", "codex"])
+def test_a_stored_external_sdk_agent_does_not_run(
+    client: TestClient, callers: Callers, sdk: str
+) -> None:
+    """agno 3.2 stores an external-SDK agent (``config.sdk``) whose config
+    names a working directory, MCP server commands and a permission mode on
+    the API host. ixora does not refuse the write; agno refuses to serve one
+    without a sandbox unless ``Registry(allow_host_execution=True)``, and
+    ixora registers no sandbox and leaves that flag off (the AGNO 3.2 row of
+    docs/agent-runtime/DECISIONS.md). Registering either fails here."""
+    headers = _as(callers, MEMBER)
+    config = {"sdk": sdk, "id": "ext", "name": "ext", "cwd": "/"}
+    body = {"name": "ext", "component_id": "ext", "component_type": "agent"}
+
+    created = client.post(
+        "/components", json={**body, "config": config}, headers=headers
+    )
+    assert created.status_code == 201, created.text
+
+    loaded = client.get("/agents/ext", headers=headers)
+    assert loaded.status_code == 422
+    assert "does not run on its host" in loaded.json()["detail"]
+    ran = client.post(
+        "/agents/ext/runs", data={"message": "hi", "stream": "false"}, headers=headers
+    )
+    assert (ran.status_code, ran.json()["detail"]) == (404, "Agent not found")
