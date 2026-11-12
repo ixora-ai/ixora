@@ -32,6 +32,7 @@ from runtime.resolve import (
     NoProfile,
     ShadowedAgent,
     UnboundProfile,
+    acting_principal,
     resolve_target,
     run_caller,
     tool_slot,
@@ -108,6 +109,7 @@ class _Connections:
         self.asked: list[str] = []
         # connection id → its disabled owner
         self.disabled: dict[UUID, str] = {}
+        self.actors: list[Principal | None] = []
 
     def default(self, owner: Principal) -> Any:
         self.asked.append(owner.name)
@@ -120,10 +122,12 @@ class _Connections:
         *,
         agent_id: str | None = None,
         run_id: str | None = None,
+        actor: Principal | None = None,
     ) -> Any:
         if connection_id in self.disabled:
             raise OwnerDisabled(self.disabled[connection_id], "prod-ro")
         self.calls.append((connection_id, agent_id, run_id))
+        self.actors.append(actor)
         return SimpleNamespace(connection_id=connection_id)
 
 
@@ -396,15 +400,12 @@ def test_the_caller_is_always_local_without_auth(
 
 
 @contextmanager
-def _queued(
-    monkeypatch: pytest.MonkeyPatch, authority: Any, run_id: str = "run-1"
-) -> Iterator[None]:
-    """Run inside agno's durable queue worker: ``run_id`` is worker-managed
-    and ``authority`` is what agno restored from the job, with no request."""
-    import agno.run.concurrency as concurrency
+def _queued(authority: Any) -> Iterator[None]:
+    """Run outside any request, with ``authority`` in agno's scope: what
+    agno's durable queue worker restored from the job, and what every run
+    nested in the queued run (a team member, a workflow step) inherits."""
     from agno.run.authorization import authorization_scope
 
-    monkeypatch.setattr(concurrency, "is_worker_managed", lambda rid: rid == run_id)
     with authorization_scope(lambda: authority):
         yield
 
@@ -429,15 +430,39 @@ def test_a_queued_run_is_its_submitters(monkeypatch: pytest.MonkeyPatch) -> None
     active = {"adam": ADAM}
     monkeypatch.setattr(PrincipalService, "get", lambda self, name: active.get(name))
 
-    with _queued(monkeypatch, _saved("adam")):
-        assert run_caller("adam", "run-1") == ADAM
-        assert run_caller("eve", "run-1") is None  # names someone else
-        assert run_caller("adam", "run-2") is None  # not this worker's run
+    with _queued(_saved("adam")):
+        # The queued run, and a team member or workflow step it starts with
+        # its own run id: both inherit agno's authority.
+        assert run_caller("adam") == ADAM
+        assert run_caller("eve") is None  # names someone else
+        assert acting_principal() == ADAM
     active.clear()  # adam was disabled since
-    with _queued(monkeypatch, _saved("adam")):
-        assert run_caller("adam", "run-1") is None
-    with _queued(monkeypatch, None):
-        assert run_caller("adam", "run-1") is None
+    with _queued(_saved("adam")):
+        assert run_caller("adam") is None
+        assert acting_principal() is None
+    with _queued(None):
+        assert run_caller("adam") is None
+
+
+def test_a_call_in_a_queued_run_uses_and_audits_its_submitter(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Out of any request (a queued run, or a member a queued team runs), the
+    call resolves on the submitter's default, and the password reveal is
+    audited to them."""
+    _, connections, _ = wired
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: ADAM)
+    mine = connections.defaults["adam"] = uuid4()
+    token = current_principal.set(None)
+    try:
+        with _queued(_saved("adam")):
+            resolved = resolve_target(
+                AGENT, "list_holds", run_id="member-run", user_id="adam"
+            )
+    finally:
+        current_principal.reset(token)
+    assert (resolved.target.connection_id, resolved.via) == (mine, "default")
+    assert connections.actors == [ADAM]
 
 
 def test_a_queued_service_account_run_is_its_owners(
@@ -456,9 +481,10 @@ def test_a_queued_service_account_run_is_its_owners(
         lambda self, name: owner if name == "ci-nightly" else None,
     )
 
-    with _queued(monkeypatch, _saved("sa:ci-nightly", service_account=True)):
-        assert run_caller("sa:ci-nightly", "run-1") == ADAM_SA
-        assert run_caller("adam", "run-1") is None
+    with _queued(_saved("sa:ci-nightly", service_account=True)):
+        assert run_caller("sa:ci-nightly") == ADAM_SA
+        assert run_caller("adam") is None
+        assert acting_principal() == ADAM_SA
 
 
 @pytest.mark.parametrize("mode", ["token", "none"])
@@ -477,11 +503,15 @@ def test_a_queued_scheduled_or_company_run_has_no_caller(
         _ExecutorAuthorization(_saved("adam"), task_id="t1"),
         _RoutineAuthorization(None, routine_id="r1"),
     ):
-        with _queued(monkeypatch, authority):
-            assert run_caller("adam", "run-1") is None
+        with _queued(authority):
+            assert run_caller("adam") is None
+            assert acting_principal() is None
     if mode == "none":
-        with _queued(monkeypatch, None):
-            assert run_caller("adam", "run-1") == LOCAL_PRINCIPAL
+        # agno saves no authority for a run submitted under IXORA_AUTH=none,
+        # a schedule's included: it runs as local.
+        with _queued(None):
+            assert run_caller("adam") == LOCAL_PRINCIPAL
+            assert acting_principal() == LOCAL_PRINCIPAL
 
 
 def test_a_binding_covers_only_the_surface_it_was_bound_to(

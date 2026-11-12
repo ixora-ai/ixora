@@ -39,12 +39,19 @@ no such principal has no caller and uses bindings only: a WebSocket run
 or a ``user_id`` that names someone other than the request's principal. Under
 ``IXORA_AUTH=none``, where the client controls ``user_id``, the caller is
 always ``local``. A background run that agno's durable queue worker executes
-has no request: its caller is the person or service account that submitted
-it, rebuilt from the authority agno saved on the job and still active
+has no request, and neither has a run nested in it (a team's member, a
+workflow step, an agent Super Agent starts): its caller is the person or
+service account that submitted the queued run, rebuilt from the authority
+agno saved on the job, which nested runs inherit, and still active
 (:func:`run_caller`). A scheduled run never uses a default: the scheduler
 loopback's principal is visible here through
 :data:`auth.context.current_principal`, and the run guard refuses a scheduled
-agent run with unbound slots before it starts.
+agent run with unbound slots before it starts; in the worker, agno's saved
+authority marks the run as scheduled. Under ``IXORA_AUTH=none`` agno saves no
+authority for a schedule's run, so in the worker it runs as ``local``, whose
+default connection fills a slot that has none, or replaces a binding that
+allows override. A Company Task or Routine run, and the runs nested in it,
+use bindings only in both modes.
 """
 
 from __future__ import annotations
@@ -222,20 +229,11 @@ def _unattended(authority: Any) -> bool:
     )
 
 
-def _queued_caller(user_id: str | None) -> Principal | None:
-    """The caller of a run agno's durable queue worker executes, outside any
-    request: rebuilt from the authority agno saved on the job when the run was
-    submitted (its ``principal_id``, the submitter's agno ``user_id``), which
-    must name the run's ``user_id`` and still be active, as the caller
-    middleware requires of a request."""
-    from agno.run.authorization import current_authorization
-
-    authority = current_authorization()
-    if authority is None or _unattended(authority):
-        return None
-    name = authority.context.principal_id
-    if not name or name != user_id:
-        return None
+def _submitter(name: str) -> Principal | None:
+    """The principal agno's saved authority names (``principal_id``, the
+    submitter's agno ``user_id``), while still active, as the caller
+    middleware requires of a request: a person, or a service account's
+    owner acting through it."""
     from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
 
     from auth.principals import get_principal_service
@@ -257,7 +255,34 @@ def _queued_caller(user_id: str | None) -> Principal | None:
     return Principal(row.owner_id, row.owner_name, row.role, False, via=name)
 
 
-def run_caller(user_id: str | None, run_id: str | None = None) -> Principal | None:
+def _out_of_request() -> tuple[bool, Principal | None]:
+    """Outside any request (agno's durable queue worker, and every run
+    nested in a queued run, which inherit agno's authority): whether agno's
+    authority says nobody started the run (a schedule fired it, or it runs a
+    Company Task or Routine), and the principal it was submitted by, if any
+    and still active. ``local`` under ``IXORA_AUTH=none``."""
+    from agno.run.authorization import current_authorization
+
+    authority = current_authorization()
+    if authority is not None and _unattended(authority):
+        return True, None
+    if settings.auth.mode == "none":
+        return False, LOCAL_PRINCIPAL
+    name = None if authority is None else authority.context.principal_id
+    return False, (_submitter(name) if name else None)
+
+
+def acting_principal() -> Principal | None:
+    """Who a password or header reveal for a tool call is audited to: the
+    request's principal, else the one who submitted the queued run the call
+    runs in (``None`` for a schedule's, a Company Task's or Routine's)."""
+    principal = current_principal.get()
+    if principal is not None:
+        return principal
+    return _out_of_request()[1]
+
+
+def run_caller(user_id: str | None) -> Principal | None:
     """The principal whose default connection a call may run on: the
     request's caller when the run's ``user_id`` names them or what acts for
     them (``sa:<name>``); ``local`` under ``IXORA_AUTH=none``. ``None`` for a
@@ -265,26 +290,29 @@ def run_caller(user_id: str | None, run_id: str | None = None) -> Principal | No
     ``user_id`` names someone else: a default is never lent to a run its
     owner did not start.
 
-    A run agno's durable queue worker executes (``run_id`` is worker-managed)
-    has no request: its caller is the one who submitted it
-    (:func:`_queued_caller`), and ``None`` when a schedule fired it or it runs
-    a Company Task or Routine."""
+    A run outside any request (agno's durable queue worker, or a run nested
+    in a queued run) has the caller who submitted the queued run, when the
+    run's ``user_id`` names them (:func:`_out_of_request`), and ``None`` when
+    a schedule fired it or it runs a Company Task or Routine."""
     if is_scheduled():
         return None
     principal = current_principal.get()
-    if principal is None and run_id is not None:
-        from agno.run.concurrency import is_worker_managed
-
-        if is_worker_managed(run_id):
-            from agno.run.authorization import current_authorization
-
-            if settings.auth.mode == "none":
-                unattended = _unattended(current_authorization())
-                return None if unattended else LOCAL_PRINCIPAL
-            return _queued_caller(user_id)
+    if principal is None:
+        unattended, submitter = _out_of_request()
+        if unattended:
+            return None
+        if settings.auth.mode == "none":
+            return LOCAL_PRINCIPAL
+        if (
+            submitter is not None
+            and user_id
+            and user_id == (submitter.via or submitter.name)
+        ):
+            return submitter
+        return None
     if settings.auth.mode == "none":
         return LOCAL_PRINCIPAL
-    if principal is not None and user_id and user_id in (principal.name, principal.via):
+    if user_id and user_id in (principal.name, principal.via):
         return principal
     return None
 
@@ -328,7 +356,7 @@ def resolve_target(
         if binding.allow_override and not personal_toolkits(
             getattr(agent, "dependencies", None)
         ):
-            caller = run_caller(user_id, run_id)
+            caller = run_caller(user_id)
             default = (
                 get_connections_service().default(caller)
                 if caller is not None and caller.via is None
@@ -337,7 +365,7 @@ def resolve_target(
             if default is not None:
                 connection_id, via = default.id, "default"
     else:
-        caller = run_caller(user_id, run_id)
+        caller = run_caller(user_id)
         default = None if caller is None else get_connections_service().default(caller)
         is_covered = covered(
             code,
@@ -359,7 +387,7 @@ def resolve_target(
         connection_id, via = default.id, "default"
     try:
         target = get_connections_service().target(
-            connection_id, agent_id=agent_id, run_id=run_id
+            connection_id, agent_id=agent_id, run_id=run_id, actor=acting_principal()
         )
     except OwnerDisabled as exc:
         slots = bindings.slots(agent_id)

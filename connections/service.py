@@ -807,12 +807,14 @@ class ConnectionsService:
         *,
         agent_id: str | None = None,
         run_id: str | None = None,
+        actor: Principal | None = None,
     ) -> ConnectionTarget:
         """How to run a call on the connection: pinned server, password, options.
 
         Cached per credential version; building one reveals the password, which
-        the vault audits with ``agent_id`` and ``run_id``. Raises
-        :class:`OwnerDisabled` when the connection's owner is disabled.
+        the vault audits with ``agent_id``, ``run_id`` and ``actor`` (else the
+        request's principal). Raises :class:`OwnerDisabled` when the
+        connection's owner is disabled.
         """
         row = self._by_id(connection_id)
         if row.owner_disabled_at is not None:
@@ -824,7 +826,7 @@ class ConnectionsService:
         password = self._reveal(
             row,
             purpose="tool.call",
-            actor=current_principal.get(),
+            actor=actor if actor is not None else current_principal.get(),
             agent_id=agent_id,
             run_id=run_id,
         )
