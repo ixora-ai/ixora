@@ -1,4 +1,4 @@
-"""What agno 3.1's authorization does to ixora's callers, on the real app.
+"""What agno's authorization does to ixora's callers, on the real app.
 
 The app is the one ``app.factory.create_agent_os`` builds in token mode (two
 code agents, agno's role store with the shipped roles, on a SQLite database),
@@ -13,7 +13,9 @@ hands out meet them:
   middleware (agno's gate asks no scope there), and never reaches agno's
   handlers;
 - an eval needs ``run`` on its target agent or team, besides ``evals:write``;
-- ``GET /config`` lists only the agents the caller may read.
+- ``GET /config`` lists only the agents the caller may read;
+- an A2A method needs ``read`` (``tasks/get``) or ``run`` (``message/send``)
+  on the agent its route serves: ixora maps no scope on ``/a2a/*``.
 """
 
 from __future__ import annotations
@@ -307,3 +309,69 @@ def test_members_and_admins_see_every_agent_in_the_config(
     client: TestClient, callers: Callers, principal: Principal
 ) -> None:
     assert _config_agents(client, _as(callers, principal)) == [BILLING, ORDERS]
+
+
+# --------------------------------------------------------------------------
+# /a2a: agno authorizes each A2A method inside its route
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def a2a(
+    build: Callable[..., FastAPI], callers: Callers, monkeypatch: pytest.MonkeyPatch
+) -> TestClient:
+    monkeypatch.setattr(
+        AgentOS, "_get_service_account_verifier", lambda self: callers.verifier
+    )
+    agents = [Agent(id=ORDERS, name=ORDERS), Agent(id=BILLING, name=BILLING)]
+    return TestClient(build(agents=agents, a2a_interface=True))
+
+
+def _rpc(method: str, params: dict[str, object]) -> dict[str, object]:
+    return {"jsonrpc": "2.0", "id": "1", "method": method, "params": params}
+
+
+# An empty ``message/send`` passes agno's check but fails the A2A server's
+# validation, so a caller let through gets a JSON-RPC error and nothing runs.
+_SEND = _rpc("message/send", {})
+_GET_TASK = _rpc("tasks/get", {"id": "missing"})
+_ALLOWED = {"message/send": -32600, "tasks/get": -32001}  # invalid request, no task
+
+
+@pytest.mark.parametrize(
+    ("principal", "scopes", "allowed"),
+    [
+        pytest.param(MEMBER, (), {"message/send", "tasks/get"}, id="member"),
+        pytest.param(ACCOUNT, ("sessions:read",), set(), id="no agent scope"),
+        pytest.param(ACCOUNT, ("agents:read",), {"tasks/get"}, id="read only"),
+        pytest.param(ACCOUNT, ("agents:run",), {"message/send"}, id="run"),
+        pytest.param(
+            ACCOUNT, (f"agents:{ORDERS}:run",), {"message/send"}, id="run on it"
+        ),
+        pytest.param(ACCOUNT, (f"agents:{BILLING}:run",), set(), id="run on another"),
+    ],
+)
+def test_an_a2a_method_needs_its_scope_on_the_agent(
+    a2a: TestClient,
+    callers: Callers,
+    principal: Principal,
+    scopes: tuple[str, ...],
+    allowed: set[str],
+) -> None:
+    """ixora's gate lets any caller reach ``/a2a/*`` (no scope is mapped
+    there); agno's in-route check asks ``read`` for ``tasks/get`` and ``run``
+    for ``message/send``, on the agent the route serves."""
+    headers = _as(callers, principal, *scopes)
+
+    for body, action in ((_SEND, "run"), (_GET_TASK, "read")):
+        response = a2a.post(f"/a2a/agents/{ORDERS}", json=body, headers=headers)
+        if body["method"] in allowed:
+            assert response.status_code == 200, response.text
+            assert response.json()["error"]["code"] == _ALLOWED[body["method"]]
+        else:
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"] == f"Access denied to {action} this agent"
+
+
+def test_a2a_still_needs_a_credential(a2a: TestClient) -> None:
+    assert a2a.post(f"/a2a/agents/{ORDERS}", json=_SEND).status_code == 401
