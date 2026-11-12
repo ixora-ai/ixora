@@ -102,17 +102,25 @@ def test_features_bool_coercion(monkeypatch: pytest.MonkeyPatch) -> None:
         assert FeatureFlags().a2a_interface is False
 
 
-def test_scheduler_flag_defaults_off_and_coerces(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("variable", "flag"),
+    [
+        ("IXORA_SCHEDULER", "scheduler"),
+        ("IXORA_DURABLE_QUEUE", "durable_queue"),
+        ("IXORA_COMPANY", "company"),
+    ],
+)
+def test_company_flags_default_on_and_coerce(
+    monkeypatch: pytest.MonkeyPatch, variable: str, flag: str
 ) -> None:
-    monkeypatch.delenv("IXORA_SCHEDULER", raising=False)
-    assert FeatureFlags().scheduler is False
+    monkeypatch.delenv(variable, raising=False)
+    assert getattr(FeatureFlags(), flag) is True
     for value in ("false", "0", "no", ""):
-        monkeypatch.setenv("IXORA_SCHEDULER", value)
-        assert FeatureFlags().scheduler is False
+        monkeypatch.setenv(variable, value)
+        assert getattr(FeatureFlags(), flag) is False
     for value in ("true", "1", "yes"):
-        monkeypatch.setenv("IXORA_SCHEDULER", value)
-        assert FeatureFlags().scheduler is True
+        monkeypatch.setenv(variable, value)
+        assert getattr(FeatureFlags(), flag) is True
 
 
 def test_scheduler_base_url_default(monkeypatch: pytest.MonkeyPatch) -> None:

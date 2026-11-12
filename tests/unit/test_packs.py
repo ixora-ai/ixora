@@ -139,8 +139,8 @@ class TestResolveSelection:
 
 class TestGating:
     def test_gated_off_pack_excluded(self) -> None:
-        # `scheduler` FeatureFlag defaults False.
-        gated = make_pack("g", agents=(fake_agent("a"),), gated_by="scheduler")
+        # `a2a_interface` FeatureFlag defaults False.
+        gated = make_pack("g", agents=(fake_agent("a"),), gated_by="a2a_interface")
         plan = resolve_selection(["g"], packs=[gated])
         assert plan.selected_packs == []
         assert plan.selected_keys["agents"] == []
@@ -152,7 +152,7 @@ class TestGating:
         assert plan.selected_packs == ["g"]
 
     def test_gated_component_excluded(self) -> None:
-        comp = fake_agent("hidden", gated_by="scheduler")
+        comp = fake_agent("hidden", gated_by="a2a_interface")
         pack = make_pack("p", agents=(comp, fake_agent("shown")))
         plan = resolve_selection(["p"], packs=[pack])
         assert plan.selected_keys["agents"] == ["shown"]
@@ -297,10 +297,10 @@ class TestManifest:
         assert manifest["packs"][0]["gated_by"] is None
 
     def test_hard_gate_resolves_env_alias(self) -> None:
-        # A default-False flag (scheduler / IXORA_SCHEDULER) is a hard gate.
-        pack = make_pack("g", agents=(fake_agent("a"),), gated_by="scheduler")
+        # A default-False flag (a2a_interface / A2A_INTERFACE) is a hard gate.
+        pack = make_pack("g", agents=(fake_agent("a"),), gated_by="a2a_interface")
         manifest = emit_manifest(packs=[pack])
-        assert manifest["packs"][0]["gated_by"] == "IXORA_SCHEDULER"
+        assert manifest["packs"][0]["gated_by"] == "A2A_INTERFACE"
 
     def test_manifest_json_serializable(self) -> None:
         json.loads(json.dumps(emit_manifest()))
@@ -344,9 +344,9 @@ class TestPackFingerprint:
         assert self._pack_version(base) != self._pack_version(more)
 
     def test_changes_when_component_regated(self) -> None:
-        # scheduler is a hard gate (default False) -> resolves to IXORA_SCHEDULER.
+        # a2a_interface is a hard gate (default False) -> resolves to A2A_INTERFACE.
         plain = make_pack("p", agents=(fake_agent("a"),))
-        gated = make_pack("p", agents=(fake_agent("a", gated_by="scheduler"),))
+        gated = make_pack("p", agents=(fake_agent("a", gated_by="a2a_interface"),))
         assert self._pack_version(plain) != self._pack_version(gated)
 
     def test_ignores_label_and_description(self) -> None:
