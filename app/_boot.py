@@ -75,7 +75,7 @@ def warn_reserved_component_ids() -> None:
             "enable its managers while the row exists, archived or not. "
             "Re-create it under another id and move its sessions, then remove "
             "the row for good (DELETE /components/%s only archives it): "
-            "python -c \"from db import get_postgres_db; "
+            'python -c "from db import get_postgres_db; '
             "get_postgres_db().delete_component('%s', hard_delete=True)\" "
             "in the API container.",
             component.get("component_type") or "component",

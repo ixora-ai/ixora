@@ -192,7 +192,9 @@ def test_a_stored_component_under_a_reserved_id_is_named(
 
     boot_module.warn_reserved_component_ids()
 
-    assert [r.getMessage() for r in caplog.records] == [_reserved_warning("team", state)]
+    assert [r.getMessage() for r in caplog.records] == [
+        _reserved_warning("team", state)
+    ]
 
 
 def test_no_reserved_id_warning_without_such_a_component(
