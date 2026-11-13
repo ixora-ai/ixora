@@ -264,7 +264,7 @@ An IBM i agent can be a Task or Routine executor only with every profile slot bo
 
 ## Company tools
 
-With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/company_tools.py`) when it loads (`app/_agent_load.py`), unless its manifest says `company: false`. Code-defined agents do not get it.
+With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/company_tools.py`) when it loads (`app/_agent_load.py`), unless its manifest says `company: false`. Every pack agent (`ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`, `ibmi-knowledge-agent`) gets it at boot (`app/factory.py`); a pack agent has no opt-out. The members of `ibmi-team` are separate copies of the pack agents and do not get it, nor do team leaders, Ixora Assistant, Platform Builder and Mini Agent.
 
 | Tool | What it does |
 |---|---|

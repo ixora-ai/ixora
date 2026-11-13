@@ -392,7 +392,9 @@ def create_agent_os(
     """Create an AgentOS instance for one logical deployment group.
 
     Args:
-        company: Company OS and Ixora Assistant (:mod:`app.company`). Routines
+        company: Company OS and Ixora Assistant (:mod:`app.company`), and the
+                 Company tools on every pack agent
+                 (:func:`app.company_tools.add_company_tools`). Routines
                  fire only with ``scheduler``, and Tasks run only with
                  ``durable_queue``.
         durable_queue: agno's durable run queue on the main database, with
@@ -498,8 +500,12 @@ def create_agent_os(
         kwargs["base_app"] = base_app
     if company:
         from app.company import company_options
+        from app.company_tools import add_company_tools
 
         kwargs.update(company_options())
+        # The pack agents only: their team-member copies, the team leaders
+        # and the agents agno builds get none.
+        add_company_tools(deployment.agents)
         off = [
             flag
             for flag, on in (

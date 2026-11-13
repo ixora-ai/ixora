@@ -1,7 +1,11 @@
-"""The Company tools a manifest agent gets (``IxoraCompanyTools``).
+"""The Company tools an IBM i agent gets (``IxoraCompanyTools``).
 
-``app._agent_load`` appends one to every manifest agent while
-``IXORA_COMPANY`` is on, unless its manifest says ``company: false``. It has
+While ``IXORA_COMPANY`` is on, ``app._agent_load`` appends one to every
+manifest agent, unless its manifest says ``company: false``, and
+``app.factory`` appends one to every pack agent at boot
+(:func:`add_company_tools`). A pack team's members are separate copies of the
+pack agents and get none, nor do the team leaders and the agents agno builds
+(Ixora Assistant, Platform Builder, Mini Agent). It has
 six tools: ``list_company_products``, ``get_company_product``,
 ``list_company_projects``, ``list_company_tasks``, ``propose_company_project``
 and ``propose_company_task``. None accepts, approves, transitions, edits or
@@ -38,12 +42,14 @@ used by none of the six.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from agno.company.execution import _ExecutorAuthorization
 from agno.company.routines import _require_routine_product
 from agno.run.authorization import current_authorization, requires_permission
 from agno.tools import Toolkit
+from agno.utils.log import log_warning
 from agno.tools.company import (
     CompanyTools,
     _OptionalInt,
@@ -246,3 +252,22 @@ class IxoraCompanyTools(Toolkit):
             project_id=project_id,
             _agno_run_context=_agno_run_context,
         )
+
+
+def add_company_tools(agents: Iterable[Any]) -> None:
+    """Append one :class:`IxoraCompanyTools` to each agent that has none.
+
+    ``app.factory`` calls it on the pack agents while Company is on. They are
+    module-level objects, so a second boot in the same process finds the
+    toolkit and adds no other. An agent whose ``tools`` is not a list (a
+    callable factory) is left as it is, with a warning.
+    """
+    for agent in agents:
+        tools = [] if agent.tools is None else agent.tools
+        if not isinstance(tools, list):
+            log_warning(
+                f"Agent {agent.id!r} gets no Company tools: its tools are not a list."
+            )
+            continue
+        if not any(isinstance(tool, IxoraCompanyTools) for tool in tools):
+            agent.tools = [*tools, IxoraCompanyTools()]

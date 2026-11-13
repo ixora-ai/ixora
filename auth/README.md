@@ -550,7 +550,7 @@ caller middleware checks a schedule owner against them. `DELETE
   under the chatting caller's scopes and the owner checks: a member creates a
   Product or a Routine from the chat, and is refused on another person's
   record as the REST route refuses them.
-- **Manifest agents** hold a small set of Company tools by default
+- **Pack agents and manifest agents** hold a small set of Company tools
   ([docs/agents.md](../docs/agents.md#company-tools)). They act under the
   run's authority: the caller's scopes in a chat, the Routine owner's or the
   Task starter's in an unattended run.

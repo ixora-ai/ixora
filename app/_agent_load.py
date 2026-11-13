@@ -53,8 +53,9 @@ After the original builds the agent:
   :class:`app.company_tools.IxoraCompanyTools` appended to ``agent.tools``
   (read Products, Projects and Tasks; propose a Project or Task), unless its
   ``dependencies.company`` is ``false`` (the manifest's ``company: false``).
-  Only manifest-managed configs get it; code-defined agents, Ixora Assistant
-  and Mini Agent never load through here. It makes no IBM i call, so it is
+  Only manifest-managed configs get it here; pack agents get theirs at boot
+  (``app.factory``), and Ixora Assistant and Mini Agent never load through
+  here. It makes no IBM i call, so it is
   not part of the surface: the surface is taken from the stored config before
   anything is attached.
 - **Surface.** ``dependencies[runtime.agents.SURFACE_KEY]`` is set to the
