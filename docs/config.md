@@ -177,7 +177,7 @@ Read by `config/features.py` at startup. A change needs a container restart.
 | Variable | Default | Description |
 |---|---|---|
 | `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. `app.main` only; `app.multi_main` never starts it. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
-| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database (`app.main` only). A background run (`background=true`) is stored as a row of `ai.agno_jobs`, answers 202, and runs in the API process's queue worker. Company Tasks run only through it. See [Background runs](#background-runs) |
+| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database (`app.main` only). A background run (`background=true`) is stored as a row of `ai.agno_jobs` and runs in the API process's queue worker. With `stream=false` the request answers 202; agno's default, `stream=true`, answers with an event stream that stays open until the run ends. Company Tasks run only through it. See [Background runs](#background-runs) |
 | `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Super Agent with Platform Builder (`app.main` only). With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-super-agent) |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000`, or `http://127.0.0.1:<IXORA_LOOPBACK_PORT>` when that is set | URL the poller calls, with agno's internal service token, to run a due schedule. Must be a loopback URL (`127.0.0.1`, `localhost` or `[::1]`; the boot refuses any other) at the internal uvicorn port, not a published port. Read by `config/runtime.py` |
 | `IXORA_LOOPBACK_PORT` | unset | When set, the API also serves plain HTTP on `127.0.0.1:<port>` (a second listener of the same app, `app/loopback.py`), and the scheduler calls it. Set it when the main listener serves TLS (uvicorn `--ssl-certfile`), which the scheduler's loopback call cannot use. Read by `config/runtime.py` |
@@ -188,7 +188,7 @@ Read by `config/features.py` at startup. A change needs a container restart.
 
 ### Background runs
 
-With `IXORA_DURABLE_QUEUE` on, a run started with `background=true` is a row of `ai.agno_jobs` before the API answers `202`. The API process's queue worker claims it and runs it. agno's queue defaults apply:
+With `IXORA_DURABLE_QUEUE` on, a run started with `background=true` is a row of `ai.agno_jobs` before the API answers. With `stream=false` the answer is `202` with `run_id`, `session_id` and `status: PENDING` (the CLI sends `stream=false`). With agno's default `stream=true` it is a `200` event stream of the queued run, open until the run ends. The API process's queue worker claims it and runs it. agno's queue defaults apply:
 
 - Up to 32 runs at once per process (`AGNO_BACKGROUND_MAX_CONCURRENCY`), and one at a time per session.
 - A run times out after 1 hour.
