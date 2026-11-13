@@ -38,6 +38,9 @@ from runtime.agents import is_manifest_managed
 from runtime.models import follow_default
 
 
+MANAGER_NAME = "Ixora Assistant"
+
+
 def company_options() -> dict[str, Any]:
     """``AgentOS`` keyword arguments that turn on Company and Super Agent."""
     from agents.base import get_model
@@ -48,7 +51,17 @@ def company_options() -> dict[str, Any]:
         "company": CompanyConfig(
             name=settings.system.system_name or "Ixora", model=get_model()
         ),
-        "manager": OSManager(model=get_model(), access_docs=False),
+        "manager": OSManager(
+            name=MANAGER_NAME,
+            model=get_model(),
+            access_docs=False,
+            # agno's manager prompt names itself "Super Agent"; extra
+            # instructions are appended after it.
+            instructions=(
+                f"Your name is {MANAGER_NAME}, not Super Agent. Use that name "
+                "whenever you introduce or refer to yourself."
+            ),
+        ),
     }
 
 

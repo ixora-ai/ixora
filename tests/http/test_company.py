@@ -99,6 +99,22 @@ def test_company_serves_super_agent_and_hides_mini_agent(company: FastAPI) -> No
     assert agent_os._manager.config.access_docs is False
 
 
+def test_the_manager_team_is_served_as_ixora_assistant(
+    company: FastAPI, callers: Callers
+) -> None:
+    """The team keeps the id ``superagent`` and carries the name Ixora
+    Assistant; agno's manager prompt calls itself Super Agent, so the extra
+    instructions give the name."""
+    agent_os = _os(company)
+    assert agent_os._manager is not None
+    instructions = agent_os._manager.config.instructions or ""
+    assert "Your name is Ixora Assistant" in instructions
+
+    team = TestClient(company).get("/teams/superagent", headers=callers.headers(MEMBER))
+    assert team.status_code == 200, team.text
+    assert team.json()["name"] == "Ixora Assistant"
+
+
 def test_without_company_neither_is_served(
     build: Callable[..., FastAPI], followers: list[Any]
 ) -> None:
