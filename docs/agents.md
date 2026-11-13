@@ -210,7 +210,7 @@ With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in ag
 
 They run on the platform default model and follow a change of it. `ixora agents set-model` does not apply to them.
 
-An IBM i agent can be a Task or Routine executor only with every profile slot bound (`ixora agents bind`): Company runs are scheduled runs and never use a default connection. In a member's Routine or Task run, each binding must also be on a connection that member owns; an admin's runs use any binding ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+An IBM i agent can be a Task or Routine executor only with every profile slot bound (`ixora agents bind`): Company runs are scheduled runs and never use a default connection. A Routine or Task run uses the agent's bindings, whoever owns the bound connection, the same bindings a member reaches by running the agent directly ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
 
 ## Company tools
 

@@ -1,5 +1,5 @@
-"""Who may change a Company record (``app.company_access``), and which
-connections a member's Company run may use (``runtime.guard``), on the app
+"""Who may change a Company record (``app.company_access``), and the
+bindings a member's Company run uses (``runtime.guard``), on the app
 ``app.factory.create_agent_os`` builds in token mode with Company on.
 
 - A member creates Products, Projects, Tasks and Routines and changes their
@@ -8,10 +8,9 @@ connections a member's Company run may use (``runtime.guard``), on the app
   admin writes the company wiki.
 - A Task run starts, and a Task's run is cancelled, only by the Task's owner
   or an admin.
-- A member's Company run reaches only agents bound to the member's own
-  connections (``403 connection_not_owned``); an unbound slot is still
-  ``409 bindings_required``. An admin's Company run, and a plain schedule,
-  keep today's rules.
+- A member's Company run uses the agent's bindings, whoever owns the bound
+  connection; an unbound slot is ``409 bindings_required``. An admin's
+  Company run, and a plain schedule, use the same bindings.
 """
 
 from __future__ import annotations
@@ -625,7 +624,7 @@ def test_ixora_assistant_changes_only_the_members_own_routine(
 
 
 # --------------------------------------------------------------------------
-# Connections for a member's Company run
+# Bindings for a member's Company run
 # --------------------------------------------------------------------------
 
 
@@ -677,34 +676,31 @@ def _fire(
     )
 
 
-def test_a_members_routine_runs_on_their_own_connection_only(
+def test_a_members_company_run_uses_the_agents_bindings(
     company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
 ) -> None:
+    """A member's Routine or Task run runs an agent bound to another person's
+    connection; an unbound slot is still refused."""
     seen = _reached(company, "/agents/{agent_id}/runs")
-
-    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="devuser")}
-    assert (
-        _fire(company, callers, MEMBER, _routine_authority("devuser")).status_code
-        == 202
-    )
+    task = {
+        **_routine_authority("devuser"),
+        "company_task_id": "t1",
+        "company_routine": False,
+        "company_routine_id": None,
+    }
 
     bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="admin")}
-    refused = _fire(company, callers, MEMBER, _routine_authority("devuser"))
-    assert (refused.status_code, refused.json()["error_id"]) == (
-        403,
-        "connection_not_owned",
-    )
-    assert refused.json()["slots"] == ["default"]
-    assert "an admin can create the routine" in refused.json()["detail"].lower()
+    for authority in (_routine_authority("devuser"), task):
+        assert _fire(company, callers, MEMBER, authority).status_code == 202
 
-    # An unbound slot is refused first, as before.
     bindings["ibmi-agent"] = {"default": None, "jobs": SimpleNamespace(owner="admin")}
-    unbound = _fire(company, callers, MEMBER, _routine_authority("devuser"))
-    assert (unbound.status_code, unbound.json()["error_id"]) == (
-        409,
-        "bindings_required",
-    )
-    assert len(seen) == 1
+    for authority in (_routine_authority("devuser"), task):
+        unbound = _fire(company, callers, MEMBER, authority)
+        assert (unbound.status_code, unbound.json()["error_id"]) == (
+            409,
+            "bindings_required",
+        )
+    assert len(seen) == 2
 
 
 def test_an_admins_company_run_and_a_plain_schedule_keep_todays_rules(
