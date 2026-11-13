@@ -15,12 +15,15 @@ Patches applied:
     - _describe_no_connect: A listing describes an agent's tools without
       connecting its MCP toolkits (agno's describe path connected them and
       never closed them)
+    - _approval_mode: An agent whose approval mode is ``bypass`` runs its
+      confirmation-required tools without pausing (``runtime.approvals``)
 """
 
 import logging
 import sys
 
 import app._agent_load  # noqa: F401
+import app._approval_mode  # noqa: F401
 import app._anthropic_strict_tools  # noqa: F401
 import app._describe_no_connect  # noqa: F401
 
