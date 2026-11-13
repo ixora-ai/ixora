@@ -323,7 +323,9 @@ def build(
     from app.manifest.guard import DefinitionGuardMiddleware
     from app.models_router import install_models_routes
     from app.packs import Deployment
-    from app.run_claims import ContinueClaimMiddleware
+    from agno.os.services import runs as run_service
+
+    from app.run_claims import ContinueClaimMiddleware, claimed
     from auth.caller import CallerMiddleware
     from runtime.guard import RunGuardMiddleware
 
@@ -334,6 +336,12 @@ def build(
     )
     monkeypatch.setattr(factory, "sync_default_model", lambda fresh: None)
     monkeypatch.setattr(factory, "create_registry", Registry)
+    # app.main's install_continue_claim, undone after the test.
+    monkeypatch.setattr(
+        run_service,
+        "continue_paused_run",
+        claimed(run_service.continue_paused_run),
+    )
 
     def _build(
         agents: Sequence[Any] = (), teams: Sequence[Any] = (), **kwargs: object

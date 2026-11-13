@@ -232,15 +232,17 @@ agno continues a paused run without claiming it, so two continues of one run tha
 
 | Door | Who claims | Second continue gets |
 |---|---|---|
-| `POST /agents/{id}/runs/{run_id}/continue`, `/teams/...` (streamed, non-streamed, background) | `ContinueClaimMiddleware` | `409 run_continue_in_progress` |
-| MCP `continue_run` (agent or team run) | `ContinueClaimMiddleware` | a tool error, `run_continue_in_progress: …` |
-| Ixora Assistant's `continue_paused_run`, approved or rejected | `app/assistant_approvals.py` | an `error` in the tool result |
-| A run that rode the durable queue | agno: the continue moves its ticket from paused to queued in one conditional write, and agno refuses the other doors while the ticket is open | agno's `409` (or the queued continue, for a second `background=true`) |
+| `POST /agents/{id}/runs/{run_id}/continue`, `/teams/...` (streamed, non-streamed, background), a run that rode the durable queue included | `ContinueClaimMiddleware`, for the length of the request | `409 run_continue_in_progress` |
+| MCP `continue_run` and the A2A continue (agent or team run) | agno's `continue_paused_run` service, wrapped at startup (`install_continue_claim`), for as long as the continue executes, also after the MCP client left | a tool error, `run_continue_in_progress: …` |
+| Ixora Assistant's `continue_paused_run`, approved or rejected | `app/assistant_approvals.py` (the service's claim inside it is the same claim) | an `error` in the tool result |
 
-- The middleware claims a run only when the caller may read it (they own it, or they are unscoped); otherwise agno answers, so a refusal tells nothing about another caller's run.
-- A continue that answers requirements of a run stored as `PENDING` or `RUNNING` gets `409 run_running`. A background continue keeps running after its client leaves, while its claim ends with the request.
+- The middleware claims a run only when the caller may read it (they own it, or they are unscoped); otherwise agno answers, so a refusal tells nothing about another caller's run. The service claim comes after agno's own ownership check.
+- A continue that answers requirements of a run stored as `PENDING` or `RUNNING`, read under the claim, gets `409 run_running` (on MCP, a tool error). A background continue keeps running after its client leaves, while its claim ends with the request.
+- A run that rode the durable queue is also guarded by agno: the continue moves its ticket from paused to queued in one conditional write, and agno refuses the other doors while the ticket is open. A second streamed `background=true` continue sent while the first one's stream is open gets `409 run_continue_in_progress`, not agno's attach to the accepted continue; a later non-streamed one gets agno's queued continue (`202`).
 - The claim ends when the continue ends, including one that fails, so the run can be continued again. A later repeat of a finished continue runs nothing: agno does not run a call that already has a result.
-- Not covered: workflow runs; the A2A interface's continue (`A2A_INTERFACE`, off by default); and a continue whose process dies after its calls ran but before the run was saved (the run still reads PAUSED).
+- Each claim in flight holds one database connection from a pool of its own, outside the request pool: at most 20 per API process (`CLAIM_CONNECTIONS`), counted against Postgres `max_connections` with the request pool. An Ixora Assistant approval holds two (its own run and the child run). A continue that finds the pool full within a second gets `503 run_continue_busy` with `Retry-After: 1` (on MCP, a tool error), and nothing of it runs.
+- Not covered: workflow runs; and a continue whose process dies after its calls ran but before the run was saved (the run still reads PAUSED).
+- A background continue (`stream=true`, `background=true`, on a run that did not ride the durable queue) whose process dies mid-continue leaves the run stored as `RUNNING` with its calls unanswered. A continue that answers them gets `409 run_running` from then on, and cancelling the run does not change it. A continue with no `tools` or `requirements` finishes the run without running the pending calls; then run the request again.
 
 ## Entry points
 

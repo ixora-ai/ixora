@@ -78,7 +78,7 @@ from agno.team import Team
 from agno.tools import tool
 from agno.tools.studio_runner import StudioRunnerTools
 
-from app.run_claims import RunClaim, RunClaimed
+from app.run_claims import ClaimsBusy, RunClaim, RunClaimed
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +221,7 @@ async def _paused_child(
     claim = RunClaim(run_id)
     try:
         await claim.acquire()
-    except RunClaimed as exc:
+    except (RunClaimed, ClaimsBusy) as exc:
         raise Refused(str(exc)) from None
     try:
         # Read under the claim: a continue that held it before has finished.

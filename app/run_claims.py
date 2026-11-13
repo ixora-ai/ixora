@@ -10,48 +10,59 @@ call that already has a result and does not run it again.
 - On Postgres (every deployment): a session-level advisory lock keyed on the
   run id, taken with ``pg_try_advisory_lock`` on a connection held until the
   continue ends. It holds across API processes, and Postgres releases it if
-  the process dies.
+  the process dies. The connections come from a pool of their own
+  (:data:`CLAIM_CONNECTIONS` per process), so claims never take connections
+  from the request pool; when it is full, a claim is refused with
+  :class:`ClaimsBusy`.
 - On any other database (the test suite's SQLite): a set in this process.
 
 A claim is released when the continue ends, whether it ran, failed or was
-refused, so a later continue of the same run can claim it again.
+refused, so a later continue of the same run can claim it again. A claim
+taken where one on that run is already held (the same task, or a task it
+started) is the held one.
 
 Who claims:
 
 - :class:`ContinueClaimMiddleware`, for the REST continue routes
   (``POST /agents/{id}/runs/{run_id}/continue`` and ``/teams/...``, streamed,
-  non-streamed and background) and agno's MCP ``continue_run`` tool. A second
-  continue of a claimed run is refused: 409 ``run_continue_in_progress`` on
-  the routes, an error result in the MCP tool.
+  non-streamed and background), including runs that rode the durable queue.
+  A second continue of a claimed run is refused with 409
+  ``run_continue_in_progress``.
+- :func:`install_continue_claim`, around agno's ``continue_paused_run``
+  service: the MCP ``continue_run`` tool and the A2A continue. The claim is
+  held where the continue executes, so it outlives an MCP request whose
+  client left. A second continue is a tool error.
 - :mod:`app.assistant_approvals`, around each continue of a child run that
-  Ixora Assistant approves or rejects.
-
-agno's durable queue already claims a run that rode the queue: its continue
-moves the run's ticket from paused to queued in one conditional write, and
-agno refuses every other door while that ticket is open.
+  Ixora Assistant approves or rejects (the service claim inside it is the
+  same claim).
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import unquote
 
 from agno.os.middleware.user_scope import get_scoped_user_id
+from agno.os.services import runs as run_service
+from agno.workflow import Workflow
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.asgi import buffered, form_field, json_object
+from app.asgi import buffered, form_field
 from app.errors import ApiError
 from db.session import get_postgres_db
 
@@ -65,6 +76,15 @@ _UNLOCK = text(
 )
 _HELD_HERE: set[str] = set()
 _HELD_HERE_LOCK = threading.Lock()
+# The runs the current task holds a claim on.
+_HELD_BY_TASK: ContextVar[frozenset[str]] = ContextVar(
+    "ixora_run_claims", default=frozenset()
+)
+
+#: Claims (continues in flight) one API process can hold on Postgres. An Ixora
+#: Assistant approval holds two: its own run's and the child run's.
+CLAIM_CONNECTIONS = 20
+_CLAIM_WAIT_SECONDS = 1
 
 
 class RunClaimed(Exception):
@@ -77,17 +97,32 @@ class RunClaimed(Exception):
         )
 
 
+class ClaimsBusy(Exception):
+    """Every claim connection of this process is held."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This server is continuing as many runs as it can at once. Retry the "
+            "continue in a moment: nothing of this run was continued."
+        )
+
+
 class RunClaim:
     """The claim on ``run_id``: :meth:`acquire` raises :class:`RunClaimed`
-    when another continue holds it; :meth:`release` gives it back. Also an
+    when another continue holds it and :class:`ClaimsBusy` when this process
+    holds as many claims as it can; :meth:`release` gives it back. Also an
     async context manager."""
 
     def __init__(self, run_id: str) -> None:
         self.run_id = run_id
         self._connection: Connection | None = None
         self._held_here = False
+        self._held_before: frozenset[str] | None = None
 
     async def acquire(self) -> None:
+        held = _HELD_BY_TASK.get()
+        if self.run_id in held:
+            return  # this task's own claim
         engine = getattr(get_postgres_db(), "db_engine", None)
         if not isinstance(engine, Engine) or engine.dialect.name != "postgresql":
             with _HELD_HERE_LOCK:
@@ -95,18 +130,25 @@ class RunClaim:
                     raise RunClaimed(self.run_id)
                 _HELD_HERE.add(self.run_id)
             self._held_here = True
-            return
-        locking = asyncio.get_running_loop().run_in_executor(
-            None, _lock, engine, self.run_id
-        )
-        try:
-            self._connection = await asyncio.shield(locking)
-        except asyncio.CancelledError:
-            # The thread may still take the lock: give it back when it does.
-            locking.add_done_callback(self._release_late)
-            raise
+        else:
+            locking = asyncio.get_running_loop().run_in_executor(
+                None, _lock, _claims_engine(engine), self.run_id
+            )
+            try:
+                self._connection = await asyncio.shield(locking)
+            except asyncio.CancelledError:
+                # The thread may still take the lock: give it back when it does.
+                locking.add_done_callback(self._release_late)
+                raise
+            except PoolTimeout:
+                raise ClaimsBusy() from None
+        self._held_before = held
+        _HELD_BY_TASK.set(held | {self.run_id})
 
     async def release(self) -> None:
+        if self._held_before is not None:
+            _HELD_BY_TASK.set(self._held_before)
+            self._held_before = None
         if self._held_here:
             with _HELD_HERE_LOCK:
                 _HELD_HERE.discard(self.run_id)
@@ -127,6 +169,20 @@ class RunClaim:
 
     async def __aexit__(self, *exc: object) -> None:
         await self.release()
+
+
+@functools.cache
+def _claims_engine(engine: Engine) -> Engine:
+    """The pool claims take their connections from, on ``engine``'s database:
+    at most :data:`CLAIM_CONNECTIONS`, waiting :data:`_CLAIM_WAIT_SECONDS` for
+    one before the claim is refused."""
+    return create_engine(
+        engine.url,
+        pool_pre_ping=True,
+        pool_size=CLAIM_CONNECTIONS,
+        max_overflow=0,
+        pool_timeout=_CLAIM_WAIT_SECONDS,
+    )
 
 
 def _lock(engine: Engine, run_id: str) -> Connection:
@@ -160,24 +216,39 @@ def _unlock(connection: Connection, run_id: str) -> None:
 # --------------------------------------------------------------------------
 
 _CONTINUE = re.compile(r"/(agents|teams)/([^/]+)/runs/([^/]+)/continue/?$")
-_MCP = re.compile(r"/mcp/?$")
 _ANSWERS = {"agents": "tools", "teams": "requirements"}
 _IN_FLIGHT = ("PENDING", "RUNNING")
 
 
-class ContinueClaimMiddleware:
-    """Claim the run for the whole of a continue request; refuse a second one.
+def _in_flight_detail(run_id: str, status: str) -> str:
+    return (
+        f"Run {run_id} is stored as {status}, so its requirements cannot be "
+        "answered now. If a background continue of it is executing, read the "
+        "run when it finishes. If nothing is executing (the process that "
+        "continued it stopped), a continue with no answers finishes the run "
+        "without running its pending calls."
+    )
 
-    Handles ``POST .../(agents|teams)/{id}/runs/{run_id}/continue`` and a
-    ``POST /mcp`` that calls ``continue_run`` for an agent or team run. The run
+
+def _in_flight(row: dict[str, Any] | None) -> str | None:
+    status = str((row or {}).get("status") or "").upper()
+    return status if status in _IN_FLIGHT else None
+
+
+class ContinueClaimMiddleware:
+    """Claim the run for the whole of a REST continue request; refuse a
+    second one.
+
+    Handles ``POST .../(agents|teams)/{id}/runs/{run_id}/continue``. The run
     is claimed only when it exists and the caller may read it (agno's data
     scope: the caller owns it, or the caller is unscoped); otherwise the
     request passes on and agno answers it, so a refusal never tells a caller
     about another caller's run.
 
-    A continue that answers requirements is also refused while the stored run
-    is PENDING or RUNNING: a background continue keeps running after its
-    client leaves, and its claim ends with the request.
+    A continue that answers requirements is also refused while the run, read
+    under the claim, is stored as PENDING or RUNNING: a background continue
+    keeps running after its client leaves, and its claim ends with the
+    request.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -187,89 +258,51 @@ class ContinueClaimMiddleware:
         if scope["type"] != "http" or scope["method"] != "POST":
             await self.app(scope, receive, send)
             return
-        path = scope["path"]
-        rest = _CONTINUE.search(path)
-        if rest is None and _MCP.search(path) is None:
+        match = _CONTINUE.search(scope["path"])
+        if match is None:
             await self.app(scope, receive, send)
             return
         body, receive = await buffered(receive)
-        target = await _rest_target(scope, body, rest) if rest else _mcp_target(body)
-        if target is None:
+        kind, _, run_id = match.groups()
+        run_id = unquote(run_id)
+        answers = _answers(await form_field(scope, body, _ANSWERS[kind]))
+        request = Request(scope)
+        if await run_in_threadpool(_readable_run, run_id, request) is None:
             await self.app(scope, receive, send)
-            return
-        run_id, answers, refuse = target
-        row = await run_in_threadpool(_readable_run, run_id, Request(scope))
-        if row is None:
-            await self.app(scope, receive, send)
-            return
-        if answers and str(row.get("status") or "").upper() in _IN_FLIGHT:
-            await refuse(
-                409,
-                "run_running",
-                f"Run {run_id} is running, so it waits on no requirements; "
-                "read the run for its outcome.",
-            )(scope, receive, send)
             return
         claim = RunClaim(run_id)
         try:
             await claim.acquire()
         except RunClaimed as exc:
-            await refuse(409, "run_continue_in_progress", str(exc))(
+            await _refuse(409, "run_continue_in_progress", str(exc))(
+                scope, receive, send
+            )
+            return
+        except ClaimsBusy as exc:
+            await _refuse(503, "run_continue_busy", str(exc), retry_after=True)(
                 scope, receive, send
             )
             return
         try:
+            # Read again under the claim: a continue that held it before may
+            # have left a background continue running.
+            row = await run_in_threadpool(_readable_run, run_id, request)
+            status = _in_flight(row) if answers else None
+            if status is not None:
+                await _refuse(409, "run_running", _in_flight_detail(run_id, status))(
+                    scope, receive, send
+                )
+                return
             await self.app(scope, receive, send)
         finally:
             await claim.release()
 
 
-Refuse = Callable[[int, str, str], JSONResponse]
-
-
-async def _rest_target(
-    scope: Scope, body: bytes, match: re.Match[str]
-) -> tuple[str, bool, Refuse]:
-    kind, _, run_id = match.groups()
-    answers = await form_field(scope, body, _ANSWERS[kind])
-    return unquote(run_id), _answers(answers), _rest_refusal
-
-
-def _rest_refusal(status: int, error_id: str, detail: str) -> JSONResponse:
-    return ApiError(status, error_id, detail).response()
-
-
-def _mcp_target(body: bytes) -> tuple[str, bool, Refuse] | None:
-    """The run a JSON-RPC ``tools/call`` of ``continue_run`` names, for an
-    agent or team run."""
-    message = json_object(body)
-    if message is None or message.get("method") != "tools/call":
-        return None
-    params = message.get("params")
-    if not isinstance(params, dict) or params.get("name") != "continue_run":
-        return None
-    arguments = params.get("arguments")
-    if not isinstance(arguments, dict) or arguments.get("workflow_id"):
-        return None
-    run_id = arguments.get("run_id")
-    if not isinstance(run_id, str) or not run_id:
-        return None
-    answers = arguments.get("requirements")
-
-    def refusal(status: int, error_id: str, detail: str) -> JSONResponse:
-        # A tool that cannot run answers as a tool error, as FastMCP does.
-        return JSONResponse(
-            {
-                "jsonrpc": "2.0",
-                "id": message.get("id"),
-                "result": {
-                    "content": [{"type": "text", "text": f"{error_id}: {detail}"}],
-                    "isError": True,
-                },
-            }
-        )
-
-    return run_id, bool(answers), refusal
+def _refuse(
+    status: int, error_id: str, detail: str, retry_after: bool = False
+) -> JSONResponse:
+    headers = {"Retry-After": "1"} if retry_after else None
+    return ApiError(status, error_id, detail, headers=headers).response()
 
 
 def _answers(field: str | None) -> bool:
@@ -293,3 +326,62 @@ def _readable_run(run_id: str, request: Request) -> dict[str, Any] | None:
     if user_id is not None and row.get("user_id") != user_id:
         return None
     return row
+
+
+# --------------------------------------------------------------------------
+# agno's continue service (MCP continue_run, A2A)
+# --------------------------------------------------------------------------
+
+
+class ContinueRefused(Exception):
+    """A continue through agno's service that the claim refuses. The message
+    starts with the error id, as the tool error shows it."""
+
+    def __init__(self, error_id: str, detail: str) -> None:
+        super().__init__(f"{error_id}: {detail}")
+
+
+ContinueService = Callable[..., Awaitable[Any]]
+
+
+def claimed(continue_paused_run: ContinueService) -> ContinueService:
+    """``continue_paused_run`` with the run claimed while it executes, for an
+    agent or team run."""
+
+    @functools.wraps(continue_paused_run)
+    async def claimed_continue(component: Any, *, run_id: str, **kwargs: Any) -> Any:
+        if isinstance(component, Workflow):
+            return await continue_paused_run(component, run_id=run_id, **kwargs)
+        try:
+            async with RunClaim(run_id):
+                if kwargs.get("requirements"):
+                    row = await asyncio.to_thread(
+                        get_postgres_db().get_run, run_id, deserialize=False
+                    )
+                    status = _in_flight(row if isinstance(row, dict) else None)
+                    if status is not None:
+                        raise ContinueRefused(
+                            "run_running", _in_flight_detail(run_id, status)
+                        )
+                return await continue_paused_run(component, run_id=run_id, **kwargs)
+        except RunClaimed as exc:
+            raise ContinueRefused("run_continue_in_progress", str(exc)) from None
+        except ClaimsBusy as exc:
+            raise ContinueRefused("run_continue_busy", str(exc)) from None
+
+    claimed_continue.__ixora_claimed__ = True  # type: ignore[attr-defined]
+    return claimed_continue
+
+
+def install_continue_claim() -> None:
+    """Claim every continue through agno's ``continue_paused_run`` service.
+
+    agno's MCP ``continue_run`` tool and A2A continue look the service up on
+    its module when they run, so replacing it there covers both.
+    """
+    if not getattr(run_service.continue_paused_run, "__ixora_claimed__", False):
+        setattr(  # noqa: B010 — a module attribute agno looks up at call time
+            run_service,
+            "continue_paused_run",
+            claimed(run_service.continue_paused_run),
+        )

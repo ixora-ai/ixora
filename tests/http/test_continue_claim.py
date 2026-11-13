@@ -11,10 +11,12 @@ first is executing the call.
 - Ixora Assistant: two approvals of one ``continue_paused_run`` prompt run
   the child's call once; two prompts that name the same child, approved or
   rejected together, continue it once, and the other reads the refusal.
-- MCP: a second ``continue_run`` of the same run is a tool error.
+- MCP: a second ``continue_run`` of the same run is a tool error, also after
+  the first one's client left while its call was executing.
 - The claim ends with its continue (a failed one included), it is never
   taken for another caller's run, and a continue that answers requirements of
-  a RUNNING run is refused.
+  a run stored as RUNNING (read under the claim) is refused; a background
+  continue whose client left stores it so.
 """
 
 from __future__ import annotations
@@ -24,13 +26,15 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
+from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
 from agno.tools import tool
+from anyio.from_thread import BlockingPortal, start_blocking_portal
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -196,6 +200,89 @@ def _refused(response: Response, error_id: str) -> None:
     assert response.json()["error_id"] == error_id
 
 
+def _status(run_id: str) -> str:
+    db = run_claims.get_postgres_db()
+    with db.db_engine.begin() as connection:
+        status: str = connection.execute(
+            text(f"SELECT status FROM {db.runs_table_name} WHERE run_id = :id"),
+            {"id": run_id},
+        ).scalar()
+    return status
+
+
+def _store_status(run_id: str, status: str) -> None:
+    db = run_claims.get_postgres_db()
+    with db.db_engine.begin() as connection:
+        connection.execute(
+            text(
+                f"UPDATE {db.runs_table_name} SET status = :status WHERE run_id = :id"
+            ),
+            {"id": run_id, "status": status},
+        )
+
+
+class _Leaving:
+    """A POST to ``app`` sent on ``portal``'s event loop whose client leaves
+    (an ``http.disconnect``) on :meth:`leave`, as a dropped connection or a
+    client timeout does."""
+
+    def __init__(
+        self,
+        portal: BlockingPortal,
+        app: FastAPI,
+        path: str,
+        headers: dict[str, str],
+        body: bytes,
+        content_type: str,
+    ) -> None:
+        self.left = threading.Event()
+        sent = {
+            "host": "testserver",
+            "content-type": content_type,
+            "content-length": str(len(body)),
+            **{k.lower(): v for k, v in headers.items()},
+        }
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "root_path": "",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "client": ("testclient", 50000),
+            "headers": [(k.encode(), v.encode()) for k, v in sent.items()],
+            "state": {},
+        }
+        unread = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def receive() -> dict[str, Any]:
+            if unread:
+                return unread.pop()
+            while not self.left.is_set():
+                await asyncio.sleep(0.01)
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            pass
+
+        async def request() -> None:
+            await app(scope, receive, send)  # type: ignore[arg-type]
+
+        self.request: Future[None] = portal.start_task_soon(request)
+
+    def leave(self) -> None:
+        """Disconnect and wait for the request to end."""
+        self.left.set()
+        try:
+            self.request.result(timeout=10)
+        except Exception:  # noqa: BLE001 — the response may be cut short
+            pass
+
+
 # --------------------------------------------------------------------------
 # REST continue routes
 # --------------------------------------------------------------------------
@@ -275,22 +362,122 @@ def test_another_callers_continue_is_left_to_agno(
 def test_answering_a_running_run_is_refused(
     app: FastAPI, callers: Callers, gate: _Gate, ran: list[str]
 ) -> None:
-    """A background continue keeps running after its client leaves, and its
-    claim ends with the request; the run row reads RUNNING meanwhile."""
+    """A run stored as RUNNING is refused answers, and the refusal names the
+    way out when nothing is executing (the process of a background continue
+    stopped): a continue with no answers finishes it without running the
+    pending call."""
     gate.open()
     member = callers.headers(MEMBER)
     paused = _paused_agent_run(app, member)
-    db = run_claims.get_postgres_db()
-    with db.db_engine.begin() as connection:
-        connection.execute(
-            text(
-                f"UPDATE {db.runs_table_name} SET status = 'RUNNING' WHERE run_id = :id"
-            ),
-            {"id": paused["run_id"]},
-        )
+    _store_status(paused["run_id"], "RUNNING")
+
+    refused = _confirm_agent(app, member, paused)()
+    _refused(refused, "run_running")
+    assert "a continue with no answers finishes the run" in refused.json()["detail"]
+    assert ran == []
+
+    finished = TestClient(app).post(
+        f"/agents/ibmi-agent/runs/{paused['run_id']}/continue",
+        data={"session_id": paused["session_id"], "stream": "false"},
+        headers=member,
+    )
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["status"] == "COMPLETED"
+    assert ran == []
+
+
+def test_the_status_is_read_under_the_claim(
+    app: FastAPI,
+    callers: Callers,
+    gate: _Gate,
+    ran: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A continue that read the run PAUSED before it took the claim, while
+    another continue left a background continue running, is refused."""
+    gate.open()
+    member = callers.headers(MEMBER)
+    paused = _paused_agent_run(app, member)
+    readable = run_claims._readable_run
+
+    def then_running(run_id: str, request: Any) -> dict[str, Any] | None:
+        row = readable(run_id, request)
+        monkeypatch.setattr(run_claims, "_readable_run", readable)
+        _store_status(run_id, "RUNNING")  # another continue, before this claim
+        return row
+
+    monkeypatch.setattr(run_claims, "_readable_run", then_running)
 
     _refused(_confirm_agent(app, member, paused)(), "run_running")
     assert ran == []
+
+
+def test_a_background_continue_whose_client_left_still_holds_off_answers(
+    app: FastAPI, callers: Callers, gate: _Gate, ran: list[str]
+) -> None:
+    """agno stores a detached background continue as RUNNING before it runs
+    the call; the claim ends with its request, the stored status keeps a
+    second continue out."""
+    member = callers.headers(MEMBER)
+    paused = _paused_agent_run(app, member)
+    tools = [{**t, "confirmed": True} for t in paused["tools"]]
+    body = urlencode(
+        {
+            "tools": json.dumps(tools),
+            "session_id": paused["session_id"],
+            "stream": "true",
+            "background": "true",
+        }
+    ).encode()
+
+    with start_blocking_portal() as portal:
+        first = _Leaving(
+            portal,
+            app,
+            f"/agents/ibmi-agent/runs/{paused['run_id']}/continue",
+            member,
+            body,
+            "application/x-www-form-urlencoded",
+        )
+        gate.wait_inside()
+        first.leave()
+        assert _status(paused["run_id"]) == "RUNNING"
+
+        _refused(_confirm_agent(app, member, paused)(), "run_running")
+        gate.open()
+        deadline = time.monotonic() + 10
+        while _status(paused["run_id"]) != "COMPLETED":
+            assert time.monotonic() < deadline, _status(paused["run_id"])
+            time.sleep(0.05)
+    assert ran == [DELETE]
+
+
+def test_a_run_that_pauses_twice_is_continued_twice(
+    app: FastAPI, callers: Callers, gate: _Gate, ran: list[str]
+) -> None:
+    gate.open()
+    member = callers.headers(MEMBER)
+    [served] = [a for a in _os(app).agents or [] if a.id == "ibmi-agent"]
+    served.model = _Driven(  # type: ignore[union-attr]
+        [[("run_sql", {"statement": DELETE})], [("run_sql", {"statement": "SECOND"})]]
+    )
+    response = TestClient(app).post(
+        "/agents/ibmi-agent/runs",
+        data={"message": "clean up the orders", "stream": "false"},
+        headers=member,
+    )
+    first = response.json()
+    assert first["status"] == "PAUSED", first
+
+    again = _confirm_agent(app, member, first)()
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "PAUSED"
+    assert ran == [DELETE]
+
+    done = _confirm_agent(app, member, again.json())()
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "COMPLETED"
+    assert ran == [DELETE, "SECOND"]
 
 
 # --------------------------------------------------------------------------
@@ -421,7 +608,66 @@ def test_two_mcp_continues_of_one_paused_run_run_its_call_once(
 
     assert not first.get("isError"), first
     assert ran == [DELETE]
-    assert second["isError"] is True
-    [part] = second["content"]
-    assert part["text"].startswith("run_continue_in_progress: ")
-    assert _IN_PROGRESS in part["text"]
+    _mcp_refused(second, "run_continue_in_progress")
+
+
+def _mcp_refused(result: dict[str, Any], error_id: str) -> None:
+    assert result["isError"] is True, result
+    [part] = result["content"]
+    assert f"{error_id}: " in part["text"], part
+    if error_id == "run_continue_in_progress":
+        assert _IN_PROGRESS in part["text"]
+
+
+def test_an_mcp_continue_whose_client_left_keeps_its_claim(
+    build: Callable[..., FastAPI],
+    child: Agent,
+    callers: Callers,
+    gate: _Gate,
+    ran: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tool keeps executing in the MCP session after its POST ends (a
+    client timeout, a dropped connection): a retry is still refused."""
+    monkeypatch.setattr(models_mod, "_followers", [])
+    monkeypatch.setattr(runtime.guard, "_run_refusal", lambda *_: None)
+    app = build(agents=[child])
+    member = callers.headers(MEMBER)
+    paused = _paused_agent_run(app, member)
+    arguments = {
+        "run_id": paused["run_id"],
+        "session_id": paused["session_id"],
+        "agent_id": "ibmi-agent",
+        "requirements": [{**r, "confirmation": True} for r in paused["requirements"]],
+    }
+
+    with TestClient(app) as client:
+        mcp = _Mcp(client, member)
+        body = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "continue_run", "arguments": arguments},
+        }
+        assert client.portal is not None
+        first = _Leaving(
+            client.portal,
+            app,
+            "/mcp",
+            {**_MCP_JSON, **mcp.headers},
+            json.dumps(body).encode(),
+            "application/json",
+        )
+        gate.wait_inside()
+        first.leave()
+
+        with ThreadPoolExecutor(1) as pool:
+            retry = pool.submit(mcp.call, "continue_run", 3, **arguments)
+            # Before the fix the retry got into the tool; give it the chance.
+            entered = gate.entered.acquire(timeout=2)
+            gate.open()
+            second = retry.result(timeout=20)
+
+    assert not entered
+    assert ran == [DELETE]
+    _mcp_refused(second, "run_continue_in_progress")
