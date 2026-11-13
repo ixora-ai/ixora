@@ -72,7 +72,11 @@ def db_divergence(db_config: Mapping[str, Any]) -> list[str]:
     definition guard refuses such a ``db`` on write, and agno's load runs the
     component on the OS database whatever it names (``app._agent_load``).
     """
-    expected = get_postgres_db().to_dict()
+    db = get_postgres_db()
+    expected = db.to_dict()
+    # agno 3.2 serializes the deprecated metrics_table only when it was
+    # renamed; agno 3.1 always did, so a 3.1-stored block names it.
+    expected.setdefault("metrics_table", db.metrics_table_name)
     return sorted(
         key
         for key, value in db_config.items()
