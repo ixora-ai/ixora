@@ -210,7 +210,26 @@ With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in ag
 
 They run on the platform default model and follow a change of it. `ixora agents set-model` does not apply to them.
 
-An IBM i agent can be a Task or Routine executor only with every profile slot bound (`ixora agents bind`): Company runs are scheduled runs and never use a default connection.
+An IBM i agent can be a Task or Routine executor only with every profile slot bound (`ixora agents bind`): Company runs are scheduled runs and never use a default connection. In a member's Routine or Task run, each binding must also be on a connection that member owns; an admin's runs use any binding ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+
+## Company tools
+
+With `IXORA_COMPANY` on, every manifest agent gets `IxoraCompanyTools` (`app/company_tools.py`) when it loads (`app/_agent_load.py`), unless its manifest says `company: false`. Code-defined agents do not get it.
+
+| Tool | What it does |
+|---|---|
+| `list_company_products`, `get_company_product` | Read Products |
+| `list_company_projects`, `list_company_tasks` | Read proposed and active Projects, and Tasks by status |
+| `propose_company_project` | Create a Project in `proposed`, for a person to approve |
+| `propose_company_task` | Create a Task in a Project's Backlog, for a person to accept |
+
+- **No other writes.** The agent cannot accept, approve, transition, edit or delete a Company record.
+- **Authority.** Each tool calls agno's `CompanyTools` under the run's authority, so the caller needs the scope (`projects:write`, `tasks:write`; the member role holds both). The record's owner is the run's person: the chatting caller, the Routine's owner or the Task's starter.
+- **Product pin.** In a Routine or Task run, every tool is limited to that run's Product. In a chat or a plain schedule's run, the tools reach every Product.
+- **Asking first.** The toolkit's instructions tell the agent to ask the person before proposing in a chat, and to propose without asking in an unattended run.
+- **Routine runs.** agno refuses `propose_company_task` in a Routine run (it accepts only a proposal backed by a Source). A Routine run proposes a Project, which agno does not create twice under one name.
+- **Task result.** The agent's final reply in a Task run is saved as the Task's result. There is no tool for it.
+- **Bindings.** The tools make no IBM i call and are not part of the surface a binding covers.
 
 ## Agents in the tree that are not deployed
 

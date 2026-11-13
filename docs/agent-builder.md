@@ -78,6 +78,7 @@ tools:
 skills: [ibmi, {name: ops-runbook, version: 3}, {name: ibmi-shop, scope: instance}, {path: ./skills/my-skill}]
 knowledge: User Documents                   # knowledge base display name
 learning: true                              # the shared learning machine
+company: false                              # leave the Company tools off (default: on)
 options: { num_history_runs: 3 }            # raw agno Agent fields under agno's names
 metadata: { team: ops }
 ```
@@ -96,6 +97,7 @@ Rules:
 - **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `owner/name` or `{name, owner}` names another member's personal skill (every member can read every skill); `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
 - **`knowledge`** is a display name from `ixora knowledge bases`. An unknown name is a 400 that lists the available ones. See [knowledge.md](knowledge.md).
 - **`options`** refuses keys that have a top-level field of their own (`name`, `description`, `instructions`, `model`, `knowledge`, `metadata`), the learning keys (`learning`, `learning_name`, `enable_learning`), the keys the compiler sets (`tools`, `dependencies`, `db`, `ixora_definition`), and the keys no stored agent carries (`filesystem`, `offload_tool_results`, `save_response_to_file`). With `learning: true`, it also refuses `enable_agentic_memory` and `update_memory_on_run`.
+- **`company`** defaults to `true`: the agent loads with the Company tools while `IXORA_COMPANY` is on (read Products, Projects and Tasks; propose a Project or a Task). `company: false` leaves them off. Changing it is a surface change in `agents diff`. See [agents.md](agents.md#company-tools).
 - **`metadata.ixora`** is reserved for the apply stamp.
 
 ## What apply stores

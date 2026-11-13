@@ -82,7 +82,7 @@ per person.
   new database and records the version in `ixora.role_templates`. A later
   template version adds only the scopes it adds; an admin's removals stay.
   Each role the boot creates or widens logs one INFO line:
-  `Role member: applied template version 2, added <scopes>`. A boot that
+  `Role member: applied template version 3, added <scopes>`. A boot that
   changes no role logs none.
 
 The shipped roles:
@@ -103,9 +103,12 @@ The shipped roles:
   - `connections:read`, `connections:write`, `connections:delete`,
     `connections:run` (exploration);
   - skills and toolkits: read, write, delete;
-  - Company OS, read only (template version 2): `company:read`,
-    `products:read`, `sources:read`, `routines:read`, `projects:read`,
-    `tasks:read`, `wiki:read`, `decisions:read`.
+  - Company OS: `company:read`, `products:read`, `sources:read`,
+    `routines:read`, `projects:read`, `tasks:read`, `wiki:read`,
+    `decisions:read` (template version 2); `:write` and `:delete` on
+    `products`, `sources`, `routines`, `projects` and `tasks`, and
+    `wiki:write` (template version 3). A member changes only the Company
+    records they own ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
 
 Members do not hold:
 
