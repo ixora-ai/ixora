@@ -146,6 +146,7 @@ def test_token_mode_wires_agnos_auth_outside_ixoras(
         "CallerMiddleware",
         "DefinitionGuardMiddleware",
         "RunGuardMiddleware",
+        "ContinueClaimMiddleware",
         "GZipMiddleware",
     ]
     auth = next(
