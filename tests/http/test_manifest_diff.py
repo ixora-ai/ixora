@@ -104,6 +104,15 @@ def test_toolsets_and_default_slot_are_surface(base) -> None:
     assert summaries(new, old)[1] == ("surface", "− toolset daily_health")
 
 
+def test_turning_the_company_tools_off_is_surface(base) -> None:
+    old = definition(base)
+    base["manifest"]["company"] = False
+    new = definition(base)
+    assert summaries(old, new) == [("surface", "company True → False")]
+    assert summaries(new, old) == [("surface", "company False → True")]
+    assert authority_slots(old, new) == set()
+
+
 def test_removed_tool_is_surface(base) -> None:
     old = definition(base)
     base["manifest"]["tools"]["ibmi_files"] = ["tools/holds.yaml"]

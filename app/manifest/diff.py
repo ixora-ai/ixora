@@ -7,7 +7,7 @@
 - ``surface`` — what the agent can call: a tool added, removed, or moved to
   another slot, its parameters or ``readOnly``, the toolsets, the default slot,
   a toolkit added or removed, resolved to another scope, or its filters
-  changed. Needs review.
+  changed, the Company tools turned on or off (``company``). Needs review.
 - ``authority`` — a profile added or removed, a ``requires`` entry added or
   removed. Needs a grant on each bound connection.
 
@@ -139,6 +139,10 @@ def _tools(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[Change]:
     old_sets, new_sets = before.get("toolsets", []), after.get("toolsets", [])
     out += [_change("surface", f"+ toolset {s}") for s in new_sets if s not in old_sets]
     out += [_change("surface", f"− toolset {s}") for s in old_sets if s not in new_sets]
+    # A definition carries ``company`` only as the opt-out (``false``).
+    was, now = old.get("company", True), new.get("company", True)
+    if was != now:
+        out.append(_change("surface", f"company {was} → {now}"))
 
     old_kits = {t["name"]: t for t in before.get("toolkits") or []}
     new_kits = {t["name"]: t for t in after.get("toolkits") or []}

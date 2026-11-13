@@ -250,6 +250,13 @@ class AgentManifest(_Strict):
     learning: bool | None = Field(
         default=None, description="`true` wires the shared learning machine."
     )
+    company: bool = Field(
+        default=True,
+        description=(
+            "Company tools: read Products, Projects and Tasks and propose a "
+            "Project or Task. false leaves them off."
+        ),
+    )
     options: dict[str, Any] = Field(
         default_factory=dict,
         description=(

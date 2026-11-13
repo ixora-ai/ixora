@@ -182,6 +182,19 @@ def test_digest_ignores_spelling_out_the_only_slot() -> None:
     assert compile_(body).digest == implicit.digest
 
 
+def test_company_is_on_by_default_and_false_is_stored_for_the_load() -> None:
+    """The load hook attaches the Company tools unless ``dependencies``
+    says ``company: false``; the definition carries only the opt-out, so a
+    manifest that keeps the tools has the digest it had before the field."""
+    on, off = compile_manifest(), compile_manifest(company=False)
+
+    assert "company" not in on.definition
+    assert "company" not in on.config["dependencies"]
+    assert off.definition["company"] is False
+    assert off.config["dependencies"]["company"] is False
+    assert on.digest != off.digest
+
+
 def test_digest_follows_the_definition() -> None:
     body = load_bundle(ORDER_HOLDS_DIR)
     before = compile_(body).digest
