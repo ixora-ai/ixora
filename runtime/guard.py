@@ -196,7 +196,8 @@ def _run_refusal(
     kind: str, component_id: str, principal: Principal | None, request: Request
 ) -> ApiError | None:
     if _scheduled(principal):
-        return _bindings_required(kind, component_id, "Scheduled run refused")
+        # Schedules, Routines and Company Task starts all arrive here.
+        return _bindings_required(kind, component_id, "Run refused")
     if kind != "agents":
         return None
     try:
@@ -327,7 +328,8 @@ def _bindings_required(
         409,
         "bindings_required",
         f"{lead}: {component_id} has {profiles_phrase(unbound)}, and scheduled "
-        f"runs use bindings only, never a default connection. Run: {command}",
+        "and Company runs use bindings only, never a default connection. "
+        f"Run: {command}",
         unbound=unbound,
         bind_command=command,
     )

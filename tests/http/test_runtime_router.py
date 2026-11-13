@@ -1540,8 +1540,9 @@ def test_scheduled_runs_need_every_slot_bound(
     assert resp.status_code == 409
     assert resp.json() == {
         "detail": (
-            "Scheduled run refused: order-holds has 1 profile unbound (release), "
-            "and scheduled runs use bindings only, never a default connection. "
+            "Run refused: order-holds has 1 profile unbound (release), and "
+            "scheduled and Company runs use bindings only, never a default "
+            "connection. "
             "Run: ixora agents bind order-holds release=<connection>"
         ),
         "error_id": "bindings_required",
@@ -1721,8 +1722,8 @@ def test_scheduling_an_unbound_agent_is_refused(
     assert resp.json() == {
         "detail": (
             "Cannot schedule: order-holds has 2 profiles unbound (inspect, "
-            "release), and scheduled runs use bindings only, never a default "
-            f"connection. Run: {BIND_BOTH}"
+            "release), and scheduled and Company runs use bindings only, never "
+            f"a default connection. Run: {BIND_BOTH}"
         ),
         "error_id": "bindings_required",
         "unbound": ["inspect", "release"],
@@ -1886,8 +1887,9 @@ def test_team_and_workflow_schedules_check_the_agents_they_run(
     assert resp.json() == {
         "detail": (
             "Cannot schedule: ops-team has 2 profiles unbound (ibmi-agent/default, "
-            "order-holds/release), and scheduled runs use bindings only, never a "
-            "default connection. Run: ixora agents bind ibmi-agent <connection> "
+            "order-holds/release), and scheduled and Company runs use bindings "
+            "only, never a default connection. Run: ixora agents bind ibmi-agent "
+            "<connection> "
             "&& ixora agents bind order-holds release=<connection>"
         ),
         "error_id": "bindings_required",
