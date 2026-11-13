@@ -183,7 +183,7 @@ def test_a_pre_roles_database_boots_into_the_same_roles(
             .all()
         ) == {
             "admin": 1,
-            "member": 2,
+            "member": TEMPLATES["member"].version,
         }
 
     service = PrincipalService(pre_roles)

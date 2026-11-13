@@ -334,10 +334,10 @@ def test_setup_creates_a_routine_on_mini_agent(served: SimpleNamespace) -> None:
         ],
     }
 
-    refused = client.post("/company/setup", json=body, headers=devuser)
-    assert refused.status_code == 403, refused.text
-    created = client.post("/company/setup", json=body, headers=served.admin)
+    # A member holds the Company write scopes and owns what they set up.
+    created = client.post("/company/setup", json=body, headers=devuser)
     assert created.status_code == 201, created.text
+    assert created.json()["user_id"] == "devuser"
 
     routines = client.get("/company/routines", headers=devuser)
     assert routines.status_code == 200, routines.text
