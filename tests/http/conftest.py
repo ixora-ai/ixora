@@ -172,11 +172,12 @@ def roles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Authoriza
     roles: :func:`auth.roles.role_store`, its audit sink, and the database
     ``app.factory.authorization`` (and AgentOS, in ``build``) use."""
     import app.factory as factory
+    import app.run_claims
     import auth.audit
     import auth.roles
 
     db = SqliteDb(db_file=str(tmp_path / "agno.db"))
-    for module in (auth.roles, auth.audit, factory):
+    for module in (auth.roles, auth.audit, factory, app.run_claims):
         monkeypatch.setattr(module, "get_postgres_db", lambda: db)
     auth.roles.role_store.cache_clear()
     auth.audit.audit_sink.cache_clear()
@@ -322,6 +323,7 @@ def build(
     from app.manifest.guard import DefinitionGuardMiddleware
     from app.models_router import install_models_routes
     from app.packs import Deployment
+    from app.run_claims import ContinueClaimMiddleware
     from auth.caller import CallerMiddleware
     from runtime.guard import RunGuardMiddleware
 
@@ -339,6 +341,7 @@ def build(
         deployment = Deployment(list(agents), list(teams), [], [], {}, [])
         monkeypatch.setattr(factory, "load_deployment", lambda path: deployment)
         base = factory.ixora_base_app()
+        base.add_middleware(ContinueClaimMiddleware)
         base.add_middleware(RunGuardMiddleware)
         base.add_middleware(DefinitionGuardMiddleware)
         base.add_middleware(CallerMiddleware)

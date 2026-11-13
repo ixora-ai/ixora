@@ -40,6 +40,9 @@ The child is approved or rejected only when every check passes:
   started.
 - The run is paused on confirmations only: input, feedback and external
   execution pauses, and a call waiting for an admin approval, are refused.
+- No other continue of the run is executing: the run is claimed
+  (:class:`app.run_claims.RunClaim`) before it is read and until its continue
+  ends, so two approvals that arrive together run its calls once.
 - Approval only: ``calls`` equals the run's pending calls (tool names and
   arguments, in any order). On a mismatch nothing is continued, and the error
   lists the pending calls. What runs is the stored call, confirmed, never the
@@ -61,6 +64,8 @@ import asyncio
 import inspect
 import json
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from agno.agent import Agent
@@ -72,6 +77,8 @@ from agno.run.requirement import RunRequirement
 from agno.team import Team
 from agno.tools import tool
 from agno.tools.studio_runner import StudioRunnerTools
+
+from app.run_claims import RunClaim, RunClaimed
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +170,7 @@ def _runner(team: Any) -> StudioRunnerTools:
     raise Refused("Ixora Assistant has no runner tools to resolve the run with.")
 
 
+@asynccontextmanager
 async def _paused_child(
     run_id: str,
     session_id: str,
@@ -170,9 +178,10 @@ async def _paused_child(
     component_id: str,
     run_context: RunContext | None,
     team: Any,
-) -> tuple[Any, Any, list[Any]]:
-    """The component, its stored paused run and the run's pending
-    confirmations, once every check in the module docs passes."""
+) -> AsyncIterator[tuple[Any, list[Any]]]:
+    """The component and its paused run's pending confirmations, once every
+    check in the module docs passes, with the run claimed
+    (:class:`app.run_claims.RunClaim`) until the block ends."""
     kind = _KINDS.get(component_type)
     if kind is None:
         raise Refused(
@@ -209,10 +218,19 @@ async def _paused_child(
         )
     except session_service.RunOwnershipError:
         raise Refused(_NOT_HERE) from None
-    stored = await component.aget_run_output(
-        run_id=run_id, session_id=session_id, user_id=user_id
-    )
-    return component, stored, pending_confirmations(stored)
+    claim = RunClaim(run_id)
+    try:
+        await claim.acquire()
+    except RunClaimed as exc:
+        raise Refused(str(exc)) from None
+    try:
+        # Read under the claim: a continue that held it before has finished.
+        stored = await component.aget_run_output(
+            run_id=run_id, session_id=session_id, user_id=user_id
+        )
+        yield component, pending_confirmations(stored)
+    finally:
+        await claim.release()
 
 
 async def _continue(
@@ -273,17 +291,17 @@ async def continue_paused_run(
             "outcome", which says what ran.
     """
     try:
-        component, _, requirements = await _paused_child(
+        async with _paused_child(
             run_id, session_id, component_type, component_id, run_context, team
-        )
-        require_same_calls(requirements, calls)
+        ) as (component, requirements):
+            require_same_calls(requirements, calls)
+            for requirement in requirements:
+                requirement.confirm()
+            return await _continue(
+                component, component_type, run_id, session_id, run_context, requirements
+            )
     except (Refused, PermissionError) as exc:
         return json.dumps({"error": str(exc)})
-    for requirement in requirements:
-        requirement.confirm()
-    return await _continue(
-        component, component_type, run_id, session_id, run_context, requirements
-    )
 
 
 def rejects(requirement: Any) -> bool:
@@ -387,36 +405,38 @@ async def _reject_child(
     ``continue_paused_run`` call's arguments) names, with ``note``, and
     continue it. Returns its runner result or ``{"error": ...}``."""
     try:
-        component, _, requirements = await _paused_child(
+        async with _paused_child(
             args.get("run_id") or "",
             args.get("session_id") or "",
             args.get("component_type") or "",
             args.get("component_id") or "",
             run_context,
             team,
-        )
+        ) as (component, requirements):
+            for requirement in requirements:
+                requirement.reject(note)
+                if note is not None:
+                    # agno gives the child's model the tool execution's note as
+                    # the call's result; the requirement keeps the person's note.
+                    requirement.tool_execution.confirmation_note = rejected_call_note(
+                        note
+                    )
+            result: dict[str, Any] = json.loads(
+                await _continue(
+                    component,
+                    args["component_type"],
+                    args["run_id"],
+                    args["session_id"],
+                    run_context,
+                    requirements,
+                )
+            )
+            return result
     except (Refused, PermissionError) as exc:
         return {"error": str(exc)}
     except Exception as exc:
         logger.exception("Failed to resolve run %s to reject it", args.get("run_id"))
         return {"error": str(exc) or type(exc).__name__}
-    for requirement in requirements:
-        requirement.reject(note)
-        if note is not None:
-            # agno gives the child's model the tool execution's note as the
-            # call's result; the requirement keeps the person's note as is.
-            requirement.tool_execution.confirmation_note = rejected_call_note(note)
-    result: dict[str, Any] = json.loads(
-        await _continue(
-            component,
-            args["component_type"],
-            args["run_id"],
-            args["session_id"],
-            run_context,
-            requirements,
-        )
-    )
-    return result
 
 
 async def _reject_children(

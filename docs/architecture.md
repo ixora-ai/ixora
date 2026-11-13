@@ -226,6 +226,22 @@ Each AgentOS instance serves MCP over streamable HTTP at `<mount>/mcp` (`app/fac
 - **Logs.** A tool call refused for a missing scope logs one WARNING line, `Error calling tool '<name>': Insufficient permissions. Required scope(s): …` (a log filter in `app/factory.py`). Any other tool error logs fastmcp's ERROR line with its traceback.
 - **Clients.** `ixora mcp add <client> --role <role>` mints a role-bound service account and prints the client's configuration ([auth/operations.md](auth/operations.md#connect-an-mcp-client)).
 
+### Continuing a paused run
+
+agno continues a paused run without claiming it, so two continues of one run that arrive together would both run its confirmed calls. `app/run_claims.py` claims the run for the duration of each continue: a Postgres advisory lock keyed on the run id (`pg_try_advisory_lock`), which holds across API processes and ends with the database session that holds it.
+
+| Door | Who claims | Second continue gets |
+|---|---|---|
+| `POST /agents/{id}/runs/{run_id}/continue`, `/teams/...` (streamed, non-streamed, background) | `ContinueClaimMiddleware` | `409 run_continue_in_progress` |
+| MCP `continue_run` (agent or team run) | `ContinueClaimMiddleware` | a tool error, `run_continue_in_progress: …` |
+| Ixora Assistant's `continue_paused_run`, approved or rejected | `app/assistant_approvals.py` | an `error` in the tool result |
+| A run that rode the durable queue | agno: the continue moves its ticket from paused to queued in one conditional write, and agno refuses the other doors while the ticket is open | agno's `409` (or the queued continue, for a second `background=true`) |
+
+- The middleware claims a run only when the caller may read it (they own it, or they are unscoped); otherwise agno answers, so a refusal tells nothing about another caller's run.
+- A continue that answers requirements of a run stored as `PENDING` or `RUNNING` gets `409 run_running`. A background continue keeps running after its client leaves, while its claim ends with the request.
+- The claim ends when the continue ends, including one that fails, so the run can be continued again. A later repeat of a finished continue runs nothing: agno does not run a call that already has a result.
+- Not covered: workflow runs; the A2A interface's continue (`A2A_INTERFACE`, off by default); and a continue whose process dies after its calls ran but before the run was saved (the run still reads PAUSED).
+
 ## Entry points
 
 | Entry point | Purpose |
