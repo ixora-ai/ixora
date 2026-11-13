@@ -517,9 +517,11 @@ caller middleware checks a schedule owner against them. `DELETE
   calls, and what runs is the stored call, so the prompt shows what runs. The
   paused run continues inside Ixora Assistant's tool call, as the same caller:
   each IBM i call resolves its connection as it would for that caller's own
-  run (`runtime/resolve.py`), in a request or in the queue worker. Only a
-  person's approval of `continue_paused_run` continues a paused run; a
-  scheduled or queued run that pauses waits for one.
+  run (`runtime/resolve.py`), in a request or in the queue worker. A pending
+  call runs only after a person approves `continue_paused_run`; a scheduled
+  or queued run that pauses waits for one. `reject_paused_run` needs no
+  approval: it resumes the run with those calls rejected, and none of them
+  runs.
 - **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
   one `notes/` folder for everyone who chats with it. Anyone who can run it,
   members included, can read, write and delete files there (`wiki/` and
