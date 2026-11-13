@@ -483,8 +483,8 @@ Company runs take the same path:
   `superagent`), then calls the executor's run route in-process as the
   Task's owner. The run guard treats it as a scheduled run: an IBM i executor with an unbound profile slot is
   refused with `409 bindings_required`, and Company runs never use a default
-  connection. A member's Company run also needs each binding to be on a
-  connection the member owns ([below](#company-os-and-ixora-assistant)). Creating a Routine (`POST /company/routines`,
+  connection. A Company run uses the agent's bindings, whoever owns the
+  bound connection ([below](#company-os-and-ixora-assistant)). Creating a Routine (`POST /company/routines`,
   `POST /company/setup`) does not check bindings; an unbound executor fails
   at each fire.
 
@@ -513,8 +513,7 @@ caller middleware checks a schedule owner against them. `DELETE
   the `admin` role holds: every other role, a custom role with Company
   `:write` or `:delete` scopes included, follows the member rows below. The
   scope lets it call the route; the owner check still limits it to its own
-  records, keeps it off the company wiki, and keeps its Company runs on its
-  own connections.
+  records and keeps it off the company wiki.
 
   | Action | A member may when |
   |---|---|
@@ -541,13 +540,11 @@ caller middleware checks a schedule owner against them. `DELETE
     starts only their own Tasks, so what a member starts runs as that member.
   - Automatic acceptance acts as the person who granted it, with their
     stored role: a member's grant accepts only Tasks the member owns.
-- **A member's Company run uses only their own connections.** In a Routine or
-  Task run for a person who is not an admin, an IBM i call runs only on a
-  binding whose connection that person owns (`runtime/resolve.py`). The run
-  route refuses an agent whose bound slot sits on someone else's connection
-  with `403 connection_not_owned`, and a nested run's tool call is refused
-  with the same message. An unbound slot is still `409 bindings_required`. An
-  admin's Company runs, and plain schedules, use any binding.
+- **A Company run uses the agent's bindings.** A Routine or Task run, a
+  member's included, runs each IBM i call on the binding in force, whoever
+  owns the bound connection (`runtime/resolve.py`). It is the same binding
+  the member reaches by running the agent directly, and the same one a plain
+  schedule uses. An unbound slot is `409 bindings_required`.
 - **Ixora Assistant** (team `superagent`) is open to every caller with
   `teams:run`, members included. Its Company tools and Platform Builder act
   under the chatting caller's scopes and the owner checks: a member creates a
