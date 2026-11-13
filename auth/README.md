@@ -93,8 +93,9 @@ The shipped roles:
     `components:delete`: they apply agents and archive them. The handlers keep
     changes (apply, rollback, model, approval mode, bindings, archive) to the
     agent's owner or an admin; code-defined and unowned agents are
-    admin-only. An owner who sets their agent's approval mode to `bypass`
-    removes the confirmation pause for everyone who runs it;
+    admin-only. An owner's `bypass` approval mode removes the confirmation
+    pause from the owner's own runs only; an admin's applies to everyone who
+    runs the agent;
   - their own sessions, memories and schedules (read, write, delete) and
     approvals (read, write);
   - read on traces and metrics;

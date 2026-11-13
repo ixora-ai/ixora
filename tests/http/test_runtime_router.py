@@ -2073,3 +2073,55 @@ def test_the_default_approval_mode_is_a_known_mode(
     _call_as(client, callers, ADMIN)
     resp = client.put("/approval-mode", json=body)
     assert resp.status_code == 422
+
+
+def test_approval_mode_of_a_team_is_404(
+    client: TestClient, agents: dict[str, Any], approval_modes: FakeApprovals
+) -> None:
+    """The mode applies to agents; a team leader's tools are not covered."""
+    agents["ops-team"] = [
+        CodeComponent(
+            obj=Team(id="ops-team", members=[]), default_model=None, carries_ibmi=False
+        )
+    ]
+    resp = client.put("/agents/ops-team/approval-mode", json={"mode": "bypass"})
+    assert (resp.status_code, resp.json()["error_id"]) == (404, "agent_not_found")
+    assert approval_modes.modes == {}
+
+
+def test_an_owners_bypass_applies_to_the_owners_runs_only(
+    client: TestClient,
+    callers: Callers,
+    listed: None,
+    approval_modes: FakeApprovals,
+) -> None:
+    """An owner who is not an admin cannot remove the pause from another
+    person's runs; an admin's setting applies to everyone."""
+    _call_as(client, callers, ADAM, ["components:write"])
+    resp = client.put("/agents/order-holds/approval-mode", json={"mode": "bypass"})
+    assert resp.json() == {"mode": "bypass", "rule": "override"}
+    assert approval_modes.only_for == {"order-holds": "adam"}
+    assert client.get("/agents/order-holds/runtime").json()["approval"] == {
+        "mode": "bypass",
+        "rule": "override",
+    }
+
+    _call_as(client, callers, EVE)
+    assert client.get("/agents/order-holds/runtime").json()["approval"] == {
+        "mode": "confirm",
+        "rule": "default",
+    }
+
+    # The owner's confirm applies to everyone.
+    _call_as(client, callers, ADAM, ["components:write"])
+    client.put("/agents/order-holds/approval-mode", json={"mode": "confirm"})
+    assert approval_modes.only_for == {}
+
+    _call_as(client, callers, ADMIN)
+    client.put("/agents/order-holds/approval-mode", json={"mode": "bypass"})
+    assert approval_modes.only_for == {}
+    _call_as(client, callers, EVE)
+    assert client.get("/agents/order-holds/runtime").json()["approval"] == {
+        "mode": "bypass",
+        "rule": "override",
+    }

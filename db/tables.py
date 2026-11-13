@@ -363,6 +363,9 @@ agent_wiring = Table(
     Column("approval_mode", Text),
     Column("approval_set_by", ForeignKey(principals.c.id)),
     Column("approval_set_at", DateTime(timezone=True)),
+    # The run user id a bypass set by the agent's owner (not an admin)
+    # applies to; NULL when an admin set the mode (it applies to every run).
+    Column("approval_for", Text),
 )
 
 model_providers = Table(

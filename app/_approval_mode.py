@@ -15,22 +15,30 @@ or ``run_team``, MCP, and the chat TUI.
 After the original returns, for an agent Ixora knows (a code-defined agent,
 :func:`runtime.agents.code_components`, or a stored one, which
 ``app._agent_load`` stamps with :data:`runtime.agents.SURFACE_KEY`), the mode
-is read with :func:`runtime.approvals.effective_mode`. Under ``bypass``, each
-returned ``Function`` with ``requires_confirmation`` and no ``approval_type``
-gets ``requires_confirmation = False``: it is this run's copy, so the shared
-toolkit, other agents that share it, and later runs are unchanged. The run
-records it in ``run_response.metadata["ixora_approval"]`` (``mode``,
-``rule``, and the ``tools`` cleared) and in one ``approval.bypass`` log line.
-Under ``confirm`` that key is removed, so a caller cannot supply it. A failed
-read is logged and treated as ``confirm``.
+is read with :func:`runtime.approvals.effective_mode` for the run's
+``user_id``. Under ``bypass``, each returned ``Function`` with
+``requires_confirmation`` and no ``approval_type`` gets
+``requires_confirmation = False`` and a tool hook that logs one
+``approval.bypass.call`` line per call: it is this run's copy, so the shared
+toolkit, other agents that share it, and later runs are unchanged. A
+``Function`` that is the shared one (agno stopped copying) is skipped and
+logged as an error. The run records it in
+``run_response.metadata["ixora_approval"]`` (``mode`` of the latest segment,
+``rule``, and the ``tools`` cleared in any segment) and in one
+``approval.bypass`` log line. A new run drops a marker a caller supplied; a
+continue keeps the one an earlier segment wrote. A failed read is logged and
+treated as ``confirm``.
 
 Unchanged under ``bypass``: user-input and external-execution pauses,
 admin-required approvals (agno's ``@approval``, which sets
-``approval_type``), the IBM i toolkit's own gates (the read-only SQL gate,
-``cl_read_only``, describe-before-run, toolset scope), the caller's
-connection and its authority, agents agno itself builds (Platform Builder,
-Mini Agent), and every team's own tools, Ixora Assistant's
-``continue_paused_run`` among them: the team seam is not patched.
+``approval_type``), the IBM i toolkit's describe-before-run and toolset
+scope, the caller's connection and its authority, agents agno itself builds
+(Platform Builder, Mini Agent), and every team's own tools, Ixora
+Assistant's ``continue_paused_run`` among them: the team seam is not
+patched. The statement gate on ``validate_and_run_sql`` follows the
+connection's access, so on ``read call`` a CALL (``QSYS2.QCMDEXC`` included)
+and on ``all`` any statement runs with no person seeing it
+(``docs/agents.md``).
 
 This is a private agno seam, so :func:`_check_seam` stops the boot when
 ``determine_tools_for_model`` loses the parameters this patch reads, or
@@ -96,17 +104,60 @@ def _eligible(agent: Any) -> bool:
     return isinstance(dependencies, dict) and SURFACE_KEY in dependencies
 
 
+def _shared_functions(agent: Any) -> set[int]:
+    """The ids of the ``Function`` objects the agent's toolkits and tools
+    hold, shared by every run and every agent that uses them."""
+    from agno.tools.function import Function
+    from agno.tools.toolkit import Toolkit
+
+    shared: set[int] = set()
+    tools = agent.tools if isinstance(agent.tools, list) else []
+    for item in tools:
+        if isinstance(item, Toolkit):
+            shared.update(id(f) for f in item.functions.values())
+            shared.update(id(f) for f in item.async_functions.values())
+        elif isinstance(item, Function):
+            shared.add(id(item))
+    return shared
+
+
+def _call_logger(agent_id: str, run_response: Any) -> Any:
+    """A tool hook that logs one ``approval.bypass.call`` line per call of a
+    tool whose confirmation this run removed. A call a person confirmed
+    before a continue (still without its result) is not logged."""
+
+    def log_bypassed_call(
+        function_name: str, function_call: Any, arguments: dict[str, Any]
+    ) -> Any:
+        confirmed = any(
+            t.tool_name == function_name and t.confirmed is True and t.result is None
+            for t in getattr(run_response, "tools", None) or []
+        )
+        if not confirmed:
+            logger.info(
+                "approval.bypass.call agent=%s run=%s user=%s tool=%s",
+                agent_id,
+                getattr(run_response, "run_id", None),
+                getattr(run_response, "user_id", None),
+                function_name,
+            )
+        return function_call(**arguments)
+
+    return log_bypassed_call
+
+
 def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
     """Clear plain confirmations on this run's tools when the agent's mode is
-    ``bypass``, and record it on the run."""
+    ``bypass`` for the run's user, and record it on the run."""
     from agno.tools.function import Function
 
     from runtime.approvals import effective_mode
 
     if not _eligible(agent):
         return
+    user_id = getattr(run_response, "user_id", None)
     try:
-        mode, rule = effective_mode(agent.id)
+        mode, rule = effective_mode(agent.id, user_id)
     except Exception:  # noqa: BLE001 — fail closed: the tools keep pausing
         logger.exception(
             "Could not read the approval mode of agent %r; it runs confirm", agent.id
@@ -114,28 +165,58 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
         mode, rule = "confirm", "default"
     # A new dict: the run's metadata may be the run context's own.
     metadata = dict(getattr(run_response, "metadata", None) or {})
-    supplied = metadata.pop(METADATA_KEY, None) is not None
+    # A continue (the run already has tool calls) keeps the marker an earlier
+    # segment of the run wrote; a new run drops one a caller supplied.
+    if getattr(run_response, "tools", None):
+        earlier = metadata.get(METADATA_KEY)
+        supplied = False
+    else:
+        earlier = None
+        supplied = metadata.pop(METADATA_KEY, None) is not None
+    earlier_tools = (
+        [t for t in earlier.get("tools") or [] if isinstance(t, str)]
+        if isinstance(earlier, dict)
+        else []
+    )
     if mode == "bypass":
+        shared = _shared_functions(agent)
+        hook = _call_logger(agent.id, run_response)
         cleared = []
         for function in functions:
-            if (
+            if not (
                 isinstance(function, Function)
                 and function.requires_confirmation
                 and function.approval_type is None
                 and not function.requires_user_input
                 and not function.external_execution
             ):
-                function.requires_confirmation = False
-                cleared.append(function.name)
-        metadata[METADATA_KEY] = {"mode": mode, "rule": rule, "tools": cleared}
+                continue
+            if id(function) in shared:
+                # agno handed out the shared Function, not a per-run copy:
+                # clearing it would bypass every agent and later run.
+                logger.error(
+                    "approval.bypass skipped: tool %r of agent %r is not a "
+                    "per-run copy; it keeps its confirmation",
+                    function.name,
+                    agent.id,
+                )
+                continue
+            function.requires_confirmation = False
+            function.tool_hooks = [hook, *(function.tool_hooks or [])]
+            cleared.append(function.name)
+        tools = earlier_tools + [n for n in cleared if n not in earlier_tools]
+        metadata[METADATA_KEY] = {"mode": mode, "rule": rule, "tools": tools}
         if cleared:
             logger.info(
                 "approval.bypass agent=%s run=%s user=%s tools=%s",
                 agent.id,
                 getattr(run_response, "run_id", None),
-                getattr(run_response, "user_id", None),
+                user_id,
                 ",".join(cleared),
             )
+    elif isinstance(earlier, dict):
+        # Calls of an earlier segment ran under bypass: keep their tools.
+        metadata[METADATA_KEY] = {"mode": mode, "rule": rule, "tools": earlier_tools}
     elif not supplied:
         return
     if run_response is not None:

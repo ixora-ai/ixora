@@ -9,7 +9,10 @@ clear (``{"model": null}``) its default model (:func:`runtime.agents.
 require_owner`): a code-defined agent's is admin-only. The same rule holds
 for an agent's approval mode (``{"mode": "bypass"}``, ``{"mode": null}``
 clears it), which, unlike the model, every stored agent accepts (Studio ones
-too): it is wiring, not definition. The instance default approval mode
+too): it is wiring, not definition. A team id is ``agent_not_found``. A
+``bypass`` an owner sets (not an admin) applies to the owner's own runs only
+(:mod:`runtime.approvals`), and each view shows the mode the caller's runs
+get. The instance default approval mode
 (``GET``/``PUT``/``DELETE /approval-mode``) is read with ``config:read`` and
 changed with ``config:write`` (``auth/scopes.py``), as the default model
 (:mod:`runtime.approvals`).
@@ -45,6 +48,7 @@ from typing import Any, Literal
 
 from agno.exceptions import ComponentRehydrationError
 from agno.os.middleware.user_scope import get_scoped_user_id
+from agno.team import Team
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -267,6 +271,11 @@ class RuntimeView(BaseModel):
 
 def _agent_not_found(agent_id: str) -> ApiError:
     return ApiError(404, "agent_not_found", f"Agent '{agent_id}' not found")
+
+
+def _run_user_id(principal: Principal) -> str:
+    """agno's ``user_id`` on the caller's runs."""
+    return principal.via or principal.name
 
 
 def _definition(agent_id: str, scoped_user_id: str | None) -> Definition:
@@ -502,6 +511,12 @@ def put_approval_mode(
     instance default applies; returns the mode the agent now runs with."""
     scoped_user_id = get_scoped_user_id(request)
     definition = _definition(agent_id, scoped_user_id)
+    if isinstance(definition, list) and all(
+        isinstance(component.obj, Team) for component in definition
+    ):
+        # A team: the mode applies to agents (each member has its own), and
+        # a team leader's tools are not covered.
+        raise _agent_not_found(agent_id)
     owner = definition.owner if isinstance(definition, StoredAgent) else None
     try:
         require_owner(agent_id, owner, scoped_user_id)
@@ -511,8 +526,11 @@ def put_approval_mode(
     if body.mode is None:
         wiring.clear(principal, agent_id)
     else:
-        wiring.set(principal, agent_id, body.mode)
-    mode, rule = wiring.effective_mode(agent_id)
+        # An owner who is not an admin (``scoped_user_id`` set) removes the
+        # pause from their own runs only.
+        only_for = scoped_user_id if body.mode == "bypass" else None
+        wiring.set(principal, agent_id, body.mode, only_for)
+    mode, rule = wiring.effective_mode(agent_id, _run_user_id(principal))
     return ApprovalInfo(mode=mode, rule=rule)
 
 
@@ -554,7 +572,9 @@ def _runtime_views(
     order: its bindings, models and schedules read once for all of them."""
     wirings = get_bindings_service().for_callers(definitions, principal)
     models = _models(definitions)
-    approvals = approval_modes.get_approval_wiring().modes_of(definitions)
+    approvals = approval_modes.get_approval_wiring().modes_of(
+        definitions, _run_user_id(principal)
+    )
     schedules = _schedules(definitions, scoped_user_id)
     return [
         _runtime_view(

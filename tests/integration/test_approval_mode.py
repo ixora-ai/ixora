@@ -5,6 +5,7 @@ instance default in ``ixora.runtime_settings``, read with no cache.
 - An agent's setting wins over the default; clearing it brings the default
   back. Setting or clearing it keeps the agent's model override, and
   clearing the model override keeps the approval mode.
+- An owner's bypass (``approval_for``) applies to the owner's runs only.
 - An unknown stored value runs ``confirm``.
 - A deleted agent's mode does not pass to a later agent with its id.
 """
@@ -81,6 +82,26 @@ def test_an_agents_mode_wins_over_the_default(
 
     wiring.clear(admin, "order-holds")
     assert wiring.effective_mode("order-holds") == ("bypass", "default")
+    with bound_engine.connect() as db:
+        assert db.execute(select(agent_wiring)).all() == []
+
+
+def test_an_owners_bypass_applies_to_the_owners_runs_only(
+    wiring: ApprovalWiring, admin: Principal, bound_engine: Engine
+) -> None:
+    wiring.set(admin, "order-holds", "bypass", only_for="devuser")
+
+    assert wiring.effective_mode("order-holds", "devuser") == ("bypass", "override")
+    assert wiring.effective_mode("order-holds", "opsuser") == ("confirm", "default")
+    assert wiring.modes_of(["order-holds"]) == {"order-holds": ("confirm", "default")}
+
+    wiring.set(admin, "order-holds", "confirm")
+    assert wiring.effective_mode("order-holds", "opsuser") == ("confirm", "override")
+    with bound_engine.connect() as db:
+        assert db.execute(select(agent_wiring.c.approval_for)).scalar_one() is None
+
+    wiring.set(admin, "order-holds", "bypass", only_for="devuser")
+    wiring.clear(admin, "order-holds")
     with bound_engine.connect() as db:
         assert db.execute(select(agent_wiring)).all() == []
 

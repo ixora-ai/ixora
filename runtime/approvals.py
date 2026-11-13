@@ -4,7 +4,11 @@ approval (``confirm``) or run without pausing (``bypass``).
 An agent's mode resolves in this order:
 
 1. The agent's own setting (``PUT /agents/{id}/approval-mode``), stored in
-   ``ixora.agent_wiring.approval_mode`` (rule ``override``).
+   ``ixora.agent_wiring.approval_mode`` (rule ``override``). A ``bypass`` that
+   the agent's owner set, not an admin, applies only to the owner's own runs
+   (``approval_for`` holds the owner's run user id): the owner cannot remove
+   the pause from another person's runs, which use that person's IBM i
+   profile when the binding allows override. Every other run skips it.
 2. The instance default (``PUT /approval-mode``), stored in
    ``ixora.runtime_settings`` under :data:`APPROVAL_MODE_KEY` (rule
    ``default``).
@@ -87,19 +91,31 @@ class ApprovalWiring:
     def _db(self) -> Engine:
         return self._engine or get_engine()
 
-    def effective_mode(self, agent_id: str) -> EffectiveMode:
-        """The mode the agent runs with now (:meth:`modes_of`)."""
-        return self.modes_of([agent_id])[agent_id]
+    def effective_mode(
+        self, agent_id: str, user_id: str | None = None
+    ) -> EffectiveMode:
+        """The mode the agent runs with now for a run by ``user_id``
+        (:meth:`modes_of`)."""
+        return self.modes_of([agent_id], user_id)[agent_id]
 
-    def modes_of(self, agent_ids: Iterable[str]) -> dict[str, EffectiveMode]:
-        """The mode of each agent, by agent id: its own setting, else the
-        instance default. One connection, two queries, whatever the number."""
+    def modes_of(
+        self, agent_ids: Iterable[str], user_id: str | None = None
+    ) -> dict[str, EffectiveMode]:
+        """The mode of each agent for a run by ``user_id`` (agno's run
+        ``user_id``), by agent id: its own setting, else the instance default.
+        An owner's ``bypass`` (``approval_for`` set) counts only when
+        ``user_id`` is that owner. One connection, two queries, whatever the
+        number."""
         wanted = list(agent_ids)
         with self._db().connect() as db:
             default = _read_default(db).mode
             rows = (
                 db.execute(
-                    select(agent_wiring.c.agent_id, agent_wiring.c.approval_mode).where(
+                    select(
+                        agent_wiring.c.agent_id,
+                        agent_wiring.c.approval_mode,
+                        agent_wiring.c.approval_for,
+                    ).where(
                         agent_wiring.c.agent_id.in_(wanted),
                         agent_wiring.c.approval_mode.is_not(None),
                     )
@@ -107,7 +123,11 @@ class ApprovalWiring:
                 if wanted
                 else []
             )
-        overrides: dict[str, Any] = {agent_id: mode for agent_id, mode in rows}
+        overrides: dict[str, Any] = {
+            agent_id: mode
+            for agent_id, mode, only_for in rows
+            if only_for is None or only_for == user_id
+        }
         return {
             agent_id: (
                 EffectiveMode(_known(overrides[agent_id]), "override")
@@ -117,13 +137,22 @@ class ApprovalWiring:
             for agent_id in wanted
         }
 
-    def set(self, principal: Principal, agent_id: str, mode: ApprovalMode) -> None:
-        """Set the agent's own mode; it applies from the agent's next run."""
+    def set(
+        self,
+        principal: Principal,
+        agent_id: str,
+        mode: ApprovalMode,
+        only_for: str | None = None,
+    ) -> None:
+        """Set the agent's own mode; it applies from the agent's next run.
+        ``only_for`` limits it to runs by that user id (an owner's
+        ``bypass``); ``None`` applies it to every run."""
         upsert = insert(agent_wiring).values(
             agent_id=agent_id,
             approval_mode=mode,
             approval_set_by=principal.id,
             approval_set_at=func.now(),
+            approval_for=only_for,
         )
         with self._db().begin() as db:
             db.execute(
@@ -133,6 +162,7 @@ class ApprovalWiring:
                         "approval_mode": upsert.excluded.approval_mode,
                         "approval_set_by": upsert.excluded.approval_set_by,
                         "approval_set_at": upsert.excluded.approval_set_at,
+                        "approval_for": upsert.excluded.approval_for,
                     },
                 )
             )
@@ -151,7 +181,12 @@ class ApprovalWiring:
                     agent_wiring.c.agent_id == agent_id,
                     agent_wiring.c.approval_mode.is_not(None),
                 )
-                .values(approval_mode=None, approval_set_by=None, approval_set_at=None)
+                .values(
+                    approval_mode=None,
+                    approval_set_by=None,
+                    approval_set_at=None,
+                    approval_for=None,
+                )
             ).rowcount
             db.execute(
                 delete(agent_wiring).where(
@@ -217,6 +252,7 @@ def get_approval_wiring() -> ApprovalWiring:
     return ApprovalWiring()
 
 
-def effective_mode(agent_id: str) -> EffectiveMode:
-    """The mode the agent runs with now, read from the database."""
-    return get_approval_wiring().effective_mode(agent_id)
+def effective_mode(agent_id: str, user_id: str | None = None) -> EffectiveMode:
+    """The mode the agent runs with now for a run by ``user_id``, read from
+    the database."""
+    return get_approval_wiring().effective_mode(agent_id, user_id)

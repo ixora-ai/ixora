@@ -207,29 +207,38 @@ An agent's approval mode decides whether its confirmation-required tools pause t
 | `confirm` (default) | A call to a confirmation-required tool pauses the run until a person approves or rejects it. |
 | `bypass` | Those calls run without pausing. |
 
-The mode applies to code-defined agents and stored agents (manifest and Studio) alike. It resolves in this order:
+The mode applies to code-defined agents and stored agents (manifest and Studio) alike. A team takes no mode: `PUT /agents/{id}/approval-mode` answers `agent_not_found` for a team id. It resolves in this order:
 
-1. The agent's own setting: `ixora agents set-approval <agent_id> bypass` (`PUT /agents/{id}/approval-mode`). An admin sets any agent; the owner of a stored agent sets their own. A code-defined agent's setting is admin-only. `--clear` removes it.
-2. The instance default: `ixora approvals mode bypass` (`PUT /approval-mode`, admins only).
+1. The agent's own setting: `ixora agents set-approval <agent_id> bypass` (`PUT /agents/{id}/approval-mode`). An admin sets any agent; the owner of a stored agent sets their own. A code-defined agent's setting is admin-only. `--clear` removes it. A `bypass` set by an owner who is not an admin applies only to the owner's own runs; anyone else who runs the agent gets the instance default. A `bypass` set by an admin, and any `confirm`, apply to every run.
+2. The instance default: `ixora agents set-approval --default bypass` (`PUT /approval-mode`, admins only).
 3. `confirm`.
 
-The setting is stored in the database (`ixora.agent_wiring.approval_mode`, and `ixora.runtime_settings` key `approval_mode` for the default). It is read when a run starts or continues, so a change applies to the next run in every process, with no restart. `ixora agents get` and `GET /agents/{id}/runtime` show the mode and whether the agent's setting or the instance default chose it (`approval.rule`: `override` or `default`).
+The setting is stored in the database (`ixora.agent_wiring.approval_mode` and `approval_for`, and `ixora.runtime_settings` key `approval_mode` for the default). It is read when a run starts or continues, so a change applies to the next run in every process, with no restart. `ixora agents get`, `ixora status` and `GET /agents/{id}/runtime` show the mode the caller's runs get and whether the agent's setting or the instance default chose it (`approval.rule`: `override` or `default`).
 
-The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. Under `bypass`, a child run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
+The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. Under `bypass`, a child agent run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
+
+To stop Ixora Assistant pausing on SQL, set the instance default, or the mode of the agent it delegates to. Ixora Assistant (`superagent`) is a team and takes no mode. The leader of `ibmi-team` holds the IBM i toolkit itself; its calls still pause under `bypass`.
 
 `bypass` removes plain confirmations only (agno's `requires_confirmation`). It does not change:
 
 - user-input and external-execution pauses, or admin-required approvals (agno's `@approval`);
-- the IBM i toolkit's own gates: the read-only SQL gate on `validate_and_run_sql`, `cl_read_only`, describe-before-run and toolset scope;
+- describe-before-run and toolset scope in the IBM i toolkit;
 - the connection a call runs on and that profile's IBM i authority;
 - the tools of a team leader, Ixora Assistant (`continue_paused_run` and the rest) and Platform Builder.
 
-Under `bypass`, `run_write_tool`, `run_cl` on an agent built with `cl_read_only=False`, and an external MCP tool on a toolkit's `confirm` list also run without a person seeing the call first, including in schedules and Routines.
+Under `bypass`, these calls run without a person seeing them first, including in schedules and Routines:
+
+- `validate_and_run_sql`. Its statement gate follows the connection's access. `read only` allows one SELECT, WITH or VALUES statement. `read call` (the default) also allows CALL, and a CALL can run any procedure, including `QSYS2.QCMDEXC`, which runs any CL command; `cl_read_only` applies to `run_cl` only, not to a CALL through this tool. `all` turns the gate off, so any statement runs, writes included.
+- `run_write_tool`.
+- `run_cl` on an agent built with `cl_read_only=False`.
+- An external MCP tool on a toolkit's `confirm` list.
+
+To keep an agent under `bypass` to reads, bind it to a connection with access `read only`.
 
 Each run under `bypass` records it:
 
-- The run's `metadata.ixora_approval` holds `{"mode": "bypass", "rule": "override" | "default", "tools": [...]}`: the tools whose confirmation was removed for that run. Their calls in the run's `tools` carry no `requires_confirmation` and no `confirmed`. A run under `confirm` has no such key; a caller cannot supply one.
-- The server log has one `approval.bypass agent=<id> run=<run_id> user=<user> tools=<names>` line. Tool arguments are not logged.
+- The run's `metadata.ixora_approval` holds `{"mode": ..., "rule": "override" | "default", "tools": [...]}`. `tools` lists every tool whose confirmation was removed in any segment of the run (a continue reads the mode again and adds to the list); `mode` and `rule` are those of the latest segment. A call to a listed tool ran without confirmation when its entry in the run's `tools` has no `confirmed` value; a call a person approved or rejected has `confirmed` set. A run that never ran under `bypass` has no such key; a caller cannot supply one when a run starts.
+- The server log has one `approval.bypass agent=<id> run=<run_id> user=<user> tools=<names>` line per segment, and one `approval.bypass.call agent=<id> run=<run_id> user=<user> tool=<name>` line per call that ran without confirmation. Tool arguments are not logged.
 - Who changed a setting: `approval_set_by` / `approval_set_at` on the agent's row, `updated_by` / `updated_at` on the default, an `INFO` log line, and agno's decision trail (`GET /authz/decisions`).
 
 The run-time code is `app/_approval_mode.py` ([architecture.md](architecture.md#agno-patches)); the service and routes are `runtime/approvals.py` and `runtime/router.py`.

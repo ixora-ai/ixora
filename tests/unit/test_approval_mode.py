@@ -13,7 +13,10 @@ fail when agno stops reading the pause decision from the per-run tool copies
   agent Ixora does not know (Platform Builder, Mini Agent) still pause.
 - A failed read of the mode runs ``confirm``; a caller cannot supply the run
   marker.
-- A continue reads the mode again.
+- A continue reads the mode again and keeps the record of an earlier bypass
+  segment; each bypassed call is logged, a call a person confirmed is not.
+- An owner's bypass applies to the owner's runs only.
+- A shared (not per-run) ``Function`` is never cleared.
 - The boot stops when the seam changes.
 """
 
@@ -315,11 +318,12 @@ def test_a_bypass_run_logs_the_tools_and_not_the_arguments(
     caplog.set_level("INFO", logger="app._approval_mode")
     out = _run(_stored("order-holds", [toolkit], _call()), "run")
 
-    [line] = [r.getMessage() for r in caplog.records if "approval.bypass" in r.message]
-    assert (
-        line
-        == f"approval.bypass agent=order-holds run={out.run_id} user=None tools=run_sql"
-    )
+    lines = [r.getMessage() for r in caplog.records if "approval.bypass" in r.message]
+    assert lines == [
+        f"approval.bypass agent=order-holds run={out.run_id} user=None tools=run_sql",
+        f"approval.bypass.call agent=order-holds run={out.run_id} user=None "
+        "tool=run_sql",
+    ]
     assert STATEMENT not in caplog.text
 
 
@@ -350,6 +354,104 @@ def test_a_continue_reads_the_mode_again(
     assert done.status == RunStatus.completed, done
     assert ran == [STATEMENT, "VALUES 1"]
     assert done.metadata[METADATA_KEY]["mode"] == "bypass"
+
+
+def test_a_continue_under_confirm_keeps_the_bypass_record(
+    toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    """A bypass segment runs run_sql, the run pauses on a user-input tool,
+    the setting is cleared, and the continue keeps the record of run_sql."""
+
+    @tool(requires_user_input=True, user_input_fields=["order"])
+    def release_hold(order: str) -> str:
+        """Release one order hold."""
+        return "released"
+
+    approval_modes.modes["order-holds"] = "bypass"
+    agent = _stored(
+        "order-holds",
+        [toolkit, release_hold],
+        [[("run_sql", {"statement": STATEMENT})], [("release_hold", {})]],
+    )
+    agent.db = InMemoryDb()
+    paused = agent.run("go", session_id="s1")
+    assert paused.status == RunStatus.paused
+    assert ran == [STATEMENT]
+
+    approval_modes.modes.clear()
+    for requirement in paused.active_requirements:
+        requirement.provide_user_input({"order": "1"})
+    done = agent.continue_run(
+        run_id=paused.run_id, requirements=paused.requirements, session_id="s1"
+    )
+
+    assert done.status == RunStatus.completed, done
+    assert done.metadata[METADATA_KEY] == {
+        "mode": "confirm",
+        "rule": "default",
+        "tools": ["run_sql"],
+    }
+    [execution] = [t for t in done.tools if t.tool_name == "run_sql"]
+    assert execution.confirmed is None
+
+
+def test_a_call_confirmed_before_a_bypass_continue_is_not_logged_as_bypassed(
+    toolkit: _Sql,
+    ran: list[str],
+    approval_modes: FakeApprovals,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    agent = _stored(
+        "order-holds",
+        [toolkit],
+        [
+            [("run_sql", {"statement": STATEMENT})],
+            [("run_sql", {"statement": "VALUES 1"})],
+        ],
+    )
+    agent.db = InMemoryDb()
+    paused = agent.run("go", session_id="s1")
+    approval_modes.modes["order-holds"] = "bypass"
+    for requirement in paused.active_requirements:
+        requirement.confirm()
+    caplog.set_level("INFO", logger="app._approval_mode")
+    agent.continue_run(
+        run_id=paused.run_id, requirements=paused.requirements, session_id="s1"
+    )
+
+    assert ran == [STATEMENT, "VALUES 1"]
+    calls = [r for r in caplog.records if "approval.bypass.call" in r.message]
+    assert len(calls) == 1
+
+
+def test_an_owners_bypass_applies_to_the_owners_runs_only(
+    toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    approval_modes.set(None, "order-holds", "bypass", only_for="devuser")  # type: ignore[arg-type]
+
+    other = _stored("order-holds", [toolkit], _call()).run("go", user_id="opsuser")
+    assert other.status == RunStatus.paused
+    assert ran == []
+
+    own = _stored("order-holds", [toolkit], _call()).run("go", user_id="devuser")
+    assert own.status == RunStatus.completed
+    assert ran == [STATEMENT]
+
+
+def test_a_shared_function_is_never_cleared(
+    toolkit: _Sql, approval_modes: FakeApprovals, caplog: pytest.LogCaptureFixture
+) -> None:
+    """If agno handed a run the toolkit's own Function, clearing it would
+    bypass every agent sharing the toolkit: the patch skips it."""
+    approval_modes.modes["order-holds"] = "bypass"
+    agent = _stored("order-holds", [toolkit], [])
+    shared = toolkit.functions["run_sql"]
+
+    approval_mode.apply_mode(agent, [shared], None)
+
+    assert shared.requires_confirmation is True
+    assert shared.tool_hooks is None
+    assert "is not a per-run copy" in caplog.text
 
 
 # --------------------------------------------------------------------------
