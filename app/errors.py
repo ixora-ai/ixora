@@ -44,7 +44,7 @@ class ApiError(HTTPException):
 
     ``extra`` holds the fields a client acts on (``agents``, ``current_version``,
     ``unbound``, …). Outside an :class:`ApiRoute` the app's HTTPException
-    handler still sends ``detail`` and ``error_id``.
+    handler sends the same body.
     """
 
     def __init__(
@@ -125,6 +125,13 @@ def install_error_handlers(app: FastAPI) -> None:
         request: Request, exc: HTTPException
     ) -> JSONResponse:
         logger.error("HTTP exception: %s %s", exc.status_code, exc.detail)
+        # An ApiError raised inside an agno handler keeps its shape, also when
+        # agno turned it into a plain HTTPException of the same status (its
+        # Company routes re-raise a PermissionError that way).
+        refusal = exc if isinstance(exc, ApiError) else exc.__context__
+        if isinstance(refusal, ApiError) and refusal.status_code == exc.status_code:
+            request.state.error_id = refusal.error_id
+            return refusal.response()
         body = _error_body(str(exc.detail), exc)
         if "error_id" in body:
             request.state.error_id = body["error_id"]

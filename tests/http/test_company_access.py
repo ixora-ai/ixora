@@ -1,0 +1,597 @@
+"""Who may change a Company record (``app.company_access``), and which
+connections a member's Company run may use (``runtime.guard``), on the app
+``app.factory.create_agent_os`` builds in token mode with Company on.
+
+- A member creates Products, Projects, Tasks and Routines and changes their
+  own; another member's or an admin's are refused ``403 not_owner``, over REST
+  and through Ixora Assistant's tools alike. An admin changes any. Only an
+  admin writes the company wiki.
+- A Task run starts, and a Task's run is cancelled, only by the Task's owner
+  or an admin.
+- A member's Company run reaches only agents bound to the member's own
+  connections (``403 connection_not_owned``); an unbound slot is still
+  ``409 bindings_required``. An admin's Company run, and a plain schedule,
+  keep today's rules.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable
+from dataclasses import asdict
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from agno.agent import Agent
+from agno.os import AgentOS
+from agno.os.authz.provider import AuthorizationContext
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import auth.principals
+import runtime.models as models_mod
+from app.company_access import NotOwner
+from auth.context import current_principal
+from auth.principals import Principal
+from tests.http.conftest import INTERNAL_TOKEN, Callers
+from tests.http.test_company import _chat, _reached, _Scripted
+
+MEMBER = Principal(uuid4(), "devuser", "member", False, credential_id=str(uuid4()))
+OTHER = Principal(uuid4(), "opsuser", "member", False, credential_id=str(uuid4()))
+ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
+COMPANY = {
+    "scheduler": True,
+    "scheduler_base_url": "http://127.0.0.1:8000",
+    "company": True,
+    "durable_queue": True,
+}
+
+
+@pytest.fixture
+def company(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> FastAPI:
+    monkeypatch.setattr(models_mod, "_followers", [])
+    # runtime.resolve reads a person's stored role from the principal store.
+    monkeypatch.setattr(auth.principals, "get_principal_service", lambda: callers.store)
+    app = build(agents=[Agent(id="ibmi-agent", name="ibmi-agent")], **COMPANY)
+    app.state.internal_service_token = INTERNAL_TOKEN
+    for principal in (MEMBER, OTHER, ADMIN):
+        callers.headers(principal)  # registers each person
+    return app
+
+
+def _os(app: FastAPI) -> AgentOS:
+    agent_os: AgentOS = app.state.test_agent_os
+    return agent_os
+
+
+class _Company:
+    """REST calls to ``/company`` as one caller."""
+
+    def __init__(self, app: FastAPI, callers: Callers, principal: Principal) -> None:
+        self.client = TestClient(app)
+        self.headers = callers.headers(principal)
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        return self.client.request(
+            method, f"/company{path}", json=body, headers=self.headers
+        )
+
+    def made(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        response = self.call("POST", path, body)
+        assert response.status_code == 201, response.text
+        made: dict[str, Any] = response.json()
+        return made
+
+
+def _records(company: _Company, name: str) -> dict[str, dict[str, Any]]:
+    """A Product with a Project, a Task, a Routine and a Source, all
+    ``company``'s."""
+    product = company.made("/products", {"name": name})
+    project = company.made("/projects", {"product_id": product["id"], "name": "Holds"})
+    task = company.made(
+        "/tasks",
+        {"product_id": product["id"], "project_id": project["id"], "title": "Release"},
+    )
+    routine = company.made(
+        "/routines",
+        {
+            "product_id": product["id"],
+            "name": "daily",
+            "template": "summary",
+            "cron_expr": "0 9 * * *",
+        },
+    )
+    source = company.made(
+        "/sources",
+        {
+            "product_id": product["id"],
+            "type": "website",
+            "reference": "https://www.ibm.com/docs/en/i/7.5",
+        },
+    )
+    return {
+        "product": product,
+        "project": project,
+        "task": task,
+        "routine": routine,
+        "source": source,
+    }
+
+
+def _not_owner(response: Any) -> bool:
+    return (
+        response.status_code == 403 and response.json().get("error_id") == "not_owner"
+    )
+
+
+def _writes(records: dict[str, dict[str, Any]]) -> list[tuple[str, str, Any]]:
+    """Every owner-checked REST write on ``records``."""
+    product, project = records["product"]["id"], records["project"]["id"]
+    task, routine = records["task"]["id"], records["routine"]["id"]
+    return [
+        ("PATCH", f"/products/{product}", {"name": "Renamed"}),
+        (
+            "PUT",
+            f"/products/{product}/wiki/handover.md",
+            {"content": "x", "expected_version": 0},
+        ),
+        (
+            "POST",
+            "/sources",
+            {
+                "product_id": product,
+                "type": "website",
+                "reference": "https://www.ibm.com/docs/en/i",
+            },
+        ),
+        (
+            "POST",
+            "/routines",
+            {"product_id": product, "name": "weekly", "template": "summary"},
+        ),
+        ("PATCH", f"/projects/{project}", {"name": "Renamed"}),
+        (
+            "POST",
+            f"/projects/{project}/transitions",
+            {"target": "active", "reason": "go"},
+        ),
+        ("PATCH", f"/tasks/{task}", {"title": "Renamed"}),
+        ("POST", f"/tasks/{task}/transitions", {"target": "ready", "reason": "go"}),
+        ("PATCH", f"/routines/{routine}", {"name": "renamed"}),
+        ("POST", f"/routines/{routine}/pause", None),
+        ("POST", f"/routines/{routine}/trigger", None),
+        ("POST", f"/routines/{routine}/archive", None),
+        ("DELETE", f"/sources/{records['source']['id']}", None),
+        ("DELETE", f"/tasks/{task}", None),
+        ("DELETE", f"/projects/{project}", None),
+        ("DELETE", f"/products/{product}", None),
+    ]
+
+
+# --------------------------------------------------------------------------
+# REST
+# --------------------------------------------------------------------------
+
+
+def test_a_member_creates_company_records_and_owns_them(
+    company: FastAPI, callers: Callers
+) -> None:
+    records = _records(_Company(company, callers, MEMBER), "Order desk")
+
+    for kind in ("product", "project", "task", "routine", "source"):
+        assert records[kind]["user_id"] == "devuser", kind
+
+
+def test_a_member_changes_their_own_records(company: FastAPI, callers: Callers) -> None:
+    member = _Company(company, callers, MEMBER)
+    records = _records(member, "Order desk")
+    project, task = records["project"]["id"], records["task"]["id"]
+    product, routine = records["product"]["id"], records["routine"]["id"]
+
+    for method, path, body in (
+        ("PATCH", f"/products/{product}", {"purpose": "Holds"}),
+        (
+            "PUT",
+            f"/products/{product}/wiki/handover.md",
+            {"content": "x", "expected_version": 0},
+        ),
+        ("PATCH", f"/projects/{project}", {"name": "Holds 2"}),
+        (
+            "POST",
+            f"/projects/{project}/transitions",
+            {"target": "active", "reason": "go"},
+        ),
+        ("PATCH", f"/tasks/{task}", {"title": "Release 2"}),
+        ("PATCH", f"/routines/{routine}", {"name": "nightly"}),
+        ("POST", f"/routines/{routine}/pause", None),
+        ("POST", f"/routines/{routine}/archive", None),
+        ("POST", f"/routines/{routine}/restore", None),
+        ("DELETE", f"/tasks/{task}", None),
+        ("POST", f"/tasks/{task}/restore", None),
+    ):
+        response = member.call(method, path, body)
+        assert response.status_code in (200, 204), (method, path, response.text)
+
+
+@pytest.mark.parametrize("owner", [ADMIN, OTHER], ids=["admin", "other-member"])
+def test_a_member_cannot_change_someone_elses_records(
+    company: FastAPI, callers: Callers, owner: Principal
+) -> None:
+    records = _records(_Company(company, callers, owner), "Order desk")
+    member = _Company(company, callers, MEMBER)
+
+    for method, path, body in _writes(records):
+        response = member.call(method, path, body)
+        assert _not_owner(response), (method, path, response.text)
+        assert "owner or an admin" in response.json()["detail"]
+
+    # Nothing changed, and reads stay open.
+    product = member.call("GET", f"/products/{records['product']['id']}")
+    assert product.status_code == 200 and product.json()["name"] == "Order desk"
+
+
+def test_an_admin_changes_a_members_records(company: FastAPI, callers: Callers) -> None:
+    records = _records(_Company(company, callers, MEMBER), "Order desk")
+    admin = _Company(company, callers, ADMIN)
+
+    for method, path, body in _writes(records):
+        response = admin.call(method, path, body)
+        assert not _not_owner(response), (method, path, response.text)
+    project = admin.call(
+        "GET", f"/projects/{records['project']['id']}?include_deleted=true"
+    )
+    assert project.json()["status"] == "active"
+
+
+def test_only_an_admin_writes_the_company_wiki(
+    company: FastAPI, callers: Callers
+) -> None:
+    page = {"content": "# Playbook", "expected_version": 0}
+
+    refused = _Company(company, callers, MEMBER).call("PUT", "/wiki/playbook.md", page)
+    assert _not_owner(refused), refused.text
+    assert refused.json()["detail"] == "Only an admin may write the company wiki."
+
+    written = _Company(company, callers, ADMIN).call("PUT", "/wiki/playbook.md", page)
+    assert written.status_code == 200, written.text
+
+
+def test_a_task_run_starts_only_for_the_tasks_owner(
+    company: FastAPI, callers: Callers
+) -> None:
+    """agno answers first that the Project needs approval; then the owner
+    check comes before anything the start needs, and the owner's start goes on
+    to agno's own answer (here, no queue worker)."""
+    member = _Company(company, callers, MEMBER)
+    records = _records(member, "Order desk")
+    approved = member.call(
+        "POST",
+        f"/projects/{records['project']['id']}/transitions",
+        {"target": "active", "reason": "go"},
+    )
+    assert approved.status_code == 200, approved.text
+    path = f"/tasks/{records['task']['id']}/runs"
+
+    refused = _Company(company, callers, OTHER).call("POST", path)
+    assert _not_owner(refused), refused.text
+
+    started = member.call("POST", path)
+    assert not _not_owner(started), started.text
+    assert started.status_code != 201  # no queue worker in this app
+
+
+def test_a_task_run_is_cancelled_only_by_the_tasks_owner(
+    company: FastAPI, callers: Callers
+) -> None:
+    """agno cancels a Task's run by entering the run's cancel route in the
+    Task's session: the owner check is there."""
+    from agno.os.routers.company import runs
+
+    records = _records(_Company(company, callers, MEMBER), "Order desk")
+    session_id = records["task"]["session_id"]
+    source = SimpleNamespace(app=company)
+
+    def cancel(principal: Principal) -> BaseException | None:
+        token = current_principal.set(principal)
+        try:
+            asyncio.run(
+                runs._run_route(
+                    source,
+                    "/agents/ibmi-agent/runs/r1/cancel",
+                    "POST",
+                    owner=None,
+                    session_id=session_id,
+                )
+            )
+        except BaseException as exc:  # the cancel itself has no run to reach
+            return exc
+        finally:
+            current_principal.reset(token)
+        return None
+
+    assert isinstance(cancel(OTHER), NotOwner)
+    assert not isinstance(cancel(MEMBER), NotOwner)
+    assert not isinstance(cancel(ADMIN), NotOwner)
+
+
+# --------------------------------------------------------------------------
+# Ixora Assistant's tools
+# --------------------------------------------------------------------------
+
+
+def _tool_results(
+    app: FastAPI, headers: dict[str, str], calls: list[tuple[str, dict[str, Any]]]
+) -> list[str]:
+    """Have Ixora Assistant call ``calls`` in a chat as the caller of
+    ``headers``; returns each tool result."""
+    manager = _os(app)._manager
+    assert manager is not None
+    manager.team.model = model = _Scripted([calls])
+    _chat(app, headers)
+    return [result for _, result in model.results]
+
+
+def test_ixora_assistant_edits_only_the_members_own_records(
+    company: FastAPI, callers: Callers
+) -> None:
+    mine = _records(_Company(company, callers, MEMBER), "Mine")
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")
+    member = callers.headers(MEMBER)
+
+    def edits(records: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+        return [
+            (
+                "edit_company_task",
+                {"task_id": records["task"]["id"], "title": "Edited", "brief": ""},
+            ),
+            (
+                "edit_company_project",
+                {
+                    "project_id": records["project"]["id"],
+                    "name": "Edited",
+                    "outcome": "",
+                },
+            ),
+        ]
+
+    refused = _tool_results(company, member, edits(theirs))
+    assert refused == [
+        "Only this Task's owner or an admin may change it.",
+        "Only this Project's owner or an admin may change it.",
+    ]
+    done = _tool_results(company, member, edits(mine))
+    assert [
+        json.loads(result)["title" if i == 0 else "name"]
+        for i, result in enumerate(done)
+    ] == [
+        "Edited",
+        "Edited",
+    ]
+
+
+def _decided(
+    app: FastAPI, headers: dict[str, str], call: tuple[str, dict[str, Any]]
+) -> str:
+    """Have Ixora Assistant call a decision tool, which pauses for the person
+    to confirm; confirm it, and return the tool's result."""
+    manager = _os(app)._manager
+    assert manager is not None
+    manager.team.model = model = _Scripted([[call]])
+    client = TestClient(app)
+    paused = client.post(
+        "/teams/superagent/runs",
+        data={"message": "go", "stream": "false"},
+        headers=headers,
+    ).json()
+    assert paused["status"] == "PAUSED", paused
+    requirements = [{**r, "confirmation": True} for r in paused["requirements"]]
+    done = client.post(
+        f"/teams/superagent/runs/{paused['run_id']}/continue",
+        data={
+            "requirements": json.dumps(requirements),
+            "session_id": paused["session_id"],
+            "stream": "false",
+        },
+        headers=headers,
+    )
+    assert done.status_code == 200, done.text
+    [(_, result)] = model.results
+    return result
+
+
+def test_ixora_assistant_approves_only_the_members_own_project(
+    company: FastAPI, callers: Callers
+) -> None:
+    mine = _records(_Company(company, callers, MEMBER), "Mine")["project"]
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")["project"]
+    member = callers.headers(MEMBER)
+
+    def approve(project: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return (
+            "approve_company_project",
+            {
+                "project_name": project["name"],
+                "project_id": project["id"],
+                "updated_at": None,
+            },
+        )
+
+    refused = _decided(company, member, approve(theirs))
+    assert refused == "Not done: Only this Project's owner or an admin may change it."
+    approved = _decided(company, member, approve(mine))
+    assert approved.startswith("Approved Project 'Holds'"), approved
+
+
+def test_ixora_assistant_changes_only_the_members_own_routine(
+    company: FastAPI, callers: Callers
+) -> None:
+    """Ixora Assistant turns a Routine's auto-accept on or off through the
+    Routine API's handler, not over HTTP: the owner check is on that path
+    too (``CompanyTaskTools._patch_routine``). The handler itself is wired by
+    AgentOS's lifespan, which this app does not run."""
+    from agno.os.manager.company_tasks import CompanyTaskTools
+
+    mine = _records(_Company(company, callers, MEMBER), "Mine")["routine"]
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")["routine"]
+    agent_os = _os(company)
+    tools = CompanyTaskTools(agent_os)
+
+    def turn_off(routine: dict[str, Any]) -> BaseException:
+        token = current_principal.set(MEMBER)
+        try:
+            asyncio.run(
+                tools._patch_routine(agent_os, None, "devuser", routine["id"], False)
+            )
+        except BaseException as exc:
+            return exc
+        finally:
+            current_principal.reset(token)
+        raise AssertionError("the Routine API handler is not wired here")
+
+    refused = turn_off(theirs)
+    assert isinstance(refused, NotOwner)
+    assert str(refused) == "Only this Routine's owner or an admin may change it."
+    assert isinstance(turn_off(mine), LookupError)  # past the owner check
+
+
+# --------------------------------------------------------------------------
+# Connections for a member's Company run
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def bindings(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
+    """The run guard's bindings, by agent id: each slot's connection (an
+    object with its ``owner``), or ``None`` when unbound."""
+    import runtime.guard
+
+    slots: dict[str, dict[str, Any]] = {}
+    monkeypatch.setattr(
+        runtime.guard,
+        "get_bindings_service",
+        lambda: SimpleNamespace(
+            bindings=lambda agent_id, user_id=None: slots.get(agent_id, {})
+        ),
+    )
+    return slots
+
+
+def _routine_authority(person: str) -> dict[str, Any]:
+    """agno's snapshot of a Routine run's authority, saved from ``person``."""
+    return {
+        "context": asdict(AuthorizationContext(principal_id=person)),
+        "service_account": False,
+        "enforce_tools": True,
+        "company_executor": True,
+        "company_task_id": None,
+        "company_product_id": "p1",
+        "company_routine": True,
+        "company_routine_unscoped": False,
+        "company_routine_id": "r1",
+    }
+
+
+def _fire(
+    app: FastAPI, callers: Callers, owner: Principal, authority: dict[str, Any] | None
+) -> Any:
+    """The scheduler's (or a Task start's) request to the IBM i agent's run
+    route as ``owner``, carrying ``authority``."""
+    scheduled = Principal(owner.id, owner.name, owner.role, False, via="__scheduler__")
+    headers = callers.headers(scheduled)
+    if authority is not None:
+        headers["X-Agno-Run-Authorization"] = json.dumps(authority)
+    return TestClient(app).post(
+        "/agents/ibmi-agent/runs",
+        data={"message": "run", "stream": "false", "background": "true"},
+        headers=headers,
+    )
+
+
+def test_a_members_routine_runs_on_their_own_connection_only(
+    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
+) -> None:
+    seen = _reached(company, "/agents/{agent_id}/runs")
+
+    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="devuser")}
+    assert (
+        _fire(company, callers, MEMBER, _routine_authority("devuser")).status_code
+        == 202
+    )
+
+    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="admin")}
+    refused = _fire(company, callers, MEMBER, _routine_authority("devuser"))
+    assert (refused.status_code, refused.json()["error_id"]) == (
+        403,
+        "connection_not_owned",
+    )
+    assert refused.json()["slots"] == ["default"]
+    assert "an admin can create the routine" in refused.json()["detail"].lower()
+
+    # An unbound slot is refused first, as before.
+    bindings["ibmi-agent"] = {"default": None, "jobs": SimpleNamespace(owner="admin")}
+    unbound = _fire(company, callers, MEMBER, _routine_authority("devuser"))
+    assert (unbound.status_code, unbound.json()["error_id"]) == (
+        409,
+        "bindings_required",
+    )
+    assert len(seen) == 1
+
+
+def test_an_admins_company_run_and_a_plain_schedule_keep_todays_rules(
+    company: FastAPI, callers: Callers, bindings: dict[str, dict[str, Any]]
+) -> None:
+    seen = _reached(company, "/agents/{agent_id}/runs")
+
+    # An admin's Routine on a binding to anyone's connection.
+    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="opsuser")}
+    assert (
+        _fire(company, callers, ADMIN, _routine_authority("admin")).status_code == 202
+    )
+    # A member's plain schedule on an agent an admin bound.
+    bindings["ibmi-agent"] = {"default": SimpleNamespace(owner="admin")}
+    plain = {**_routine_authority("devuser")}
+    for key in [k for k in plain if k.startswith("company")]:
+        del plain[key]
+    assert (
+        _fire(company, callers, MEMBER, {**plain, "scheduled": True}).status_code == 202
+    )
+    assert len(seen) == 2
+
+
+def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
+    company: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checks are on agno's synchronous CompanyManager: an asynchronous
+    Company database, or an AgentOS without the base app the Routine check is
+    installed on, stops the boot. So does an agno that moved what is patched."""
+    from agno.company.manager import CompanyManager
+    from agno.db.base import AsyncBaseDb
+
+    import app.company_access as access
+
+    agent_os = _os(company)
+    for broken in (
+        SimpleNamespace(_company_db=MagicMock(spec=AsyncBaseDb), base_app=company),
+        SimpleNamespace(_company_db=agent_os._company_db, base_app=None),
+    ):
+        with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
+            access.install_company_access(broken)
+
+    monkeypatch.setattr(CompanyManager, access._PATCHED, False)
+    monkeypatch.delattr(CompanyManager, "transition_task")
+    with pytest.raises(RuntimeError, match="CompanyManager.transition_task"):
+        access.install_company_access(agent_os)
+
+    monkeypatch.undo()
+    access.install_company_access(agent_os)  # as wired: nothing more
+    assert [m.cls for m in company.user_middleware].count(
+        access.CompanyAccessMiddleware
+    ) == 1

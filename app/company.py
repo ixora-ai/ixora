@@ -33,6 +33,9 @@ started that paused (:mod:`app.assistant_approvals`).
   ``continue_paused_run`` rejects the paused run it names on the server. The
   boot stops when agno's manager team is not a plain ``Team`` or agno's
   per-request copy of it would not keep that class.
+- **Owners.** A Company record changes only by its owner or an admin
+  (:mod:`app.company_access`). The boot stops when Company's database is not
+  synchronous or a write path it checks moved.
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ from app.assistant_approvals import (
     APPROVAL_TOOLS,
     AssistantTeam,
 )
+from app.company_access import install_company_access
 from config import settings
 from runtime.agents import is_manifest_managed
 from runtime.models import follow_default
@@ -188,8 +192,9 @@ def _reject_on_the_server(team: Any) -> None:
 
 def wire_company(agent_os: Any) -> None:
     """Have the built-in agents follow the default model, hold Platform
-    Builder to the definition guard, and pass paused runs through Ixora
-    Assistant's chat (see the module docs)."""
+    Builder to the definition guard, pass paused runs through Ixora
+    Assistant's chat, and hold Company records to their owners (see the
+    module docs)."""
     manager = getattr(agent_os, "_manager", None)
     mini_agent = getattr(agent_os, "_mini_agent", None)
     holders: list[Any] = [
@@ -240,3 +245,4 @@ def wire_company(agent_os: Any) -> None:
         )
     _pass_paused_runs_through(getattr(manager, "team", None))
     _reject_on_the_server(getattr(manager, "team", None))
+    install_company_access(agent_os)

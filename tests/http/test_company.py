@@ -3,9 +3,10 @@ builds in token mode (agno's role store with the shipped roles, on SQLite).
 
 - With ``company=True``, AgentOS serves Company and Ixora Assistant; without
   it, neither. Mini Agent is served for Company only and never listed.
-- A member reads Company records and changes none, through the REST routes
-  and through Ixora Assistant's Company tools alike (a chat over the run route,
-  on a scripted model); an admin changes them.
+- A member reads Company records and creates their own, through the REST
+  routes and through Ixora Assistant's Company tools alike (a chat over the
+  run route, on a scripted model); the company details, the decision log and
+  the company wiki stay with admins.
 - Platform Builder writes no ``metadata.ixora`` and edits no manifest agent,
   also when a member reaches it through Ixora Assistant; the boot stops when it
   cannot be guarded.
@@ -174,31 +175,38 @@ def test_the_multi_main_instance_has_no_company(
 # --------------------------------------------------------------------------
 
 
-def test_a_member_reads_company_records_and_cannot_write_them(
+def test_a_member_reads_company_records_and_writes_only_owned_ones(
     company: FastAPI, callers: Callers
 ) -> None:
+    """A member reads every Company record and creates their own; records with
+    no owner to check (the company details, the decision log, the company
+    wiki) and deleting a Routine stay with admins (app.company_access checks
+    owners: tests/http/test_company_access.py)."""
     client = TestClient(company)
     member, admin = callers.headers(MEMBER), callers.headers(ADMIN)
 
     assert client.get("/company/products", headers=member).status_code == 200
     assert client.get("/company/details", headers=member).status_code in (200, 404)
-    refused = client.post("/company/products", json={"name": "x"}, headers=member)
-    assert refused.status_code == 403, refused.text
     for method, path in (
         ("PATCH", "/company/details"),
-        ("POST", "/company/setup"),
-        ("POST", "/company/tasks"),
-        ("POST", "/company/routines"),
-        ("PUT", "/company/wiki/home.md"),
+        ("POST", "/company/decisions"),
+        ("DELETE", "/company/routines/r1"),
     ):
         response = client.request(method, path, json={}, headers=member)
         assert response.status_code == 403, (method, path, response.text)
+    wiki = client.put(
+        "/company/wiki/home.md",
+        json={"content": "x", "expected_version": 0},
+        headers=member,
+    )
+    assert (wiki.status_code, wiki.json()["error_id"]) == (403, "not_owner")
 
     created = client.post(
-        "/company/products", json={"name": "Order desk"}, headers=admin
+        "/company/products", json={"name": "Order desk"}, headers=member
     )
-    assert created.status_code in (200, 201), created.text
-    listed = client.get("/company/products", headers=member).json()
+    assert created.status_code == 201, created.text
+    assert created.json()["user_id"] == "devuser"
+    listed = client.get("/company/products", headers=admin).json()
     assert [p["name"] for p in listed["data"]] == ["Order desk"]
 
 
@@ -297,32 +305,38 @@ def _chat(app: FastAPI, headers: dict[str, str]) -> None:
     assert ran.json()["status"] == "COMPLETED", ran.text
 
 
-def test_ixora_assistant_refuses_a_members_company_writes(
+def test_ixora_assistant_acts_under_a_members_company_scopes(
     company: FastAPI, callers: Callers
 ) -> None:
     """Ixora Assistant's Company tools act under the chatting caller's scopes,
-    as agno gives them to a real request: a member asking it to create a Product
-    is refused as the REST route refuses them, and an admin is not."""
+    as agno gives them to a real request: a member creates a Product they own,
+    and is refused the company details (company:write) as the REST route
+    refuses them; an admin is not."""
     manager = _os(company)._manager
     assert manager is not None
     client = TestClient(company)
     admin = callers.headers(ADMIN)
 
     manager.team.model = model = _Scripted(
-        [[("create_company_product", {"name": "Shadow desk"})]]
+        [
+            [("create_company_product", {"name": "Order desk"})],
+            [("update_company_details", {"name": "ACMEDEV"})],
+        ]
     )
     _chat(company, callers.headers(MEMBER))
-    assert model.results == [
-        ("create_company_product", "Permission required: products:write")
-    ]
-    assert client.get("/company/products", headers=admin).json()["data"] == []
+    assert model.results[1] == (
+        "update_company_details",
+        "Permission required: company:write",
+    )
+    [product] = client.get("/company/products", headers=admin).json()["data"]
+    assert (product["name"], product["user_id"]) == ("Order desk", "devuser")
 
     manager.team.model = model = _Scripted(
-        [[("create_company_product", {"name": "Order desk"})]]
+        [[("update_company_details", {"name": "ACMEDEV"})]]
     )
     _chat(company, admin)
-    products = client.get("/company/products", headers=admin).json()["data"]
-    assert [p["name"] for p in products] == ["Order desk"]
+    [(tool, result)] = model.results
+    assert "Permission required" not in result, result
 
 
 # --------------------------------------------------------------------------
@@ -649,25 +663,30 @@ def test_a_routine_on_an_unbound_ibmi_agent_is_refused_at_the_door(
     assert seen == []
 
 
-def test_a_task_dispatch_needs_the_accepters_task_scopes(callers: Callers) -> None:
+def test_a_task_dispatch_needs_the_accepters_task_scopes(
+    callers: Callers, roles: Any
+) -> None:
     """Company's automation tick dispatches an accepted Task as its accepter
     (``POST /company/tasks/{id}/runs``): the caller middleware checks the
-    accepter still holds tasks:write and wiki:read."""
+    accepter still holds tasks:write and wiki:read. Members hold both
+    (template version 3); a role without tasks:write is refused."""
     from app.errors import ApiError
     from auth.caller import CallerMiddleware
+    from auth.roles import role_slug
     from auth.scopes import route_policy
 
+    roles.set_role_scopes(role_slug("viewer"), ["tasks:read", "wiki:read"])
     callers.store.person("devuser", "member")
-    callers.store.person("admin", "admin")
+    callers.store.person("viewuser", "viewer")
     middleware = CallerMiddleware(FastAPI())
     route = "POST /company/tasks/t1/runs"
     policy = route_policy("POST", "/company/tasks/t1/runs")
 
     with pytest.raises(ApiError) as refused:
-        middleware._scheduled("devuser", policy, route)
+        middleware._scheduled("viewuser", policy, route)
     assert refused.value.error_id == "schedule_owner_denied"
-    accepted = middleware._scheduled("admin", policy, route)
-    assert (accepted.name, accepted.is_admin) == ("admin", False)
+    accepted = middleware._scheduled("devuser", policy, route)
+    assert (accepted.name, accepted.is_admin) == ("devuser", False)
 
 
 # --------------------------------------------------------------------------

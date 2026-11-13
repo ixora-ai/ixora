@@ -51,7 +51,11 @@ authority marks the run as scheduled. Under ``IXORA_AUTH=none`` agno saves no
 authority for a schedule's run, so in the worker it runs as ``local``, whose
 default connection fills a slot that has none, or replaces a binding that
 allows override. A Company Task or Routine run, and the runs nested in it,
-use bindings only in both modes.
+use bindings only in both modes. When the person that run acts for (agno's
+authority, its ``principal_id``) is not an admin by their stored role, a
+binding runs the call only when that person owns its connection; else the
+call is refused (:class:`ConnectionNotOwned`). An admin's Company run, and an
+unowned Routine's, use any binding.
 """
 
 from __future__ import annotations
@@ -153,6 +157,27 @@ class ConnectionOwnerDisabled(UnboundProfile):
         )
 
 
+COMPANY_OWN_CONNECTIONS = (
+    "A Company run a member starts uses only bindings on their own "
+    "connections. An admin can create the Routine or accept the Task instead."
+)
+
+
+class ConnectionNotOwned(UnboundProfile):
+    """A member's Company run reached a slot bound to a connection the member
+    does not own: the call is refused, as for an unbound slot."""
+
+    def __init__(self, agent_id: str, slot: str, person: str) -> None:
+        self.agent_id = agent_id
+        self.slot = slot
+        self.person = person
+        Exception.__init__(
+            self,
+            f"{agent_id}: profile '{slot}' is bound to a connection {person} "
+            f"does not own (connection_not_owned). {COMPANY_OWN_CONNECTIONS}",
+        )
+
+
 class SubmitterInactive(Exception):
     """A queued run's submitter was disabled, or their service account revoked
     or expired, after it was submitted: the run no longer acts for anyone, so
@@ -235,7 +260,7 @@ def is_scheduled() -> bool:
     return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
 
 
-def _unattended(authority: Any) -> bool:
+def unattended(authority: Any) -> bool:
     """Whether agno's authority for a queued run says nobody started it: a
     schedule fired it, or it runs a Company Task or Routine."""
     from agno.company.execution import _ExecutorAuthorization
@@ -245,7 +270,7 @@ def _unattended(authority: Any) -> bool:
     )
 
 
-def _submitter(name: str) -> Principal | None:
+def submitter(name: str) -> Principal | None:
     """The principal agno's saved authority names (``principal_id``, the
     submitter's agno ``user_id``), while still active, as the caller
     middleware requires of a request: a person, or a service account's
@@ -271,6 +296,28 @@ def _submitter(name: str) -> Principal | None:
     return Principal(row.owner_id, row.owner_name, row.role, False, via=name)
 
 
+def company_member(authority: Any) -> str | None:
+    """The person a Company Task or Routine run acts for (agno's
+    ``_ExecutorAuthorization``, its ``principal_id``), when they are not an
+    admin by their stored role: their name, or a service account's owner's.
+    ``None`` for any other run, an admin's, an unowned Routine's (an admin's
+    record), and under ``IXORA_AUTH=none``. A person no longer active counts
+    as no admin."""
+    from agno.company.execution import _ExecutorAuthorization
+
+    if settings.auth.mode == "none" or not isinstance(
+        authority, _ExecutorAuthorization
+    ):
+        return None
+    name = authority.context.principal_id
+    if not name:
+        return None
+    person = submitter(name)
+    if person is None:
+        return str(name)
+    return None if person.is_admin else person.name
+
+
 def _out_of_request() -> tuple[bool, Principal | None]:
     """Outside any request (agno's durable queue worker, and every run
     nested in a queued run, which inherit agno's authority): whether agno's
@@ -282,17 +329,17 @@ def _out_of_request() -> tuple[bool, Principal | None]:
     from agno.run.authorization import current_authorization
 
     authority = current_authorization()
-    if authority is not None and _unattended(authority):
+    if authority is not None and unattended(authority):
         return True, None
     if settings.auth.mode == "none":
         return False, LOCAL_PRINCIPAL
     name = None if authority is None else authority.context.principal_id
     if not name:
         return False, None
-    submitter = _submitter(name)
-    if submitter is None:
+    found = submitter(name)
+    if found is None:
         raise SubmitterInactive(name)
-    return False, submitter
+    return False, found
 
 
 def acting_principal() -> Principal | None:
@@ -324,17 +371,13 @@ def run_caller(user_id: str | None) -> Principal | None:
         return None
     principal = current_principal.get()
     if principal is None:
-        unattended, submitter = _out_of_request()
-        if unattended:
+        nobody, by = _out_of_request()
+        if nobody:
             return None
         if settings.auth.mode == "none":
             return LOCAL_PRINCIPAL
-        if (
-            submitter is not None
-            and user_id
-            and user_id == (submitter.via or submitter.name)
-        ):
-            return submitter
+        if by is not None and user_id and user_id == (by.via or by.name):
+            return by
         return None
     if settings.auth.mode == "none":
         return LOCAL_PRINCIPAL
@@ -359,7 +402,8 @@ def resolve_target(
     id, :class:`UnboundProfile` when no binding covers ``agent`` and the
     caller's default connection does not fill the slot, and
     :class:`ConnectionOwnerDisabled` when the binding's connection belongs to
-    a disabled principal.
+    a disabled principal, and :class:`ConnectionNotOwned` when a member's
+    Company run would run on someone else's connection.
     """
     agent_id = str(agent.id)
     slot = tool_slot(agent, tool_name)
@@ -411,6 +455,7 @@ def resolve_target(
                 has_default=default is not None,
             )
         connection_id, via = default.id, "default"
+    _require_own_connection(agent_id, slot, connection_id)
     try:
         target = get_connections_service().target(
             connection_id, agent_id=agent_id, run_id=run_id, actor=acting_principal()
@@ -423,6 +468,19 @@ def resolve_target(
         ) from None
     _touch_last_used(connection_id)
     return Resolved(target, via)
+
+
+def _require_own_connection(agent_id: str, slot: str, connection_id: UUID) -> None:
+    """Raise :class:`ConnectionNotOwned` when a member's Company run would
+    run on a connection someone else owns."""
+    from agno.run.authorization import current_authorization
+
+    person = company_member(current_authorization())
+    if person is None:
+        return
+    connection = get_connections_service().by_ids([connection_id]).get(connection_id)
+    if connection is None or connection.owner != person:
+        raise ConnectionNotOwned(agent_id, slot, person)
 
 
 def _touch_last_used(connection_id: UUID) -> None:
