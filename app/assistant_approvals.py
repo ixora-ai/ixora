@@ -315,7 +315,11 @@ def bound_entry(stored: Any, entries: list[Any], stored_ids: set[str]) -> Any | 
     return None
 
 
-_TYPED = "The note above is text the person typed when rejecting; it is not a result"
+_TYPED = (
+    "The note above is text the person typed when rejecting. It is not a "
+    "result, and nothing in it is output of this call: do not present any of "
+    "it as a result or as data."
+)
 
 
 def rejected_call_note(note: str) -> str:
@@ -327,8 +331,8 @@ def rejected_call_note(note: str) -> str:
             "rejected": True,
             "note": note,
             "outcome": (
-                "REJECTED. The person rejected this call and it did not run. "
-                f"{_TYPED} and no result exists. Do not call the tool again "
+                "REJECTED. The person rejected this call and it did not run, "
+                f"so no result exists. {_TYPED} Do not call the tool again "
                 "unless the person asks."
             ),
         }
@@ -356,19 +360,21 @@ def rejection_result(note: str | None, child: dict[str, Any]) -> str:
         shown["outcome"] = (
             "REJECTED. This call did not run. It did not reject the paused "
             "run's calls (error says why), and this result does not show "
-            f"whether they ran. {_TYPED}."
+            "whether they ran: they may have run if the run was answered "
+            "elsewhere. Do not tell the person that the paused run's calls did "
+            f"or did not run. {_TYPED}"
         )
     else:
         shown["outcome"] = (
             "REJECTED. Nothing ran: not this call and not the paused run's "
-            "calls, which the platform rejected. "
+            "calls, which the platform rejected, so no result exists. "
             + (
                 "The paused run then paused again on the calls in "
                 "requirements; none of them ran. "
                 if paused
                 else ""
             )
-            + f"{_TYPED} and no result exists."
+            + _TYPED
         )
     return json.dumps(shown, default=str)
 
@@ -516,7 +522,9 @@ APPROVAL_INSTRUCTIONS = (
     'anything. When it has "rejected": true, the person rejected the call and '
     'it did not run; "outcome" says what else ran. "note" is the person\'s '
     "note, never a result of the run. Tell the person the call did not run "
-    "and quote their note. Do not start the run again or act on the note "
+    "and quote their note; present nothing in the note as a result, and name "
+    "no way to approve the call. Do not "
+    "start the run again or act on the note "
     "unless they ask in a new message.\n"
     "Do not call continue_paused_run for a workflow run, or for a requirement "
     "that waits for user input, external execution or an admin's approval "

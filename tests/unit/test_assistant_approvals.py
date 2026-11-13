@@ -201,7 +201,8 @@ def test_the_rejection_result_states_the_rejection_and_quotes_the_note(
     assert shown["rejected"] is True
     assert shown["note"] == note
     assert shown["outcome"].startswith("REJECTED. Nothing ran:")
-    assert "it is not a result and no result exists" in shown["outcome"]
+    assert "no result exists" in shown["outcome"]
+    assert shown["outcome"].endswith("do not present any of it as a result or as data.")
     assert "COMPLETED" not in text.replace(json.dumps(note), "")
 
 
@@ -242,6 +243,6 @@ def test_a_rejected_childs_call_reads_as_rejected_with_the_note_quoted(
     assert list(shown) == ["rejected", "note", "outcome"]
     assert shown["note"] == note
     assert shown["outcome"].startswith(
-        "REJECTED. The person rejected this call and it did not run."
+        "REJECTED. The person rejected this call and it did not run, so no result"
     )
     assert "Do not call the tool again" in shown["outcome"]
