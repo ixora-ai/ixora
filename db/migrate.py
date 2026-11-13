@@ -18,14 +18,16 @@ Every metadata table migrated is stamped in ``ai.agno_schema_versions``, so the
 call re-runs only what previously failed. agno's six authorization tables (the
 role store and the audit trails) and its service-accounts table are created
 next (:func:`ensure_authz_tables`): agno creates them lazily or in its
-lifespan, and ixora writes to them first.
+lifespan, and ixora writes to them first. agno 3.2's three metrics tables
+follow (:func:`ensure_metrics_tables`): agno creates them in its lifespan, or
+on first use where no lifespan runs, and its migrations do not cover them.
 Ixora's own tables are brought current here too: the ``ixora_skills`` store
 (``skills.store.migrate_skills_table``) and the ``ixora`` schema, which syncs
 only when its stored fingerprint is stale (``db.tables.ensure_ixora_tables``).
 The vector and skills steps read the catalog first, so an already-migrated
 stack boots without DDL.
 
-``python -m db.migrate`` creates agno's authorization tables and syncs the
+``python -m db.migrate`` creates agno's authorization and Company tables and syncs the
 ``ixora`` schema by hand, whatever its fingerprint; ``--check`` prints the
 statements a sync would run and exits 1 if there are any, and creates nothing.
 Both use the app's database settings.
@@ -77,6 +79,8 @@ def migrate_databases() -> None:
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(asyncio.run, _migrate_databases()).result()
     ensure_authz_tables()
+    ensure_metrics_tables()
+    ensure_company_tables()
 
     # Imported here, not at module scope: ``skills.store`` imports the ``db``
     # package, so a top-level import would close a cycle.
@@ -119,6 +123,56 @@ def ensure_authz_tables(db: PostgresDb | None = None) -> None:
         db.count_authz_audit_events()
         db.count_authz_audit_events(decisions=True)
         db._get_table(table_type="service_accounts", create_table_if_not_found=True)
+
+
+def ensure_metrics_tables(db: PostgresDb | None = None) -> None:
+    """Create agno 3.2's metrics tables in ``db`` (default: the main database)
+    when they are missing: per-component metrics, aggregate metrics, and the
+    refresh lock row.
+
+    No ``MigrationManager`` version covers them. Under ``app.main`` agno
+    creates them with its other tables when the AgentOS lifespan starts,
+    without a lock; under ``app.multi_main``, whose mounted lifespans do not
+    run, on first use (the first ``GET /metrics`` that calculates). Creating
+    them here, under :data:`~db.tables.SYNC_LOCK_KEY` as in
+    :func:`ensure_authz_tables`, keeps that DDL out of a running instance,
+    where replicas booting against one database would race it.
+    """
+    db = db or get_postgres_db()
+    with db.db_engine.begin() as conn:
+        conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
+        for table_type in (
+            "component_metrics",
+            "aggregate_metrics",
+            "metrics_refreshes",
+        ):
+            db._get_table(table_type=table_type, create_table_if_not_found=True)
+
+
+def ensure_company_tables(db: PostgresDb | None = None) -> None:
+    """Create the tables agno 3.2's Company OS, its durable run queue and its
+    file store use in ``db`` (default: the main database) when they are
+    missing: the Company details, Products, Sources, Projects and Tasks
+    (``ai.agno_company_*``), the job queue (``ai.agno_jobs``), and the files
+    of the wiki, each Task and Ixora Assistant's ``notes/`` (``fs.agno_fs``, in a
+    schema of its own, which the database role must be able to create).
+
+    agno creates each on first use, or the jobs table when the queue worker
+    starts (a failure there is only a warning), and no ``MigrationManager``
+    version creates them. Created here, under
+    :data:`~db.tables.SYNC_LOCK_KEY` as in :func:`ensure_authz_tables`, so a
+    replica's first request never races the DDL. They have no foreign keys
+    between them.
+    """
+    from agno.fs.db import DbFileSystem
+
+    db = db or get_postgres_db()
+    with db.db_engine.begin() as conn:
+        conn.execute(select(func.pg_advisory_xact_lock(SYNC_LOCK_KEY)))
+        for table_type in ("company", "products", "sources", "projects", "tasks"):
+            db._get_table(table_type=table_type, create_table_if_not_found=True)
+        db.ensure_jobs_table()
+        DbFileSystem(db=db)._ensure_table()
 
 
 async def _migrate_databases() -> None:
@@ -203,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if drift else 0
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ensure_authz_tables()
+    ensure_company_tables()
     sync_ixora_tables(engine)
     return 0
 

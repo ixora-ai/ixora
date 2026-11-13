@@ -11,9 +11,8 @@ Every route has exactly one policy, looked up in this order:
    description and ``/info`` included): no caller;
 3. **ixora** (:data:`IXORA_SCOPE_MAPPINGS`): ixora's caller middleware checks
    the scopes, since agno's ``Authorization`` takes no extra mappings;
-4. **agno** (agno's default map and the A2A interface's): agno's
-   ``AuthMiddleware`` checked them;
-5. **any caller** (:data:`ANY_CALLER`): authenticated, no scope;
+4. **agno** (agno's default map): agno's ``AuthMiddleware`` checked them;
+5. **any caller** (:data:`ANY_CALLER`): authenticated, no scope at the gate;
 6. **unmapped**: admins only (``403 route_unmapped`` for everyone else).
 
 Map lookups follow agno's rules: an exact ``METHOD /path`` key first, then
@@ -30,7 +29,6 @@ from functools import cache
 from typing import Literal
 
 from agno.os.config import MCP_SERVER_CARD_PATH
-from agno.os.interfaces.a2a.scopes import get_a2a_scope_mappings
 from agno.os.scopes import (
     get_accessible_resource_ids,
     get_default_scope_mappings,
@@ -110,6 +108,7 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PUT /agents/*/bindings": ["connections:write"],
     # The handlers allow only the agent's owner or an admin.
     "PUT /agents/*/model": ["components:write"],
+    "PUT /agents/*/approval-mode": ["components:write"],
     "POST /agents/*/versions/*/current": ["components:write"],
     "POST /manifests:apply": ["components:write"],
     "POST /manifests:diff": ["components:read"],
@@ -140,6 +139,10 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /models/default": ["config:read"],
     "PUT /models/default": ["config:write"],
     "DELETE /models/default": ["config:write"],
+    # The instance default approval mode, likewise.
+    "GET /approval-mode": ["config:read"],
+    "PUT /approval-mode": ["config:write"],
+    "DELETE /approval-mode": ["config:write"],
     "DELETE /models/*": ["config:write"],
     "GET /secrets": ["vault:read"],
     "GET /vault/status": ["vault:read"],
@@ -165,14 +168,17 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     # agno's role API: reads are admin-only, and the caller middleware refuses
     # every write (ixora's own routes change roles).
     "GET /authz/*": [ADMIN_SCOPE],
-    # agno routes its default map leaves out. Resume and fork also check the
-    # run scope inside agno's handlers.
+    # agno routes its default map leaves out. Resume, fork and compact also
+    # check the run scope inside agno's handlers.
     "POST /agents/*/runs/*/resume": ["agents:run"],
     "POST /agents/*/sessions/*/fork": ["agents:run"],
+    "POST /agents/*/sessions/*/compact": ["agents:run"],
     "POST /teams/*/runs/*/resume": ["teams:run"],
     "POST /teams/*/sessions/*/fork": ["teams:run"],
     "POST /workflows/*/runs/*/resume": ["workflows:run"],
-    # agno's placeholder for the durable run queue ixora does not enable.
+    # The durable run queue's operator routes (on with IXORA_DURABLE_QUEUE;
+    # agno's 503 placeholder without it). agno's own route dependency also
+    # requires the admin scope; its default map has no entry.
     **{
         f"{method} {path}": [ADMIN_SCOPE]
         for method in _HTTP_METHODS
@@ -191,7 +197,9 @@ LISTINGS: dict[str, str] = {"GET /agents:runtime": "agents"}
 # may see, a person's own login link, and MCP. Each MCP tool checks the scopes of the REST route it stands
 # for: agno's built-in tools themselves, ixora's async tools through the same
 # agno helpers (app/mcp_async). A custom MCP tool without that gate is open to
-# every authenticated caller.
+# every authenticated caller. The A2A interface (on only with A2A_INTERFACE)
+# maps no scope: agno authorizes each A2A method inside its route
+# (``agents:read`` or ``agents:run`` on the entity).
 ANY_CALLER: tuple[tuple[str, str], ...] = (
     ("GET", "/auth/me"),
     ("GET", "/auth/scopes"),
@@ -200,11 +208,13 @@ ANY_CALLER: tuple[tuple[str, str], ...] = (
     ("POST", "/auth/login-links"),
     ("*", "/mcp"),
     ("*", "/mcp/*"),
+    ("*", "/a2a/*"),
 )
 
-# agno's default map plus the A2A interface's, which agno merges into its
-# AuthMiddleware when the interface is on (an ``/a2a`` route exists only then).
-_AGNO_SCOPE_MAPPINGS = {**get_default_scope_mappings(), **get_a2a_scope_mappings()}
+# agno's default map, which its AuthMiddleware checks, with the /company
+# routes. They exist only with IXORA_COMPANY on; the map holds them either
+# way, so the scope catalog and the member role do not depend on the flag.
+_AGNO_SCOPE_MAPPINGS = get_default_scope_mappings(company=True)
 
 # The rows of the scope matrix (``ixora roles scopes``), in order.
 CATALOG_RESOURCES: tuple[str, ...] = (
@@ -224,6 +234,14 @@ CATALOG_RESOURCES: tuple[str, ...] = (
     "teams",
     "traces",
     "workflows",
+    "company",
+    "products",
+    "sources",
+    "routines",
+    "projects",
+    "tasks",
+    "wiki",
+    "decisions",
     "connections",
     "skills",
     "toolkits",
@@ -251,11 +269,12 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
     )
 
 
-# Passed to agno's ``AuthMiddleware`` as ``scope_mappings``, which override its
-# own map (``app.factory.ungate_disabled_paths``): no scope on agno's routes
-# under the disabled paths. agno gates ``GET /filesystem/*`` on
-# ``filesystem:read``, which only ``admin`` holds, so its gate would refuse
-# everyone else first, with its own 403. agno still authenticates the request.
+# Written into ``app.state.scope_mappings``, the map agno's ``AuthMiddleware``
+# reads, over its own entries (``app.factory.ungate_disabled_paths``): no
+# scope on agno's routes under the disabled paths. agno gates
+# ``GET /filesystem/*`` on ``filesystem:read``, which only ``admin`` holds, so
+# its gate would refuse everyone else first, with its own 403. agno still
+# authenticates the request.
 AGNO_SCOPE_OVERRIDES: dict[str, list[str]] = {
     route: []
     for route in _AGNO_SCOPE_MAPPINGS

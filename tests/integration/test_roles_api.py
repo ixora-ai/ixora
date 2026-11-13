@@ -32,6 +32,8 @@ from db.tables import role_templates, service_account_roles
 
 PASSWORD = "correct horse battery"
 OPS = ["agents:read", "agents:run", "connections:read"]
+# The member role as shipped: every template version.
+MEMBER = TEMPLATES["member"].scopes
 
 
 def _bearer(token: str) -> dict[str, str]:
@@ -157,7 +159,7 @@ def test_an_admin_creates_edits_and_deletes_a_role(stack: SimpleNamespace) -> No
         1,
     )
     assert admin_role["scopes"] == [ADMIN_SCOPE] and admin_role["privileged"]
-    assert (member["default"], member["scopes"]) == (True, sorted(MEMBER_V1))
+    assert (member["default"], member["scopes"]) == (True, MEMBER)
     assert member["description"] == TEMPLATES["member"].description
 
     described = client.patch(
@@ -408,13 +410,13 @@ def test_an_owners_demotion_clamps_their_accounts_and_promotion_restores_them(
     demoted = client.patch("/auth/users/root2", json={"role": "member"}, headers=admin)
 
     assert demoted.json()["resynced_service_accounts"] == ["deployer"]
-    assert _stored(stack.engine, "deployer") == sorted(MEMBER_V1)
+    assert _stored(stack.engine, "deployer") == MEMBER
     listed = client.get("/auth/service-accounts", headers=admin).json()
     assert [(a["name"], a["role"], a["clamped"]) for a in listed] == [
         ("deployer", "admin", True)
     ]
     me = client.get("/auth/me", headers=deployer)  # clamped, not revoked
-    assert (me.status_code, me.json()["scopes"]) == (200, sorted(MEMBER_V1))
+    assert (me.status_code, me.json()["scopes"]) == (200, MEMBER)
 
     promoted = client.patch("/auth/users/root2", json={"role": "admin"}, headers=admin)
 
@@ -563,10 +565,10 @@ def test_reset_restores_a_built_in_role_and_recreates_a_deleted_member(
     reset = client.post("/auth/roles/member:reset", headers=admin).json()
 
     assert reset["resynced_service_accounts"] == ["ci"]
-    assert reset["role"]["scopes"] == sorted(MEMBER_V1)
+    assert reset["role"]["scopes"] == MEMBER
     assert reset["role"]["description"] == TEMPLATES["member"].description
     assert reset["role"]["default"] is True
-    assert _stored(stack.engine, "ci") == sorted(MEMBER_V1)
+    assert _stored(stack.engine, "ci") == MEMBER
 
     # A deleted member comes back through reset only, not as the default
     # while another role is.
@@ -582,7 +584,7 @@ def test_reset_restores_a_built_in_role_and_recreates_a_deleted_member(
 
     back = client.post("/auth/roles/member:reset", headers=admin).json()["role"]
 
-    assert (back["scopes"], back["default"]) == (sorted(MEMBER_V1), False)
+    assert (back["scopes"], back["default"]) == (MEMBER, False)
     locked = client.post("/auth/roles/admin:reset", headers=admin).json()["role"]
     assert locked["scopes"] == [ADMIN_SCOPE]
     with stack.engine.connect() as conn:
@@ -713,4 +715,4 @@ def test_agnos_role_api_refuses_writes_from_admins_too(
     )
 
     assert _refusal(refused) == (403, "authz_read_only")
-    assert role_store().get_role_scopes(role_slug("member")) == sorted(MEMBER_V1)
+    assert role_store().get_role_scopes(role_slug("member")) == MEMBER

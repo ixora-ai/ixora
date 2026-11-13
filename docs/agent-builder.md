@@ -78,6 +78,7 @@ tools:
 skills: [ibmi, {name: ops-runbook, version: 3}, {name: ibmi-shop, scope: instance}, {path: ./skills/my-skill}]
 knowledge: User Documents                   # knowledge base display name
 learning: true                              # the shared learning machine
+company: false                              # leave the Company tools off (default: on)
 options: { num_history_runs: 3 }            # raw agno Agent fields under agno's names
 metadata: { team: ops }
 ```
@@ -85,7 +86,7 @@ metadata: { team: ops }
 Rules:
 
 - **Unknown keys are refused** at every level. The JSON Schema is `docs/schemas/agent-manifest.v2.schema.json`: `make manifest-schema` regenerates it, CI runs `make manifest-schema-check`, and every instance serves it at `GET /manifests/schema`.
-- **`id`** must not contain whitespace, control characters, or any of `/ \ ? # %`, and must not be `.` or `..`.
+- **`id`** must not contain whitespace, control characters, or any of `/ \ ? # %`, and must not be `.` or `..`. It must not be an id agno reserves for its built-in managers (`superagent`, `platform-builder`, `miniagent`, `product-manager-internal`, `os-manager-internal`, `platform-builder-internal`, `platform-manager-internal`, `company-manager-internal`): apply answers 422 `invalid_request`.
 - **Slots.** Every `profile:` must name a declared slot. With several slots, a tool without `profile:` uses `tools.profile`. Without `tools.profile`, the built-in IBM i tools belong to no slot and `tools.toolsets` is refused.
 - **`requires`** is guidance. Apply checks it against the bound user profile and reports what is missing. It never blocks a run.
 - **Writes.** A tool with `security.readOnly: false` runs only through `run_write_tool`, which asks the user to confirm.
@@ -96,6 +97,7 @@ Rules:
 - **`skills`**: a name pins its latest version in the scope it resolves to; `{name, version}` pins a version there; `owner/name` or `{name, owner}` names another member's personal skill (every member can read every skill); `{path}` folders are pushed by the CLI first, to your personal scope. See [skills.md](skills.md).
 - **`knowledge`** is a display name from `ixora knowledge bases`. An unknown name is a 400 that lists the available ones. See [knowledge.md](knowledge.md).
 - **`options`** refuses keys that have a top-level field of their own (`name`, `description`, `instructions`, `model`, `knowledge`, `metadata`), the learning keys (`learning`, `learning_name`, `enable_learning`), the keys the compiler sets (`tools`, `dependencies`, `db`, `ixora_definition`), and the keys no stored agent carries (`filesystem`, `offload_tool_results`, `save_response_to_file`). With `learning: true`, it also refuses `enable_agentic_memory` and `update_memory_on_run`.
+- **`company`** defaults to `true`: the agent loads with the Company tools while `IXORA_COMPANY` is on (read Products, Projects and Tasks; propose a Project or a Task). `company: false` leaves them off. Changing it is a surface change in `agents diff`. See [agents.md](agents.md#company-tools).
 - **`metadata.ixora`** is reserved for the apply stamp.
 
 ## What apply stores
@@ -166,9 +168,10 @@ The first apply makes the caller the agent's **owner** (agno's `components.user_
 - Only a connection's owner can bind it. A binding covers the definition its owner consented to: when someone else changes the tool surface (tools, toolsets, toolkits with their scope and filters), the slot reads as unbound until the owner binds again.
 - `--allow-override` lets each person run the bound slots on their own default connection; schedules and service accounts keep the binding. It is refused while the agent uses a personal toolkit. See [agent-runtime](agent-runtime/README.md#runs-and-schedules).
 - Bindings and the model override are instance wiring. They persist across applies and restarts.
-- Delete archives the agent, disables its schedules, and forgets its bindings. The id stays reserved. `ixora components restore <id>` brings the agent and its schedules back; bind it again after a restore. A delete is refused with 409 while a live team still includes the agent.
+- Delete archives the agent, disables its schedules, and forgets its bindings, its model override and its approval mode. The id stays reserved. `ixora components restore <id>` brings the agent and its schedules back; bind it again after a restore, and set the model and approval mode again if it had its own (until then it uses the instance defaults). A delete is refused with 409 while a live team still includes the agent.
 - agno's routes that edit a definition directly (`PATCH /components/{id}`, `POST /components/{id}/configs`, `PATCH /components/{id}/configs/{version}`) answer 409 `definition_managed` for a manifest agent.
 - No stored agent or team carries `filesystem`, `offload_tool_results` or `save_response_to_file`. A stored `filesystem` or `save_response_to_file` names files on the API host or in any database schema; offloaded tool results are stored unmasked ([architecture.md](architecture.md#redaction)). `POST /components` and the routes above answer 400 `config_refused` for a body or config that sets one. A row stored earlier loads without them, and the API logs a warning naming the component.
+- agno's `POST /components` answers 409 "This component is excluded from the registry" for an id agno reserves for its built-in managers (the list under [The manifest](#the-manifest)).
 - Every stored agent, team and workflow runs on the instance database. A `db` in a body or config may only name it (`{"id": "agentos-db"}`, or its full serialized form): one with its own `db_url`, `db_file`, `type`, schema, id or table names answers 400 `config_refused`. agno would otherwise open that database and store the component's sessions and runs there, unmasked. A row stored earlier runs on the instance database whatever its `db` names, and the API logs a warning.
 
 ## SQL tool YAML

@@ -299,6 +299,41 @@ MEMBER_V1: tuple[str, ...] = (
 )
 
 
+# Template version 2: read-only Company OS. Company records are instance-wide
+# (agno ignores user isolation for them), and tasks:write alone is enough to
+# accept and start agent work, so in version 2 every write and delete stayed
+# with admins and custom roles.
+MEMBER_V2: tuple[str, ...] = (
+    "company:read",
+    "products:read",
+    "sources:read",
+    "routines:read",
+    "projects:read",
+    "tasks:read",
+    "wiki:read",
+    "decisions:read",
+)
+
+
+# Template version 3: members write Company records. app.company_access lets a
+# member change only the records they own (an admin changes any), so the
+# writes and deletes with an owner to check are safe to grant. company:write
+# and decisions:write stay out: those records have no owner.
+MEMBER_V3: tuple[str, ...] = (
+    "products:write",
+    "products:delete",
+    "projects:write",
+    "projects:delete",
+    "tasks:write",
+    "tasks:delete",
+    "routines:write",
+    "routines:delete",
+    "sources:write",
+    "sources:delete",
+    "wiki:write",
+)
+
+
 @dataclass(frozen=True)
 class Template:
     """A shipped role. ``added[i]`` holds the scopes template version ``i + 1``
@@ -329,7 +364,7 @@ TEMPLATES: dict[str, Template] = {
     "member": Template(
         "member",
         "Builds and runs agents on their own connections.",
-        (MEMBER_V1,),
+        (MEMBER_V1, MEMBER_V2, MEMBER_V3),
         default=True,
     ),
 }

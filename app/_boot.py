@@ -5,7 +5,8 @@ First, outside ``RUNTIME_ENV=dev``, it refuses the database password ``ai``
 (the old dev default): write access to the database is admin access.
 
 After the vault check, one warning when no ``openai`` model provider exists:
-the knowledge and learned-knowledge embedder needs it.
+the knowledge and learned-knowledge embedder needs it, and one naming each
+stored component whose id agno reserves for its built-in managers.
 
 It must precede ``create_agent_os``: AgentOS creates its tables on construction
 and a 3.0 PostgresDb refuses to open a table still in the 2.x shape. The schema
@@ -21,10 +22,13 @@ from __future__ import annotations
 
 import logging
 
+from agno.registry._reserved import RESERVED_MANAGER_IDS
+from agno.utils.log import log_warning
 from sqlalchemy import text
 
 from agents.config import SKILLS_DIR
 from auth.bootstrap import bootstrap_auth
+from db import get_postgres_db
 from db.engine import get_engine
 from db.url import refuse_default_db_password
 from db.migrate import migrate_databases
@@ -52,6 +56,71 @@ def warn_without_openai() -> None:
     )
 
 
+def warn_reserved_component_ids() -> None:
+    """Warn about each stored component whose id agno reserves for its
+    built-in managers (``RESERVED_MANAGER_IDS``, even with the managers off).
+
+    Since agno 3.2 such a component no longer loads, runs or lists: every
+    route that resolves it answers with a rehydration error. An archived row
+    counts too: agno refuses to enable its managers while one exists, and
+    ``DELETE /components/{id}`` only archives, so the advice is a hard delete.
+    """
+    db = get_postgres_db()
+    for component_id in sorted(RESERVED_MANAGER_IDS):
+        component = db.get_component(component_id, include_deleted=True)
+        if component is None:
+            continue
+        logger.warning(
+            "Stored %s %r (%s) uses an id agno reserves for its built-in "
+            "managers: agno no longer loads, runs or lists it, and refuses to "
+            "enable its managers while the row exists, archived or not. "
+            "Re-create it under another id and move its sessions, then remove "
+            "the row for good (DELETE /components/%s only archives it): "
+            'python -c "from db import get_postgres_db; '
+            "get_postgres_db().delete_component('%s', hard_delete=True)\" "
+            "in the API container.",
+            component.get("component_type") or "component",
+            component_id,
+            "archived" if component.get("deleted_at") is not None else "live",
+            component_id,
+            component_id,
+        )
+
+
+def warn_pinned_jobs(deployment_id: str | None) -> None:
+    """Warn about queued or paused jobs stamped for another instance id.
+
+    agno's worker claims only jobs stamped with its own ``deployment_id`` (or
+    none), and a continue or requeue keeps the stamp, so after
+    ``IXORA_SYSTEM_ID`` changes on a database the old id's jobs wait forever,
+    and so does every later run in their sessions. Under
+    ``IXORA_DB_ISOLATION=shared`` another instance may still claim them."""
+    db = get_postgres_db()
+    with get_engine().connect() as conn:
+        preparer = conn.dialect.identifier_preparer
+        table = (
+            f"{preparer.quote_schema(db.db_schema)}.{preparer.quote(db.job_table_name)}"
+        )
+        if conn.execute(text("SELECT to_regclass(:t)"), {"t": table}).scalar() is None:
+            return
+        rows = conn.execute(
+            text(
+                f"SELECT deployment_id, count(*) FROM {table} "
+                "WHERE status IN ('queued', 'paused') AND deployment_id IS NOT NULL "
+                "AND deployment_id IS DISTINCT FROM :mine GROUP BY 1 ORDER BY 1"
+            ),
+            {"mine": deployment_id},
+        ).all()
+    for pinned, count in rows:
+        log_warning(
+            f"{count} queued or paused background run(s) are pinned to instance "
+            f"id {pinned!r}, and this instance ({deployment_id or 'no IXORA_SYSTEM_ID'}) "
+            f"does not claim them: they and later runs in their sessions wait "
+            f"until an instance with IXORA_SYSTEM_ID={pinned} runs on this "
+            "database, or until they are cancelled (GET /queue/jobs lists them)."
+        )
+
+
 def boot() -> None:
     """Refuse the dev database password, then migrate the schema, load the
     vault, set up auth, and register the baked-in ``.skills/`` tree as builtin
@@ -63,5 +132,6 @@ def boot() -> None:
         migrate_databases()
         check_vault_on_boot()
         warn_without_openai()
+        warn_reserved_component_ids()
         bootstrap_auth()
         get_skills_store().seed_builtin(SKILLS_DIR)

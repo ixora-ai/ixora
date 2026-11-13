@@ -48,6 +48,9 @@ MANAGED_BY = "manifest"
 # principal who applied the loaded version, under.
 SURFACE_KEY = "ixora_surface"
 AUTHOR_KEY = "ixora_applied_by"
+# The ``dependencies`` key ``app._agent_load`` sets on every team agno loads
+# from the store, replacing any value the config carries.
+STORED_TEAM_KEY = "ixora_stored_team"
 # agno Agent and Team config keys a stored component never carries. A stored
 # ``filesystem`` roots the agent's files at any host path or database schema
 # the config names, and ``save_response_to_file`` writes each response to any
@@ -72,7 +75,11 @@ def db_divergence(db_config: Mapping[str, Any]) -> list[str]:
     definition guard refuses such a ``db`` on write, and agno's load runs the
     component on the OS database whatever it names (``app._agent_load``).
     """
-    expected = get_postgres_db().to_dict()
+    db = get_postgres_db()
+    expected = db.to_dict()
+    # agno 3.2 serializes the deprecated metrics_table only when it was
+    # renamed; agno 3.1 always did, so a 3.1-stored block names it.
+    expected.setdefault("metrics_table", db.metrics_table_name)
     return sorted(
         key
         for key, value in db_config.items()
@@ -94,6 +101,10 @@ class CodeComponent:
 
 _code_components: dict[str, list[CodeComponent]] = {}
 _code_workflows: dict[str, list[Any]] = {}
+# The team-member copy of a built-in agent has no id of its own, so agno
+# serves it under one derived from its name (``ibm-i-agent``): by that id, the
+# agent it copies (``ibmi-agent``), whose approval mode it runs with.
+_team_member_of: dict[str, str] = {}
 # agno's ``list_components`` page size when every stored agent is listed.
 _COMPONENT_PAGE = 100
 
@@ -138,6 +149,20 @@ def register_code_components(
                 obj=obj, default_model=obj.model, carries_ibmi=_carries_ibmi(obj)
             )
         )
+
+
+def team_member_of(member: Agent, agent_id: str) -> Agent:
+    """Record ``member`` as the team-member copy of the code-defined agent
+    ``agent_id``; returns ``member``."""
+    member_id = _component_id(member)
+    if member_id:
+        _team_member_of[member_id] = agent_id
+    return member
+
+
+def copied_agent(agent_id: str) -> str | None:
+    """The agent a team-member copy (by its id) was made from, else ``None``."""
+    return _team_member_of.get(agent_id)
 
 
 def code_components(agent_id: str) -> list[CodeComponent]:
@@ -420,9 +445,10 @@ def personal_toolkits(dependencies: Any) -> list[str]:
 
 
 def _stamped(agent: Any, key: str) -> str | None:
-    """A load stamp: only an agent carries one. The load hook finishes agent
-    loads only, so a stored team's ``dependencies`` are its config's, as
-    whoever wrote the config set them."""
+    """A load stamp: only an agent carries one. The load hook stamps agent
+    loads only (a team gets :data:`STORED_TEAM_KEY` alone), so a stored
+    team's other ``dependencies`` are its config's, as whoever wrote the
+    config set them."""
     if not isinstance(agent, Agent):
         return None
     dependencies = getattr(agent, "dependencies", None)

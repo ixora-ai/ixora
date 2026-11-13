@@ -9,6 +9,8 @@ from app.errors import ApiError
 from auth.roles import (
     ADMIN_ONLY_SCOPES,
     MEMBER_V1,
+    MEMBER_V2,
+    MEMBER_V3,
     ROLE_NAME,
     TEMPLATES,
     Template,
@@ -171,9 +173,35 @@ def test_the_shipped_templates() -> None:
         True,
         False,
     )
-    assert (member.version, member.locked, member.default) == (1, False, True)
-    assert member.scopes == sorted(MEMBER)
-    assert len(member.scopes) == 46
+    assert (member.version, member.locked, member.default) == (3, False, True)
+    assert member.scopes == sorted({*MEMBER, *MEMBER_V2, *MEMBER_V3})
+    assert len(member.scopes) == 65
+
+
+def test_members_write_the_company_records_that_have_an_owner() -> None:
+    """Template version 3: a member reads every Company resource and writes
+    and archives Products, Projects, Tasks, Routines and Sources, whose owner
+    app.company_access checks, and writes the wiki of the Products they own.
+    The company details and the decision log have no owner: they stay
+    read-only."""
+    company = ("company", "products", "sources", "routines", "projects", "tasks")
+    company += ("wiki", "decisions")
+    member = TEMPLATES["member"].scopes
+    owned = ("products", "projects", "tasks", "routines", "sources")
+
+    assert all(f"{resource}:read" in member for resource in company)
+    assert all(
+        f"{resource}:{action}" in member
+        for resource in owned
+        for action in ("write", "delete")
+    )
+    assert "wiki:write" in member and "wiki:delete" not in member
+    assert not any(
+        scope.partition(":")[0] in ("company", "decisions")
+        and not scope.endswith(":read")
+        for scope in member
+    )
+    assert set(MEMBER_V3).isdisjoint({*MEMBER_V1, *MEMBER_V2})
 
 
 def test_a_template_version_counts_its_additions() -> None:

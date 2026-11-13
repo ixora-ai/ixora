@@ -29,7 +29,7 @@ from auth import issuer
 from auth.bootstrap import bootstrap_auth
 from auth.context import current_principal
 from auth.principals import Principal
-from auth.roles import MEMBER_V1
+from auth.roles import MEMBER_V1, TEMPLATES
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 from tests.http.conftest import INTERNAL_TOKEN as INTERNAL
@@ -109,7 +109,7 @@ def _routes(app: FastAPI) -> None:
         ("GET", "/agents"),
         ("POST", "/agents/{agent_id}/runs"),
         ("POST", "/agents/{agent_id}/runs/{run_id}/resume"),
-        ("POST", "/a2a/agents/{agent_id}/v1/message:send"),
+        ("POST", "/a2a/agents/{agent_id}"),
         ("GET", "/connections"),
         ("POST", "/connections/{ref:path}/explore"),
         ("GET", "/test-only/unmapped"),
@@ -243,7 +243,7 @@ def test_the_member_bundle_reaches_run_read_and_connection_routes(
     assert client.get("/connections", headers=headers).status_code == 200
     explore = client.post("/connections/bob/prod-ro/explore", headers=headers)
     assert explore.status_code == 200
-    a2a = client.post("/a2a/agents/a/v1/message:send", headers=headers)
+    a2a = client.post("/a2a/agents/a", headers=headers)
     assert a2a.status_code == 200
 
 
@@ -326,7 +326,7 @@ def test_a_members_handler_sees_the_role_scopes(
     admin = client.get("/sessions", headers=_admin(store))
 
     assert member.status_code == 200
-    assert member.json()["scopes"] == sorted(MEMBER_V1)
+    assert member.json()["scopes"] == TEMPLATES["member"].scopes
     assert admin.json()["scopes"] == [ADMIN_SCOPE]  # the token's, unchanged
 
     # A role edit applies on the next request, with the same token.
@@ -926,6 +926,27 @@ def test_none_mode_refuses_other_hosts_and_origins(
     )
 
     assert (response.status_code, response.json()["error_id"]) == (403, "loopback_only")
+
+
+def test_none_mode_serves_agnos_own_in_process_requests(
+    monkeypatch: pytest.MonkeyPatch, build_app: Callable[..., FastAPI]
+) -> None:
+    """agno starts a Company Task's run through an in-process ASGI transport,
+    whose Host is not a loopback name; its internal token is what admits it,
+    as the scheduler. Without the token the same Host is refused."""
+    monkeypatch.setenv("IXORA_AUTH", "none")
+    app = build_app(_routes)
+    app.state.internal_service_token = INTERNAL
+    client = TestClient(app, base_url="http://company")
+
+    task_run = client.get("/auth/me", headers=_scheduled("local"))
+    assert (task_run.status_code, task_run.json()["name"]) == (200, "__scheduler__")
+    for headers in ({}, {"Authorization": "Bearer not-the-token"}):
+        response = client.get("/auth/me", headers=headers)
+        assert (response.status_code, response.json()["error_id"]) == (
+            403,
+            "loopback_only",
+        )
 
 
 def test_none_mode_websockets_serve_this_machine_only(

@@ -922,6 +922,19 @@ def test_invalid_bundles(client) -> None:
     )
 
 
+@pytest.mark.parametrize("agent_id", ["superagent", "os-manager-internal"])
+def test_an_id_agno_reserves_is_refused(client, db, agent_id: str) -> None:
+    """agno 3.2 reserves its manager ids even with the managers off: a
+    component stored under one would never load, run or list."""
+    body = load_bundle(ORDER_HOLDS_FILE)
+    body["manifest"]["id"] = agent_id
+    resp = client.post("/manifests:apply", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["error_id"] == "invalid_request"
+    assert f"'{agent_id}' is reserved by agno" in resp.json()["detail"]
+    db.create_component_with_config.assert_not_called()
+
+
 def test_routes_need_a_principal(db, wiring, monkeypatch) -> None:
     stub_platform(monkeypatch)
     app = FastAPI()

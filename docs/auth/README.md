@@ -63,7 +63,7 @@ routes ─▶ IBMiToolkit ─▶ resolve_target ──────────�
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-CORS sits between `AuthMiddleware` and `CallerMiddleware`, and moves outermost when `CORS_ORIGINS=*`. The full middleware order is in [authentication.md → Request lifecycle](authentication.md#request-lifecycle).
+CORS sits outside agno's middleware, so agno's `401` and `403` answers carry CORS headers, and moves outermost when `CORS_ORIGINS=*`. The full middleware order is in [authentication.md → Request lifecycle](authentication.md#request-lifecycle).
 
 ## How a request flows
 

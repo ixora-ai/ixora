@@ -29,7 +29,7 @@ The connection's password comes from the vault. Every job checks the connection'
 - **Single worker.** Pools live in process memory, so the API runs one uvicorn worker.
 - **Deadline.** `MCP_TOOL_TIMEOUT_SECONDS` (default 30) is the per-request Mapepire deadline.
 - **Read-only floor.** Each connection's JDBC options (default `access=read call`) apply to its jobs, so the JDBC driver refuses writes (SQLSTATE 42505). Options are stored and shown in plain text, so an option that carries a credential (`user`, any `…password` such as `key ring password`, `additional authentication factor`) is refused.
-- **Statement gate.** `require_read_only_sql` (`agents/tools/ibmi/preflight.py`) checks `validate_and_run_sql` and bound YAML statements. It allows one statement of at most 10,000 characters, starting with SELECT, WITH or VALUES (plus CALL on a `read call` connection), with no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference. A connection with `access=all` opens writes and turns this gate off. Human confirmation still applies.
+- **Statement gate.** `require_read_only_sql` (`agents/tools/ibmi/preflight.py`) checks `validate_and_run_sql` and bound YAML statements. It allows one statement of at most 10,000 characters, starting with SELECT, WITH or VALUES (plus CALL on a `read call` connection), with no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference. A connection with `access=all` opens writes and turns this gate off. Under the approval mode `confirm`, a person confirms each call; under `bypass`, no one does ([agents.md](agents.md#approval-mode)).
 - **Write tools.** YAML tools marked `readOnly: false` run only through the confirmation-gated `run_write_tool`.
 - **Row cap.** `IBMI_MAX_ROWS` (default 1000) truncates ad-hoc SQL and YAML tool results and sets `meta.truncated`.
 
@@ -40,7 +40,7 @@ Each agent's model is resolved when it loads. The order, the variables, and Open
 Keys, the model list and the default model change without a restart:
 
 - **Catalog.** `GET /models` returns the environment entries (the defaults and `IXORA_MODELS`) followed by the rows of `ixora.model_catalog`, which admins add with `POST /models`. It is read on every check, with no cache (`runtime/models.py`).
-- **Default model.** `PUT /models/default` stores a catalog model in `ixora.runtime_settings`; it wins over `IXORA_AGENT_MODEL`. `get_model` marks each model it builds from the default, and a change swaps the marked models on code-defined agents, team members and leaders, and updates the learning machine and the web-context provider in place. The writing process applies it at once; the others read a snapshot at most 5 s old and poll every 5 s from the lifespan ([config.md](config.md#default-model)).
+- **Default model.** `PUT /models/default` stores a catalog model in `ixora.runtime_settings`; it wins over `IXORA_AGENT_MODEL`. `get_model` marks each model it builds from the default, and a change swaps the marked models on code-defined agents, team members and leaders, and Ixora Assistant (the team `superagent`), Platform Builder, Mini Agent and Company config (`runtime.models.follow_default`), and updates the learning machine and the web-context provider in place. The writing process applies it at once; the others read a snapshot at most 5 s old and poll every 5 s from the lifespan ([config.md](config.md#default-model)).
 - **Providers.** `ixora.model_providers` holds the stored providers (`providers/`). Each key is a vault secret of kind `model.credential`, bound to the provider id, its name and the URL the key goes to. An environment provider (its variables set, or an `IXORA_ENDPOINTS` entry) wins over a stored row of the same name.
 - **Build tagging.** `agents/base.py` builds a model without touching the database or the vault. A model on `anthropic`, `openai`, `google` or a custom provider (agno's class, for example `DeepSeek`) that no environment provider holds, and a model on any other valid prefix that agno does not know (an `OpenAIChat` for an OpenAI-compatible provider), is tagged with its provider name. So is the embedder, for `openai`.
 - **Getter refresh.** `providers/refresh.py` wraps agno's client getters (`Claude`, `OpenAIChat`, `OpenAIResponses`, `Gemini`, and the `OpenAIEmbedder` client properties). A custom provider's class subclasses `OpenAIChat` or `OpenAIResponses` without its own getters, so the same wrappers serve it. On a tagged object, each call reads the provider's credential; when its `(id, version, name, URL)` changed, it sets the key and URL explicitly and drops the cached clients without closing them. Every run path (agents, teams, A2A, MCP, memory managers, the learning stores, the web-context sub-agent) goes through a getter, so a new key applies on the next model call. OpenAI-compatible clients do not follow redirects.
@@ -66,7 +66,7 @@ MapepireBackend            in-process, to the IBM i on port 8076
 ```
 
 - Tool YAML defines toolsets by domain (for example `performance`, `job_management`). An agent is granted the toolsets it needs; the names set the toolkit's scope.
-- YAML tools are not registered one by one. The agent reaches them through `list_toolsets` (when it has toolsets), `list_tools`, `describe_tool`, `run_tool` and `run_write_tool`. A run is refused until `describe_tool` has been called for that tool in the session.
+- YAML tools are not registered one by one. The agent reaches them through `list_toolsets`, `list_tools`, `describe_tool`, `run_tool` and `run_write_tool`. A run is refused until `describe_tool` has been called for that tool in the session.
 - `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`) are enforced before the statement is sent; arrays expand to `IN (?, ?, ?)`. A `sensitive: true` parameter's value is masked in what the process stores and logs once the tool runs ([Redaction](#redaction)).
 - In an agent manifest, a tool may name the profile slot it runs under (`profile:`).
 - Every agent also gets the toolkit's fixed surface: `validate_and_run_sql`, `validate_sql`, `run_cl`, `discover_services`, `list_schemas`, `list_tables`, `list_columns`, `list_related` and `describe`. `run_sql` exists but is not registered: the model's SQL entry point is the validated, confirmation-gated `validate_and_run_sql`.
@@ -111,11 +111,19 @@ Redaction is a safety net, not a guarantee: a password in free text, with no syn
 2. The same manager, with `table_type="knowledge"`, over each knowledge base's `*_contents` database (`security_knowledge_contents`, `user_knowledge_contents`, `ibmi_learned_knowledge_contents`). agno's `POST /databases/all/migrate` walks only the session databases, so it never reaches these.
 3. A `user_id` column and index on each PgVector table (`security_knowledge`, `user_knowledge`, `ibmi_learned_knowledge`). agno leaves vector tables to the operator.
 4. agno's six authorization tables in the main database (`db/migrate.py:ensure_authz_tables()`): `ai.agno_authz_policy`, `_grouping`, `_roles`, `_users`, `_audit` and `_decisions`. agno creates them on first use, not with its other tables, and the `ixora` sync below writes to two of them. The same call runs first when instance secrets are exported (`vault/env.py`), because that export is the boot's first `ixora` sync; it runs before the boot lock, so it holds the `ixora` sync lock while it creates tables. It also creates `ai.agno_service_accounts`, which ixora's mint inserts into: agno creates it in its lifespan, and `app.multi_main` never runs a mounted app's lifespan.
-5. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
+5. agno 3.2's three metrics tables in the main database (`db/migrate.py:ensure_metrics_tables()`): `ai.agno_component_metrics`, `ai.agno_aggregate_metrics` and `ai.agno_metrics_refreshes`. AgentOS refreshes metrics into them at startup and every 60 seconds. No agno migration covers them; agno creates them in its lifespan (on first use under `app.multi_main`, which runs no mounted lifespan), without a lock, so the boot creates them first, under the `ixora` sync lock.
+6. agno 3.2's Company OS, durable queue and file-store tables (`db/migrate.py:ensure_company_tables()`): `ai.agno_company_products_details`, `ai.agno_company_products`, `_sources`, `_projects` and `_tasks`, the job queue `ai.agno_jobs`, and `fs.agno_fs`, the files of the Company wiki, each Task and Ixora Assistant's `notes/`, in a schema of its own (the database role must be able to create schema `fs`). agno creates them on first use, or the jobs table when the queue worker starts, and no agno migration covers them; the boot creates them under the `ixora` sync lock.
+7. ixora's own tables: `ixora_skills` (`skills/store.py:migrate_skills_table()`) and the `ixora` schema (`db/tables.py:ensure_ixora_tables()`), which syncs only when its definitions changed ([below](#the-ixora-schema)). Skills and toolkits from before scopes move to them ([skills.md](skills.md#storage), [toolkits.md](toolkits.md#storage)).
 
-Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 to 5 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
+Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 to 7 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
-The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`), resync role-bound service accounts, and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
+The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider, and about each stored component, live or archived, whose id agno reserves for its managers) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`), resync role-bound service accounts, and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
+
+agno 3.2 reserves the ids of its built-in managers even with the managers off (`superagent`, `platform-builder`, `miniagent`, and the former `*-internal` ids): a stored component under one no longer loads, runs or lists. The boot warning names each one. Re-create it under another id and move its sessions, then remove the row for good: `DELETE /components/{id}` only archives it, and agno refuses to enable its managers while even an archived row holds the id. In the API container:
+
+```bash
+python -c "from db import get_postgres_db; get_postgres_db().delete_component('<id>', hard_delete=True)"
+```
 
 If boot fails with `ScheduleDuplicateNamesError`, agno 3.0 cannot build its per-owner unique schedule-name index over existing duplicates. Find them, fix them with `ixora schedules update` or `ixora schedules delete` (a gated command group: `ixora features enable schedules`), and restart:
 
@@ -173,14 +181,16 @@ The first admin: a stack installed by the ixora CLI registers the admin's bootst
 Middleware, outermost first:
 
 ```text
-UnreachedRecorder → MCPRouting → TrailingSlash → agno AuthMiddleware → CORS
-  → CallerMiddleware → KnowledgeUrlGuard → DefinitionGuard → RunGuard → routes
+UnreachedRecorder → CORS → MCPRouting → TrailingSlash → agno RunAuthorization
+  → agno AuthMiddleware → CallerMiddleware → KnowledgeUrlGuard → DefinitionGuard
+  → RunGuard → GZip → routes
 ```
 
 - `UnreachedRecorder` (`auth/decisions.py`) sits outside agno's auth and records the `401`s and `403`s agno answers for service-account tokens it verified and the scheduler.
-- agno's `AuthMiddleware` verifies the credential and checks agno's route scopes.
+- agno's `RunAuthorizationMiddleware` keeps streamed runs, background tasks and WebSockets inside the caller's authorization.
+- agno's `AuthMiddleware` verifies the credential and checks agno's route scopes, read from `app.state.scope_mappings`.
 - `CallerMiddleware` (`auth/caller.py`) resolves the ixora principal (the person; for a service account, its owner with `via="sa:<name>"`), checks the scopes of ixora's own routes (`auth/scopes.py`), refuses unmapped routes to non-admins, refuses writes to agno's `/authz` role API and agno's own `POST /service-accounts` (accounts hold a role and are minted at `POST /auth/service-accounts`), re-checks a scheduled run's owner, and writes each request's row of agno's decision trail (`auth/decisions.py`).
-- `restore_cors` moves CORS outermost when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
+- CORS is always outside agno's middleware. `restore_cors` re-installs it outside `UnreachedRecorder` too when `CORS_ORIGINS=*`, or under `IXORA_AUTH=none`, where it allows only pages on this machine.
 - `KnowledgeUrlGuard` (`knowledge/guard.py`) refuses a non-admin's knowledge URL ingestion (the `url` of `POST /knowledge/content`, and the stored URL `POST /knowledge/content/{id}/refresh` fetches) unless the URL is https and public (`400 knowledge_url_refused`).
 - Under `app/multi_main.py`, the caller middleware and the guards sit on each mounted instance. The parent app keeps only CORS; its `/instances` needs a person's access token.
 
@@ -216,12 +226,43 @@ Each AgentOS instance serves MCP over streamable HTTP at `<mount>/mcp` (`app/fac
 - **Logs.** A tool call refused for a missing scope logs one WARNING line, `Error calling tool '<name>': Insufficient permissions. Required scope(s): …` (a log filter in `app/factory.py`). Any other tool error logs fastmcp's ERROR line with its traceback.
 - **Clients.** `ixora mcp add <client> --role <role>` mints a role-bound service account and prints the client's configuration ([auth/operations.md](auth/operations.md#connect-an-mcp-client)).
 
+### Continuing a paused run
+
+agno continues a paused run without claiming it, so two continues of one run that arrive together would both run its confirmed calls. `app/run_claims.py` claims the run for the duration of each continue: a Postgres advisory lock keyed on the run id (`pg_try_advisory_lock`), which holds across API processes and ends with the database session that holds it.
+
+| Door | Who claims | Second continue gets |
+|---|---|---|
+| `POST /agents/{id}/runs/{run_id}/continue`, `/teams/...` (streamed, non-streamed, background), a run that rode the durable queue included | `ContinueClaimMiddleware`, for the length of the request | `409 run_continue_in_progress` |
+| MCP `continue_run` and the A2A continue (agent or team run) | agno's `continue_paused_run` service, wrapped at startup (`install_continue_claim`), for as long as the continue executes, also after the MCP client left | a tool error, `run_continue_in_progress: …` |
+| Ixora Assistant's `continue_paused_run`, approved or rejected | `app/assistant_approvals.py` (the service's claim inside it is the same claim) | an `error` in the tool result |
+
+- The middleware claims a run only when the caller may read it (they own it, or they are unscoped); otherwise agno answers, so a refusal tells nothing about another caller's run. The service claim comes after agno's own ownership check.
+- A continue that answers requirements of a run stored as `PENDING` or `RUNNING`, read under the claim, gets `409 run_running` (on MCP, a tool error). A background continue keeps running after its client leaves, while its claim ends with the request.
+- A run that rode the durable queue is also guarded by agno: the continue moves its ticket from paused to queued in one conditional write, and agno refuses the other doors while the ticket is open. A second streamed `background=true` continue sent while the first one's stream is open gets `409 run_continue_in_progress`, not agno's attach to the accepted continue; a later non-streamed one gets agno's queued continue (`202`).
+- The claim ends when the continue ends, including one that fails, so the run can be continued again. A later repeat of a finished continue runs nothing: agno does not run a call that already has a result.
+- Each claim in flight holds one database connection from a pool of its own, outside the request pool: at most 20 per API process (`CLAIM_CONNECTIONS`), counted against Postgres `max_connections` with the request pool. An Ixora Assistant approval holds two (its own run and the child run). A continue that finds the pool full within a second gets `503 run_continue_busy` with `Retry-After: 1` (on MCP, a tool error), and nothing of it runs.
+- Not covered: workflow runs; and a continue whose process dies after its calls ran but before the run was saved (the run still reads PAUSED).
+- A background continue (`stream=true`, `background=true`, on a run that did not ride the durable queue) whose process dies mid-continue leaves the run stored as `RUNNING` with its calls unanswered. A continue that answers them gets `409 run_running` from then on, and cancelling the run does not change it. A continue with no `tools` or `requirements` finishes the run without running the pending calls; then run the request again.
+
+## Agno patches
+
+`app/_startup.py` imports the patches below before anything else in `app/main.py`. Each rebinds a module attribute of agno that agno looks up at call time.
+
+| Module | agno function | Why |
+|---|---|---|
+| `app/_agent_load.py` | `agno.agent._storage.from_dict`, `agno.team._storage.from_dict`, `resolve_db_from_config`, the agents router's `resolve_agent` | Finish stored agents on load: skills, model, toolkits, surface ([registry.md](registry.md#skills-on-load)) |
+| `app/_approval_mode.py` | `agno.agent._tools.determine_tools_for_model`, `agno.team._tools._determine_tools_for_model` (private) | Apply an agent's approval mode, or the instance default for a team leader, to the run's own copies of its tools ([agents.md](agents.md#approval-mode)) |
+| `app/_anthropic_strict_tools.py` | Anthropic request building | Strip schema keywords Anthropic refuses with structured output |
+| `app/_describe_no_connect.py` | the agent describe path | List an agent's tools without connecting its MCP toolkits |
+
+`app/_approval_mode.py` relies on three things agno does not promise: every run path in `agno.agent._run` and `agno.team._run` imports the function it wraps inside the function that calls it (`Team._determine_tools_for_model` looks it up on `agno.team._tools`), each run gets its own copy of every `Function` (the patch also skips, and logs as an error, a `Function` that is the toolkit's own), and the model loop decides to pause from `requires_confirmation` on those copies. The boot stops when either function is gone, loses its `agent` (or `team`) or `run_response` parameter, or is imported at module level in `agno.agent._run`, `agno.team._run` or `agno.team.team`. `tests/unit/test_approval_mode.py` runs real agent and team runs (`run` and `arun`, streamed and not, and a continue) and fails when agno moves the pause decision or stops copying tools per run. Check both after an agno upgrade.
+
 ## Entry points
 
 | Entry point | Purpose |
 |---|---|
-| `app/main.py` | The AgentOS API. Loads `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) through `app/factory.py`. Starts the Mapepire pool sweeper, in token mode the daily prune of the decision trail, and, with `IXORA_SCHEDULER=true`, the schedule poller |
-| `app/multi_main.py` | Several AgentOS apps under one server. See [instances.md](instances.md) |
+| `app/main.py` | The AgentOS API. Loads `app/config/deployments/full.yaml` (or `IAASSIST_DEPLOYMENT_CONFIG`) through `app/factory.py`. Starts the Mapepire pool sweeper, in token mode the daily prune of the decision trail, and by default the schedule poller (`IXORA_SCHEDULER`), the durable queue worker (`IXORA_DURABLE_QUEUE`) and Company OS with Ixora Assistant (`IXORA_COMPANY`, [deployment.md](deployment.md#company-os-and-ixora-assistant)) |
+| `app/multi_main.py` | Several AgentOS apps under one server, without the scheduler, the durable queue or Company. See [instances.md](instances.md) |
 | `app/packs/` | The component registry: packs of agents, teams, workflows and knowledge. See [deployment.md](deployment.md) |
 | `app/config/app.yaml` | Quick-prompt suggestions shown in the UI |
 | `cli.py` | Local REPL or one-shot run of a code agent: `uv run python cli.py --list`, `--agent security`, `--prompt '…'`. It has no request principal, so its IBM i calls use bindings only (under `IXORA_AUTH=none` they run as `local`). It needs the stack's database and vault key file |

@@ -21,7 +21,13 @@ instance catalog, or one that cannot be built, is refused with 400
 out of the body before agno reads it (agno would pass it on to the agent's
 ``arun``), and :data:`runtime.models.run_model` carries the model for the
 request (``app._agent_load`` puts it on agno's per-request copy of the agent).
-An agent run's body is read, and replayed to agno.
+A background run (``background=true``) while agno's durable queue worker is up
+runs in that worker, outside the request, so a ``model`` there is refused with
+400 ``model_not_supported_in_background``; one that uploads files is not
+refused, as agno runs it in-process (media do not ride the queue). The
+scheduler always sends ``background=true``, so a schedule whose payload names
+a ``model`` for an agent run is refused the same way when it is created or
+its payload changes. An agent run's body is read, and replayed to agno.
 
 Evals: ``POST /eval-runs`` with both ``model_id`` and ``model_provider`` runs
 the agent or team on that model, which agno builds as
@@ -61,7 +67,13 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.asgi import buffered, form_field, json_object, without_form_field
+from app.asgi import (
+    buffered,
+    form_field,
+    form_has_file,
+    json_object,
+    without_form_field,
+)
 from app.errors import ApiError
 from auth.principals import Principal
 from db.session import get_postgres_db
@@ -116,7 +128,15 @@ class RunGuardMiddleware:
                         scope, receive = without_form_field(
                             scope, body, "model", receive
                         )
-                    if model:
+                    if model and await _queued(scope, body):
+                        refusal = ApiError(
+                            400,
+                            "model_not_supported_in_background",
+                            "A background run executes in the durable queue's "
+                            "worker, which runs the agent's own model. Drop the "
+                            "model, or run in the foreground.",
+                        )
+                    elif model:
                         try:
                             built = await run_in_threadpool(catalog_model, model)
                         except ModelNotInCatalog as exc:
@@ -151,6 +171,23 @@ def _principal(scope: Scope) -> Principal | None:
     return principal if isinstance(principal, Principal) else None
 
 
+def _queue_up(app: Any) -> bool:
+    """Whether agno's durable queue worker is up (agno puts it on app state)."""
+    return getattr(getattr(app, "state", None), "queue_worker", None) is not None
+
+
+async def _queued(scope: Scope, body: bytes) -> bool:
+    """Whether agno runs this request in its durable queue's worker: a
+    background run while the worker is up, with no uploaded files (agno runs
+    a run with media in-process)."""
+    if not _queue_up(scope.get("app")):
+        return False
+    background = await form_field(scope, body, "background")
+    if (background or "").strip().lower() not in ("true", "1", "yes", "on"):
+        return False
+    return not await form_has_file(scope, body)
+
+
 def _scheduled(principal: Principal | None) -> bool:
     return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
 
@@ -159,7 +196,8 @@ def _run_refusal(
     kind: str, component_id: str, principal: Principal | None, request: Request
 ) -> ApiError | None:
     if _scheduled(principal):
-        return _bindings_required(kind, component_id, "Scheduled run refused")
+        # Schedules, Routines and Company Task starts all arrive here.
+        return _bindings_required(kind, component_id, "Run refused")
     if kind != "agents":
         return None
     try:
@@ -215,17 +253,21 @@ def _schedule_refusal(
         user_id = get_scoped_user_id(request)
     except HTTPException:
         return None  # agno's schedule route refuses the caller itself
+    retargets = schedule_id is None or "endpoint" in schedule or "method" in schedule
     if schedule_id is not None:
-        # An update runs the stored endpoint and method unless it sets them.
+        # An update runs the stored endpoint, method and payload unless it
+        # sets them.
         changes = {
-            key: schedule[key] for key in ("endpoint", "method") if key in schedule
+            key: schedule[key]
+            for key in ("endpoint", "method", "payload")
+            if key in schedule
         }
         if not changes:
             return None
         stored = get_postgres_db().get_schedule(schedule_id, user_id=user_id)
         if stored is None:  # agno answers 404
             return None
-        current = {"endpoint": stored.get("endpoint"), "method": stored.get("method")}
+        current = {key: stored.get(key) for key in ("endpoint", "method", "payload")}
         schedule = {**current, **changes}
     endpoint = schedule.get("endpoint")
     # Only a POST runs anything.
@@ -239,6 +281,21 @@ def _schedule_refusal(
     if match is None:
         return None
     kind, component_id = match.groups()
+    payload = schedule.get("payload")
+    if (
+        kind == "agents"
+        and isinstance(payload, dict)
+        and payload.get("model")
+        and _queue_up(request.app)
+    ):
+        return ApiError(
+            400,
+            "model_not_supported_in_background",
+            "A schedule's run executes in the durable queue's worker, which "
+            "runs the agent's own model. Drop model from the payload.",
+        )
+    if not retargets:
+        return None
     return _bindings_required(kind, component_id, "Cannot schedule", user_id)
 
 
@@ -271,7 +328,8 @@ def _bindings_required(
         409,
         "bindings_required",
         f"{lead}: {component_id} has {profiles_phrase(unbound)}, and scheduled "
-        f"runs use bindings only, never a default connection. Run: {command}",
+        "and Company runs use bindings only, never a default connection. "
+        f"Run: {command}",
         unbound=unbound,
         bind_command=command,
     )

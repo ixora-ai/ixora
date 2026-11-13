@@ -37,6 +37,7 @@ from agno.db.sqlite import SqliteDb
 from agno.os.authz import Authorization
 from agno.os.authz._composite import CompositeAuthorizationProvider
 from agno.os.middleware.jwt import AuthMiddleware, build_jwt_middleware_kwargs
+from agno.os.scopes import get_default_scope_mappings
 from agno.os.service_accounts import ServiceAccountVerification, VerificationStatus
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -171,11 +172,12 @@ def roles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Authoriza
     roles: :func:`auth.roles.role_store`, its audit sink, and the database
     ``app.factory.authorization`` (and AgentOS, in ``build``) use."""
     import app.factory as factory
+    import app.run_claims
     import auth.audit
     import auth.roles
 
     db = SqliteDb(db_file=str(tmp_path / "agno.db"))
-    for module in (auth.roles, auth.audit, factory):
+    for module in (auth.roles, auth.audit, factory, app.run_claims):
         monkeypatch.setattr(module, "get_postgres_db", lambda: db)
     auth.roles.role_store.cache_clear()
     auth.audit.audit_sink.cache_clear()
@@ -203,12 +205,17 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
     # What AgentOS seeds from the Authorization object: the token-scope plane
     # OR the role store.
     app.state.authorization_provider = CompositeAuthorizationProvider(authz.provider)
+    # What ``get_app()`` leaves on app state: the route map its middleware
+    # reads, which ``ungate_disabled_paths`` edits.
+    app.state.scope_mappings = get_default_scope_mappings(company=True)
+    ungate_disabled_paths(app)
     app.add_middleware(CallerMiddleware)
     app.add_middleware(
         AuthMiddleware,
         # AgentOS adds the top-level ``user_isolation`` flag itself; a
         # hand-built middleware must pass it.
         user_isolation=True,
+        scope_mappings=app.state.scope_mappings,
         **build_jwt_middleware_kwargs(
             authz.authorization_config(),
             authorization=True,
@@ -216,7 +223,6 @@ def _add_auth(app: FastAPI, *, verifier: Any = None) -> FastAPI:
             excluded_route_paths=[*AGNO_PUBLIC_PATHS, *PUBLIC_PATHS],
         ),
     )
-    ungate_disabled_paths(app)
     return app
 
 
@@ -302,12 +308,13 @@ class Callers:
 def build(
     signing_keys: None, roles: Authorization, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[..., FastAPI]:
-    """``build(agents=(), **kwargs)``: the app ``app.factory.create_agent_os``
-    builds in token mode, with ixora's routes and middleware inside agno's,
-    exactly as ``app.main`` builds it (``kwargs`` go to ``create_agent_os``).
+    """``build(agents=(), teams=(), **kwargs)``: the app
+    ``app.factory.create_agent_os`` builds in token mode, with ixora's routes
+    and middleware inside agno's, exactly as ``app.main`` builds it
+    (``kwargs`` go to ``create_agent_os``).
 
-    It has the given code agents and no other components, over the ``roles``
-    SQLite database: routes do not depend on either.
+    It has the given code agents and teams and no other components, over the
+    ``roles`` SQLite database: routes do not depend on either.
     """
     from agno.registry import Registry
 
@@ -316,6 +323,9 @@ def build(
     from app.manifest.guard import DefinitionGuardMiddleware
     from app.models_router import install_models_routes
     from app.packs import Deployment
+    from agno.os.services import runs as run_service
+
+    from app.run_claims import ContinueClaimMiddleware, claimed
     from auth.caller import CallerMiddleware
     from runtime.guard import RunGuardMiddleware
 
@@ -326,11 +336,20 @@ def build(
     )
     monkeypatch.setattr(factory, "sync_default_model", lambda fresh: None)
     monkeypatch.setattr(factory, "create_registry", Registry)
+    # app.main's install_continue_claim, undone after the test.
+    monkeypatch.setattr(
+        run_service,
+        "continue_paused_run",
+        claimed(run_service.continue_paused_run),
+    )
 
-    def _build(agents: Sequence[Any] = (), **kwargs: object) -> FastAPI:
-        deployment = Deployment(list(agents), [], [], [], {}, [])
+    def _build(
+        agents: Sequence[Any] = (), teams: Sequence[Any] = (), **kwargs: object
+    ) -> FastAPI:
+        deployment = Deployment(list(agents), list(teams), [], [], {}, [])
         monkeypatch.setattr(factory, "load_deployment", lambda path: deployment)
         base = factory.ixora_base_app()
+        base.add_middleware(ContinueClaimMiddleware)
         base.add_middleware(RunGuardMiddleware)
         base.add_middleware(DefinitionGuardMiddleware)
         base.add_middleware(CallerMiddleware)
@@ -341,6 +360,7 @@ def build(
         app = agent_os.get_app()
         factory.ungate_disabled_paths(app)
         install_models_routes(app, agent_os)
+        app.state.test_agent_os = agent_os  # for a test that reads it
         return app
 
     return _build

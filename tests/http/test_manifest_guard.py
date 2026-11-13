@@ -284,8 +284,15 @@ _DB_WRITES = [
         ({"type": "sqlite", "db_file": "/tmp/x.db"}, "db_file, type"),
         ({"id": "agentos-db", "session_table": "agno_memories"}, "session_table"),
         ({"id": "elsewhere"}, "id"),
+        ({"id": "agentos-db", "metrics_table": "other_metrics"}, "metrics_table"),
     ],
-    ids=["postgres-url", "sqlite-file", "table-override", "foreign-id"],
+    ids=[
+        "postgres-url",
+        "sqlite-file",
+        "table-override",
+        "foreign-id",
+        "metrics-table-override",
+    ],
 )
 def test_a_db_other_than_the_os_database_never_reaches_agno(
     client, method, path, body, db, keys
@@ -302,7 +309,10 @@ def test_a_db_other_than_the_os_database_never_reaches_agno(
 
 @pytest.mark.parametrize(("method", "path", "body"), _DB_WRITES)
 def test_the_os_database_reaches_agno(client, method, path, body) -> None:
-    for db in ({"id": "agentos-db"}, get_postgres_db().to_dict()):
+    # agno 3.1 serialized metrics_table even at its default; a config
+    # stored on 3.1 still names the OS database.
+    serialized_31 = {**get_postgres_db().to_dict(), "metrics_table": "agno_metrics"}
+    for db in ({"id": "agentos-db"}, get_postgres_db().to_dict(), serialized_31):
         resp = client.request(method, path, json=body(db))
         assert resp.status_code in (200, 201)
         assert resp.json() == body(db)

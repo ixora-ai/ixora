@@ -29,6 +29,7 @@ from agents.utils.common import (
 from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
 from learning import get_learning
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -120,13 +121,15 @@ def build_ibmi_agent() -> Agent:
 
 def build_ibmi_agent_team_member() -> Agent:
     """Construct the team-member variant (deep copy, inherits base model, no id)."""
-    return build_ibmi_agent().deep_copy(
+    agent = build_ibmi_agent()
+    member = agent.deep_copy(
         update={
             "model": team_model,
             "role": DESCRIPTION,
             "id": None,
         }
     )
+    return team_member_of(member, agent.id)  # type: ignore[arg-type]
 
 
 # =============================================================================

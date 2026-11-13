@@ -13,11 +13,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from agno.os import AgentOS, Authorization
+from agno.os import AgentOS, Authorization, QueueConfig
 from agno.os.config import MCPConfig
-from agno.os.middleware.jwt import AuthMiddleware
 from agno.os.settings import AgnoAPISettings
+from agno.registry._reserved import _listed
 from agno.utils.log import (
+    log_warning,
     set_log_level_to_debug,
     set_log_level_to_error,
     set_log_level_to_info,
@@ -122,8 +123,17 @@ _AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
 # loggers, and the root logger has no handler, so INFO records are dropped.
 # They include ``ibmi.explore`` (every explore request, refusals included),
 # ``ibmi.invoke`` (every IBM i tool call), the Mapepire jobs each pool opens
-# and closes, and ``auth``'s sign-ins, user changes and refusals.
-_IXORA_LOGGERS = ("connections", "agents.tools.ibmi", "mapepire", "auth")
+# and closes, ``auth``'s sign-ins, user changes and refusals, and the
+# approval-mode audit: ``approval.bypass`` and ``approval.bypass.call`` from
+# ``app._approval_mode``, and the setting changes from ``runtime.approvals``.
+_IXORA_LOGGERS = (
+    "connections",
+    "agents.tools.ibmi",
+    "mapepire",
+    "auth",
+    "app._approval_mode",
+    "runtime.approvals",
+)
 # A LogRecord's own attributes; any other attribute came from ``extra=``.
 _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
     "message",
@@ -354,18 +364,15 @@ def ungate_disabled_paths(app: FastAPI) -> None:
     middleware refuses every caller there alike, while agno still
     authenticates the request.
 
-    Call it on the app ``AgentOS.get_app()`` returns, which installed the
-    middleware: agno's ``Authorization`` takes no scope mappings."""
+    Call it on the app ``AgentOS.get_app()`` returns: agno's
+    ``Authorization`` takes no scope mappings, and its middleware reads the
+    map from ``app.state.scope_mappings`` when the middleware stack is built,
+    on the first request."""
     from auth.scopes import AGNO_SCOPE_OVERRIDES
 
     if settings.auth.mode != "token":
         return
-    auth = next(m for m in app.user_middleware if m.cls is AuthMiddleware)
-    kwargs: dict[str, Any] = auth.kwargs
-    kwargs["scope_mappings"] = {
-        **(kwargs.get("scope_mappings") or {}),
-        **AGNO_SCOPE_OVERRIDES,
-    }
+    app.state.scope_mappings.update(AGNO_SCOPE_OVERRIDES)
 
 
 def create_agent_os(
@@ -378,11 +385,22 @@ def create_agent_os(
     a2a_interface: bool = False,
     scheduler: bool = False,
     scheduler_base_url: str | None = None,
+    company: bool = False,
+    durable_queue: bool = False,
     base_app: FastAPI | None = None,
 ) -> tuple[AgentOS, Deployment]:
     """Create an AgentOS instance for one logical deployment group.
 
     Args:
+        company: Company OS and Ixora Assistant (:mod:`app.company`). Routines
+                 fire only with ``scheduler``, and Tasks run only with
+                 ``durable_queue``.
+        durable_queue: agno's durable run queue on the main database, with
+                 its default timeout and attempts: a background run becomes
+                 a row of ``ai.agno_jobs`` that this process's worker runs.
+                 Jobs carry the instance id (``IXORA_SYSTEM_ID``), so under
+                 ``IXORA_DB_ISOLATION=shared`` an instance's worker claims
+                 only its own instance's jobs.
         base_app: Optional pre-built FastAPI app. When provided, AgentOS merges
                   its routes and middleware into this app instead of creating a new one.
                   Used to add ixora's routes and middleware (the caller middleware
@@ -460,11 +478,16 @@ def create_agent_os(
         "config": config_path,
         "mcp": mcp_config,
         "a2a_interface": a2a_interface,
-        # Start the agno cron scheduler poller (off by default; only the
-        # single-instance app.main entrypoint opts in). scheduler_base_url is
-        # an internal loopback to this server's own API — see config/runtime.py.
+        # Start the agno cron scheduler poller (only the single-instance
+        # app.main entrypoint opts in). scheduler_base_url is an internal
+        # loopback to this server's own API — see config/runtime.py.
         "scheduler": scheduler,
         "scheduler_base_url": scheduler_base_url,
+        "queue": (
+            QueueConfig(durable=True, deployment_id=settings.system.system_id or None)
+            if durable_queue
+            else None
+        ),
         # Owns asetup/aclose for every ContextBackend registered on
         # context_registry (see _context_provider_lifespan).
         # Combined with AgentOS's other lifespans by agno's
@@ -473,6 +496,26 @@ def create_agent_os(
     }
     if base_app is not None:
         kwargs["base_app"] = base_app
+    if company:
+        from app.company import company_options
+
+        kwargs.update(company_options())
+        off = [
+            flag
+            for flag, on in (
+                ("IXORA_SCHEDULER", scheduler),
+                ("IXORA_DURABLE_QUEUE", durable_queue),
+            )
+            if not on
+        ]
+        if off:
+            # agno's logger, as the boot lines around it: app.factory has no
+            # handler (see _IXORA_LOGGERS), so its warning would print bare.
+            log_warning(
+                f"Company is on with {' and '.join(off)} off: Routines fire "
+                "only with IXORA_SCHEDULER, and Tasks run only with "
+                "IXORA_DURABLE_QUEUE."
+            )
 
     # Token mode: agno's AuthMiddleware verifies the access JWTs ixora issues
     # (and service-account tokens), enforces agno's route scopes against the
@@ -488,14 +531,19 @@ def create_agent_os(
     kwargs["settings"] = AgnoAPISettings(os_security_key=None)
 
     agent_os = AgentOS(**kwargs)  # type: ignore[arg-type]
+    if company:
+        from app.company import wire_company
+
+        wire_company(agent_os)
     if base_app is not None:
         from runtime.router import AGENT_REGISTRY, CODE_AGENT_IDS
 
-        # What this instance's GET /agents lists first, for /agents:runtime.
+        # What this instance's GET /agents lists first, for /agents:runtime:
+        # agno's listing, which leaves out Mini Agent (served for Company only).
         setattr(
             base_app.state,
             CODE_AGENT_IDS,
-            [aid for a in agent_os.agents or [] if (aid := getattr(a, "id", None))],
+            [aid for a in _listed(agent_os.agents) if (aid := getattr(a, "id", None))],
         )
         # What /agents/{id}/inspect rebuilds a stored agent with.
         setattr(base_app.state, AGENT_REGISTRY, agent_os.registry)

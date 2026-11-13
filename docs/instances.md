@@ -68,7 +68,7 @@ Each instance:
 - The parent app has CORS only; `/healthz` and `/` answer without a credential, and `/instances` checks a person's access JWT itself.
 - A revoked service account is refused at once on the instance that revoked it, and within agno's 30-second verifier cache on the others.
 - All instances share the database: principals, the vault, connections, bindings, sessions, memory and knowledge. Instances are routing boundaries, not tenants.
-- `app.multi_main` never starts the schedule poller (`IXORA_SCHEDULER` applies to `app.main` only).
+- `app.multi_main` never starts the schedule poller or the durable queue worker, and serves neither Company OS nor Ixora Assistant (the team `superagent`): `IXORA_SCHEDULER`, `IXORA_DURABLE_QUEUE` and `IXORA_COMPANY` apply to `app.main` only. Starlette does not run a mounted app's lifespan, which starts all three, and the shared database holds one Company and one jobs table. A background run on an instance runs in-process, as before the queue.
 
 ## Add an instance
 

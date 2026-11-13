@@ -42,17 +42,21 @@ CUSTOM = [
 
 def _routes() -> list[tuple[str, str, list[str]]]:
     """(method, path, required scopes): for each cell of the scope matrix, the
-    first route that requires exactly it, on agent (or team, workflow, …)
-    ``order-status`` and on ``other``."""
+    first route that requires exactly it, else the first that requires it
+    with others (``routines:write`` comes with ``schedules:write``), on agent
+    (or team, workflow, …) ``order-status`` and on ``other``."""
     mappings = {**IXORA_SCOPE_MAPPINGS, **_AGNO_SCOPE_MAPPINGS}
     routes = []
     for cell in sorted(catalog_cells()):
-        key = next(k for k, required in mappings.items() if required == [cell])
+        key = next(
+            (k for k, required in mappings.items() if required == [cell]),
+            None,
+        ) or next(k for k, required in mappings.items() if cell in required)
         method, pattern = key.split(" ", 1)
         pattern = re.sub(r"\{[^}]+\}", "*", pattern)
         for resource_id in ("order-status", "other"):
             path = pattern.replace("*", resource_id, 1).replace("*", "x")
-            routes.append((method, path, [cell]))
+            routes.append((method, path, list(mappings[key])))
     return routes
 
 
@@ -83,7 +87,7 @@ def test_missing_scopes_on_role_scopes_decides_as_agnos_provider(
     store.set_role("ops-user", role_slug("ops"))
 
     routes = _routes()
-    assert {required[0] for _, _, required in routes} == set(catalog_cells())
+    assert {s for _, _, required in routes for s in required} >= set(catalog_cells())
     checked = 0
     disagreements = []
     for subject, role in (("devuser", "member"), ("ops-user", "ops")):

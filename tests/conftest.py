@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -61,6 +62,21 @@ def _scrub_test_env() -> Iterator[None]:
         os.environ.clear()
         os.environ.update(snapshot)
         _reload_config()
+
+
+@pytest.fixture(autouse=True)
+def approval_modes(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The approval modes every agent run reads (``app._approval_mode``), in
+    memory and ``confirm`` until a test sets one: once any test imports the
+    patch, it applies to every later agent run in the session, which must not
+    reach a database. Integration tests build ``ApprovalWiring`` on their own
+    engine."""
+    import runtime.approvals as approvals
+    from tests.fakes.approvals import FakeApprovals
+
+    fake = FakeApprovals()
+    monkeypatch.setattr(approvals, "get_approval_wiring", lambda: fake)
+    return fake
 
 
 @pytest.fixture

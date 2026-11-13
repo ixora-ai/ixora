@@ -38,10 +38,20 @@ no such principal has no caller and uses bindings only: a WebSocket run
 (agno authenticates it in-band, and an admin may name any ``user_id`` there),
 or a ``user_id`` that names someone other than the request's principal. Under
 ``IXORA_AUTH=none``, where the client controls ``user_id``, the caller is
-always ``local``. A scheduled run never uses a default: the scheduler
+always ``local``. A background run that agno's durable queue worker executes
+has no request, and neither has a run nested in it (a team's member, a
+workflow step, an agent Ixora Assistant starts): its caller is the person or
+service account that submitted the queued run, rebuilt from the authority
+agno saved on the job, which nested runs inherit, and still active
+(:func:`run_caller`). A scheduled run never uses a default: the scheduler
 loopback's principal is visible here through
 :data:`auth.context.current_principal`, and the run guard refuses a scheduled
-agent run with unbound slots before it starts.
+agent run with unbound slots before it starts; in the worker, agno's saved
+authority marks the run as scheduled. Under ``IXORA_AUTH=none`` agno saves no
+authority for a schedule's run, so in the worker it runs as ``local``, whose
+default connection fills a slot that has none, or replaces a binding that
+allows override. A Company Task or Routine run, and the runs nested in it,
+use bindings only in both modes, whoever owns the bound connection.
 """
 
 from __future__ import annotations
@@ -143,6 +153,22 @@ class ConnectionOwnerDisabled(UnboundProfile):
         )
 
 
+class SubmitterInactive(Exception):
+    """A queued run's submitter was disabled, or their service account revoked
+    or expired, after it was submitted: the run no longer acts for anyone, so
+    it reveals no password or header, as a request with that credential would
+    be refused."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(
+            f"This run was submitted by {name}, who is no longer active "
+            "(disabled, or a revoked or expired service account), so it "
+            "reveals no connection password or toolkit header "
+            "(submitter_inactive)."
+        )
+
+
 class ShadowedAgent(Exception):
     """A stored component uses the id of a code-defined agent or team."""
 
@@ -209,19 +235,106 @@ def is_scheduled() -> bool:
     return principal is not None and principal.via == INTERNAL_SCHEDULER_USER_ID
 
 
+def unattended(authority: Any) -> bool:
+    """Whether agno's authority for a queued run says nobody started it: a
+    schedule fired it, or it runs a Company Task or Routine."""
+    from agno.company.execution import _ExecutorAuthorization
+
+    return isinstance(authority, _ExecutorAuthorization) or bool(
+        getattr(authority, "scheduled", False)
+    )
+
+
+def submitter(name: str) -> Principal | None:
+    """The principal agno's saved authority names (``principal_id``, the
+    submitter's agno ``user_id``), while still active, as the caller
+    middleware requires of a request: a person, or a service account's
+    owner acting through it."""
+    from agno.db.schemas.service_accounts import SERVICE_ACCOUNT_PRINCIPAL_PREFIX
+
+    from auth.principals import get_principal_service
+
+    principals = get_principal_service()
+    if not name.startswith(SERVICE_ACCOUNT_PRINCIPAL_PREFIX):
+        return principals.get(name)
+    account = name.removeprefix(SERVICE_ACCOUNT_PRINCIPAL_PREFIX)
+    row = principals.service_account_owner(account)
+    if (
+        row is None
+        or row.expired()
+        or row.owner_id is None
+        or row.owner_name is None
+        or row.role is None
+        or row.disabled_at is not None
+    ):
+        return None
+    return Principal(row.owner_id, row.owner_name, row.role, False, via=name)
+
+
+def _out_of_request() -> tuple[bool, Principal | None]:
+    """Outside any request (agno's durable queue worker, and every run
+    nested in a queued run, which inherit agno's authority): whether agno's
+    authority says nobody started the run (a schedule fired it, or it runs a
+    Company Task or Routine), and the principal it was submitted by, if any.
+    ``local`` under ``IXORA_AUTH=none``.
+
+    Raises :class:`SubmitterInactive` when the submitter is no longer active."""
+    from agno.run.authorization import current_authorization
+
+    authority = current_authorization()
+    if authority is not None and unattended(authority):
+        return True, None
+    if settings.auth.mode == "none":
+        return False, LOCAL_PRINCIPAL
+    name = None if authority is None else authority.context.principal_id
+    if not name:
+        return False, None
+    found = submitter(name)
+    if found is None:
+        raise SubmitterInactive(name)
+    return False, found
+
+
+def acting_principal() -> Principal | None:
+    """Who a password or header reveal for a tool call is audited to: the
+    request's principal, else the one who submitted the queued run the call
+    runs in (``None`` for a schedule's, a Company Task's or Routine's).
+
+    Raises :class:`SubmitterInactive` for a queued run whose submitter is no
+    longer active: the reveal is refused, not audited to no one."""
+    principal = current_principal.get()
+    if principal is not None:
+        return principal
+    return _out_of_request()[1]
+
+
 def run_caller(user_id: str | None) -> Principal | None:
     """The principal whose default connection a call may run on: the
     request's caller when the run's ``user_id`` names them or what acts for
     them (``sa:<name>``); ``local`` under ``IXORA_AUTH=none``. ``None`` for a
     scheduled run, and for a run with no request principal or one whose
     ``user_id`` names someone else: a default is never lent to a run its
-    owner did not start."""
+    owner did not start.
+
+    A run outside any request (agno's durable queue worker, or a run nested
+    in a queued run) has the caller who submitted the queued run, when the
+    run's ``user_id`` names them (:func:`_out_of_request`), and ``None`` when
+    a schedule fired it or it runs a Company Task or Routine."""
     if is_scheduled():
+        return None
+    principal = current_principal.get()
+    if principal is None:
+        nobody, by = _out_of_request()
+        if nobody:
+            return None
+        if settings.auth.mode == "none":
+            return LOCAL_PRINCIPAL
+        if by is not None and user_id and user_id == (by.via or by.name):
+            return by
         return None
     if settings.auth.mode == "none":
         return LOCAL_PRINCIPAL
-    principal = current_principal.get()
-    if principal is not None and user_id and user_id in (principal.name, principal.via):
+    if user_id and user_id in (principal.name, principal.via):
         return principal
     return None
 
@@ -296,7 +409,7 @@ def resolve_target(
         connection_id, via = default.id, "default"
     try:
         target = get_connections_service().target(
-            connection_id, agent_id=agent_id, run_id=run_id
+            connection_id, agent_id=agent_id, run_id=run_id, actor=acting_principal()
         )
     except OwnerDisabled as exc:
         slots = bindings.slots(agent_id)

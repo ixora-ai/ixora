@@ -19,11 +19,13 @@ from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
+from agno.os.middleware.jwt import AuthMiddleware
 from agno.os.utils import flatten_routes
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount, WebSocketRoute
 
+import config
 from app.models_router import install_models_routes
 from auth.caller import _authz_write
 from auth.principals import Principal
@@ -64,8 +66,17 @@ def _http_routes(app: FastAPI) -> list[tuple[str, str]]:
     "kwargs",
     [
         pytest.param(
-            {"scheduler": True, "scheduler_base_url": "http://127.0.0.1:8000"},
+            {
+                "scheduler": True,
+                "scheduler_base_url": "http://127.0.0.1:8000",
+                "company": True,
+                "durable_queue": True,
+            },
             id="app.main",
+        ),
+        pytest.param(
+            {"scheduler": True, "scheduler_base_url": "http://127.0.0.1:8000"},
+            id="app.main without Company or the queue",
         ),
         pytest.param({"scheduler": False}, id="app.multi_main instance"),
     ],
@@ -90,43 +101,84 @@ def test_every_route_has_a_policy(
     assert route_policy("POST", "/mcp").kind == "any_caller"
 
 
+def test_company_and_queue_routes_have_their_own_policies(
+    build: Callable[..., FastAPI],
+) -> None:
+    """With Company and the durable queue on, every /company route is in
+    agno's map (agno's gate checks it, and the caller middleware checks a
+    schedule owner's scopes against it), and the /queue operator routes are
+    admin-only. Ixora Assistant adds no route: it is served under /teams."""
+    app = build(
+        scheduler=True,
+        scheduler_base_url="http://127.0.0.1:8000",
+        company=True,
+        durable_queue=True,
+    )
+    routes = _http_routes(app)
+    company = [(m, p) for m, p in routes if p.startswith("/company")]
+    queue = [(m, p) for m, p in routes if p.startswith("/queue")]
+
+    assert len(company) >= 50
+    assert {route_policy(m, p).kind for m, p in company} == {"agno"}
+    assert route_policy("POST", "/company/tasks/x/runs").scopes == (
+        "tasks:write",
+        "wiki:read",
+    )
+    assert route_policy("DELETE", "/company/routines/x").scopes == ("agent_os:admin",)
+    assert ("GET", "/queue/jobs") in queue
+    assert {route_policy(m, p).scopes for m, p in queue} == {("agent_os:admin",)}
+    assert not any(p.startswith("/manager") for _, p in routes)
+    # agno's gate reads the same /company entries.
+    assert app.state.scope_mappings["POST /company/products"] == ["products:write"]
+
+
 def test_token_mode_wires_agnos_auth_outside_ixoras(
     build: Callable[..., FastAPI],
 ) -> None:
     app = build()
 
     assert [m.cls.__name__ for m in app.user_middleware] == [
+        "CORSMiddleware",
         "MCPRoutingMiddleware",
         "TrailingSlashMiddleware",
-        "AuthMiddleware",
-        "CORSMiddleware",
+        "RunAuthorizationMiddleware",
+        "_AppAuthMiddleware",
         "CallerMiddleware",
         "DefinitionGuardMiddleware",
         "RunGuardMiddleware",
+        "ContinueClaimMiddleware",
         "GZipMiddleware",
     ]
-    auth = next(m for m in app.user_middleware if m.cls.__name__ == "AuthMiddleware")
+    auth = next(
+        m for m in app.user_middleware if m.cls.__name__ == "_AppAuthMiddleware"
+    )
     assert auth.kwargs["authorization"] is True
     assert auth.kwargs["user_isolation"] is True
     assert auth.kwargs["admin_scope"] == "agent_os:admin"
     assert "/auth/login" in auth.kwargs["excluded_route_paths"]
     assert "/mcp/server-card" in auth.kwargs["excluded_route_paths"]
     # agno's gate asks no scope on /filesystem: the caller middleware refuses
-    # every caller there alike.
-    assert auth.kwargs["scope_mappings"] == {"GET /filesystem/*": []}
+    # every caller there alike. agno's middleware reads its map from app state.
+    assert app.state.scope_mappings["GET /filesystem/*"] == []
+    assert app.state.scope_mappings["GET /agents"] == ["agents:read"]
 
 
-def test_the_filesystem_override_keeps_the_a2a_interfaces_scopes(
+def test_the_a2a_routes_reach_agnos_in_route_check(
     build: Callable[..., FastAPI],
 ) -> None:
-    """With the A2A interface on, agno passes its middleware the interface's
-    scope map; the override adds to it."""
+    """With the A2A interface on, agno maps no scope on its routes and
+    authorizes each A2A method inside the route; the caller middleware lets
+    any caller through to it."""
     app = build(agents=[Agent(id="a", name="a")], a2a_interface=True)
 
-    auth = next(m for m in app.user_middleware if m.cls.__name__ == "AuthMiddleware")
-    mappings = auth.kwargs["scope_mappings"]
-    assert mappings["GET /filesystem/*"] == []
-    assert mappings["POST /a2a/agents/*/v1/message:send"] == ["agents:run"]
+    a2a = [(m, p) for m, p in _http_routes(app) if p.startswith("/a2a/")]
+    assert ("POST", "/a2a/agents/a") in a2a
+    assert all(route_policy(m, p).kind == "any_caller" for m, p in a2a)
+    assert not any(
+        route.startswith(("POST /a2a", "GET /a2a"))
+        for route in app.state.scope_mappings
+    )
+    assert app.state.scope_mappings["GET /filesystem/*"] == []
 
 
 def test_token_mode_boots_without_an_agno_warning(
@@ -147,10 +199,14 @@ def test_none_mode_installs_no_agno_auth(
 ) -> None:
     monkeypatch.setenv("IXORA_AUTH", "none")
     monkeypatch.setenv("OS_SECURITY_KEY", "ignored")
+    config.reload()  # the build fixtures already read the settings
+    assert config.settings.auth.mode == "none"
 
-    names = [m.cls.__name__ for m in build().user_middleware]
+    middleware = build().user_middleware
+    names = [m.cls.__name__ for m in middleware]
 
-    assert "AuthMiddleware" not in names
+    # agno installs a subclass of its AuthMiddleware (``_AppAuthMiddleware``).
+    assert not any(issubclass(m.cls, AuthMiddleware) for m in middleware)
     # ``user_isolation`` without authorization would add this one, which
     # scopes data by a self-asserted ``user_id``.
     assert "NoAuthIdentityMiddleware" not in names

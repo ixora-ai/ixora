@@ -40,6 +40,7 @@ from agents.utils.toolsets import collect_tools, ixora_tools
 from agents.utils.web_context import web_tools
 from learning import get_learning
 from learning.schemas.health import HEALTH_LEARNING_CONFIG
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -133,12 +134,15 @@ sysadmin_agent = Agent(
 # Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
-sysadmin_team_member = sysadmin_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
+sysadmin_team_member = team_member_of(
+    sysadmin_agent.deep_copy(
+        update={
+            "model": team_model,
+            "role": DESCRIPTION,
+            "id": None,
+        }
+    ),
+    sysadmin_agent.id,  # type: ignore[arg-type]
 )
 
 if __name__ == "__main__":

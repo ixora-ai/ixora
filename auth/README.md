@@ -91,8 +91,12 @@ The shipped roles:
   - read and run on agents, teams and workflows;
   - `agents:delete`, `components:read`, `components:write` and
     `components:delete`: they apply agents and archive them. The handlers keep
-    changes (apply, rollback, model, bindings, archive) to the agent's owner
-    or an admin; code-defined and unowned agents are admin-only;
+    changes (apply, rollback, model, approval mode, bindings, archive) to the
+    agent's owner or an admin; code-defined and unowned agents are
+    admin-only. An owner's `bypass` approval mode removes the confirmation
+    pause from the owner's own runs only; an admin's applies to everyone who
+    runs the agent. A team leader's tools follow only the instance default,
+    which admins alone set;
   - their own sessions, memories and schedules (read, write, delete) and
     approvals (read, write);
   - read on traces and metrics;
@@ -109,11 +113,17 @@ The shipped roles:
   - toolkits (external MCP servers): read, write, delete. The handlers keep a
     member to their own personal toolkits, the built-in and instance ones; only
     admins add, change or remove instance toolkits or reach private addresses
-    from a personal one ([docs/toolkits.md](../docs/toolkits.md)).
+    from a personal one ([docs/toolkits.md](../docs/toolkits.md));
+  - Company OS: `company`, `products`, `sources`, `routines`, `projects`,
+    `tasks`, `wiki` and `decisions`, each `:read` (template version 2);
+    `products`, `sources`, `routines`, `projects` and `tasks`, each `:write`
+    and `:delete`, and `wiki:write` (template version 3). The owner checks
+    keep a member's writes to their own records
+    ([below](#company-os-and-ixora-assistant)).
 
   Members do not hold agent, team or workflow writes through agno's routes,
   team or workflow deletes, `metrics:write`, `registry:read`, `config:write`,
-  `users:*` or `vault:*`.
+  `company:write`, `decisions:write`, `users:*` or `vault:*`.
 
 A person with no role (only a direct database edit, or a failed write, leaves
 one) cannot sign in or call anything: `403 no_role`. A person with two
@@ -122,10 +132,12 @@ assignments (only a direct database edit) is refused with
 
 `config:write` ("administrative writes") guards the model catalog
 (`POST /models`, `DELETE /models/{model}`), the default model
-(`PUT` and `DELETE /models/default`) and every model provider route,
+(`PUT` and `DELETE /models/default`), the instance default approval mode
+(`PUT` and `DELETE /approval-mode`) and every model provider route,
 `GET /model-providers` included, as well as agno's database-migrate routes.
-Members see only the catalog and the default model, through `GET /models` and
-`GET /models/default` (`config:read`). Granting `config:write` to a service
+Members see only the catalog, the default model and the default approval
+mode, through `GET /models`, `GET /models/default` and `GET /approval-mode`
+(`config:read`). Granting `config:write` to a service
 account lets that account add a provider or change its URL, and so redirect
 every model call that provider serves: grant it only to automation you trust
 with the instance's model traffic.
@@ -183,17 +195,19 @@ Every route has one policy (`auth/scopes.py:route_policy`), looked up in order:
    role writes (`agent_os:admin`), `/auth/service-accounts`
    (`service_accounts:read` and `:write`), reads of agno's `/authz` role API
    (`agent_os:admin`), and agno routes that agno's map leaves out (resume,
-   fork, the disabled `/queue`).
+   fork, session compaction, and the durable queue's `/queue` routes,
+   admin-only).
    `CallerMiddleware` checks these scopes against the token's scopes (an
    admin's, or a service account's stored ones) or, for any other person,
    their role's scopes. `GET /agents:runtime` also admits a caller who may
    read only some agents (`agents:<id>:read`) and lists only those, as agno's
    `GET /agents` does.
-4. **agno's default map and the A2A interface's**: agno's `AuthMiddleware` has
-   already checked it, on the token's scopes or the caller's role.
+4. **agno's default map**: agno's `AuthMiddleware` has already checked it, on
+   the token's scopes or the caller's role.
 5. **Any caller**: `GET /auth/me`, `GET /auth/scopes`, `GET /auth/roles`,
-   `GET /auth/roles/{name}`, `POST /auth/login-links`, and `/mcp` (agno checks
-   each MCP tool's scope itself).
+   `GET /auth/roles/{name}`, `POST /auth/login-links`, `/mcp` (agno checks
+   each MCP tool's scope itself), and `/a2a/*` (agno checks each A2A method's
+   scope inside the route).
 6. **Unmapped**: admins only; everyone else gets `403 route_unmapped`.
 
 Before any of these, `CallerMiddleware` refuses, for every caller, every
@@ -451,7 +465,126 @@ agno skips its own owner re-check while it trusts token scopes. The principal is
 that person with `via="__scheduler__"` and no admin reach; an unowned schedule
 runs as `__scheduler__`. Under `IXORA_AUTH=none` the loopback also runs as
 `__scheduler__`: a scheduled run uses bindings only, never a default
-connection.
+connection. A request carrying the internal token is exempt there from the
+loopback `Host` check: agno sends a Company Task's run to itself through an
+in-process ASGI transport whose `Host` is `company`.
+
+Company runs take the same path:
+
+- A **Routine** fires like any schedule, as its owner, at its executor's run
+  route (by default `/agents/miniagent/runs`). The owner needs `agents:run`
+  (or the team or workflow run scope) on the executor.
+- **Company's automation tick** runs in-process. It starts each accepted
+  Task with `POST /company/tasks/{id}/runs`, as the person who accepted it,
+  who must still hold `tasks:write` and `wiki:read` (else `403
+  schedule_owner_denied`) and own the Task or be an admin (else `403
+  not_owner`); the Task then goes back to the backlog.
+- **Every Task start**, from REST, the tick or Ixora Assistant (the team
+  `superagent`), then calls the executor's run route in-process as the
+  Task's owner. The run guard treats it as a scheduled run: an IBM i executor with an unbound profile slot is
+  refused with `409 bindings_required`, and Company runs never use a default
+  connection. A Company run uses the agent's bindings, whoever owns the
+  bound connection ([below](#company-os-and-ixora-assistant)). Creating a Routine (`POST /company/routines`,
+  `POST /company/setup`) does not check bindings; an unbound executor fails
+  at each fire.
+
+A background run on the durable queue runs in agno's worker, outside any
+request. Its IBM i calls resolve their connection for the person or service
+account that submitted it, rebuilt from the authority agno saved on the job;
+a schedule's run and a Company run have none ([docs/config.md](../docs/config.md#background-runs)).
+
+## Company OS and Ixora Assistant
+
+With `IXORA_COMPANY` on, agno's `/company/*` routes are in agno's scope map
+(`get_default_scope_mappings(company=True)`): agno's gate checks them, and the
+caller middleware checks a schedule owner against them. `DELETE
+/company/routines/{id}` needs `agent_os:admin`.
+
+- **Records are instance-wide to read.** agno ignores user isolation for
+  Products, Sources, Routines, Projects, Tasks and the wiki: every caller with
+  the read scope reads every record, and to agno `user_id` is attribution
+  only.
+- **A record changes only by its owner or an admin**
+  (`app/company_access.py`). The owner is the record's `user_id`, the person
+  who created it; a record with none is an admin's. agno checks no owner, so
+  Ixora checks at agno's write paths, which the REST routes, the Company
+  tools and Company's automation tick share: `403 not_owner` over REST, the
+  same message as a tool error. Admin here means `agent_os:admin`, which only
+  the `admin` role holds: every other role, a custom role with Company
+  `:write` or `:delete` scopes included, follows the member rows below. The
+  scope lets it call the route; the owner check still limits it to its own
+  records and keeps it off the company wiki.
+
+  | Action | A member may when |
+  |---|---|
+  | Create a Product; create a Project or Task in any Product | always |
+  | Update, archive or restore a Product; write its wiki; add, archive or restore its Sources; create a Routine in it | they own the Product |
+  | Archive a Product or Project | they own it and every live Project and Task in it (archiving takes those down too) |
+  | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Product exists yet, or they own the `company-setup` Product |
+  | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
+  | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
+  | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run | they own the Task |
+  | Write the company wiki; `DELETE /company/routines/{id}` | never (admin) |
+
+  - The actor is the request's principal; for a queued run, the person who
+    submitted it; inside a Routine or Task run, the person the run acts for,
+    without admin reach. A service account owns what it created (`sa:<name>`)
+    and what its owner owns; its owner owns what it created, whichever
+    credential they call with. A revoked account's records are left to
+    admins.
+  - A Routine's run writes its own Product's wiki whoever owns the Product.
+  - A Project or Task an agent proposes is owned by the run's person (the
+    chatting caller, or the Routine's owner), never by the agent, so that
+    person approves or accepts it.
+  - A Task's run carries the Task owner's `user_id`. A member accepts and
+    starts only their own Tasks, so what a member starts runs as that member.
+  - Automatic acceptance acts as the person who granted it, with their
+    stored role: a member's grant accepts only Tasks the member owns.
+- **A Company run uses the agent's bindings.** A Routine or Task run, a
+  member's included, runs each IBM i call on the binding in force, whoever
+  owns the bound connection (`runtime/resolve.py`). It is the same binding
+  the member reaches by running the agent directly, and the same one a plain
+  schedule uses. An unbound slot is `409 bindings_required`.
+- **Ixora Assistant** (team `superagent`) is open to every caller with
+  `teams:run`, members included. Its Company tools and Platform Builder act
+  under the chatting caller's scopes and the owner checks: a member creates a
+  Product or a Routine from the chat, and is refused on another person's
+  record as the REST route refuses them.
+- **Manifest agents** hold a small set of Company tools by default
+  ([docs/agents.md](../docs/agents.md#company-tools)). They act under the
+  run's authority: the caller's scopes in a chat, the Routine owner's or the
+  Task starter's in an unattended run.
+- **Platform Builder** creates agents, teams and workflows under the caller's
+  `components:write`, which members hold: a second way to make agents next
+  to `ixora agents apply`. It refuses `metadata.ixora` and edits of a
+  manifest agent, as the definition guard does for REST (`app/company.py`).
+  Its edits are limited to the caller's own components. Members can also
+  create plain schedules from chat (`schedules:write`).
+- **Approving a paused run from the chat** (`continue_paused_run`,
+  `app/assistant_approvals.py`) gives no new access. The tool reaches only a
+  run that this caller's chat started with `run_agent` or
+  `run_team`: the session must be the one agno's runner derives from the
+  chat's session, the caller and the component, and agno's ownership check
+  must find the run there. It needs the run permission on the component
+  (`agents:<id>:run`, `teams:<id>:run`), as the HTTP continue route does, and
+  refuses a call that waits for an admin's approval. `continue_paused_run`
+  continues nothing unless its `calls` argument equals the run's pending
+  calls, and what runs is the stored call, so the prompt shows what runs. The
+  paused run continues inside Ixora Assistant's tool call, as the same caller:
+  each IBM i call resolves its connection as it would for that caller's own
+  run (`runtime/resolve.py`), in a request or in the queue worker. A pending
+  call runs only after a person approves `continue_paused_run`; a scheduled
+  or queued run that pauses waits for one. When the person rejects
+  `continue_paused_run`, the server rejects the paused run's calls, with the
+  person's note, through the same checks, and resumes it without them; the
+  model does not decide this step. A rejection that names a run outside this
+  caller's chat rejects nothing, and Ixora Assistant's run continues.
+- **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
+  one `notes/` folder for everyone who chats with it. Anyone who can run it,
+  members included, can read, write and delete files there (`wiki/` and
+  `products/` need `wiki:write`). Ixora Assistant reads `notes/` in every
+  caller's chat, an admin's included, so a member's note reaches a run that
+  holds the admin's scopes. Treat `notes/` as untrusted input.
 
 ## Audit trail
 

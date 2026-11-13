@@ -39,7 +39,7 @@ ixora --instance prod connections add --host <ibmi-host> --user <USER>
 Each stack instance gets:
 
 - its own API container, `api-<id>`, on the next API port: 18000, 18001, and so on;
-- its own database, `ai_<id>`, in the shared `agentos-db` container (set `IXORA_DB_ISOLATION=shared` for one shared `ai` database);
+- its own database, `ai_<id>`, in the shared `agentos-db` container (set `IXORA_DB_ISOLATION=shared` for one shared `ai` database: the instances then share one Company and one durable run queue table, and each instance's queue worker claims only the background runs submitted to that instance);
 - its own `/data` volume (one shared volume under `IXORA_DB_ISOLATION=shared`);
 - its own vault key, `~/.ixora/secrets/<id>.vault.key` (one `shared.vault.key` under `IXORA_DB_ISOLATION=shared`);
 - its own bootstrap `admin` sign-in key, `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (mode 0600). The container sees only its SHA-256.
@@ -78,17 +78,18 @@ The `ibmi-core` pack ships `ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-a
 
 Set `A2A_INTERFACE=true` to serve Agno's A2A (Agent-to-Agent) routes, for inbound calls from other frameworks such as Google ADK or LangGraph. Under `app.multi_main:app`, set `a2a_interface: true` on the instance in `app/config/instances.yaml` instead ([instances.md](instances.md)).
 
-The routes, for agents (and the same under `/a2a/teams/{id}/` and `/a2a/workflows/{id}/`):
+The routes, for agents (and the same under `/a2a/teams/{id}` and `/a2a/workflows/{id}`):
 
 - `GET /a2a/agents/{id}/.well-known/agent-card.json`: agent card
-- `POST /a2a/agents/{id}/v1/message:send`: one reply
-- `POST /a2a/agents/{id}/v1/message:stream`: streamed reply
-- `POST /a2a/agents/{id}/v1/tasks:get` and `tasks:cancel`: agents and teams only
+- `POST /a2a/agents/{id}`: the A2A JSON-RPC endpoint. Every A2A method goes here: `SendMessage`, `SendStreamingMessage`, `GetTask`, `CancelTask` and the rest, plus the v0.3 names (`message/send`, `tasks/get`, ...).
 
-Under `IXORA_AUTH=token` every A2A call needs a credential with agno's A2A scopes:
+A request without an `A2A-Version` header is treated as A2A v0.3. A raw JSON-RPC caller that uses the v1 method names must send `A2A-Version: 1.0`; without it, the call returns HTTP 200 with JSON-RPC error `-32009` (`VERSION_NOT_SUPPORTED`). The v0.3 names work without the header. The a2a-sdk client sends the header itself.
 
-- `agents:run`, `teams:run` or `workflows:run` for `message:send`, `message:stream` and `tasks:cancel`;
-- the matching `:read` scope for the agent card and `tasks:get`.
+Under `IXORA_AUTH=token` every A2A call needs a credential. agno checks the scope inside the route, per A2A method, on the agent, team or workflow the route names:
+
+- `agents:run`, `teams:run` or `workflows:run` to send a message, cancel a task, or call any other method that is not a read;
+- the matching `:read` scope for `GetTask`, `ListTasks`, `SubscribeToTask` and the push-notification config reads;
+- either one for the agent card.
 
 Members hold read and run on agents, teams and workflows, so they can use A2A on an instance that serves it ([auth/README.md](../auth/README.md#principals-roles-and-scopes)).
 

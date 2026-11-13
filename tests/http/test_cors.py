@@ -1,11 +1,11 @@
 """Wildcard CORS must survive AgentOS.get_app()'s middleware rewrite.
 
 ``AgentOS.get_app()`` calls ``agno.os.utils.update_cors_middleware``, which
-replaces the CORS middleware we install in ``app.main``/``app.multi_main``
-and strips ``"*"`` from the merged origin list. These tests exercise the
-real Agno rewrite against a minimal app, then verify ``restore_cors``
-repairs the out-of-the-box ``CORS_ORIGINS=*`` case without touching
-explicit-origin configs.
+replaces the CORS middleware we install in ``app.main``/``app.multi_main``,
+drops ``"*"`` from the merged origin list and keeps an existing
+``allow_origin_regex``. These tests exercise the real Agno rewrite against a
+minimal app, then verify ``restore_cors`` keeps the out-of-the-box
+``CORS_ORIGINS=*`` case working without touching explicit-origin configs.
 
 The repaired wildcard must echo the requesting origin with credentials
 enabled rather than send a literal ``*``: browsers reject a wildcard
@@ -54,14 +54,15 @@ def preflight(client: TestClient, origin: str, path: str = "/health"):
     )
 
 
-def test_agno_rewrite_strips_wildcard() -> None:
-    """The bug: with CORS_ORIGINS=*, Agno's rewrite blocks non-Agno origins."""
+def test_agno_rewrite_keeps_the_wildcard_regex() -> None:
+    """Since agno 3.1.2 the rewrite keeps an existing ``allow_origin_regex``,
+    so the out-of-the-box ``CORS_ORIGINS=*`` survives it."""
     client = TestClient(build_app(["*"]))
 
     response = preflight(client, UI_ORIGIN)
 
-    assert response.status_code == 400
-    assert "access-control-allow-origin" not in response.headers
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == UI_ORIGIN
 
 
 def test_restore_cors_reallows_any_origin() -> None:

@@ -80,12 +80,12 @@ def restore_cors(app: FastAPI, origins: list[str]) -> None:
 
     Agno's ``get_app()`` rebuilds the CORS middleware
     (``agno.os.utils.update_cors_middleware``): it merges our configured
-    origins with the default Agno domains, then drops ``"*"`` from the
-    result. With the out-of-the-box ``CORS_ORIGINS=*`` that leaves only the
-    Agno allowlist, so browsers block every other UI origin (e.g. the
-    ixora-cli UI on http://localhost:13000); under ``IXORA_AUTH=none`` it
-    would add the Agno domains to the loopback origins. Explicit origins
-    survive the merge, so only those two cases need repair.
+    origins and origin regex with the default Agno domains, and drops
+    ``"*"``. Under ``IXORA_AUTH=none`` that would add the Agno domains to
+    the loopback origins. Since agno 3.1.2 the merge keeps the wildcard's
+    regex, so ``CORS_ORIGINS=*`` survives it; re-installing it here only
+    drops the Agno allowlist it already covers. Explicit origins survive the
+    merge, so they need no repair.
     """
     if settings.auth.mode != "none" and "*" not in origins:
         return

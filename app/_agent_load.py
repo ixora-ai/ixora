@@ -1,5 +1,5 @@
 """Finish DB-backed agents when agno loads them: refused keys, skills, model,
-surface, author; drop refused keys from DB-backed teams; run every stored
+toolkits, Company tools, surface, author; drop refused keys from DB-backed teams and mark them stored; run every stored
 component on the OS database; and give one agent run the model it picked.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
@@ -49,6 +49,14 @@ After the original builds the agent:
   definition guard refuses a forged ``metadata.ixora``. The agent id comes
   from the config (the compiler writes it), because agno sets ``agent.id``
   only after ``from_dict`` returns.
+- **Company.** While ``IXORA_COMPANY`` is on, a manifest agent gets a fresh
+  :class:`app.company_tools.IxoraCompanyTools` appended to ``agent.tools``
+  (read Products, Projects and Tasks; propose a Project or Task), unless its
+  ``dependencies.company`` is ``false`` (the manifest's ``company: false``).
+  Only manifest-managed configs get it; code-defined agents, Ixora Assistant
+  and Mini Agent never load through here. It makes no IBM i call, so it is
+  not part of the surface: the surface is taken from the stored config before
+  anything is attached.
 - **Surface.** ``dependencies[runtime.agents.SURFACE_KEY]`` is set to the
   surface of the config the agent was built from, replacing any value the
   config carries. A tool call runs on a binding only when this matches the
@@ -60,9 +68,12 @@ After the original builds the agent:
   version), or removed when it has none. Coverage (whose default connection
   may run the agent) reads it here, not from ``agent.metadata``: agno merges
   the session's metadata into that on every run.
+- **Stored team.** A team gets ``dependencies[runtime.agents.STORED_TEAM_KEY]``
+  set to ``True``, replacing any value the config carries: its leader's tools
+  follow the instance default approval mode (``app._approval_mode``).
 
-A failure in the skills, toolkits, or model step is logged and never breaks
-the load.
+A failure in the skills, toolkits, Company, or model step is logged and never
+breaks the load.
 
 **The OS database.** ``agno.agent._storage``, ``agno.team._storage`` and
 ``agno.workflow.workflow`` each look up ``resolve_db_from_config`` by name at
@@ -126,6 +137,27 @@ def _attach_toolkits(agent: Any, data: dict[str, Any]) -> None:
         ]
     except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
         logger.exception("Could not attach toolkits to agent %r", data.get("name"))
+
+
+def _attach_company(agent: Any, data: dict[str, Any]) -> None:
+    from config import settings
+    from runtime.agents import is_manifest_managed
+
+    dependencies = (data or {}).get("dependencies") or {}
+    if (
+        not settings.features.company
+        or dependencies.get("company") is False
+        or not is_manifest_managed((data or {}).get("metadata"))
+    ):
+        return
+    try:
+        if agent.tools is not None and not isinstance(agent.tools, list):
+            raise TypeError("the agent's tools are not a list")
+        from app.company_tools import IxoraCompanyTools
+
+        agent.tools = [*(agent.tools or []), IxoraCompanyTools()]
+    except Exception:  # noqa: BLE001 — a bad toolkit must not break the load
+        logger.exception("Could not attach Company tools to agent %r", data.get("name"))
 
 
 def _without_refused(kind: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -195,6 +227,7 @@ def _install() -> None:
         agent = original(cls, config, *args, **kwargs)
         _attach_skills(agent, data)
         _attach_toolkits(agent, data)
+        _attach_company(agent, data)
         dependencies = {
             key: value
             for key, value in (
@@ -223,7 +256,12 @@ def _install_team() -> None:
 
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
-        return original(cls, _without_refused("team", data), *args, **kwargs)
+        from runtime.agents import STORED_TEAM_KEY
+
+        team = original(cls, _without_refused("team", data), *args, **kwargs)
+        dependencies = team.dependencies if isinstance(team.dependencies, dict) else {}
+        team.dependencies = {**dependencies, STORED_TEAM_KEY: True}
+        return team
 
     storage.from_dict = _patched  # type: ignore[assignment]
     setattr(storage, sentinel, True)

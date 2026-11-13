@@ -292,8 +292,11 @@ class IBMiToolkit(Toolkit):
             method_map["run_tool"] = self.run_tool
             method_map["run_write_tool"] = self.run_write_tool
             method_map["list_tools"] = self.list_tools
-            if self.toolsets:
-                method_map["list_toolsets"] = self.list_toolsets
+            # Registered with or without construction-time toolsets: every
+            # instance named ``ibmi`` then carries the same function set, so
+            # agno's registry dedupes the declared toolkit against the code
+            # agents' and Platform Builder resolves ``ibmi`` to one entry.
+            method_map["list_toolsets"] = self.list_toolsets
 
         self.functions.clear()
         for name, entrypoint in method_map.items():

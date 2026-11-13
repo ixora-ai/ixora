@@ -19,6 +19,7 @@ from agents.tools.ibmi import IBMiToolkit
 from auth.principals import Principal
 from runtime.agents import (
     AUTHOR_KEY,
+    STORED_TEAM_KEY,
     SURFACE_KEY,
     NotAgentOwner,
     StoredAgent,
@@ -244,11 +245,14 @@ def test_the_author_comes_from_the_stamp_the_load_set() -> None:
 
 
 def test_a_stored_team_carries_no_stamp() -> None:
-    """The load hook finishes agents only: a team's config dependencies reach
-    it as whoever wrote the config set them, so they claim nothing."""
+    """The load hook stamps agents only (a team gets the stored-team marker
+    alone): a team's config dependencies reach it as whoever wrote the config
+    set them, so they claim nothing."""
     stamps = {AUTHOR_KEY: "bob", SURFACE_KEY: "s1"}
     team = Team.from_dict({"name": "t", "members": [], "dependencies": stamps})
-    assert team.dependencies == stamps  # agno copies them as they are
+    dependencies = dict(team.dependencies or {})
+    dependencies.pop(STORED_TEAM_KEY, None)
+    assert dependencies == stamps  # copied as they are
     assert loaded_author(team) is None
     assert loaded_surface(team) is None
 

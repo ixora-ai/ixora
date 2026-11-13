@@ -184,10 +184,10 @@ def _build(
         return []
 
     def headers(run_id: str | None) -> dict[str, str]:
-        from auth.context import current_principal
+        from runtime.resolve import acting_principal
 
         return service.reveal_headers(
-            stored, actor=current_principal.get(), agent_id=agent_id, run_id=run_id
+            stored, actor=acting_principal(), agent_id=agent_id, run_id=run_id
         )
 
     return [

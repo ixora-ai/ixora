@@ -11,8 +11,9 @@ How the API decides which agents, teams, workflows and knowledge bases to load, 
 | `app/config/deployments/full.yaml` | Default selection: `packs: all` |
 | `app/config/deployments/manifest.json` | Pack manifest the ixora CLI reads for its pack picker. Regenerate with `make manifest` |
 | `app/factory.py` | `create_agent_os()`: loads the selection and builds the AgentOS app |
+| `app/company.py` | Company OS and Ixora Assistant (the team `superagent`) for `app.main` |
 | `app/main.py` | Single-app entry point |
-| `app/multi_main.py` | Several apps under one server. See [instances.md](instances.md) |
+| `app/multi_main.py` | Several apps under one server, without Company, the scheduler or the durable queue. See [instances.md](instances.md) |
 
 Override the selection file with `IAASSIST_DEPLOYMENT_CONFIG`.
 
@@ -46,6 +47,34 @@ packs: all
 
 A stack installed by the ixora CLI keeps a per-instance selection in `~/.ixora/profiles/<id>.yaml` (`ixora stack packs`). The CLI mounts it at `app/config/deployments/_user/<id>.yaml` and sets `IAASSIST_DEPLOYMENT_CONFIG` to it.
 
+## Company OS and Ixora Assistant
+
+`app.main` serves agno 3.2's Company OS and Ixora Assistant when `IXORA_COMPANY` is on (the default). `app/company.py` builds both:
+
+- **Company** (`/company/*`): Products, Sources, Routines, Projects, Tasks, the wiki and the decision log. The instance declares no Products; they are created at runtime, through Ixora Assistant or the `ixora company` commands. Company's name is `IXORA_SYSTEM_NAME`, else `Ixora`, applied on first boot only.
+- **Owners** (`app/company_access.py`): a Company record changes only by the person who created it or an admin; every caller with the read scope reads every record. The member role creates Products, Projects, Tasks and Routines. A member's Routine or Task run, like a plain schedule, runs on the agent's bindings, whoever owns the bound connection: the same binding the member reaches by running the agent directly. The boot stops when the owner checks cannot be attached to agno's write paths ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+- **Company tools on manifest agents** (`app/company_tools.py`): every manifest agent reads Products, Projects and Tasks and proposes a Project or a Task, unless its manifest says `company: false` ([agents.md](agents.md#company-tools)).
+- **Mini Agent** (`miniagent`): the default Routine and Task executor. It is served for Company only: `GET /agents` and `GET /agents:runtime` leave it out, and a direct run is refused.
+- **Ixora Assistant** (team `superagent`, member `platform-builder`): agno's OS Manager (called Super Agent in agno's docs), named in `app/company.py` (`MANAGER_NAME`). Listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com. Every caller who can run it, members included, can write and delete files in its shared `notes/` folder, which it reads in every caller's chat ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
+- **Approvals in the chat** (`app/assistant_approvals.py`): Ixora Assistant starts an agent or team with `run_agent` or `run_team` as a separate run. When that run pauses for a tool confirmation (for example `validate_and_run_sql`), Ixora Assistant calls `continue_paused_run`, which itself requires confirmation. Its own run pauses, and the client shows its usual approval prompt with the paused run's pending calls (tool name and arguments) in the call's arguments. On approval the tool continues the paused run with those calls confirmed and returns its result, so Ixora Assistant answers in the same chat; a run that pauses again needs another approval. On a rejection the server rejects the paused run's pending calls, with the person's note, before Ixora Assistant's run resumes; the model takes no part in it. The paused run continues without those calls, and none of them runs. The model then reads a JSON object with `"rejected": true`, the person's note in `note`, the paused run's ids, and `outcome` last, which says what ran. The paused run's `status` and `requirements` are included only when it paused again; an `error` replaces them when the run could not be rejected (it is not in this chat, it is no longer paused, or it waits for something other than a confirmation), and `outcome` then does not say whether its calls ran. This holds for a streamed, a non-streamed and a queued continue. Two approvals or rejections that arrive together continue the paused run once: the tool claims it first, and the other gets an `error` ([architecture.md → Continuing a paused run](architecture.md#continuing-a-paused-run)). The paused run's model reads each rejected call's result as a JSON object with `"rejected": true`, the note and an `outcome`, so a note that reads like a result is not taken as one. The `confirmation_note` of each requirement, in the paused run's record and in Ixora Assistant's, keeps the person's note as they wrote it; the `confirmation_note` of the tool calls holds the JSON object the model read. Calls that wait for user input, external execution or an admin's approval do not pass through the chat: the person who started the run continues it through its own continue route, after an admin approves it where one must. A paused workflow run is refused: it waits on step requirements, answered through `POST /workflows/{workflow_id}/runs/{run_id}/continue`.
+
+Requirements, all on by default:
+
+| Needs | Switch | Without it |
+|---|---|---|
+| Routines fire, `POST /company/routines/{id}/trigger`, automatic acceptance | `IXORA_SCHEDULER` | Routines never fire; trigger answers `503` |
+| Tasks run | `IXORA_DURABLE_QUEUE` | Starting a Task answers `503` |
+
+The boot logs a warning when Company is on and either switch is off.
+
+The Routine template `summary` does not work on Ixora. agno's summary needs a messaging interface (Slack, Telegram or WhatsApp) on the AgentOS and the Product's `metadata.summary.interface` and `.destination`, and Ixora configures no interface. A Routine made from it fails on every run with `Product summary requires an interface and destination`, or `Summary interface is not configured on AgentOS`, after its model calls. Use `refresh` or `intake`, or write the instructions.
+
+Ixora Assistant, Platform Builder, Mini Agent and Company run on the platform default model and follow a change of it ([config.md](config.md#default-model)).
+
+`app.multi_main` serves neither, and runs neither the scheduler nor the durable queue. Starlette does not run a mounted app's lifespan, which starts all three, and every instance shares one database, which holds one Company, one schedules table and one jobs table.
+
+Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
+
 ## Component IDs
 
 - An agent module declares a plain module-level `AGENT_ID` string. It names the agent and selects its instruction file `agents/instructions/<AGENT_ID>.md`.
@@ -77,6 +106,16 @@ All built-in components are in the `ibmi-core` pack.
 ### Workflows
 
 None deployed. `security-assessment-v2` (`workflows.security_assessment:security_assessment`) is commented out in `ibmi_core.py`; uncomment its entry to deploy it.
+
+### Built-in (agno)
+
+Served with `IXORA_COMPANY` on, by `app/company.py`. Not in a pack.
+
+| ID | Kind |
+|---|---|
+| `superagent` | team: Ixora Assistant |
+| `platform-builder` | Ixora Assistant's member |
+| `miniagent` | agent: Routine and Task executor, never listed |
 
 ### Knowledge
 

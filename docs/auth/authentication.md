@@ -82,7 +82,7 @@ per person.
   new database and records the version in `ixora.role_templates`. A later
   template version adds only the scopes it adds; an admin's removals stay.
   Each role the boot creates or widens logs one INFO line:
-  `Role member: applied template version 2, added <scopes>`. A boot that
+  `Role member: applied template version 3, added <scopes>`. A boot that
   changes no role logs none.
 
 The shipped roles:
@@ -102,7 +102,13 @@ The shipped roles:
     `service_accounts:delete`;
   - `connections:read`, `connections:write`, `connections:delete`,
     `connections:run` (exploration);
-  - skills and toolkits: read, write, delete.
+  - skills and toolkits: read, write, delete;
+  - Company OS: `company:read`, `products:read`, `sources:read`,
+    `routines:read`, `projects:read`, `tasks:read`, `wiki:read`,
+    `decisions:read` (template version 2); `:write` and `:delete` on
+    `products`, `sources`, `routines`, `projects` and `tasks`, and
+    `wiki:write` (template version 3). A member changes only the Company
+    records they own ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
 
 Members do not hold:
 
@@ -112,7 +118,13 @@ Members do not hold:
   every `/model-providers` route, `GET` included);
 - `registry:read`, `metrics:write`;
 - `approvals:delete`, `teams:delete`, `workflows:delete`;
-- agent, team and workflow writes through agno's own routes.
+- agent, team and workflow writes through agno's own routes;
+- any Company `:write` or `:delete`. Company records are instance-wide, and
+  `tasks:write` alone is enough to accept and start agent work. The Company
+  tools of Ixora Assistant (the team `superagent`) check the chatting
+  caller's scopes too, so a member cannot create a Product or a Routine
+  through it
+  ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
 
 Per-resource scopes such as `agents:order-status:run` are honoured. A scope
 over a route's own agent, team or workflow is checked for that one resource
@@ -232,20 +244,26 @@ The middleware order in `app.main`, outermost first:
 1. `UnreachedRecorder` (`auth/decisions.py`): writes the decision-trail row
    for a `401` or `403` that agno answers itself for a service-account token
    it verified or the scheduler
-2. MCP routing
-3. trailing slash
-4. agno `AuthMiddleware`: verifies the JWT or service-account token, enforces
-   agno's route scope map on the token's scopes or the caller's role, and
-   turns on user isolation
-5. CORS
-6. `CallerMiddleware` (`auth/caller.py`): resolves the principal and enforces
+2. CORS
+3. MCP routing
+4. trailing slash
+5. agno `RunAuthorizationMiddleware`: keeps streamed runs, background tasks
+   and WebSockets inside the caller's authorization
+6. agno `AuthMiddleware`: verifies the JWT or service-account token, enforces
+   agno's route scope map (`app.state.scope_mappings`) on the token's scopes
+   or the caller's role, and turns on user isolation
+7. `CallerMiddleware` (`auth/caller.py`): resolves the principal and enforces
    ixora's route policy
-7. `DefinitionGuardMiddleware`
-8. `RunGuardMiddleware`
-9. routes
+8. `KnowledgeUrlGuardMiddleware`
+9. `DefinitionGuardMiddleware`
+10. `RunGuardMiddleware`
+11. GZip
+12. routes
 
-With `CORS_ORIGINS=*`, the wildcard CORS middleware is moved outermost
-(`app/cors.py`).
+CORS is always outside agno's middleware, so a `401` or `403` from agno's
+auth carries the CORS headers. With `CORS_ORIGINS=*`, or under
+`IXORA_AUTH=none`, `restore_cors` re-installs it outside `UnreachedRecorder`
+too (`app/cors.py`).
 
 In token mode `CallerMiddleware` does this for each request:
 
@@ -275,7 +293,10 @@ In token mode `CallerMiddleware` does this for each request:
      that person (for a service account, its owner) with
      `is_admin=False` and `via="__scheduler__"`. With no header, the run
      executes as the built-in `__scheduler__` principal. IBM i tool calls in a
-     scheduled run use bindings only, never a default connection.
+     scheduled run use bindings only, never a default connection. Company
+     Routines, the start of an accepted Task by Company's automation tick
+     (`POST /company/tasks/{id}/runs`, as the accepter, who needs
+     `tasks:write` and `wiki:read`), and every Task's run take this path.
    - **Service-account token.** The account must be unrevoked and unexpired
      (`401 invalid_token`). Its owner must exist and be enabled
      (`401 service_account_owner_disabled`) and hold a role
@@ -336,17 +357,19 @@ Every route has exactly one policy, looked up in this order
    versions, manifests, toolsets, skills, toolkits, model providers and the
    catalog writes, the vault, users, and agno routes that agno's own map
    leaves out:
-   - agent, team and workflow run resume, and agent and team session fork
-     (`agents:run`, `teams:run`, `workflows:run`);
+   - agent, team and workflow run resume, agent and team session fork, and
+     agent session compaction (`agents:run`, `teams:run`, `workflows:run`);
    - `GET /authz/*`, agno's role API, admin only (`agent_os:admin`); every
      write there is refused before the policy lookup;
-   - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`).
-4. **agno.** agno's default map merged with the A2A interface's map. agno's
-   `AuthMiddleware` has already checked these, on the token's scopes or the
-   caller's role.
+   - `/queue` and `/queue/*` on every method, admin only (`agent_os:admin`):
+     the durable queue's operator routes.
+4. **agno.** agno's default map, with the `/company/*` routes
+   (`get_default_scope_mappings(company=True)`). agno's `AuthMiddleware` has
+   already checked these, on the token's scopes or the caller's role.
 5. **Any caller.** Authenticated, no scope: `GET /auth/me`, `GET /auth/scopes`,
-   `POST /auth/login-links`, and every method on `/mcp` and `/mcp/*`. Each MCP
-   tool checks the scope of the REST route it stands for.
+   `POST /auth/login-links`, every method on `/mcp` and `/mcp/*`, and the A2A
+   routes under `/a2a/*`. Each MCP tool checks the scope of the REST route it
+   stands for; agno checks each A2A method's scope inside its route.
 6. **Unmapped.** Admins only.
 
 Paths are matched relative to the AgentOS mount (`/agents`, never

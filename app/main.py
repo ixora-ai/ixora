@@ -12,11 +12,12 @@ from pathlib import Path
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
-from app._boot import boot
+from app._boot import boot, warn_pinned_jobs
 from app.cors import add_cors, restore_cors
 from app.factory import create_agent_os, ixora_base_app, ungate_disabled_paths
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
+from app.run_claims import ContinueClaimMiddleware, install_continue_claim
 from auth.caller import CallerMiddleware
 from auth.decisions import UnreachedRecorder
 from config import settings
@@ -28,6 +29,8 @@ from runtime.guard import RunGuardMiddleware
 # on import above). Must precede create_agent_os (app/_boot.py).
 # ============================================================================
 boot()
+if settings.features.durable_queue:
+    warn_pinned_jobs(settings.system.system_id or None)
 
 # ============================================================================
 # Build base FastAPI app: ixora's routes (and error handlers), then middleware
@@ -35,12 +38,15 @@ boot()
 base_app = ixora_base_app()
 
 # Starlette LIFO: the last middleware added runs first. get_app() then adds
-# agno's own outside these, and the unreached-decision recorder goes outside
-# those, so the order, outermost first, is: unreached recorder → MCP routing →
-# trailing slash → agno auth (credential, agno's route scopes) → CORS → caller
+# agno's own outside these and moves CORS outside agno's, and the
+# unreached-decision recorder goes outside those, so the order, outermost
+# first, is: unreached recorder → CORS → MCP routing → trailing slash → agno
+# run authorization → agno auth (credential, agno's route scopes) → caller
 # (principal, ixora's route scopes) → knowledge URL guard → definition guard →
-# run guard → gzip (ixora_base_app) → routes.
+# run guard → continue claim → gzip (ixora_base_app) → routes.
 # With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost.
+base_app.add_middleware(ContinueClaimMiddleware)
+install_continue_claim()  # MCP continue_run and A2A: claimed where they execute
 base_app.add_middleware(RunGuardMiddleware)
 base_app.add_middleware(DefinitionGuardMiddleware)
 base_app.add_middleware(KnowledgeUrlGuardMiddleware)
@@ -62,6 +68,8 @@ agent_os, _deployment = create_agent_os(
     a2a_interface=a2a_interface,
     scheduler=scheduler,
     scheduler_base_url=settings.runtime.scheduler_base_url,
+    company=settings.features.company,
+    durable_queue=settings.features.durable_queue,
     base_app=base_app,
 )
 

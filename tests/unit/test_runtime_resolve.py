@@ -32,6 +32,8 @@ from runtime.resolve import (
     NoProfile,
     ShadowedAgent,
     UnboundProfile,
+    SubmitterInactive,
+    acting_principal,
     resolve_target,
     run_caller,
     tool_slot,
@@ -108,6 +110,7 @@ class _Connections:
         self.asked: list[str] = []
         # connection id → its disabled owner
         self.disabled: dict[UUID, str] = {}
+        self.actors: list[Principal | None] = []
 
     def default(self, owner: Principal) -> Any:
         self.asked.append(owner.name)
@@ -120,10 +123,12 @@ class _Connections:
         *,
         agent_id: str | None = None,
         run_id: str | None = None,
+        actor: Principal | None = None,
     ) -> Any:
         if connection_id in self.disabled:
             raise OwnerDisabled(self.disabled[connection_id], "prod-ro")
         self.calls.append((connection_id, agent_id, run_id))
+        self.actors.append(actor)
         return SimpleNamespace(connection_id=connection_id)
 
 
@@ -395,6 +400,125 @@ def test_the_caller_is_always_local_without_auth(
         assert run_caller("local") is None
 
 
+@contextmanager
+def _queued(authority: Any) -> Iterator[None]:
+    """Run outside any request, with ``authority`` in agno's scope: what
+    agno's durable queue worker restored from the job, and what every run
+    nested in the queued run (a team member, a workflow step) inherits."""
+    from agno.run.authorization import authorization_scope
+
+    with authorization_scope(lambda: authority):
+        yield
+
+
+def _saved(principal_id: str | None, **flags: Any) -> Any:
+    """agno's saved authority of the submitter ``principal_id``."""
+    from agno.os.authz.provider import AuthorizationContext
+    from agno.run.authorization import RunAuthorization
+
+    return RunAuthorization(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        AuthorizationContext(principal_id=principal_id),
+        enforce_tools=False,
+        **flags,
+    )
+
+
+def test_a_queued_run_is_its_submitters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The durable queue worker runs a background run outside any request:
+    its caller is rebuilt from the authority agno saved when it was
+    submitted, and only for the run's own user_id."""
+    active = {"adam": ADAM}
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: active.get(name))
+
+    with _queued(_saved("adam")):
+        # The queued run, and a team member or workflow step it starts with
+        # its own run id: both inherit agno's authority.
+        assert run_caller("adam") == ADAM
+        assert run_caller("eve") is None  # names someone else
+        assert acting_principal() == ADAM
+    active.clear()  # adam was disabled since
+    with _queued(_saved("adam")):
+        # Nothing is revealed for a run that acts for no one any more, and
+        # nothing is audited to no one.
+        with pytest.raises(SubmitterInactive, match="adam, who is no longer active"):
+            run_caller("adam")
+        with pytest.raises(SubmitterInactive):
+            acting_principal()
+    with _queued(None):
+        assert run_caller("adam") is None
+
+
+def test_a_call_in_a_queued_run_uses_and_audits_its_submitter(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Out of any request (a queued run, or a member a queued team runs), the
+    call resolves on the submitter's default, and the password reveal is
+    audited to them."""
+    _, connections, _ = wired
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: ADAM)
+    mine = connections.defaults["adam"] = uuid4()
+    token = current_principal.set(None)
+    try:
+        with _queued(_saved("adam")):
+            resolved = resolve_target(
+                AGENT, "list_holds", run_id="member-run", user_id="adam"
+            )
+    finally:
+        current_principal.reset(token)
+    assert (resolved.target.connection_id, resolved.via) == (mine, "default")
+    assert connections.actors == [ADAM]
+
+
+def test_a_queued_service_account_run_is_its_owners(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = SimpleNamespace(
+        owner_id=ADAM.id,
+        owner_name="adam",
+        role="member",
+        disabled_at=None,
+        expired=lambda: False,
+    )
+    monkeypatch.setattr(
+        PrincipalService,
+        "service_account_owner",
+        lambda self, name: owner if name == "ci-nightly" else None,
+    )
+
+    with _queued(_saved("sa:ci-nightly", service_account=True)):
+        assert run_caller("sa:ci-nightly") == ADAM_SA
+        assert run_caller("adam") is None
+        assert acting_principal() == ADAM_SA
+
+
+@pytest.mark.parametrize("mode", ["token", "none"])
+def test_a_queued_scheduled_or_company_run_has_no_caller(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """A schedule's run, and a Company Task or Routine run, use bindings only
+    in the worker too."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.routines import _RoutineAuthorization
+
+    monkeypatch.setenv("IXORA_AUTH", mode)
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: ADAM)
+    for authority in (
+        _saved("adam", scheduled=True),
+        _ExecutorAuthorization(_saved("adam"), task_id="t1"),
+        _RoutineAuthorization(None, routine_id="r1"),
+    ):
+        with _queued(authority):
+            assert run_caller("adam") is None
+            assert acting_principal() is None
+    if mode == "none":
+        # agno saves no authority for a run submitted under IXORA_AUTH=none,
+        # a schedule's included: it runs as local.
+        with _queued(None):
+            assert run_caller("adam") == LOCAL_PRINCIPAL
+            assert acting_principal() == LOCAL_PRINCIPAL
+
+
 def test_a_binding_covers_only_the_surface_it_was_bound_to(
     wired: tuple[UUID, _Connections, _Engine],
 ) -> None:
@@ -543,3 +667,31 @@ def test_a_lapsed_binding_takes_its_override_with_it(
     with _as(BOB), pytest.raises(UnboundProfile, match="bound to another definition"):
         resolve_target(newer, "release_hold", user_id="bob")
     assert connections.calls == []
+
+
+def test_a_members_company_run_uses_the_agents_bindings(
+    wired: tuple[UUID, _Connections, _Engine],
+) -> None:
+    """A member's Company Routine or Task run runs on the agent's binding,
+    whoever owns the bound connection (here not adam); an unbound slot is
+    still refused as unbound."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.routines import _RoutineAuthorization
+
+    release, _, _ = wired
+    token = current_principal.set(None)
+    try:
+        for authority in (
+            _RoutineAuthorization(_saved("adam"), routine_id="r1", product_id="p1"),
+            _ExecutorAuthorization(_saved("adam"), task_id="t1"),
+        ):
+            with _queued(authority):
+                resolved = resolve_target(AGENT, "release_hold", user_id="adam")
+                assert (resolved.target.connection_id, resolved.via) == (
+                    release,
+                    "binding",
+                )
+                with pytest.raises(UnboundProfile):
+                    resolve_target(AGENT, "list_holds", user_id="adam")
+    finally:
+        current_principal.reset(token)

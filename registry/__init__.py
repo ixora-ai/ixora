@@ -43,9 +43,10 @@ def create_registry() -> Registry:
     # its stored tools to. It carries no scope — per-component scope is applied
     # at runtime from the calling agent's own ``dependencies``; see
     # :func:`agents.tools.ibmi.scope.resolve_scope`. AgentOS also discovers the
-    # static agents' instances under the same ``ibmi`` name; binding is
-    # last-write-wins and harmless, as every instance runs the same in-process
-    # backend.
+    # static agents' instances under the same ``ibmi`` name. Every instance
+    # registers the same function set, so agno's registry dedupes them against
+    # this declared one, which stays the only ``ibmi`` entry: Platform
+    # Builder's StudioTools refuses a name that matches two entries.
     from agents.tools.ibmi import IBMiToolkit
     from agents.tools.ibmi_studio_shared import IBMI_TOOLKIT_NAME
 

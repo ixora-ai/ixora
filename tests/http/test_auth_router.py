@@ -42,7 +42,7 @@ from auth.principals import (
 )
 from auth.rate_limit import RateLimiter
 from auth.removal import Removal
-from auth.roles import MEMBER_V1, role_not_found
+from auth.roles import TEMPLATES, role_not_found
 from auth.scopes import ADMIN_SCOPE
 from auth.service_accounts import Owner
 
@@ -436,7 +436,7 @@ def test_me_for_a_person(client: TestClient, service: FakeService) -> None:
         "name": "bob",
         "kind": "user",
         "role": "member",
-        "scopes": sorted(MEMBER_V1),  # the role's, not the token's (none)
+        "scopes": TEMPLATES["member"].scopes,  # the role's, not the token's (none)
         "service_account": None,
         "sign_in_key": {
             "id": key_id,
@@ -454,7 +454,9 @@ def test_me_for_a_service_account(
 ) -> None:
     roles.set_role_scopes("role:runner", ["agents:run", "sessions:read"], name="runner")
     owner_id, _ = service.people.setdefault("bob", (uuid4(), "member"))
-    expires = NOW + timedelta(days=30)
+    # The account's expiry is checked against the real clock, so it must lie
+    # ahead of it (not of NOW).
+    expires = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
     account = ServiceAccount(
         id="sa-1",
         name="ci-nightly",
@@ -496,7 +498,7 @@ def test_me_for_a_service_account(
         "service_account": {
             "id": "sa-1",
             "name": "ci-nightly",
-            "expires_at": "2026-10-23T14:00:00Z",
+            "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "role": "runner",  # its own; "role" above is its owner's
         },
         "sign_in_key": None,

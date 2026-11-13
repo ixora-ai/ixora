@@ -49,7 +49,9 @@ upgrades included, needs a loopback ``Host`` (``localhost``, ``127.0.0.1``,
 ``[::1]``, any port), which defeats DNS rebinding, and, when it carries an
 ``Origin``, a loopback origin, which stops a web page on another origin from
 posting to it (a form post is sent without a CORS preflight); else ``403
-loopback_only``. The peer address is not checked: in a container, requests
+loopback_only``. A request carrying agno's internal token is exempt: agno
+sends Company Task runs to itself in-process, with the ASGI transport's
+``Host``. The peer address is not checked: in a container, requests
 from the host arrive from the bridge gateway, not from loopback. The published
 port (``127.0.0.1`` in compose) keeps other machines out.
 
@@ -325,7 +327,11 @@ class CallerMiddleware:
     def _none_mode(
         scope: Scope, state: MutableMapping[str, Any], method: str, path: str
     ) -> Principal:
-        if (refusal := _loopback_only(scope)) is not None:
+        # agno's own in-process requests (a Company Task's run, the automation
+        # tick) carry its internal token and the Host of an ASGI transport;
+        # the token is proof enough that this process sent them.
+        scheduled = _internal(scope)
+        if not scheduled and (refusal := _loopback_only(scope)) is not None:
             raise refusal
         if _disabled_in_none_mode(method, path):
             raise ApiError(
@@ -334,7 +340,6 @@ class CallerMiddleware:
                 "IXORA_AUTH=none: this instance has no sign-in; every request "
                 "runs as the local admin",
             )
-        scheduled = _internal(scope)
         state["authenticated"] = True
         state["scopes"] = list(INTERNAL_SERVICE_SCOPES) if scheduled else [ADMIN_SCOPE]
         state["admin_scope"] = ADMIN_SCOPE

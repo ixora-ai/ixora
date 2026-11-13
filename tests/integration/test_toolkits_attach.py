@@ -258,6 +258,42 @@ def test_the_audit_row_of_a_run_reveal_names_the_agent(
     assert [tuple(r) for r in rows] == [("triage", None)]
 
 
+def test_a_queued_run_whose_submitter_is_gone_reveals_no_header(
+    service, people, agno_db, store, bound_engine
+) -> None:
+    """agno's queue worker runs a background run outside any request, as its
+    submitter. A submitter revoked or disabled since acts for no one: the
+    header is not revealed, rather than revealed and audited to no one."""
+    from agno.os.authz.provider import AuthorizationContext
+    from agno.run.authorization import RunAuthorization, authorization_scope
+
+    from runtime.resolve import SubmitterInactive
+
+    service.add(
+        people["alice"],
+        name="github",
+        url="https://mcp.acmedev.example.com/",
+        headers={"Authorization": SecretStr("Bearer canary-token")},
+    )
+    store("triage", _config("triage", ["github"], people["alice"]))
+    [github] = _mcp(_load(agno_db, "triage"))
+    gone = RunAuthorization(
+        None,  # type: ignore[arg-type]
+        AuthorizationContext(principal_id="sa:revoked-ci"),
+        enforce_tools=False,
+    )
+
+    with authorization_scope(lambda: gone), pytest.raises(SubmitterInactive):
+        github._provide_headers()
+    with bound_engine.connect() as conn:
+        assert (
+            conn.execute(
+                select(vault_audit.c.id).where(vault_audit.c.purpose == HEADER_KIND)
+            ).all()
+            == []
+        )
+
+
 def test_a_removed_row_is_left_out_and_the_load_still_works(
     service, people, agno_db, store, bound_engine
 ) -> None:

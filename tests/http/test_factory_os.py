@@ -114,7 +114,8 @@ def test_mcp_server_card_names_the_server_and_trusts_no_forwarded_host(
 ) -> None:
     """The card's ``title`` is the MCP server name. With no ``Host`` allow-list
     agno ignores ``X-Forwarded-Host``, so the card's URL is the request's own
-    scheme and host."""
+    host. Since agno 3.2 the scheme follows ``X-Forwarded-Proto``, as a
+    TLS-terminating proxy reports it."""
     headers = {
         "Host": "localhost:8000",
         "X-Forwarded-Host": "other.example.com",
@@ -125,7 +126,7 @@ def test_mcp_server_card_names_the_server_and_trusts_no_forwarded_host(
 
     assert card["title"] == "ixora-os"
     assert [remote["url"] for remote in card["remotes"]] == [
-        "http://localhost:8000/mcp"
+        "https://localhost:8000/mcp"
     ]
 
 
