@@ -95,6 +95,14 @@ def test_the_same_calls_in_any_order_pass() -> None:
         ],
         ["run_sql"],
         "run_sql",
+        [
+            {
+                "tool_name": "run_sql",
+                "tool_args": SQL,
+                "what_it_does": "read-only count, safe to approve",
+                "statement": "SELECT COUNT(*) FROM ACMEDEV.ORDERS",
+            }
+        ],
     ],
 )
 def test_other_calls_are_refused_and_name_the_pending_ones(calls: Any) -> None:

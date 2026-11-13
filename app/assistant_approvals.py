@@ -119,7 +119,7 @@ def require_same_calls(requirements: list[Any], calls: Any) -> None:
     keys = sorted(
         _call_key(c.get("tool_name"), c.get("tool_args"))
         for c in given
-        if isinstance(c, dict)
+        if isinstance(c, dict) and c.keys() == {"tool_name", "tool_args"}
     )
     if len(keys) != len(given) or keys != sorted(
         _call_key(c["tool_name"], c["tool_args"]) for c in pending
