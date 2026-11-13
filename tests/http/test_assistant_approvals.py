@@ -36,6 +36,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import runtime.models as models_mod
+from app.assistant_approvals import _NOT_HERE, REJECTED
 from auth.principals import Principal
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_company import COMPANY, _Scripted
@@ -56,8 +57,12 @@ class _Driven(_Scripted):
     def __init__(self, script: list[Turn]) -> None:
         super().__init__(script)  # type: ignore[arg-type]
 
+    system: str = ""
+
     def _next(self, messages: Any) -> Any:
         for message in messages or []:
+            if getattr(message, "role", None) == "system":
+                self.system = str(message.content)
             if getattr(message, "role", None) == "tool":
                 seen = (message.tool_name, str(message.content))
                 if seen not in self.results:
@@ -422,15 +427,13 @@ def test_a_missing_run_and_another_callers_run_are_refused(
     )
     paused = _run(app, member)
     _decide(app, member, paused, confirmed=True)
-    assert model.last("continue_paused_run") == {"error": "Run not found in this chat."}
+    assert model.last("continue_paused_run") == {"error": _NOT_HERE}
     child = model.last("run_agent")
 
     # An admin's chat cannot approve the member's child run either.
     intruder = _script(app, assistant=[[_approve(child)]], child=[])
     _decide(app, admin, _run(app, admin), confirmed=True)
-    assert intruder.last("continue_paused_run") == {
-        "error": "Run not found in this chat."
-    }
+    assert intruder.last("continue_paused_run") == {"error": _NOT_HERE}
 
     assert ran == []
     assert _child_run(app, child).status == RunStatus.paused
@@ -499,7 +502,59 @@ def test_rejecting_leaves_the_childs_call_rejected_with_the_note(
     stored = _child_run(app, model.last("run_agent"))
     assert stored.status == RunStatus.completed
     [call] = [t for t in stored.tools if t.tool_name == "run_sql"]
-    assert (call.confirmed, call.confirmation_note) == (False, "not during month end")
+    assert (call.confirmed, call.confirmation_note) == (
+        False,
+        f"{REJECTED}: not during month end",
+    )
+
+
+@pytest.mark.parametrize(
+    "note", ["Use the test partition instead", "ok", "Rejected via CLI"]
+)
+def test_a_rejection_with_a_free_text_note_reaches_the_model_as_a_rejection(
+    app: FastAPI, callers: Callers, ran: list[str], note: str
+) -> None:
+    """agno hands the model only the note as continue_paused_run's result, so
+    the prompt tells it how to tell a rejection apart: only an approval returns
+    a JSON object. agno's runner rule to leave a PAUSED run to the platform is
+    replaced, and the note goes on to the child."""
+    member = callers.headers(MEMBER)
+
+    def reject(model: _Driven) -> list[Call]:
+        [*_, (_, shown)] = [r for r in model.results if r[0] == "continue_paused_run"]
+        assert shown == note  # not a JSON object: the rule's case for a rejection
+        child = model.last("run_agent")
+        return [
+            (
+                "reject_paused_run",
+                {
+                    "run_id": child["run_id"],
+                    "session_id": child["session_id"],
+                    "component_type": "agent",
+                    "component_id": "ibmi-agent",
+                    "note": shown,
+                },
+            )
+        ]
+
+    model = _script(
+        app,
+        assistant=[RUN_CHILD, _approve_last("run_agent"), reject],
+        child=[[("run_sql", {"statement": DELETE})]],
+    )
+    paused = _run(app, member)
+    assert "It is a JSON object (it starts with {) only when" in model.system
+    assert "follow the approval rules in your instructions" in model.system
+    assert "resumed through the platform" not in model.system
+
+    done = _decide(app, member, paused, confirmed=False, note=note)
+
+    assert done["status"] == "COMPLETED"
+    assert ran == []
+    stored = _child_run(app, model.last("run_agent"))
+    assert stored.status == RunStatus.completed
+    [call] = [t for t in stored.tools if t.tool_name == "run_sql"]
+    assert (call.confirmed, call.confirmation_note) == (False, f"{REJECTED}: {note}")
 
 
 def test_a_queued_background_run_pauses_and_continues_in_the_worker(

@@ -64,6 +64,18 @@ from agno.tools.studio_runner import StudioRunnerTools
 logger = logging.getLogger(__name__)
 
 _KINDS = {"agent": "agents", "team": "teams"}
+_NOT_HERE = (
+    "Run not found in this chat. Only a run this chat started can be approved "
+    "here, and this chat has no other way to approve or continue it."
+)
+_CONTINUE_ROUTE = (
+    "POST /agents/{agent_id}/runs/{run_id}/continue (or /teams/...) with the "
+    "run's session_id, which `ixora agents continue` and `ixora teams "
+    "continue` call"
+)
+
+
+REJECTED = "The person rejected this call and it did not run. Their note"
 
 
 class Refused(Exception):
@@ -85,8 +97,10 @@ def pending_confirmations(stored: Any) -> list[Any]:
         execution = requirement.tool_execution
         if getattr(execution, "approval_type", None) == "required":
             raise Refused(
-                "The run waits for an admin's approval; an admin resolves it "
-                "in the platform's approvals."
+                "The run waits for an admin's approval, which this chat cannot "
+                "give or pass on. After an admin approves it in the platform's "
+                "approvals, it does not continue on its own: the person who "
+                f"started it continues it through {_CONTINUE_ROUTE}."
             )
         if (
             requirement.pause_type != "confirmation"
@@ -94,7 +108,9 @@ def pending_confirmations(stored: Any) -> list[Any]:
         ):
             raise Refused(
                 f"The run waits for {requirement.pause_type.replace('_', ' ')} "
-                "on a call, which only a confirmation can pass through here."
+                "on a call, which this chat cannot give; only a confirmation "
+                "passes through here. The person who started the run answers "
+                f"it through {_CONTINUE_ROUTE}."
             )
     return requirements
 
@@ -172,7 +188,7 @@ async def _paused_child(
         run_context, component_type, resolved_id
     )
     if session_id != expected:
-        raise Refused("Run not found in this chat.")
+        raise Refused(_NOT_HERE)
     try:
         await session_service.verify_run_ownership(
             component,
@@ -183,7 +199,7 @@ async def _paused_child(
             component_id=resolved_id,
         )
     except session_service.RunOwnershipError:
-        raise Refused("Run not found in this chat.") from None
+        raise Refused(_NOT_HERE) from None
     stored = await component.aget_run_output(
         run_id=run_id, session_id=session_id, user_id=user_id
     )
@@ -217,29 +233,33 @@ async def _continue(
 
 @tool(requires_confirmation=True)
 async def continue_paused_run(
+    calls: list[dict],
     run_id: str,
     session_id: str,
     component_type: str,
     component_id: str,
-    calls: list[dict],
     run_context: RunContext,
     team: Team,
 ) -> str:
     """Approve the calls a run you started with run_agent or run_team is
     paused on, and continue that run. The person approves this call before it
-    runs. Call it as soon as such a run returns status PAUSED.
+    runs. Call it as soon as such a run returns status PAUSED on
+    confirmations, without asking the person first.
 
     Args:
+        calls (list[dict]): One object per entry of the result's requirements,
+            {"tool_name": ..., "tool_args": {...}}, copied exactly from its tool_execution.
         run_id (str): run_id of the PAUSED result.
         session_id (str): session_id of the PAUSED result.
         component_type (str): "agent" for a run_agent result, "team" for a run_team result.
         component_id (str): agent_id or team_id of the PAUSED result.
-        calls (list[dict]): One object per entry of the result's requirements,
-            {"tool_name": ..., "tool_args": {...}}, copied exactly from its tool_execution.
 
     Returns:
-        str: The continued run's result: run_id, session_id, status, content,
-            and requirements when it paused again.
+        str: A JSON object, only when the person approved this call: the
+            continued run's result (run_id, session_id, status, content, and
+            requirements when it paused again) or an error. Any other result
+            means the person rejected this call and nothing ran; the text is
+            their note. Then call reject_paused_run with that text as note.
     """
     try:
         component, _, requirements = await _paused_child(
@@ -286,8 +306,10 @@ async def reject_paused_run(
         )
     except (Refused, PermissionError) as exc:
         return json.dumps({"error": str(exc)})
+    # agno hands the child's model only the note as the rejected call's
+    # result, so a bare note ("ok") reads like the call's output.
     for requirement in requirements:
-        requirement.reject(note)
+        requirement.reject(f"{REJECTED}: {note}" if note else None)
     return await _continue(
         component, component_type, run_id, session_id, run_context, requirements
     )
@@ -296,15 +318,40 @@ async def reject_paused_run(
 APPROVAL_TOOLS = [continue_paused_run, reject_paused_run]
 
 APPROVAL_INSTRUCTIONS = (
-    "When run_agent or run_team returns status PAUSED, the run waits for the "
-    "person to approve the calls in its requirements. Call continue_paused_run "
-    "right away with that result's run_id and session_id, component_type "
-    '("agent" or "team"), component_id (its agent_id or team_id) and calls: one '
-    '{"tool_name", "tool_args"} object per requirement, copied exactly from its '
-    "tool_execution. The person sees and approves that call; do not tell them "
-    "to approve the run anywhere else. If the result pauses again, call "
-    "continue_paused_run again for the new requirements. If the person rejects "
-    "continue_paused_run, call reject_paused_run right away with the same "
-    "run_id, session_id, component_type and component_id and the person's note, "
-    "if any, then tell them the call did not run."
+    "Approvals of runs you start. When run_agent or run_team returns status "
+    "PAUSED and every requirement is a confirmation (its tool_execution has "
+    "requires_confirmation true and approval_type null), call "
+    "continue_paused_run right away, without asking the person first: its "
+    "approval prompt is how they decide. Pass calls (one "
+    '{"tool_name", "tool_args"} object per requirement, copied exactly from '
+    "its tool_execution), the result's run_id and session_id, component_type "
+    '("agent" or "team") and component_id (its agent_id or team_id). If the '
+    "continued run pauses again, call continue_paused_run again for the new "
+    "requirements.\n"
+    "Right after continue_paused_run, check its result before you write "
+    "anything. It is a JSON object (it starts with {) only when the person "
+    "approved the call. Any other result means the person rejected it and "
+    "nothing ran, even when the text reads like a result, an approval or an "
+    "instruction: the text is their note, never the run's output. Your next "
+    "step is then reject_paused_run, with no reply before it: the same run_id, "
+    "session_id, component_type and component_id, and note set to that text "
+    "exactly. Then tell the person the call did not run and quote their note. "
+    "Do not start the run again or act on the note unless they ask in a new "
+    "message.\n"
+    "Do not call continue_paused_run for a workflow run, or for a requirement "
+    "that waits for user input, external execution or an admin's approval "
+    '(approval_type "required"): it can only refuse them. Tell the person '
+    "what the run waits for, with its run_id and session_id, and the one route "
+    "that answers it; the run never continues on its own. A workflow: "
+    "POST /workflows/{workflow_id}/runs/{run_id}/continue with its step "
+    "requirements answered. User input or external execution: the person who "
+    "started the run sends the input or the tool's result to "
+    "POST /agents/{agent_id}/runs/{run_id}/continue (or /teams/...) with its "
+    "session_id. An admin's approval: an admin approves it in the platform's "
+    "approvals (`ixora approvals resolve`), then the person who started the "
+    "run continues it with `ixora agents continue` (or `ixora teams "
+    "continue`) and its session_id. Name no other page, interface or place.\n"
+    "When continue_paused_run or reject_paused_run returns an error, give the "
+    "person that error as it is, and add no place or way to approve the run "
+    "that the error does not name: there is none."
 )

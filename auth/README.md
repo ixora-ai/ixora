@@ -521,7 +521,8 @@ caller middleware checks a schedule owner against them. `DELETE
   call runs only after a person approves `continue_paused_run`; a scheduled
   or queued run that pauses waits for one. `reject_paused_run` needs no
   approval: it resumes the run with those calls rejected, and none of them
-  runs.
+  runs. Ixora Assistant's model decides to call it after a rejection; when it
+  does not, the run stays paused and none of its calls runs.
 - **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
   one `notes/` folder for everyone who chats with it. Anyone who can run it,
   members included, can read, write and delete files there (`wiki/` and

@@ -65,8 +65,13 @@ def test_a_run_paused_on_confirmations_yields_them() -> None:
     ],
 )
 def test_other_pauses_are_refused(stored: Any, message: str) -> None:
-    with pytest.raises(Refused, match=message):
+    with pytest.raises(Refused, match=message) as refused:
         pending_confirmations(stored)
+    if message != "not paused":
+        # The refusal names the route that answers the pause, so the person is
+        # not sent to a place that does not exist (or told it continues alone).
+        assert "/runs/{run_id}/continue" in str(refused.value)
+        assert "this chat cannot give" in str(refused.value)
 
 
 def test_the_same_calls_in_any_order_pass() -> None:
