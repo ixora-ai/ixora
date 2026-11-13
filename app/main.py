@@ -17,6 +17,7 @@ from app.cors import add_cors, restore_cors
 from app.factory import create_agent_os, ixora_base_app, ungate_disabled_paths
 from app.manifest.guard import DefinitionGuardMiddleware
 from app.models_router import install_models_routes
+from app.run_claims import ContinueClaimMiddleware, install_continue_claim
 from auth.caller import CallerMiddleware
 from auth.decisions import UnreachedRecorder
 from config import settings
@@ -42,8 +43,10 @@ base_app = ixora_base_app()
 # first, is: unreached recorder → CORS → MCP routing → trailing slash → agno
 # run authorization → agno auth (credential, agno's route scopes) → caller
 # (principal, ixora's route scopes) → knowledge URL guard → definition guard →
-# run guard → gzip (ixora_base_app) → routes.
+# run guard → continue claim → gzip (ixora_base_app) → routes.
 # With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost.
+base_app.add_middleware(ContinueClaimMiddleware)
+install_continue_claim()  # MCP continue_run and A2A: claimed where they execute
 base_app.add_middleware(RunGuardMiddleware)
 base_app.add_middleware(DefinitionGuardMiddleware)
 base_app.add_middleware(KnowledgeUrlGuardMiddleware)

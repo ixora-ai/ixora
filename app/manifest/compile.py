@@ -10,7 +10,8 @@ the manifest against its own profile slots and the platform catalogs
   scope plus the slot wiring the toolkit reads at call time
   (``ibmi_profiles`` — a list, so slots keep the manifest's order through
   JSONB — ``ibmi_tool_profiles``, ``ibmi_default_profile``), the skill and
-  toolkit markers the load hook attaches (``skills``, ``toolkits``), and
+  toolkit markers the load hook attaches (``skills``, ``toolkits``), the
+  Company opt-out it reads (``company: false``, stored only then), and
   ``metadata.ixora`` stamps the version (manifest, digest, git source, model
   preference). agno projects that metadata onto the component row, which is
   where the definition guard reads ``managed_by``. ``id`` is the agent's id,
@@ -518,6 +519,9 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
                 "learning": manifest.learning,
                 "options": manifest.options,
                 "metadata": manifest.metadata,
+                # Only the opt-out is written: a manifest that keeps the
+                # Company tools compiles to the digest it had without the field.
+                **({} if manifest.company else {"company": False}),
             }
         )
     )
@@ -542,6 +546,8 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         dependencies["skills"] = skills
     if toolkits:
         dependencies["toolkits"] = toolkits
+    if not manifest.company:
+        dependencies["company"] = False
 
     stamp = {
         "manifest": API_VERSION,

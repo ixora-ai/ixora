@@ -28,6 +28,7 @@ from connections.service import OwnerDisabled
 from runtime.agents import AUTHOR_KEY, SURFACE_KEY
 from runtime.bindings import Binding, Slot
 from runtime.resolve import (
+    ConnectionNotOwned,
     ConnectionOwnerDisabled,
     NoProfile,
     ShadowedAgent,
@@ -111,6 +112,15 @@ class _Connections:
         # connection id → its disabled owner
         self.disabled: dict[UUID, str] = {}
         self.actors: list[Principal | None] = []
+        # connection id → its owner's name
+        self.owners: dict[UUID, str] = {}
+
+    def by_ids(self, connection_ids: Any) -> dict[UUID, Any]:
+        return {
+            cid: SimpleNamespace(owner=self.owners[cid])
+            for cid in connection_ids
+            if cid in self.owners
+        }
 
     def default(self, owner: Principal) -> Any:
         self.asked.append(owner.name)
@@ -667,3 +677,53 @@ def test_a_lapsed_binding_takes_its_override_with_it(
     with _as(BOB), pytest.raises(UnboundProfile, match="bound to another definition"):
         resolve_target(newer, "release_hold", user_id="bob")
     assert connections.calls == []
+
+
+def test_a_members_company_run_uses_only_their_own_connections(
+    wired: tuple[UUID, _Connections, _Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Company Routine or Task run of a person who is not an admin (their
+    stored role) runs a binding only on a connection that person owns; an
+    admin's, and an unowned Routine's, use any binding."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.routines import _RoutineAuthorization
+
+    release, connections, _ = wired
+    admin = Principal(uuid4(), "admin", "admin", True)
+    stored = {"adam": ADAM, "admin": admin}
+    monkeypatch.setattr(PrincipalService, "get", lambda self, name: stored.get(name))
+    connections.owners[release] = "admin"
+    token = current_principal.set(None)
+    try:
+        for authority in (
+            _RoutineAuthorization(_saved("adam"), routine_id="r1", product_id="p1"),
+            _ExecutorAuthorization(_saved("adam"), task_id="t1"),
+        ):
+            with _queued(authority), pytest.raises(ConnectionNotOwned) as info:
+                resolve_target(AGENT, "release_hold", user_id="adam")
+            assert isinstance(info.value, UnboundProfile)
+            assert str(info.value) == (
+                "order-holds: profile 'release' is bound to a connection adam "
+                "does not own (connection_not_owned). A Company run a member "
+                "starts uses only bindings on their own connections. An admin "
+                "can create the Routine or accept the Task instead."
+            )
+        with _queued(_ExecutorAuthorization(_saved("admin"), task_id="t1")):
+            assert resolve_target(AGENT, "release_hold").target.connection_id == release
+        unowned = _RoutineAuthorization(None, routine_id="r1")
+        unowned.context = _saved(None).context
+        with _queued(unowned):
+            assert resolve_target(AGENT, "release_hold").target.connection_id == release
+        # A plain schedule's run keeps today's rule.
+        with _queued(_saved("adam", scheduled=True)):
+            assert resolve_target(AGENT, "release_hold").target.connection_id == release
+        connections.owners[release] = "adam"
+        with _queued(_ExecutorAuthorization(_saved("adam"), task_id="t1")):
+            assert resolve_target(AGENT, "release_hold").target.connection_id == release
+        # An unbound slot is still refused as unbound.
+        with _queued(_ExecutorAuthorization(_saved("adam"), task_id="t1")):
+            with pytest.raises(UnboundProfile) as unbound:
+                resolve_target(AGENT, "list_holds", user_id="adam")
+            assert not isinstance(unbound.value, ConnectionNotOwned)
+    finally:
+        current_principal.reset(token)

@@ -227,7 +227,7 @@ Run these inside the API container, which has the database settings and `IXORA_V
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (`403 member_toolkits_disabled`). |
 | `IXORA_SCHEDULER` | `true` | Starts the schedule poller (`app.main` only). |
 | `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue (`app.main` only). A queued background run keeps its submitter as caller. |
-| `IXORA_COMPANY` | `true` | Company OS and Ixora Assistant (the team `superagent`), `app.main` only. Members read Company records and change none. |
+| `IXORA_COMPANY` | `true` | Company OS and Ixora Assistant (the team `superagent`), `app.main` only. Members read every Company record and change the ones they own. |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls; the internal uvicorn port. |
 | `CORS_ORIGINS` | `*` | Allowed origins. `*` echoes any origin with credentials; there are no cookies. |
 | `IBMI_MAX_ROWS` | `1000` | Row cap for SQL and YAML tools; caps explore `--limit`. |
@@ -326,6 +326,9 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `override_personal_toolkit` | 400 | `allow_override` is refused while the agent uses a personal toolkit. |
 | `profile_unbound` | 409 | Run guard: a slot runs on nothing for the caller; carries `unbound` and `bind_command`. |
 | `bindings_required` | 409 | Run guard: a scheduled run or schedule targets an agent with a slot that has no binding in force. |
+| `run_continue_in_progress` | 409 | Another continue of the same agent or team run is executing. On MCP `continue_run`: a tool error with this text. See [architecture.md → Continuing a paused run](../architecture.md#continuing-a-paused-run). |
+| `run_running` | 409 | A continue answers requirements of a run whose stored status is `PENDING` or `RUNNING`. When nothing is executing (the process of a background continue stopped), a continue with no answers finishes the run without running its pending calls. |
+| `run_continue_busy` | 503 | The API process holds as many continue claims as it can; carries `Retry-After`. Nothing of the continue ran. On MCP `continue_run`: a tool error with this text. |
 | `model_not_in_catalog` | 400 | `PUT /agents/{id}/model` or a run's `model` form field names a model not in the instance catalog. |
 | `model_unavailable` | 400 | The named model cannot be built. |
 | `model_not_overridable` | 409 | The agent was built in Studio; its model is part of its definition. |
@@ -355,6 +358,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `toolkits/` | External MCP toolkits, whose header values the vault seals as `toolkit.header`. |
 | `app/_instance_secrets.py` | Exports `instance.env` secrets into `os.environ` before any settings module loads. |
 | `app/_boot.py` | Boot under an advisory lock: migrate, vault check, auth bootstrap, skill seeding. |
+| `app/run_claims.py` | The claim on a run for each continue (an advisory lock keyed on the run id) with `ContinueClaimMiddleware` on the continue routes and `install_continue_claim` on agno's continue service (MCP `continue_run`, A2A). |
 | `app/factory.py` | `create_agent_os` and `authorization()`: agno's `Authorization` object (JWT verification keys, audience, admin scope and public paths, the role store, `trust_token_scopes` and the audit sink), with `user_isolation=True` set on `AgentOS` in token mode only. It also builds the `MCPConfig`. |
 
 ## Related pages

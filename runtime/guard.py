@@ -5,7 +5,11 @@ Runs, before agno loads the component (``POST /{agents|teams|workflows}/{id}/run
 - from the scheduler loopback (a principal whose ``via`` is ``__scheduler__``):
   scheduled runs never use a default connection, so every profile slot needs
   a binding in force — of the agent, or of every IBM i agent a code-defined
-  team or workflow runs — else 409 ``bindings_required``;
+  team or workflow runs — else 409 ``bindings_required``. A Company Task or
+  Routine run (agno's authority restored from the request) of a person who is
+  not an admin, on an agent, is then refused with 403
+  ``connection_not_owned`` when a bound slot sits on a connection that person
+  does not own (``runtime.resolve.company_member``);
 - from anyone else, for an agent: every slot no binding fills must be filled
   by the caller's default connection (the agent is code-defined, or they
   applied its current version), else 409 ``profile_unbound``. A run that pins
@@ -85,6 +89,7 @@ from runtime.bindings import (
     profiles_phrase,
     unbound_slots,
 )
+from runtime.resolve import COMPANY_OWN_CONNECTIONS, company_member
 from runtime.models import (
     ModelNotInCatalog,
     ModelUnavailable,
@@ -197,7 +202,10 @@ def _run_refusal(
 ) -> ApiError | None:
     if _scheduled(principal):
         # Schedules, Routines and Company Task starts all arrive here.
-        return _bindings_required(kind, component_id, "Run refused")
+        refusal = _bindings_required(kind, component_id, "Run refused")
+        if refusal is None and kind == "agents":
+            refusal = _connection_not_owned(component_id, request)
+        return refusal
     if kind != "agents":
         return None
     try:
@@ -216,6 +224,33 @@ def _run_refusal(
         f"{component_id} is not runnable: {profiles_phrase(unbound)}. {fix}",
         unbound=unbound,
         bind_command=command,
+    )
+
+
+def _connection_not_owned(component_id: str, request: Request) -> ApiError | None:
+    """403 ``connection_not_owned`` when a member's Company run (agno restores
+    its authority from the run request) reaches an agent whose bound slots
+    sit on a connection the member does not own."""
+    from agno.os.authz.run_context import request_authorization
+
+    person = company_member(request_authorization(request))
+    if person is None:
+        return None
+    bound = get_bindings_service().bindings(component_id)
+    slots = [
+        slot
+        for slot, connection in bound.items()
+        if connection is not None and connection.owner != person
+    ]
+    if not slots:
+        return None
+    return ApiError(
+        403,
+        "connection_not_owned",
+        f"Run refused: {component_id} has {'profile' if len(slots) == 1 else 'profiles'} "
+        f"{', '.join(slots)} bound to a connection {person} does not own. "
+        f"{COMPANY_OWN_CONNECTIONS}",
+        slots=slots,
     )
 
 

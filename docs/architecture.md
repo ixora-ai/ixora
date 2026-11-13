@@ -226,6 +226,24 @@ Each AgentOS instance serves MCP over streamable HTTP at `<mount>/mcp` (`app/fac
 - **Logs.** A tool call refused for a missing scope logs one WARNING line, `Error calling tool '<name>': Insufficient permissions. Required scope(s): …` (a log filter in `app/factory.py`). Any other tool error logs fastmcp's ERROR line with its traceback.
 - **Clients.** `ixora mcp add <client> --role <role>` mints a role-bound service account and prints the client's configuration ([auth/operations.md](auth/operations.md#connect-an-mcp-client)).
 
+### Continuing a paused run
+
+agno continues a paused run without claiming it, so two continues of one run that arrive together would both run its confirmed calls. `app/run_claims.py` claims the run for the duration of each continue: a Postgres advisory lock keyed on the run id (`pg_try_advisory_lock`), which holds across API processes and ends with the database session that holds it.
+
+| Door | Who claims | Second continue gets |
+|---|---|---|
+| `POST /agents/{id}/runs/{run_id}/continue`, `/teams/...` (streamed, non-streamed, background), a run that rode the durable queue included | `ContinueClaimMiddleware`, for the length of the request | `409 run_continue_in_progress` |
+| MCP `continue_run` and the A2A continue (agent or team run) | agno's `continue_paused_run` service, wrapped at startup (`install_continue_claim`), for as long as the continue executes, also after the MCP client left | a tool error, `run_continue_in_progress: …` |
+| Ixora Assistant's `continue_paused_run`, approved or rejected | `app/assistant_approvals.py` (the service's claim inside it is the same claim) | an `error` in the tool result |
+
+- The middleware claims a run only when the caller may read it (they own it, or they are unscoped); otherwise agno answers, so a refusal tells nothing about another caller's run. The service claim comes after agno's own ownership check.
+- A continue that answers requirements of a run stored as `PENDING` or `RUNNING`, read under the claim, gets `409 run_running` (on MCP, a tool error). A background continue keeps running after its client leaves, while its claim ends with the request.
+- A run that rode the durable queue is also guarded by agno: the continue moves its ticket from paused to queued in one conditional write, and agno refuses the other doors while the ticket is open. A second streamed `background=true` continue sent while the first one's stream is open gets `409 run_continue_in_progress`, not agno's attach to the accepted continue; a later non-streamed one gets agno's queued continue (`202`).
+- The claim ends when the continue ends, including one that fails, so the run can be continued again. A later repeat of a finished continue runs nothing: agno does not run a call that already has a result.
+- Each claim in flight holds one database connection from a pool of its own, outside the request pool: at most 20 per API process (`CLAIM_CONNECTIONS`), counted against Postgres `max_connections` with the request pool. An Ixora Assistant approval holds two (its own run and the child run). A continue that finds the pool full within a second gets `503 run_continue_busy` with `Retry-After: 1` (on MCP, a tool error), and nothing of it runs.
+- Not covered: workflow runs; and a continue whose process dies after its calls ran but before the run was saved (the run still reads PAUSED).
+- A background continue (`stream=true`, `background=true`, on a run that did not ride the durable queue) whose process dies mid-continue leaves the run stored as `RUNNING` with its calls unanswered. A continue that answers them gets `409 run_running` from then on, and cancelling the run does not change it. A continue with no `tools` or `requirements` finishes the run without running the pending calls; then run the request again.
+
 ## Agno patches
 
 `app/_startup.py` imports the patches below before anything else in `app/main.py`. Each rebinds a module attribute of agno that agno looks up at call time.
