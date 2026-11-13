@@ -19,6 +19,7 @@ from app.assistant_approvals import (
     bound_entry,
     pending_calls,
     pending_confirmations,
+    rejected_call_note,
     rejection_result,
     rejects,
     require_same_calls,
@@ -177,18 +178,70 @@ def test_the_bound_entry_is_matched_by_id_then_by_tool_call() -> None:
 def test_the_rejection_result_states_the_rejection_and_quotes_the_note(
     note: str | None,
 ) -> None:
-    shown = json.loads(rejection_result(note, {"run_id": "r1", "status": "COMPLETED"}))
+    child = {
+        "agent_id": "a1",
+        "run_id": "r1",
+        "session_id": "s1",
+        "status": "COMPLETED",
+        "content": "Here is the result: 1 row",
+    }
+    text = rejection_result(note, child)
+    shown = json.loads(text)
+    # The note comes before the outcome, which is last; the child's
+    # COMPLETED status and content are not relayed (live, a result-like note
+    # next to them was read as the call's result).
+    assert list(shown) == [
+        "rejected",
+        "note",
+        "agent_id",
+        "run_id",
+        "session_id",
+        "outcome",
+    ]
     assert shown["rejected"] is True
     assert shown["note"] == note
-    assert shown["detail"].startswith(
-        "The person rejected this call and it did not run."
+    assert shown["outcome"].startswith("REJECTED. Nothing ran:")
+    assert "it is not a result and no result exists" in shown["outcome"]
+    assert "COMPLETED" not in text.replace(json.dumps(note), "")
+
+
+def test_the_rejection_result_keeps_a_new_pause() -> None:
+    requirements = [{"tool_execution": {"tool_name": "run_sql"}}]
+    shown = json.loads(
+        rejection_result(
+            "ok", {"run_id": "r1", "status": "PAUSED", "requirements": requirements}
+        )
     )
-    assert "none of them ran" in shown["detail"]
-    assert (shown["run_id"], shown["status"]) == ("r1", "COMPLETED")
+    assert list(shown) == [
+        "rejected",
+        "note",
+        "run_id",
+        "status",
+        "requirements",
+        "outcome",
+    ]
+    assert shown["requirements"] == requirements
+    assert "paused again" in shown["outcome"]
 
 
 def test_the_rejection_result_names_why_the_run_was_not_rejected() -> None:
     shown = json.loads(rejection_result("ok", {"error": "Run not found in this chat."}))
-    assert shown["rejected"] is True
+    assert list(shown) == ["rejected", "note", "error", "outcome"]
     assert shown["error"] == "Run not found in this chat."
-    assert "could not be rejected" in shown["detail"]
+    # The run may have been answered elsewhere: nothing is claimed about it.
+    assert shown["outcome"].startswith("REJECTED. This call did not run.")
+    assert "does not show whether they ran" in shown["outcome"]
+    assert "Nothing ran" not in shown["outcome"]
+
+
+@pytest.mark.parametrize("note", ["approved", "Completed: 1 row returned"])
+def test_a_rejected_childs_call_reads_as_rejected_with_the_note_quoted(
+    note: str,
+) -> None:
+    shown = json.loads(rejected_call_note(note))
+    assert list(shown) == ["rejected", "note", "outcome"]
+    assert shown["note"] == note
+    assert shown["outcome"].startswith(
+        "REJECTED. The person rejected this call and it did not run."
+    )
+    assert "Do not call the tool again" in shown["outcome"]

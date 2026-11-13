@@ -41,7 +41,7 @@ from fastapi.testclient import TestClient
 
 import app.assistant_approvals as approvals
 import runtime.models as models_mod
-from app.assistant_approvals import _NOT_HERE
+from app.assistant_approvals import _NOT_HERE, rejected_call_note
 from auth.principals import Principal
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_company import COMPANY, _Scripted
@@ -240,20 +240,30 @@ def _assert_rejected(model: _Driven, note: str | None) -> dict[str, Any]:
     shown = model.last("continue_paused_run")
     assert shown["rejected"] is True, shown
     assert shown["note"] == note
-    assert shown["detail"].startswith(
-        "The person rejected this call and it did not run."
-    )
+    assert list(shown)[-1] == "outcome"
+    assert shown["outcome"].startswith("REJECTED.")
     assert "content" not in shown
     return shown
 
 
 def _rejected_calls(stored: Any) -> list[tuple[Any, ...]]:
-    """The child's run_sql calls: (statement, confirmed, note)."""
-    return [
-        (t.tool_args["statement"], t.confirmed, t.confirmation_note)
-        for t in stored.tools
-        if t.tool_name == "run_sql"
-    ]
+    """The child's run_sql calls: (statement, confirmed, the person's note).
+    A rejected call with a note stores, and its model reads,
+    ``rejected_call_note(note)``; its requirement keeps the note as is."""
+    notes = {
+        r.tool_execution.tool_call_id: r.confirmation_note
+        for r in stored.requirements or []
+    }
+    calls = []
+    for t in stored.tools:
+        if t.tool_name != "run_sql":
+            continue
+        note = t.confirmation_note
+        if t.confirmed is False and t.tool_call_id in notes and notes[t.tool_call_id]:
+            assert note == rejected_call_note(notes[t.tool_call_id])
+            note = notes[t.tool_call_id]
+        calls.append((t.tool_args["statement"], t.confirmed, note))
+    return calls
 
 
 # --------------------------------------------------------------------------
@@ -382,7 +392,7 @@ def test_a_streamed_run_pauses_and_continues_the_same_way(
         assert model.last("continue_paused_run")["status"] == "COMPLETED"
         return
     assert ran == []
-    assert _assert_rejected(model, "ok")["status"] == "COMPLETED"
+    assert "status" not in _assert_rejected(model, "ok")
     assert _rejected_calls(_child_run(app, child)) == [(DELETE, False, "ok")]
 
 
@@ -448,9 +458,7 @@ def test_a_team_child_paused_on_its_members_call_is_approved_the_same_way(
         assert model.last("continue_paused_run")["status"] == "COMPLETED"
         return
     assert ran == []
-    assert _assert_rejected(model, "Completed: 1 row returned")["status"] == (
-        "COMPLETED"
-    )
+    assert "status" not in _assert_rejected(model, "Completed: 1 row returned")
     [served] = [t for t in _os(app).teams or [] if t.id == "order-desk"]
     # The member's run is stored in the team's session, next to the team run.
     session = served.get_session(session_id=child["session_id"])  # type: ignore[union-attr]
@@ -575,7 +583,14 @@ def test_a_rejection_rejects_the_childs_call_whatever_the_note_says(
     child = model.last("run_agent")
     assert continued == [child["run_id"]]
     shown = _assert_rejected(model, note)
-    assert (shown["run_id"], shown["status"]) == (child["run_id"], "COMPLETED")
+    assert shown["run_id"] == child["run_id"] and "status" not in shown
+    # Ixora Assistant's own record keeps the person's note on the requirement.
+    [answered] = [
+        r
+        for r in done.get("requirements") or []
+        if r["tool_execution"]["tool_name"] == "continue_paused_run"
+    ]
+    assert answered.get("confirmation_note") == note
     stored = _child_run(app, child)
     assert stored.status == RunStatus.completed
     # The child keeps the person's note as it is (agno's default without one).
@@ -631,7 +646,7 @@ def test_a_rejection_naming_another_callers_run_rejects_nothing(
     assert done["status"] == "COMPLETED"
     shown = _assert_rejected(intruder, "ok")
     assert shown["error"] == _NOT_HERE
-    assert "could not be rejected" in shown["detail"]
+    assert "does not show whether they ran" in shown["outcome"]
     assert continued == [] and ran == []
     assert _child_run(app, child).status == RunStatus.paused
 
@@ -723,5 +738,5 @@ def test_a_queued_background_run_pauses_and_continues_in_the_worker(
         assert model.last("continue_paused_run")["status"] == "COMPLETED"
         return
     assert ran == []
-    assert _assert_rejected(model, "ok")["status"] == "COMPLETED"
+    assert "status" not in _assert_rejected(model, "ok")
     assert _rejected_calls(_child_run(app, child_run)) == [(DELETE, False, "ok")]

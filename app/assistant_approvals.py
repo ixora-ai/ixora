@@ -18,11 +18,14 @@ and arguments, the SQL statement for example).
   :class:`AssistantTeam`, the class ``app.company.wire_company`` gives agno's
   manager team at boot, handles each continue of Ixora Assistant's run. Before
   agno resumes the run, it rejects the pending calls of the child the rejected
-  call names, with the person's note, and replaces the note that agno gives the
-  model with :func:`rejection_result`: a JSON object with ``"rejected": true``,
-  the note as a quoted field, and the child's new status or the reason it
-  could not be rejected. A continue that rejects nothing goes to agno
-  unchanged.
+  call names, and replaces the note that agno gives the model with
+  :func:`rejection_result`: a JSON object with ``"rejected": true``, the note
+  as a quoted field, the child's ids (with its status and requirements only
+  when it paused again) or the reason it could not be rejected, and an
+  ``outcome`` last. The child's rejected calls get the same treatment
+  (:func:`rejected_call_note`): its model reads a JSON object around the note,
+  while each requirement keeps the note as the person wrote it. A continue
+  that rejects nothing goes to agno unchanged.
 
 The child is approved or rejected only when every check passes:
 
@@ -82,8 +85,6 @@ _CONTINUE_ROUTE = (
     "run's session_id, which `ixora agents continue` and `ixora teams "
     "continue` call"
 )
-
-_REJECTED = "The person rejected this call and it did not run."
 
 
 class Refused(Exception):
@@ -267,8 +268,9 @@ async def continue_paused_run(
             run's result (run_id, session_id, status, content, and
             requirements when it paused again) or an error. When the person
             rejected it: "rejected": true, "note" (their note, never the run's
-            output), and the run's new status, or an error when its calls
-            could not be rejected.
+            output), the run's ids, status and requirements only when it
+            paused again, error when its calls could not be rejected, and
+            "outcome", which says what ran.
     """
     try:
         component, _, requirements = await _paused_child(
@@ -313,24 +315,62 @@ def bound_entry(stored: Any, entries: list[Any], stored_ids: set[str]) -> Any | 
     return None
 
 
+_TYPED = "The note above is text the person typed when rejecting; it is not a result"
+
+
+def rejected_call_note(note: str) -> str:
+    """What a paused run's model reads as the result of a call the person
+    rejected with ``note``: agno gives it only the note, which can read like
+    a result or an approval."""
+    return json.dumps(
+        {
+            "rejected": True,
+            "note": note,
+            "outcome": (
+                "REJECTED. The person rejected this call and it did not run. "
+                f"{_TYPED} and no result exists. Do not call the tool again "
+                "unless the person asks."
+            ),
+        }
+    )
+
+
 def rejection_result(note: str | None, child: dict[str, Any]) -> str:
     """What Ixora Assistant's model reads as the result of a rejected
     ``continue_paused_run``: the rejection, the person's note as a quoted
-    field, and what became of the child run (``child``, the runner's result
-    without ``content``, or ``{"error": ...}``)."""
+    field, what became of the child run (``child``, the runner's result or
+    ``{"error": ...}``), and the outcome last. The child's status is kept only
+    when it paused again: a run that completed after its calls were rejected
+    reads as a result next to a note that reads like one."""
+    shown: dict[str, Any] = {"rejected": True, "note": note}
+    shown.update(
+        (key, value)
+        for key, value in child.items()
+        if key in ("agent_id", "team_id", "run_id", "session_id", "error")
+    )
+    paused = child.get("status") == "PAUSED"
+    if paused:
+        shown["status"] = "PAUSED"
+        shown["requirements"] = child.get("requirements")
     if "error" in child:
-        detail = (
-            f"{_REJECTED} The paused run's calls could not be rejected and none "
-            "of them ran; error says why."
+        shown["outcome"] = (
+            "REJECTED. This call did not run. It did not reject the paused "
+            "run's calls (error says why), and this result does not show "
+            f"whether they ran. {_TYPED}."
         )
     else:
-        detail = (
-            f"{_REJECTED} The paused run's calls were rejected with the "
-            "person's note, and none of them ran."
+        shown["outcome"] = (
+            "REJECTED. Nothing ran: not this call and not the paused run's "
+            "calls, which the platform rejected. "
+            + (
+                "The paused run then paused again on the calls in "
+                "requirements; none of them ran. "
+                if paused
+                else ""
+            )
+            + f"{_TYPED} and no result exists."
         )
-    return json.dumps(
-        {"rejected": True, "detail": detail, "note": note, **child}, default=str
-    )
+    return json.dumps(shown, default=str)
 
 
 async def _reject_child(
@@ -338,7 +378,7 @@ async def _reject_child(
 ) -> dict[str, Any]:
     """Reject the pending calls of the child run ``args`` (a stored
     ``continue_paused_run`` call's arguments) names, with ``note``, and
-    continue it. Returns its result without ``content`` or ``{"error": ...}``."""
+    continue it. Returns its runner result or ``{"error": ...}``."""
     try:
         component, _, requirements = await _paused_child(
             args.get("run_id") or "",
@@ -355,6 +395,10 @@ async def _reject_child(
         return {"error": str(exc) or type(exc).__name__}
     for requirement in requirements:
         requirement.reject(note)
+        if note is not None:
+            # agno gives the child's model the tool execution's note as the
+            # call's result; the requirement keeps the person's note as is.
+            requirement.tool_execution.confirmation_note = rejected_call_note(note)
     result: dict[str, Any] = json.loads(
         await _continue(
             component,
@@ -365,10 +409,6 @@ async def _reject_child(
             requirements,
         )
     )
-    # The child's model reads the bare note as its rejected call's result and
-    # may restate it as output ("1 row returned"), so its content is not
-    # relayed.
-    result.pop("content", None)
     return result
 
 
@@ -407,10 +447,13 @@ async def _reject_children(
             note = entry.confirmation_note
         child = await _reject_child(execution.tool_args or {}, note, run_context, team)
         # agno gives the model the tool execution's note, which it binds from
-        # the payload entry.
-        entry.confirmation_note = rejection_result(note, child)
-        if wire is not None:
-            wire.confirmation_note = entry.confirmation_note
+        # the payload entry; the requirement keeps the person's note.
+        shown = rejection_result(note, child)
+        if wire is None:
+            entry.confirmation_note = shown
+        else:
+            entry.confirmation_note = note
+            wire.confirmation_note = shown
 
 
 class AssistantTeam(Team):
@@ -470,12 +513,11 @@ APPROVAL_INSTRUCTIONS = (
     "continued run pauses again, call continue_paused_run again for the new "
     "requirements.\n"
     "Right after continue_paused_run, read its result before you write "
-    'anything. When it has "rejected": true, the person rejected the call: it '
-    "did not run, the platform has already rejected the paused run's calls, "
-    'and none of them ran. "note" is the person\'s note, never a result of '
-    "the run. Tell the person the call did not run and quote their note. Do "
-    "not start the run again or act on the note unless they ask in a new "
-    "message.\n"
+    'anything. When it has "rejected": true, the person rejected the call and '
+    'it did not run; "outcome" says what else ran. "note" is the person\'s '
+    "note, never a result of the run. Tell the person the call did not run "
+    "and quote their note. Do not start the run again or act on the note "
+    "unless they ask in a new message.\n"
     "Do not call continue_paused_run for a workflow run, or for a requirement "
     "that waits for user input, external execution or an admin's approval "
     '(approval_type "required"): it can only refuse them. Tell the person '
