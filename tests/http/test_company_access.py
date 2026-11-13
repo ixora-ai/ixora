@@ -37,6 +37,7 @@ import runtime.models as models_mod
 from app.company_access import NotOwner
 from auth.context import current_principal
 from auth.principals import Principal
+from auth.roles import TEMPLATES
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_company import _chat, _reached, _Scripted
 
@@ -57,6 +58,10 @@ def company(
     callers: Callers,
     monkeypatch: pytest.MonkeyPatch,
 ) -> FastAPI:
+    # Service-account tokens resolve through the in-memory verifier.
+    monkeypatch.setattr(
+        AgentOS, "_get_service_account_verifier", lambda self: callers.verifier
+    )
     monkeypatch.setattr(models_mod, "_followers", [])
     # runtime.resolve reads a person's stored role from the principal store.
     monkeypatch.setattr(auth.principals, "get_principal_service", lambda: callers.store)
@@ -75,9 +80,15 @@ def _os(app: FastAPI) -> AgentOS:
 class _Company:
     """REST calls to ``/company`` as one caller."""
 
-    def __init__(self, app: FastAPI, callers: Callers, principal: Principal) -> None:
+    def __init__(
+        self,
+        app: FastAPI,
+        callers: Callers,
+        principal: Principal,
+        scopes: list[str] | None = None,
+    ) -> None:
         self.client = TestClient(app)
-        self.headers = callers.headers(principal)
+        self.headers = callers.headers(principal, scopes)
 
     def call(self, method: str, path: str, body: Any = None) -> Any:
         return self.client.request(
@@ -238,6 +249,84 @@ def test_a_member_cannot_change_someone_elses_records(
     assert product.status_code == 200 and product.json()["name"] == "Order desk"
 
 
+def test_a_member_archives_a_product_or_project_only_when_all_in_it_is_theirs(
+    company: FastAPI, callers: Callers
+) -> None:
+    """Archiving a Product or Project archives the live Projects and Tasks in
+    it: a member does so only when each is theirs; an admin always."""
+    member = _Company(company, callers, MEMBER)
+    other = _Company(company, callers, OTHER)
+    admin = _Company(company, callers, ADMIN)
+    product = member.made("/products", {"name": "Shared"})["id"]
+    project = member.made("/projects", {"product_id": product, "name": "Holds"})["id"]
+    theirs = other.made(
+        "/tasks", {"product_id": product, "project_id": project, "title": "Theirs"}
+    )["id"]
+
+    for path in (f"/projects/{project}", f"/products/{product}"):
+        refused = member.call("DELETE", path)
+        assert _not_owner(refused), (path, refused.text)
+        assert (
+            "someone else owns; only an admin may archive it"
+            in (refused.json()["detail"])
+        )
+    assert other.call("GET", f"/tasks/{theirs}").status_code == 200
+
+    # Once the other member's Task is gone, the member archives their own.
+    assert other.call("DELETE", f"/tasks/{theirs}").status_code == 204
+    assert member.call("DELETE", f"/products/{product}").status_code == 204
+
+    # An admin archives a Product holding anyone's records.
+    mine = member.made("/products", {"name": "Mine"})["id"]
+    other.made("/projects", {"product_id": mine, "name": "Theirs"})
+    assert admin.call("DELETE", f"/products/{mine}").status_code == 204
+
+
+_SETUP = {
+    "name": "ACMEDEV operations",
+    "sources": [{"type": "website", "reference": "https://www.ibm.com/docs/en/i"}],
+    "routines": [
+        {"name": "daily-summary", "template": "summary", "cron_expr": "0 9 * * *"}
+    ],
+}
+
+
+@pytest.mark.parametrize("owner", [ADMIN, OTHER], ids=["admin", "other-member"])
+def test_a_member_cannot_apply_setup_into_someone_elses_product(
+    company: FastAPI, callers: Callers, owner: Principal
+) -> None:
+    """``POST /company/setup`` (``ixora company apply``) writes the
+    ``company-setup`` Product's Sources and Routines outside the manager: once
+    that Product exists, only its owner or an admin applies again."""
+    first = _Company(company, callers, owner).call("POST", "/setup", {"name": "Ops"})
+    assert first.status_code == 201, first.text
+    member = _Company(company, callers, MEMBER)
+
+    refused = member.call("POST", "/setup", _SETUP)
+    assert _not_owner(refused), refused.text
+    assert refused.json()["detail"] == (
+        "Only this Product's owner or an admin may change it."
+    )
+    assert member.call("GET", "/sources").json()["data"] == []
+    product = member.call("GET", "/products/company-setup").json()
+    assert not product.get("metadata", {}).get("routine_ids")
+
+
+def test_setup_is_open_to_the_first_member_then_to_its_owner_and_admins(
+    company: FastAPI, callers: Callers
+) -> None:
+    member = _Company(company, callers, MEMBER)
+
+    first = member.call("POST", "/setup", {"name": "Ops"})
+    assert first.status_code == 201, first.text
+    assert first.json()["user_id"] == "devuser"
+    again = member.call("POST", "/setup", _SETUP)
+    assert again.status_code == 200, again.text
+    admin = _Company(company, callers, ADMIN).call("POST", "/setup", {"name": "Ops"})
+    assert admin.status_code == 200, admin.text
+    assert admin.json()["user_id"] == "devuser"
+
+
 def test_an_admin_changes_a_members_records(company: FastAPI, callers: Callers) -> None:
     records = _records(_Company(company, callers, MEMBER), "Order desk")
     admin = _Company(company, callers, ADMIN)
@@ -320,6 +409,79 @@ def test_a_task_run_is_cancelled_only_by_the_tasks_owner(
     assert isinstance(cancel(OTHER), NotOwner)
     assert not isinstance(cancel(MEMBER), NotOwner)
     assert not isinstance(cancel(ADMIN), NotOwner)
+
+
+# devuser's service account, a member's scopes.
+ACCOUNT = Principal(
+    MEMBER.id, "devuser", "member", False, via="sa:ci-nightly", credential_id="sa1"
+)
+
+
+def test_a_person_changes_what_their_service_account_created(
+    company: FastAPI, callers: Callers
+) -> None:
+    """agno stamps what a service account creates with ``sa:<name>``; its
+    owner changes those records with their own token. Nobody else does."""
+    account = _Company(company, callers, ACCOUNT, TEMPLATES["member"].scopes)
+    records = _records(account, "Nightly")
+    assert records["task"]["user_id"] == "sa:ci-nightly"
+
+    for method, path, body in _writes(_records(account, "Nightly 2")):
+        refused = _Company(company, callers, OTHER).call(method, path, body)
+        assert _not_owner(refused), (method, path, refused.text)
+    member = _Company(company, callers, MEMBER)
+    for method, path, body in _writes(records):
+        response = member.call(method, path, body)
+        assert not _not_owner(response), (method, path, response.text)
+
+
+def test_the_tick_starts_a_task_a_service_account_accepted(
+    company: FastAPI, callers: Callers
+) -> None:
+    """The automation tick starts an accepted Task as the accepter
+    (``X-Schedule-Owner``): an account's acceptance is its owner's, so the
+    start passes the owner check and reaches agno's own answer (here, no
+    queue worker)."""
+    import httpx
+    from agno.company.execution import _automatic_task
+    from agno.db.schemas.scheduler import SCHEDULE_OWNER_HEADER
+    from agno.run.authorization import AUTHORIZATION_HEADER, AUTHORIZATION_KEY
+
+    account = _Company(company, callers, ACCOUNT, TEMPLATES["member"].scopes)
+    records = _records(account, "Nightly")
+    for path, target in (
+        (f"/projects/{records['project']['id']}/transitions", "active"),
+        (f"/tasks/{records['task']['id']}/transitions", "ready"),
+    ):
+        moved = account.call("POST", path, {"target": target, "reason": "go"})
+        assert moved.status_code == 200, moved.text
+    task = _os(company)._company_db.get_task(records["task"]["id"])
+    assert task["accepted_by"] == "sa:ci-nightly"
+    snapshot = task["transitions"][-1][AUTHORIZATION_KEY]
+
+    async def dispatch() -> httpx.Response:
+        token = _automatic_task.set(
+            {key: task[key] for key in ("id", "status", "updated_at")}
+        )
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=company), base_url="http://test"
+            ) as client:
+                return await client.post(
+                    f"/company/tasks/{task['id']}/runs",
+                    json={"attempt": 1},
+                    headers={
+                        "Authorization": f"Bearer {INTERNAL_TOKEN}",
+                        AUTHORIZATION_HEADER: json.dumps(snapshot),
+                        SCHEDULE_OWNER_HEADER: "sa%3Aci-nightly",
+                    },
+                )
+        finally:
+            _automatic_task.reset(token)
+
+    started = asyncio.run(dispatch())
+    assert not _not_owner(started), started.text
+    assert started.status_code != 202  # no queue worker in this app
 
 
 # --------------------------------------------------------------------------

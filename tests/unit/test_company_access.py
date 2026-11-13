@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -65,6 +66,30 @@ def test_a_service_account_owns_what_it_and_its_owner_created() -> None:
     account acts for its owner."""
     with _as(replace(DEVUSER, via="sa:ci-nightly")):
         assert company_actor() == Actor(frozenset({"devuser", "sa:ci-nightly"}), False)
+
+
+def test_a_person_owns_what_their_service_account_created(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whatever credential the person uses; a revoked account's records are
+    left to admins."""
+    import auth.principals
+
+    accounts = {"ci-nightly": SimpleNamespace(owner_name="devuser")}
+    monkeypatch.setattr(
+        auth.principals,
+        "get_principal_service",
+        lambda: SimpleNamespace(service_account_owner=accounts.get),
+    )
+    with _as(DEVUSER):
+        require_owner("Task", "sa:ci-nightly")
+        with pytest.raises(NotOwner):
+            require_owner("Task", "sa:other-account")
+    with _as(replace(DEVUSER, name="opsuser")), pytest.raises(NotOwner):
+        require_owner("Task", "sa:ci-nightly")
+    del accounts["ci-nightly"]  # revoked
+    with _as(DEVUSER), pytest.raises(NotOwner):
+        require_owner("Task", "sa:ci-nightly")
 
 
 def test_the_scheduler_loopback_has_no_admin_reach() -> None:

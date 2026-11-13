@@ -503,12 +503,19 @@ caller middleware checks a schedule owner against them. `DELETE
   who created it; a record with none is an admin's. agno checks no owner, so
   Ixora checks at agno's write paths, which the REST routes, the Company
   tools and Company's automation tick share: `403 not_owner` over REST, the
-  same message as a tool error.
+  same message as a tool error. Admin here means `agent_os:admin`, which only
+  the `admin` role holds: every other role, a custom role with Company
+  `:write` or `:delete` scopes included, follows the member rows below. The
+  scope lets it call the route; the owner check still limits it to its own
+  records, keeps it off the company wiki, and keeps its Company runs on its
+  own connections.
 
   | Action | A member may when |
   |---|---|
   | Create a Product; create a Project or Task in any Product | always |
   | Update, archive or restore a Product; write its wiki; add, archive or restore its Sources; create a Routine in it | they own the Product |
+  | Archive a Product or Project | they own it and every live Project and Task in it (archiving takes those down too) |
+  | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Product exists yet, or they own the `company-setup` Product |
   | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
   | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run | they own the Task |
@@ -517,7 +524,9 @@ caller middleware checks a schedule owner against them. `DELETE
   - The actor is the request's principal; for a queued run, the person who
     submitted it; inside a Routine or Task run, the person the run acts for,
     without admin reach. A service account owns what it created (`sa:<name>`)
-    and what its owner owns.
+    and what its owner owns; its owner owns what it created, whichever
+    credential they call with. A revoked account's records are left to
+    admins.
   - A Routine's run writes its own Product's wiki whoever owns the Product.
   - A Project or Task an agent proposes is owned by the run's person (the
     chatting caller, or the Routine's owner), never by the agent, so that

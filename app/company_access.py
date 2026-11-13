@@ -7,7 +7,9 @@ changes any record; anyone else only their own:
 - creating a Product, and a Project or Task in any Product: always;
 - updating, archiving or restoring a Product, writing its wiki, adding,
   archiving or restoring its Sources, creating a Routine in it: the Product's
-  owner (``product.user_id``);
+  owner (``product.user_id``). Archiving a Product or Project archives the
+  live Projects and Tasks in it, so a non-admin archives one only when each
+  of those is theirs too;
 - updating, pausing, resuming, cancelling, triggering, archiving or restoring
   a Routine: the Routine's owner (its schedule's ``user_id``);
 - updating, archiving, restoring or transitioning a Project: its owner;
@@ -26,7 +28,10 @@ not checked.
 2. The request's principal (:data:`auth.context.current_principal`): their
    name, and ``sa:<name>`` when a service account acts for them (agno stamps
    what a service account creates with ``sa:<name>``, and the account acts for
-   its owner). The scheduler loopback is the schedule's owner with no admin
+   its owner). A record a service account created is also its owner's
+   (:func:`require_owner`), however that person calls: their own token,
+   another of their accounts, or a run acting for them. A revoked account's
+   records are left to admins. The scheduler loopback is the schedule's owner with no admin
    reach, except when the automation tick starts a Task it or a person
    accepted: that start is the accepter's, admin by their stored role.
 3. agno's run authority (:func:`agno.run.authorization.current_authorization`)
@@ -49,8 +54,11 @@ not checked.
 - ``CompanyTaskTools._patch_routine``: Ixora Assistant turning a Routine's
   auto-accept on or off;
 - :class:`CompanyAccessMiddleware`: the ``/company/routines`` REST writes,
-  which change the schedule outside the manager. Plain ``/schedules`` routes
-  and the scheduler tools refuse a Company Routine already.
+  which change the schedule outside the manager, and ``POST /company/setup``
+  (``ixora company apply``), which writes the ``company-setup`` Product's
+  Sources and Routines outside it: once that Product exists, only its owner
+  or an admin applies again. Plain ``/schedules`` routes and the scheduler
+  tools refuse a Company Routine already.
 
 A refusal is :class:`NotOwner`: ``403 not_owner`` over REST, and a
 ``PermissionError`` agno's tools return to the model as the tool's error. The
@@ -91,12 +99,13 @@ class NotOwner(ApiError, PermissionError):
     """A change to a Company record by someone who is neither its owner nor an
     admin. An ``ApiError`` for REST, a ``PermissionError`` for agno's tools."""
 
-    def __init__(self, kind: str | None) -> None:
-        detail = (
-            f"Only this {kind}'s owner or an admin may change it."
-            if kind
-            else "Only an admin may write the company wiki."
-        )
+    def __init__(self, kind: str | None, detail: str | None = None) -> None:
+        if detail is None:
+            detail = (
+                f"Only this {kind}'s owner or an admin may change it."
+                if kind
+                else "Only an admin may write the company wiki."
+            )
         ApiError.__init__(self, 403, "not_owner", detail)
 
     def __str__(self) -> str:
@@ -153,13 +162,27 @@ def company_actor() -> Actor | None:
     return _stored(name) if name else Actor(frozenset(), False)
 
 
+def _account_owner(owner: str | None) -> str | None:
+    """The person who owns service account ``owner`` (``sa:<name>``), while
+    the account is unrevoked; ``None`` for any other owner."""
+    if owner is None or not owner.startswith(SERVICE_ACCOUNT_PRINCIPAL_PREFIX):
+        return None
+    from auth.principals import get_principal_service
+
+    account = get_principal_service().service_account_owner(
+        owner.removeprefix(SERVICE_ACCOUNT_PRINCIPAL_PREFIX)
+    )
+    return None if account is None else account.owner_name
+
+
 def require_owner(kind: str | None, owner: str | None) -> None:
     """Raise :class:`NotOwner` unless the actor may change a ``kind`` record
-    owned by ``owner`` (``kind`` ``None``: the company wiki)."""
+    owned by ``owner`` (``kind`` ``None``: the company wiki). A record a
+    service account created is also the account owner's."""
     actor = company_actor()
     if actor is None or actor.admin:
         return
-    if kind is None or not actor.owns(owner):
+    if kind is None or not (actor.owns(owner) or _account_owner(owner) in actor.names):
         raise NotOwner(kind)
 
 
@@ -204,6 +227,44 @@ def _record(db: Any, kind: str, record_id: str) -> dict[str, Any] | None:
     return found
 
 
+# An archive that takes the live children down with it: the argument naming
+# the parent, as each child lister filters by it.
+_ARCHIVES: dict[str, str] = {"delete": "product_id", "delete_project": "project_id"}
+_PAGE = 100
+
+
+def _children(db: Any, method: str, record_id: str) -> Any:
+    """The live Projects and Tasks archiving ``record_id`` takes down."""
+    key = _ARCHIVES[method]
+    listers = [("Task", db.get_tasks)]
+    if method == "delete":
+        listers.insert(0, ("Project", db.get_projects))
+    for kind, lister in listers:
+        page = 1
+        while True:
+            rows, total = lister(limit=_PAGE, page=page, **{key: record_id})
+            for row in rows:
+                yield kind, row
+            if page * _PAGE >= total or not rows:
+                break
+            page += 1
+
+
+def _require_own_children(db: Any, method: str, record_id: str, kind: str) -> None:
+    actor = company_actor()
+    if actor is None or actor.admin:
+        return
+    for child_kind, child in _children(db, method, record_id):
+        try:
+            require_owner(child_kind, child.get("user_id"))
+        except NotOwner:
+            raise NotOwner(
+                kind,
+                f"This {kind} holds a {child_kind} someone else owns; only an "
+                "admin may archive it.",
+            ) from None
+
+
 def _routine_writes_its_wiki(product_id: str) -> bool:
     from agno.company.routines import _RoutineAuthorization
     from agno.run.authorization import current_authorization
@@ -230,6 +291,8 @@ def _check_manager_call(db: Any, method: str, record_id: str | None) -> None:
     record = _record(db, kind, record_id)
     if record is not None:
         require_owner(kind, record.get("user_id"))
+        if method in _ARCHIVES:
+            _require_own_children(db, method, record_id, kind)
 
 
 def _checked(method: str, function: Callable[..., Any]) -> Callable[..., Any]:
@@ -308,13 +371,17 @@ _ROUTINES = re.compile(
     r"/company/routines(?:/(?P<id>[^/]+)(?:/(?P<action>[^/]+))?)?/?$"
 )
 _ROUTINE_ACTIONS = {"pause", "resume", "cancel", "trigger", "archive", "restore"}
+_SETUP = re.compile(r"/company/setup/?$")
+# The one Product ``POST /company/setup`` creates and applies into.
+_SETUP_PRODUCT = "company-setup"
 
 
 class CompanyAccessMiddleware:
     """The owner check for the ``/company/routines`` writes: creating one
     (the body's Product), and updating, deleting, pausing, resuming,
-    cancelling, triggering, archiving or restoring one. A Routine or Product
-    not found passes, and agno answers."""
+    cancelling, triggering, archiving or restoring one; and for
+    ``POST /company/setup`` into an existing ``company-setup`` Product. A
+    Routine or Product not found passes, and agno answers."""
 
     def __init__(self, app: ASGIApp, schedule_db: Any, company_db: Any) -> None:
         self.app = app
@@ -323,7 +390,18 @@ class CompanyAccessMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         refusal: NotOwner | None = None
-        match = _ROUTINES.search(scope["path"]) if scope["type"] == "http" else None
+        http = scope["type"] == "http"
+        match = _ROUTINES.search(scope["path"]) if http else None
+        if http and scope["method"] == "POST" and _SETUP.search(scope["path"]):
+            try:
+                await asyncio.to_thread(
+                    _check_manager_call,
+                    self.company_db,
+                    "create_routine",
+                    _SETUP_PRODUCT,
+                )
+            except NotOwner as exc:
+                refusal = exc
         if match is not None:
             method, routine_id, action = scope["method"], match["id"], match["action"]
             try:
