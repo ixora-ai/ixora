@@ -227,7 +227,7 @@ Run these inside the API container, which has the database settings and `IXORA_V
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (`403 member_toolkits_disabled`). |
 | `IXORA_SCHEDULER` | `true` | Starts the schedule poller (`app.main` only). |
 | `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue (`app.main` only). A queued background run keeps its submitter as caller. |
-| `IXORA_COMPANY` | `true` | Company OS and Super Agent (`app.main` only). Members read Company records and change none. |
+| `IXORA_COMPANY` | `true` | Company OS and Ixora Assistant (the team `superagent`), `app.main` only. Members read Company records and change none. |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls; the internal uvicorn port. |
 | `CORS_ORIGINS` | `*` | Allowed origins. `*` echoes any origin with credentials; there are no cookies. |
 | `IBMI_MAX_ROWS` | `1000` | Row cap for SQL and YAML tools; caps explore `--limit`. |

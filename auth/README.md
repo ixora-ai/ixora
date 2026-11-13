@@ -112,7 +112,7 @@ The shipped roles:
     from a personal one ([docs/toolkits.md](../docs/toolkits.md));
   - Company OS, read only (template version 2): `company`, `products`,
     `sources`, `routines`, `projects`, `tasks`, `wiki` and `decisions`, each
-    `:read` ([below](#company-os-and-super-agent)).
+    `:read` ([below](#company-os-and-ixora-assistant)).
 
   Members do not hold agent, team or workflow writes through agno's routes,
   team or workflow deletes, `metrics:write`, `registry:read`, `config:write`,
@@ -469,9 +469,9 @@ Company runs take the same path:
   Task with `POST /company/tasks/{id}/runs`, as the person who accepted it,
   who must still hold `tasks:write` and `wiki:read`; else `403
   schedule_owner_denied`, and the Task goes back to the backlog.
-- **Every Task start** (REST, Super Agent or the tick) then calls the
-  executor's run route in-process as the Task's owner. The run guard treats
-  it as a scheduled run: an IBM i executor with an unbound profile slot is
+- **Every Task start**, from REST, the tick or Ixora Assistant (the team
+  `superagent`), then calls the executor's run route in-process as the
+  Task's owner. The run guard treats it as a scheduled run: an IBM i executor with an unbound profile slot is
   refused with `409 bindings_required`, and Company runs never use a default
   connection. Creating a Routine (`POST /company/routines`,
   `POST /company/setup`) does not check bindings; an unbound executor fails
@@ -482,7 +482,7 @@ request. Its IBM i calls resolve their connection for the person or service
 account that submitted it, rebuilt from the authority agno saved on the job;
 a schedule's run and a Company run have none ([docs/config.md](../docs/config.md#background-runs)).
 
-## Company OS and Super Agent
+## Company OS and Ixora Assistant
 
 With `IXORA_COMPANY` on, agno's `/company/*` routes are in agno's scope map
 (`get_default_scope_mappings(company=True)`): agno's gate checks them, and the
@@ -494,7 +494,7 @@ caller middleware checks a schedule owner against them. `DELETE
   read them and change none: every Company `:write` and `:delete` stays with
   `admin` and custom roles. `tasks:write` alone is enough to accept and start
   agent work.
-- **Super Agent** (team `superagent`) is open to every caller with
+- **Ixora Assistant** (team `superagent`) is open to every caller with
   `teams:run`, members included. Its Company tools and Platform Builder act
   under the chatting caller's scopes: a member asking it to create a Product
   or a Routine is refused (`Permission required: products:write`), as the
@@ -505,10 +505,10 @@ caller middleware checks a schedule owner against them. `DELETE
   manifest agent, as the definition guard does for REST (`app/company.py`).
   Its edits are limited to the caller's own components. Members can also
   create plain schedules from chat (`schedules:write`).
-- **`notes/` is shared and writable by every caller.** Super Agent keeps
+- **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
   one `notes/` folder for everyone who chats with it. Anyone who can run it,
   members included, can read, write and delete files there (`wiki/` and
-  `products/` need `wiki:write`). Super Agent reads `notes/` in every
+  `products/` need `wiki:write`). Ixora Assistant reads `notes/` in every
   caller's chat, an admin's included, so a member's note reaches a run that
   holds the admin's scopes. Treat `notes/` as untrusted input.
 

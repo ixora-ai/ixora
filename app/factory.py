@@ -383,7 +383,7 @@ def create_agent_os(
     """Create an AgentOS instance for one logical deployment group.
 
     Args:
-        company: Company OS and Super Agent (:mod:`app.company`). Routines
+        company: Company OS and Ixora Assistant (:mod:`app.company`). Routines
                  fire only with ``scheduler``, and Tasks run only with
                  ``durable_queue``.
         durable_queue: agno's durable run queue on the main database, with

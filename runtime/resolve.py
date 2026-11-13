@@ -40,7 +40,7 @@ or a ``user_id`` that names someone other than the request's principal. Under
 ``IXORA_AUTH=none``, where the client controls ``user_id``, the caller is
 always ``local``. A background run that agno's durable queue worker executes
 has no request, and neither has a run nested in it (a team's member, a
-workflow step, an agent Super Agent starts): its caller is the person or
+workflow step, an agent Ixora Assistant starts): its caller is the person or
 service account that submitted the queued run, rebuilt from the authority
 agno saved on the job, which nested runs inherit, and still active
 (:func:`run_caller`). A scheduled run never uses a default: the scheduler

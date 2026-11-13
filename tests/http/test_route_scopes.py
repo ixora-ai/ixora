@@ -107,7 +107,7 @@ def test_company_and_queue_routes_have_their_own_policies(
     """With Company and the durable queue on, every /company route is in
     agno's map (agno's gate checks it, and the caller middleware checks a
     schedule owner's scopes against it), and the /queue operator routes are
-    admin-only. Super Agent adds no route: it is served under /teams."""
+    admin-only. Ixora Assistant adds no route: it is served under /teams."""
     app = build(
         scheduler=True,
         scheduler_base_url="http://127.0.0.1:8000",

@@ -1,16 +1,16 @@
-"""Company OS and Super Agent on the app ``app.factory.create_agent_os``
+"""Company OS and Ixora Assistant on the app ``app.factory.create_agent_os``
 builds in token mode (agno's role store with the shipped roles, on SQLite).
 
-- With ``company=True``, AgentOS serves Company and Super Agent; without it,
-  neither. Mini Agent is served for Company only and never listed.
+- With ``company=True``, AgentOS serves Company and Ixora Assistant; without
+  it, neither. Mini Agent is served for Company only and never listed.
 - A member reads Company records and changes none, through the REST routes
-  and through Super Agent's Company tools alike (a chat over the run route,
+  and through Ixora Assistant's Company tools alike (a chat over the run route,
   on a scripted model); an admin changes them.
 - Platform Builder writes no ``metadata.ixora`` and edits no manifest agent,
-  also when a member reaches it through Super Agent; the boot stops when it
+  also when a member reaches it through Ixora Assistant; the boot stops when it
   cannot be guarded.
-- Super Agent, Platform Builder, Mini Agent and the Company config follow a
-  change of the platform default model.
+- Ixora Assistant, Platform Builder, Mini Agent and the Company config
+  follow a change of the platform default model.
 - A scheduler-fired run (a Routine's) passes the caller middleware and the
   run guard as its owner; a Task's dispatch needs the owner's tasks:write.
 - A background run that the durable queue worker would run refuses a
@@ -84,7 +84,7 @@ def _os(app: FastAPI) -> AgentOS:
 # --------------------------------------------------------------------------
 
 
-def test_company_serves_super_agent_and_hides_mini_agent(company: FastAPI) -> None:
+def test_company_serves_ixora_assistant_and_hides_mini_agent(company: FastAPI) -> None:
     agent_os = _os(company)
 
     assert agent_os.company is not None
@@ -94,7 +94,7 @@ def test_company_serves_super_agent_and_hides_mini_agent(company: FastAPI) -> No
     assert MINI_AGENT_ID in [a.id for a in agent_os.agents or []]
     # GET /agents:runtime lists what GET /agents lists: no Mini Agent.
     assert getattr(company.state, CODE_AGENT_IDS) == ["ibmi-agent"]
-    # Super Agent has no documentation server: the API makes no outbound call.
+    # Ixora Assistant has no documentation server: the API makes no outbound call.
     assert agent_os._manager is not None
     assert agent_os._manager.config.access_docs is False
 
@@ -276,7 +276,7 @@ class _Scripted(Model):
 
 
 def _chat(app: FastAPI, headers: dict[str, str]) -> None:
-    """Chat with Super Agent through its run route, as the caller of
+    """Chat with Ixora Assistant through its run route, as the caller of
     ``headers``."""
     ran = TestClient(app).post(
         "/teams/superagent/runs",
@@ -287,11 +287,11 @@ def _chat(app: FastAPI, headers: dict[str, str]) -> None:
     assert ran.json()["status"] == "COMPLETED", ran.text
 
 
-def test_super_agent_refuses_a_members_company_writes(
+def test_ixora_assistant_refuses_a_members_company_writes(
     company: FastAPI, callers: Callers
 ) -> None:
-    """Super Agent's Company tools act under the chatting caller's scopes, as
-    agno gives them to a real request: a member asking it to create a Product
+    """Ixora Assistant's Company tools act under the chatting caller's scopes,
+    as agno gives them to a real request: a member asking it to create a Product
     is refused as the REST route refuses them, and an admin is not."""
     manager = _os(company)._manager
     assert manager is not None
@@ -391,11 +391,11 @@ def test_platform_builder_writes_no_ixora_metadata_on_workflows(
     assert "ixora" not in (stored["config"].get("metadata") or {})
 
 
-def test_platform_builder_refuses_ixora_metadata_through_super_agent(
+def test_platform_builder_refuses_ixora_metadata_through_ixora_assistant(
     company: FastAPI, callers: Callers
 ) -> None:
-    """A member who asks Super Agent to have Platform Builder create an agent
-    with ``metadata.ixora`` is refused, and nothing is written."""
+    """A member who asks Ixora Assistant to have Platform Builder create an
+    agent with ``metadata.ixora`` is refused, and nothing is written."""
     manager = _os(company)._manager
     assert manager is not None
     forged = {"ixora": {"managed_by": "manifest", "applied_by": "admin"}}

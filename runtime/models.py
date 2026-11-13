@@ -25,7 +25,8 @@ fallback). A process reads the stored value through a snapshot at most
 from its lifespan poller (:func:`poll_default_model`). Every holder built from
 the default follows it: code-defined agents, team members and leaders with no
 override, the shared learning machine, the web-context sub-agent, and agno's
-built-in Super Agent, Platform Builder and Mini Agent (:func:`follow_default`).
+built-in OS Manager (Ixora Assistant), Platform Builder and Mini Agent
+(:func:`follow_default`).
 Pinned
 models (a per-agent YAML model, ``IXORA_TEAM_MODEL``, ``IXORA_LEADER_MODEL``,
 ``IXORA_LEARNING_MODEL``, ``IXORA_CONTEXT_PROVIDER_MODEL``) and overrides do
@@ -248,8 +249,8 @@ _warned: str | None = None
 _applied: str | None = None
 _apply_lock = threading.Lock()
 # Live objects outside the code registry that hold a model built from the
-# default (:func:`follow_default`): agno's built-in Super Agent, Platform
-# Builder and Mini Agent, and the Company config.
+# default (:func:`follow_default`): agno's built-in OS Manager (Ixora
+# Assistant), Platform Builder and Mini Agent, and the Company config.
 _followers: list[Any] = []
 
 

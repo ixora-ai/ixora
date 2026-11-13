@@ -117,10 +117,11 @@ Members do not hold:
 - `approvals:delete`, `teams:delete`, `workflows:delete`;
 - agent, team and workflow writes through agno's own routes;
 - any Company `:write` or `:delete`. Company records are instance-wide, and
-  `tasks:write` alone is enough to accept and start agent work. Super Agent's
-  Company tools check the chatting caller's scopes too, so a member cannot
-  create a Product or a Routine through it
-  ([auth/README.md](../../auth/README.md#company-os-and-super-agent)).
+  `tasks:write` alone is enough to accept and start agent work. The Company
+  tools of Ixora Assistant (the team `superagent`) check the chatting
+  caller's scopes too, so a member cannot create a Product or a Routine
+  through it
+  ([auth/README.md](../../auth/README.md#company-os-and-ixora-assistant)).
 
 Per-resource scopes such as `agents:order-status:run` are honoured. A scope
 over a route's own agent, team or workflow is checked for that one resource

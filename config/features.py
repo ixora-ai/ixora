@@ -25,7 +25,7 @@ class FeatureFlags(BaseSettings):
     # background run becomes a row of ai.agno_jobs that a worker claims.
     # Company Tasks run only through it.
     durable_queue: BoolEnv = Field(default=True, alias="IXORA_DURABLE_QUEUE")
-    # Company OS (/company routes, Mini Agent) and Super Agent with Platform
+    # Company OS (/company routes, Mini Agent) and Ixora Assistant with Platform
     # Builder (app.main only).
     company: BoolEnv = Field(default=True, alias="IXORA_COMPANY")
     agno_tracing: BoolEnv = Field(default=True, alias="AGNO_TRACING")

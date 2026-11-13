@@ -11,7 +11,7 @@ How the API decides which agents, teams, workflows and knowledge bases to load, 
 | `app/config/deployments/full.yaml` | Default selection: `packs: all` |
 | `app/config/deployments/manifest.json` | Pack manifest the ixora CLI reads for its pack picker. Regenerate with `make manifest` |
 | `app/factory.py` | `create_agent_os()`: loads the selection and builds the AgentOS app |
-| `app/company.py` | Company OS and Super Agent for `app.main` |
+| `app/company.py` | Company OS and Ixora Assistant (the team `superagent`) for `app.main` |
 | `app/main.py` | Single-app entry point |
 | `app/multi_main.py` | Several apps under one server, without Company, the scheduler or the durable queue. See [instances.md](instances.md) |
 
@@ -47,13 +47,13 @@ packs: all
 
 A stack installed by the ixora CLI keeps a per-instance selection in `~/.ixora/profiles/<id>.yaml` (`ixora stack packs`). The CLI mounts it at `app/config/deployments/_user/<id>.yaml` and sets `IAASSIST_DEPLOYMENT_CONFIG` to it.
 
-## Company OS and Super Agent
+## Company OS and Ixora Assistant
 
-`app.main` serves agno 3.2's Company OS and Super Agent when `IXORA_COMPANY` is on (the default). `app/company.py` builds both:
+`app.main` serves agno 3.2's Company OS and Ixora Assistant when `IXORA_COMPANY` is on (the default). `app/company.py` builds both:
 
-- **Company** (`/company/*`): Products, Sources, Routines, Projects, Tasks, the wiki and the decision log. The instance declares no Products; they are created at runtime, through Super Agent or the `ixora company` commands. Company's name is `IXORA_SYSTEM_NAME`, else `Ixora`, applied on first boot only.
+- **Company** (`/company/*`): Products, Sources, Routines, Projects, Tasks, the wiki and the decision log. The instance declares no Products; they are created at runtime, through Ixora Assistant or the `ixora company` commands. Company's name is `IXORA_SYSTEM_NAME`, else `Ixora`, applied on first boot only.
 - **Mini Agent** (`miniagent`): the default Routine and Task executor. It is served for Company only: `GET /agents` and `GET /agents:runtime` leave it out, and a direct run is refused.
-- **Super Agent** (team `superagent`, member `platform-builder`): listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com. Every caller who can run it, members included, can write and delete files in its shared `notes/` folder, which it reads in every caller's chat ([auth/README.md](../auth/README.md#company-os-and-super-agent)).
+- **Ixora Assistant** (team `superagent`, member `platform-builder`): agno's OS Manager (called Super Agent in agno's docs), named in `app/company.py` (`MANAGER_NAME`). Listed in `GET /teams` after the code teams. It has no agno documentation server (`access_docs=False`), so the API makes no call to docs.agno.com. Every caller who can run it, members included, can write and delete files in its shared `notes/` folder, which it reads in every caller's chat ([auth/README.md](../auth/README.md#company-os-and-ixora-assistant)).
 
 Requirements, all on by default:
 
@@ -66,11 +66,11 @@ The boot logs a warning when Company is on and either switch is off.
 
 The Routine template `summary` does not work on Ixora. agno's summary needs a messaging interface (Slack, Telegram or WhatsApp) on the AgentOS and the Product's `metadata.summary.interface` and `.destination`, and Ixora configures no interface. A Routine made from it fails on every run with `Product summary requires an interface and destination`, or `Summary interface is not configured on AgentOS`, after its model calls. Use `refresh` or `intake`, or write the instructions.
 
-Super Agent, Platform Builder, Mini Agent and Company run on the platform default model and follow a change of it ([config.md](config.md#default-model)).
+Ixora Assistant, Platform Builder, Mini Agent and Company run on the platform default model and follow a change of it ([config.md](config.md#default-model)).
 
 `app.multi_main` serves neither, and runs neither the scheduler nor the durable queue. Starlette does not run a mounted app's lifespan, which starts all three, and every instance shares one database, which holds one Company, one schedules table and one jobs table.
 
-Access is in [auth/README.md](../auth/README.md#company-os-and-super-agent).
+Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
 
 ## Component IDs
 
@@ -110,8 +110,8 @@ Served with `IXORA_COMPANY` on, by `app/company.py`. Not in a pack.
 
 | ID | Kind |
 |---|---|
-| `superagent` | team: Super Agent |
-| `platform-builder` | Super Agent's member |
+| `superagent` | team: Ixora Assistant |
+| `platform-builder` | Ixora Assistant's member |
 | `miniagent` | agent: Routine and Task executor, never listed |
 
 ### Knowledge

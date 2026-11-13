@@ -200,12 +200,12 @@ Answers IBM i questions from the User Documents knowledge base and web search. I
 
 ## Built-in agno agents
 
-With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in agents. They are not in a pack and have no IBM i tools ([deployment.md](deployment.md#company-os-and-super-agent)).
+With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in agents. They are not in a pack and have no IBM i tools ([deployment.md](deployment.md#company-os-and-ixora-assistant)).
 
 | ID | Kind | What it does |
 |---|---|---|
-| `superagent` | team | Super Agent: chats with a person, runs any agent, team or workflow the caller may run, and holds the Company tools. Its tools act under the chatting caller's scopes |
-| `platform-builder` | Super Agent's member | Creates agents, teams and workflows as stored components under the caller's `components:write`, next to manifests. It writes no `metadata.ixora` and edits no manifest agent (`app/company.py`) |
+| `superagent` | team | Ixora Assistant (the team `superagent`): chats with a person, runs any agent, team or workflow the caller may run, and holds the Company tools. Its tools act under the chatting caller's scopes |
+| `platform-builder` | Ixora Assistant's member | Creates agents, teams and workflows as stored components under the caller's `components:write`, next to manifests. It writes no `metadata.ixora` and edits no manifest agent (`app/company.py`) |
 | `miniagent` | agent | Runs Company Routines and accepted Tasks. Never listed; a direct run is refused |
 
 They run on the platform default model and follow a change of it. `ixora agents set-model` does not apply to them.
