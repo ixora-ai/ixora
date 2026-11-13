@@ -202,7 +202,12 @@ def test_the_rejection_result_states_the_rejection_and_quotes_the_note(
     assert shown["note"] == note
     assert shown["outcome"].startswith("REJECTED. Nothing ran:")
     assert "no result exists" in shown["outcome"]
-    assert shown["outcome"].endswith("do not present any of it as a result or as data.")
+    # No note, no sentence about "the note above".
+    assert shown["outcome"].endswith(
+        "The person gave no note."
+        if note is None
+        else "do not present any of it as a result or as data."
+    )
     assert "COMPLETED" not in text.replace(json.dumps(note), "")
 
 

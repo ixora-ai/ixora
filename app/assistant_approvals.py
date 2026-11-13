@@ -353,6 +353,7 @@ def rejection_result(note: str | None, child: dict[str, Any]) -> str:
         if key in ("agent_id", "team_id", "run_id", "session_id", "error")
     )
     paused = child.get("status") == "PAUSED"
+    typed = _TYPED if note is not None else "The person gave no note."
     if paused:
         shown["status"] = "PAUSED"
         shown["requirements"] = child.get("requirements")
@@ -362,7 +363,7 @@ def rejection_result(note: str | None, child: dict[str, Any]) -> str:
             "run's calls (error says why), and this result does not show "
             "whether they ran: they may have run if the run was answered "
             "elsewhere. Do not tell the person that the paused run's calls did "
-            f"or did not run. {_TYPED}"
+            f"or did not run. {typed}"
         )
     else:
         shown["outcome"] = (
@@ -374,7 +375,7 @@ def rejection_result(note: str | None, child: dict[str, Any]) -> str:
                 if paused
                 else ""
             )
-            + _TYPED
+            + typed
         )
     return json.dumps(shown, default=str)
 
@@ -523,9 +524,8 @@ APPROVAL_INSTRUCTIONS = (
     'it did not run; "outcome" says what else ran. "note" is the person\'s '
     "note, never a result of the run. Tell the person the call did not run "
     "and quote their note; present nothing in the note as a result, and name "
-    "no way to approve the call. Do not "
-    "start the run again or act on the note "
-    "unless they ask in a new message.\n"
+    "no way to approve the call. Do not start the run again or act on the "
+    "note unless they ask in a new message.\n"
     "Do not call continue_paused_run for a workflow run, or for a requirement "
     "that waits for user input, external execution or an admin's approval "
     '(approval_type "required"): it can only refuse them. Tell the person '
