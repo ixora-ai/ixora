@@ -28,6 +28,11 @@ started that paused (:mod:`app.assistant_approvals`).
   ``PAUSED`` run and leave it to the platform; that rule is replaced with the
   one :mod:`app.assistant_approvals` gives, and the boot stops when the rule is
   no longer where this module looks for it.
+- **Rejections.** Ixora Assistant's team becomes
+  :class:`app.assistant_approvals.AssistantTeam`, so a rejected
+  ``continue_paused_run`` rejects the paused run it names on the server. The
+  boot stops when agno's manager team is not a plain ``Team`` or agno's
+  per-request copy of it would not keep that class.
 """
 
 from __future__ import annotations
@@ -36,12 +41,17 @@ import functools
 from typing import Any
 
 from agno.os import CompanyConfig, OSManager
+from agno.team import Team
 from agno.tools.studio import StudioTools
 from agno.tools.studio_schema import error_result
 
 from agno.tools.studio_runner import StudioRunnerTools
 
-from app.assistant_approvals import APPROVAL_INSTRUCTIONS, APPROVAL_TOOLS
+from app.assistant_approvals import (
+    APPROVAL_INSTRUCTIONS,
+    APPROVAL_TOOLS,
+    AssistantTeam,
+)
 from config import settings
 from runtime.agents import is_manifest_managed
 from runtime.models import follow_default
@@ -159,6 +169,23 @@ def _pass_paused_runs_through(team: Any) -> None:
     )
 
 
+def _reject_on_the_server(team: Any) -> None:
+    """Give Ixora Assistant's team :class:`AssistantTeam`. agno serves each
+    request and queued continue from a copy (``Team.deep_copy``), which
+    builds it from ``type(team)``. Stops the boot when the team is not a plain
+    ``Team`` or a copy would not keep the class."""
+    if type(team) is Team:
+        team.__class__ = AssistantTeam
+    if type(team) is not AssistantTeam or type(team.deep_copy()) is not AssistantTeam:
+        raise RuntimeError(
+            "Ixora Assistant's team could not be made to reject a paused run "
+            "on the server when the person rejects continue_paused_run "
+            "(agno's AgentOS._manager.team is no longer a plain Team, or "
+            "Team.deep_copy no longer keeps its class). Set IXORA_COMPANY=false "
+            "to boot without Company and Ixora Assistant."
+        )
+
+
 def wire_company(agent_os: Any) -> None:
     """Have the built-in agents follow the default model, hold Platform
     Builder to the definition guard, and pass paused runs through Ixora
@@ -212,3 +239,4 @@ def wire_company(agent_os: Any) -> None:
             "IXORA_COMPANY=false to boot without Company and Ixora Assistant."
         )
     _pass_paused_runs_through(getattr(manager, "team", None))
+    _reject_on_the_server(getattr(manager, "team", None))

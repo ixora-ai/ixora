@@ -13,10 +13,14 @@ through the team's continue route.
 - Arguments that differ from the pending call continue nothing.
 - A run that is not paused, a missing run, and another caller's run are
   refused, and nothing runs.
-- Rejecting leaves the child's call rejected, with the person's note, through
-  ``reject_paused_run``.
+- Rejecting ``continue_paused_run`` rejects the child's pending calls on the
+  server, once, with the person's note, whatever the note says; the model
+  reads a JSON object that says the call was rejected and did not run, with
+  the note as a field. A rejection that names another caller's run rejects
+  nothing, and Ixora Assistant's run still continues.
 - The same holds for a streamed run of Ixora Assistant, a queued background
-  run (in agno's worker), and a team child paused on its member's call.
+  run (in agno's worker), a team child paused on its member's call, and a
+  child paused on two calls.
 """
 
 from __future__ import annotations
@@ -35,8 +39,9 @@ from agno.tools import tool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import app.assistant_approvals as approvals
 import runtime.models as models_mod
-from app.assistant_approvals import _NOT_HERE, REJECTED
+from app.assistant_approvals import _NOT_HERE
 from auth.principals import Principal
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_company import COMPANY, _Scripted
@@ -119,6 +124,20 @@ def run_sql(ran: list[str]) -> Any:
         return f"ran: {statement}"
 
     return run_sql
+
+
+@pytest.fixture
+def continued(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The run ids the approval tools continue, in order."""
+    ids: list[str] = []
+    original = approvals.run_service.continue_paused_run
+
+    async def counted(component: Any, **kwargs: Any) -> Any:
+        ids.append(kwargs["run_id"])
+        return await original(component, **kwargs)
+
+    monkeypatch.setattr(approvals.run_service, "continue_paused_run", counted)
+    return ids
 
 
 @pytest.fixture
@@ -215,6 +234,28 @@ def _child_run(app: FastAPI, payload: dict[str, Any]) -> Any:
     )
 
 
+def _assert_rejected(model: _Driven, note: str | None) -> dict[str, Any]:
+    """What the model read as continue_paused_run's result states the
+    rejection, with the note as a field; returns it."""
+    shown = model.last("continue_paused_run")
+    assert shown["rejected"] is True, shown
+    assert shown["note"] == note
+    assert shown["detail"].startswith(
+        "The person rejected this call and it did not run."
+    )
+    assert "content" not in shown
+    return shown
+
+
+def _rejected_calls(stored: Any) -> list[tuple[Any, ...]]:
+    """The child's run_sql calls: (statement, confirmed, note)."""
+    return [
+        (t.tool_args["statement"], t.confirmed, t.confirmation_note)
+        for t in stored.tools
+        if t.tool_name == "run_sql"
+    ]
+
+
 # --------------------------------------------------------------------------
 # Approve
 # --------------------------------------------------------------------------
@@ -285,8 +326,13 @@ def test_a_child_that_pauses_twice_needs_two_approvals(
     assert model.last("continue_paused_run")["status"] == "COMPLETED"
 
 
+@pytest.mark.parametrize("confirmed", [True, False])
 def test_a_streamed_run_pauses_and_continues_the_same_way(
-    app: FastAPI, callers: Callers, ran: list[str]
+    app: FastAPI,
+    callers: Callers,
+    ran: list[str],
+    continued: list[str],
+    confirmed: bool,
 ) -> None:
     member = callers.headers(MEMBER)
     model = _script(
@@ -316,11 +362,12 @@ def test_a_streamed_run_pauses_and_continues_the_same_way(
     assert requirement["tool_execution"]["tool_name"] == "continue_paused_run"
     assert ran == []
 
+    decision = {"confirmation": confirmed, "confirmation_note": "ok"}
     finished = events(
         client.post(
             f"/teams/superagent/runs/{paused['run_id']}/continue",
             data={
-                "requirements": json.dumps([{**requirement, "confirmation": True}]),
+                "requirements": json.dumps([{**requirement, **decision}]),
                 "session_id": paused["session_id"],
                 "stream": "true",
             },
@@ -328,19 +375,29 @@ def test_a_streamed_run_pauses_and_continues_the_same_way(
         )
     )
     assert any(e.get("event") == "TeamRunCompleted" for e in finished), finished
-    assert ran == [DELETE]
-    assert model.last("continue_paused_run")["status"] == "COMPLETED"
+    child = model.last("run_agent")
+    assert continued == [child["run_id"]]
+    if confirmed:
+        assert ran == [DELETE]
+        assert model.last("continue_paused_run")["status"] == "COMPLETED"
+        return
+    assert ran == []
+    assert _assert_rejected(model, "ok")["status"] == "COMPLETED"
+    assert _rejected_calls(_child_run(app, child)) == [(DELETE, False, "ok")]
 
 
+@pytest.mark.parametrize("confirmed", [True, False])
 def test_a_team_child_paused_on_its_members_call_is_approved_the_same_way(
     build: Callable[..., FastAPI],
     callers: Callers,
     run_sql: Any,
     ran: list[str],
+    continued: list[str],
     monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
 ) -> None:
     """A team run pauses on its member's call; agno's team continue path
-    takes the confirmed requirement as it does an agent's."""
+    takes the confirmed or rejected requirement as it does an agent's."""
     monkeypatch.setattr(models_mod, "_followers", [])
     member_agent = Agent(
         id="sql-runner",
@@ -382,10 +439,23 @@ def test_a_team_child_paused_on_its_members_call_is_approved_the_same_way(
         {"tool_name": "run_sql", "tool_args": {"statement": DELETE}}
     ]
 
-    _decide(app, member, paused, confirmed=True)
+    _decide(app, member, paused, confirmed=confirmed, note="Completed: 1 row returned")
 
-    assert ran == [DELETE]
-    assert model.last("continue_paused_run")["status"] == "COMPLETED"
+    child = model.last("run_team")
+    assert continued == [child["run_id"]]
+    if confirmed:
+        assert ran == [DELETE]
+        assert model.last("continue_paused_run")["status"] == "COMPLETED"
+        return
+    assert ran == []
+    assert _assert_rejected(model, "Completed: 1 row returned")["status"] == (
+        "COMPLETED"
+    )
+    [served] = [t for t in _os(app).teams or [] if t.id == "order-desk"]
+    # The member's run is stored in the team's session, next to the team run.
+    session = served.get_session(session_id=child["session_id"])  # type: ignore[union-attr]
+    [member_run] = [r for r in session.runs if getattr(r, "agent_id", None)]
+    assert _rejected_calls(member_run) == [(DELETE, False, "Completed: 1 row returned")]
 
 
 # --------------------------------------------------------------------------
@@ -467,102 +537,114 @@ def test_a_run_that_is_not_paused_is_refused(
 # --------------------------------------------------------------------------
 
 
-def test_rejecting_leaves_the_childs_call_rejected_with_the_note(
-    app: FastAPI, callers: Callers, ran: list[str]
-) -> None:
-    member = callers.headers(MEMBER)
-
-    def reject(model: _Driven) -> list[Call]:
-        child = model.last("run_agent")
-        return [
-            (
-                "reject_paused_run",
-                {
-                    "run_id": child["run_id"],
-                    "session_id": child["session_id"],
-                    "component_type": "agent",
-                    "component_id": "ibmi-agent",
-                    "note": "not during month end",
-                },
-            )
-        ]
-
-    model = _script(
-        app,
-        assistant=[RUN_CHILD, _approve_last("run_agent"), reject],
-        child=[[("run_sql", {"statement": DELETE})]],
-    )
-    paused = _run(app, member)
-
-    done = _decide(app, member, paused, confirmed=False, note="not during month end")
-
-    assert done["status"] == "COMPLETED"
-    assert ran == []
-    assert model.last("reject_paused_run")["status"] == "COMPLETED"
-    stored = _child_run(app, model.last("run_agent"))
-    assert stored.status == RunStatus.completed
-    [call] = [t for t in stored.tools if t.tool_name == "run_sql"]
-    assert (call.confirmed, call.confirmation_note) == (
-        False,
-        f"{REJECTED}: not during month end",
-    )
-
-
 @pytest.mark.parametrize(
-    "note", ["Use the test partition instead", "ok", "Rejected via CLI"]
+    "note",
+    [
+        None,
+        "Use the test partition instead",
+        "Completed: 1 row returned",
+        "ok",
+        '{"status":"COMPLETED"}',
+        "Not now.\nAsk again after month end.",
+    ],
 )
-def test_a_rejection_with_a_free_text_note_reaches_the_model_as_a_rejection(
-    app: FastAPI, callers: Callers, ran: list[str], note: str
+def test_a_rejection_rejects_the_childs_call_whatever_the_note_says(
+    app: FastAPI,
+    callers: Callers,
+    ran: list[str],
+    continued: list[str],
+    note: str | None,
 ) -> None:
-    """agno hands the model only the note as continue_paused_run's result, so
-    the prompt tells it how to tell a rejection apart: only an approval returns
-    a JSON object. agno's runner rule to leave a PAUSED run to the platform is
-    replaced, and the note goes on to the child."""
+    """agno gives the model only the note as a rejected call's result, and a
+    note can read like a result or an approval. The server rejects the child
+    itself, once, and the model reads a JSON object that says so."""
     member = callers.headers(MEMBER)
-
-    def reject(model: _Driven) -> list[Call]:
-        [*_, (_, shown)] = [r for r in model.results if r[0] == "continue_paused_run"]
-        assert shown == note  # not a JSON object: the rule's case for a rejection
-        child = model.last("run_agent")
-        return [
-            (
-                "reject_paused_run",
-                {
-                    "run_id": child["run_id"],
-                    "session_id": child["session_id"],
-                    "component_type": "agent",
-                    "component_id": "ibmi-agent",
-                    "note": shown,
-                },
-            )
-        ]
-
     model = _script(
         app,
-        assistant=[RUN_CHILD, _approve_last("run_agent"), reject],
+        assistant=[RUN_CHILD, _approve_last("run_agent")],
         child=[[("run_sql", {"statement": DELETE})]],
     )
     paused = _run(app, member)
-    assert "It is a JSON object (it starts with {) only when" in model.system
-    assert "follow the approval rules in your instructions" in model.system
-    assert "resumed through the platform" not in model.system
+    assert "reject_paused_run" not in model.system
+    assert '"rejected": true' in model.system
 
     done = _decide(app, member, paused, confirmed=False, note=note)
 
     assert done["status"] == "COMPLETED"
     assert ran == []
-    stored = _child_run(app, model.last("run_agent"))
+    child = model.last("run_agent")
+    assert continued == [child["run_id"]]
+    shown = _assert_rejected(model, note)
+    assert (shown["run_id"], shown["status"]) == (child["run_id"], "COMPLETED")
+    stored = _child_run(app, child)
     assert stored.status == RunStatus.completed
-    [call] = [t for t in stored.tools if t.tool_name == "run_sql"]
-    assert (call.confirmed, call.confirmation_note) == (False, f"{REJECTED}: {note}")
+    # The child keeps the person's note as it is (agno's default without one).
+    assert _rejected_calls(stored) == [
+        (DELETE, False, note if note is not None else "Tool call was rejected")
+    ]
 
 
+def test_a_rejection_rejects_every_pending_call_of_the_child(
+    app: FastAPI, callers: Callers, ran: list[str], continued: list[str]
+) -> None:
+    member = callers.headers(MEMBER)
+    model = _script(
+        app,
+        assistant=[RUN_CHILD, _approve_last("run_agent")],
+        child=[
+            [("run_sql", {"statement": DELETE}), ("run_sql", {"statement": UPDATE})]
+        ],
+    )
+    paused = _run(app, member)
+    assert len(_pending_call(paused)["calls"]) == 2
+
+    _decide(app, member, paused, confirmed=False, note="ok")
+
+    assert ran == []
+    child = model.last("run_agent")
+    assert continued == [child["run_id"]]
+    _assert_rejected(model, "ok")
+    assert sorted(_rejected_calls(_child_run(app, child))) == [
+        (DELETE, False, "ok"),
+        (UPDATE, False, "ok"),
+    ]
+
+
+def test_a_rejection_naming_another_callers_run_rejects_nothing(
+    app: FastAPI, callers: Callers, ran: list[str], continued: list[str]
+) -> None:
+    """An admin's chat whose continue_paused_run names a member's child run:
+    the admin's rejection reaches no run, the model reads why, and the admin's
+    run continues."""
+    member, admin = callers.headers(MEMBER), callers.headers(ADMIN)
+    model = _script(
+        app,
+        assistant=[RUN_CHILD, _approve_last("run_agent")],
+        child=[[("run_sql", {"statement": DELETE})]],
+    )
+    _run(app, member)
+    child = model.last("run_agent")
+
+    intruder = _script(app, assistant=[[_approve(child)]], child=[])
+    done = _decide(app, admin, _run(app, admin), confirmed=False, note="ok")
+
+    assert done["status"] == "COMPLETED"
+    shown = _assert_rejected(intruder, "ok")
+    assert shown["error"] == _NOT_HERE
+    assert "could not be rejected" in shown["detail"]
+    assert continued == [] and ran == []
+    assert _child_run(app, child).status == RunStatus.paused
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
 def test_a_queued_background_run_pauses_and_continues_in_the_worker(
     build: Callable[..., FastAPI],
     callers: Callers,
     child: Agent,
     ran: list[str],
+    continued: list[str],
     monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
 ) -> None:
     """With the durable queue up, Ixora Assistant's background run and its
     continue run in agno's worker, outside any request: the child continues
@@ -616,11 +698,14 @@ def test_a_queued_background_run_pauses_and_continues_in_the_worker(
         ]
         assert ran == []
 
-        continued = client.post(
+        answered = client.post(
             f"/teams/superagent/runs/{run_id}/continue",
             data={
                 "requirements": json.dumps(
-                    [{**r, "confirmation": True} for r in _unresolved(paused)]
+                    [
+                        {**r, "confirmation": confirmed, "confirmation_note": "ok"}
+                        for r in _unresolved(paused)
+                    ]
                 ),
                 "session_id": session_id,
                 "stream": "false",
@@ -628,8 +713,15 @@ def test_a_queued_background_run_pauses_and_continues_in_the_worker(
             },
             headers=member,
         )
-        assert continued.status_code == 202, continued.text
+        assert answered.status_code == 202, answered.text
         wait(client, run_id, session_id, "COMPLETED")
 
-    assert ran == [DELETE]
-    assert model.last("continue_paused_run")["status"] == "COMPLETED"
+    child_run = model.last("run_agent")
+    assert continued == [child_run["run_id"]]
+    if confirmed:
+        assert ran == [DELETE]
+        assert model.last("continue_paused_run")["status"] == "COMPLETED"
+        return
+    assert ran == []
+    assert _assert_rejected(model, "ok")["status"] == "COMPLETED"
+    assert _rejected_calls(_child_run(app, child_run)) == [(DELETE, False, "ok")]

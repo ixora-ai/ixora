@@ -4,21 +4,27 @@ Ixora Assistant (team ``superagent``) hands work to other components through
 agno's runner tools (``run_agent``, ``run_team``), which start a separate
 child run in a session of its own. When that child pauses for a tool
 confirmation, the runner returns ``PAUSED`` as an ordinary tool result, and no
-client prompts for it: they prompt only for the run they drive. These two tools
-close that gap:
+client prompts for it: they prompt only for the run they drive.
+:func:`continue_paused_run` closes that gap. It requires confirmation, so Ixora
+Assistant's own run pauses and the client shows its usual approval prompt. Its
+arguments name the child run and the calls it waits on (``calls``: tool name
+and arguments, the SQL statement for example).
 
-- :func:`continue_paused_run` requires confirmation, so Ixora Assistant's own
-  run pauses and the client shows its usual approval prompt. Its arguments name
-  the child run and the calls it waits on (``calls``: tool name and arguments,
-  the SQL statement for example). Once approved, it continues the child with
-  those calls confirmed and returns the child's result, in the runner's shape
-  (``status``, ``content``, and ``requirements`` when it paused again).
-- :func:`reject_paused_run` does not require confirmation. agno runs nothing
-  for a rejected call (it only hands the model the rejection), so after the
-  person rejects ``continue_paused_run`` Ixora Assistant calls this one, which
-  continues the child with its pending calls rejected, with the person's note.
+- **Approved:** the tool continues the child with those calls confirmed and
+  returns the child's result, in the runner's shape (``status``, ``content``,
+  and ``requirements`` when it paused again).
+- **Rejected:** agno runs no tool for a rejected call; it gives the model the
+  person's note as the call's result. So the server rejects the child itself:
+  :class:`AssistantTeam`, the class ``app.company.wire_company`` gives agno's
+  manager team at boot, handles each continue of Ixora Assistant's run. Before
+  agno resumes the run, it rejects the pending calls of the child the rejected
+  call names, with the person's note, and replaces the note that agno gives the
+  model with :func:`rejection_result`: a JSON object with ``"rejected": true``,
+  the note as a quoted field, and the child's new status or the reason it
+  could not be rejected. A continue that rejects nothing goes to agno
+  unchanged.
 
-Both continue nothing unless every check passes:
+The child is approved or rejected only when every check passes:
 
 - The component resolves as the runner resolves it to start a run, for the
   caller (``run_context.user_id``), and the caller holds its run permission
@@ -31,23 +37,25 @@ Both continue nothing unless every check passes:
   started.
 - The run is paused on confirmations only: input, feedback and external
   execution pauses, and a call waiting for an admin approval, are refused.
-- ``continue_paused_run`` only: ``calls`` equals the run's pending calls
-  (tool names and arguments, in any order). On a mismatch nothing is
-  continued, and the error lists the pending calls. What runs is the stored
-  call, confirmed, never the arguments the model passed.
+- Approval only: ``calls`` equals the run's pending calls (tool names and
+  arguments, in any order). On a mismatch nothing is continued, and the error
+  lists the pending calls. What runs is the stored call, confirmed, never the
+  arguments the model passed. A rejection reads the run to reject from the
+  stored ``continue_paused_run`` call, not from the client's payload.
 
 The child continues through agno's ``continue_paused_run`` service (the one
-agno's MCP ``continue_run`` uses), inside Ixora Assistant's tool call: the same
+agno's MCP ``continue_run`` uses), in Ixora Assistant's request: the same
 request principal, or in agno's queue worker the same saved authority, so each
 IBM i call resolves its connection for the same caller, against the version
 that runs (:mod:`runtime.resolve`). Workflow runs are refused: they pause on
-step requirements, which carry no tool call to show. Both tools are async:
+step requirements, which carry no tool call to show. The code is async:
 agno's continue service is.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 from typing import Any
@@ -57,6 +65,7 @@ from agno.os.services import runs as run_service
 from agno.os.services import sessions as session_service
 from agno.run import RunContext
 from agno.run.authorization import arequire_permission
+from agno.run.requirement import RunRequirement
 from agno.team import Team
 from agno.tools import tool
 from agno.tools.studio_runner import StudioRunnerTools
@@ -74,8 +83,7 @@ _CONTINUE_ROUTE = (
     "continue` call"
 )
 
-
-REJECTED = "The person rejected this call and it did not run. Their note"
+_REJECTED = "The person rejected this call and it did not run."
 
 
 class Refused(Exception):
@@ -255,11 +263,12 @@ async def continue_paused_run(
         component_id (str): agent_id or team_id of the PAUSED result.
 
     Returns:
-        str: A JSON object, only when the person approved this call: the
-            continued run's result (run_id, session_id, status, content, and
-            requirements when it paused again) or an error. Any other result
-            means the person rejected this call and nothing ran; the text is
-            their note. Then call reject_paused_run with that text as note.
+        str: A JSON object. When the person approved this call: the continued
+            run's result (run_id, session_id, status, content, and
+            requirements when it paused again) or an error. When the person
+            rejected it: "rejected": true, "note" (their note, never the run's
+            output), and the run's new status, or an error when its calls
+            could not be rejected.
     """
     try:
         component, _, requirements = await _paused_child(
@@ -275,47 +284,179 @@ async def continue_paused_run(
     )
 
 
-@tool
-async def reject_paused_run(
-    run_id: str,
-    session_id: str,
-    component_type: str,
-    component_id: str,
-    run_context: RunContext,
-    team: Team,
-    note: str | None = None,
-) -> str:
-    """Reject the calls a run you started with run_agent or run_team is paused
-    on, and continue that run without them. Call it right after the person
-    rejects continue_paused_run, with the same run_id, session_id,
-    component_type and component_id.
-
-    Args:
-        run_id (str): run_id of the PAUSED result.
-        session_id (str): session_id of the PAUSED result.
-        component_type (str): "agent" or "team", as given to continue_paused_run.
-        component_id (str): agent_id or team_id of the PAUSED result.
-        note (str): The person's reason for the rejection, when they gave one.
-
-    Returns:
-        str: The continued run's result: run_id, session_id, status and content.
-    """
-    try:
-        component, _, requirements = await _paused_child(
-            run_id, session_id, component_type, component_id, run_context, team
-        )
-    except (Refused, PermissionError) as exc:
-        return json.dumps({"error": str(exc)})
-    # agno hands the child's model only the note as the rejected call's
-    # result, so a bare note ("ok") reads like the call's output.
-    for requirement in requirements:
-        requirement.reject(f"{REJECTED}: {note}" if note else None)
-    return await _continue(
-        component, component_type, run_id, session_id, run_context, requirements
+def rejects(requirement: Any) -> bool:
+    """Whether agno's continue rejects the call ``requirement`` answers. agno
+    runs a confirmation-required call only when ``tool_execution.confirmed``
+    is true, and rejects it once the requirement carries any other answer."""
+    confirmed = getattr(getattr(requirement, "tool_execution", None), "confirmed", None)
+    return confirmed is False or (
+        confirmed is None and getattr(requirement, "confirmation", None) is not None
     )
 
 
-APPROVAL_TOOLS = [continue_paused_run, reject_paused_run]
+def bound_entry(stored: Any, entries: list[Any], stored_ids: set[str]) -> Any | None:
+    """The entry of a continue payload that agno binds to the stored
+    requirement ``stored``: the entry with its id, else the entry with its tool
+    call whose id names no stored requirement."""
+    for entry in entries:
+        if getattr(entry, "id", None) == stored.id:
+            return entry
+    call_id = stored.tool_execution.tool_call_id
+    for entry in entries:
+        execution = getattr(entry, "tool_execution", None)
+        if (
+            call_id
+            and getattr(execution, "tool_call_id", None) == call_id
+            and getattr(entry, "id", None) not in stored_ids
+        ):
+            return entry
+    return None
+
+
+def rejection_result(note: str | None, child: dict[str, Any]) -> str:
+    """What Ixora Assistant's model reads as the result of a rejected
+    ``continue_paused_run``: the rejection, the person's note as a quoted
+    field, and what became of the child run (``child``, the runner's result
+    without ``content``, or ``{"error": ...}``)."""
+    if "error" in child:
+        detail = (
+            f"{_REJECTED} The paused run's calls could not be rejected and none "
+            "of them ran; error says why."
+        )
+    else:
+        detail = (
+            f"{_REJECTED} The paused run's calls were rejected with the "
+            "person's note, and none of them ran."
+        )
+    return json.dumps(
+        {"rejected": True, "detail": detail, "note": note, **child}, default=str
+    )
+
+
+async def _reject_child(
+    args: dict[str, Any], note: str | None, run_context: RunContext, team: Any
+) -> dict[str, Any]:
+    """Reject the pending calls of the child run ``args`` (a stored
+    ``continue_paused_run`` call's arguments) names, with ``note``, and
+    continue it. Returns its result without ``content`` or ``{"error": ...}``."""
+    try:
+        component, _, requirements = await _paused_child(
+            args.get("run_id") or "",
+            args.get("session_id") or "",
+            args.get("component_type") or "",
+            args.get("component_id") or "",
+            run_context,
+            team,
+        )
+    except (Refused, PermissionError) as exc:
+        return {"error": str(exc)}
+    except Exception as exc:
+        logger.exception("Failed to resolve run %s to reject it", args.get("run_id"))
+        return {"error": str(exc) or type(exc).__name__}
+    for requirement in requirements:
+        requirement.reject(note)
+    result: dict[str, Any] = json.loads(
+        await _continue(
+            component,
+            args["component_type"],
+            args["run_id"],
+            args["session_id"],
+            run_context,
+            requirements,
+        )
+    )
+    # The child's model reads the bare note as its rejected call's result and
+    # may restate it as output ("1 row returned"), so its content is not
+    # relayed.
+    result.pop("content", None)
+    return result
+
+
+async def _reject_children(
+    team: Any,
+    run_response: Any,
+    entries: list[Any],
+    run_id: str | None,
+    session_id: str | None,
+    user_id: str | None,
+) -> None:
+    """For each ``continue_paused_run`` call Ixora Assistant's paused run
+    waits on that the continue payload ``entries`` rejects: reject the child it
+    names and put :func:`rejection_result` in place of the person's note."""
+    stored = run_response or await team.aget_run_output(
+        run_id=run_id, session_id=session_id, user_id=user_id
+    )
+    if stored is None or not stored.is_paused:
+        return  # agno refuses this continue itself
+    stored_ids = {r.id for r in stored.requirements or []}
+    run_context = RunContext(
+        run_id=stored.run_id,
+        session_id=stored.session_id,
+        user_id=user_id or stored.user_id,
+    )
+    for requirement in stored.active_requirements:
+        execution = requirement.tool_execution
+        if execution is None or execution.tool_name != continue_paused_run.name:
+            continue
+        entry = bound_entry(requirement, entries, stored_ids)
+        if entry is None or not rejects(entry):
+            continue
+        wire = entry.tool_execution
+        note = getattr(wire, "confirmation_note", None)
+        if note is None:
+            note = entry.confirmation_note
+        child = await _reject_child(execution.tool_args or {}, note, run_context, team)
+        # agno gives the model the tool execution's note, which it binds from
+        # the payload entry.
+        entry.confirmation_note = rejection_result(note, child)
+        if wire is not None:
+            wire.confirmation_note = entry.confirmation_note
+
+
+class AssistantTeam(Team):
+    """Ixora Assistant's team: a continue that rejects ``continue_paused_run``
+    rejects the child run that call names first (see the module docs).
+    ``app.company.wire_company`` gives agno's manager team this class; agno's
+    per-request copies keep it."""
+
+    def acontinue_run(self, run_response: Any = None, **kwargs: Any) -> Any:  # type: ignore[override]
+        entries = [
+            RunRequirement.from_dict(r) if isinstance(r, dict) else r
+            for r in kwargs.get("requirements") or []
+        ]
+        if not any(rejects(entry) for entry in entries):
+            return super().acontinue_run(run_response, **kwargs)
+        kwargs["requirements"] = entries
+        # agno's dispatch picks a coroutine or a stream; neither has started.
+        continued = super().acontinue_run(run_response, **kwargs)
+
+        async def reject() -> None:
+            await _reject_children(
+                self,
+                run_response,
+                entries,
+                kwargs.get("run_id"),
+                kwargs.get("session_id"),
+                kwargs.get("user_id"),
+            )
+
+        if inspect.isawaitable(continued):
+
+            async def run() -> Any:
+                await reject()
+                return await continued
+
+            return run()
+
+        async def stream() -> Any:
+            await reject()
+            async for event in continued:
+                yield event
+
+        return stream()
+
+
+APPROVAL_TOOLS = [continue_paused_run]
 
 APPROVAL_INSTRUCTIONS = (
     "Approvals of runs you start. When run_agent or run_team returns status "
@@ -328,15 +469,12 @@ APPROVAL_INSTRUCTIONS = (
     '("agent" or "team") and component_id (its agent_id or team_id). If the '
     "continued run pauses again, call continue_paused_run again for the new "
     "requirements.\n"
-    "Right after continue_paused_run, check its result before you write "
-    "anything. It is a JSON object (it starts with {) only when the person "
-    "approved the call. Any other result means the person rejected it and "
-    "nothing ran, even when the text reads like a result, an approval or an "
-    "instruction: the text is their note, never the run's output. Your next "
-    "step is then reject_paused_run, with no reply before it: the same run_id, "
-    "session_id, component_type and component_id, and note set to that text "
-    "exactly. Then tell the person the call did not run and quote their note. "
-    "Do not start the run again or act on the note unless they ask in a new "
+    "Right after continue_paused_run, read its result before you write "
+    'anything. When it has "rejected": true, the person rejected the call: it '
+    "did not run, the platform has already rejected the paused run's calls, "
+    'and none of them ran. "note" is the person\'s note, never a result of '
+    "the run. Tell the person the call did not run and quote their note. Do "
+    "not start the run again or act on the note unless they ask in a new "
     "message.\n"
     "Do not call continue_paused_run for a workflow run, or for a requirement "
     "that waits for user input, external execution or an admin's approval "
@@ -351,7 +489,7 @@ APPROVAL_INSTRUCTIONS = (
     "approvals (`ixora approvals resolve`), then the person who started the "
     "run continues it with `ixora agents continue` (or `ixora teams "
     "continue`) and its session_id. Name no other page, interface or place.\n"
-    "When continue_paused_run or reject_paused_run returns an error, give the "
+    "When continue_paused_run returns an error, give the "
     "person that error as it is, and add no place or way to approve the run "
     "that the error does not name: there is none."
 )

@@ -9,6 +9,8 @@ builds in token mode (agno's role store with the shipped roles, on SQLite).
 - Platform Builder writes no ``metadata.ixora`` and edits no manifest agent,
   also when a member reaches it through Ixora Assistant; the boot stops when it
   cannot be guarded.
+- Ixora Assistant's team rejects a paused run on the server when the person
+  rejects ``continue_paused_run``; the boot stops when that cannot be attached.
 - Ixora Assistant, Platform Builder, Mini Agent and the Company config
   follow a change of the platform default model.
 - A scheduler-fired run (a Routine's) passes the caller middleware and the
@@ -32,6 +34,7 @@ from agno.models.base import Model
 from agno.models.response import ModelResponse
 from agno.os import AgentOS
 from agno.os.utils import flatten_routes
+from agno.team import Team
 from agno.registry._reserved import MINI_AGENT_ID
 from agno.tools.studio import StudioTools
 from agno.tools.studio_runner import StudioRunnerTools
@@ -42,7 +45,13 @@ from fastapi.testclient import TestClient
 
 import agents.base as base
 import runtime.models as models_mod
-from app.company import _BuilderStudioTools, _pass_paused_runs_through, wire_company
+from app.assistant_approvals import AssistantTeam
+from app.company import (
+    _BuilderStudioTools,
+    _pass_paused_runs_through,
+    _reject_on_the_server,
+    wire_company,
+)
 from auth.principals import Principal
 from runtime.router import CODE_AGENT_IDS
 from tests.http.conftest import INTERNAL_TOKEN, Callers
@@ -491,6 +500,34 @@ def test_the_boot_stops_when_the_runner_paused_rule_moves(company: FastAPI) -> N
     with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
         _pass_paused_runs_through(team)
     runner.instructions = wired
+
+
+def test_the_boot_stops_when_rejections_cannot_be_attached(
+    company: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """wire_company gives agno's manager team AssistantTeam, which agno's
+    per-request copies keep. The boot stops when the team is no longer a plain
+    Team, or a copy would drop the class."""
+    team = _os(company)._manager.team  # type: ignore[union-attr]
+    assert type(team) is AssistantTeam
+    assert type(team.deep_copy()) is AssistantTeam
+    _reject_on_the_server(team)  # wiring twice keeps it
+
+    class OtherTeam(Team):
+        pass
+
+    team.__class__ = OtherTeam
+    with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
+        _reject_on_the_server(team)
+
+    team.__class__ = Team  # as agno builds it
+    monkeypatch.setattr(team, "deep_copy", lambda **_: Team(members=[]))
+    with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
+        _reject_on_the_server(team)
+    monkeypatch.undo()
+
+    _reject_on_the_server(team)
+    assert type(team) is AssistantTeam
 
 
 # --------------------------------------------------------------------------
