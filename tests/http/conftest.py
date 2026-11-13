@@ -307,12 +307,13 @@ class Callers:
 def build(
     signing_keys: None, roles: Authorization, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[..., FastAPI]:
-    """``build(agents=(), **kwargs)``: the app ``app.factory.create_agent_os``
-    builds in token mode, with ixora's routes and middleware inside agno's,
-    exactly as ``app.main`` builds it (``kwargs`` go to ``create_agent_os``).
+    """``build(agents=(), teams=(), **kwargs)``: the app
+    ``app.factory.create_agent_os`` builds in token mode, with ixora's routes
+    and middleware inside agno's, exactly as ``app.main`` builds it
+    (``kwargs`` go to ``create_agent_os``).
 
-    It has the given code agents and no other components, over the ``roles``
-    SQLite database: routes do not depend on either.
+    It has the given code agents and teams and no other components, over the
+    ``roles`` SQLite database: routes do not depend on either.
     """
     from agno.registry import Registry
 
@@ -332,8 +333,10 @@ def build(
     monkeypatch.setattr(factory, "sync_default_model", lambda fresh: None)
     monkeypatch.setattr(factory, "create_registry", Registry)
 
-    def _build(agents: Sequence[Any] = (), **kwargs: object) -> FastAPI:
-        deployment = Deployment(list(agents), [], [], [], {}, [])
+    def _build(
+        agents: Sequence[Any] = (), teams: Sequence[Any] = (), **kwargs: object
+    ) -> FastAPI:
+        deployment = Deployment(list(agents), list(teams), [], [], {}, [])
         monkeypatch.setattr(factory, "load_deployment", lambda path: deployment)
         base = factory.ixora_base_app()
         base.add_middleware(RunGuardMiddleware)
