@@ -17,13 +17,16 @@ Agent run then fails at the provider.
   (``app.manifest.guard``): a ``metadata`` argument may not carry the
   ``ixora`` key, which says who applied a version and so whose default
   connection and personal toolkits the agent may use, and a component a
-  manifest defines is not edited. The boot stops when agno's ``AgentOS`` no
-  longer exposes Platform Builder's ``StudioTools`` where this module looks
-  for it, rather than serve Platform Builder without the guard.
+  manifest defines is not edited. The same ``metadata`` rule holds for
+  ``create_workflow`` and ``edit_workflow``, which set it directly. The boot
+  stops when agno's ``AgentOS`` no longer exposes Platform Builder's
+  ``StudioTools`` or its workflow tools where this module looks for them,
+  rather than serve Platform Builder without the guard.
 """
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from agno.os import CompanyConfig, OSManager
@@ -49,8 +52,40 @@ def company_options() -> dict[str, Any]:
     }
 
 
+def _reserved_metadata(metadata: Any) -> str | None:
+    if isinstance(metadata, dict) and "ixora" in metadata:
+        return error_result(
+            "invalid_request",
+            "metadata.ixora is reserved: only `ixora agents apply` writes it.",
+        )
+    return None
+
+
+def _refuse_reserved_metadata(method: Any) -> Any:
+    """``method`` with a ``metadata`` argument carrying ``ixora`` refused.
+    ``functools.wraps`` keeps the signature agno reads to inject arguments."""
+
+    @functools.wraps(method)
+    def guarded(self: Any, *args: Any, **kwargs: Any) -> str:
+        refused = _reserved_metadata(kwargs.get("metadata"))
+        if refused is not None:
+            return refused
+        result: str = method(self, *args, **kwargs)
+        return result
+
+    return guarded
+
+
+# agno sets a workflow's metadata in these tools directly, not through
+# _apply_component_fields.
+_WORKFLOW_WRITERS = ("create_workflow", "edit_workflow")
+
+
 class _BuilderStudioTools(StudioTools):
     """Platform Builder's ``StudioTools`` under the definition guard's rules."""
+
+    create_workflow = _refuse_reserved_metadata(StudioTools.create_workflow)
+    edit_workflow = _refuse_reserved_metadata(StudioTools.edit_workflow)
 
     def _apply_component_fields(  # type: ignore[override]
         self, component: Any, *args: Any, **fields: Any
@@ -61,12 +96,9 @@ class _BuilderStudioTools(StudioTools):
                 f"{getattr(component, 'id', 'This component')} is defined by a "
                 "manifest; it changes only through `ixora agents apply`.",
             )
-        metadata = fields.get("metadata")
-        if isinstance(metadata, dict) and "ixora" in metadata:
-            return error_result(
-                "invalid_request",
-                "metadata.ixora is reserved: only `ixora agents apply` writes it.",
-            )
+        refused = _reserved_metadata(fields.get("metadata"))
+        if refused is not None:
+            return refused
         return super()._apply_component_fields(component, *args, **fields)
 
 
@@ -91,16 +123,33 @@ def wire_company(agent_os: Any) -> None:
     guarded = False
     for tool in getattr(builder, "tools", None) or []:
         # The registered tool functions call _apply_component_fields through
-        # self, so the subclass applies to them and to each per-run copy.
+        # self, so the subclass applies to them and to each per-run copy. The
+        # workflow writers were registered as bound methods of the original
+        # class, so their entrypoints are pointed at the guarded ones (the
+        # async variants call them through self).
         if type(tool) is StudioTools:
             tool.__class__ = _BuilderStudioTools
-            guarded = True
+            for name in _WORKFLOW_WRITERS:
+                function = tool.functions.get(name)
+                if function is not None:
+                    function.entrypoint = getattr(tool, name)
+            guarded = all(
+                getattr(
+                    getattr(tool.functions.get(name), "entrypoint", None),
+                    "__func__",
+                    None,
+                )
+                is getattr(_BuilderStudioTools, name)
+                for name in _WORKFLOW_WRITERS
+                if tool.enable_workflows
+            )
     if not guarded or not callable(
         getattr(StudioTools, "_apply_component_fields", None)
     ):
         raise RuntimeError(
             "Platform Builder's StudioTools could not be held to the definition "
-            "guard (agno's AgentOS._manager.builder or "
-            "StudioTools._apply_component_fields changed). Set "
+            "guard (agno's AgentOS._manager.builder, "
+            "StudioTools._apply_component_fields or the registered "
+            "create_workflow/edit_workflow tools changed). Set "
             "IXORA_COMPANY=false to boot without Company and Super Agent."
         )

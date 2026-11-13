@@ -322,6 +322,41 @@ def test_platform_builder_writes_no_ixora_metadata(company: FastAPI) -> None:
     assert plain.metadata == {"team": "ops"}
 
 
+def test_platform_builder_writes_no_ixora_metadata_on_workflows(
+    company: FastAPI, callers: Callers
+) -> None:
+    """agno's create_workflow and edit_workflow set ``metadata`` directly, so
+    the registered tools themselves refuse ``metadata.ixora``."""
+    manager = _os(company)._manager
+    assert manager is not None
+    [studio] = [t for t in manager.builder.tools or [] if hasattr(t, "create_agent")]
+    forged = {"ixora": {"managed_by": "manifest", "applied_by": "admin"}}
+    steps = [{"name": "echo", "agent_id": "ibmi-agent"}]
+
+    create = studio.functions["create_workflow"].entrypoint
+    refused = json.loads(
+        create(name="flow", steps=steps, component_id="flow", metadata=forged)
+    )
+    assert refused["error"]["message"] == (
+        "metadata.ixora is reserved: only `ixora agents apply` writes it."
+    )
+    created = json.loads(
+        create(name="flow", steps=steps, component_id="flow", publish=True)
+    )
+    assert created["ok"] is True, created
+
+    edit = studio.functions["edit_workflow"].entrypoint
+    refused = json.loads(edit(workflow_id="flow", metadata=forged, publish=True))
+    assert "metadata.ixora" in refused["error"]["message"]
+
+    configs = TestClient(company).get(
+        "/components/flow/configs", headers=callers.headers(ADMIN)
+    )
+    assert configs.status_code == 200, configs.text
+    [stored] = configs.json()
+    assert "ixora" not in (stored["config"].get("metadata") or {})
+
+
 def test_platform_builder_refuses_ixora_metadata_through_super_agent(
     company: FastAPI, callers: Callers
 ) -> None:
@@ -386,6 +421,16 @@ def test_the_boot_stops_when_platform_builder_cannot_be_guarded(
     )
     with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
         wire_company(renamed)
+
+    # Nor when the workflow writers are no longer registered where agno
+    # registers them today.
+    [studio] = [t for t in builder.tools if isinstance(t, StudioTools)]
+    edit_workflow = studio.functions.pop("edit_workflow")
+    with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
+        wire_company(agent_os)
+    studio.__class__ = StudioTools
+    studio.functions["edit_workflow"] = edit_workflow
+
     wire_company(agent_os)  # where agno puts it today
     assert any(type(t) is _BuilderStudioTools for t in builder.tools)
 
