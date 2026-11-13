@@ -505,6 +505,21 @@ caller middleware checks a schedule owner against them. `DELETE
   manifest agent, as the definition guard does for REST (`app/company.py`).
   Its edits are limited to the caller's own components. Members can also
   create plain schedules from chat (`schedules:write`).
+- **Approving a paused run from the chat** (`continue_paused_run`,
+  `reject_paused_run`, `app/assistant_approvals.py`) gives no new access. The
+  tool reaches only a run that this caller's chat started with `run_agent` or
+  `run_team`: the session must be the one agno's runner derives from the
+  chat's session, the caller and the component, and agno's ownership check
+  must find the run there. It needs the run permission on the component
+  (`agents:<id>:run`, `teams:<id>:run`), as the HTTP continue route does, and
+  refuses a call that waits for an admin's approval. `continue_paused_run`
+  continues nothing unless its `calls` argument equals the run's pending
+  calls, and what runs is the stored call, so the prompt shows what runs. The
+  paused run continues inside Ixora Assistant's tool call, as the same caller:
+  each IBM i call resolves its connection as it would for that caller's own
+  run (`runtime/resolve.py`), in a request or in the queue worker. Only a
+  person's approval of `continue_paused_run` continues a paused run; a
+  scheduled or queued run that pauses waits for one.
 - **`notes/` is shared and writable by every caller.** Ixora Assistant keeps
   one `notes/` folder for everyone who chats with it. Anyone who can run it,
   members included, can read, write and delete files there (`wiki/` and

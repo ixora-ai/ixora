@@ -204,7 +204,7 @@ With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in ag
 
 | ID | Kind | What it does |
 |---|---|---|
-| `superagent` | team | Ixora Assistant (the team `superagent`): chats with a person, runs any agent, team or workflow the caller may run, and holds the Company tools. Its tools act under the chatting caller's scopes |
+| `superagent` | team | Ixora Assistant (the team `superagent`): chats with a person, runs any agent, team or workflow the caller may run, and holds the Company tools. Its tools act under the chatting caller's scopes. When an agent or team it runs pauses for a confirmation, it asks the person in the same chat (`continue_paused_run`, `reject_paused_run` in `app/assistant_approvals.py`) |
 | `platform-builder` | Ixora Assistant's member | Creates agents, teams and workflows as stored components under the caller's `components:write`, next to manifests. It writes no `metadata.ixora` and edits no manifest agent (`app/company.py`) |
 | `miniagent` | agent | Runs Company Routines and accepted Tasks. Never listed; a direct run is refused |
 
