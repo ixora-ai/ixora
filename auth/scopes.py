@@ -108,6 +108,7 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "PUT /agents/*/bindings": ["connections:write"],
     # The handlers allow only the agent's owner or an admin.
     "PUT /agents/*/model": ["components:write"],
+    "PUT /agents/*/approval-mode": ["components:write"],
     "POST /agents/*/versions/*/current": ["components:write"],
     "POST /manifests:apply": ["components:write"],
     "POST /manifests:diff": ["components:read"],
@@ -138,6 +139,10 @@ IXORA_SCOPE_MAPPINGS: dict[str, list[str]] = {
     "GET /models/default": ["config:read"],
     "PUT /models/default": ["config:write"],
     "DELETE /models/default": ["config:write"],
+    # The instance default approval mode, likewise.
+    "GET /approval-mode": ["config:read"],
+    "PUT /approval-mode": ["config:write"],
+    "DELETE /approval-mode": ["config:write"],
     "DELETE /models/*": ["config:write"],
     "GET /secrets": ["vault:read"],
     "GET /vault/status": ["vault:read"],

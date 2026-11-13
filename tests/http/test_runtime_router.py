@@ -52,6 +52,7 @@ from runtime.bindings import (
 )
 from runtime.guard import RunGuardMiddleware
 from runtime.models import ModelNotInCatalog, ModelUnavailable, run_model
+from tests.fakes.approvals import FakeApprovals
 from tests.http.conftest import Callers
 
 NOW = datetime(2026, 9, 23, tzinfo=UTC)
@@ -1921,3 +1922,154 @@ def test_any_runner_picks_a_run_model(
     )
     assert resp.json() == {"ran": "order-holds"}
     assert received == [({"message": "hi"}, ("order-holds", haiku))]
+
+
+# ---------------------------------------------------------------------------
+# approval mode
+# ---------------------------------------------------------------------------
+
+
+def test_put_approval_mode_sets_and_clears_an_agents_mode(
+    client: TestClient, approval_modes: FakeApprovals
+) -> None:
+    resp = client.put("/agents/order-holds/approval-mode", json={"mode": "bypass"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"mode": "bypass", "rule": "override"}
+    assert approval_modes.modes == {"order-holds": "bypass"}
+
+    approval_modes.stored_default = "bypass"
+    resp = client.put("/agents/order-holds/approval-mode", json={"mode": "confirm"})
+    assert resp.json() == {"mode": "confirm", "rule": "override"}
+
+    resp = client.put("/agents/order-holds/approval-mode", json={"mode": None})
+    assert resp.json() == {"mode": "bypass", "rule": "default"}
+    assert approval_modes.modes == {}
+
+
+def test_a_studio_agent_takes_an_approval_mode(
+    client: TestClient, agents: dict[str, Any], approval_modes: FakeApprovals
+) -> None:
+    """Unlike its model, the approval mode is wiring, not definition."""
+    agents["studio"] = StoredAgent("studio", "S", 1, {}, {}, owner="adam")
+    resp = client.put("/agents/studio/approval-mode", json={"mode": "bypass"})
+    assert resp.json() == {"mode": "bypass", "rule": "override"}
+
+
+def test_approval_mode_of_an_unknown_agent_or_anothers_draft_is_404(
+    client: TestClient,
+    agents: dict[str, Any],
+    drafts: set[str],
+    approval_modes: FakeApprovals,
+) -> None:
+    agents["eve-draft"] = StoredAgent("eve-draft", "D", 1, {}, {}, owner="eve")
+    drafts.add("eve-draft")
+    for agent_id in ("nope", "eve-draft"):
+        for mode in ("bypass", None):
+            resp = client.put(f"/agents/{agent_id}/approval-mode", json={"mode": mode})
+            assert resp.status_code == 404
+            assert resp.json()["error_id"] == "agent_not_found"
+    assert approval_modes.modes == {}
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"mode": "auto"}, {"mode": 1}, {"mode": "bypass", "agent": "x"}]
+)
+def test_the_approval_mode_is_known_or_null(client: TestClient, body: dict) -> None:
+    resp = client.put("/agents/order-holds/approval-mode", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["error_id"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    ("agent_id", "principal", "allowed"),
+    [
+        ("order-holds", ADAM, True),
+        ("order-holds", EVE, False),
+        ("order-holds", ADAM_SA, False),
+        ("order-holds", ADMIN, True),
+        ("shared", ADAM, False),
+        ("shared", ADMIN, True),
+        ("ibmi-agent", ADAM, False),
+        ("ibmi-agent", ADMIN, True),
+    ],
+)
+def test_only_the_owner_or_an_admin_changes_the_approval_mode(
+    client: TestClient,
+    agents: dict[str, Any],
+    callers: Callers,
+    approval_modes: FakeApprovals,
+    agent_id: str,
+    principal: Principal,
+    allowed: bool,
+) -> None:
+    agents["shared"] = replace(MANIFEST_AGENT, id="shared", owner=None)
+    agents["ibmi-agent"] = _CODE_AGENT
+    _call_as(client, callers, principal, ["components:write"])
+    resp = client.put(f"/agents/{agent_id}/approval-mode", json={"mode": "bypass"})
+    if allowed:
+        assert resp.status_code == 200, resp.text
+        assert approval_modes.modes == {agent_id: "bypass"}
+    else:
+        assert resp.status_code == 403
+        assert resp.json()["error_id"] == "not_agent_owner"
+        assert approval_modes.modes == {}
+
+
+def test_setting_an_agents_approval_mode_needs_components_write(
+    client: TestClient, callers: Callers, approval_modes: FakeApprovals
+) -> None:
+    _call_as(client, callers, ADAM_SA, ["agents:read"])
+    resp = client.put("/agents/order-holds/approval-mode", json={"mode": "bypass"})
+    assert resp.status_code == 403
+    assert approval_modes.modes == {}
+
+
+def test_the_runtime_view_shows_the_approval_mode(
+    client: TestClient,
+    callers: Callers,
+    listed: None,
+    approval_modes: FakeApprovals,
+) -> None:
+    approval_modes.stored_default = "bypass"
+    approval_modes.modes["order-holds"] = "confirm"
+
+    view = client.get("/agents/order-holds/runtime").json()
+    assert view["approval"] == {"mode": "confirm", "rule": "override"}
+    views = {v["id"]: v["approval"] for v in client.get("/agents:runtime").json()}
+    assert views["order-holds"] == {"mode": "confirm", "rule": "override"}
+    assert views["ibmi-agent"] == {"mode": "bypass", "rule": "default"}
+    assert views["studio"] == {"mode": "bypass", "rule": "default"}
+
+
+def test_the_default_approval_mode_is_read_by_members_and_set_by_admins(
+    client: TestClient, callers: Callers, approval_modes: FakeApprovals
+) -> None:
+    assert client.get("/approval-mode").json() == {
+        "mode": "confirm",
+        "source": "builtin",
+    }
+    for method, body in (("PUT", {"mode": "bypass"}), ("DELETE", None)):
+        refused = client.request(method, "/approval-mode", json=body)
+        assert refused.status_code == 403, refused.text
+    assert approval_modes.stored_default is None
+
+    _call_as(client, callers, ADMIN)
+    resp = client.put("/approval-mode", json={"mode": "bypass"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"mode": "bypass", "source": "api", "previous": "confirm"}
+    _call_as(client, callers, ADAM)
+    assert client.get("/approval-mode").json() == {"mode": "bypass", "source": "api"}
+
+    _call_as(client, callers, ADMIN)
+    assert client.delete("/approval-mode").status_code == 204
+    assert approval_modes.stored_default is None
+    assert client.get("/approval-mode").json()["source"] == "builtin"
+
+
+@pytest.mark.parametrize("body", [{}, {"mode": None}, {"mode": "auto"}])
+def test_the_default_approval_mode_is_a_known_mode(
+    client: TestClient, callers: Callers, body: dict
+) -> None:
+    _call_as(client, callers, ADMIN)
+    resp = client.put("/approval-mode", json=body)
+    assert resp.status_code == 422

@@ -357,6 +357,12 @@ agent_wiring = Table(
     Column("model", Text),
     Column("model_set_by", ForeignKey(principals.c.id)),
     Column("model_set_at", DateTime(timezone=True)),
+    # The agent's approval mode (runtime.approvals); NULL = the instance
+    # default. Checked in code, not by a constraint, so a new mode needs no
+    # schema change; an unknown value resolves to confirm.
+    Column("approval_mode", Text),
+    Column("approval_set_by", ForeignKey(principals.c.id)),
+    Column("approval_set_at", DateTime(timezone=True)),
 )
 
 model_providers = Table(
@@ -407,6 +413,8 @@ model_catalog = Table(
 
 # Settings an admin changes at runtime, one row per key. ``default_model`` holds
 # ``{"model": "<provider:id>"}``: the platform default (``runtime.models``).
+# ``approval_mode`` holds ``{"mode": "confirm" | "bypass"}``: the instance
+# default approval mode (``runtime.approvals``).
 runtime_settings = Table(
     "runtime_settings",
     ixora_metadata,

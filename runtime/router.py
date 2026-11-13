@@ -1,11 +1,18 @@
-"""``/agents/{id}/bindings``, ``/agents/{id}/model``, ``/agents/{id}/runtime``,
+"""``/agents/{id}/bindings``, ``/agents/{id}/model``,
+``/agents/{id}/approval-mode``, ``/approval-mode``, ``/agents/{id}/runtime``,
 ``/agents:runtime``, ``/agents/{id}/inspect``.
 
 Wiring routes: they change which connection fills an agent's profile slots and
 which model it runs, never its definition. Only a connection's owner may bind
 it (:mod:`runtime.bindings`). Only the agent's owner or an admin may set or
 clear (``{"model": null}``) its default model (:func:`runtime.agents.
-require_owner`): a code-defined agent's is admin-only.
+require_owner`): a code-defined agent's is admin-only. The same rule holds
+for an agent's approval mode (``{"mode": "bypass"}``, ``{"mode": null}``
+clears it), which, unlike the model, every stored agent accepts (Studio ones
+too): it is wiring, not definition. The instance default approval mode
+(``GET``/``PUT``/``DELETE /approval-mode``) is read with ``config:read`` and
+changed with ``config:write`` (``auth/scopes.py``), as the default model
+(:mod:`runtime.approvals`).
 
 Each profile row shows its binding (``connection``), whether that binding
 allows override (``allow_override``), and what the slot runs on for the caller
@@ -14,7 +21,8 @@ or when the agent is theirs or code-defined). The runtime view adds
 ``runnable`` (for the caller), ``schedulable`` (every slot bound: scheduled
 runs use bindings only), ``can_bind`` (the caller is the agent's owner or an
 admin), ``override_ignored`` (a personal toolkit keeps every caller on the
-binding), and ``schedules`` (the caller's own that run the agent, as agno's
+binding), ``approval`` (the approval mode and whether the agent's own setting
+or the instance default chose it), and ``schedules`` (the caller's own that run the agent, as agno's
 ``GET /schedules`` scopes them; an admin's lists everyone's). ``/agents:runtime`` is the runtime view of every agent ``GET
 /agents`` lists for the caller, read in a fixed number of queries: a caller
 who may read only some agents (``agents:<id>:read``) gets those. Every route
@@ -37,7 +45,7 @@ from typing import Any, Literal
 
 from agno.exceptions import ComponentRehydrationError
 from agno.os.middleware.user_scope import get_scoped_user_id
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -55,6 +63,13 @@ from runtime.agents import (
     require_owner,
     stored_agent,
     stored_agents,
+)
+from runtime import approvals as approval_modes
+from runtime.approvals import (
+    ApprovalMode,
+    ApprovalRule,
+    DefaultSource,
+    EffectiveMode,
 )
 from runtime.authority import Finding, allobj_note, check_slots
 from runtime.bindings import (
@@ -176,6 +191,43 @@ class ModelInfo(BaseModel):
     rule: ModelRule
 
 
+class ApprovalModeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: ApprovalMode | None = Field(
+        description=(
+            "confirm: confirmation-required tools pause for approval; bypass: "
+            "they run without pausing; null clears the agent's own setting."
+        ),
+    )
+
+
+class ApprovalInfo(BaseModel):
+    mode: ApprovalMode
+    rule: ApprovalRule = Field(
+        description=(
+            "override: the agent's own setting; default: the instance default."
+        )
+    )
+
+
+class DefaultApprovalModeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: ApprovalMode
+
+
+class DefaultApprovalMode(BaseModel):
+    mode: ApprovalMode
+    source: DefaultSource = Field(
+        description="api: an admin stored it; builtin: nothing stored (confirm)."
+    )
+
+
+class SetDefaultApprovalModeResponse(DefaultApprovalMode):
+    previous: ApprovalMode
+
+
 class ScheduleInfo(BaseModel):
     id: str
     name: str
@@ -209,6 +261,7 @@ class RuntimeView(BaseModel):
         )
     )
     model: ModelInfo
+    approval: ApprovalInfo
     schedules: list[ScheduleInfo]
 
 
@@ -437,6 +490,61 @@ def put_model(
     return ModelResponse(model=body.model, rule="override")
 
 
+@runtime_router.put("/agents/{agent_id}/approval-mode", response_model=ApprovalInfo)
+def put_approval_mode(
+    agent_id: str,
+    body: ApprovalModeRequest,
+    request: Request,
+    principal: Principal = Depends(current_principal),
+) -> ApprovalInfo:
+    """Set whether the agent's confirmation-required tools pause for approval
+    (from its next run), or clear its own setting with ``null`` so the
+    instance default applies; returns the mode the agent now runs with."""
+    scoped_user_id = get_scoped_user_id(request)
+    definition = _definition(agent_id, scoped_user_id)
+    owner = definition.owner if isinstance(definition, StoredAgent) else None
+    try:
+        require_owner(agent_id, owner, scoped_user_id)
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from None
+    wiring = approval_modes.get_approval_wiring()
+    if body.mode is None:
+        wiring.clear(principal, agent_id)
+    else:
+        wiring.set(principal, agent_id, body.mode)
+    mode, rule = wiring.effective_mode(agent_id)
+    return ApprovalInfo(mode=mode, rule=rule)
+
+
+@runtime_router.get("/approval-mode", response_model=DefaultApprovalMode)
+def get_default_approval_mode() -> DefaultApprovalMode:
+    """The approval mode of every agent without its own setting."""
+    mode, source = approval_modes.get_approval_wiring().default()
+    return DefaultApprovalMode(mode=mode, source=source)
+
+
+@runtime_router.put("/approval-mode", response_model=SetDefaultApprovalModeResponse)
+def put_default_approval_mode(
+    body: DefaultApprovalModeRequest,
+    principal: Principal = Depends(current_principal),
+) -> SetDefaultApprovalModeResponse:
+    """Store the instance default approval mode; agents without their own
+    setting use it from their next run."""
+    previous = approval_modes.get_approval_wiring().set_default(principal, body.mode)
+    return SetDefaultApprovalModeResponse(
+        mode=body.mode, source="api", previous=previous
+    )
+
+
+@runtime_router.delete("/approval-mode", status_code=204)
+def clear_default_approval_mode(
+    principal: Principal = Depends(current_principal),
+) -> Response:
+    """Drop the stored default: ``confirm`` applies again."""
+    approval_modes.get_approval_wiring().clear_default(principal)
+    return Response(status_code=204)
+
+
 def _runtime_views(
     definitions: Mapping[str, Definition],
     principal: Principal,
@@ -446,6 +554,7 @@ def _runtime_views(
     order: its bindings, models and schedules read once for all of them."""
     wirings = get_bindings_service().for_callers(definitions, principal)
     models = _models(definitions)
+    approvals = approval_modes.get_approval_wiring().modes_of(definitions)
     schedules = _schedules(definitions, scoped_user_id)
     return [
         _runtime_view(
@@ -453,6 +562,7 @@ def _runtime_views(
             definition,
             wirings[agent_id],
             models[agent_id],
+            approvals[agent_id],
             schedules.get(agent_id, []),
             scoped_user_id,
         )
@@ -465,6 +575,7 @@ def _runtime_view(
     definition: Definition,
     view: CallerWiring,
     model: tuple[str | None, ModelRule],
+    approval: EffectiveMode,
     schedules: list[ScheduleInfo],
     scoped_user_id: str | None,
 ) -> RuntimeView:
@@ -503,6 +614,7 @@ def _runtime_view(
         can_bind=can_bind,
         override_ignored=view.override_ignored,
         model=ModelInfo(id=model[0], rule=model[1]),
+        approval=ApprovalInfo(mode=approval.mode, rule=approval.rule),
         schedules=schedules,
     )
 

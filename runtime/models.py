@@ -59,7 +59,7 @@ from datetime import datetime
 from functools import cache
 from typing import Any, Literal, NamedTuple
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Connection, Engine
 
@@ -519,9 +519,22 @@ class ModelWiring:
             swap_model(component.obj, build_model(model))
 
     def clear(self, agent_id: str) -> None:
-        """Drop the override; a code-defined agent gets its code's model back."""
+        """Drop the override; a code-defined agent gets its code's model back.
+
+        The agent's approval mode (``runtime.approvals``) stays: the row goes
+        only when it holds nothing else."""
         with self._db().begin() as db:
-            db.execute(delete(agent_wiring).where(agent_wiring.c.agent_id == agent_id))
+            db.execute(
+                update(agent_wiring)
+                .where(agent_wiring.c.agent_id == agent_id)
+                .values(model=None, model_set_by=None, model_set_at=None)
+            )
+            db.execute(
+                delete(agent_wiring).where(
+                    agent_wiring.c.agent_id == agent_id,
+                    agent_wiring.c.approval_mode.is_(None),
+                )
+            )
         for component in code_components(agent_id):
             swap_model(component.obj, code_model(component))
 

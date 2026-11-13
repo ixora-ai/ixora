@@ -653,7 +653,8 @@ class BindingsService:
             )
 
     def forget_agent(self, agent_id: str) -> None:
-        """Drop a deleted agent's wiring: its bindings and its model override."""
+        """Drop a deleted agent's wiring: its bindings, its model override and
+        its approval mode."""
         with self._db().begin() as db:
             db.execute(
                 delete(agent_bindings).where(agent_bindings.c.agent_id == agent_id)
