@@ -64,6 +64,8 @@ Requirements, all on by default:
 
 The boot logs a warning when Company is on and either switch is off.
 
+The Routine template `summary` does not work on Ixora. agno's summary needs a messaging interface (Slack, Telegram or WhatsApp) on the AgentOS and the Product's `metadata.summary.interface` and `.destination`, and Ixora configures no interface. A Routine made from it fails on every run with `Product summary requires an interface and destination`, or `Summary interface is not configured on AgentOS`, after its model calls. Use `refresh` or `intake`, or write the instructions.
+
 Super Agent, Platform Builder, Mini Agent and Company run on the platform default model and follow a change of it ([config.md](config.md#default-model)).
 
 `app.multi_main` serves neither, and runs neither the scheduler nor the durable queue. Starlette does not run a mounted app's lifespan, which starts all three, and every instance shares one database, which holds one Company, one schedules table and one jobs table.
