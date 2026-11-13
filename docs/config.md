@@ -193,13 +193,13 @@ With `IXORA_DURABLE_QUEUE` on, a run started with `background=true` is a row of 
 - Up to 32 runs at once per process (`AGNO_BACKGROUND_MAX_CONCURRENCY`), and one at a time per session.
 - A run times out after 1 hour.
 - One attempt: a run interrupted by a restart ends in `ERROR` and is not run again. An admin can requeue it (`POST /queue/jobs/{id}/requeue`).
-- A queued run that has not started survives a restart.
+- A queued run that has not started survives a restart that keeps `IXORA_SYSTEM_ID`.
 
 The worker runs outside the request that submitted the run:
 
 - IBM i tool calls resolve their connection for the person or service account that submitted the run, as an inline run does (`runtime/resolve.py`). This includes the runs a queued run starts: a team's members, workflow steps, and agents Super Agent runs. A schedule's run and a Company Task or Routine run use bindings only. Exception: under `IXORA_AUTH=none`, agno records nothing that marks a schedule's run, so in the worker it runs as `local` and can use `local`'s default connection.
 - A per-run `model` is refused with `400 model_not_supported_in_background`. Run in the foreground to pick a model for one run. A background run that uploads files is not refused: agno runs it in the API process, not the queue, and the model applies. A schedule whose payload names a `model` for an agent run is refused with the same error when it is created or its payload changes, because the scheduler always submits background runs.
-- Each job carries the instance id (`IXORA_SYSTEM_ID`). Under `IXORA_DB_ISOLATION=shared`, where several instances share one database, each instance's worker claims only its own jobs ([federation.md](federation.md#several-stack-instances)).
+- Each job carries the instance id (`IXORA_SYSTEM_ID`), and a worker claims only jobs with its own id or none. Under `IXORA_DB_ISOLATION=shared`, where several instances share one database, each instance's worker claims only its own jobs ([federation.md](federation.md#several-stack-instances)). If `IXORA_SYSTEM_ID` changes, or is unset, on a database that holds queued or paused jobs, those jobs keep the old id: no worker claims them, and later runs in their sessions wait behind them. A continue or a requeue keeps the old id too. The boot logs a warning for each such id. Restore the old `IXORA_SYSTEM_ID`, or cancel the runs.
 - The job's payload keeps the submitter's authority for the retention period (one day after the run ends): the access token's claims (`sub`, `sid`, `role`, expiry), not the token itself.
 
 `/queue/jobs`, `/queue/jobs/{id}`, `/queue/jobs/{id}/requeue` and `/queue/stats` are admin-only.
@@ -248,7 +248,7 @@ Read by `config/system.py`. A CLI stack sets both per instance.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SYSTEM_ID` | unset | Instance ID. When set, built-in agent IDs get the suffix `--<id>` (for example `ibmi-agent--prod`), and the JWT audience becomes `ixora:<id>` (otherwise `ixora:default`) |
+| `IXORA_SYSTEM_ID` | unset | Instance ID. When set, built-in agent IDs get the suffix `--<id>` (for example `ibmi-agent--prod`), the JWT audience becomes `ixora:<id>` (otherwise `ixora:default`), and background runs are stamped with it ([background runs](#background-runs)) |
 | `IXORA_SYSTEM_NAME` | unset | Display name. When set, built-in agent names get the suffix ` (<name>)` |
 
 ## Runtime and server

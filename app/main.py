@@ -12,7 +12,7 @@ from pathlib import Path
 
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
-from app._boot import boot
+from app._boot import boot, warn_pinned_jobs
 from app.cors import add_cors, restore_cors
 from app.factory import create_agent_os, ixora_base_app, ungate_disabled_paths
 from app.manifest.guard import DefinitionGuardMiddleware
@@ -28,6 +28,8 @@ from runtime.guard import RunGuardMiddleware
 # on import above). Must precede create_agent_os (app/_boot.py).
 # ============================================================================
 boot()
+if settings.features.durable_queue:
+    warn_pinned_jobs(settings.system.system_id or None)
 
 # ============================================================================
 # Build base FastAPI app: ixora's routes (and error handlers), then middleware

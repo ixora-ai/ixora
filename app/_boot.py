@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 
 from agno.registry._reserved import RESERVED_MANAGER_IDS
+from agno.utils.log import log_warning
 from sqlalchemy import text
 
 from agents.config import SKILLS_DIR
@@ -83,6 +84,40 @@ def warn_reserved_component_ids() -> None:
             "archived" if component.get("deleted_at") is not None else "live",
             component_id,
             component_id,
+        )
+
+
+def warn_pinned_jobs(deployment_id: str | None) -> None:
+    """Warn about queued or paused jobs stamped for another instance id.
+
+    agno's worker claims only jobs stamped with its own ``deployment_id`` (or
+    none), and a continue or requeue keeps the stamp, so after
+    ``IXORA_SYSTEM_ID`` changes on a database the old id's jobs wait forever,
+    and so does every later run in their sessions. Under
+    ``IXORA_DB_ISOLATION=shared`` another instance may still claim them."""
+    db = get_postgres_db()
+    with get_engine().connect() as conn:
+        preparer = conn.dialect.identifier_preparer
+        table = (
+            f"{preparer.quote_schema(db.db_schema)}.{preparer.quote(db.job_table_name)}"
+        )
+        if conn.execute(text("SELECT to_regclass(:t)"), {"t": table}).scalar() is None:
+            return
+        rows = conn.execute(
+            text(
+                f"SELECT deployment_id, count(*) FROM {table} "
+                "WHERE status IN ('queued', 'paused') AND deployment_id IS NOT NULL "
+                "AND deployment_id IS DISTINCT FROM :mine GROUP BY 1 ORDER BY 1"
+            ),
+            {"mine": deployment_id},
+        ).all()
+    for pinned, count in rows:
+        log_warning(
+            f"{count} queued or paused background run(s) are pinned to instance "
+            f"id {pinned!r}, and this instance ({deployment_id or 'no IXORA_SYSTEM_ID'}) "
+            f"does not claim them: they and later runs in their sessions wait "
+            f"until an instance with IXORA_SYSTEM_ID={pinned} runs on this "
+            "database, or until they are cancelled (GET /queue/jobs lists them)."
         )
 
 
