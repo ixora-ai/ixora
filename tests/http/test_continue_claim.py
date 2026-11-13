@@ -17,6 +17,8 @@ first is executing the call.
   taken for another caller's run, and a continue that answers requirements of
   a run stored as RUNNING (read under the claim) is refused; a background
   continue whose client left stores it so.
+- A run under the ``bypass`` approval mode completes without pausing; a
+  continue sent for it runs nothing and leaves no claim held.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import text
 
+import app._approval_mode  # noqa: F401 — installs the run-time patch
 import app.run_claims as run_claims
 import runtime.guard
 import runtime.models as models_mod
@@ -56,6 +59,7 @@ from tests.http.test_assistant_approvals import (
     _script,
     _unresolved,
 )
+from tests.fakes.approvals import FakeApprovals
 from tests.http.test_company import COMPANY
 
 OTHER = Principal(uuid4(), "otheruser", "member", False, credential_id=str(uuid4()))
@@ -337,6 +341,40 @@ def test_a_claim_ends_with_its_continue_even_a_failed_one(
     assert _confirm_agent(app, member, paused)().status_code == 200
     assert _confirm_agent(app, member, paused)().status_code == 200
     assert ran == [DELETE]
+
+
+def test_a_bypassed_run_leaves_nothing_to_continue_and_no_claim(
+    app: FastAPI,
+    callers: Callers,
+    gate: _Gate,
+    ran: list[str],
+    approval_modes: FakeApprovals,
+) -> None:
+    """Under ``bypass`` the run completes without pausing; a continue sent for
+    it anyway runs nothing and leaves no claim held."""
+    gate.open()
+    approval_modes.stored_default = "bypass"
+    member = callers.headers(MEMBER)
+    [served] = [a for a in _os(app).agents or [] if a.id == "ibmi-agent"]
+    served.model = _Driven([[("run_sql", {"statement": DELETE})]])  # type: ignore[union-attr]
+    response = TestClient(app).post(
+        "/agents/ibmi-agent/runs",
+        data={"message": "clean up the orders", "stream": "false"},
+        headers=member,
+    )
+    assert response.status_code == 200, response.text
+    done = response.json()
+    assert done["status"] == "COMPLETED", done
+    assert ran == [DELETE]
+
+    TestClient(app).post(
+        f"/agents/ibmi-agent/runs/{done['run_id']}/continue",
+        data={"tools": "[]", "session_id": done["session_id"], "stream": "false"},
+        headers=member,
+    )
+
+    assert ran == [DELETE]
+    assert done["run_id"] not in run_claims._HELD_HERE
 
 
 def test_another_callers_continue_is_left_to_agno(
