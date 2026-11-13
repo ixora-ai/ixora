@@ -226,6 +226,19 @@ Each AgentOS instance serves MCP over streamable HTTP at `<mount>/mcp` (`app/fac
 - **Logs.** A tool call refused for a missing scope logs one WARNING line, `Error calling tool '<name>': Insufficient permissions. Required scope(s): …` (a log filter in `app/factory.py`). Any other tool error logs fastmcp's ERROR line with its traceback.
 - **Clients.** `ixora mcp add <client> --role <role>` mints a role-bound service account and prints the client's configuration ([auth/operations.md](auth/operations.md#connect-an-mcp-client)).
 
+## Agno patches
+
+`app/_startup.py` imports the patches below before anything else in `app/main.py`. Each rebinds a module attribute of agno that agno looks up at call time.
+
+| Module | agno function | Why |
+|---|---|---|
+| `app/_agent_load.py` | `agno.agent._storage.from_dict`, `agno.team._storage.from_dict`, `resolve_db_from_config`, the agents router's `resolve_agent` | Finish stored agents on load: skills, model, toolkits, surface ([registry.md](registry.md#skills-on-load)) |
+| `app/_approval_mode.py` | `agno.agent._tools.determine_tools_for_model` (private) | Apply an agent's approval mode to the run's own copies of its tools ([agents.md](agents.md#approval-mode)) |
+| `app/_anthropic_strict_tools.py` | Anthropic request building | Strip schema keywords Anthropic refuses with structured output |
+| `app/_describe_no_connect.py` | the agent describe path | List an agent's tools without connecting its MCP toolkits |
+
+`app/_approval_mode.py` relies on three things agno does not promise: every run path in `agno.agent._run` imports `determine_tools_for_model` inside the function that calls it, `parse_tools` gives each run its own copy of every `Function`, and the model loop decides to pause from `requires_confirmation` on those copies. The boot stops when the function is gone, loses its `agent` or `run_response` parameter, or is imported at module level in `agno.agent._run`. `tests/unit/test_approval_mode.py` runs real agent runs (`run` and `arun`, streamed and not, and a continue) and fails when agno moves the pause decision or stops copying tools per run. Check both after an agno upgrade.
+
 ## Entry points
 
 | Entry point | Purpose |

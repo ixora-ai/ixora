@@ -134,7 +134,7 @@ How to write a mission: [writing-agent-instructions.md](writing-agent-instructio
 - Schema: `list_schemas`, `list_tables`, `list_columns`, `list_related`, `describe`
 - Catalog: `list_toolsets`, `list_tools`, `describe_tool`, `run_tool`, `run_write_tool`
 
-`validate_and_run_sql`, `run_cl`, and `run_write_tool` pause the run for the user's confirmation. `run_tool` refuses a YAML tool marked `security.readOnly: false`; that tool runs only through `run_write_tool`. The package [README](../agents/tools/ibmi/README.md) documents each function and the security invariants.
+`validate_and_run_sql`, `run_cl`, and `run_write_tool` pause the run for the user's confirmation, unless the agent's approval mode is `bypass` ([Approval mode](#approval-mode)). `run_tool` refuses a YAML tool marked `security.readOnly: false`; that tool runs only through `run_write_tool`. The package [README](../agents/tools/ibmi/README.md) documents each function and the security invariants.
 
 Tool calls run in-process over Mapepire, as the connection that fills the agent's `default` profile slot:
 
@@ -198,6 +198,42 @@ Answers IBM i questions from the User Documents knowledge base and web search. I
 - **Tools:** `search_knowledge_base` (User Documents; see [knowledge.md](knowledge.md)) and `query_web`.
 - It carries no IBM i tools, so it has no profile slot to bind.
 
+## Approval mode
+
+An agent's approval mode decides whether its confirmation-required tools pause the run for approval:
+
+| Mode | Effect |
+|---|---|
+| `confirm` (default) | A call to a confirmation-required tool pauses the run until a person approves or rejects it. |
+| `bypass` | Those calls run without pausing. |
+
+The mode applies to code-defined agents and stored agents (manifest and Studio) alike. It resolves in this order:
+
+1. The agent's own setting: `ixora agents set-approval <agent_id> bypass` (`PUT /agents/{id}/approval-mode`). An admin sets any agent; the owner of a stored agent sets their own. A code-defined agent's setting is admin-only. `--clear` removes it.
+2. The instance default: `ixora approvals mode bypass` (`PUT /approval-mode`, admins only).
+3. `confirm`.
+
+The setting is stored in the database (`ixora.agent_wiring.approval_mode`, and `ixora.runtime_settings` key `approval_mode` for the default). It is read when a run starts or continues, so a change applies to the next run in every process, with no restart. `ixora agents get` and `GET /agents/{id}/runtime` show the mode and whether the agent's setting or the instance default chose it (`approval.rule`: `override` or `default`).
+
+The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. Under `bypass`, a child run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
+
+`bypass` removes plain confirmations only (agno's `requires_confirmation`). It does not change:
+
+- user-input and external-execution pauses, or admin-required approvals (agno's `@approval`);
+- the IBM i toolkit's own gates: the read-only SQL gate on `validate_and_run_sql`, `cl_read_only`, describe-before-run and toolset scope;
+- the connection a call runs on and that profile's IBM i authority;
+- the tools of a team leader, Ixora Assistant (`continue_paused_run` and the rest) and Platform Builder.
+
+Under `bypass`, `run_write_tool`, `run_cl` on an agent built with `cl_read_only=False`, and an external MCP tool on a toolkit's `confirm` list also run without a person seeing the call first, including in schedules and Routines.
+
+Each run under `bypass` records it:
+
+- The run's `metadata.ixora_approval` holds `{"mode": "bypass", "rule": "override" | "default", "tools": [...]}`: the tools whose confirmation was removed for that run. Their calls in the run's `tools` carry no `requires_confirmation` and no `confirmed`. A run under `confirm` has no such key; a caller cannot supply one.
+- The server log has one `approval.bypass agent=<id> run=<run_id> user=<user> tools=<names>` line. Tool arguments are not logged.
+- Who changed a setting: `approval_set_by` / `approval_set_at` on the agent's row, `updated_by` / `updated_at` on the default, an `INFO` log line, and agno's decision trail (`GET /authz/decisions`).
+
+The run-time code is `app/_approval_mode.py` ([architecture.md](architecture.md#agno-patches)); the service and routes are `runtime/approvals.py` and `runtime/router.py`.
+
 ## Built-in agno agents
 
 With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in agents. They are not in a pack and have no IBM i tools ([deployment.md](deployment.md#company-os-and-ixora-assistant)).
@@ -208,7 +244,7 @@ With `IXORA_COMPANY` on (the default), `app.main` also serves agno's built-in ag
 | `platform-builder` | Ixora Assistant's member | Creates agents, teams and workflows as stored components under the caller's `components:write`, next to manifests. It writes no `metadata.ixora` and edits no manifest agent (`app/company.py`) |
 | `miniagent` | agent | Runs Company Routines and accepted Tasks. Never listed; a direct run is refused |
 
-They run on the platform default model and follow a change of it. `ixora agents set-model` does not apply to them.
+They run on the platform default model and follow a change of it. `ixora agents set-model` and the approval mode do not apply to them.
 
 An IBM i agent can be a Task or Routine executor only with every profile slot bound (`ixora agents bind`): Company runs are scheduled runs and never use a default connection.
 

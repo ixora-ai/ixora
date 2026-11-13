@@ -91,8 +91,10 @@ The shipped roles:
   - read and run on agents, teams and workflows;
   - `agents:delete`, `components:read`, `components:write` and
     `components:delete`: they apply agents and archive them. The handlers keep
-    changes (apply, rollback, model, bindings, archive) to the agent's owner
-    or an admin; code-defined and unowned agents are admin-only;
+    changes (apply, rollback, model, approval mode, bindings, archive) to the
+    agent's owner or an admin; code-defined and unowned agents are
+    admin-only. An owner who sets their agent's approval mode to `bypass`
+    removes the confirmation pause for everyone who runs it;
   - their own sessions, memories and schedules (read, write, delete) and
     approvals (read, write);
   - read on traces and metrics;
@@ -125,10 +127,12 @@ assignments (only a direct database edit) is refused with
 
 `config:write` ("administrative writes") guards the model catalog
 (`POST /models`, `DELETE /models/{model}`), the default model
-(`PUT` and `DELETE /models/default`) and every model provider route,
+(`PUT` and `DELETE /models/default`), the instance default approval mode
+(`PUT` and `DELETE /approval-mode`) and every model provider route,
 `GET /model-providers` included, as well as agno's database-migrate routes.
-Members see only the catalog and the default model, through `GET /models` and
-`GET /models/default` (`config:read`). Granting `config:write` to a service
+Members see only the catalog, the default model and the default approval
+mode, through `GET /models`, `GET /models/default` and `GET /approval-mode`
+(`config:read`). Granting `config:write` to a service
 account lets that account add a provider or change its URL, and so redirect
 every model call that provider serves: grant it only to automation you trust
 with the instance's model traffic.
