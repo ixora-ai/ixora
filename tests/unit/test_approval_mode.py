@@ -17,7 +17,10 @@ fail when agno stops reading the pause decision from the per-run tool copies
   segment; each bypassed call is logged, a call a person confirmed is not.
 - An owner's bypass applies to the owner's runs only.
 - A shared (not per-run) ``Function`` is never cleared.
-- The boot stops when the seam changes.
+- A team leader Ixora knows (code-defined, as ibmi-team, or stored) follows
+  the instance default; Ixora Assistant (``superagent``) keeps pausing, and a
+  team describe applies no mode.
+- The boot stops when either seam changes.
 """
 
 from __future__ import annotations
@@ -34,13 +37,15 @@ from agno.approval import approval
 from agno.db.in_memory import InMemoryDb
 from agno.models.base import Model
 from agno.models.response import ModelResponse
-from agno.run.base import RunStatus
+from agno.run.base import RunContext, RunStatus
+from agno.run.team import TeamRunOutput
+from agno.session import TeamSession
 from agno.tools import Toolkit, tool
 
 import app._approval_mode as approval_mode
 import runtime.agents as agents_mod
 from app._approval_mode import METADATA_KEY
-from runtime.agents import SURFACE_KEY
+from runtime.agents import STORED_TEAM_KEY, SURFACE_KEY
 from tests.fakes.approvals import FakeApprovals
 
 STATEMENT = "SELECT * FROM ACMEDEV.ORDERS"
@@ -506,6 +511,185 @@ def test_a_shared_function_is_never_cleared(
 
 
 # --------------------------------------------------------------------------
+# Team leaders
+# --------------------------------------------------------------------------
+
+
+def _leader(team_id: str, tools: list[Any], script: list[Any], **kwargs: Any) -> Any:
+    """A team whose leader holds ``tools``, as ibmi-team's leader holds the
+    IBM i toolkit."""
+    from agno.team import Team
+
+    member = Agent(id=f"{team_id}-member", model=_Scripted([]))
+    return Team(
+        id=team_id,
+        members=[member],
+        tools=tools,
+        model=_Scripted(script),
+        **kwargs,
+    )
+
+
+def _run_team(team: Any, how: str) -> Any:
+    import asyncio
+
+    if how == "run":
+        return team.run("go")
+    if how == "run-stream":
+        return list(team.run("go", stream=True, yield_run_output=True))[-1]
+    if how == "arun":
+        return asyncio.run(team.arun("go"))
+
+    async def streamed() -> Any:
+        return [e async for e in team.arun("go", stream=True, yield_run_output=True)][
+            -1
+        ]
+
+    return asyncio.run(streamed())
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_ibmi_team_leader_runs_without_pausing_under_a_bypass_default(
+    how: str,
+    toolkit: _Sql,
+    ran: list[str],
+    approval_modes: FakeApprovals,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    team = _leader("ibmi-team", [toolkit], _call())
+    agents_mod.register_code_components([], [team], [])
+    approval_modes.stored_default = "bypass"
+    caplog.set_level("INFO", logger="app._approval_mode")
+
+    out = _run_team(team, how)
+
+    assert out.status == RunStatus.completed, out
+    assert ran == [STATEMENT]
+    assert out.metadata[METADATA_KEY] == {
+        "mode": "bypass",
+        "rule": "default",
+        "tools": ["run_sql"],
+    }
+    [execution] = [t for t in out.tools if t.tool_name == "run_sql"]
+    assert not execution.requires_confirmation and execution.confirmed is None
+    assert f"approval.bypass agent=ibmi-team run={out.run_id} " in caplog.text
+    assert "approval.bypass.call agent=ibmi-team " in caplog.text
+    # The shared toolkit keeps its confirmation.
+    assert toolkit.functions["run_sql"].requires_confirmation is True
+
+
+def test_a_team_leader_ignores_an_agent_setting_under_its_id(
+    toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    """A team takes no setting of its own: only the instance default."""
+    team = _leader("ibmi-team", [toolkit], _call())
+    agents_mod.register_code_components([], [team], [])
+    approval_modes.modes["ibmi-team"] = "bypass"
+
+    assert _run_team(team, "run").status == RunStatus.paused
+    assert ran == []
+
+
+def test_a_team_under_confirm_still_pauses(
+    toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    team = _leader("ibmi-team", [toolkit], _call())
+    agents_mod.register_code_components([], [team], [])
+
+    out = _run_team(team, "run")
+
+    assert out.status == RunStatus.paused
+    assert ran == []
+    assert METADATA_KEY not in (out.metadata or {})
+
+
+def test_a_stored_team_leader_follows_the_default(
+    toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    """As ``app._agent_load`` finishes a team loaded from the store."""
+    approval_modes.stored_default = "bypass"
+    team = _leader(
+        "order-desk", [toolkit], _call(), dependencies={STORED_TEAM_KEY: True}
+    )
+
+    assert _run_team(team, "run").status == RunStatus.completed
+    assert ran == [STATEMENT]
+
+
+def test_the_superagent_still_pauses_under_a_bypass_default(
+    ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    """agno builds Ixora Assistant (the team ``superagent``) itself: it is
+    not in Ixora's registry, so its confirmations keep pausing."""
+
+    @tool(requires_confirmation=True)
+    def continue_paused_run(run_id: str) -> str:
+        """Continue a paused run."""
+        ran.append(run_id)
+        return "continued"
+
+    approval_modes.stored_default = "bypass"
+    team = _leader(
+        "superagent",
+        [continue_paused_run],
+        [[("continue_paused_run", {"run_id": "r1"})]],
+    )
+
+    out = _run_team(team, "run")
+
+    assert out.status == RunStatus.paused
+    assert ran == []
+    assert METADATA_KEY not in (out.metadata or {})
+
+
+def test_a_store_load_stamps_the_team() -> None:
+    """``app._agent_load`` marks every team agno loads from the store,
+    replacing a value the config carries."""
+    from agno.team import Team
+
+    import app._agent_load  # noqa: F401 — installs the load patch
+
+    team = Team.from_dict(
+        {
+            "id": "order-desk",
+            "name": "Order Desk",
+            "members": [],
+            "dependencies": {STORED_TEAM_KEY: "forged", "region": "emea"},
+        }
+    )
+    assert team.dependencies == {STORED_TEAM_KEY: True, "region": "emea"}
+
+
+def test_describing_a_team_applies_no_mode(
+    toolkit: _Sql, approval_modes: FakeApprovals
+) -> None:
+    """agno's team describe builds the run-time tool list; the mode is not
+    read there."""
+    from agno.team import Team
+
+    from toolkits.runtime import describing
+
+    team = _leader("ibmi-team", [toolkit], [])
+    agents_mod.register_code_components([], [team], [])
+    approval_modes.stored_default = "bypass"
+    token = describing.set(True)
+    try:
+        functions = Team._determine_tools_for_model(  # type: ignore[call-arg]
+            team,
+            model=team.model,
+            run_response=TeamRunOutput(run_id="r"),
+            run_context=RunContext(run_id="r", session_id="s", session_state={}),
+            team_run_context={},
+            session=TeamSession(session_id="s", session_data={}),
+            check_mcp_tools=False,
+        )
+    finally:
+        describing.reset(token)
+    [run_sql] = [f for f in functions if getattr(f, "name", None) == "run_sql"]
+    assert run_sql.requires_confirmation is True
+
+
+# --------------------------------------------------------------------------
 # The seam
 # --------------------------------------------------------------------------
 
@@ -519,17 +703,27 @@ def test_the_patch_is_installed_once() -> None:
     assert agent_tools.determine_tools_for_model is patched
 
 
+def test_the_team_patch_is_installed_once() -> None:
+    import agno.team._tools as team_tools
+
+    assert getattr(team_tools, approval_mode._SENTINEL) is True
+    patched = team_tools._determine_tools_for_model
+    approval_mode._install()
+    assert team_tools._determine_tools_for_model is patched
+
+
 def test_the_boot_stops_when_agno_moves_the_seam(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import agno.agent._run as agent_run
     import agno.agent._tools as agent_tools
 
-    approval_mode._check_seam()  # agno as it is today
+    seam = approval_mode._agent_seam()
+    approval_mode._check_seam(*seam)  # agno as it is today
 
     monkeypatch.setattr(agent_run, "determine_tools_for_model", object(), raising=False)
     with pytest.raises(RuntimeError, match="module level"):
-        approval_mode._check_seam()
+        approval_mode._check_seam(*seam)
     monkeypatch.delattr(agent_run, "determine_tools_for_model")
 
     def renamed(agent: Any, response: Any) -> list[Any]:
@@ -537,15 +731,47 @@ def test_the_boot_stops_when_agno_moves_the_seam(
 
     monkeypatch.setattr(agent_tools, "determine_tools_for_model", renamed)
     with pytest.raises(RuntimeError, match="run_response"):
-        approval_mode._check_seam()
+        approval_mode._check_seam(*seam)
 
     monkeypatch.delattr(agent_tools, "determine_tools_for_model")
     with pytest.raises(RuntimeError, match="is gone"):
-        approval_mode._check_seam()
+        approval_mode._check_seam(*seam)
+
+
+@pytest.mark.parametrize("caller", ["agno.team._run", "agno.team.team"])
+def test_the_boot_stops_when_agno_moves_the_team_seam(
+    monkeypatch: pytest.MonkeyPatch, caller: str
+) -> None:
+    import importlib
+
+    import agno.team._tools as team_tools
+
+    seam = approval_mode._team_seam()
+    approval_mode._check_seam(*seam)  # agno as it is today
+
+    module = importlib.import_module(caller)
+    monkeypatch.setattr(module, "_determine_tools_for_model", object(), raising=False)
+    with pytest.raises(RuntimeError, match="module level"):
+        approval_mode._check_seam(*seam)
+    monkeypatch.delattr(module, "_determine_tools_for_model")
+
+    def renamed(team: Any, response: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(team_tools, "_determine_tools_for_model", renamed)
+    with pytest.raises(RuntimeError, match="run_response"):
+        approval_mode._check_seam(*seam)
+
+    monkeypatch.delattr(team_tools, "_determine_tools_for_model")
+    with pytest.raises(RuntimeError, match="is gone"):
+        approval_mode._check_seam(*seam)
 
 
 def test_the_wrapper_keeps_agnos_signature() -> None:
     import agno.agent._tools as agent_tools
+    import agno.team._tools as team_tools
 
     signature = Signature.from_callable(agent_tools.determine_tools_for_model)
     assert signature.parameters["agent"].kind is Parameter.POSITIONAL_OR_KEYWORD
+    signature = Signature.from_callable(team_tools._determine_tools_for_model)
+    assert signature.parameters["team"].kind is Parameter.POSITIONAL_OR_KEYWORD

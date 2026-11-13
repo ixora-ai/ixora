@@ -118,3 +118,32 @@ async def test_under_bypass_the_statement_gate_follows_the_connections_access(
 
     assert out.status == RunStatus.completed
     assert [sql for sql, _ in pool.calls] == ([statement] if runs else [])
+
+
+async def test_ibmi_team_leader_runs_a_read_without_pausing_under_a_bypass_default(
+    pool: _FakePool, approval_modes: FakeApprovals, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ibmi-team's leader holds the IBM i toolkit itself: under an instance
+    default of ``bypass`` its ``validate_and_run_sql`` runs without pausing,
+    so Ixora Assistant has no ``continue_paused_run`` to ask."""
+    from agno.team import Team
+
+    import runtime.agents as agents_mod
+
+    monkeypatch.setattr(agents_mod, "_code_components", {})
+    team = Team(
+        id="ibmi-team",
+        members=[Agent(id="ibm-i-agent", model=_Scripted([]))],
+        tools=[IBMiToolkit(enable_yaml_tools=False)],
+        model=_Scripted(
+            [[("validate_and_run_sql", {"statement": "SELECT * FROM ACMEDEV.ORDERS"})]]
+        ),
+    )
+    agents_mod.register_code_components([], [team], [])
+    approval_modes.stored_default = "bypass"
+
+    out: Any = await team.arun("go")
+
+    assert out.status == RunStatus.completed, out
+    assert [sql for sql, _ in pool.calls] == ["SELECT * FROM ACMEDEV.ORDERS"]
+    assert "validate_and_run_sql" in out.metadata[METADATA_KEY]["tools"]

@@ -1,5 +1,5 @@
 """Finish DB-backed agents when agno loads them: refused keys, skills, model,
-toolkits, Company tools, surface, author; drop refused keys from DB-backed teams; run every stored
+toolkits, Company tools, surface, author; drop refused keys from DB-backed teams and mark them stored; run every stored
 component on the OS database; and give one agent run the model it picked.
 
 This patch wraps ``agno.agent._storage.from_dict``: ``Agent.from_dict`` calls
@@ -68,6 +68,9 @@ After the original builds the agent:
   version), or removed when it has none. Coverage (whose default connection
   may run the agent) reads it here, not from ``agent.metadata``: agno merges
   the session's metadata into that on every run.
+- **Stored team.** A team gets ``dependencies[runtime.agents.STORED_TEAM_KEY]``
+  set to ``True``, replacing any value the config carries: its leader's tools
+  follow the instance default approval mode (``app._approval_mode``).
 
 A failure in the skills, toolkits, Company, or model step is logged and never
 breaks the load.
@@ -253,7 +256,12 @@ def _install_team() -> None:
 
     @functools.wraps(original)
     def _patched(cls: Any, data: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
-        return original(cls, _without_refused("team", data), *args, **kwargs)
+        from runtime.agents import STORED_TEAM_KEY
+
+        team = original(cls, _without_refused("team", data), *args, **kwargs)
+        dependencies = team.dependencies if isinstance(team.dependencies, dict) else {}
+        team.dependencies = {**dependencies, STORED_TEAM_KEY: True}
+        return team
 
     storage.from_dict = _patched  # type: ignore[assignment]
     setattr(storage, sentinel, True)

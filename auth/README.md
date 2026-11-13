@@ -95,7 +95,8 @@ The shipped roles:
     agent's owner or an admin; code-defined and unowned agents are
     admin-only. An owner's `bypass` approval mode removes the confirmation
     pause from the owner's own runs only; an admin's applies to everyone who
-    runs the agent;
+    runs the agent. A team leader's tools follow only the instance default,
+    which admins alone set;
   - their own sessions, memories and schedules (read, write, delete) and
     approvals (read, write);
   - read on traces and metrics;

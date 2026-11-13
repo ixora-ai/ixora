@@ -210,7 +210,7 @@ An agent's approval mode decides whether its confirmation-required tools pause t
 | `confirm` (default) | A call to a confirmation-required tool pauses the run until a person approves or rejects it. |
 | `bypass` | Those calls run without pausing. |
 
-The mode applies to code-defined agents and stored agents (manifest and Studio) alike. A team takes no mode: `PUT /agents/{id}/approval-mode` answers `agent_not_found` for a team id. It resolves in this order:
+The mode applies to code-defined agents and stored agents (manifest and Studio) alike. A team takes no setting of its own: `PUT /agents/{id}/approval-mode` answers `agent_not_found` for a team id. A team leader's own tools follow the instance default (see below). It resolves in this order:
 
 1. The agent's own setting: `ixora agents set-approval <agent_id> bypass` (`PUT /agents/{id}/approval-mode`). An admin sets any agent; the owner of a stored agent sets their own. A code-defined agent's setting is admin-only. `--clear` removes it. A `bypass` set by an owner who is not an admin applies only to the owner's own runs; anyone else who runs the agent gets the instance default. A `bypass` set by an admin, and any `confirm`, apply to every run.
 2. The instance default: `ixora agents set-approval --default bypass` (`PUT /approval-mode`, admins only).
@@ -220,14 +220,16 @@ The setting is stored in the database (`ixora.agent_wiring.approval_mode` and `a
 
 The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. The members of `ibmi-team` are copies of the built-in agents (`ibm-i-agent` and the others) and run with the mode of the agent each copies (`ibmi-agent` and the others); their own ids take no mode (404). Under `bypass`, a child agent run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
 
-To stop Ixora Assistant pausing on SQL, set the instance default, or the mode of the agent it delegates to. Ixora Assistant (`superagent`) is a team and takes no mode. The leader of `ibmi-team` holds the IBM i toolkit itself; its calls still pause under `bypass`.
+A team leader's own tools follow the instance default, with rule `default`, for the teams Ixora knows: the code-defined teams (`ibmi-team`) and stored teams. The leader of `ibmi-team` holds the IBM i toolkit itself, so under an instance default of `bypass` its SQL runs without pausing. A team run records it as an agent run does (`metadata.ixora_approval`, and log lines with the team id in `agent=`). Ixora Assistant (`superagent`) is a team agno builds itself, not one Ixora knows, so its own tools keep pausing whatever the default.
+
+To stop Ixora Assistant pausing on SQL, set the instance default; to cover only a delegated agent, set the mode of that agent. A run of `ibmi-team` needs the instance default, because its leader takes no setting of its own.
 
 `bypass` removes plain confirmations only (agno's `requires_confirmation`). It does not change:
 
 - user-input and external-execution pauses, or admin-required approvals (agno's `@approval`);
 - describe-before-run and toolset scope in the IBM i toolkit;
 - the connection a call runs on and that profile's IBM i authority;
-- the tools of a team leader, Ixora Assistant (`continue_paused_run` and the rest) and Platform Builder.
+- the components agno builds itself: Ixora Assistant (`continue_paused_run`, archive and the rest), Platform Builder and Mini Agent.
 
 Under `bypass`, these calls run without a person seeing them first, including in schedules and Routines:
 

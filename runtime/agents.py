@@ -48,6 +48,9 @@ MANAGED_BY = "manifest"
 # principal who applied the loaded version, under.
 SURFACE_KEY = "ixora_surface"
 AUTHOR_KEY = "ixora_applied_by"
+# The ``dependencies`` key ``app._agent_load`` sets on every team agno loads
+# from the store, replacing any value the config carries.
+STORED_TEAM_KEY = "ixora_stored_team"
 # agno Agent and Team config keys a stored component never carries. A stored
 # ``filesystem`` roots the agent's files at any host path or database schema
 # the config names, and ``save_response_to_file`` writes each response to any
@@ -442,9 +445,10 @@ def personal_toolkits(dependencies: Any) -> list[str]:
 
 
 def _stamped(agent: Any, key: str) -> str | None:
-    """A load stamp: only an agent carries one. The load hook finishes agent
-    loads only, so a stored team's ``dependencies`` are its config's, as
-    whoever wrote the config set them."""
+    """A load stamp: only an agent carries one. The load hook stamps agent
+    loads only (a team gets :data:`STORED_TEAM_KEY` alone), so a stored
+    team's other ``dependencies`` are its config's, as whoever wrote the
+    config set them."""
     if not isinstance(agent, Agent):
         return None
     dependencies = getattr(agent, "dependencies", None)

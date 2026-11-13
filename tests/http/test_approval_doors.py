@@ -10,6 +10,8 @@ The agent ``ibmi-agent`` has a confirmation-required tool, ``run_sql``.
   the scheduler fires as a Routine's owner), a team member's run, and a
   child run Ixora Assistant starts with ``run_agent``. The run record carries
   the marker; under ``confirm`` the same runs pause.
+- ibmi-team's leader, which holds the IBM i toolkit itself, follows the
+  instance default when Ixora Assistant runs the team with ``run_team``.
 - Ixora Assistant's own ``continue_paused_run`` and Platform Builder's
   ``archive_component`` keep pausing with the instance default at
   ``bypass``.
@@ -305,8 +307,62 @@ def test_a_team_member_follows_its_own_mode(
         return
     assert out.json()["status"] == "COMPLETED", out.text
     assert ran == [STATEMENT]
-    # The leader's own run is not marked: the team seam is not patched.
+    # The leader's own run is not marked: its tools follow the instance
+    # default, confirm here.
     assert METADATA_KEY not in (out.json().get("metadata") or {})
+
+
+@pytest.mark.parametrize("default", ["confirm", "bypass"])
+def test_ibmi_team_leader_ixora_assistant_runs_follows_the_default(
+    build: Callable[..., FastAPI],
+    callers: Callers,
+    run_sql: Any,
+    ran: list[str],
+    approval_modes: FakeApprovals,
+    monkeypatch: pytest.MonkeyPatch,
+    default: str,
+) -> None:
+    """ibmi-team's leader holds the IBM i toolkit itself. Ixora Assistant
+    runs the team with ``run_team``: under an instance default of ``bypass``
+    the leader's SQL runs without pausing and Ixora Assistant has no
+    ``continue_paused_run`` to ask; under ``confirm`` the team pauses."""
+    monkeypatch.setattr(models_mod, "_followers", [])
+    team = Team(
+        id="ibmi-team",
+        name="ibmi-team",
+        members=[Agent(id="ibm-i-agent", name="ibm-i-agent")],
+        tools=[run_sql],
+        model=_Driven(_call()),
+    )
+    app = build(teams=[team], **COMPANY)
+    app.state.internal_service_token = INTERNAL_TOKEN
+    approval_modes.stored_default = default  # type: ignore[assignment]
+    manager = _os(app)._manager
+    assert manager is not None
+    manager.team.model = model = _Driven(
+        [[("run_team", {"team_id": "ibmi-team", "message": "read the orders"})]]
+    )
+
+    out = _chat(app, callers.headers(MEMBER))
+
+    child = model.last("run_team")
+    if default == "confirm":
+        assert child["status"] == "PAUSED", child
+        assert ran == []
+        return
+    assert out["status"] == "COMPLETED", out
+    assert child["status"] == "COMPLETED", child
+    assert ran == [STATEMENT]
+    [served] = [t for t in _os(app).teams or [] if t.id == "ibmi-team"]
+    stored = served.get_run_output(  # type: ignore[union-attr]
+        run_id=child["run_id"], session_id=child["session_id"]
+    )
+    assert stored is not None
+    assert stored.metadata[METADATA_KEY] == {
+        "mode": "bypass",
+        "rule": "default",
+        "tools": ["run_sql"],
+    }
 
 
 def _chat(app: FastAPI, headers: dict[str, str]) -> dict[str, Any]:

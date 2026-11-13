@@ -1,5 +1,5 @@
-"""Run an agent's confirmation-required tools without pausing when its approval
-mode is ``bypass`` (:mod:`runtime.approvals`).
+"""Run an agent's or a team leader's confirmation-required tools without
+pausing when its approval mode is ``bypass`` (:mod:`runtime.approvals`).
 
 agno decides to pause in the model loop by reading ``requires_confirmation``
 on the run's own copies of its tools: ``parse_tools`` copies each
@@ -17,7 +17,21 @@ After the original returns, for an agent Ixora knows (a code-defined agent,
 ``app._agent_load`` stamps with :data:`runtime.agents.SURFACE_KEY`), the mode
 is read with :func:`runtime.approvals.effective_mode` for the run's
 ``user_id``; a built-in agent's team-member copy reads the mode of the agent it
-copies (:func:`runtime.agents.copied_agent`). Under ``bypass``, each returned ``Function`` with
+copies (:func:`runtime.agents.copied_agent`).
+
+The team seam, ``agno.team._tools._determine_tools_for_model``, is wrapped the
+same way: every team run path in ``agno.team._run`` imports it inside the
+function that calls it, and ``Team._determine_tools_for_model`` looks it up on
+the module. For a team Ixora knows (a code-defined team, or a stored one, which
+``app._agent_load`` stamps with :data:`runtime.agents.STORED_TEAM_KEY`), the
+leader's own tools follow the instance default
+(:meth:`runtime.approvals.ApprovalWiring.default`, rule ``default``): a team
+takes no setting of its own. A team agno builds itself (Ixora Assistant, the
+``superagent`` team) is neither, so its tools, ``continue_paused_run`` among
+them, keep pausing. agno's describe path (``app._describe_no_connect``) builds
+the same tool list; the mode is not applied there.
+
+Under ``bypass``, each returned ``Function`` with
 ``requires_confirmation`` and no ``approval_type`` gets
 ``requires_confirmation = False`` and a tool hook that logs one
 ``approval.bypass.call`` line per call: it is this run's copy, so the shared
@@ -33,18 +47,17 @@ treated as ``confirm``.
 Unchanged under ``bypass``: user-input and external-execution pauses,
 admin-required approvals (agno's ``@approval``, which sets
 ``approval_type``), the IBM i toolkit's describe-before-run and toolset
-scope, the caller's connection and its authority, agents agno itself builds
-(Platform Builder, Mini Agent), and every team's own tools, Ixora
-Assistant's ``continue_paused_run`` among them: the team seam is not
-patched. The statement gate on ``validate_and_run_sql`` follows the
+scope, the caller's connection and its authority, and the components agno
+itself builds (Platform Builder, Mini Agent, and Ixora Assistant with its
+``continue_paused_run``). The statement gate on ``validate_and_run_sql`` follows the
 connection's access, so on ``read call`` a CALL (``QSYS2.QCMDEXC`` included)
 and on ``all`` any statement runs with no person seeing it
 (``docs/agents.md``).
 
-This is a private agno seam, so :func:`_check_seam` stops the boot when
-``determine_tools_for_model`` loses the parameters this patch reads, or
-``agno.agent._run`` imports it at module level (the rebinding would no longer
-reach it). ``tests/unit/test_approval_mode.py`` runs real agent runs to
+These are private agno seams, so :func:`_check_seam` stops the boot when
+either function is gone or loses the parameters this patch reads, or a module
+that calls it imports it at module level (the rebinding would no longer reach
+it). ``tests/unit/test_approval_mode.py`` runs real agent and team runs to
 catch agno moving the pause decision or no longer copying tools per run.
 """
 
@@ -53,6 +66,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -62,32 +76,53 @@ METADATA_KEY = "ixora_approval"
 _SENTINEL = "_ixora_approval_mode_patched"
 
 
-def _check_seam() -> inspect.Signature:
-    """The signature of agno's ``determine_tools_for_model``; raises when the
-    seam this module patches is gone."""
+def _check_seam(
+    module: Any, name: str, owner: str, callers: tuple[Any, ...]
+) -> inspect.Signature:
+    """The signature of agno's ``module.name``, which takes the component as
+    ``owner``; raises when the seam this module patches is gone, or one of
+    ``callers`` imports it at module level."""
+    where = f"{module.__name__}.{name}"
+    original = getattr(module, name, None)
+    if not callable(original):
+        raise RuntimeError(
+            f"{where} is gone: the approval mode (app._approval_mode) cannot be "
+            "enforced on this agno version."
+        )
+    signature = inspect.signature(original)
+    missing = {owner, "run_response"} - set(signature.parameters)
+    if missing:
+        raise RuntimeError(
+            f"{where} no longer takes {', '.join(sorted(missing))}: the approval "
+            "mode (app._approval_mode) cannot be enforced on this agno version."
+        )
+    for caller in callers:
+        if hasattr(caller, name):
+            raise RuntimeError(
+                f"{caller.__name__} imports {name} at module level: the approval "
+                "mode (app._approval_mode) would not reach its runs."
+            )
+    return signature
+
+
+def _agent_seam() -> tuple[Any, str, str, tuple[Any, ...]]:
     import agno.agent._run as agent_run
     import agno.agent._tools as agent_tools
 
-    original = getattr(agent_tools, "determine_tools_for_model", None)
-    if not callable(original):
-        raise RuntimeError(
-            "agno.agent._tools.determine_tools_for_model is gone: the approval "
-            "mode (app._approval_mode) cannot be enforced on this agno version."
-        )
-    signature = inspect.signature(original)
-    missing = {"agent", "run_response"} - set(signature.parameters)
-    if missing:
-        raise RuntimeError(
-            "agno.agent._tools.determine_tools_for_model no longer takes "
-            f"{', '.join(sorted(missing))}: the approval mode "
-            "(app._approval_mode) cannot be enforced on this agno version."
-        )
-    if hasattr(agent_run, "determine_tools_for_model"):
-        raise RuntimeError(
-            "agno.agent._run imports determine_tools_for_model at module level: "
-            "the approval mode (app._approval_mode) would not reach agent runs."
-        )
-    return signature
+    return agent_tools, "determine_tools_for_model", "agent", (agent_run,)
+
+
+def _team_seam() -> tuple[Any, str, str, tuple[Any, ...]]:
+    import agno.team._run as team_run
+    import agno.team._tools as team_tools
+    import agno.team.team as team_module
+
+    return (
+        team_tools,
+        "_determine_tools_for_model",
+        "team",
+        (team_run, team_module),
+    )
 
 
 def _eligible(agent: Any) -> bool:
@@ -103,6 +138,22 @@ def _eligible(agent: Any) -> bool:
         return True
     dependencies = agent.dependencies
     return isinstance(dependencies, dict) and SURFACE_KEY in dependencies
+
+
+def _eligible_team(team: Any) -> bool:
+    """A team Ixora knows: code-defined, or loaded from the store. A team
+    agno builds itself (Ixora Assistant) is neither."""
+    from agno.team import Team
+
+    from runtime.agents import STORED_TEAM_KEY, code_components
+
+    team_id = getattr(team, "id", None)
+    if not isinstance(team, Team) or not team_id:
+        return False
+    if any(isinstance(c.obj, Team) for c in code_components(team_id)):
+        return True
+    dependencies = team.dependencies
+    return isinstance(dependencies, dict) and dependencies.get(STORED_TEAM_KEY) is True
 
 
 def _mode_id(agent: Any) -> str:
@@ -159,22 +210,39 @@ def _call_logger(agent_id: str, run_response: Any) -> Any:
     return log_bypassed_call
 
 
+def _team_mode() -> tuple[str, str]:
+    """A team leader's mode: the instance default."""
+    from runtime.approvals import get_approval_wiring
+
+    return get_approval_wiring().default().mode, "default"
+
+
 def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
-    """Clear plain confirmations on this run's tools when the agent's mode is
-    ``bypass`` for the run's user, and record it on the run."""
+    """Clear plain confirmations on this run's tools when the mode of the
+    agent, or of the team whose leader runs them, is ``bypass`` for the run's
+    user, and record it on the run."""
+    from agno.team import Team
     from agno.tools.function import Function
 
     from runtime.approvals import effective_mode
 
-    if not _eligible(agent):
-        return
-    agent_id = _mode_id(agent)
     user_id = getattr(run_response, "user_id", None)
+    read: Callable[[], tuple[str, str]]
+    if isinstance(agent, Team):
+        if not _eligible_team(agent):
+            return
+        agent_id = str(agent.id)
+        read = _team_mode
+    elif _eligible(agent):
+        agent_id = _mode_id(agent)
+        read = functools.partial(effective_mode, agent_id, user_id)
+    else:
+        return
     try:
-        mode, rule = effective_mode(agent_id, user_id)
+        mode, rule = read()
     except Exception:  # noqa: BLE001 — fail closed: the tools keep pausing
         logger.exception(
-            "Could not read the approval mode of agent %r; it runs confirm", agent_id
+            "Could not read the approval mode of %r; it runs confirm", agent_id
         )
         mode, rule = "confirm", "default"
     # A new dict: the run's metadata may be the run context's own.
@@ -237,25 +305,32 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
         run_response.metadata = metadata or None
 
 
-def _install() -> None:
-    import agno.agent._tools as agent_tools
-
-    if getattr(agent_tools, _SENTINEL, False):
+def _patch(seam: tuple[Any, str, str, tuple[Any, ...]]) -> None:
+    module, name, owner, _ = seam
+    if getattr(module, _SENTINEL, False):
         return
-    signature = _check_seam()
-    original = agent_tools.determine_tools_for_model
+    signature = _check_seam(*seam)
+    original = getattr(module, name)
 
     @functools.wraps(original)
     def _patched(*args: Any, **kwargs: Any) -> Any:
+        from toolkits.runtime import describing
+
         functions = original(*args, **kwargs)
-        bound = signature.bind(*args, **kwargs)
-        apply_mode(
-            bound.arguments["agent"], functions, bound.arguments.get("run_response")
-        )
+        if not describing.get():
+            bound = signature.bind(*args, **kwargs)
+            apply_mode(
+                bound.arguments[owner], functions, bound.arguments.get("run_response")
+            )
         return functions
 
-    agent_tools.determine_tools_for_model = _patched  # type: ignore[assignment]
-    setattr(agent_tools, _SENTINEL, True)
+    setattr(module, name, _patched)
+    setattr(module, _SENTINEL, True)
+
+
+def _install() -> None:
+    _patch(_agent_seam())
+    _patch(_team_seam())
 
 
 _install()

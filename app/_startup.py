@@ -15,8 +15,10 @@ Patches applied:
     - _describe_no_connect: A listing describes an agent's tools without
       connecting its MCP toolkits (agno's describe path connected them and
       never closed them)
-    - _approval_mode: An agent whose approval mode is ``bypass`` runs its
-      confirmation-required tools without pausing (``runtime.approvals``)
+    - _approval_mode: An agent whose approval mode is ``bypass``, or the
+      leader of a team Ixora knows under an instance default of ``bypass``,
+      runs its confirmation-required tools without pausing
+      (``runtime.approvals``)
 """
 
 import logging

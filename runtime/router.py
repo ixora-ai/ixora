@@ -515,8 +515,8 @@ def put_approval_mode(
     if isinstance(definition, list) and all(
         isinstance(component.obj, Team) for component in definition
     ):
-        # A team: the mode applies to agents (each member has its own), and
-        # a team leader's tools are not covered.
+        # A team takes no setting of its own: each member has its own, and
+        # the leader's tools follow the instance default.
         raise _agent_not_found(agent_id)
     if copied_agent(agent_id):
         # A built-in agent's team-member copy runs with that agent's mode.
