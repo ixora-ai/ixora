@@ -34,6 +34,7 @@ from agno.os import AgentOS
 from agno.os.utils import flatten_routes
 from agno.registry._reserved import MINI_AGENT_ID
 from agno.tools.studio import StudioTools
+from agno.tools.studio_runner import StudioRunnerTools
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -41,7 +42,7 @@ from fastapi.testclient import TestClient
 
 import agents.base as base
 import runtime.models as models_mod
-from app.company import _BuilderStudioTools, wire_company
+from app.company import _BuilderStudioTools, _pass_paused_runs_through, wire_company
 from auth.principals import Principal
 from runtime.router import CODE_AGENT_IDS
 from tests.http.conftest import INTERNAL_TOKEN, Callers
@@ -467,6 +468,29 @@ def test_the_boot_stops_when_platform_builder_cannot_be_guarded(
 
     wire_company(agent_os)  # where agno puts it today
     assert any(type(t) is _BuilderStudioTools for t in builder.tools)
+
+
+def test_the_boot_stops_when_the_runner_paused_rule_moves(company: FastAPI) -> None:
+    """agno's runner tells Ixora Assistant to leave a PAUSED run to the
+    platform, against the approval rules; wire_company replaces that rule and
+    stops the boot when it can no longer find it."""
+    agent_os = _os(company)
+    [runner] = [
+        t
+        for t in agent_os._manager.team.tools  # type: ignore[union-attr]
+        if isinstance(t, StudioRunnerTools)
+    ]
+    assert "continue_paused_run" in runner.instructions
+    assert "resumed through the platform" not in runner.instructions
+
+    team = agent_os._manager.team  # type: ignore[union-attr]
+    wired = runner.instructions
+    _pass_paused_runs_through(team)  # wiring twice keeps the replaced rule
+    assert runner.instructions == wired
+    runner.instructions = "A PAUSED status means something else now."
+    with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
+        _pass_paused_runs_through(team)
+    runner.instructions = wired
 
 
 # --------------------------------------------------------------------------

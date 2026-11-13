@@ -24,6 +24,10 @@ started that paused (:mod:`app.assistant_approvals`).
   stops when agno's ``AgentOS`` no longer exposes Platform Builder's
   ``StudioTools`` or its workflow tools where this module looks for them,
   rather than serve Platform Builder without the guard.
+- **Paused runs.** agno's runner toolkit tells Ixora Assistant to relay a
+  ``PAUSED`` run and leave it to the platform; that rule is replaced with the
+  one :mod:`app.assistant_approvals` gives, and the boot stops when the rule is
+  no longer where this module looks for it.
 """
 
 from __future__ import annotations
@@ -34,6 +38,8 @@ from typing import Any
 from agno.os import CompanyConfig, OSManager
 from agno.tools.studio import StudioTools
 from agno.tools.studio_schema import error_result
+
+from agno.tools.studio_runner import StudioRunnerTools
 
 from app.assistant_approvals import APPROVAL_INSTRUCTIONS, APPROVAL_TOOLS
 from config import settings
@@ -120,9 +126,43 @@ class _BuilderStudioTools(StudioTools):
         return super()._apply_component_fields(component, *args, **fields)
 
 
+# agno's runner toolkit tells Ixora Assistant to relay a PAUSED run and leave
+# it to the platform, which contradicts APPROVAL_INSTRUCTIONS: with both in the
+# prompt it sometimes asks in prose and never raises the approval prompt.
+_RUNNER_PAUSED = (
+    "A PAUSED status means the run awaits human approval: relay the requirements "
+    "to the user and include the run_id and session_id -- the run is resumed "
+    "through the platform, never by running it again."
+)
+_RUNNER_PAUSED_HERE = (
+    "A PAUSED status means the run awaits human approval: follow the approval "
+    "rules in your instructions (continue_paused_run), and never run it again."
+)
+
+
+def _pass_paused_runs_through(team: Any) -> None:
+    """Replace the runner toolkit's PAUSED rule on Ixora Assistant with the
+    pass-through one. Stops the boot when the rule is no longer found."""
+    for toolkit in getattr(team, "tools", None) or []:
+        if isinstance(toolkit, StudioRunnerTools):
+            text = toolkit.instructions or ""
+            if _RUNNER_PAUSED in text:
+                toolkit.instructions = text.replace(_RUNNER_PAUSED, _RUNNER_PAUSED_HERE)
+                return
+            if _RUNNER_PAUSED_HERE in text:
+                return
+    raise RuntimeError(
+        "Ixora Assistant's runner tools no longer carry agno's PAUSED rule "
+        "(agno's AgentOS._manager.team StudioRunnerTools.instructions changed), "
+        "so its approval rules would contradict them. Set IXORA_COMPANY=false "
+        "to boot without Company and Ixora Assistant."
+    )
+
+
 def wire_company(agent_os: Any) -> None:
-    """Have the built-in agents follow the default model, and hold Platform
-    Builder to the definition guard (see the module docs)."""
+    """Have the built-in agents follow the default model, hold Platform
+    Builder to the definition guard, and pass paused runs through Ixora
+    Assistant's chat (see the module docs)."""
     manager = getattr(agent_os, "_manager", None)
     mini_agent = getattr(agent_os, "_mini_agent", None)
     holders: list[Any] = [
@@ -171,3 +211,4 @@ def wire_company(agent_os: Any) -> None:
             "create_workflow/edit_workflow tools changed). Set "
             "IXORA_COMPANY=false to boot without Company and Ixora Assistant."
         )
+    _pass_paused_runs_through(getattr(manager, "team", None))
