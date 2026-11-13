@@ -25,6 +25,7 @@ from agents.utils.toolsets import collect_tools
 from agents.utils.web_context import web_tools
 from knowledge.user.knowledge_base import user_knowledge
 from learning import get_learning
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -85,12 +86,15 @@ knowledge_agent = Agent(
 # Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
-knowledge_agent_team_member = knowledge_agent.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
+knowledge_agent_team_member = team_member_of(
+    knowledge_agent.deep_copy(
+        update={
+            "model": team_model,
+            "role": DESCRIPTION,
+            "id": None,
+        }
+    ),
+    knowledge_agent.id,  # type: ignore[arg-type]
 )
 
 if __name__ == "__main__":

@@ -121,6 +121,7 @@ def code_agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     """The code-defined components, empty apart from what a test adds."""
     registry: dict[str, list[Any]] = {}
     monkeypatch.setattr(agents_mod, "_code_components", registry)
+    monkeypatch.setattr(agents_mod, "_team_member_of", {})
     return registry
 
 
@@ -229,6 +230,56 @@ def test_a_code_defined_agent_is_covered(
 
     assert _run(agent, "run").status == RunStatus.completed
     assert ran == [STATEMENT]
+
+
+@pytest.mark.parametrize("mode", ["confirm", "bypass"])
+def test_a_team_member_copy_follows_the_agent_it_copies(
+    toolkit: _Sql,
+    ran: list[str],
+    approval_modes: FakeApprovals,
+    caplog: pytest.LogCaptureFixture,
+    mode: str,
+) -> None:
+    """As the pack builds ibmi-team's members: a deep copy with no id, which
+    agno serves as ``ibm-i-agent``."""
+    from agno.team import Team
+
+    base = Agent(id="ibmi-agent", name="IBM i Agent", tools=[toolkit])
+    member = agents_mod.team_member_of(
+        base.deep_copy(update={"id": None, "model": _Scripted(_call())}),
+        "ibmi-agent",
+    )
+    team = Team(
+        id="ibmi-team",
+        members=[member],
+        model=_Scripted(
+            [
+                [
+                    (
+                        "delegate_task_to_member",
+                        {"member_id": "ibm-i-agent", "task": "read the orders"},
+                    )
+                ]
+            ]
+        ),
+    )
+    agents_mod.register_code_components([base], [team], [])
+    approval_modes.modes["ibmi-agent"] = mode  # type: ignore[assignment]
+    caplog.set_level("INFO", logger="app._approval_mode")
+
+    out = team.run("go")
+
+    assert approval_modes.reads == ["ibmi-agent"]
+    if mode == "confirm":
+        assert out.status == RunStatus.paused
+        assert member.tools[0].ran == []  # type: ignore[index, union-attr]
+        return
+    assert out.status == RunStatus.completed, out
+    # deep_copy copies the toolkit, and with it the list it appends to.
+    assert member.tools[0].ran == [STATEMENT]  # type: ignore[index, union-attr]
+    [member_run] = out.member_responses
+    assert member_run.metadata[METADATA_KEY]["rule"] == "override"
+    assert "approval.bypass agent=ibmi-agent " in caplog.text
 
 
 @pytest.mark.parametrize("agent_id", ["platform-builder", "miniagent"])

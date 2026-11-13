@@ -98,6 +98,10 @@ class CodeComponent:
 
 _code_components: dict[str, list[CodeComponent]] = {}
 _code_workflows: dict[str, list[Any]] = {}
+# The team-member copy of a built-in agent has no id of its own, so agno
+# serves it under one derived from its name (``ibm-i-agent``): by that id, the
+# agent it copies (``ibmi-agent``), whose approval mode it runs with.
+_team_member_of: dict[str, str] = {}
 # agno's ``list_components`` page size when every stored agent is listed.
 _COMPONENT_PAGE = 100
 
@@ -142,6 +146,20 @@ def register_code_components(
                 obj=obj, default_model=obj.model, carries_ibmi=_carries_ibmi(obj)
             )
         )
+
+
+def team_member_of(member: Agent, agent_id: str) -> Agent:
+    """Record ``member`` as the team-member copy of the code-defined agent
+    ``agent_id``; returns ``member``."""
+    member_id = _component_id(member)
+    if member_id:
+        _team_member_of[member_id] = agent_id
+    return member
+
+
+def copied_agent(agent_id: str) -> str | None:
+    """The agent a team-member copy (by its id) was made from, else ``None``."""
+    return _team_member_of.get(agent_id)
 
 
 def code_components(agent_id: str) -> list[CodeComponent]:

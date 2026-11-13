@@ -2089,6 +2089,34 @@ def test_approval_mode_of_a_team_is_404(
     assert approval_modes.modes == {}
 
 
+def test_a_team_member_copy_shows_its_agents_mode_and_takes_none(
+    client: TestClient,
+    agents: dict[str, Any],
+    bindings: _Bindings,
+    approval_modes: FakeApprovals,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ibmi-team's ``ibm-i-agent`` runs with ``ibmi-agent``'s mode."""
+    import runtime.agents as agents_mod
+
+    monkeypatch.setattr(agents_mod, "_team_member_of", {"ibm-i-agent": "ibmi-agent"})
+    agents["ibm-i-agent"] = [
+        CodeComponent(
+            obj=Agent(id="ibm-i-agent"), default_model=None, carries_ibmi=False
+        )
+    ]
+    bindings.slots_by_agent["ibm-i-agent"] = []
+    approval_modes.modes["ibmi-agent"] = "bypass"
+
+    resp = client.put("/agents/ibm-i-agent/approval-mode", json={"mode": "confirm"})
+    assert (resp.status_code, resp.json()["error_id"]) == (404, "agent_not_found")
+    assert approval_modes.modes == {"ibmi-agent": "bypass"}
+    assert client.get("/agents/ibm-i-agent/runtime").json()["approval"] == {
+        "mode": "bypass",
+        "rule": "override",
+    }
+
+
 def test_an_owners_bypass_applies_to_the_owners_runs_only(
     client: TestClient,
     callers: Callers,

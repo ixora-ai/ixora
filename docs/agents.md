@@ -55,15 +55,18 @@ security_assistant = Agent(
     **_AGENT_DEFAULTS,
 )
 
-security_assistant_team_member = security_assistant.deep_copy(
-    update={"model": get_model(agent_id=AGENT_ID, team=True), "role": DESCRIPTION, "id": None}
+security_assistant_team_member = team_member_of(
+    security_assistant.deep_copy(
+        update={"model": get_model(agent_id=AGENT_ID, team=True), "role": DESCRIPTION, "id": None}
+    ),
+    security_assistant.id,
 )
 ```
 
 Each agent exists in two variants:
 
 - **Main agent**: registered in AgentOS under `AGENT_ID` and served by the API.
-- **Team member**: a `deep_copy()` with the team-member model, `role` set to `DESCRIPTION`, and no id. It keeps every tool and instruction of the main agent. The IBM i Team uses these copies; see [teams.md](teams.md).
+- **Team member**: a `deep_copy()` with the team-member model, `role` set to `DESCRIPTION`, and no id, so agno serves it under an id derived from its name (`ibm-i-agent` for `ibmi-agent`). It keeps every tool and instruction of the main agent. `runtime.agents.team_member_of` records which agent it copies, and it runs with that agent's approval mode. The IBM i Team uses these copies; see [teams.md](teams.md).
 
 ### Models
 
@@ -215,7 +218,7 @@ The mode applies to code-defined agents and stored agents (manifest and Studio) 
 
 The setting is stored in the database (`ixora.agent_wiring.approval_mode` and `approval_for`, and `ixora.runtime_settings` key `approval_mode` for the default). It is read when a run starts or continues, so a change applies to the next run in every process, with no restart. `ixora agents get`, `ixora status` and `GET /agents/{id}/runtime` show the mode the caller's runs get and whether the agent's setting or the instance default chose it (`approval.rule`: `override` or `default`).
 
-The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. Under `bypass`, a child agent run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
+The mode is enforced on the server, so it holds for every way a run starts: the REST run route (streamed or not), background runs, schedules, Company Routines and Tasks, team members, workflow steps, child runs Ixora Assistant starts with `run_agent` or `run_team`, MCP and the chat client. A team member uses its own agent's mode. The members of `ibmi-team` are copies of the built-in agents (`ibm-i-agent` and the others) and run with the mode of the agent each copies (`ibmi-agent` and the others); their own ids take no mode (404). Under `bypass`, a child agent run Ixora Assistant starts completes without pausing, so Ixora Assistant has no `continue_paused_run` to ask.
 
 To stop Ixora Assistant pausing on SQL, set the instance default, or the mode of the agent it delegates to. Ixora Assistant (`superagent`) is a team and takes no mode. The leader of `ibmi-team` holds the IBM i toolkit itself; its calls still pause under `bypass`.
 
@@ -269,7 +272,7 @@ Users build agents from a manifest (`agent.yaml`) with `ixora agents apply`. The
 
 ## Add a code-defined agent
 
-1. Create `agents/<name>.py` modeled on `agents/ibmi_sysadmin_agent.py`: `AGENT_ID`, `NAME`, `DESCRIPTION`, the agent, and a team-member copy if a team will use it.
+1. Create `agents/<name>.py` modeled on `agents/ibmi_sysadmin_agent.py`: `AGENT_ID`, `NAME`, `DESCRIPTION`, the agent, and a team-member copy (`team_member_of`) if a team will use it.
 2. Write the mission in `agents/instructions/<agent-id>.md` ([writing-agent-instructions.md](writing-agent-instructions.md)).
 3. Compose instructions with `build_instructions(..., agent_id=AGENT_ID)`.
 4. Add an `agent(...)` entry to a pack in `app/packs/catalog/`, copying an existing entry.

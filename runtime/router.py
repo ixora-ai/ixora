@@ -64,6 +64,7 @@ from runtime.agents import (
     NotAgentOwner,
     StoredAgent,
     code_components,
+    copied_agent,
     require_owner,
     stored_agent,
     stored_agents,
@@ -517,6 +518,9 @@ def put_approval_mode(
         # A team: the mode applies to agents (each member has its own), and
         # a team leader's tools are not covered.
         raise _agent_not_found(agent_id)
+    if copied_agent(agent_id):
+        # A built-in agent's team-member copy runs with that agent's mode.
+        raise _agent_not_found(agent_id)
     owner = definition.owner if isinstance(definition, StoredAgent) else None
     try:
         require_owner(agent_id, owner, scoped_user_id)
@@ -572,8 +576,10 @@ def _runtime_views(
     order: its bindings, models and schedules read once for all of them."""
     wirings = get_bindings_service().for_callers(definitions, principal)
     models = _models(definitions)
+    # A team-member copy shows the mode of the agent it copies.
+    mode_ids = {a: copied_agent(a) or a for a in definitions}
     approvals = approval_modes.get_approval_wiring().modes_of(
-        definitions, _run_user_id(principal)
+        set(mode_ids.values()), _run_user_id(principal)
     )
     schedules = _schedules(definitions, scoped_user_id)
     return [
@@ -582,7 +588,7 @@ def _runtime_views(
             definition,
             wirings[agent_id],
             models[agent_id],
-            approvals[agent_id],
+            approvals[mode_ids[agent_id]],
             schedules.get(agent_id, []),
             scoped_user_id,
         )

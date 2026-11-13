@@ -46,6 +46,7 @@ from knowledge.security.tools import (
     create_save_finding_tool,
 )
 from learning import get_learning
+from runtime.agents import team_member_of
 
 # =============================================================================
 # Agent Configuration
@@ -140,12 +141,15 @@ security_assistant = Agent(
 # Team Member Variant (deep copy — inherits the base model unless overridden)
 # =============================================================================
 
-security_assistant_team_member = security_assistant.deep_copy(
-    update={
-        "model": team_model,
-        "role": DESCRIPTION,
-        "id": None,
-    }
+security_assistant_team_member = team_member_of(
+    security_assistant.deep_copy(
+        update={
+            "model": team_model,
+            "role": DESCRIPTION,
+            "id": None,
+        }
+    ),
+    security_assistant.id,  # type: ignore[arg-type]
 )
 
 if __name__ == "__main__":

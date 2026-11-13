@@ -16,7 +16,8 @@ After the original returns, for an agent Ixora knows (a code-defined agent,
 :func:`runtime.agents.code_components`, or a stored one, which
 ``app._agent_load`` stamps with :data:`runtime.agents.SURFACE_KEY`), the mode
 is read with :func:`runtime.approvals.effective_mode` for the run's
-``user_id``. Under ``bypass``, each returned ``Function`` with
+``user_id``; a built-in agent's team-member copy reads the mode of the agent it
+copies (:func:`runtime.agents.copied_agent`). Under ``bypass``, each returned ``Function`` with
 ``requires_confirmation`` and no ``approval_type`` gets
 ``requires_confirmation = False`` and a tool hook that logs one
 ``approval.bypass.call`` line per call: it is this run's copy, so the shared
@@ -104,6 +105,18 @@ def _eligible(agent: Any) -> bool:
     return isinstance(dependencies, dict) and SURFACE_KEY in dependencies
 
 
+def _mode_id(agent: Any) -> str:
+    """The agent id the mode is read and recorded under: a built-in agent's
+    team-member copy (``ibm-i-agent`` in ``ibmi-team``) follows the agent it
+    copies (``ibmi-agent``)."""
+    from runtime.agents import SURFACE_KEY, copied_agent
+
+    dependencies = agent.dependencies
+    if isinstance(dependencies, dict) and SURFACE_KEY in dependencies:
+        return str(agent.id)
+    return copied_agent(agent.id) or str(agent.id)
+
+
 def _shared_functions(agent: Any) -> set[int]:
     """The ids of the ``Function`` objects the agent's toolkits and tools
     hold, shared by every run and every agent that uses them."""
@@ -155,12 +168,13 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
 
     if not _eligible(agent):
         return
+    agent_id = _mode_id(agent)
     user_id = getattr(run_response, "user_id", None)
     try:
-        mode, rule = effective_mode(agent.id, user_id)
+        mode, rule = effective_mode(agent_id, user_id)
     except Exception:  # noqa: BLE001 — fail closed: the tools keep pausing
         logger.exception(
-            "Could not read the approval mode of agent %r; it runs confirm", agent.id
+            "Could not read the approval mode of agent %r; it runs confirm", agent_id
         )
         mode, rule = "confirm", "default"
     # A new dict: the run's metadata may be the run context's own.
@@ -180,7 +194,7 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
     )
     if mode == "bypass":
         shared = _shared_functions(agent)
-        hook = _call_logger(agent.id, run_response)
+        hook = _call_logger(agent_id, run_response)
         cleared = []
         for function in functions:
             if not (
@@ -198,7 +212,7 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
                     "approval.bypass skipped: tool %r of agent %r is not a "
                     "per-run copy; it keeps its confirmation",
                     function.name,
-                    agent.id,
+                    agent_id,
                 )
                 continue
             function.requires_confirmation = False
@@ -209,7 +223,7 @@ def apply_mode(agent: Any, functions: list[Any], run_response: Any) -> None:
         if cleared:
             logger.info(
                 "approval.bypass agent=%s run=%s user=%s tools=%s",
-                agent.id,
+                agent_id,
                 getattr(run_response, "run_id", None),
                 user_id,
                 ",".join(cleared),
