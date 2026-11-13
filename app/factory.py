@@ -18,6 +18,7 @@ from agno.os.config import MCPConfig
 from agno.os.settings import AgnoAPISettings
 from agno.registry._reserved import _listed
 from agno.utils.log import (
+    log_warning,
     set_log_level_to_debug,
     set_log_level_to_error,
     set_log_level_to_info,
@@ -499,10 +500,12 @@ def create_agent_os(
             if not on
         ]
         if off:
-            logger.warning(
-                "Company is on with %s off: Routines fire only with "
-                "IXORA_SCHEDULER, and Tasks run only with IXORA_DURABLE_QUEUE.",
-                " and ".join(off),
+            # agno's logger, as the boot lines around it: app.factory has no
+            # handler (see _IXORA_LOGGERS), so its warning would print bare.
+            log_warning(
+                f"Company is on with {' and '.join(off)} off: Routines fire "
+                "only with IXORA_SCHEDULER, and Tasks run only with "
+                "IXORA_DURABLE_QUEUE."
             )
 
     # Token mode: agno's AuthMiddleware verifies the access JWTs ixora issues

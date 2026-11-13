@@ -114,6 +114,24 @@ def test_without_company_neither_is_served(
     assert followers == []
 
 
+def test_company_without_the_queue_warns_through_agnos_logger(
+    build: Callable[..., FastAPI],
+    followers: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """app.factory's logger has no handler, so the warning goes through
+    agno's, which prints its level like the boot lines around it."""
+    import app.factory as factory
+
+    warned: list[str] = []
+    monkeypatch.setattr(factory, "log_warning", warned.append)
+    build(**{**COMPANY, "durable_queue": False})
+    assert warned == [
+        "Company is on with IXORA_DURABLE_QUEUE off: Routines fire only with "
+        "IXORA_SCHEDULER, and Tasks run only with IXORA_DURABLE_QUEUE."
+    ]
+
+
 def test_the_multi_main_instance_has_no_company(
     build: Callable[..., FastAPI], followers: list[Any]
 ) -> None:
