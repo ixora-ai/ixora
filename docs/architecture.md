@@ -66,7 +66,7 @@ MapepireBackend            in-process, to the IBM i on port 8076
 ```
 
 - Tool YAML defines toolsets by domain (for example `performance`, `job_management`). An agent is granted the toolsets it needs; the names set the toolkit's scope.
-- YAML tools are not registered one by one. The agent reaches them through `list_toolsets` (when it has toolsets), `list_tools`, `describe_tool`, `run_tool` and `run_write_tool`. A run is refused until `describe_tool` has been called for that tool in the session.
+- YAML tools are not registered one by one. The agent reaches them through `list_toolsets`, `list_tools`, `describe_tool`, `run_tool` and `run_write_tool`. A run is refused until `describe_tool` has been called for that tool in the session.
 - `enabled: false` hides a tool. Parameter constraints (`enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, `itemType`) are enforced before the statement is sent; arrays expand to `IN (?, ?, ?)`. A `sensitive: true` parameter's value is masked in what the process stores and logs once the tool runs ([Redaction](#redaction)).
 - In an agent manifest, a tool may name the profile slot it runs under (`profile:`).
 - Every agent also gets the toolkit's fixed surface: `validate_and_run_sql`, `validate_sql`, `run_cl`, `discover_services`, `list_schemas`, `list_tables`, `list_columns`, `list_related` and `describe`. `run_sql` exists but is not registered: the model's SQL entry point is the validated, confirmation-gated `validate_and_run_sql`.

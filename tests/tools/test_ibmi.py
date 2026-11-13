@@ -418,10 +418,15 @@ def test_list_toolsets_returns_metadata_for_every_known_toolset() -> None:
     assert returned == list(names)
 
 
-def test_list_toolsets_not_registered_when_no_toolsets() -> None:
+def test_list_toolsets_registered_without_toolsets() -> None:
+    """Every instance carries the same functions, so the registry holds one
+    ``ibmi`` toolkit (see ``tests/registry/test_rehydrate.py``)."""
     tk = IBMiToolkit()  # yaml tools enabled, but no toolsets
 
-    assert "list_toolsets" not in tk.functions
+    assert "list_toolsets" in tk.functions
+    env = tk.list_toolsets()
+    assert env["ok"] is True
+    assert env["data"]["toolsets"]
 
 
 def test_list_toolsets_not_registered_when_yaml_tools_disabled() -> None:
@@ -1111,13 +1116,12 @@ def test_run_cl_remains_confirmation_gated(toolkit: IBMiToolkit) -> None:
     assert getattr(fn, "requires_confirmation", False) is True
 
 
-def test_registered_surface_is_exactly_the_thirteen_methods(
+def test_registered_surface_is_exactly_the_fourteen_methods(
     toolkit: IBMiToolkit,
 ) -> None:
     """Characterization: a default IBMiToolkit registers exactly these names.
 
-    Locks the agent-visible surface (run_sql is intentionally absent;
-    list_toolsets only registers when toolsets are scoped).
+    Locks the agent-visible surface (run_sql is intentionally absent).
     """
     expected = {
         "run_cl",
@@ -1133,6 +1137,7 @@ def test_registered_surface_is_exactly_the_thirteen_methods(
         "run_tool",
         "run_write_tool",
         "list_tools",
+        "list_toolsets",
     }
     assert set(toolkit.functions) == expected
 
@@ -1161,10 +1166,11 @@ def test_registered_surface_is_exactly_the_thirteen_methods(
     assert "table" in list_columns_props
 
 
-def test_scoped_surface_adds_list_toolsets(scoped_toolkit: IBMiToolkit) -> None:
-    """A scoped toolkit registers list_toolsets — fourteen names total."""
-    assert "list_toolsets" in scoped_toolkit.functions
-    assert len(scoped_toolkit.functions) == 14
+def test_scoped_surface_matches_the_default_surface(
+    scoped_toolkit: IBMiToolkit, toolkit: IBMiToolkit
+) -> None:
+    """Scoping changes what the tools reach, not which tools register."""
+    assert set(scoped_toolkit.functions) == set(toolkit.functions)
 
 
 # ---------------------------------------------------------------------

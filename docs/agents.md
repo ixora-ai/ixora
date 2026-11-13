@@ -128,7 +128,7 @@ How to write a mission: [writing-agent-instructions.md](writing-agent-instructio
 
 ## IBM i tools
 
-`ixora_tools([...toolsets])` builds an `IBMiToolkit` (`agents/tools/ibmi/`) scoped to the named toolsets. The toolkit registers a fixed set of functions, however many toolsets it is given (`list_toolsets` only when it is scoped to toolsets):
+`ixora_tools([...toolsets])` builds an `IBMiToolkit` (`agents/tools/ibmi/`) scoped to the named toolsets. The toolkit registers a fixed set of functions, however many toolsets it is given:
 
 - SQL and CL: `validate_sql`, `validate_and_run_sql`, `run_cl`, `discover_services`
 - Schema: `list_schemas`, `list_tables`, `list_columns`, `list_related`, `describe`

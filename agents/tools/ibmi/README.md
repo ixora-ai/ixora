@@ -41,7 +41,7 @@ All methods register as Agno functions. `validate_and_run_sql`, `run_cl`, and `r
 | `describe_tool(tool_name)` | Local: reads the tool's parameter schema from `toolsets.json` |
 | `run_tool(tool_name, parameters="")` | The YAML tool's `statement`, parameters validated against its `parameters` spec and bound as `?` markers. Refuses tools declared `security.readOnly: false`. |
 | `run_write_tool(tool_name, parameters="")` | The same, for `security.readOnly: false` tools only. Confirmation-gated. |
-| `list_toolsets()` | Local. Registered only when the toolkit is constructed with `toolsets=`. |
+| `list_toolsets()` | Local. Lists the toolsets in scope, or every toolset for an unscoped toolkit. |
 
 `run_sql(statement)` exists on the class for internal callers and tests but is not registered. The model-facing SQL entry is `validate_and_run_sql`, so the model cannot skip confirmation.
 

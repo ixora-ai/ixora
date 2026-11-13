@@ -178,3 +178,31 @@ def test_every_registry_build_shares_one_machine() -> None:
     first = create_registry().get_learning(LEARNING_MACHINE_NAME)
     second = create_registry().get_learning(LEARNING_MACHINE_NAME)
     assert first is second is get_learning()
+
+
+def test_the_registry_holds_one_ibmi_toolkit(registry: Any) -> None:
+    """AgentOS folds the code agents' toolkits into the registry it was given.
+    They dedupe against the declared one, so Platform Builder's StudioTools
+    resolves ``ibmi`` (and a function in it) to a single entry rather than
+    refusing the name as ambiguous."""
+    from types import SimpleNamespace
+
+    from agno.os.utils import collect_components_from_agent
+    from agno.tools.studio import StudioTools
+
+    from agents.utils.toolsets import ixora_tools
+
+    [declared] = [t for t in registry.tools if getattr(t, "name", None) == "ibmi"]
+    for tools in (
+        [ixora_tools(["system_health", "db_utility"], cl_read_only=False)],
+        [IBMiToolkit()],
+    ):
+        collect_components_from_agent(Agent(tools=tools), registry, set())
+
+    named = [t for t in registry.tools if getattr(t, "name", None) == IBMI_TOOLKIT_NAME]
+    assert named == [declared]
+    assert declared.cl_read_only is True  # the code agents' CL gate stays theirs
+    builder = SimpleNamespace(registry=registry)
+    assert StudioTools._find_tool(builder, "ibmi") is declared  # type: ignore[arg-type]
+    found = StudioTools._find_tool(builder, "list_schemas")  # type: ignore[arg-type]
+    assert found is declared.functions["list_schemas"]
