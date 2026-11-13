@@ -5,8 +5,10 @@ both take, and that Postgres drops with the session that holds it."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+import contextvars
+from collections.abc import Coroutine, Iterator
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -42,6 +44,12 @@ async def _claim(
     return claim
 
 
+async def _as_another_request[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Run ``coro`` as its own request: a claim is re-entrant within the task
+    that holds it, so a competing continue starts with no claims held."""
+    return await asyncio.create_task(coro, context=contextvars.Context())
+
+
 def test_two_processes_cannot_both_claim_a_run(
     engines: tuple[Engine, Engine], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -51,7 +59,7 @@ def test_two_processes_cannot_both_claim_a_run(
     async def scenario() -> None:
         held = await _claim(monkeypatch, first, run_id)
         with pytest.raises(RunClaimed):
-            await _claim(monkeypatch, second, run_id)
+            await _as_another_request(_claim(monkeypatch, second, run_id))
         # Another run is claimed independently.
         await (await _claim(monkeypatch, second, other_run)).release()
         await held.release()
@@ -99,7 +107,7 @@ def test_a_claim_ends_with_the_session_that_holds_it(
             killer.commit()
         for _ in range(50):
             try:
-                claim = await _claim(monkeypatch, second, run_id)
+                claim = await _as_another_request(_claim(monkeypatch, second, run_id))
             except RunClaimed:
                 await asyncio.sleep(0.05)
                 continue
