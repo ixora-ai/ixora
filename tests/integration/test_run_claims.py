@@ -5,6 +5,7 @@ both take, and that Postgres drops with the session that holds it."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import Iterator
 from types import SimpleNamespace
 from uuid import uuid4
@@ -51,7 +52,11 @@ def test_two_processes_cannot_both_claim_a_run(
     async def scenario() -> None:
         held = await _claim(monkeypatch, first, run_id)
         with pytest.raises(RunClaimed):
-            await _claim(monkeypatch, second, run_id)
+            # In a context of its own: a claim in the holder's context is the
+            # held one.
+            await asyncio.create_task(
+                _claim(monkeypatch, second, run_id), context=contextvars.Context()
+            )
         # Another run is claimed independently.
         await (await _claim(monkeypatch, second, other_run)).release()
         await held.release()
