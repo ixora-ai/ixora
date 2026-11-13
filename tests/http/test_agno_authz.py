@@ -375,6 +375,25 @@ def test_an_a2a_method_needs_its_scope_on_the_agent(
             assert response.json()["detail"] == f"Access denied to {action} this agent"
 
 
+def test_a_v1_a2a_method_needs_the_version_header(
+    a2a: TestClient, callers: Callers
+) -> None:
+    """docs/federation.md: a request without ``A2A-Version`` is v0.3, so a v1
+    method name needs ``A2A-Version: 1.0``."""
+    headers = _as(callers, MEMBER)
+    body = _rpc("GetTask", {"id": "missing"})
+
+    bare = a2a.post(f"/a2a/agents/{ORDERS}", json=body, headers=headers)
+    versioned = a2a.post(
+        f"/a2a/agents/{ORDERS}", json=body, headers={**headers, "A2A-Version": "1.0"}
+    )
+
+    assert bare.status_code == 200
+    assert bare.json()["error"]["code"] == -32009  # version not supported
+    assert versioned.status_code == 200
+    assert versioned.json()["error"]["code"] == -32001  # no such task
+
+
 def test_a2a_still_needs_a_credential(a2a: TestClient) -> None:
     assert a2a.post(f"/a2a/agents/{ORDERS}", json=_SEND).status_code == 401
 

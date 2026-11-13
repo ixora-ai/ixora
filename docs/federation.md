@@ -83,6 +83,8 @@ The routes, for agents (and the same under `/a2a/teams/{id}` and `/a2a/workflows
 - `GET /a2a/agents/{id}/.well-known/agent-card.json`: agent card
 - `POST /a2a/agents/{id}`: the A2A JSON-RPC endpoint. Every A2A method goes here: `SendMessage`, `SendStreamingMessage`, `GetTask`, `CancelTask` and the rest, plus the v0.3 names (`message/send`, `tasks/get`, ...).
 
+A request without an `A2A-Version` header is treated as A2A v0.3. A raw JSON-RPC caller that uses the v1 method names must send `A2A-Version: 1.0`; without it, the call returns HTTP 200 with JSON-RPC error `-32009` (`VERSION_NOT_SUPPORTED`). The v0.3 names work without the header. The a2a-sdk client sends the header itself.
+
 Under `IXORA_AUTH=token` every A2A call needs a credential. agno checks the scope inside the route, per A2A method, on the agent, team or workflow the route names:
 
 - `agents:run`, `teams:run` or `workflows:run` to send a message, cancel a task, or call any other method that is not a read;
