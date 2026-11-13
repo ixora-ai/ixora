@@ -153,6 +153,22 @@ class ConnectionOwnerDisabled(UnboundProfile):
         )
 
 
+class SubmitterInactive(Exception):
+    """A queued run's submitter was disabled, or their service account revoked
+    or expired, after it was submitted: the run no longer acts for anyone, so
+    it reveals no password or header, as a request with that credential would
+    be refused."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(
+            f"This run was submitted by {name}, who is no longer active "
+            "(disabled, or a revoked or expired service account), so it "
+            "reveals no connection password or toolkit header "
+            "(submitter_inactive)."
+        )
+
+
 class ShadowedAgent(Exception):
     """A stored component uses the id of a code-defined agent or team."""
 
@@ -259,8 +275,10 @@ def _out_of_request() -> tuple[bool, Principal | None]:
     """Outside any request (agno's durable queue worker, and every run
     nested in a queued run, which inherit agno's authority): whether agno's
     authority says nobody started the run (a schedule fired it, or it runs a
-    Company Task or Routine), and the principal it was submitted by, if any
-    and still active. ``local`` under ``IXORA_AUTH=none``."""
+    Company Task or Routine), and the principal it was submitted by, if any.
+    ``local`` under ``IXORA_AUTH=none``.
+
+    Raises :class:`SubmitterInactive` when the submitter is no longer active."""
     from agno.run.authorization import current_authorization
 
     authority = current_authorization()
@@ -269,13 +287,21 @@ def _out_of_request() -> tuple[bool, Principal | None]:
     if settings.auth.mode == "none":
         return False, LOCAL_PRINCIPAL
     name = None if authority is None else authority.context.principal_id
-    return False, (_submitter(name) if name else None)
+    if not name:
+        return False, None
+    submitter = _submitter(name)
+    if submitter is None:
+        raise SubmitterInactive(name)
+    return False, submitter
 
 
 def acting_principal() -> Principal | None:
     """Who a password or header reveal for a tool call is audited to: the
     request's principal, else the one who submitted the queued run the call
-    runs in (``None`` for a schedule's, a Company Task's or Routine's)."""
+    runs in (``None`` for a schedule's, a Company Task's or Routine's).
+
+    Raises :class:`SubmitterInactive` for a queued run whose submitter is no
+    longer active: the reveal is refused, not audited to no one."""
     principal = current_principal.get()
     if principal is not None:
         return principal

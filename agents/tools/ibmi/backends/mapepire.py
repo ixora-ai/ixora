@@ -59,7 +59,13 @@ from mapepire import (
     get_pool,
 )
 from runtime.bindings import Via
-from runtime.resolve import NoProfile, ShadowedAgent, UnboundProfile, resolve_target
+from runtime.resolve import (
+    NoProfile,
+    ShadowedAgent,
+    SubmitterInactive,
+    UnboundProfile,
+    resolve_target,
+)
 from vault.errors import VaultError
 
 from ..envelope import (
@@ -598,7 +604,7 @@ class MapepireBackend(IBMiBackend):
             return _error_envelope(
                 label, RUNTIME_PROFILE_UNBOUND, str(exc), source=Source.RUNTIME
             )
-        except (ConnectionsError, VaultError) as exc:
+        except (ConnectionsError, VaultError, SubmitterInactive) as exc:
             return _error_envelope(
                 label, RUNTIME_CONNECTION_UNAVAILABLE, str(exc), source=Source.RUNTIME
             )

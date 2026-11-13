@@ -32,6 +32,7 @@ from runtime.resolve import (
     NoProfile,
     ShadowedAgent,
     UnboundProfile,
+    SubmitterInactive,
     acting_principal,
     resolve_target,
     run_caller,
@@ -438,8 +439,12 @@ def test_a_queued_run_is_its_submitters(monkeypatch: pytest.MonkeyPatch) -> None
         assert acting_principal() == ADAM
     active.clear()  # adam was disabled since
     with _queued(_saved("adam")):
-        assert run_caller("adam") is None
-        assert acting_principal() is None
+        # Nothing is revealed for a run that acts for no one any more, and
+        # nothing is audited to no one.
+        with pytest.raises(SubmitterInactive, match="adam, who is no longer active"):
+            run_caller("adam")
+        with pytest.raises(SubmitterInactive):
+            acting_principal()
     with _queued(None):
         assert run_caller("adam") is None
 
