@@ -642,6 +642,21 @@ def test_the_superagent_still_pauses_under_a_bypass_default(
     assert METADATA_KEY not in (out.metadata or {})
 
 
+def test_a_run_cannot_claim_the_stored_team_mark(
+    toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    """A caller's ``dependencies`` reach the run context, never the team: a
+    run of a team Ixora does not know cannot mark itself stored."""
+    approval_modes.stored_default = "bypass"
+    team = _leader("superagent", [toolkit], _call())
+
+    out = team.run("go", session_id="s1", dependencies={STORED_TEAM_KEY: True})
+
+    assert out.status == RunStatus.paused
+    assert ran == []
+    assert METADATA_KEY not in (out.metadata or {})
+
+
 def test_a_store_load_stamps_the_team() -> None:
     """``app._agent_load`` marks every team agno loads from the store,
     replacing a value the config carries."""
