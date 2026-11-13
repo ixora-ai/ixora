@@ -123,8 +123,17 @@ _AGNO_LEVEL_SETTERS: dict[str, Callable[..., Any]] = {
 # loggers, and the root logger has no handler, so INFO records are dropped.
 # They include ``ibmi.explore`` (every explore request, refusals included),
 # ``ibmi.invoke`` (every IBM i tool call), the Mapepire jobs each pool opens
-# and closes, and ``auth``'s sign-ins, user changes and refusals.
-_IXORA_LOGGERS = ("connections", "agents.tools.ibmi", "mapepire", "auth")
+# and closes, ``auth``'s sign-ins, user changes and refusals, and the
+# approval-mode audit: ``approval.bypass`` and ``approval.bypass.call`` from
+# ``app._approval_mode``, and the setting changes from ``runtime.approvals``.
+_IXORA_LOGGERS = (
+    "connections",
+    "agents.tools.ibmi",
+    "mapepire",
+    "auth",
+    "app._approval_mode",
+    "runtime.approvals",
+)
 # A LogRecord's own attributes; any other attribute came from ``extra=``.
 _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
     "message",

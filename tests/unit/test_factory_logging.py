@@ -23,7 +23,14 @@ def stream(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
 
 
 @pytest.mark.parametrize(
-    "name", ["connections.explore", "agents.tools.ibmi.toolkit", "mapepire.pool"]
+    "name",
+    [
+        "connections.explore",
+        "agents.tools.ibmi.toolkit",
+        "mapepire.pool",
+        "app._approval_mode",
+        "runtime.approvals",
+    ],
 )
 def test_ixora_info_lines_are_printed_once_with_their_fields(
     stream: io.StringIO, name: str
