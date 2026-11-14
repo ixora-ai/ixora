@@ -11,6 +11,9 @@ Company tables in SQLite.
   every Product.
 - Loading: a manifest agent gets the toolkit unless its manifest says
   ``company: false`` or Company is off; a Studio agent never does.
+- Boot: each pack agent gets one toolkit while Company is on, and none while
+  it is off; team leaders, ``ibmi-team``'s members (copies of the pack
+  agents) and the agents agno builds get none.
 - End to end: a member's chat with an agent that carries the toolkit proposes
   a Backlog Task owned by the member.
 """
@@ -33,18 +36,19 @@ from agno.os.authz import Authorization
 from agno.os.authz.provider import AuthorizationContext
 from agno.os.authz.scope_provider import ScopeAuthorizationProvider
 from agno.run.authorization import RunAuthorization
+from agno.team import Team
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app._agent_load as agent_load
 import app.company_tools as company_tools
-from app.company_tools import TOOL_NAMES, IxoraCompanyTools
+from app.company_tools import TOOL_NAMES, IxoraCompanyTools, add_company_tools
 from app.manifest import Bundle, compile_bundle
 from auth.roles import TEMPLATES, role_slug
 from config import settings
 from tests.fixtures.manifests import stub_platform
 from tests.http.conftest import Callers
-from tests.http.test_company import ADMIN, COMPANY, MEMBER, _Scripted
+from tests.http.test_company import ADMIN, COMPANY, MEMBER, _os, _Scripted
 
 WRITE = [
     "products:read",
@@ -313,6 +317,62 @@ def test_a_failing_toolkit_never_breaks_the_load(
 
     monkeypatch.setattr(company_tools, "get_postgres_db", _broken)
     assert _company(load()) == []
+
+
+# --------------------------------------------------------------------------
+# Pack agents at boot
+# --------------------------------------------------------------------------
+
+
+def _pack(agent_id: str) -> Agent:
+    return Agent(id=agent_id, name=agent_id, tools=[])
+
+
+def test_each_pack_agent_gets_one_toolkit_while_company_is_on(
+    build: Callable[..., FastAPI], db: SqliteDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pack agents get one toolkit each, also after a second boot; the
+    team leader, its members and the agents agno builds get none."""
+    import runtime.models as models_mod
+
+    monkeypatch.setattr(models_mod, "_followers", [])
+    agents = [_pack("ibmi-agent"), _pack("ibmi-sysadmin-agent")]
+    member = _pack("ibmi-team-member")
+    team = Team(id="ibmi-team", name="ibmi-team", members=[member], tools=[])
+    build(agents=agents, teams=[team], **COMPANY)
+    agent_os = _os(build(agents=agents, teams=[team], **COMPANY))
+
+    assert [len(_company(agent)) for agent in agents] == [1, 1]
+    assert _company(member) == []
+    assert not any(isinstance(t, IxoraCompanyTools) for t in team.tools or [])
+    mini_agent = agent_os._mini_agent
+    manager = agent_os._manager
+    assert mini_agent is not None and _company(mini_agent) == []
+    assert manager is not None and _company(manager.builder) == []
+    assert not any(isinstance(t, IxoraCompanyTools) for t in manager.team.tools or [])
+
+
+def test_no_pack_agent_gets_the_toolkit_while_company_is_off(
+    build: Callable[..., FastAPI], db: SqliteDb
+) -> None:
+    agent = _pack("ibmi-agent")
+    build(agents=[agent])
+    assert _company(agent) == []
+
+
+def test_an_agent_without_a_tool_list(db: SqliteDb) -> None:
+    """No tools: the toolkit becomes its list. A callable tool factory is
+    left as it is."""
+    bare = Agent(id="bare", name="bare")
+
+    def factory() -> list[Any]:
+        return []
+
+    built = Agent(id="built", name="built", tools=factory)  # type: ignore[arg-type]
+    add_company_tools([bare, built])
+
+    assert len(_company(bare)) == 1
+    assert built.tools is factory
 
 
 # --------------------------------------------------------------------------
