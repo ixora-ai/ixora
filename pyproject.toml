@@ -13,7 +13,7 @@ dependencies = [
   # NOTE: do NOT add `agno-infra` — it ships an empty `agno/__init__.py` that
   # clobbers agno's real one (dropping `agno.__version__`) and breaks imports.
   # Its `agno.{aws,cli,docker,infra,...}` deploy tooling is unused here.
-  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a]>=3.2.0,<4",
+  "agno[os,mcp,postgres,pgvector,anthropic,openai,google,ollama,a2a]>=3.2.1,<4",
   # API
   "fastapi[standard]",
   # Models
