@@ -12,7 +12,7 @@ Start here if you deploy, operate or contribute to an Ixora v1 instance. This pa
 
 - **Principal**: a person, stored in `ixora.principals`, with one role. Under `IXORA_AUTH=none` every request runs as the built-in admin `local` (a scheduled run as `__scheduler__`).
 - **Role**: a named list of allow-only scopes, held with each person's assignment in agno's role store (`ai.agno_authz_*`). `admin` (locked) and `member` (the default for invites) ship with the platform; an admin creates others. An edit applies on the next request.
-- **Sign-in key** (`ixp_…`): a long-lived credential a person gets from `POST /auth/login` and exchanges for access JWTs. The CLI stack's `admin` also has a `bootstrap` key with no expiry, registered at boot from `IXORA_ADMIN_TOKEN_SHA256`. Stored as SHA-256 in `ixora.sign_in_keys`.
+- **Sign-in key** (`ixp_…`): a long-lived credential a person gets from `POST /auth/login` and exchanges for access JWTs. When `IXORA_ADMIN_TOKEN_SHA256` is set, `admin` also has a `bootstrap` key with no expiry, registered at boot from it. Stored as SHA-256 in `ixora.sign_in_keys`.
 - **One-time code** (`ixc_…`): an invite, a reset or a browser login link. Redeemed at `POST /auth/login`.
 - **Access JWT**: a 15-minute HS256 token, issued by `POST /auth/login` and by `POST /auth/token` in exchange for a sign-in key. It is the bearer on every other route.
 - **Service account token** (`agno_pat_…`): an agno machine identity a person mints with a role their own role covers. It runs as `sa:<name>` and acts for its owner on IBM i. Stored in `ai.agno_service_accounts`; its scopes follow its role and its owner's role.
@@ -88,7 +88,7 @@ Every check in steps 3 to 5, with its refusal: [authentication.md → Request li
 
 | `IXORA_AUTH` | Who the caller is | Which routes work | When to use |
 |---|---|---|---|
-| `token` (default) | The person behind the JWT, a service account's owner acting as `sa:<name>`, or a schedule's owner acting as `__scheduler__` | Public paths without a credential; every other route with a credential and the route's scopes (routes no policy covers: admins only) | Every deployment. The CLI's generated compose sets it explicitly, so `ixora stack config set` cannot turn it off. |
+| `token` (default) | The person behind the JWT, a service account's owner acting as `sa:<name>`, or a schedule's owner acting as `__scheduler__` | Public paths without a credential; every other route with a credential and the route's scopes (routes no policy covers: admins only) | Every deployment. The release compose file sets it explicitly, so `.env` cannot turn it off. |
 | `none` | The built-in admin `local` (a scheduled run: `__scheduler__`) | All routes, except the credential routes, which answer `409 auth_disabled` ([list](authentication.md#ixora_authnone)) | Local development only |
 
 ## Map of this folder
@@ -108,7 +108,7 @@ Every check in steps 3 to 5, with its refusal: [authentication.md → Request li
 - [docs/agent-runtime/README.md](../agent-runtime/README.md): the runtime model, connection resolution, exploration, runs and schedules, and the command table.
 - [docs/agent-runtime/vault.md](../agent-runtime/vault.md): vault internals, encryption format and threat model.
 - [docs/agent-runtime/DECISIONS.md](../agent-runtime/DECISIONS.md): why each rule exists.
-- [docs/config.md](../config.md): environment variables (Authentication, Vault, IBM i (Mapepire), ixora CLI stacks).
+- [docs/config.md](../config.md): environment variables (Authentication, Vault, IBM i (Mapepire), Release compose).
 - [docs/docker-guide.md](../docker-guide.md#auth): first-admin walkthrough for the repo's compose stack.
 - [docs/instances.md](../instances.md#auth-and-shared-state): auth under `app.multi_main`.
 - [docs/architecture.md](../architecture.md#authentication): middleware order and calling the HTTP API.

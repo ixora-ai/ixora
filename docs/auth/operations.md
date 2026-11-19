@@ -6,20 +6,12 @@ Every `/auth/users*` route needs an admin: members hold no `users:*` scope. Role
 
 ## Get the first admin
 
-### On a stack installed by the ixora CLI
+### Invite the first admin
 
-1. Run `ixora stack install` or `ixora stack start`. Before it writes the compose file, the CLI generates a bootstrap sign-in key (`ixp_…`) into `~/.ixora/.env` as `SYSTEM_<ID>_AGENTOS_KEY`, unless that key already holds a well-formed one. Under `IXORA_DB_ISOLATION=shared` it copies a well-formed key another stack instance already holds instead of generating one. The container gets only the key's SHA-256, as `IXORA_ADMIN_TOKEN_SHA256`.
-2. At boot the API creates the principal `admin` (role `admin`) if it is missing and registers the hash as a `bootstrap` sign-in key with no expiry.
-3. Confirm with `ixora whoami`. It shows `admin`, role `admin`, signed in with the bootstrap key.
-
-The stack's `admin` has no password. The CLI exchanges the bootstrap key for access tokens.
-
-### On the repo compose stack or any other host
-
-1. Invite the first admin inside the API container. The one-time code (`ixc_…`) goes to stdout:
+1. Invite the first admin inside the API container. The one-time code (`ixc_…`) goes to stdout. The service is `api` in the release compose file and `agentos-api` in the repo's:
 
    ```bash
-   docker compose exec agentos-api python -m auth invite admin --role admin
+   docker compose exec api python -m auth invite admin --role admin
    ```
 
    `--role` is required and names an existing role (`admin`, `member`, or one an admin created). `--expires-in-hours` takes 1 to 720 and defaults to 72.
@@ -45,7 +37,7 @@ In token mode, the boot logs a warning when no enabled admin (other than `local`
 
 - It registers the hash only if no sign-in key has it. A revoked bootstrap key stays revoked across restarts.
 - It revokes every other bootstrap key of `admin`.
-- If the hash names a `cli` or `browser` key, it logs a warning and changes nothing. This happens after `ixora login` on a stack instance, which stores the new key where the bootstrap key was.
+- If the hash names a `cli` or `browser` key, it logs a warning and changes nothing. This happens after `ixora login` replaced the bootstrap key with a new one while the variable still names it.
 - When it registers a new hash and `admin` is not an enabled admin, it raises and the boot stops.
 
 `IXORA_ADMIN_TOKEN_SHA256` must be 64 hex characters. The value is trimmed and lower-cased before it is checked, and an empty value counts as unset. See [config.md → Authentication](../config.md#authentication).
@@ -328,7 +320,7 @@ Refusals:
 | `404 user_not_found` | No such user |
 | `409 cannot_remove_self` | You named yourself |
 | `409 last_admin` | The user is the last active admin |
-| `409 bootstrap_admin` | The user is `admin` while `IXORA_ADMIN_TOKEN_SHA256` is set. Unset it and restart first. On a CLI stack it is always set. |
+| `409 bootstrap_admin` | The user is `admin` while `IXORA_ADMIN_TOKEN_SHA256` is set. Unset it and restart first. |
 | `503 vault_unavailable`, `409 credential_unreadable` | A reassigned instance toolkit's header values could not be sealed again. A dry run seals nothing, so only the real removal returns these |
 
 After the removal commits, the API evicts the removed service-account tokens from the verifier cache, retires the Mapepire pools of the removed connections and clears the skills cache. A failure here is logged, not returned. A run already in flight for the user can still write its session after the removal.
@@ -365,19 +357,13 @@ docker compose exec agentos-api python -m auth invite admin --role admin
 
 For an existing user it sets the role, clears the disabled state, and prints an invite code (never signed in) or a reset code on stdout. Earlier unused invite and reset codes stop working. Redeem it with `ixora login --invite <code>` or `ixora instances add … --invite <code>`. Container access already implies control of the database and the vault key, so this needs no other credential.
 
-On a CLI stack, the bootstrap key is the admin's way in:
-
-- After `ixora logout` removed the key from `.env`, `ixora stack restart` generates a new one and the boot registers it.
-- A revoked bootstrap key stays revoked across restarts. To replace one that is still in `.env`, run `ixora logout`, then `ixora stack restart`.
-- If `admin` was disabled or demoted, run `python -m auth invite admin --role admin` in the container first. Otherwise the boot that registers the new key stops.
-
 ## Rotate the vault key
 
 The procedure is in [vault.md → Rotating the key](vault.md#rotating-the-key).
 
 ## Local development without auth
 
-Set `IXORA_AUTH=none` in the repo's `.env` and restart `agentos-api`. Every request then runs as the built-in admin `local`, with no credential. Use it on the repo compose stack only. CLI stacks set `IXORA_AUTH: token` in the generated compose file, and `ixora stack config set` cannot override it.
+Set `IXORA_AUTH=none` in the repo's `.env` and restart `agentos-api`. Every request then runs as the built-in admin `local`, with no credential. Use it on the repo compose stack only. The release compose file sets `IXORA_AUTH: token`, and `.env` cannot override it.
 
 What stops working, with `409 auth_disabled`:
 

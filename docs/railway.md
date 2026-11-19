@@ -1,6 +1,6 @@
 # Railway (internal test deployment)
 
-> **Internal testing only.** Railway is not a supported way to deploy Ixora. Users deploy with Docker or Podman through `ixora stack` ([docker-guide.md](docker-guide.md)). Keep Railway out of platform deploy code and user docs.
+> **Internal testing only.** Railway is not a supported way to deploy Ixora. Users deploy with Docker or Podman from the release compose file ([config.md → Release compose](config.md#release-compose)). Keep Railway out of platform deploy code and user docs.
 
 This page covers deploying the API and its Postgres to Railway, and switching on auto-deploy from `main`. Day-to-day operations (redeploy, logs, troubleshooting) are also in the `ixora-railway` skill (`.agents/skills/ixora-railway/`).
 
@@ -63,7 +63,7 @@ A link is per directory: a worktree can point at `v1` while the main checkout st
 
    Re-running it is safe, and it is how to push `.env.railway` changes: it keeps Postgres, the volumes and the domain, re-applies the API's variables, and redeploys.
 
-5. Create the first admin with a bootstrap sign-in key, as `ixora stack` does. Generate the key locally, give the API only its SHA-256 (setting the variable redeploys), and sign in with the key once the deployment succeeds. At boot the API creates the principal `admin` for that hash ([auth/README.md](../auth/README.md)).
+5. Create the first admin with a bootstrap sign-in key. Generate the key locally, give the API only its SHA-256 (setting the variable redeploys), and sign in with the key once the deployment succeeds. At boot the API creates the principal `admin` for that hash ([auth/README.md](../auth/README.md)).
 
    ```bash
    KEY=$(uv run python -c 'from auth.principals import generate_token; print(generate_token())')
@@ -178,4 +178,4 @@ Check the service's source before assuming a merge deployed: the trigger can be 
 |---|---|
 | `scripts/railway_up.sh` | Deploy Postgres and the API into the linked environment; re-run to update |
 | `example.env.railway` | Template for `.env.railway` |
-| `Dockerfile`, `scripts/entrypoint.sh` | The release image and its entrypoint, shared with `ixora stack` |
+| `Dockerfile`, `scripts/entrypoint.sh` | The release image and its entrypoint, shared with the release compose file |

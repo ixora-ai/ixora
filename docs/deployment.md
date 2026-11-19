@@ -45,8 +45,6 @@ packs: all
     - ibmi-core
   ```
 
-A stack installed by the ixora CLI keeps a per-instance selection in `~/.ixora/profiles/<id>.yaml` (`ixora stack packs`). The CLI mounts it at `app/config/deployments/_user/<id>.yaml` and sets `IAASSIST_DEPLOYMENT_CONFIG` to it.
-
 ## Company OS and Ixora Assistant
 
 `app.main` serves agno 3.2's Company OS and Ixora Assistant when `IXORA_COMPANY` is on (the default). `app/company.py` builds both:

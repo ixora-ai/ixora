@@ -117,7 +117,7 @@ Redaction is a safety net, not a guarantee: a password in free text, with no syn
 
 Migrated metadata tables are stamped in `ai.agno_schema_versions`, and steps 3 to 7 read the catalog first and run DDL only for what is missing, so the call runs no DDL on a migrated database. A failed migration stays unstamped and re-runs on the next boot. Exceptions stop the boot rather than serve 500s behind a green `/health`.
 
-The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider, and about each stored component, live or archived, whose id agno reserves for its managers) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`), resync role-bound service accounts, and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database (`IXORA_DB_ISOLATION=shared`) boot one at a time.
+The full boot order is: export instance secrets → migrate → check the vault key file (then warn when there is no `openai` model provider, and about each stored component, live or archived, whose id agno reserves for its managers) → bring the shipped roles into agno's role store (`auth.roles.reconcile_templates`), resync role-bound service accounts, and register the bootstrap admin → seed `.skills/` into the skills store → build the app. `app.main` and `app.multi_main` run the middle four steps through `app/_boot.py`, under a Postgres advisory lock, so API containers that share one database boot one at a time.
 
 agno 3.2 reserves the ids of its built-in managers even with the managers off (`superagent`, `platform-builder`, `miniagent`, and the former `*-internal` ids): a stored component under one no longer loads, runs or lists. The boot warning names each one. Re-create it under another id and move its sessions, then remove the row for good: `DELETE /components/{id}` only archives it, and agno refuses to enable its managers while even an archived row holds the id. In the API container:
 
@@ -176,7 +176,7 @@ oc exec deploy/<api-deployment> -- python -m db.migrate --check
 - **`IXORA_AUTH=token`** (default). People sign in with a password or a one-time code and receive a sign-in key (`ixp_…`). They exchange it at `POST /auth/token` for a 15-minute HS256 access JWT. Machines use agno service-account tokens (`agno_pat_…`), minted by a person and acting for that person on IBM i. agno's `Authorization` object verifies both, with signing keys derived from the vault keyring, and enforces agno's route scopes with user isolation on: on the token's scopes for an admin or a service account, and on the person's role, in agno's role store, for everyone else ([auth/authentication.md → Roles](auth/authentication.md#roles)).
 - **`IXORA_AUTH=none`** (local development only: `RUNTIME_ENV=dev`, and requests from this machine only). Every request runs as the built-in admin `local`.
 
-The first admin: a stack installed by the ixora CLI registers the admin's bootstrap sign-in key by its SHA-256 (`IXORA_ADMIN_TOKEN_SHA256`). Anywhere else, run `python -m auth invite <name> --role admin` in the API container.
+The first admin: run `python -m auth invite <name> --role admin` in the API container and redeem the code with `ixora instances add … --invite`. Alternatively, set `IXORA_ADMIN_TOKEN_SHA256` to the SHA-256 of a sign-in key you generate; the boot registers it for principal `admin`.
 
 Middleware, outermost first:
 
@@ -207,7 +207,7 @@ The full request lifecycle, from sign-in to the IBM i job, is in [docs/auth/READ
 
 ### Calling the HTTP API
 
-- **Base URL.** `http://localhost:8000` for the repo's compose stack. A stack installed by the ixora CLI publishes its first instance on `http://localhost:18000`. Under `app.multi_main`, prefix the instance's mount path (for example `/full`).
+- **Base URL.** `http://localhost:8000` for the repo's compose stack and the release compose file (unless `IXORA_API_PORT` changes it). Under `app.multi_main`, prefix the instance's mount path (for example `/full`).
 - **Credential.** Send `Authorization: Bearer <token>`, where the token is an access JWT or a service-account token (`agno_pat_…`). To get a JWT, `POST /auth/token` with `Authorization: Bearer <ixp_ sign-in key>`.
 - **Schema.** `GET /openapi.json` (public), or `ixora docs`.
 

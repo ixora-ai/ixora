@@ -5,7 +5,7 @@ Ixora has two built ways to work across several IBM i systems or AgentOS instanc
 | Approach | What it gives you | Status |
 |---|---|---|
 | [Connections on one instance](#several-systems-on-one-instance) | One AgentOS reaches several IBM i systems through stored connections | Built |
-| [Several stack instances](#several-stack-instances) | Separate AgentOS instances on one host, each with its own data, users, and connections | Built |
+| [Several instances on one host](#several-instances-on-one-host) | Separate AgentOS instances on one host, each with its own data, users, and connections | Built |
 | [A2A interface](#a2a-interface) | Inbound calls from other agent frameworks | Built, off by default |
 | [Fleet gateway](#fleet-gateway-not-built) | One endpoint in front of several instances | Not built |
 
@@ -27,52 +27,30 @@ A stored connection is one IBM i user profile on one system. An instance can hol
 
 Every IBM i tool call runs on the connection bound to the calling agent's slot, so two agents in one team can work on two systems. Without a binding, a call runs on the caller's default connection (`ixora connections default`) when the agent is built-in or the caller applied it. Scheduled runs use bindings only. The rules are in [agents/tools/ibmi/README.md](../agents/tools/ibmi/README.md#which-connection-a-call-runs-on) and [agent-runtime/](agent-runtime/).
 
-## Several stack instances
+## Several instances on one host
 
-`ixora stack install` creates one stack instance, `default`. `ixora stack add` adds another to the same stack. A stack instance is a separate API container; it is not one of the instances `app.multi_main` mounts in one process ([instances.md](instances.md)).
+Run the [release compose file](config.md#release-compose) once per instance. Give each its own folder (so its own `.env` and `DB_PASS`), its own compose project name and its own host ports:
 
 ```bash
-ixora stack add --id prod --name 'Production'
-ixora --instance prod connections add --host <ibmi-host> --user <USER>
+cd ~/ixora-prod
+docker compose -p ixora-prod up -d          # .env sets IXORA_API_PORT=8001, IXORA_DB_PORT=5433, IXORA_UI_PORT=3001
+ixora instances add --id prod --agentos-url http://127.0.0.1:8001 --invite
 ```
 
-Each stack instance gets:
-
-- its own API container, `api-<id>`, on the next API port: 18000, 18001, and so on;
-- its own database, `ai_<id>`, in the shared `agentos-db` container (set `IXORA_DB_ISOLATION=shared` for one shared `ai` database: the instances then share one Company and one durable run queue table, and each instance's queue worker claims only the background runs submitted to that instance);
-- its own `/data` volume (one shared volume under `IXORA_DB_ISOLATION=shared`);
-- its own vault key, `~/.ixora/secrets/<id>.vault.key` (one `shared.vault.key` under `IXORA_DB_ISOLATION=shared`);
-- its own bootstrap `admin` sign-in key, `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env` (mode 0600). The container sees only its SHA-256.
-
-A new instance has no IBM i connection until you add one. The CLI stores no IBM i credentials: each instance keeps its passwords in its own vault.
-
-| Command | Effect |
-|---|---|
-| `ixora stack list` | List stack instances (`ixora instances` lists every kind) |
-| `ixora stack remove <id>` | Remove a stack instance and regenerate the compose file; `ixora stack restart` applies it. The instance's database and vault key file are kept. |
-| `ixora stack packs select <id>` | Choose the packs an instance deploys (`~/.ixora/profiles/<id>.yaml`) |
-| `ixora stack restart` | Regenerate `~/.ixora/docker-compose.yml` and restart the stack |
-| `ixora --instance <id> ui` | Open the web UI (`http://localhost:13000`) signed in to that instance |
-
-`~/.ixora/ixora-systems.yaml` lists the instances: id, display name, and kind. It holds no secrets.
-
-Limits:
-
-- Ports are positional. An instance's port is `IXORA_API_PORT` (default 18000) plus its position among stack instances, so removing one shifts the ports of the ones after it. Do not hard-code these ports in a load balancer.
-- The `default` id belongs to the instance `ixora stack install` creates.
+Each instance then has its own containers, database volume, `/data` volume and vault key. It has no IBM i connection until you add one. The CLI stores no IBM i credentials: each instance keeps its passwords in its own vault.
 
 ### Component ids per instance
 
-The stack sets two variables on each `api-<id>` container, and code-defined agents, teams, and workflows add them to their id and name:
+Two optional variables, set in an instance's `.env`, are added by code-defined agents, teams, and workflows to their id and name:
 
 | Variable | Value | Effect |
 |---|---|---|
 | `IXORA_SYSTEM_ID` | The instance id | Appended to the component id: `ibmi-agent--prod` |
 | `IXORA_SYSTEM_NAME` | The instance display name | Appended to the display name: `IBM i Agent (Production)` |
 
-The helpers are `system_agent_id()` and `system_agent_name()` in `agents/config.py`. Without the variables (plain `docker compose`, the dev sandbox) components keep their base ids. Agents applied from a manifest keep the id their manifest names.
+The helpers are `system_agent_id()` and `system_agent_name()` in `agents/config.py`. Without the variables components keep their base ids. Agents applied from a manifest keep the id their manifest names.
 
-The `ibmi-core` pack ships `ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`, `ibmi-knowledge-agent`, and the team `ibmi-team`. On a default install their ids end in `--default`.
+The `ibmi-core` pack ships `ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-agent`, `ibmi-knowledge-agent`, and the team `ibmi-team`.
 
 ## A2A interface
 
@@ -101,4 +79,4 @@ A proposed gateway AgentOS would sit in front of several instances and offer:
 - each instance's agents behind `RemoteAgent` proxies, namespaced `{agent_id}--{system_id}`;
 - coordinator teams that fan a question out across instances and merge the answers.
 
-It would use Agno's `agentos` remote protocol, which keeps sessions, streaming, and knowledge filters; A2A drops them. None of this exists in the repo. For several systems today, use connections on one instance or several stack instances.
+It would use Agno's `agentos` remote protocol, which keeps sessions, streaming, and knowledge filters; A2A drops them. None of this exists in the repo. For several systems today, use connections on one instance or several instances on one host.

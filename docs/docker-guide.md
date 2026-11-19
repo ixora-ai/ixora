@@ -1,6 +1,6 @@
 # Docker guide
 
-Run the ixora stack from this repo with Docker or Podman. For a packaged install without a checkout, use `ixora stack install` instead.
+Run the ixora stack from this repo with Docker or Podman, building the images from source. To run released images without a checkout, use the release compose file instead ([config.md → Release compose](config.md#release-compose)).
 
 ## Prerequisites
 
@@ -369,7 +369,7 @@ An `unauthorized` or `denied` error on a `ghcr.io` pull means you need to log in
 echo "$GITHUB_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
 ```
 
-The `ghcr.io/ibmi-agi/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are private, so anonymous pulls are refused. With the `ixora` CLI, run `ixora stack register` with your registry token instead.
+The `ghcr.io/ibmi-agi/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are private, so anonymous pulls are refused.
 
 ## Quick reference
 

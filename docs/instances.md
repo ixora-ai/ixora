@@ -5,7 +5,7 @@
 - Entry point: `app/multi_main.py`
 - Configuration: `app/config/instances.yaml` (override with `IAASSIST_INSTANCES_CONFIG`)
 
-This is not the ixora CLI's "stack instance", which is a separate API container. See [config.md](config.md#ixora-cli-stacks).
+This is not a separate API container. To run several of those on one host, see [federation.md](federation.md#several-instances-on-one-host).
 
 ## Start it
 
