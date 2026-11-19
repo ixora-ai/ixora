@@ -1,0 +1,90 @@
+# =============================================================================
+# Ixora — release compose file
+# =============================================================================
+#
+# Runs one Ixora instance: Postgres, the API, and the web UI. Works with
+# `docker compose` and `podman compose`. Each release attaches this file with
+# its image tag filled in.
+#
+#   cp example.env .env           # then set DB_PASS
+#   docker compose up -d
+#   docker compose exec api python -m auth invite admin --role admin
+#   ixora instances add --id local --agentos-url http://127.0.0.1:8000 --invite
+#
+# Data lives in two volumes: `pgdata` (the database) and `ixora-data` (the
+# vault key the API generates on first boot, at /data/ixora-vault.key). Back
+# them up together: stored passwords and keys cannot be read without the key.
+#
+# Upgrade: replace this file with the next release's copy, then
+#   docker compose pull && docker compose up -d
+# Database migrations run when the API starts.
+#
+# =============================================================================
+
+name: ixora
+
+services:
+
+  db:
+    image: ${IXORA_DB_IMAGE:-docker.io/agnohq/pgvector:18}
+    restart: unless-stopped
+    # Loopback only: write access to the database is admin access.
+    ports:
+      - "127.0.0.1:${IXORA_DB_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${DB_USER:-ai}
+      POSTGRES_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
+      POSTGRES_DB: ${DB_DATABASE:-ai}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ai}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: ghcr.io/ibmi-agi/ixora-api:${IXORA_VERSION:-__IXORA_VERSION__}
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+    ports:
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_API_PORT:-8000}:8000"
+    # Every key in .env reaches the API, so any setting in docs/config.md
+    # can be added there.
+    env_file: .env
+    environment:
+      # Wiring for this file. These win over the same keys in .env.
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER:-ai}
+      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
+      DB_DATABASE: ${DB_DATABASE:-ai}
+      WAIT_FOR_DB: "true"
+      DATA_DIR: /data
+      RUNTIME_ENV: docker
+      IXORA_AUTH: token
+    volumes:
+      - ixora-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # The image has no curl.
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).getcode()==200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  ui:
+    image: ghcr.io/ibmi-agi/ixora-ui:${IXORA_VERSION:-__IXORA_VERSION__}
+    restart: unless-stopped
+    ports:
+      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_UI_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  ixora-data:

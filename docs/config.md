@@ -11,7 +11,7 @@ Every environment variable the API reads, and how a model is chosen.
 | Deployment | File | How it reaches the API |
 |---|---|---|
 | Repo compose stack | `.env` in the repo root (copy `example.env`) | `env_file: .env`. `compose.yaml` also sets some variables itself |
-| Stack installed by the ixora CLI | `~/.ixora/.env` | Regenerated into `~/.ixora/api.env` on every start. See [ixora CLI stacks](#ixora-cli-stacks) |
+| Release compose file | `.env` next to the release's `compose.yaml` (copy `example.env`) | `env_file: .env`. See [Release compose](#release-compose) |
 | Railway | `.env.railway` (template `example.env.railway`) | `scripts/railway_up.sh`. Internal testing only; see [railway.md](railway.md) |
 
 Instance secrets stored in the vault (`ixora secrets set SLACK_TOKEN`) are exported at boot when the variable is unset or empty. An explicit environment value wins. See [vault.md](agent-runtime/vault.md#instance-secrets).
@@ -44,7 +44,7 @@ The catalog is what agents may run:
 - the environment entries: the configured default models, then `IXORA_MODELS` (`source: "environment"`; the API cannot change them);
 - the models an admin adds with `ixora models add` (`POST /models`, `source: "api"`). An add or remove applies on the next request, with no restart.
 
-`GET /models` returns the catalog. A model is added only when it builds, and a prefix that is not `anthropic`, `openai`, `google`, a [custom provider](#custom-providers), an environment provider or an agno provider must name a stored [model provider](#model-providers). Catalog rows and stored providers live in the database, so under `IXORA_DB_ISOLATION=shared` one add applies to every instance on it.
+`GET /models` returns the catalog. A model is added only when it builds, and a prefix that is not `anthropic`, `openai`, `google`, a [custom provider](#custom-providers), an environment provider or an agno provider must name a stored [model provider](#model-providers). Catalog rows and stored providers live in the database, so one add applies to every API on that database.
 
 If a configured default fails to resolve, the API logs an error and falls back to `anthropic:claude-sonnet-4-6`. A model named per agent or explicitly that fails to resolve raises an error instead.
 
@@ -65,7 +65,7 @@ Steps 2 to 4 are the environment default (`source: "environment"`).
 - **Show and clear.** `ixora models default` shows it (`GET /models/default` returns `model` and `source`), and each `GET /models` entry carries `default` (exactly one is `true`). `ixora models default --clear` (`DELETE /models/default`) returns to the environment default.
 - **Removing it from the catalog** is refused with `409 model_in_use`. Change or clear the default first.
 - **A stored model that can no longer run** (it left the catalog, or no longer builds) is logged once, and the environment default applies.
-- It is stored in `ixora.runtime_settings` (key `default_model`), so under `IXORA_DB_ISOLATION=shared` one default applies to every instance on the database.
+- It is stored in `ixora.runtime_settings` (key `default_model`), so one default applies to every API on that database.
 
 ### Variables
 
@@ -200,7 +200,7 @@ The worker runs outside the request that submitted the run:
 - IBM i tool calls resolve their connection for the person or service account that submitted the run, as an inline run does (`runtime/resolve.py`). This includes the runs a queued run starts: a team's members, workflow steps, and agents Ixora Assistant runs. A schedule's run and a Company Task or Routine run use bindings only. Exception: under `IXORA_AUTH=none`, agno records nothing that marks a schedule's run, so in the worker it runs as `local` and can use `local`'s default connection.
 - If the submitter is disabled, or their service account is revoked or expires, before the run reaches a tool call, the call is refused (`submitter_inactive`): it reveals no connection password and no toolkit header, as a request with that credential would be refused.
 - A per-run `model` is refused with `400 model_not_supported_in_background`. Run in the foreground to pick a model for one run. A background run that uploads files is not refused: agno runs it in the API process, not the queue, and the model applies. A schedule whose payload names a `model` for an agent run is refused with the same error when it is created or its payload changes, because the scheduler always submits background runs.
-- Each job carries the instance id (`IXORA_SYSTEM_ID`), and a worker claims only jobs with its own id or none. Under `IXORA_DB_ISOLATION=shared`, where several instances share one database, each instance's worker claims only its own jobs ([federation.md](federation.md#several-stack-instances)). If `IXORA_SYSTEM_ID` changes, or is unset, on a database that holds queued or paused jobs, those jobs keep the old id: no worker claims them, and later runs in their sessions wait behind them. A continue or a requeue keeps the old id too. The boot logs a warning for each such id. Restore the old `IXORA_SYSTEM_ID`, or cancel the runs.
+- Each job carries the instance id (`IXORA_SYSTEM_ID`), and a worker claims only jobs with its own id or none. When several APIs share one database, each API's worker claims only its own jobs. If `IXORA_SYSTEM_ID` changes, or is unset, on a database that holds queued or paused jobs, those jobs keep the old id: no worker claims them, and later runs in their sessions wait behind them. A continue or a requeue keeps the old id too. The boot logs a warning for each such id. Restore the old `IXORA_SYSTEM_ID`, or cancel the runs.
 - The job's payload keeps the submitter's authority for the retention period (one day after the run ends): the access token's claims (`sub`, `sid`, `role`, expiry), not the token itself.
 
 `/queue/jobs`, `/queue/jobs/{id}`, `/queue/jobs/{id}/requeue` and `/queue/stats` are admin-only.
@@ -239,13 +239,13 @@ Read by `config/database.py`. The user and database defaults match the compose `
 | `DB_PASS` | unset | Postgres password. Outside `RUNTIME_ENV=dev` the boot refuses `ai`, the old dev default, also inside `DATABASE_URL` |
 | `DB_HOST` | `localhost` | Postgres host. Compose and the CLI set `agentos-db` |
 | `DB_PORT` | `5432` | Postgres port |
-| `DB_DATABASE` | `ai` | Database name. A CLI stack uses `ai_<instance-id>` per instance unless `IXORA_DB_ISOLATION=shared` |
-| `WAIT_FOR_DB` | unset | Read by `scripts/entrypoint.sh`. When `true`, the container waits until Postgres at `DB_HOST:DB_PORT` answers before it starts the API, and exits after 300 s. Compose and CLI stacks set it |
+| `DB_DATABASE` | `ai` | Database name |
+| `WAIT_FOR_DB` | unset | Read by `scripts/entrypoint.sh`. When `true`, the container waits until Postgres at `DB_HOST:DB_PORT` answers before it starts the API, and exits after 300 s. Both compose files set it |
 | `IXORA_DB_IMAGE` | `agnohq/pgvector:18` | Read by compose: the Postgres image. On ppc64le, set `ghcr.io/ibmi-agi/ixora-db:<release>`, for example `v1.0.0`; the `latest` tag no longer moves |
 
 ## Multi-system identity
 
-Read by `config/system.py`. A CLI stack sets both per instance.
+Read by `config/system.py`.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -284,27 +284,30 @@ Read by `config/tools.py`.
 | `RAG_API_URL` | `http://rag-api:8000` | Base URL of the RAG retrieval API (compose `rag` profile). From the host, use `http://localhost:8003`. No built-in agent calls it today |
 | `RAG_API_TIMEOUT` | `30` | RAG request timeout in seconds. Compose sets `120` |
 
-## ixora CLI stacks
+## Release compose
 
-A stack installed with `ixora stack install` keeps its settings in `~/.ixora/.env`. Change them with `ixora stack config set <KEY> <VALUE>` (or `ixora stack config edit`), then `ixora stack restart`. The CLI's configuration docs (`ixora-cli/docs/configuration.md`) list every file and key.
+Each release attaches `compose.yaml` and `example.env` (source: `deploy/` in this repo). They run one instance with Docker or Podman: Postgres (`db`), the API (`api`) and the web UI (`ui`). The ixora CLI does not start, stop or configure it; it connects to the API like any other instance.
+
+```bash
+gh release download <tag> -R ibmi-agi/ixora -p compose.yaml -p example.env
+cp example.env .env                     # set DB_PASS
+docker compose up -d                    # or: podman compose up -d
+docker compose exec api python -m auth invite admin --role admin
+ixora instances add --id local --agentos-url http://127.0.0.1:8000 --invite
+```
 
 What the API container receives:
 
-- Every key in `~/.ixora/.env`, through the generated `~/.ixora/api.env`, except the `SYSTEM_<ID>_AGENTOS_KEY` credentials and keys only the CLI uses (`IXORA_VERSION`, `IXORA_PREVIOUS_VERSION`, `IXORA_PROFILE`, `IXORA_API_PORT`, `IXORA_DB_ISOLATION`, `IXORA_DB_IMAGE`, `GHCR_TOKEN`, `GHCR_TOKEN_EXPIRES`, `IXORA_DEFAULT_INSTANCE`, `IXORA_DEFAULT_SYSTEM`, `IXORA_RUNTIME`). A value stored as a secret reference never enters `api.env`; the CLI resolves it and passes it through compose interpolation. A new variable needs no template change.
-- Values the generated compose file sets, which win over `api.env`: `DB_*`, `IXORA_SYSTEM_ID`, `IXORA_SYSTEM_NAME`, `IAASSIST_DEPLOYMENT_CONFIG`, `DATA_DIR`, `RUNTIME_ENV=docker`, `WAIT_FOR_DB`, `OLLAMA_HOST`, `IXORA_AUTH=token`, `IXORA_ADMIN_TOKEN_SHA256` and `IXORA_VAULT_KEY_FILE=/run/secrets/ixora-vault.key`. A CLI stack always runs token auth.
-- `IXORA_SCHEDULER=true` unless `~/.ixora/.env` sets it. It is also the API's own default. `ixora stack config set IXORA_SCHEDULER false` turns schedules and Routines off.
+- Every key in `.env` (`env_file`). `DB_PASS` is the only required key.
+- Values `compose.yaml` sets, which win over `.env`: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_DATABASE`, `WAIT_FOR_DB`, `DATA_DIR=/data`, `RUNTIME_ENV=docker` and `IXORA_AUTH=token`.
+- Keys only compose reads: `IXORA_VERSION` (image tag; the release fills in its own), `IXORA_API_PORT`, `IXORA_UI_PORT`, `IXORA_DB_PORT`, `IXORA_PUBLISH_ADDRESS` (default `127.0.0.1`) and `IXORA_DB_IMAGE`.
 
-The model provider, key and model chosen at install are not written to `~/.ixora/.env`. Once the stack is healthy, `ixora stack install` adds them through the API: the [model provider](#model-providers), the catalog model, and the [default model](#default-model).
+Models, provider keys, IBM i connections and integration secrets are not environment variables here. Add them with the CLI once it is connected: `ixora models providers add`, `ixora models default`, `ixora connections add`, `ixora secrets set`.
 
-Credentials on the host:
-
-- The CLI generates each stack instance's bootstrap sign-in key and keeps it as `SYSTEM_<ID>_AGENTOS_KEY` in `~/.ixora/.env`. The container gets only its SHA-256. `ixora login` replaces the key.
-- Exchanged access tokens are cached in `~/.ixora/cache/jwt/` (mode 0600).
-- The vault key file is `~/.ixora/secrets/<id>.vault.key` (`shared.vault.key` under `IXORA_DB_ISOLATION=shared`), mounted read-only.
-- IBM i passwords are never written on the host. `ixora connections add` stores them in the instance's vault.
+Data lives in two volumes: `pgdata` (the database) and `ixora-data` (the vault key the API generates on first boot). Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot.
 
 ## Troubleshooting
 
 - **A variable has no effect (repo stack).** `docker compose restart` reuses the old environment. Run `docker compose up -d agentos-api`.
-- **A variable has no effect (CLI stack).** Run `ixora stack restart` so `api.env` is regenerated. Variables the compose file sets (listed above) cannot be changed with `stack config set`.
+- **A variable has no effect (release compose).** Run `docker compose up -d api` to recreate the container. Variables `compose.yaml` sets (listed above) cannot be changed from `.env`.
 - **Which IBM i user runs a tool call?** The user profile of the connection bound to the agent's profile slot, or of the caller's default connection. The tool envelope's `ran_as` shows it. See [agent-runtime/README.md](agent-runtime/README.md#one-tool-call).

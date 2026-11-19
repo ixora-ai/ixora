@@ -42,7 +42,7 @@ At boot the API checks the file against the database:
 Where the file lives:
 
 - **Repo compose stack:** `/data/ixora-vault.key` in the `agentos-data` volume.
-- **Stack installed by the ixora CLI:** `~/.ixora/secrets/<instance>.vault.key`, or `~/.ixora/secrets/shared.vault.key` for every instance under `IXORA_DB_ISOLATION=shared`. The CLI mounts it read-only at `/run/secrets/ixora-vault.key`. The file is mode 0644 inside the 0700 `~/.ixora/secrets` directory, because the API image runs as uid 61000 and must read it through the bind mount.
+- **Release compose file:** `/data/ixora-vault.key` in the `ixora-data` volume.
 - **OpenShift:** mount a Secret as the file, and enable etcd encryption.
 
 To create a key by hand:

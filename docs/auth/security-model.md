@@ -77,4 +77,4 @@ The full threat table is in [vault.md#threat-model](../agent-runtime/vault.md#th
 
 ## IXORA_AUTH=none
 
-`IXORA_AUTH=none` turns authentication off: every request runs as the built-in admin `local`, and none of the identity and authorization guarantees above apply. It is for local development only, and a CLI stack cannot be switched to it. Behaviour: [authentication.md → `IXORA_AUTH=none`](authentication.md#ixora_authnone).
+`IXORA_AUTH=none` turns authentication off: every request runs as the built-in admin `local`, and none of the identity and authorization guarantees above apply. It is for local development only, and the release compose file cannot be switched to it. Behaviour: [authentication.md → `IXORA_AUTH=none`](authentication.md#ixora_authnone).
