@@ -126,10 +126,12 @@ def test_unresolvable_host_is_refused(dns) -> None:
         "localhost",
         "agentos-db",
         "agentos-api",
-        "agentos-api-multi",
         "carbon-ui",
         "opensearch",
         "rag-api",
+        "db",
+        "api",
+        "ui",
         "AGENTOS-DB",
     ],
 )
