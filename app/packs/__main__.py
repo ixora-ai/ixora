@@ -1,4 +1,4 @@
-"""Regenerate the CLI-facing component manifest: ``python -m app.packs``.
+"""Regenerate the pack-catalog listing: ``python -m app.packs``.
 
 Writes ``app/config/deployments/manifest.json`` from the declared pack catalog.
 Pass ``--version N`` (or ``make manifest MANIFEST_VERSION=N``) to set the

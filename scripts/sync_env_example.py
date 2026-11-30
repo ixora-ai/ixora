@@ -52,13 +52,7 @@ def _format_default(field: FieldInfo) -> str:
         return ""
     if isinstance(default, bool):
         return "true" if default else "false"
-    if isinstance(default, Path):
-        return str(default)
     return str(default)
-
-
-def _is_required(field: FieldInfo) -> bool:
-    return field.is_required()
 
 
 def _emit_section(
@@ -75,7 +69,7 @@ def _emit_section(
     )
     for field_name, field in settings_cls.model_fields.items():
         alias = field.alias or field_name.upper()
-        default = "<required>" if _is_required(field) else _format_default(field)
+        default = "<required>" if field.is_required() else _format_default(field)
         # All-caps env-var convention; comment out empty defaults so users
         # opt in rather than accidentally setting None-as-string.
         if default in ("", "None"):

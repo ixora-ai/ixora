@@ -150,7 +150,7 @@ ixora models add deepseek:deepseek-chat
 - **Key variable.** The variable agno's class reads the key from: `<NAME>_API_KEY` (`DEEPSEEK_API_KEY`, `XAI_API_KEY`), or agno's own name where it differs (`V0_API_KEY` for `vercel`, `MIMO_API_KEY` for `xiaomi`, `COMETAPI_KEY` for `cometapi`, `RAMP_ROUTER_API_KEY` for `ramp`).
 - **Stored.** Adding one needs the key and takes no URL. The API lists the provider's models at its URL with the key (`Authorization: Bearer`); 401 or 403 is `provider_auth_failed`, and a URL that does not list models stores the provider with a warning that the key was not checked. The key is sealed to the provider and its URL, and a new key applies on the next model call.
 - **From the environment.** With the key variable set in the instance environment, the provider is an environment provider: agno's class reads the variable, and the API cannot add or change it.
-- **agno upgrades.** A stored key is bound to the URL it was added for. If a new agno version moves a provider's URL, its models fail with "its stored key cannot be read" until an admin gives the key again: `ixora models providers update <name> --new-key`.
+- **agno upgrades.** A stored key is bound to the URL it was added for. If a new agno version moves a provider's URL, its models fail with "its stored key cannot be read" until an admin gives the key again: `ixora models providers update <name> --new-api-key`.
 
 ## IBM i (Mapepire)
 
@@ -176,15 +176,15 @@ Read by `config/features.py` at startup. A change needs a container restart.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. `app.main` only; `app.multi_main` never starts it. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
-| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database (`app.main` only). A background run (`background=true`) is stored as a row of `ai.agno_jobs` and runs in the API process's queue worker. With `stream=false` the request answers 202; agno's default, `stream=true`, answers with an event stream that stays open until the run ends. Company Tasks run only through it. See [Background runs](#background-runs) |
-| `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Ixora Assistant with Platform Builder (`app.main` only). With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-ixora-assistant) |
+| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
+| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database. A background run (`background=true`) is stored as a row of `ai.agno_jobs` and runs in the API process's queue worker. With `stream=false` the request answers 202; agno's default, `stream=true`, answers with an event stream that stays open until the run ends. Company Tasks run only through it. See [Background runs](#background-runs) |
+| `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Ixora Assistant with Platform Builder. With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-ixora-assistant) |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000`, or `http://127.0.0.1:<IXORA_LOOPBACK_PORT>` when that is set | URL the poller calls, with agno's internal service token, to run a due schedule. Must be a loopback URL (`127.0.0.1`, `localhost` or `[::1]`; the boot refuses any other) at the internal uvicorn port, not a published port. Read by `config/runtime.py` |
 | `IXORA_LOOPBACK_PORT` | unset | When set, the API also serves plain HTTP on `127.0.0.1:<port>` (a second listener of the same app, `app/loopback.py`), and the scheduler calls it. Set it when the main listener serves TLS (uvicorn `--ssl-certfile`), which the scheduler's loopback call cannot use. Read by `config/runtime.py` |
-| `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main`. Under `app.multi_main`, set `a2a_interface` per instance in `instances.yaml` instead |
+| `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main` |
 | `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (external MCP servers, [toolkits.md](toolkits.md)) and get 403 `member_toolkits_disabled`; only admins add toolkits. Instance toolkits and members' existing personal ones keep working |
-| `AGNO_TRACING` | `true` | `false` turns off agno's tracing in `app.main` (spans in `agno_spans`, masked as in [architecture.md](architecture.md#redaction)). `app.multi_main` sets `tracing` per instance in `instances.yaml`. Also available to gate a pack (`gated_by="agno_tracing"`) |
+| `AGNO_TRACING` | `true` | `false` turns off agno's tracing in `app.main` (spans in `agno_spans`, masked as in [architecture.md](architecture.md#redaction)). Also available to gate a pack (`gated_by="agno_tracing"`) |
 
 ### Background runs
 
@@ -212,7 +212,7 @@ Model and procedures: [docs/auth/](auth/README.md). Module reference: [auth/READ
 | Variable | Default | Description |
 |---|---|---|
 | `IXORA_AUTH` | `token` | `token`: every request needs an access JWT or a service-account token, except the public paths. `none`: local development only, and the boot refuses it without `RUNTIME_ENV=dev`; every request from this machine (a `localhost` `Host` and, if any, a `localhost` `Origin`) runs as the built-in admin `local`, and any other is `403 loopback_only`. See [auth/README.md](../auth/README.md#modes) |
-| `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters) of the admin's bootstrap sign-in key, registered at boot for principal `admin`. The ixora CLI sets it. Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container |
+| `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters) of the admin's bootstrap sign-in key, registered at boot for principal `admin`. Set it yourself to the SHA-256 of a sign-in key you generate (an example is [railway.md → Deploy](railway.md#deploy), step 5). Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container |
 | `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token` and `/auth/logout`. Kept in memory and reset on restart: abuse prevention, not a security guarantee. Separately, 10 failed passwords for a name from one client IP lock that name out from that IP for 15 minutes, and at most 4 password checks run at once |
 | `IXORA_AUDIT_RETENTION_DAYS` | `30` | Days (1 to 3650) the decision trail (`ai.agno_authz_decisions`) keeps a row. The API prunes older rows at startup and then daily. The change trail of role and assignment changes is never pruned. See [auth/README.md](../auth/README.md#audit-trail) |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Read by uvicorn: proxy addresses it trusts for client IPs. Set it behind a proxy or route so the rate limit sees real clients |
@@ -237,7 +237,7 @@ Read by `config/database.py`. The user and database defaults match the compose `
 | `DB_DRIVER` | `postgresql+psycopg` | SQLAlchemy driver |
 | `DB_USER` | `ai` | Postgres user |
 | `DB_PASS` | unset | Postgres password. Outside `RUNTIME_ENV=dev` the boot refuses `ai`, the old dev default, also inside `DATABASE_URL` |
-| `DB_HOST` | `localhost` | Postgres host. Compose and the CLI set `agentos-db` |
+| `DB_HOST` | `localhost` | Postgres host. The repo compose file sets `agentos-db`; the release compose file sets `db` |
 | `DB_PORT` | `5432` | Postgres port |
 | `DB_DATABASE` | `ai` | Database name |
 | `WAIT_FOR_DB` | unset | Read by `scripts/entrypoint.sh`. When `true`, the container waits until Postgres at `DB_HOST:DB_PORT` answers before it starts the API, and exits after 300 s. Both compose files set it |
@@ -259,13 +259,11 @@ Read by `config/runtime.py` unless a row says otherwise.
 | Variable | Default | Description |
 |---|---|---|
 | `LOG_LEVEL` | `INFO` | Level for agno, uvicorn, httpx and ixora's own loggers (`connections`, `agents.tools.ibmi`, `mapepire`, `auth`) |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins; `app.main` adds agno's default origins, `app.multi_main` does not. Ignored under `IXORA_AUTH=none`, which allows only `http(s)://localhost`, `127.0.0.1` and `[::1]` origins |
-| `RUNTIME_ENV` | `prd` | `dev` (compose sets it): allows `IXORA_AUTH=none` and the database password `ai`, and turns on reload for `python -m app.multi_main`. Compose starts uvicorn directly, so reload there is `UVICORN_RELOAD` |
-| `PORT` | `8000` | Port for `python -m app.multi_main` |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins, and `app.main` adds agno's default origins. Ignored under `IXORA_AUTH=none`, which allows only `http(s)://localhost`, `127.0.0.1` and `[::1]` origins |
+| `RUNTIME_ENV` | `prd` | `dev` (compose sets it): allows `IXORA_AUTH=none` and the database password `ai`. Reload is `UVICORN_RELOAD` |
 | `IXORA_VERSION` | `dev` | The image's release, baked in by the `IXORA_VERSION` build-arg. `GET /info` reports it as `os_version` |
 | `DATA_DIR` | `/data` | Declared; no code reads it today. Compose sets it to `/data` |
 | `IAASSIST_DEPLOYMENT_CONFIG` | `app/config/deployments/full.yaml` | Pack selection for `app.main`. See [deployment.md](deployment.md) |
-| `IAASSIST_INSTANCES_CONFIG` | `app/config/instances.yaml` | Instance list for `app.multi_main`. See [instances.md](instances.md) |
 | `UVICORN_RELOAD` | `false` | Read by uvicorn, passed through by `compose.yaml`. `1`, `true` or `yes` runs uvicorn with `--reload`; any other value except `0`, `false` or `no` stops the boot. Off by default because the reload supervisor does not notice a dead worker (#262); see [docker-guide.md](docker-guide.md#hot-reload-opt-in) |
 | `WATCHFILES_FORCE_POLLING` | `true` while `UVICORN_RELOAD` is set | Read by the reload watcher. Polling is needed on a Podman machine, whose bind mount sends no file events (#271). Set `false` on Docker Desktop to keep event-based watching |
 | `WATCHFILES_POLL_DELAY_MS` | `300` | Read by the reload watcher. Raise it to cut the CPU cost of polling |
@@ -304,7 +302,7 @@ What the API container receives:
 
 Models, provider keys, IBM i connections and integration secrets are not environment variables here. Add them with the CLI once it is connected: `ixora models providers add`, `ixora models default`, `ixora connections add`, `ixora secrets set`.
 
-Data lives in two volumes: `pgdata` (the database) and `ixora-data` (the vault key the API generates on first boot). Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot.
+Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault key the API generates on first boot). As Docker volumes they are named `ixora_db-data` and `ixora_ixora-data`. Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot.
 
 ## Troubleshooting
 

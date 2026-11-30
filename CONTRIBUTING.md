@@ -52,9 +52,9 @@ Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mape
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
-5. Open <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
+5. Open the web UI signed in with `ixora ui`. The UI is at <http://localhost:3000>.
 
-After a Python edit, run `docker compose restart agentos-api`. There is no hot reload by default. Compose profiles (`rag`, `multi`), Podman, and troubleshooting: [docs/docker-guide.md](docs/docker-guide.md).
+After a Python edit, run `docker compose restart agentos-api`. There is no hot reload by default. The `rag` compose profile, Podman, and troubleshooting: [docs/docker-guide.md](docs/docker-guide.md).
 
 ### Connect os.agno.com
 

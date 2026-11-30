@@ -4,8 +4,8 @@ over HTTP.
 Requests authenticate as in token mode (the ``callers`` fixture): an access
 JWT, a service-account token or the scheduler's internal token, through
 agno's ``AuthMiddleware`` and ixora's caller middleware, with user isolation
-on. ``/full/...`` reaches a second instance mounted as ``multi_main`` mounts
-them, each with its own auth and run guard.
+on. ``/full/...`` reaches a second app mounted under a path prefix, each with
+its own auth and run guard.
 
 The services behind the routes are faked; their database behaviour is covered
 in ``tests/integration/test_bindings.py``.
@@ -411,7 +411,7 @@ def client(
         app.add_middleware(RunGuardMiddleware)
         return callers.app(app)
 
-    # As multi_main mounts instances: the parent itself runs no auth.
+    # Apps mounted under path prefixes: the parent itself runs no auth.
     parent = FastAPI()
     parent.mount("/full", instance("/full"))
     parent.mount("", instance(""))

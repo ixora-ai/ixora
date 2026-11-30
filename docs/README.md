@@ -23,12 +23,10 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Configuration](config.md) | Every environment variable, and model selection |
 | [Architecture](architecture.md) | Services, IBM i execution, tool pipeline, storage, boot migration, auth flow |
 | [Deployment](deployment.md) | Pack selection and the deployable artifact index |
-| [Instances](instances.md) | Several AgentOS apps under one server (`app.multi_main`) |
 | [Multiple systems and instances](federation.md) | Working across several IBM i systems or instances |
 | [RAG pipeline](rag-integration.md) | The optional OpenSearch documentation index (`rag` profile). No deployed agent uses it |
 | [Railway](railway.md) | Internal test deployment only |
-| [Release note: Mapepire execution](release-notes/mapepire-backend.md) | What changed when IBM i execution moved into the API, and what to do after upgrading |
-| [Release note: roles, audit trail, MCP](release-notes/roles-audit-mcp.md) | What changed with agno 3.1 roles, service-account roles, the audit trail and `ixora mcp add`, and how a running instance upgrades |
+| [Move from the 0.x preview to v1](release-notes/v1.md) | What changed in v1, and how to replace a preview stack with a v1 instance (there is no in-place upgrade) |
 
 ## Security and the agent runtime
 

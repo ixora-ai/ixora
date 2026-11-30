@@ -2,21 +2,13 @@
 
 import React from 'react'
 import { CodeSnippet, Tag } from '@carbon/react'
+import { formatDuration } from '@/lib/utils'
 import type { TraceNode } from '@/types/traces'
 
 /** Props for SpanDetailPanel */
 interface SpanDetailPanelProps {
   /** The currently selected span to display, or `null` for the empty state */
   span: TraceNode | null
-}
-
-function formatDuration(value: unknown): string {
-  if (value === null || value === undefined) return '-'
-  const seconds = Number(value)
-  if (isNaN(seconds)) return '-'
-  if (seconds < 0.001) return '<1ms'
-  if (seconds < 1) return `${Math.round(seconds * 1000)}ms`
-  return `${seconds.toFixed(2)}s`
 }
 
 function formatTimestamp(ts: string | null | undefined): string {

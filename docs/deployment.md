@@ -9,11 +9,10 @@ How the API decides which agents, teams, workflows and knowledge bases to load, 
 | `app/packs/__init__.py` | Pack model and loader: `read_selection()`, `resolve_selection()`, `load_deployment()` |
 | `app/packs/catalog/` | The packs. `ALL_PACKS` in `__init__.py` is the roster; `template.py` is a worked example, not in the roster |
 | `app/config/deployments/full.yaml` | Default selection: `packs: all` |
-| `app/config/deployments/manifest.json` | Pack manifest the ixora CLI reads for its pack picker. Regenerate with `make manifest` |
+| `app/config/deployments/manifest.json` | Generated listing of the pack catalog. Regenerate with `make manifest`; CI checks it is current. The ixora CLI does not read it |
 | `app/factory.py` | `create_agent_os()`: loads the selection and builds the AgentOS app |
 | `app/company.py` | Company OS and Ixora Assistant (the team `superagent`) for `app.main` |
 | `app/main.py` | Single-app entry point |
-| `app/multi_main.py` | Several apps under one server, without Company, the scheduler or the durable queue. See [instances.md](instances.md) |
 
 Override the selection file with `IAASSIST_DEPLOYMENT_CONFIG`.
 
@@ -68,8 +67,6 @@ The boot logs a warning when Company is on and either switch is off.
 The Routine template `summary` does not work on Ixora. agno's summary needs a messaging interface (Slack, Telegram or WhatsApp) on the AgentOS and the Product's `metadata.summary.interface` and `.destination`, and Ixora configures no interface. A Routine made from it fails on every run with `Product summary requires an interface and destination`, or `Summary interface is not configured on AgentOS`, after its model calls. Use `refresh` or `intake`, or write the instructions.
 
 Ixora Assistant, Platform Builder, Mini Agent and Company run on the platform default model and follow a change of it ([config.md](config.md#default-model)).
-
-`app.multi_main` serves neither, and runs neither the scheduler nor the durable queue. Starlette does not run a mounted app's lifespan, which starts all three, and every instance shares one database, which holds one Company, one schedules table and one jobs table.
 
 Access is in [auth/README.md](../auth/README.md#company-os-and-ixora-assistant).
 
@@ -137,5 +134,3 @@ for kind, keys in plan.selected_keys.items():
     print(f"{kind}: {', '.join(keys) or '-'}")
 PY
 ```
-
-Under `app.multi_main`, `GET /instances` returns each instance's resolved packs and components.

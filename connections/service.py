@@ -49,7 +49,7 @@ from sqlalchemy.exc import IntegrityError
 from auth.context import current_principal
 from auth.principals import Principal
 from connections.signon import SignOn, sign_on
-from db.engine import get_engine
+from db.engine import get_engine, violates_constraint
 from db.tables import connections, principals
 from mapepire import (
     DaemonServer,
@@ -378,11 +378,6 @@ def _profile(info: SignOn) -> dict[str, Any]:
     }
 
 
-def _violates(exc: IntegrityError, constraint: str) -> bool:
-    diag = getattr(exc.orig, "diag", None)
-    return getattr(diag, "constraint_name", None) == constraint
-
-
 def _to_connection(row: Row[Any]) -> Connection:
     return Connection(
         id=row.id,
@@ -597,7 +592,7 @@ class ConnectionsService:
                     )
                 )
         except IntegrityError as exc:
-            if _violates(exc, "connections_owner_name_key"):
+            if violates_constraint(exc, "connections_owner_name_key"):
                 raise ConnectionNameTaken(
                     f"You already have a connection named '{name}'"
                 ) from None
@@ -796,7 +791,7 @@ class ConnectionsService:
                 )
         except IntegrityError as exc:
             # A bind landed after the check above.
-            if _violates(exc, "agent_bindings_connection_id_fkey"):
+            if violates_constraint(exc, "agent_bindings_connection_id_fkey"):
                 raise ConnectionInUse(bindings.agents_bound_to(row.id)) from None
             raise
         self.retire(row.id, row.credential_version)

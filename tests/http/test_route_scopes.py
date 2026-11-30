@@ -1,8 +1,7 @@
 """Every route of a real AgentOS app has an access policy.
 
 The app is built by ``app.factory.create_agent_os`` exactly as ``app.main``
-builds it (and as ``app.multi_main`` builds each mounted instance), with no
-components and an in-memory database: routes do not depend on either. Each
+builds it, with no components and an in-memory database: routes do not depend on either. Each
 (method, path) must be public, in ixora's scope map, in agno's default map, or
 an any-caller route (:func:`auth.scopes.route_policy`). A new route with none
 of these fails here; until it gets one, it is admin-only at runtime. The one
@@ -78,7 +77,10 @@ def _http_routes(app: FastAPI) -> list[tuple[str, str]]:
             {"scheduler": True, "scheduler_base_url": "http://127.0.0.1:8000"},
             id="app.main without Company or the queue",
         ),
-        pytest.param({"scheduler": False}, id="app.multi_main instance"),
+        pytest.param(
+            {"scheduler": False},
+            id="app.main without the scheduler, Company or the queue",
+        ),
     ],
 )
 def test_every_route_has_a_policy(

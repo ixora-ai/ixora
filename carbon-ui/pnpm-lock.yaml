@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@carbon/ibm-products':
-        specifier: ^2.85.0
-        version: 2.86.0(@carbon/grid@11.52.0)(@carbon/layout@11.50.0)(@carbon/motion@11.43.0)(@carbon/react@1.104.0(react-dom@18.3.1(react@18.3.1))(react-is@18.2.0)(react@18.3.1)(sass@1.98.0))(@carbon/themes@11.70.0)(@carbon/type@11.56.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@carbon/icons-react':
         specifier: ^11.57.0
         version: 11.77.0(react@18.3.1)
@@ -20,18 +17,9 @@ importers:
       '@carbon/styles':
         specifier: ^1.76.0
         version: 1.103.0(sass@1.98.0)
-      '@ibm/plex':
-        specifier: ^6.4.1
-        version: 6.4.1
       '@xyflow/react':
         specifier: ^12.3.6
         version: 12.10.2(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      dayjs:
-        specifier: ^1.11.13
-        version: 1.11.20
-      framer-motion:
-        specifier: ^12.6.3
-        version: 12.38.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       next:
         specifier: ^16.2.1
         version: 16.2.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.98.0)
@@ -97,9 +85,6 @@ packages:
     resolution: {integrity: sha512-JiDShH45zKHWyGe4ZNVRrCjBz8Nh9TMmZG1kh4QTK8hCBTWBi8Da+i7s1fJw7/lYpM4ccepSNfqzZ/QvABBi5g==}
     engines: {node: '>=6.9.0'}
 
-  '@carbon-labs/react-resizer@0.10.0':
-    resolution: {integrity: sha512-+pbzNE0PgDjk6UgTYokDBX+EluoWpHZPs8RHphHSEM+OWnN22d2mJtNNWRmv5EzVg7p7uPV3/XvvU6Fj/4IIQg==}
-
   '@carbon/colors@11.49.0':
     resolution: {integrity: sha512-+e7/noJmk+Hh/9PscNOLsKZHRc6ic2Z2Gb2ay+mqrqtokzNB6qGtilTzD59w9yePXeIy3dZopIv7vCdLAQW++Q==}
 
@@ -108,27 +93,6 @@ packages:
 
   '@carbon/grid@11.52.0':
     resolution: {integrity: sha512-KW7/zHgT3od8DKl4chqVz6l9Sg+/rgP0XFdt3nlKu6zAjxrrmsQJaMPw5YeoH6tsY59dYWRyLoP6mMy9GlsD7Q==}
-
-  '@carbon/ibm-products-styles@2.82.0':
-    resolution: {integrity: sha512-ePOaeupCa9VcjRMj0cXncpN76V8+7YQnZgc/dxvAUobTY/iCQ6GpEyW+h9+fBJc76/bJYbVxBBrscFPzIKllAA==}
-    peerDependencies:
-      '@carbon/grid': ^11.51.0
-      '@carbon/layout': ^11.49.0
-      '@carbon/motion': ^11.42.0
-      '@carbon/themes': ^11.69.0
-      '@carbon/type': ^11.55.0
-
-  '@carbon/ibm-products@2.86.0':
-    resolution: {integrity: sha512-jUpEMf2Nj19Mr0bLRpJI52ToQUnNenSLpyOTZ1cGRX6ayT862Yv7q15BQGKNddGIrotkqXk4TDkHaE+hgrlzsw==}
-    peerDependencies:
-      '@carbon/grid': ^11.51.0
-      '@carbon/layout': ^11.49.0
-      '@carbon/motion': ^11.42.0
-      '@carbon/react': ^1.102.0
-      '@carbon/themes': ^11.69.0
-      '@carbon/type': ^11.55.0
-      react: ^16.8.6 || ^17.0.1 || ^18.2.0 || ^19.0.0
-      react-dom: ^16.8.6 || ^17.0.1 || ^18.2.0 || ^19.0.0
 
   '@carbon/icon-helpers@10.74.0':
     resolution: {integrity: sha512-3i498EDg7fG8uLTd38gXckKUiPOSpOLKuSvdvedZs5TCIAc9HLpsx3aQithvZ3zhggKeMFFX/k6aBemZb6i7vA==}
@@ -160,54 +124,14 @@ packages:
       sass:
         optional: true
 
-  '@carbon/telemetry@0.1.0':
-    resolution: {integrity: sha512-kNWt0bkgPwGW0i5h7HFuljbKRXPvIhsKbB+1tEURAYLXoJg9iJLF1eGvWN5iVoFCS2zje4GR3OGOsvvKVe7Hlg==}
-    hasBin: true
-
   '@carbon/themes@11.70.0':
     resolution: {integrity: sha512-7n3X0c+NWHO8mQP93hVHHDVQa8DiC4h34nI/9Aa82d+cSk5XL+HAIDDXpxjVxRYo/mN6IxEGJeogYrXTj9H0NQ==}
 
   '@carbon/type@11.56.0':
     resolution: {integrity: sha512-EOzUsef5AIBtMpB/y7zg6iuvIC+24uZmJJL+B+hCwoJ9TDg0sa3vzbUtoXbi8uNuYSw2IHTlZsiI8lpxiBxFUw==}
 
-  '@carbon/utilities-react@0.19.0':
-    resolution: {integrity: sha512-rbx74v7TMwHPf+WQNiCa08dQ9laaHmZ/1Fl83+VIvWHEHTb5B8n34UQT67Lkm+Zb5dkkvi9FLk16w9MxBECGBQ==}
-    peerDependencies:
-      react: ^16.8.6 || ^17.0.1 || ^18.2.0 || ^19.0.0
-
-  '@carbon/utilities@0.16.0':
-    resolution: {integrity: sha512-lEYSOpD8Dfh9NJ00uNSORcJ2Bl4+UugM11110SBpbFyes4bWSQkSoRLqoIfV2f1WwFBVDyGXV08O3FaWUgQk3w==}
-
   '@carbon/utilities@0.18.0':
     resolution: {integrity: sha512-GdeDixFqriPObIShDvU9kjZKM8xXLWL4SgdiIYs4tWsohlT0tfzlE4lLD81E6FBB0hqmC+FkwLEFJN/XXWzROg==}
-
-  '@dnd-kit/accessibility@3.1.1':
-    resolution: {integrity: sha512-2P+YgaXF+gRsIihwwY1gCsQSYnu9Zyj2py8kY5fFvUM1qm2WA2u639R6YNVfU4GWr+ZM5mqEsfHZZLoRONbemw==}
-    peerDependencies:
-      react: '>=16.8.0'
-
-  '@dnd-kit/core@6.3.1':
-    resolution: {integrity: sha512-xkGBRQQab4RLwgXxoqETICr6S5JlogafbhNsidmrkVv2YRs5MLwpjoF2qpiGjQt8S9AoxtIV603s0GIUpY5eYQ==}
-    peerDependencies:
-      react: '>=16.8.0'
-      react-dom: '>=16.8.0'
-
-  '@dnd-kit/modifiers@9.0.0':
-    resolution: {integrity: sha512-ybiLc66qRGuZoC20wdSSG6pDXFikui/dCNGthxv4Ndy8ylErY0N3KVxY2bgo7AWwIbxDmXDg3ylAFmnrjcbVvw==}
-    peerDependencies:
-      '@dnd-kit/core': ^6.3.0
-      react: '>=16.8.0'
-
-  '@dnd-kit/sortable@10.0.0':
-    resolution: {integrity: sha512-+xqhmIIzvAYMGfBYYnbKuNicfSsk4RksY2XdmJhT+HAC01nix6fHCztU68jooFiMUB01Ky3F0FyOvhG/BZrWkg==}
-    peerDependencies:
-      '@dnd-kit/core': ^6.3.0
-      react: '>=16.8.0'
-
-  '@dnd-kit/utilities@3.2.2':
-    resolution: {integrity: sha512-+MKAJEOfaBe5SmV6t34p80MMKhjvUz0vRrvVJbPT0WElzaOJ/1xs+D+KDv+tD/NE5ujfrChEcshd4fLn0wpiqg==}
-    peerDependencies:
-      react: '>=16.8.0'
 
   '@emnapi/runtime@1.9.1':
     resolution: {integrity: sha512-VYi5+ZVLhpgK4hQ0TAjiQiZ6ol0oe4mBx7mVv7IflsiEp0OWoVsp/+f9Vc1hOhE0TtkORVrI1GvzyreqpgWtkA==}
@@ -416,9 +340,6 @@ packages:
   '@ibm/plex@6.0.0-next.6':
     resolution: {integrity: sha512-B3uGruTn2rS5gweynLmfSe7yCawSRsJguJJQHVQiqf4rh2RNgJFu8YLE2Zd/JHV0ZXoVMOslcXP2k3hMkxKEyA==}
     engines: {node: '>=14'}
-
-  '@ibm/plex@6.4.1':
-    resolution: {integrity: sha512-fnsipQywHt3zWvsnlyYKMikcVI7E2fEwpiPnIHFqlbByXVfQfANAAeJk1IV4mNnxhppUIDlhU0TzwYwL++Rn2g==}
 
   '@ibm/telemetry-js@1.11.0':
     resolution: {integrity: sha512-RO/9j+URJnSfseWg9ZkEX9p+a3Ousd33DBU7rOafoZB08RqdzxFVYJ2/iM50dkBuD0o7WX7GYt1sLbNgCoE+pA==}
@@ -1071,9 +992,6 @@ packages:
     resolution: {integrity: sha512-b8AmV3kfQaqWAuacbPuNbL6vahnOJflOhexLzMMNLga62+/nh0JzvJ0aO/5a5MVgUFGS7Hu1P9P03o3fJkDCyw==}
     engines: {node: '>=12'}
 
-  dayjs@1.11.20:
-    resolution: {integrity: sha512-YbwwqR/uYpeoP4pu043q+LTDLFBLApUP6VxRihdfNTqu4ubqMlGDLd6ErXhEgsyvY0K6nCs7nggYumAN+9uEuQ==}
-
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
     engines: {node: '>=6.0'}
@@ -1156,20 +1074,6 @@ packages:
   format@0.2.2:
     resolution: {integrity: sha512-wzsgA6WOq+09wrU1tsJ09udeR/YZRaeArL9e1wPbFg3GG2yDnC2ldKpxs4xunpFF9DgqCqOIra3bc1HWrJ37Ww==}
     engines: {node: '>=0.4.x'}
-
-  framer-motion@12.38.0:
-    resolution: {integrity: sha512-rFYkY/pigbcswl1XQSb7q424kSTQ8q6eAC+YUsSKooHQYuLdzdHjrt6uxUC+PRAO++q5IS7+TamgIw1AphxR+g==}
-    peerDependencies:
-      '@emotion/is-prop-valid': '*'
-      react: ^18.0.0 || ^19.0.0
-      react-dom: ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      '@emotion/is-prop-valid':
-        optional: true
-      react:
-        optional: true
-      react-dom:
-        optional: true
 
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
@@ -1318,9 +1222,6 @@ packages:
   mdast-util-to-string@4.0.0:
     resolution: {integrity: sha512-0H44vDimn51F0YwvxSJSm0eCDOJTRlmN0R1yBh4HLj9wiV1Dn0QoXGbvFAWj2hSItVTlCmBF1hqKlIyUBVFLPg==}
 
-  memoize-one@5.2.1:
-    resolution: {integrity: sha512-zYiwtZUcYyXKo/np96AGZAckk+FWWsUdJ3cHGGmld7+AhvcWmQyGCYUh1hc4Q/pkOhb65dQR/pqCyK0cOaHz4Q==}
-
   micromark-core-commonmark@2.0.3:
     resolution: {integrity: sha512-RDBrHEMSxVFLg6xvnXmb1Ayr2WzLAWjeSATAoxwKYJV94TeNavgoIdA0a9ytzDSVzBy2YKFK+emCPOEibLeCrg==}
 
@@ -1404,12 +1305,6 @@ packages:
 
   micromark@4.0.2:
     resolution: {integrity: sha512-zpe98Q6kvavpCr1NPVSCMebCKfD7CA2NqZ+rykeNhONIJBpc1tFKt9hucLGwha3jNTNI8lHpctWJWoimVF4PfA==}
-
-  motion-dom@12.38.0:
-    resolution: {integrity: sha512-pdkHLD8QYRp8VfiNLb8xIBJis1byQ9gPT3Jnh2jqfFtAsWUA3dEepDlsWe/xMpO8McV+VdpKVcp+E+TGJEtOoA==}
-
-  motion-utils@12.36.0:
-    resolution: {integrity: sha512-eHWisygbiwVvf6PZ1vhaHCLamvkSbPIeAYxWUuL3a2PD/TROgE7FvfHWTIH4vMl798QLfMw15nRqIaRDXTlYRg==}
 
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
@@ -1542,18 +1437,6 @@ packages:
     engines: {node: '>= 16.20.2'}
     peerDependencies:
       react: '>= 0.14.0'
-
-  react-table@7.8.0:
-    resolution: {integrity: sha512-hNaz4ygkZO4bESeFfnfOft73iBUj8K5oKi1EcSHPAibEydfsX2MyU6Z8KCr3mv3C9Kqqh71U+DhZkFvibbnPbA==}
-    peerDependencies:
-      react: ^16.8.3 || ^17.0.0-0 || ^18.0.0
-
-  react-window@1.8.11:
-    resolution: {integrity: sha512-+SRbUVT2scadgFSWx+R1P754xHPEqvcfSfVX10QYg6POOz+WNgkN48pS+BtZNIMGiL1HYrSEiCkwsMS15QogEQ==}
-    engines: {node: '>8.0.0'}
-    peerDependencies:
-      react: ^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-      react-dom: ^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
 
   react@18.3.1:
     resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
@@ -1854,10 +1737,6 @@ snapshots:
 
   '@babel/runtime@7.29.2': {}
 
-  '@carbon-labs/react-resizer@0.10.0':
-    dependencies:
-      '@ibm/telemetry-js': 1.11.0
-
   '@carbon/colors@11.49.0':
     dependencies:
       '@ibm/telemetry-js': 1.11.0
@@ -1870,40 +1749,6 @@ snapshots:
     dependencies:
       '@carbon/layout': 11.50.0
       '@ibm/telemetry-js': 1.11.0
-
-  '@carbon/ibm-products-styles@2.82.0(@carbon/grid@11.52.0)(@carbon/layout@11.50.0)(@carbon/motion@11.43.0)(@carbon/themes@11.70.0)(@carbon/type@11.56.0)':
-    dependencies:
-      '@carbon/grid': 11.52.0
-      '@carbon/layout': 11.50.0
-      '@carbon/motion': 11.43.0
-      '@carbon/themes': 11.70.0
-      '@carbon/type': 11.56.0
-      '@ibm/telemetry-js': 1.11.0
-
-  '@carbon/ibm-products@2.86.0(@carbon/grid@11.52.0)(@carbon/layout@11.50.0)(@carbon/motion@11.43.0)(@carbon/react@1.104.0(react-dom@18.3.1(react@18.3.1))(react-is@18.2.0)(react@18.3.1)(sass@1.98.0))(@carbon/themes@11.70.0)(@carbon/type@11.56.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@babel/runtime': 7.29.2
-      '@carbon-labs/react-resizer': 0.10.0
-      '@carbon/feature-flags': 1.2.0
-      '@carbon/grid': 11.52.0
-      '@carbon/ibm-products-styles': 2.82.0(@carbon/grid@11.52.0)(@carbon/layout@11.50.0)(@carbon/motion@11.43.0)(@carbon/themes@11.70.0)(@carbon/type@11.56.0)
-      '@carbon/layout': 11.50.0
-      '@carbon/motion': 11.43.0
-      '@carbon/react': 1.104.0(react-dom@18.3.1(react@18.3.1))(react-is@18.2.0)(react@18.3.1)(sass@1.98.0)
-      '@carbon/telemetry': 0.1.0
-      '@carbon/themes': 11.70.0
-      '@carbon/type': 11.56.0
-      '@carbon/utilities': 0.16.0
-      '@carbon/utilities-react': 0.19.0(react@18.3.1)
-      '@dnd-kit/core': 6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@dnd-kit/modifiers': 9.0.0(@dnd-kit/core@6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)
-      '@dnd-kit/sortable': 10.0.0(@dnd-kit/core@6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)
-      '@dnd-kit/utilities': 3.2.2(react@18.3.1)
-      '@ibm/telemetry-js': 1.11.0
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      react-table: 7.8.0(react@18.3.1)
-      react-window: 1.8.11(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
 
   '@carbon/icon-helpers@10.74.0':
     dependencies:
@@ -1970,8 +1815,6 @@ snapshots:
     optionalDependencies:
       sass: 1.98.0
 
-  '@carbon/telemetry@0.1.0': {}
-
   '@carbon/themes@11.70.0':
     dependencies:
       '@carbon/colors': 11.49.0
@@ -1986,53 +1829,10 @@ snapshots:
       '@carbon/layout': 11.50.0
       '@ibm/telemetry-js': 1.11.0
 
-  '@carbon/utilities-react@0.19.0(react@18.3.1)':
-    dependencies:
-      '@carbon/utilities': 0.16.0
-      '@ibm/telemetry-js': 1.11.0
-      react: 18.3.1
-
-  '@carbon/utilities@0.16.0':
-    dependencies:
-      '@ibm/telemetry-js': 1.11.0
-      '@internationalized/number': 3.6.5
-
   '@carbon/utilities@0.18.0':
     dependencies:
       '@ibm/telemetry-js': 1.11.0
       '@internationalized/number': 3.6.5
-
-  '@dnd-kit/accessibility@3.1.1(react@18.3.1)':
-    dependencies:
-      react: 18.3.1
-      tslib: 2.8.1
-
-  '@dnd-kit/core@6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@dnd-kit/accessibility': 3.1.1(react@18.3.1)
-      '@dnd-kit/utilities': 3.2.2(react@18.3.1)
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      tslib: 2.8.1
-
-  '@dnd-kit/modifiers@9.0.0(@dnd-kit/core@6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@dnd-kit/core': 6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@dnd-kit/utilities': 3.2.2(react@18.3.1)
-      react: 18.3.1
-      tslib: 2.8.1
-
-  '@dnd-kit/sortable@10.0.0(@dnd-kit/core@6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)':
-    dependencies:
-      '@dnd-kit/core': 6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@dnd-kit/utilities': 3.2.2(react@18.3.1)
-      react: 18.3.1
-      tslib: 2.8.1
-
-  '@dnd-kit/utilities@3.2.2(react@18.3.1)':
-    dependencies:
-      react: 18.3.1
-      tslib: 2.8.1
 
   '@emnapi/runtime@1.9.1':
     dependencies:
@@ -2175,10 +1975,6 @@ snapshots:
       '@ibm/telemetry-js': 1.11.0
 
   '@ibm/plex@6.0.0-next.6': {}
-
-  '@ibm/plex@6.4.1':
-    dependencies:
-      '@ibm/telemetry-js': 1.11.0
 
   '@ibm/telemetry-js@1.11.0': {}
 
@@ -2704,8 +2500,6 @@ snapshots:
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
 
-  dayjs@1.11.20: {}
-
   debug@4.4.3:
     dependencies:
       ms: 2.1.3
@@ -2792,15 +2586,6 @@ snapshots:
   flatpickr@4.6.13: {}
 
   format@0.2.2: {}
-
-  framer-motion@12.38.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
-    dependencies:
-      motion-dom: 12.38.0
-      motion-utils: 12.36.0
-      tslib: 2.8.1
-    optionalDependencies:
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
 
   fsevents@2.3.3:
     optional: true
@@ -3099,8 +2884,6 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
 
-  memoize-one@5.2.1: {}
-
   micromark-core-commonmark@2.0.3:
     dependencies:
       decode-named-character-reference: 1.3.0
@@ -3292,12 +3075,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  motion-dom@12.38.0:
-    dependencies:
-      motion-utils: 12.36.0
-
-  motion-utils@12.36.0: {}
-
   ms@2.1.3: {}
 
   nanoid@3.3.11: {}
@@ -3429,17 +3206,6 @@ snapshots:
       prismjs: 1.30.0
       react: 18.3.1
       refractor: 5.0.0
-
-  react-table@7.8.0(react@18.3.1):
-    dependencies:
-      react: 18.3.1
-
-  react-window@1.8.11(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
-    dependencies:
-      '@babel/runtime': 7.29.2
-      memoize-one: 5.2.1
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
 
   react@18.3.1:
     dependencies:

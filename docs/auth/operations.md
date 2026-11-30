@@ -53,7 +53,7 @@ In token mode, the boot logs a warning when no enabled admin (other than `local`
 
 - `ixora login` needs a configured instance (`-i <id>`) and refuses `--url`. With `--invite`, it prompts for a new password when the code is an invite or reset code.
 - `ixora logout` refuses a service-account token (`agno_pat_…`). Revoke one with `ixora sa revoke <name>`.
-- `ixora ui` knows the UI address of a stack instance only. For any other instance, pass `--ui-url`.
+- `ixora ui` opens `http://localhost:3000` for a local instance (a `localhost` or `127.0.0.1` URL). For a remote instance, or a changed `IXORA_UI_PORT`, pass `--ui-url`.
 - Repeated failures get `429 rate_limited`: see [authentication.md → Rate limiting](authentication.md#rate-limiting).
 
 Where the CLI keeps credentials:
@@ -221,11 +221,11 @@ Rules:
 - The account reads and runs the published agents, teams and workflows its role allows, its owner's included. It changes only the components it created. Its owner's drafts stay the owner's.
 - Schedules it owns stop firing when the account or its owner is inactive (`401 schedule_owner_inactive`), or when the account no longer holds the route's scopes (`403 schedule_owner_denied`).
 - `ixora sa rotate` works for the owner only. It revokes the account, then mints one with the same name, role and lifetime. If the mint fails, the CLI prints the `ixora sa create` command that recreates it.
-- A revocation takes effect on the next request on every instance (`401 invalid_token`). The one exception, `ixora sa rotate` under `app.multi_main`, is in [security-model.md → Known limits](security-model.md#known-limits).
+- A revocation takes effect on the next request (`401 invalid_token`). The one exception, `ixora sa rotate` with several API replicas, is in [security-model.md → Known limits](security-model.md#known-limits).
 
 ## Connect an MCP client
 
-Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight built-in tools (`get_agentos_config`, `run_agent`, `run_team`, `run_workflow`, `continue_run`, `cancel_run`, `get_sessions`, `get_session_runs`) and four async tools (`run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`). The server is named `ixora`, or `ixora-<name>` for an instance with another name, and sends instructions to the client. A client authenticates with a service-account token, so it holds a role.
+Every instance serves MCP over streamable HTTP at `<api-url>/mcp`: agno's eight built-in tools (`get_agentos_config`, `run_agent`, `run_team`, `run_workflow`, `continue_run`, `cancel_run`, `get_sessions`, `get_session_runs`) and four async tools (`run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`). The server is named `ixora` and sends instructions to the client. A client authenticates with a service-account token, so it holds a role.
 
 1. An admin creates a narrow role once. `member` holds far more than a client needs.
 

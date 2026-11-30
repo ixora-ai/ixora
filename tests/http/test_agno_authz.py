@@ -202,7 +202,7 @@ def test_the_filesystem_still_needs_a_credential(
 def test_a_mounted_instance_refuses_the_filesystem(
     build: Callable[..., FastAPI], callers: Callers, handlers: list[str]
 ) -> None:
-    """As ``app.multi_main`` mounts instances (``/full/filesystem/files``)."""
+    """An AgentOS app mounted under a path prefix (``/full/filesystem/files``)."""
     parent = FastAPI()
     parent.mount("/full", build(agents=[Agent(id=ORDERS, name=ORDERS)]))
 

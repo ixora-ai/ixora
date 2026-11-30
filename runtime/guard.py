@@ -47,9 +47,9 @@ time, by each tool call.
 
 Refusals carry ``unbound`` (slots; ``<agent>/<slot>`` for a team or workflow)
 and ``bind_command``. A slot whose binding no longer covers the agent's
-current surface counts as unbound. Paths may carry a mount prefix
-(``multi_main`` mounts each AgentOS under its own path). Continuing a paused
-run is not a new run and passes. Whatever passes here, each tool call still
+current surface counts as unbound. Paths may carry a mount prefix, for an
+app mounted under a path prefix. Continuing a paused run is not a new run
+and passes. Whatever passes here, each tool call still
 resolves its own connection (:mod:`runtime.resolve`), against the version
 that actually runs.
 """

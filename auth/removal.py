@@ -61,6 +61,7 @@ from auth.principals import (
     Principal,
     PrincipalService,
     Status,
+    _owned_connections,
     _refuse_last_admin,
     _status,
 )
@@ -222,15 +223,7 @@ def _remove(
     agno_ids = [name, *(f"{SERVICE_ACCOUNT_PRINCIPAL_PREFIX}{n}" for n, _ in accounts)]
     owned_agents = _owned_components(tx, db, agno_ids)
     agent_ids = [cid for cid, _ in owned_agents if not _code_defined(cid)]
-    owned_connections = tx.execute(
-        select(
-            connections.c.id,
-            connections.c.name,
-            connections.c.credential_version,
-        )
-        .where(connections.c.owner_id == user_id)
-        .order_by(connections.c.name)
-    ).all()
+    owned_connections = _owned_connections(tx, user_id)
     connection_ids = [c.id for c in owned_connections]
 
     reassigned = _reassign_instance_toolkits(

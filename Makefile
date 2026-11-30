@@ -4,19 +4,20 @@
 # The test DB is auto-created by tests/integration/conftest.py;
 # `make reset-test-db` drops and re-creates it (escape hatch for schema drift).
 
-.PHONY: help ruff mypy lint test test-unit test-integration test-http test-yaml test-live test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
+.PHONY: help ruff-format ruff mypy lint test test-unit test-integration test-http test-yaml test-live test-cov test-cov-html reset-test-db manifest manifest-check manifest-schema manifest-schema-check sync-env sync-env-check
 
 help:
 	@echo "Quality targets:"
 	@echo "  make ruff               - lint with ruff"
 	@echo "  make mypy               - type-check with mypy"
-	@echo "  make lint               - ruff + mypy (CI validate gate)"
+	@echo "  make ruff-format        - check formatting with ruff"
+	@echo "  make lint               - ruff-format + ruff + mypy (CI validate gate)"
 	@echo "  make manifest           - regenerate app/config/deployments/manifest.json"
 	@echo "  make manifest-check     - regen + fail if manifest.json is stale (CI gate)"
 	@echo "  make manifest-schema    - regenerate docs/schemas/agent-manifest.v2.schema.json"
 	@echo "  make manifest-schema-check - regen + fail if the manifest schema is stale (CI gate)"
 	@echo "  make sync-env           - regenerate example.env from config/ schema"
-	@echo "  make sync-env-check     - regen + fail if example.env is stale (CI gate)"
+	@echo "  make sync-env-check     - regen + fail if example.env is stale"
 	@echo ""
 	@echo "Test targets:"
 	@echo "  make test               - all tiers (requires Postgres for tier 2)"
@@ -73,10 +74,10 @@ test-cov-html:
 reset-test-db:
 	./scripts/reset_test_db.sh
 
-# Regenerate the CLI-facing component manifest. The output (committed at
-# app/config/deployments/manifest.json) is what ixora-cli reads to populate
-# its Full/Custom picker without duplicating the agent list. Override the
-# schema version with `make manifest MANIFEST_VERSION=N` (default: app.packs).
+# Regenerate the pack-catalog listing committed at
+# app/config/deployments/manifest.json (CI checks it is current; the ixora CLI
+# does not read it). Override the schema version with
+# `make manifest MANIFEST_VERSION=N` (default: app.packs).
 manifest:
 	uv run python -m app.packs $(if $(MANIFEST_VERSION),--version $(MANIFEST_VERSION))
 
@@ -99,7 +100,7 @@ manifest-schema-check: manifest-schema
 sync-env:
 	uv run python scripts/sync_env_example.py
 
-# CI gate: regenerate example.env and fail if it differs from the committed
+# Regenerate example.env and fail if it differs from the committed
 # version. Keeps the template aligned with config/settings.py.
 sync-env-check: sync-env
 	git diff --exit-code example.env

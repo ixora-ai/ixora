@@ -37,6 +37,7 @@ from pydantic import (
 
 from app.errors import ApiError, ApiRoute
 from auth import issuer
+from auth.decisions import bearer_token
 from auth.dependencies import current_principal, require_person
 from auth.principals import (
     Binding,
@@ -98,11 +99,6 @@ def _password_check() -> Iterator[None]:
         yield
     finally:
         _password_checks.release()
-
-
-def _bearer(request: Request) -> str | None:
-    scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
 
 # --------------------------------------------------------------------------
@@ -356,7 +352,7 @@ def token(
 ) -> AccessToken:
     """Exchange a sign-in key (``Authorization: Bearer ixp_…``) for a 15-minute
     access token carrying the user's current role."""
-    key = _bearer(request)
+    key = bearer_token(request.scope)
     holder = None if key is None else service.exchange(key)
     if holder is None:
         raise ApiError(
@@ -376,7 +372,7 @@ def logout(
     request: Request, service: PrincipalService = Depends(get_principal_service)
 ) -> Response:
     """Revoke the sign-in key sent as the bearer. Idempotent."""
-    key = _bearer(request)
+    key = bearer_token(request.scope)
     if key is not None:
         service.logout(key)
     return Response(status_code=204)

@@ -8,13 +8,11 @@ on:
       - "docs/**"
       - "**/*.md"
       - "carbon-ui/**"
-      - "system-ui/**"
   pull_request:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
       - "carbon-ui/**"
-      - "system-ui/**"
 
 env:
   UV_SYSTEM_PYTHON: 1

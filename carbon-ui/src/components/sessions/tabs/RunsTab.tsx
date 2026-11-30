@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { Accordion, SkeletonText } from '@carbon/react'
 import { RunItem } from './RunItem'
 import type { SessionDetail } from '@/types/os'

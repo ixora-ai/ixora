@@ -110,14 +110,6 @@ def system_agent_id(base_id: str) -> str:
     return base_id
 
 
-# Surface the Parallel.ai key here so startup logging can warn when unset.
-# The actual consumer (ParallelMCPBackend) reads the env var directly.
-PARALLEL_API_KEY = (
-    settings.tools.parallel_api_key.get_secret_value()
-    if settings.tools.parallel_api_key
-    else ""
-)
-
 # ---------------------------------------------------------------------------
 # Agent skills directory
 # ---------------------------------------------------------------------------

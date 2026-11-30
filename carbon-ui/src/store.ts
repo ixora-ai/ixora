@@ -28,8 +28,8 @@ export interface EndpointConfig {
   credential: string | null
 }
 
-/** The API a new browser starts on: a CLI stack's first instance. */
-export const DEFAULT_ENDPOINT = 'http://localhost:18000'
+/** The API a new browser starts on: the release compose file's API. */
+export const DEFAULT_ENDPOINT = 'http://localhost:8000'
 
 /** The active endpoint's sign-in state before the refresher has resolved it. */
 const UNRESOLVED_AUTH = {
@@ -41,14 +41,6 @@ const UNRESOLVED_AUTH = {
 } as const
 
 interface Store {
-  // Tool Call Panel State
-  toolCallPanelOpen: boolean
-  setToolCallPanelOpen: (open: boolean) => void
-  selectedToolCalls: ToolCall[]
-  setSelectedToolCalls: (toolCalls: ToolCall[]) => void
-  // Streaming tool calls (live updates during streaming)
-  streamingToolCalls: ToolCall[]
-  setStreamingToolCalls: (toolCalls: ToolCall[]) => void
   // Track which tool calls are in progress (started but not completed)
   inProgressToolCallIds: Set<string>
   setInProgressToolCallIds: (
@@ -58,16 +50,6 @@ interface Store {
   setHydrated: () => void
   streamingErrorMessage: string
   setStreamingErrorMessage: (streamingErrorMessage: string) => void
-  endpoints: {
-    endpoint: string
-    id__endpoint: string
-  }[]
-  setEndpoints: (
-    endpoints: {
-      endpoint: string
-      id__endpoint: string
-    }[]
-  ) => void
   isStreaming: boolean
   setIsStreaming: (isStreaming: boolean) => void
   isPaused: boolean
@@ -89,7 +71,6 @@ interface Store {
   ) => void
   chatInputRef: React.RefObject<HTMLTextAreaElement | null>
   selectedEndpoint: string
-  setSelectedEndpoint: (selectedEndpoint: string) => void
   // Bearer for the active endpoint, resolved from its credential (not persisted)
   authToken: string
   authTokenExpiresAt: number | null
@@ -133,18 +114,8 @@ interface Store {
   setIsSessionsLoading: (isSessionsLoading: boolean) => void
 
   // Sessions page state (separate from existing sidebar sessions)
-  sessionsPageData: SessionEntry[] | null
-  setSessionsPageData: (
-    data:
-      | SessionEntry[]
-      | ((prev: SessionEntry[] | null) => SessionEntry[] | null)
-  ) => void
   sessionsPageLoading: boolean
   setSessionsPageLoading: (loading: boolean) => void
-  selectedSessionIds: Set<string>
-  setSelectedSessionIds: (
-    ids: Set<string> | ((prev: Set<string>) => Set<string>)
-  ) => void
   sessionDetailOpen: boolean
   setSessionDetailOpen: (open: boolean) => void
   activeSessionId: string | null
@@ -161,8 +132,6 @@ interface Store {
   setTracesView: (view: 'sessions' | 'detail') => void
   tracesActiveSessionId: string | null
   setTracesActiveSessionId: (id: string | null) => void
-  tracesActiveTraceId: string | null
-  setTracesActiveTraceId: (id: string | null) => void
   tracesActiveSpanId: string | null
   setTracesActiveSpanId: (id: string | null) => void
 
@@ -235,20 +204,6 @@ export const endpointStorage: PersistStorage<Persisted> = {
 export const useStore = create<Store>()(
   persist(
     (set) => ({
-      // Tool Call Panel State
-      toolCallPanelOpen: false,
-      setToolCallPanelOpen: (open) =>
-        set(() => ({
-          toolCallPanelOpen: open,
-          ...(open ? { chatSessionsPanelOpen: false } : {})
-        })),
-      selectedToolCalls: [],
-      setSelectedToolCalls: (toolCalls) =>
-        set({ selectedToolCalls: toolCalls }),
-      // Streaming tool calls (live updates during streaming)
-      streamingToolCalls: [],
-      setStreamingToolCalls: (toolCalls) =>
-        set({ streamingToolCalls: toolCalls }),
       // Track which tool calls are in progress (started but not completed)
       inProgressToolCallIds: new Set<string>(),
       setInProgressToolCallIds: (ids) =>
@@ -262,8 +217,6 @@ export const useStore = create<Store>()(
       streamingErrorMessage: '',
       setStreamingErrorMessage: (streamingErrorMessage) =>
         set(() => ({ streamingErrorMessage })),
-      endpoints: [],
-      setEndpoints: (endpoints) => set(() => ({ endpoints })),
       isStreaming: false,
       setIsStreaming: (isStreaming) => set(() => ({ isStreaming })),
       isPaused: false,
@@ -287,8 +240,6 @@ export const useStore = create<Store>()(
         })),
       chatInputRef: { current: null },
       selectedEndpoint: DEFAULT_ENDPOINT,
-      setSelectedEndpoint: (selectedEndpoint) =>
-        set(() => ({ selectedEndpoint })),
       ...UNRESOLVED_AUTH,
       setAuthToken: (authToken, authTokenExpiresAt) =>
         set({ authToken, authTokenExpiresAt }),
@@ -344,10 +295,7 @@ export const useStore = create<Store>()(
       // Chat sessions panel
       chatSessionsPanelOpen: false,
       setChatSessionsPanelOpen: (open) =>
-        set(() => ({
-          chatSessionsPanelOpen: open,
-          ...(open ? { toolCallPanelOpen: false } : {})
-        })),
+        set(() => ({ chatSessionsPanelOpen: open })),
       agents: [],
       setAgents: (agents) => set({ agents }),
       agentsFetchedAt: null,
@@ -371,21 +319,9 @@ export const useStore = create<Store>()(
         set(() => ({ isSessionsLoading })),
 
       // Sessions page
-      sessionsPageData: null,
-      setSessionsPageData: (data) =>
-        set((state) => ({
-          sessionsPageData:
-            typeof data === 'function' ? data(state.sessionsPageData) : data
-        })),
       sessionsPageLoading: false,
       setSessionsPageLoading: (loading) =>
         set({ sessionsPageLoading: loading }),
-      selectedSessionIds: new Set<string>(),
-      setSelectedSessionIds: (ids) =>
-        set((state) => ({
-          selectedSessionIds:
-            typeof ids === 'function' ? ids(state.selectedSessionIds) : ids
-        })),
       sessionDetailOpen: false,
       setSessionDetailOpen: (open) => set({ sessionDetailOpen: open }),
       activeSessionId: null,
@@ -402,8 +338,6 @@ export const useStore = create<Store>()(
       setTracesView: (view) => set({ tracesView: view }),
       tracesActiveSessionId: null,
       setTracesActiveSessionId: (id) => set({ tracesActiveSessionId: id }),
-      tracesActiveTraceId: null,
-      setTracesActiveTraceId: (id) => set({ tracesActiveTraceId: id }),
       tracesActiveSpanId: null,
       setTracesActiveSpanId: (id) => set({ tracesActiveSpanId: id }),
 

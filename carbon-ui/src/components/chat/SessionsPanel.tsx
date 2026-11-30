@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useQueryState } from 'nuqs'
 import { useStore } from '@/store'
 import useSessionLoader from '@/hooks/useSessionLoader'

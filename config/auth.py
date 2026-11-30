@@ -24,7 +24,7 @@ class AuthSettings(BaseSettings):
 
     mode: Literal["token", "none"] = Field(default="token", alias="IXORA_AUTH")
     # SHA-256 (hex) of the admin's bootstrap sign-in key, generated outside the
-    # container (by the ixora CLI). At boot it is registered for principal
+    # container by the operator. At boot it is registered for principal
     # ``admin``; the plaintext never reaches the container environment.
     admin_token_sha256: str | None = Field(
         default=None, alias="IXORA_ADMIN_TOKEN_SHA256", pattern=r"^[0-9a-f]{64}$"

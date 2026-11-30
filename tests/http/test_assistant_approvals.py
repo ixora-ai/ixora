@@ -32,7 +32,7 @@ from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
-from agno.os import AgentOS, QueueConfig
+from agno.os import QueueConfig
 from agno.run.base import RunStatus
 from agno.team import Team
 from agno.tools import tool
@@ -44,7 +44,7 @@ import runtime.models as models_mod
 from app.assistant_approvals import _NOT_HERE, rejected_call_note
 from auth.principals import Principal
 from tests.http.conftest import INTERNAL_TOKEN, Callers
-from tests.http.test_company import COMPANY, _Scripted
+from tests.http.test_company import COMPANY, _os, _Scripted
 
 MEMBER = Principal(uuid4(), "devuser", "member", False, credential_id=str(uuid4()))
 ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
@@ -156,11 +156,6 @@ def app(
     built = build(agents=[child], **COMPANY)
     built.state.internal_service_token = INTERNAL_TOKEN
     return built
-
-
-def _os(app: FastAPI) -> AgentOS:
-    agent_os: AgentOS = app.state.test_agent_os
-    return agent_os
 
 
 def _script(app: FastAPI, assistant: list[Turn], child: list[Turn]) -> _Driven:

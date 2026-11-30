@@ -124,7 +124,7 @@ def test_an_inserted_account_holds_its_role(
 def test_the_boot_creates_the_table_the_mint_inserts_into(
     bound_engine: Engine, people: PrincipalService
 ) -> None:
-    """agno creates it in its lifespan, which app.multi_main never runs."""
+    """agno creates it in its lifespan, which a mounted app never runs."""
     table = (
         f"{get_postgres_db().db_schema}.{get_postgres_db().service_accounts_table_name}"
     )

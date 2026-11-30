@@ -1,6 +1,6 @@
 # Docker guide
 
-Run the ixora stack from this repo with Docker or Podman, building the images from source. To run released images without a checkout, use the release compose file instead ([config.md → Release compose](config.md#release-compose)).
+Run Ixora from this repo with Docker or Podman, building the images from source. To run released images without a checkout, use the release compose file instead ([config.md → Release compose](config.md#release-compose)).
 
 ## Prerequisites
 
@@ -37,7 +37,7 @@ Run the ixora stack from this repo with Docker or Podman, building the images fr
    ixora connections add --host acmedev.example.com --user DEVUSER
    ```
 
-5. Open <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
+5. Open the web UI signed in with `ixora ui`. The UI is at <http://localhost:3000>.
 
 No IBM i credentials or model provider keys go in `.env`. The API reaches the IBM i directly, on stored connections, and models read their keys from stored providers.
 
@@ -88,16 +88,14 @@ After you change `.env`, run `docker compose up -d agentos-api`. `docker compose
 
 ## Compose profiles
 
-`docker compose up -d` starts the three core services. Profiles add:
+`docker compose up -d` starts the three core services. The `rag` profile adds:
 
 | Profile | Services | Ports | Purpose |
 |---|---|---|---|
 | `rag` | `opensearch`, `opensearch-init`, `rag-api` | 9200, 9600, 8003 (on `127.0.0.1`) | IBM i documentation retrieval API |
-| `multi` | `agentos-api-multi` | 8100 (on `127.0.0.1`) | Several AgentOS apps in one server ([instances.md](instances.md)) |
 
 ```bash
 docker compose --profile rag up -d
-docker compose --profile rag --profile multi up -d
 ```
 
 ## Auth
@@ -251,7 +249,16 @@ The `ghcr.io/ibmi-agi/*` images are private, so pulling it needs registry authen
 
 Podman replaces Docker but needs the standalone `docker-compose` binary as its compose provider.
 
-1. Install `docker-compose`:
+1. Install `docker-compose`.
+
+   On macOS:
+
+   ```bash
+   brew install docker-compose
+   podman compose version
+   ```
+
+   On Linux:
 
    ```bash
    ARCH=$(uname -m)  # x86_64, aarch64, or ppc64le
@@ -263,12 +270,14 @@ Podman replaces Docker but needs the standalone `docker-compose` binary as its c
 
    Do not use `podman-compose` (the Python reimplementation): it mishandles healthcheck-based start order.
 
-2. Enable the Podman API socket:
+2. On Linux, enable the Podman API socket:
 
    ```bash
    systemctl --user enable --now podman.socket
    ls /run/user/$(id -u)/podman/podman.sock
    ```
+
+   On macOS, the Podman machine provides the socket. Start it with `podman machine start`.
 
 3. Use `podman compose` wherever this guide says `docker compose`:
 
@@ -376,7 +385,6 @@ The `ghcr.io/ibmi-agi/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are privat
 ```bash
 docker compose up -d                                                  # core stack
 docker compose --profile rag up -d                                    # with the RAG API
-docker compose --profile multi up -d                                  # with the multi-instance server
 docker compose exec agentos-api python -m auth invite admin --role admin   # first admin (token mode)
 docker compose ps
 docker compose logs -f agentos-api

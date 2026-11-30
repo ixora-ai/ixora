@@ -448,15 +448,8 @@ class IBMiToolkit(Toolkit):
         Returns:
             Envelope with rows on success or a canonical error on failure.
         """
-        err = require_nonempty(statement, "statement")
-        if err is not None:
-            return err.to_envelope("run_sql")
-        return await self._dispatch(
-            "execute_sql",
-            {"sql": statement},
-            caller=_caller(agent, team),
-            run_context=run_context,
-            envelope_tool="run_sql",
+        return await self.run_sql(
+            statement, agent=agent, team=team, run_context=run_context
         )
 
     async def validate_sql(

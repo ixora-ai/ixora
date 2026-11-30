@@ -1,11 +1,13 @@
 """``app.factory.ixora_base_app``: ixora's routes travel with each AgentOS app.
 
-``app.multi_main`` mounts one AgentOS per instance (``/full``) and the CLI
+When an AgentOS app is mounted under a path prefix (``/full``), the CLI
 drives it through one base URL, so ``/full/connections`` must resolve next to
 ``/full/agents`` rather than only at the parent's root.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import anyio
 import pytest
@@ -51,8 +53,8 @@ def test_the_parent_root_serves_none_of_them(mounted: TestClient) -> None:
 
 @pytest.fixture
 def served() -> TestClient:
-    """ixora's base app, as main and multi_main build it, with a listing and a
-    run stream of its own."""
+    """ixora's base app, as main builds it, with a listing and a run stream of
+    its own."""
     app = ixora_base_app()
 
     @app.get("/listing")
@@ -115,3 +117,13 @@ async def test_run_streams_are_not_compressed(served: TestClient) -> None:
     chunks = [m["body"] for m in bodies if m["body"]]
     assert len(chunks) == 200
     assert chunks[0] == b"event: RunContent\ndata: 0\n\n"
+
+
+def test_the_api_docs_carry_the_product_name_and_version(
+    build: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IXORA_VERSION", "1.2.3")
+
+    info = build().openapi()["info"]
+
+    assert (info["title"], info["version"]) == ("Ixora", "1.2.3")

@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
 
-import { authFetch } from './authFetch'
+import { authFetch, createHeaders } from './authFetch'
 import { APIRoutes } from './routes'
 
 import type { PaginatedResponse } from '@/types/os'
@@ -8,16 +8,6 @@ import type {
   KnowledgeContent,
   KnowledgeInstance
 } from '@/types/knowledge'
-
-const createHeaders = (authToken?: string): HeadersInit => {
-  const headers: HeadersInit = {
-    'Content-Type': 'application/json'
-  }
-  if (authToken) {
-    headers['Authorization'] = `Bearer ${authToken}`
-  }
-  return headers
-}
 
 const createAuthHeaders = (authToken?: string): HeadersInit => {
   const headers: HeadersInit = {}
@@ -148,10 +138,16 @@ export const updateKnowledgeContentAPI = async (
     const url = new URL(APIRoutes.GetKnowledgeContent(endpoint, contentId))
     url.searchParams.set('knowledge_id', knowledgeId)
 
+    // The server reads form fields, with metadata as a JSON string.
+    const form = new URLSearchParams()
+    if (data.name !== undefined) form.set('name', data.name)
+    if (data.description !== undefined) form.set('description', data.description)
+    if (data.metadata) form.set('metadata', JSON.stringify(data.metadata))
+
     const response = await authFetch(url.toString(), {
       method: 'PATCH',
-      headers: createHeaders(authToken),
-      body: JSON.stringify(data)
+      headers: createAuthHeaders(authToken),
+      body: form
     })
     if (!response.ok) {
       toast.error(`Failed to update content: ${response.statusText}`)
@@ -189,28 +185,22 @@ export const deleteKnowledgeContentAPI = async (
   }
 }
 
+/**
+ * Deletes each item through its own route and returns the ids that failed.
+ * `DELETE /knowledge/content` without an id clears the whole knowledge base,
+ * so it is never called.
+ */
 export const bulkDeleteKnowledgeContentAPI = async (
   endpoint: string,
   contentIds: string[],
   knowledgeId: string,
   authToken?: string
-): Promise<Response | null> => {
-  try {
-    const url = new URL(APIRoutes.ListKnowledgeContent(endpoint))
-    url.searchParams.set('knowledge_id', knowledgeId)
-
-    const response = await authFetch(url.toString(), {
-      method: 'DELETE',
-      headers: createHeaders(authToken),
-      body: JSON.stringify({ content_ids: contentIds })
-    })
-    if (!response.ok) {
-      toast.error(`Failed to delete content: ${response.statusText}`)
-      return null
-    }
-    return response
-  } catch {
-    toast.error('Error deleting content')
-    return null
-  }
+): Promise<string[]> => {
+  const results = await Promise.all(
+    contentIds.map((id) =>
+      deleteKnowledgeContentAPI(endpoint, id, knowledgeId, authToken)
+    )
+  )
+  // Each failed delete has already shown its own error toast.
+  return contentIds.filter((_, i) => results[i] === null)
 }

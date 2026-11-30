@@ -807,7 +807,7 @@ def test_scopes_apply_mount_relative_under_a_mount(
     store: FakeStore,
     verifier: FakeVerifier,
 ) -> None:
-    """``app.multi_main`` mounts each instance, with its own auth, at a prefix."""
+    """An app mounted at a prefix, with its own auth."""
     instance = FastAPI()
     _routes(instance)
     add_auth(instance, verifier=verifier)

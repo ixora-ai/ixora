@@ -17,10 +17,10 @@ The host needs `podman compose` (or `podman-compose`) and Node 22 or later.
    dev/sandbox/sbx up
    ```
 
-2. Store a model key (you type it at the prompt), then restart so the API reads it:
+2. Add a model provider (you type its key at the prompt). It applies with no restart:
 
    ```bash
-   dev/sandbox/sbx ixora secrets set ANTHROPIC_API_KEY && dev/sandbox/sbx restart
+   dev/sandbox/sbx ixora models providers add anthropic
    ```
 
 3. Add an IBM i connection. Your first connection becomes your default.

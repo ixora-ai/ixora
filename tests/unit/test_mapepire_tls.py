@@ -9,23 +9,15 @@ match must stop the connection after the TLS handshake and before the upgrade.
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
-import hashlib
-import ipaddress
 import json
 import socket
 import time
 import ssl
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
 from websockets.asyncio.server import ServerConnection, serve
 
 from mapepire import (
@@ -37,53 +29,14 @@ from mapepire import (
     certificate_fingerprint,
     fetch_certificate,
 )
+from tests.fakes.mapepire_daemon import SelfSigned, make_self_signed
 
 WRONG_PIN = "sha256:" + "0" * 64
 
 
-@dataclass(frozen=True)
-class SelfSigned:
-    der: bytes
-    certfile: Path
-    keyfile: Path
-
-    @property
-    def pin(self) -> str:
-        return "sha256:" + hashlib.sha256(self.der).hexdigest()
-
-
 @pytest.fixture(scope="session")
 def self_signed(tmp_path_factory: pytest.TempPathFactory) -> SelfSigned:
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mapepire.test")])
-    now = dt.datetime.now(dt.UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - dt.timedelta(minutes=1))
-        .not_valid_after(now + dt.timedelta(days=1))
-        .add_extension(
-            x509.SubjectAlternativeName(
-                [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
-            ),
-            critical=False,
-        )
-        .sign(key, hashes.SHA256())
-    )
-    folder = tmp_path_factory.mktemp("tls")
-    certfile, keyfile = folder / "cert.pem", folder / "key.pem"
-    certfile.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    keyfile.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    return SelfSigned(cert.public_bytes(serialization.Encoding.DER), certfile, keyfile)
+    return make_self_signed(tmp_path_factory.mktemp("tls"))
 
 
 @dataclass

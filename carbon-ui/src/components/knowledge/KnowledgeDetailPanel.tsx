@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { Button, TextInput, TextArea, InlineNotification } from '@carbon/react'
+import { Button, InlineNotification } from '@carbon/react'
 import { Close, TrashCan, Save } from '@carbon/icons-react'
 import { useStore } from '@/store'
 import { useHasScope } from '@/hooks/useHasScope'

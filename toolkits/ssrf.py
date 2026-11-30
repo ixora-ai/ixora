@@ -27,15 +27,18 @@ import socket
 from typing import Any
 from urllib.parse import urlsplit
 
-# The compose service names of this stack, and the loopback name.
+# The loopback name and this stack's compose service names: the repo
+# compose.yaml's, then the release deploy/compose.yaml's.
 STACK_HOSTS: tuple[str, ...] = (
     "localhost",
     "agentos-db",
     "agentos-api",
-    "agentos-api-multi",
     "carbon-ui",
     "opensearch",
     "rag-api",
+    "db",
+    "api",
+    "ui",
 )
 
 

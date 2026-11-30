@@ -36,6 +36,7 @@ import logging
 import re
 import secrets
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -298,6 +299,15 @@ def _usable_key(now: datetime) -> ColumnElement[bool]:
     )
 
 
+def _owned_connections(tx: Connection, principal_id: UUID) -> Sequence[Row[Any]]:
+    """The connections ``principal_id`` owns, by name."""
+    return tx.execute(
+        select(connections.c.id, connections.c.name, connections.c.credential_version)
+        .where(connections.c.owner_id == principal_id)
+        .order_by(connections.c.name)
+    ).all()
+
+
 def _status(row: Row[Any]) -> Status:
     """``row`` has ``disabled_at`` and ``activated_at``."""
     if row.disabled_at is not None:
@@ -335,7 +345,9 @@ def _invalid_code() -> ApiError:
     return ApiError(
         400,
         "invalid_code",
-        "The code is invalid, used, or expired. Ask an admin for a new one.",
+        "The code is invalid, used, or expired. Ask an admin for a new one. With "
+        "access to the API container, run `python -m auth invite <name> --role "
+        "<role>` there for a new code.",
     )
 
 
@@ -944,15 +956,7 @@ class PrincipalService:
                 .returning(sign_in_keys.c.id)
             ).all()
             revoked = sa.revoke_owned(tx, name)
-            owned = tx.execute(
-                select(
-                    connections.c.id,
-                    connections.c.name,
-                    connections.c.credential_version,
-                )
-                .where(connections.c.owner_id == principal_id)
-                .order_by(connections.c.name)
-            ).all()
+            owned = _owned_connections(tx, principal_id)
             bindings = [
                 Binding(*b)
                 for b in tx.execute(
@@ -1183,14 +1187,12 @@ class PrincipalService:
         key with that hash already exists (a revoked one stays revoked), and
         revoke the admin's other bootstrap keys.
 
-        The key was generated outside the container (by the ixora CLI); only its
+        The key was generated outside the container (by the operator); only its
         hash is known, so its display prefix is just ``ixp_``. It never expires.
         Only the configured hash is the bootstrap key: one an earlier install
         registered would otherwise stay valid for good.
 
-        A hash that names a key someone signed in for (``ixora login`` on a
-        stack instance stores that key where the bootstrap key was) changes
-        nothing: that key is not a bootstrap key, and the bootstrap key stays.
+        A hash that names a key someone signed in for changes nothing: that key is not a bootstrap key, and the bootstrap key stays.
 
         A newly created ``admin`` gets the admin role; an existing ``admin``
         must hold it already.

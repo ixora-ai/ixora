@@ -1,27 +1,15 @@
 import { authFetch } from '@/api/authFetch'
-import { RunResponseContent } from '@/types/os'
+import { RunResponse } from '@/types/os'
 import { useCallback } from 'react'
-
-/**
- * Processes a single JSON chunk by passing it to the provided callback.
- * @param chunk - A parsed JSON object of type RunResponseContent.
- * @param onChunk - Callback to handle the chunk.
- */
-function processChunk(
-  chunk: RunResponseContent,
-  onChunk: (chunk: RunResponseContent) => void
-) {
-  onChunk(chunk)
-}
 
 // TODO: Make new format the default and phase out legacy format
 
 /**
- * Detects if the incoming data is in the legacy format (direct RunResponseContent)
+ * Detects if the incoming data is in the legacy format (direct RunResponse)
  * @param data - The parsed data object
  * @returns true if it's in the legacy format, false if it's in the new format
  */
-function isLegacyFormat(data: RunResponseContent): boolean {
+function isLegacyFormat(data: RunResponse): boolean {
   return (
     typeof data === 'object' &&
     data !== null &&
@@ -36,7 +24,7 @@ interface NewFormatData {
   data: string | Record<string, unknown>
 }
 
-type LegacyEventFormat = RunResponseContent & { event: string }
+type LegacyEventFormat = RunResponse & { event: string }
 
 function convertNewFormatToLegacy(
   newFormatData: NewFormatData
@@ -65,23 +53,13 @@ function convertNewFormatToLegacy(
   } as LegacyEventFormat
 }
 /**
- * Parses a string buffer to extract complete JSON objects.
- *
- * This function discards any extraneous data before the first '{', then
- * repeatedly finds and processes complete JSON objects.
- *
- * @param text - The accumulated string buffer.
- * @param onChunk - Callback to process each parsed JSON object.
- * @returns Remaining string that did not form a complete JSON object.
- */
-/**
  * Extracts complete JSON objects from a buffer string **incrementally**.
  * - It allows partial JSON objects to accumulate across chunks.
  * - It ensures real-time streaming updates.
  */
 function parseBuffer(
   buffer: string,
-  onChunk: (chunk: RunResponseContent) => void
+  onChunk: (chunk: RunResponse) => void
 ): string {
   let currentIndex = 0
   let jsonStartIndex = buffer.indexOf('{', currentIndex)
@@ -130,11 +108,11 @@ function parseBuffer(
 
         // Check if it's in the legacy format - use as is
         if (isLegacyFormat(parsed)) {
-          processChunk(parsed, onChunk)
+          onChunk(parsed)
         } else {
           // New format - convert to legacy format for compatibility
           const legacyChunk = convertNewFormatToLegacy(parsed)
-          processChunk(legacyChunk, onChunk)
+          onChunk(legacyChunk)
         }
       } catch {
         // Move past the starting brace to avoid re-parsing the same invalid JSON.
@@ -163,7 +141,7 @@ function parseBuffer(
  * Custom React hook to handle streaming API responses as JSON objects.
  *
  * This hook supports two streaming formats:
- * 1. Legacy format: Direct JSON objects matching RunResponseContent interface
+ * 1. Legacy format: Direct JSON objects matching RunResponse interface
  * 2. New format: Event/data structure with { event: string, data: string|object }
  *
  * The hook:
@@ -182,7 +160,7 @@ export default function useAIResponseStream() {
       apiUrl: string
       headers?: Record<string, string>
       requestBody: FormData | Record<string, unknown>
-      onChunk: (chunk: RunResponseContent) => void
+      onChunk: (chunk: RunResponse) => void
       onError: (error: Error) => void
       onComplete: () => void
       signal?: AbortSignal

@@ -121,7 +121,7 @@ Back up the database before deploying a build that moves roles into agno's role 
 
 ## Auto-deploy from `main`
 
-Railway's GitHub trigger deploys `ixora` on every push to a branch, from the repo's `Dockerfile`, with the same variables, start command and volume. **Connect it only once v1 is on `main`**: before that, `main` builds the preview API against the v1 database.
+Railway's GitHub trigger deploys `ixora` on every push to a branch, from the repo's `Dockerfile`, with the same variables, start command and volume. Connect it to `main`.
 
 In the dashboard: the environment's `ixora` service → Settings → Source → Connect Repo `ibmi-agi/ixora`, branch `main`, and turn on Wait for CI so a push deploys only after its GitHub checks pass. The Railway GitHub app needs access to `ibmi-agi/ixora`.
 
@@ -168,7 +168,7 @@ Check the service's source before assuming a merge deployed: the trigger can be 
 | Boot fails: `Vault key file ... is missing` | The `/data` volume is missing or was replaced. Attach it and restore the key file (see [Vault key](#vault-key)). |
 | Boot fails: cannot create the vault key file | `/data` is not writable: check `RAILWAY_RUN_UID=0` on `ixora`. |
 | Nobody can sign in | Set a bootstrap key, or invite an admin inside the container (Deploy, step 5). |
-| Agent runs fail with a missing model key | Set the key as a variable or instance secret, then restart (Deploy, step 6). |
+| Agent runs fail with a missing model key | Add the provider with `ixora -i railway models providers add <name>` (no restart), or set its key as a Railway variable and redeploy (Deploy, step 6). |
 | `Railway rate limit of 500 logs/sec reached` | Set `LOG_LEVEL=ERROR` in `.env.railway` and re-run the script. |
 | Tool envelopes show `RUNTIME_MAPEPIRE_UNREACHABLE` or `RUNTIME_MAPEPIRE_AUTH_FAILED` | Check the connection with `ixora -i railway connections check <name>`, and that Railway can reach Mapepire on port 8076. |
 

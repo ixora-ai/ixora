@@ -10,7 +10,7 @@ Every skill lives in one scope:
 
 | Scope | Where it comes from | Who pushes and deletes | Who sees and uses it |
 |---|---|---|---|
-| `builtin` | Each folder in the repo's `.skills/`, seeded at API boot (`app.main` and `app.multi_main`). A folder whose content hash changed becomes the next version | Nobody (the image) | Everyone |
+| `builtin` | Each folder in the repo's `.skills/`, seeded at API boot. A folder whose content hash changed becomes the next version | Nobody (the image) | Everyone |
 | `instance` | `POST /skills` with `scope: "instance"` (`ixora agents skills push <dir> --scope instance`) | Admins | Everyone |
 | `personal` | `POST /skills` (the default scope) | Its owner pushes; the owner or an admin deletes | Everyone reads it; a bare name resolves to it only for its owner |
 

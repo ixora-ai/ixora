@@ -61,7 +61,7 @@ from sqlalchemy.exc import IntegrityError
 from auth.principals import Principal
 from auth.roles import grouping, principal_role_slug, role_name
 from config import settings
-from db.engine import get_engine
+from db.engine import get_engine, violates_constraint
 from db.tables import principals, toolkits
 from toolkits.ssrf import check_url
 from vault import SecretNotFound, SecretRef, Vault, get_vault
@@ -403,11 +403,6 @@ def _secret_name(toolkit_id: UUID, lower: str) -> str:
     return f"{toolkit_id}/{lower}"
 
 
-def _violates(exc: IntegrityError, constraint: str) -> bool:
-    diag = getattr(exc.orig, "diag", None)
-    return getattr(diag, "constraint_name", None) == constraint
-
-
 @cache
 def _rows() -> Select[Any]:
     """Toolkits with their owner's name, role slug (agno's role store; ``local``
@@ -728,9 +723,9 @@ class ToolkitsService:
                         conn=tx,
                     )
         except IntegrityError as exc:
-            if _violates(exc, "toolkits_instance_name_key") or _violates(
-                exc, "toolkits_personal_name_key"
-            ):
+            if violates_constraint(
+                exc, "toolkits_instance_name_key"
+            ) or violates_constraint(exc, "toolkits_personal_name_key"):
                 raise ToolkitNameTaken(
                     name, scope, principal.name if scope == PERSONAL else None
                 ) from None

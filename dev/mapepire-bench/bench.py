@@ -402,7 +402,7 @@ async def sc_shutdown(daemon: Daemon, iters: int) -> list[dict]:
     """close_all_pools with 32 pools × 2 idle jobs, and with calls in flight."""
     runs: list[int] = []
     inflight: list[int] = []
-    for rep in range(5):
+    for _ in range(5):
         servers = [server_for(daemon, user=f"S{i:02d}") for i in range(32)]
         for s in servers:
             p = get_pool(s, key=f"shut:{s.user}", max_size=2)

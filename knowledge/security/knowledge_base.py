@@ -13,10 +13,6 @@ Tables (auto-created on first use):
 from knowledge.factory import create_knowledge
 
 NAME = "IBM i Security Knowledge"
-DESCRIPTION = (
-    "Curated security attack vectors, severity rules, and assessment findings "
-    "consumed by the security agent and security assessment workflow."
-)
 
 security_knowledge = create_knowledge(
     name=NAME,

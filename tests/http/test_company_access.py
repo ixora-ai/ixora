@@ -38,7 +38,7 @@ from auth.context import current_principal
 from auth.principals import Principal
 from auth.roles import TEMPLATES
 from tests.http.conftest import INTERNAL_TOKEN, Callers
-from tests.http.test_company import _chat, _reached, _Scripted
+from tests.http.test_company import _chat, _os, _reached, _Scripted
 
 MEMBER = Principal(uuid4(), "devuser", "member", False, credential_id=str(uuid4()))
 OTHER = Principal(uuid4(), "opsuser", "member", False, credential_id=str(uuid4()))
@@ -69,11 +69,6 @@ def company(
     for principal in (MEMBER, OTHER, ADMIN):
         callers.headers(principal)  # registers each person
     return app
-
-
-def _os(app: FastAPI) -> AgentOS:
-    agent_os: AgentOS = app.state.test_agent_os
-    return agent_os
 
 
 class _Company:

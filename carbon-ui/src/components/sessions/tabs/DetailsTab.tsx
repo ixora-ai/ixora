@@ -9,32 +9,13 @@ import {
   Button
 } from '@carbon/react'
 import { Copy } from '@carbon/icons-react'
+import { formatDateTime } from '@/lib/utils'
 import type { SessionDetail } from '@/types/os'
 
 /** Props for DetailsTab */
 interface DetailsTabProps {
   /** Loaded session detail, or `null` while loading / no session selected */
   sessionData: SessionDetail | null
-}
-
-function formatDate(timestamp?: number | string) {
-  if (!timestamp) return '-'
-  let date: Date
-  if (typeof timestamp === 'string') {
-    date = new Date(timestamp)
-  } else {
-    date = new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp)
-  }
-  if (isNaN(date.getTime())) return '-'
-  return (
-    date.toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }) +
-    ', ' +
-    date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-  )
 }
 
 /**
@@ -110,12 +91,12 @@ export function DetailsTab({ sessionData }: DetailsTabProps) {
     { label: 'SESSION ID', value: sessionData.session_id, copyable: true },
     {
       label: 'CREATED AT',
-      value: formatDate(sessionData.created_at),
+      value: formatDateTime(sessionData.created_at),
       copyable: false
     },
     {
       label: 'LAST UPDATED',
-      value: formatDate(
+      value: formatDateTime(
         (sessionData.updated_at || sessionData.created_at) as
           | number
           | string

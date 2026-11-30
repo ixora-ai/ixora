@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
 
-import { authFetch } from './authFetch'
+import { authFetch, createHeaders } from './authFetch'
 import { APIRoutes } from './routes'
 
 import type { PaginatedResponse } from '@/types/os'
@@ -10,16 +10,6 @@ import type {
   TraceSummary,
   TraceDetail
 } from '@/types/traces'
-
-const createHeaders = (authToken?: string): HeadersInit => {
-  const headers: HeadersInit = {
-    'Content-Type': 'application/json'
-  }
-  if (authToken) {
-    headers['Authorization'] = `Bearer ${authToken}`
-  }
-  return headers
-}
 
 export const getOSConfigAPI = async (
   endpoint: string,

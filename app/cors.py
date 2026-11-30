@@ -55,10 +55,10 @@ def add_cors(app: FastAPI, origins: list[str]) -> None:
     ``_add_wildcard_cors``). Explicit list: allow exactly those origins
     with credentials enabled. Explicit lists need no wildcard repair, but
     only ``app.main`` gets Agno's defaults merged in (``AgentOS.get_app()``
-    rewrites that app in place). ``app.multi_main``'s parent app is never
-    rewritten, and its CORS middleware answers preflights before any
-    mounted instance — an explicit list must itself name every UI origin,
-    including https://os.agno.com.
+    rewrites that app in place). A parent app that mounts AgentOS apps
+    under path prefixes is never rewritten, and its CORS middleware answers
+    preflights before any mounted app — an explicit list must itself name
+    every UI origin, including https://os.agno.com.
     """
     if settings.auth.mode == "none":
         _add_origin_regex(app, LOOPBACK_ORIGIN)

@@ -12,7 +12,7 @@
 #   2. Build only changed service images in parallel
 #   3. Re-tag unchanged images with new version (zero rebuild)
 #   4. Create multiplatform manifests (never moves `latest`: it stays at the
-#      last preview tag, v0.0.42, and CLI 1.x always pins a concrete tag)
+#      last preview tag, v0.0.42; each release's compose.yaml names its own tag)
 #   5. Publish versions.json, compose.yaml (tag filled in) and example.env as
 #      release assets and append service info to release notes (on a v* tag)
 #

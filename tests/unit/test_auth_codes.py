@@ -7,6 +7,7 @@ import pytest
 from auth.principals import (
     CODE_PREFIX,
     SIGN_IN_PREFIX,
+    _invalid_code,
     generate_token,
     hash_token,
     is_well_formed,
@@ -59,3 +60,10 @@ def test_valid_names(name: str) -> None:
 def test_invalid_names(name: str) -> None:
     with pytest.raises(ValueError):
         validate_principal_name(name)
+
+
+def test_an_unusable_code_says_how_to_mint_a_new_one() -> None:
+    # The first admin has no admin to ask: the message names the command.
+    error = _invalid_code()
+    assert (error.status_code, error.error_id) == (400, "invalid_code")
+    assert "python -m auth invite <name> --role <role>" in error.detail

@@ -22,7 +22,6 @@ class RuntimeSettings(BaseSettings):
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     runtime_env: str = Field(default="prd", alias="RUNTIME_ENV")
-    port: int = Field(default=8000, alias="PORT")
     cors_origins_raw: str = Field(default="*", alias="CORS_ORIGINS")
     data_dir: str = Field(default="/data", alias="DATA_DIR")
     # The image's release, baked in from the IXORA_VERSION build-arg; GET /info
@@ -46,10 +45,6 @@ class RuntimeSettings(BaseSettings):
         default="app/config/deployments/full.yaml",
         alias="IAASSIST_DEPLOYMENT_CONFIG",
     )
-    instances_config: str = Field(
-        default="app/config/instances.yaml",
-        alias="IAASSIST_INSTANCES_CONFIG",
-    )
 
     @model_validator(mode="after")
     def _loopback_scheduler(self) -> RuntimeSettings:
@@ -71,8 +66,3 @@ class RuntimeSettings(BaseSettings):
         if not raw:
             return ["*"]
         return [origin.strip() for origin in raw.split(",") if origin.strip()]
-
-    @property
-    def reload(self) -> bool:
-        """uvicorn reload — on in dev, off elsewhere."""
-        return self.runtime_env == "dev"

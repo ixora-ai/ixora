@@ -135,7 +135,7 @@ done
 
 # The script's wiring comes last, so it wins over .env.railway.
 API_VARS+=(
-    # The release image, the same one `ixora stack` runs
+    # The release image, the same one the release compose file runs
     RAILWAY_DOCKERFILE_PATH=Dockerfile
 
     # Railway mounts volumes root-owned; the image's non-root user could not

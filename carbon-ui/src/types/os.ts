@@ -39,17 +39,6 @@ export interface ReasoningSteps {
   confidence?: number
   next_action?: string
 }
-export interface ReasoningStepProps {
-  index: number
-  stepTitle: string
-}
-export interface ReasoningProps {
-  reasoning: ReasoningSteps[]
-}
-
-export type ToolCallProps = {
-  tools: ToolCall
-}
 interface ModelMessage {
   content: string | null
   context?: MessageContext[]
@@ -79,22 +68,6 @@ export interface Model {
   name: string
   model: string
   provider: string
-}
-
-export interface Agent {
-  agent_id: string
-  name: string
-  description: string
-  model: Model
-  storage?: boolean
-}
-
-export interface Team {
-  team_id: string
-  name: string
-  description: string
-  model: Model
-  storage?: boolean
 }
 
 interface MessageContext {
@@ -145,33 +118,6 @@ export interface ResponseAudio {
   sample_rate?: number
 }
 
-export interface NewRunResponse {
-  status: 'RUNNING' | 'PAUSED' | 'CANCELLED'
-}
-
-export interface RunResponseContent {
-  content?: string | object
-  content_type: string
-  context?: MessageContext[]
-  event: RunEvent
-  event_data?: object
-  messages?: ModelMessage[]
-  metrics?: object
-  model?: string
-  run_id?: string
-  agent_id?: string
-  session_id?: string
-  tool?: ToolCall
-  tools?: Array<ToolCall>
-  requirements?: RunRequirement[]
-  created_at: number
-  extra_data?: AgentExtraData
-  images?: ImageData[]
-  videos?: VideoData[]
-  audio?: AudioData[]
-  response_audio?: ResponseAudio
-}
-
 export interface RunResponse {
   content?: string | object
   content_type: string
@@ -197,11 +143,6 @@ export interface RunResponse {
 
 export interface AgentExtraData {
   reasoning_steps?: ReasoningSteps[]
-  reasoning_messages?: ReasoningMessage[]
-  references?: ReferenceData[]
-}
-
-export interface AgentExtraData {
   reasoning_messages?: ReasoningMessage[]
   references?: ReferenceData[]
 }
@@ -302,16 +243,9 @@ export interface SessionEntry {
   team_id?: string
 }
 
-export interface Pagination {
-  page: number
-  limit: number
-  total_pages: number
-  total_count: number
-}
-
 export interface Sessions extends SessionEntry {
   data: SessionEntry[]
-  meta: Pagination
+  meta: PaginationInfo
 }
 
 // Session detail from GET /sessions/{session_id}/runs response

@@ -159,11 +159,11 @@ def test_company_without_the_queue_warns_through_agnos_logger(
     ]
 
 
-def test_the_multi_main_instance_has_no_company(
+def test_an_app_built_without_company_has_none(
     build: Callable[..., FastAPI], followers: list[Any]
 ) -> None:
-    """app.multi_main passes none of company, the queue or the scheduler:
-    their lifespans would not run under a mount."""
+    """Company, its manager and the queue are opt-in arguments of
+    ``create_agent_os``."""
     agent_os = _os(build())
 
     assert agent_os.company is None and agent_os.manager is None

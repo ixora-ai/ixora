@@ -1,7 +1,7 @@
 """The model catalog routes and the live team model-override route.
 
 ``install_models_routes`` runs after ``AgentOS.get_app()`` (same pattern as
-``app.cors.restore_wildcard_cors``): it adds ixora's catalog routes and the
+``app.cors.restore_cors``): it adds ixora's catalog routes and the
 ``PATCH /teams/{id}/model`` route for switching a team leader's or member's
 model at runtime.
 
@@ -189,7 +189,7 @@ def _resolve_model(model_id: str) -> Any:
 
 
 def build_models_router(agent_os: AgentOS) -> APIRouter:
-    """Routes closed over one AgentOS instance (multi_main mounts several).
+    """Routes closed over one AgentOS instance.
 
     Authenticated like every other route; ``auth/scopes.py`` holds their scopes.
     """

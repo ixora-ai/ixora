@@ -1,7 +1,7 @@
 """Early-boot monkey-patches for Agno framework bugs, and the log handler for
 the ixora schema sync.
 
-Import this module before anything else in entry points (main.py, multi_main.py).
+Import this module before anything else in the entry point (main.py).
 Each sub-module applies its patch at import time.
 
 Remove individual patches as upstream fixes land.

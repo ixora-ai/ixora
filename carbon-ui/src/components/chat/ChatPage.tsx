@@ -5,19 +5,12 @@ import { useStore } from '@/store'
 import useChatActions from '@/hooks/useChatActions'
 import { useChatSessions } from '@/hooks/useChatSessions'
 import ChatArea from './ChatArea'
-import { ToolCallPanel } from './ToolCallPanel'
 import { SessionsPanel } from './SessionsPanel'
 
 export default function ChatPage() {
-  const {
-    selectedEndpoint,
-    hydrated,
-    mode,
-    setChatSessionsPanelOpen,
-    chatSessionsPanelOpen
-  } = useStore()
+  const { selectedEndpoint, hydrated, mode } = useStore()
 
-  const { initialize, clearChat } = useChatActions()
+  const { initialize } = useChatActions()
 
   // Initialize endpoint on mount/change
   useEffect(() => {
@@ -26,19 +19,6 @@ export default function ChatPage() {
 
   // Load sessions
   useChatSessions()
-
-  const handleNewSession = () => {
-    clearChat()
-  }
-
-  const handleOpenSessions = () => {
-    setChatSessionsPanelOpen(!chatSessionsPanelOpen)
-  }
-
-  const handleOpenConfig = () => {
-    // TODO: Implement config panel
-    console.log('Open config')
-  }
 
   return (
     <div
@@ -64,7 +44,6 @@ export default function ChatPage() {
         }}
       >
         <ChatArea />
-        <ToolCallPanel />
         <SessionsPanel />
       </div>
     </div>

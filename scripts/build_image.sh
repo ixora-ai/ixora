@@ -2,7 +2,7 @@
 
 ############################################################################
 #
-#    Agno Docker Image Builder
+#    Ixora API image builder
 #
 #    Usage: ./scripts/build_image.sh [--push]
 #
@@ -22,7 +22,7 @@ set -e
 CURR_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OS_ROOT="$(dirname "${CURR_DIR}")"
 DOCKER_FILE="Dockerfile"
-IMAGE_NAME="agentos-docker"
+IMAGE_NAME="ixora-api"
 IMAGE_TAG="latest"
 
 # Colors
