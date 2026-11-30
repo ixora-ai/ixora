@@ -29,16 +29,7 @@
         // Clear all localStorage, and this tab's credentials in sessionStorage
         localStorage.clear();
         sessionStorage.clear();
-        
-        // Set the correct endpoint
-        const correctEndpoint = {
-            selectedEndpoint: 'http://localhost:18000',
-            savedEndpoints: [],
-            activeEndpointId: null
-        };
-        
-        localStorage.setItem('endpoint-storage', JSON.stringify(correctEndpoint));
-        
+
         document.getElementById('status').textContent = 'Storage cleared! Redirecting...';
         
         // Redirect to home page after 1 second

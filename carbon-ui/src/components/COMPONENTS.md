@@ -37,8 +37,6 @@ Every React component under `src/components/`, by folder. Props are in each file
 | `CodeBlock.tsx` | Highlighted code block with copy and copy-as-Markdown |
 | `AgentThinkingLoader.tsx` | "Thinking..." indicator |
 | `InlineToolCalls.tsx` | Tool-call cards in the message. Collects Approve / Reject for every pending call, then continues the run. |
-| `ToolCallPanel.tsx` | Right panel listing the session's tool calls, live while streaming |
-| `ToolCallItem.tsx` | One tool call in that panel |
 | `SessionsPanel.tsx` | Right panel listing the selected agent's or team's sessions |
 | `SessionItem.tsx` | One session row: select or delete (delete needs `sessions:delete`) |
 | `DeleteSessionModal.tsx` | Confirms a session delete |

@@ -22,13 +22,13 @@ pnpm dev          # http://localhost:3001
 The container image (`carbon-ui/Dockerfile`) installs with pnpm and runs `next start` on port 3000:
 
 - Repo compose: the `carbon-ui` service, at `http://localhost:3000`.
-- CLI stack: the published `ghcr.io/ibmi-agi/ixora-ui` image, at `http://localhost:13000`. `ixora ui` opens it with a login link; one click signs in.
+- Release compose (`deploy/compose.yaml`): the `ui` service runs the published `ghcr.io/ibmi-agi/ixora-ui` image, at `http://localhost:3000` (`IXORA_UI_PORT`). `ixora ui` opens it with a single-use login link.
 
 ## Which API it talks to
 
 The browser calls the AgentOS API directly, at the endpoint the user picks. There is no server-side proxy in the request path.
 
-- A new browser starts at `http://localhost:18000`, the API of a CLI stack's first instance. Change the endpoint on the sign-in screen, in the header's endpoint menu, or with a login link from `ixora ui`, which names the endpoint.
+- A new browser starts at `http://localhost:8000`, the release compose file's API. Change the endpoint on the sign-in screen, in the header's endpoint menu, or with a login link from `ixora ui`, which names the endpoint.
 - The API must allow the UI's origin. Its default, `CORS_ORIGINS=*`, does. An explicit list must include the UI origin.
 
 ## Sign-in
