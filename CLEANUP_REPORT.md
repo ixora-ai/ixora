@@ -130,8 +130,11 @@ The owner reviewed the first version of this report and decided three open items
 
 | Commit | Decision | Change |
 |---|---|---|
-| `016dde2` | `system-ui` is no longer needed on v1. | Moved `system-ui/` (32 files) to `_archive/system-ui/`, next to `_archive/agent-ui`. Removed its line from `.dockerignore` (`_archive/` is already ignored) and its two `paths-ignore` entries in `.github/workflows/tests.yml`. No Dockerfile, compose file or image workflow referenced it. |
+| `bf3d2bf` | `system-ui` is no longer needed on v1. | Moved `system-ui/` (32 files) to `_archive/system-ui/`, next to `_archive/agent-ui`. No Dockerfile, compose file or image workflow referenced it. |
 | `bf3d2bf` | Runtime-installable packs are not planned. The pack system stays for possible future specialized packs; the default pack is the only one today. | Deleted `register_pack` and `_RUNTIME_PACKS` in `app/packs/__init__.py`. `discover_packs()` now returns `ALL_PACKS`, which holds only `IBMI_CORE`. `TEMPLATE_PACK` and the rest of the pack system are unchanged. |
+| `2478bf9` | Follows from the archive. | Removed the `system-ui/` line from `.dockerignore` (`_archive/` is already ignored) and the two `system-ui/**` entries under `paths-ignore` in `.github/workflows/tests.yml`. |
+
+Commit `bf3d2bf` holds both the archive move and the pack change. They were meant to be two commits; a staging mistake put them in one, and history was not rewritten to split them. Reverting `bf3d2bf` undoes both.
 
 Verification after these two commits: ruff format, ruff lint, mypy, the three generated-file gates, the unit, HTTP and tools tiers (3,168 passed) and the YAML tier (437 passed). The integration tier and the frontends were not rerun; neither change touches them. The workflow edit is the first change to `.github/workflows/` on this branch, so the next release will rebuild every image instead of re-tagging unchanged ones.
 
