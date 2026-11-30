@@ -1,6 +1,6 @@
 # Cleanup report: `cleanup/v1-dev-sweep`
 
-Branch `cleanup/v1-dev-sweep` was cut from `v1-dev` at `5beab74`. It holds 22 cleanup commits plus this report. Nothing was pushed and no pull request was opened.
+Branch `cleanup/v1-dev-sweep` was cut from `v1-dev` at `5beab74`. It holds 22 cleanup commits plus the report commits. Nothing was pushed and no pull request was opened.
 
 `v1-dev` was already checked out in another worktree (`.claude/worktrees/m2-agent-runtime`) and matched `origin/v1-dev`. The branch was therefore created in a new worktree, `.claude/worktrees/cleanup-v1-dev-sweep`, instead of with `git checkout v1-dev` in the main checkout.
 
@@ -42,7 +42,7 @@ Baseline and final results:
 | carbon-ui `tsc --noEmit`, `pnpm build` | pass | pass |
 | system-ui `pnpm lint`, `pnpm typecheck`, `pnpm build` | pass | pass |
 
-The integration tier ran against a throwaway `agnohq/pgvector:18` container on port 55432. The three skipped tests need `ANTHROPIC_API_KEY`, and the live tier skips without `DB2i_*` variables.
+The "Final" column is one run of every gate on the clean branch head, after the last cleanup commit. The integration tier ran against a throwaway `agnohq/pgvector:18` container on port 55432, which was removed afterward. The three skipped tests need `ANTHROPIC_API_KEY`, and the live tier skips without `DB2i_*` variables.
 
 Checks that were not run:
 
@@ -58,7 +58,7 @@ Checks that were not run:
 2. Tools: `vulture`, `deptry`, extra `ruff` rule sets and `knip` produced leads.
 3. Analysis: ten Opus subagents each read one area of the repo and returned findings with `git grep` evidence. A second Opus subagent per area tried to refute each proposed change. 139 findings came back.
 4. Apply: each change was re-proved with `git grep` before the edit. The Python and test changes were made by hand. One Opus subagent applied the frontend changes, and its diff was reviewed and its gates rerun.
-5. Verify: the full Python verification ran on the working tree before each group of commits. Each carbon-ui commit was type-checked on its own.
+5. Verify: the full Python verification ran on the working tree before each of the two groups of Python and test commits, and once more on the branch head. Each of the 13 Python and test commits was also checked out alone and passed `ruff format --check`, `ruff check`, `mypy` and a full test collection (4,002 tests each). The full test suite did not run per commit. Each carbon-ui commit was type-checked alone, and `4bec7a1` passed the system-ui lint and type check alone.
 
 ## Changes made
 
@@ -101,7 +101,7 @@ Checks that were not run:
 | `482b0ec` | One `build_agent` in `evals/cases.py` replaces two private copies. | Identical bodies. |
 | `737226e` | carbon-ui: one `createHeaders` in `api/authFetch.ts` replaces three identical copies. | Identical bodies. |
 | `2d5ec10` | carbon-ui: removed three duplicate type declarations (`AgentExtraData`, `RunResponseContent`, `Pagination`). | Each duplicate had the same fields as, or a subset of, the type that stays. |
-| `fabc33b` | carbon-ui: `formatDateTime` and `formatDuration` in `lib/utils.ts` replace six local copies. | Only copies with the same output for every input were merged. Four formatters that differ stay local. |
+| `fabc33b` | carbon-ui: `formatDateTime` and `formatDuration` in `lib/utils.ts` replace six local copies. | The merged copies give the same output for every string, null or undefined input. `TracesTable` is the one difference: a numeric value would now be read as epoch seconds. Its field is typed as a string and agno sends an ISO date, so the output is the same in practice. Four formatters that differ stay local. |
 | `5f038c8` | Tests: one `_os` helper replaces four identical copies in `tests/http`. | Identical bodies. |
 | `de6936b` | Tests: `test_mapepire_tls.py` uses `SelfSigned` and `make_self_signed` from `tests/fakes/mapepire_daemon.py` in place of its own copy. | Same key type, subject, validity and file names. |
 | `64c467f` | Tests: `tests/yaml/test_domain_tools.py` replaces eleven per-domain files. | The eleven files were identical after replacing their constants. The same 132 test cases run (11 files × 12 assertions), and the tier still reports 437 tests. Test IDs changed from class-based to parametrized. |
@@ -150,6 +150,15 @@ These passed the adversarial check. They were left because the gain is small, or
 | Fake agno model classes | `tests/http/test_company.py:246` and four others | One `FakeModel` base in `tests/fakes/` (about 80 lines). | It touches four test tiers at once. |
 | Integration HTTP helpers | five files in `tests/integration` | Move `_bearer`, `_join`, `_mint` and `PASSWORD` to `conftest.py` (about 35 lines). | Small gain across five files. |
 | CI workflow edits | `.github/workflows/tests.yml:63`, `docker-images.yml:54`, `tests.yml:50`, `validate.yml:39` | Delete the `htmlcov` upload step (no step creates `htmlcov/`), delete four unused job outputs, call `make lint` and `make test-cov` in place of the copied commands. | CI cannot be run from this branch. Any workflow edit also makes the next release rebuild every image. |
+| Other unused package re-exports | `vault/__init__.py:12` (`VaultStatus`), `knowledge/__init__.py:3`, `workflows/agents/__init__.py:1`, `teams/__init__.py`, `mapepire/__init__.py` (`ColumnMetaData`, `QueryMetaData`) | Remove names nobody imports through the package. | Commit `6b11170` removed only the three cases the verifier confirmed. These were not put through that check; `teams` uses a lazy module `__getattr__`. |
+| Second password check at boot | `app/_boot.py:129`, `app/_instance_secrets.py:12` | Drop the repeat call to `refuse_default_db_password()`. | It is a startup safety check, and no test covers the entry-point order. |
+| `agent()`, `team()`, `workflow()` constructors | `app/packs/__init__.py:116-150` | One function with a kind argument. | They are the pack-authoring interface under `app/packs`. |
+| Catalog share-lock check | `runtime/models.py:497-507,766-777` | Share the repeated row check. | The two error messages differ, so a merge needs a parameter for the message. |
+| Duplicate HTTP test fixtures | `tests/http/test_approval_doors.py:74`, `test_assistant_approvals.py`, `test_continue_claim.py`, `tests/unit/test_approval_mode.py` | Move `ran`, `run_sql`, `child` and `app` to a shared conftest. | pytest fixture scope and override rules make this easy to get subtly wrong. |
+| Small copied test helpers | `tests/unit/test_mapepire_client.py:473`, `test_mapepire_robustness.py:39`, three manifest HTTP tests | Share the autouse `_clean_registry` and `platform` fixtures. | Two to four lines each. |
+| `const { ...cleanData } = parsedData` | `carbon-ui/src/hooks/useAIResponseStream.tsx` | Replace the copy with a plain reference. | The destructure throws on null data, and that throw is what makes the parser skip a malformed chunk. Removing it changes behavior. |
+| Unneeded `export` keywords | `carbon-ui/src/lib/auth.ts:5`, `store.ts:202`, `lib/authSession.ts`, `hooks/useStudioStream.ts:12` | Drop `export` on names used only in their own file. | No lines saved. |
+| Repeated markup in system-ui | `system-ui/src/components/ConnectionForm.tsx:33`, `CreateKeyDialog.tsx:66` | Share the input class string and dialog chrome. | The whole app may be removed (see below). |
 | `ARG PPC64LE_WHEELS` | `Dockerfile.pgvector:4` | Delete the unused build argument. | No image build was run, and a Dockerfile edit forces a full image rebuild at the next release. |
 
 ### Needs a product or design decision
@@ -174,6 +183,7 @@ These passed the adversarial check. They were left because the gain is small, or
 | `ixora stack` mentions | `dev/sandbox/sbx:182`, `scripts/railway_up.sh:138` | Stale if v1 drops the `ixora stack` commands. |
 | Doc links into ixora-cli | `docs/auth/reference.md:145`, `docs/auth/README.md:115` | They point at per-command pages in the ixora-cli repo. That repo was not checked. |
 | `tests/test_structured_outputs.py` | `tests/` | Three of four tests call the live Anthropic API and test the vendor, not Ixora. |
+| `TEMPLATE_PACK` | `app/packs/catalog/template.py:24` | Nothing imports it. It is a documented worked example, kept out of `ALL_PACKS` on purpose. Keep it unless the example moves to the docs. |
 | `RunEvent` members | `carbon-ui/src/types/os.ts:111` | Four unused members. The enum mirrors agno's wire event names, so they were kept. |
 
 ### Out of scope by earlier decision
@@ -183,6 +193,7 @@ These passed the adversarial check. They were left because the gain is small, or
 - `_archive/` (210 files) and `.agents/`: both are excluded from lint by design. Every `_archive` agent imports a `learnings` package that no longer exists, so none of them can be imported.
 - Python dependencies: `deptry` flags ten runtime packages as unused (`duckduckgo-search`, `slack-sdk`, `opentelemetry-*`, `openinference-instrumentation-agno`, `anthropic`, `python-dotenv`, `ollama`, `google-genai`, `a2a-sdk`). agno loads most of them at runtime. Removing any of them needs `uv lock`, a requirements regeneration and an image rebuild that no test covers.
 - Config fields in `config/*.py`: they are operator-facing and mirrored in `example.env`. `RuntimeSettings.data_dir` is never read, but its alias feeds the refused-secret-name list in `vault/env.py`.
+- `.agents/skills/agno-style/SKILL.md:77` still names `restore_wildcard_cors`. The function is now `restore_cors`. The file is under `.agents/`, so it was not edited.
 - The 33 `noqa` comments for rules the project does not enable (for example `BLE001`): they document intent.
 
 ### False positives confirmed
