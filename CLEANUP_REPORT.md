@@ -126,7 +126,7 @@ Checks that were not run:
 
 ## Follow-up after owner review
 
-The owner reviewed the first version of this report and decided three open items. The changes are two more commits on the same branch.
+The owner reviewed the first version of this report and decided three open items. The changes are two more code commits on the same branch. The message of `bf3d2bf` names only the pack change.
 
 | Commit | Decision | Change |
 |---|---|---|
@@ -136,7 +136,7 @@ The owner reviewed the first version of this report and decided three open items
 
 Commit `bf3d2bf` holds both the archive move and the pack change. They were meant to be two commits; a staging mistake put them in one, and history was not rewritten to split them. Reverting `bf3d2bf` undoes both.
 
-Verification after these two commits: ruff format, ruff lint, mypy, the three generated-file gates, the unit, HTTP and tools tiers (3,168 passed) and the YAML tier (437 passed). The integration tier and the frontends were not rerun; neither change touches them. The workflow edit is the first change to `.github/workflows/` on this branch, so the next release will rebuild every image instead of re-tagging unchanged ones.
+Verification after these commits: ruff format, ruff lint, mypy, the three generated-file gates, the unit, HTTP and tools tiers (3,168 passed) and the YAML tier (437 passed). The integration tier and the frontends were not rerun; neither change touches them. The workflow edit is the first change to `.github/workflows/` on this branch, so the next release will rebuild every image instead of re-tagging unchanged ones.
 
 The earlier system-ui commits (`4bec7a1`, `5b38a14`) now apply to the archived copy.
 
