@@ -292,6 +292,17 @@ def _definition(agent_id: str, scoped_user_id: str | None) -> Definition:
     return stored
 
 
+def _require_owner(
+    agent_id: str, definition: Definition, scoped_user_id: str | None
+) -> None:
+    """403 unless the caller is the agent's owner or an admin."""
+    owner = definition.owner if isinstance(definition, StoredAgent) else None
+    try:
+        require_owner(agent_id, owner, scoped_user_id)
+    except NotAgentOwner as exc:
+        raise ApiError(403, "not_agent_owner", str(exc)) from None
+
+
 def _refuse_studio_agent(agent_id: str, definition: Definition) -> None:
     if isinstance(definition, StoredAgent) and not definition.from_manifest:
         raise ApiError(
@@ -417,11 +428,7 @@ async def put_bindings(
     the agent's owner or an admin sets it: code agents are admin-only."""
     scoped_user_id = get_scoped_user_id(request)
     definition = await run_in_threadpool(_definition, agent_id, scoped_user_id)
-    owner = definition.owner if isinstance(definition, StoredAgent) else None
-    try:
-        require_owner(agent_id, owner, scoped_user_id)
-    except NotAgentOwner as exc:
-        raise ApiError(403, "not_agent_owner", str(exc)) from None
+    _require_owner(agent_id, definition, scoped_user_id)
     service = get_bindings_service()
     assignments: dict[str | None, str] = {
         slot or None: ref for slot, ref in body.bindings.items()
@@ -480,11 +487,7 @@ def put_model(
     or clear it with ``null``; returns the model the agent now runs with."""
     scoped_user_id = get_scoped_user_id(request)
     definition = _definition(agent_id, scoped_user_id)
-    owner = definition.owner if isinstance(definition, StoredAgent) else None
-    try:
-        require_owner(agent_id, owner, scoped_user_id)
-    except NotAgentOwner as exc:
-        raise ApiError(403, "not_agent_owner", str(exc)) from None
+    _require_owner(agent_id, definition, scoped_user_id)
     _refuse_studio_agent(agent_id, definition)
     wiring = get_model_wiring()
     if body.model is None:
@@ -521,11 +524,7 @@ def put_approval_mode(
     if copied_agent(agent_id):
         # A built-in agent's team-member copy runs with that agent's mode.
         raise _agent_not_found(agent_id)
-    owner = definition.owner if isinstance(definition, StoredAgent) else None
-    try:
-        require_owner(agent_id, owner, scoped_user_id)
-    except NotAgentOwner as exc:
-        raise ApiError(403, "not_agent_owner", str(exc)) from None
+    _require_owner(agent_id, definition, scoped_user_id)
     wiring = approval_modes.get_approval_wiring()
     if body.mode is None:
         wiring.clear(principal, agent_id)
