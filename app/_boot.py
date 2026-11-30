@@ -1,4 +1,4 @@
-"""The boot both entry points run before their first ``create_agent_os``:
+"""The boot ``app.main`` runs before its first ``create_agent_os``:
 schema → vault → auth → builtin skills.
 
 First, outside ``RUNTIME_ENV=dev``, it refuses the database password ``ai``
@@ -12,8 +12,7 @@ It must precede ``create_agent_os``: AgentOS creates its tables on construction
 and a 3.0 PostgresDb refuses to open a table still in the 2.x shape. The schema
 step also creates the ``ixora`` schema the vault and auth read next.
 
-Under ``IXORA_DB_ISOLATION=shared`` several API containers boot against one
-database at once, and concurrent ``CREATE SCHEMA``/``create_all``/``ALTER`` and
+When several API processes boot against one database at once, concurrent ``CREATE SCHEMA``/``create_all``/``ALTER`` and
 builtin-skill inserts collide. A transaction-scoped Postgres advisory lock runs
 the boots one at a time: the first does the work, the others find it done.
 """
@@ -93,8 +92,8 @@ def warn_pinned_jobs(deployment_id: str | None) -> None:
     agno's worker claims only jobs stamped with its own ``deployment_id`` (or
     none), and a continue or requeue keeps the stamp, so after
     ``IXORA_SYSTEM_ID`` changes on a database the old id's jobs wait forever,
-    and so does every later run in their sessions. Under
-    ``IXORA_DB_ISOLATION=shared`` another instance may still claim them."""
+    and so does every later run in their sessions. An API process that still
+    runs with the old id on the same database may claim them."""
     db = get_postgres_db()
     with get_engine().connect() as conn:
         preparer = conn.dialect.identifier_preparer

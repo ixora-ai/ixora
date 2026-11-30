@@ -1,4 +1,4 @@
-"""Two boots against one database (``IXORA_DB_ISOLATION=shared``) run one at a
+"""Two boots against one database (several API processes) run one at a
 time: ``app._boot.boot`` holds a Postgres advisory lock around the schema DDL,
 auth setup and builtin-skill seeding.
 

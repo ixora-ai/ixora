@@ -59,8 +59,8 @@ def _delete_agent_sync(component_id: str, scoped_user_id: str | None) -> None:
     # still exists. A hard delete left nothing for that guard to see, so a
     # schedule disabled by the cascade could be re-enabled against a target
     # that was gone (#254). Restore via ``POST /components/{id}/restore``
-    # brings the agent and its schedules back; the legacy ``user_tools/<id>``
-    # directory is left in place for the same reason.
+    # brings the agent back; its schedules stay disabled until resumed. The
+    # legacy ``user_tools/<id>`` directory is left in place for the restore.
     try:
         archived = db.delete_component(component_id)
     except ComponentDependencyError as exc:
