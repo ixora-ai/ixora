@@ -417,16 +417,6 @@ Local development only.
   warning. `local` holds no role in agno's store: wherever ixora reads its
   role (toolkit ownership, for one), it reads as `admin`.
 
-## Multi-instance server
-
-In `app.multi_main`, each mounted instance has its own agno `AuthMiddleware`
-and `CallerMiddleware`. The parent app has CORS only; its `/healthz`,
-`/instances` and `/` answer without a credential. `CallerMiddleware` re-reads a
-service account from the database on every HTTP request, so a revoked account
-is refused at once on every instance. The exception, `ixora sa rotate`, is in
-[security-model.md → Known limits](security-model.md#known-limits). Details:
-[instances.md](../instances.md#auth-and-shared-state).
-
 ## Rate limiting
 
 - `/auth/login`, `/auth/token` and `/auth/logout` are limited per client IP by

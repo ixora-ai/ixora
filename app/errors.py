@@ -4,9 +4,8 @@ agno 3.0 tags the error bodies it produces with ``error_id`` / ``error_type``
 (``migration_required_error``, ``schema_mismatch_error``, ...) so a client can
 branch on the failure class instead of parsing ``detail``. ``AgentOS.get_app()``
 installs the handlers that emit them only when it builds the FastAPI app itself
-(``if not self._app_set``); ``app.main`` and each ``app.multi_main`` instance
-hand it a pre-built ``base_app`` (``app.factory.ixora_base_app``), so they never
-register there. Without them FastAPI's default handler answers with
+(``if not self._app_set``); ``app.main`` hands it a pre-built ``base_app``
+(``app.factory.ixora_base_app``), so they never register there. Without them FastAPI's default handler answers with
 a bare ``{"detail": ...}`` — dropping the identity ``AgnoHTTPException`` carries
 — and any exception escaping a route comes back as a plain-text
 ``Internal Server Error``.

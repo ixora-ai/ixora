@@ -261,7 +261,7 @@ def test_the_check_command_prints_the_move_and_changes_nothing(
 
 def test_ensure_authz_tables_creates_agnos_auth_tables(test_engine: Engine) -> None:
     """The six authorization tables, and the service-accounts table ixora's
-    mint inserts into (agno creates it in a lifespan multi_main never runs)."""
+    mint inserts into (agno creates it in a lifespan a mounted app never runs)."""
     schema = f"authz_{uuid4().hex[:8]}"
     db = PostgresDb(db_engine=test_engine, db_schema=schema)
     try:

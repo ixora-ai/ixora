@@ -79,7 +79,7 @@ def bindings(monkeypatch) -> _Bindings:
 def client(bindings) -> TestClient:
     app = FastAPI()
     _component_routes(app)
-    # multi_main mounts AgentOS instances under their own path.
+    # An AgentOS app mounted under its own path.
     mounted = FastAPI()
     _component_routes(mounted)
     app.mount("/full", mounted)

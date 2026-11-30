@@ -23,7 +23,6 @@ carbon-ui (:3000) ──▶ agentos-api (:8000) ──Mapepire (:8076)──▶ 
 | [Configuration](config.md) | Every environment variable, and model selection |
 | [Architecture](architecture.md) | Services, IBM i execution, tool pipeline, storage, boot migration, auth flow |
 | [Deployment](deployment.md) | Pack selection and the deployable artifact index |
-| [Instances](instances.md) | Several AgentOS apps under one server (`app.multi_main`) |
 | [Multiple systems and instances](federation.md) | Working across several IBM i systems or instances |
 | [RAG pipeline](rag-integration.md) | The optional OpenSearch documentation index (`rag` profile). No deployed agent uses it |
 | [Railway](railway.md) | Internal test deployment only |

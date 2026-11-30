@@ -16,7 +16,6 @@
 # agentos-data volume); back it up — stored passwords need it.
 #
 # Profiles:
-#   multi      Multi-instance API server (port 8100)
 #   rag        OpenSearch + RAG API for knowledge base
 #
 # =============================================================================
@@ -136,64 +135,6 @@ services:
       - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:3000:3000"
     depends_on:
       - agentos-api
-    networks:
-      - agentos
-
-  # ---------------------------------------------------------------------------
-  # Multi profile — multi-instance API server
-  # ---------------------------------------------------------------------------
-
-  agentos-api-multi:
-    container_name: agentos-api-multi
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: ${IMAGE_NAME:-agno-agentos}:${IMAGE_TAG:-latest}
-    # Same UVICORN_RELOAD opt-in as agentos-api (see the note there).
-    command: uvicorn app.multi_main:app --host 0.0.0.0 --port 8100
-    restart: unless-stopped
-    profiles: ["multi"]
-    ports:
-      - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:8100:8100"
-    volumes:
-      - .:/app
-      - agentos-data:/data
-    env_file:
-      - .env
-    environment:
-      DATA_DIR: /data
-      RUNTIME_ENV: dev
-      AGNO_TELEMETRY: "false"
-      UVICORN_RELOAD: ${UVICORN_RELOAD:-false}
-      WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-${UVICORN_RELOAD:+true}}
-      IXORA_AUTH: ${IXORA_AUTH:-token}
-      IXORA_ADMIN_TOKEN_SHA256: ${IXORA_ADMIN_TOKEN_SHA256:-}
-      IXORA_VAULT_KEY_FILE: ${IXORA_VAULT_KEY_FILE:-/data/ixora-vault.key}
-      IAASSIST_INSTANCES_CONFIG: app/config/instances.yaml
-      DB_HOST: agentos-db
-      DB_PORT: 5432
-      DB_USER: ${DB_USER:-ai}
-      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
-      DB_DATABASE: ${DB_DATABASE:-ai}
-      WAIT_FOR_DB: "True"
-      # Opt-in boot-time env dump (secret-like values masked) — docs/config.md.
-      PRINT_ENV_ON_LOAD: ${PRINT_ENV_ON_LOAD:-false}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      PARALLEL_API_KEY: ${PARALLEL_API_KEY:-}
-      RAG_API_URL: ${RAG_API_URL:-http://rag-api:8000}
-      RAG_API_TIMEOUT: ${RAG_API_TIMEOUT:-120}
-      # "false": only admins add toolkits (external MCP servers).
-      IXORA_MEMBER_TOOLKITS: "${IXORA_MEMBER_TOOLKITS:-true}"
-    depends_on:
-      agentos-db:
-        condition: service_started
-    healthcheck:
-      # multi_main serves /healthz, not /health.
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=3).getcode()==200 else 1)\""]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 30s
     networks:
       - agentos
 

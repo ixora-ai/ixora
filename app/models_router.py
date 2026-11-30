@@ -189,7 +189,7 @@ def _resolve_model(model_id: str) -> Any:
 
 
 def build_models_router(agent_os: AgentOS) -> APIRouter:
-    """Routes closed over one AgentOS instance (multi_main mounts several).
+    """Routes closed over one AgentOS instance.
 
     Authenticated like every other route; ``auth/scopes.py`` holds their scopes.
     """

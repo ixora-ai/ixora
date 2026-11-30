@@ -28,8 +28,8 @@ stored agent or team carries (:data:`runtime.agents.REFUSED_CONFIG_KEYS`,
 stored before the refusal loads without them, on the OS database
 (``app._agent_load``).
 
-Paths match with any mount prefix (``app.multi_main`` mounts AgentOS
-instances under their own paths).
+Paths match with any mount prefix, so the guard also works when the app is
+mounted under a path prefix.
 """
 
 from __future__ import annotations

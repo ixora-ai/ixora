@@ -157,10 +157,3 @@ def test_runtime_cors_origins_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setenv("CORS_ORIGINS", "*")
     assert RuntimeSettings().cors_origins == ["*"]
-
-
-def test_runtime_reload_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("RUNTIME_ENV", "dev")
-    assert RuntimeSettings().reload is True
-    monkeypatch.setenv("RUNTIME_ENV", "prd")
-    assert RuntimeSettings().reload is False

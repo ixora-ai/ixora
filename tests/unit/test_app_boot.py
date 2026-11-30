@@ -210,8 +210,7 @@ def test_no_reserved_id_warning_without_such_a_component(
 
 def _module_calls(source: Path) -> list[str]:
     """Names of the functions called by the module's top-level statements, in
-    order (``for`` bodies included: ``app.multi_main`` builds its instances in
-    one)."""
+    order (``for`` bodies included)."""
     names: list[str] = []
     for node in ast.parse(source.read_text()).body:
         if isinstance(node, ast.FunctionDef | ast.ClassDef | ast.If):
@@ -222,7 +221,7 @@ def _module_calls(source: Path) -> list[str]:
     return names
 
 
-@pytest.mark.parametrize("entry_point", ["main.py", "multi_main.py"])
+@pytest.mark.parametrize("entry_point", ["main.py"])
 def test_each_entry_point_boots_before_its_first_agent_os(entry_point: str) -> None:
     calls = _module_calls(APP_DIR / entry_point)
 
@@ -246,7 +245,7 @@ def _method_calls(source: Path) -> list[tuple[str, str | None]]:
     return calls
 
 
-@pytest.mark.parametrize("entry_point", ["main.py", "multi_main.py"])
+@pytest.mark.parametrize("entry_point", ["main.py"])
 def test_each_entry_point_records_unreached_decisions_outside_agnos_auth(
     entry_point: str,
 ) -> None:
@@ -279,7 +278,7 @@ def _call_names(source: Path) -> list[str]:
     return [name for *_, name in sorted(calls)]
 
 
-@pytest.mark.parametrize("entry_point", ["main.py", "multi_main.py"])
+@pytest.mark.parametrize("entry_point", ["main.py"])
 def test_each_entry_point_ungates_the_disabled_paths_after_get_app(
     entry_point: str,
 ) -> None:

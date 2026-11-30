@@ -216,7 +216,7 @@ method other than GET, HEAD and OPTIONS on `/authz` and `/authz/*`
 (`403 service_account_mint_moved`).
 
 Paths are matched relative to the AgentOS mount, so the same policy applies
-under an `app.multi_main` prefix such as `/full`.
+when the app is mounted under a path prefix such as `/full`.
 `tests/http/test_route_scopes.py` fails when a route of the app has no policy.
 
 ## Service accounts
@@ -696,7 +696,7 @@ the request's principal.
 | `router.py` | The `/auth` routes: sign-in, who am I, the scope catalog, users |
 | `roles_router.py` | The `/auth/roles` routes |
 | `sa_router.py` | The `/auth/service-accounts` routes |
-| `dependencies.py` | The `current_principal` FastAPI dependency (401), `require_person` (`403 people_only`), and `person_access_token` for `app.multi_main`'s `/instances` |
+| `dependencies.py` | The `current_principal` FastAPI dependency (401) and `require_person` (`403 people_only`) |
 | `context.py` | The `current_principal` and `client_ip` context variables |
 | `bootstrap.py` | Boot step: refuse planted JWT keys and `none` outside dev, the shipped roles, the service-account resync, the `local` principal, the bootstrap key |
 | `__main__.py` | `python -m auth invite` |

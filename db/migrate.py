@@ -104,9 +104,10 @@ def ensure_authz_tables(db: PostgresDb | None = None) -> None:
     :func:`migrate_databases`, and ``python -m db.migrate``. Each call below
     is one cheap read that creates its table first.
 
-    agno creates the service-accounts table in its lifespan, which
-    ``app.multi_main`` never runs (Starlette skips a mounted app's lifespan),
-    and ixora's mint inserts into it directly (``auth.service_accounts``).
+    agno creates the service-accounts table in its lifespan, which does not
+    run when the app is mounted under a parent app (Starlette skips a mounted
+    app's lifespan), and ixora's mint inserts into it directly
+    (``auth.service_accounts``).
 
     The calls run under :data:`~db.tables.SYNC_LOCK_KEY`: two processes booting
     against one fresh database would both create these tables, and agno
@@ -132,8 +133,9 @@ def ensure_metrics_tables(db: PostgresDb | None = None) -> None:
 
     No ``MigrationManager`` version covers them. Under ``app.main`` agno
     creates them with its other tables when the AgentOS lifespan starts,
-    without a lock; under ``app.multi_main``, whose mounted lifespans do not
-    run, on first use (the first ``GET /metrics`` that calculates). Creating
+    without a lock; when the app is mounted under a parent app, whose mounted
+    lifespans do not run, on first use (the first ``GET /metrics`` that
+    calculates). Creating
     them here, under :data:`~db.tables.SYNC_LOCK_KEY` as in
     :func:`ensure_authz_tables`, keeps that DDL out of a running instance,
     where replicas booting against one database would race it.

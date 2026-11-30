@@ -110,7 +110,6 @@ Every check in steps 3 to 5, with its refusal: [authentication.md → Request li
 - [docs/agent-runtime/DECISIONS.md](../agent-runtime/DECISIONS.md): why each rule exists.
 - [docs/config.md](../config.md): environment variables (Authentication, Vault, IBM i (Mapepire), Release compose).
 - [docs/docker-guide.md](../docker-guide.md#auth): first-admin walkthrough for the repo's compose stack.
-- [docs/instances.md](../instances.md#auth-and-shared-state): auth under `app.multi_main`.
 - [docs/architecture.md](../architecture.md#authentication): middleware order and calling the HTTP API.
 - `ixora-cli` repo, `docs/runtime/access.md`, `roles.md`, `audit.md`, `mcp.md` and `connections.md`: per-command CLI reference.
 

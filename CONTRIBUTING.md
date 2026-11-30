@@ -54,7 +54,7 @@ Prerequisites: Docker or Podman, an Anthropic API key, an IBM i running the Mape
 
 5. Open <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
 
-After a Python edit, run `docker compose restart agentos-api`. There is no hot reload by default. Compose profiles (`rag`, `multi`), Podman, and troubleshooting: [docs/docker-guide.md](docs/docker-guide.md).
+After a Python edit, run `docker compose restart agentos-api`. There is no hot reload by default. The `rag` compose profile, Podman, and troubleshooting: [docs/docker-guide.md](docs/docker-guide.md).
 
 ### Connect os.agno.com
 

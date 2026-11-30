@@ -126,7 +126,7 @@ The run guard's refusals on runs and schedules (`409 profile_unbound`, `409 bind
 
 | Route | Scope | Notes |
 |---|---|---|
-| `/mcp`, `/mcp/*` (streamable HTTP) | any caller | 12 tools: agno's eight built-ins and `run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`. Each tool checks the scope of the REST route it stands for, and ownership. Server name `ixora` (`ixora-<name>` for another instance name), with instructions. |
+| `/mcp`, `/mcp/*` (streamable HTTP) | any caller | 12 tools: agno's eight built-ins and `run_agent_async`, `run_team_async`, `get_run_status`, `get_run_result`. Each tool checks the scope of the REST route it stands for, and ownership. Server name `ixora`, with instructions. |
 | `GET /mcp/server-card` | public | The card's `title` is the server name and `remotes[0].url` the URL a client connects to. |
 
 `ixora mcp add <client> --role <role>` mints a service account for a client and prints its configuration ([operations.md](operations.md#connect-an-mcp-client)). `/mcp` answers on any `Host` in token mode; no setting restricts it.
@@ -215,9 +215,9 @@ Run these inside the API container, which has the database settings and `IXORA_V
 | `IXORA_SYSTEM_ID` | unset | JWT audience `ixora:<id>`, else `ixora:default`. Also suffixes built-in agent ids. |
 | `IXORA_VAULT_KEY_FILE` | `/data/ixora-vault.key` | The vault keyring file. JWT signing keys are derived from it. |
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (`403 member_toolkits_disabled`). |
-| `IXORA_SCHEDULER` | `true` | Starts the schedule poller (`app.main` only). |
-| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue (`app.main` only). A queued background run keeps its submitter as caller. |
-| `IXORA_COMPANY` | `true` | Company OS and Ixora Assistant (the team `superagent`), `app.main` only. Members read every Company record and change the ones they own. |
+| `IXORA_SCHEDULER` | `true` | Starts the schedule poller. |
+| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue. A queued background run keeps its submitter as caller. |
+| `IXORA_COMPANY` | `true` | Company OS and Ixora Assistant (the team `superagent`). Members read every Company record and change the ones they own. |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000` | Loopback URL the poller calls; the internal uvicorn port. |
 | `CORS_ORIGINS` | `*` | Allowed origins. `*` echoes any origin with credentials; there are no cookies. |
 | `IBMI_MAX_ROWS` | `1000` | Row cap for SQL and YAML tools; caps explore `--limit`. |

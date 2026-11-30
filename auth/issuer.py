@@ -29,7 +29,6 @@ import base64
 import secrets
 import time
 from functools import cache
-from typing import Any
 from uuid import UUID
 
 import jwt
@@ -59,23 +58,6 @@ def signing_keys() -> list[str]:
 def audience() -> str:
     """The ``aud`` every access JWT carries and agno requires."""
     return f"ixora:{settings.system.system_id or 'default'}"
-
-
-def verify(token: str) -> dict[str, Any] | None:
-    """The claims of an access JWT ixora signed for this audience, or ``None``.
-
-    For a route outside every AgentOS app (``app.multi_main``'s own), which
-    agno's ``AuthMiddleware`` does not cover.
-    """
-    for key in signing_keys():
-        try:
-            claims: dict[str, Any] = jwt.decode(
-                token, key, algorithms=[ALGORITHM], audience=audience()
-            )
-        except jwt.InvalidTokenError:
-            continue
-        return claims
-    return None
 
 
 def issue(name: str, role: str, sid: UUID) -> str:

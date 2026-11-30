@@ -128,8 +128,8 @@ def register_code_components(
     """Record every agent and team a deployment runs, keyed by id, and each
     workflow, so the agents it runs can be found.
 
-    Idempotent per object: ``multi_main`` builds one AgentOS per instance from
-    the same module-level components.
+    Idempotent per object: several AgentOS apps built in one process from the
+    same module-level components record them more than once.
     """
     for workflow in workflows:
         workflow_id = _component_id(workflow)

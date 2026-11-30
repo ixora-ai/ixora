@@ -653,7 +653,7 @@ def list_runtime(
     (their own, shared, and published), each one the caller may read (a
     caller scoped to ``agents:<id>:read`` sees that agent)."""
     scoped_user_id = get_scoped_user_id(request)
-    # This instance's own: multi_main mounts instances with other agents.
+    # This instance's own: another mounted AgentOS may run other agents.
     code_ids = list(getattr(request.app.state, CODE_AGENT_IDS, ()))
     definitions: dict[str, Definition] = {
         agent_id: code_components(agent_id) for agent_id in code_ids

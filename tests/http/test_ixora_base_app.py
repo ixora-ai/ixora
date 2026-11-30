@@ -1,6 +1,6 @@
 """``app.factory.ixora_base_app``: ixora's routes travel with each AgentOS app.
 
-``app.multi_main`` mounts one AgentOS per instance (``/full``) and the CLI
+When an AgentOS app is mounted under a path prefix (``/full``), the CLI
 drives it through one base URL, so ``/full/connections`` must resolve next to
 ``/full/agents`` rather than only at the parent's root.
 """
@@ -51,8 +51,8 @@ def test_the_parent_root_serves_none_of_them(mounted: TestClient) -> None:
 
 @pytest.fixture
 def served() -> TestClient:
-    """ixora's base app, as main and multi_main build it, with a listing and a
-    run stream of its own."""
+    """ixora's base app, as main builds it, with a listing and a run stream of
+    its own."""
     app = ixora_base_app()
 
     @app.get("/listing")

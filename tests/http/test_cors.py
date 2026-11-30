@@ -1,7 +1,7 @@
 """Wildcard CORS must survive AgentOS.get_app()'s middleware rewrite.
 
 ``AgentOS.get_app()`` calls ``agno.os.utils.update_cors_middleware``, which
-replaces the CORS middleware we install in ``app.main``/``app.multi_main``,
+replaces the CORS middleware we install in ``app.main``,
 drops ``"*"`` from the merged origin list and keeps an existing
 ``allow_origin_regex``. These tests exercise the real Agno rewrite against a
 minimal app, then verify ``restore_cors`` keeps the out-of-the-box
@@ -171,8 +171,8 @@ def test_wildcard_cors_headers_survive_auth_401() -> None:
     assert response.headers["access-control-allow-credentials"] == "true"
 
 
-def test_multi_main_parent_wildcard_covers_mounted_instances() -> None:
-    """Mimic app.multi_main: parent gets add_cors and is never rewritten.
+def test_parent_wildcard_covers_mounted_apps() -> None:
+    """A parent app that mounts AgentOS apps gets add_cors and is never rewritten.
 
     Agno's rewrite runs only on each mounted child there, so the parent's
     wildcard middleware is what answers preflights for mounted paths

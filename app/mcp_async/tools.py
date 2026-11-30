@@ -35,8 +35,7 @@ agno's own helpers, against the REST route each call stands for:
 tools need the constructed instance to resolve agents and teams — so
 :func:`build_async_tools` returns closures over a holder plus a binder the
 factory calls immediately after ``AgentOS(...)`` returns. One holder per
-AgentOS instance keeps multi-instance deployments (``app.multi_main``)
-routing to the right OS.
+AgentOS instance keeps each set of tools routing to the OS that built it.
 """
 
 from __future__ import annotations

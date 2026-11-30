@@ -176,15 +176,15 @@ Read by `config/features.py` at startup. A change needs a container restart.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. `app.main` only; `app.multi_main` never starts it. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
-| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database (`app.main` only). A background run (`background=true`) is stored as a row of `ai.agno_jobs` and runs in the API process's queue worker. With `stream=false` the request answers 202; agno's default, `stream=true`, answers with an event stream that stays open until the run ends. Company Tasks run only through it. See [Background runs](#background-runs) |
-| `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Ixora Assistant with Platform Builder (`app.main` only). With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-ixora-assistant) |
+| `IXORA_SCHEDULER` | `true` | Starts the schedule poller so schedules and Company Routines fire, and Company's automation tick runs. A schedule's run is attributed to its owner and uses bindings only (see [auth/README.md](../auth/README.md#scheduled-runs)) |
+| `IXORA_DURABLE_QUEUE` | `true` | agno's durable run queue on the main database. A background run (`background=true`) is stored as a row of `ai.agno_jobs` and runs in the API process's queue worker. With `stream=false` the request answers 202; agno's default, `stream=true`, answers with an event stream that stays open until the run ends. Company Tasks run only through it. See [Background runs](#background-runs) |
+| `IXORA_COMPANY` | `true` | Company OS (`/company/*`, Mini Agent) and Ixora Assistant with Platform Builder. With the scheduler or the queue off, the boot logs a warning: Routines never fire, or Tasks answer 503. See [deployment.md](deployment.md#company-os-and-ixora-assistant) |
 | `IXORA_SCHEDULER_BASE_URL` | `http://127.0.0.1:8000`, or `http://127.0.0.1:<IXORA_LOOPBACK_PORT>` when that is set | URL the poller calls, with agno's internal service token, to run a due schedule. Must be a loopback URL (`127.0.0.1`, `localhost` or `[::1]`; the boot refuses any other) at the internal uvicorn port, not a published port. Read by `config/runtime.py` |
 | `IXORA_LOOPBACK_PORT` | unset | When set, the API also serves plain HTTP on `127.0.0.1:<port>` (a second listener of the same app, `app/loopback.py`), and the scheduler calls it. Set it when the main listener serves TLS (uvicorn `--ssl-certfile`), which the scheduler's loopback call cannot use. Read by `config/runtime.py` |
-| `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main`. Under `app.multi_main`, set `a2a_interface` per instance in `instances.yaml` instead |
+| `A2A_INTERFACE` | `false` | Serves agno's A2A interface from `app.main` |
 | `IXORA_ENABLE_BUILDER` | `true` | Creates `IXORA_USER_TOOLS_DIR` at startup. The IBM i Studio Agent (`agents/ibmi_studio_agent.py`) is in no pack, so this flag deploys no agent |
 | `IXORA_MEMBER_TOOLKITS` | `true` | `false`: members cannot add personal toolkits (external MCP servers, [toolkits.md](toolkits.md)) and get 403 `member_toolkits_disabled`; only admins add toolkits. Instance toolkits and members' existing personal ones keep working |
-| `AGNO_TRACING` | `true` | `false` turns off agno's tracing in `app.main` (spans in `agno_spans`, masked as in [architecture.md](architecture.md#redaction)). `app.multi_main` sets `tracing` per instance in `instances.yaml`. Also available to gate a pack (`gated_by="agno_tracing"`) |
+| `AGNO_TRACING` | `true` | `false` turns off agno's tracing in `app.main` (spans in `agno_spans`, masked as in [architecture.md](architecture.md#redaction)). Also available to gate a pack (`gated_by="agno_tracing"`) |
 
 ### Background runs
 
@@ -259,13 +259,11 @@ Read by `config/runtime.py` unless a row says otherwise.
 | Variable | Default | Description |
 |---|---|---|
 | `LOG_LEVEL` | `INFO` | Level for agno, uvicorn, httpx and ixora's own loggers (`connections`, `agents.tools.ibmi`, `mapepire`, `auth`) |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins; `app.main` adds agno's default origins, `app.multi_main` does not. Ignored under `IXORA_AUTH=none`, which allows only `http(s)://localhost`, `127.0.0.1` and `[::1]` origins |
-| `RUNTIME_ENV` | `prd` | `dev` (compose sets it): allows `IXORA_AUTH=none` and the database password `ai`, and turns on reload for `python -m app.multi_main`. Compose starts uvicorn directly, so reload there is `UVICORN_RELOAD` |
-| `PORT` | `8000` | Port for `python -m app.multi_main` |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins. `*` echoes any origin with credentials enabled, which is safe because every credential travels in the `Authorization` header. An explicit list allows exactly those origins, and `app.main` adds agno's default origins. Ignored under `IXORA_AUTH=none`, which allows only `http(s)://localhost`, `127.0.0.1` and `[::1]` origins |
+| `RUNTIME_ENV` | `prd` | `dev` (compose sets it): allows `IXORA_AUTH=none` and the database password `ai`. Reload is `UVICORN_RELOAD` |
 | `IXORA_VERSION` | `dev` | The image's release, baked in by the `IXORA_VERSION` build-arg. `GET /info` reports it as `os_version` |
 | `DATA_DIR` | `/data` | Declared; no code reads it today. Compose sets it to `/data` |
 | `IAASSIST_DEPLOYMENT_CONFIG` | `app/config/deployments/full.yaml` | Pack selection for `app.main`. See [deployment.md](deployment.md) |
-| `IAASSIST_INSTANCES_CONFIG` | `app/config/instances.yaml` | Instance list for `app.multi_main`. See [instances.md](instances.md) |
 | `UVICORN_RELOAD` | `false` | Read by uvicorn, passed through by `compose.yaml`. `1`, `true` or `yes` runs uvicorn with `--reload`; any other value except `0`, `false` or `no` stops the boot. Off by default because the reload supervisor does not notice a dead worker (#262); see [docker-guide.md](docker-guide.md#hot-reload-opt-in) |
 | `WATCHFILES_FORCE_POLLING` | `true` while `UVICORN_RELOAD` is set | Read by the reload watcher. Polling is needed on a Podman machine, whose bind mount sends no file events (#271). Set `false` on Docker Desktop to keep event-based watching |
 | `WATCHFILES_POLL_DELAY_MS` | `300` | Read by the reload watcher. Raise it to cut the CPU cost of polling |

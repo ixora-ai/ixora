@@ -54,7 +54,7 @@ The `ibmi-core` pack ships `ibmi-agent`, `ibmi-security-agent`, `ibmi-sysadmin-a
 
 ## A2A interface
 
-Set `A2A_INTERFACE=true` to serve Agno's A2A (Agent-to-Agent) routes, for inbound calls from other frameworks such as Google ADK or LangGraph. Under `app.multi_main:app`, set `a2a_interface: true` on the instance in `app/config/instances.yaml` instead ([instances.md](instances.md)).
+Set `A2A_INTERFACE=true` to serve Agno's A2A (Agent-to-Agent) routes, for inbound calls from other frameworks such as Google ADK or LangGraph.
 
 The routes, for agents (and the same under `/a2a/teams/{id}` and `/a2a/workflows/{id}`):
 

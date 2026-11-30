@@ -88,16 +88,14 @@ After you change `.env`, run `docker compose up -d agentos-api`. `docker compose
 
 ## Compose profiles
 
-`docker compose up -d` starts the three core services. Profiles add:
+`docker compose up -d` starts the three core services. The `rag` profile adds:
 
 | Profile | Services | Ports | Purpose |
 |---|---|---|---|
 | `rag` | `opensearch`, `opensearch-init`, `rag-api` | 9200, 9600, 8003 (on `127.0.0.1`) | IBM i documentation retrieval API |
-| `multi` | `agentos-api-multi` | 8100 (on `127.0.0.1`) | Several AgentOS apps in one server ([instances.md](instances.md)) |
 
 ```bash
 docker compose --profile rag up -d
-docker compose --profile rag --profile multi up -d
 ```
 
 ## Auth
@@ -376,7 +374,6 @@ The `ghcr.io/ibmi-agi/*` images (`ixora-api`, `ixora-ui`, `ixora-db`) are privat
 ```bash
 docker compose up -d                                                  # core stack
 docker compose --profile rag up -d                                    # with the RAG API
-docker compose --profile multi up -d                                  # with the multi-instance server
 docker compose exec agentos-api python -m auth invite admin --role admin   # first admin (token mode)
 docker compose ps
 docker compose logs -f agentos-api

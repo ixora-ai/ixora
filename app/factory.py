@@ -281,8 +281,7 @@ def ixora_base_app() -> FastAPI:
     ``on_route_conflict="preserve_agentos"``): a route that must replace one of
     agno's is spliced in after ``get_app()`` instead (``app.models_router``).
     ixora's routes sit beside ``/agents`` under whatever prefix the app is
-    mounted at (``app.multi_main`` mounts one per instance): a client uses one
-    base URL for both. AgentOS installs its error-body handlers only on an app
+    mounted at: a client uses one base URL for both. AgentOS installs its error-body handlers only on an app
     it built itself, so they are installed here, with gzip for every response.
     """
     from app.agents_builder_router import agents_builder_router
