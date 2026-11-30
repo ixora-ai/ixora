@@ -15,7 +15,7 @@ The `ibmi-core` pack (`app/packs/catalog/ibmi_core.py`) registers these agents:
 | `ibmi-sysadmin-agent` | IBM i Sys Admin Agent | `agents.ibmi_sysadmin_agent:sysadmin_agent` | yes | `sysadmin` | none |
 | `ibmi-knowledge-agent` | IBM i Knowledge Agent | `agents.ibmi_knowledge_agent:knowledge_agent` | no | none | User Documents |
 
-When `IXORA_SYSTEM_ID` is set, every id gets the suffix `--<id>`. The CLI sets it to the stack instance's id, so an instance named `default` serves `ibmi-agent--default`. `IXORA_SYSTEM_NAME` adds ` (<name>)` to display names.
+When `IXORA_SYSTEM_ID` is set, every id gets the suffix `--<id>`. The release compose file leaves it unset; an operator who sets `IXORA_SYSTEM_ID=prod` gets `ibmi-agent--prod`. `IXORA_SYSTEM_NAME` adds ` (<name>)` to display names.
 
 ## How an agent module is built
 

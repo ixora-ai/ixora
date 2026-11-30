@@ -1,7 +1,7 @@
 <!-- Rendered by `sbx workspace` from dev/sandbox/workspace/ in the ixora repo. -->
 # Ixora agent workbench: sandbox '@NAME@'
 
-A git workspace for building ixora agents with a coding assistant, the `build-ibmi-agent` skill, manifest v2, and the in-development CLI. Everything here applies to dev sandbox '@NAME@' (@API_URL@), never to your real ixora stack.
+A git workspace for building ixora agents with a coding assistant, the `build-ibmi-agent` skill, manifest v2, and the in-development CLI. Everything here applies to dev sandbox '@NAME@' (@API_URL@), never to your real ixora instance.
 
 ## Start
 
@@ -20,7 +20,7 @@ A git workspace for building ixora agents with a coding assistant, the `build-ib
 The sandbox needs a model key and your IBM i sign-on once. Type the secrets at the prompts:
 
 ```bash
-ixora secrets set ANTHROPIC_API_KEY && '@SBX@' --name @NAME@ restart
+ixora models providers add anthropic
 ixora connections add --host <ibmi-host> --user <USER>
 ```
 

@@ -1,6 +1,6 @@
 # Roles, an audit trail and a role-bound MCP surface
 
-_Ships in Ixora v1._
+_Superseded in v1: an internal note between v1-dev builds, kept for history. It is not an upgrade path. v1 is a clean install from the 0.x preview: see [v1.md](v1.md)._
 
 Ixora moves to agno 3.1. Roles live in agno's role store and apply on the next request. Service accounts hold a role. agno's audit trail is on, and only admins read it. `/mcp` serves 12 tools under a per-instance name, and `ixora mcp add` connects a client. An instance that already runs a v1-dev build upgrades in place: one boot of the new image migrates the data, and nobody loses a role.
 

@@ -278,20 +278,20 @@ so ixora keeps the stored scopes in sync.
 
 ## The first admin
 
-- **A stack installed by the ixora CLI.** The CLI generates the admin's
-  bootstrap sign-in key and passes only its SHA-256 as
-  `IXORA_ADMIN_TOKEN_SHA256`. At boot the server creates the principal `admin`
-  and registers the hash (label `bootstrap`, no expiry). Every boot:
+- **A bootstrap key you set (`IXORA_ADMIN_TOKEN_SHA256`).** The operator
+  generates the admin's bootstrap sign-in key and passes only its SHA-256 as
+  `IXORA_ADMIN_TOKEN_SHA256` (an example is `docs/railway.md`, Deploy step 5).
+  At boot the server creates the principal `admin` and registers the hash
+  (label `bootstrap`, no expiry). Every boot:
   - registers the hash only if no key has it, so a revoked bootstrap key stays
     revoked;
   - revokes the admin's other bootstrap keys;
-  - changes nothing when the hash names a key someone signed in for. (`ixora
-    login` on a stack instance stores its key where the bootstrap key was.)
+  - changes nothing when the hash names a key someone signed in for.
 
   A boot without `IXORA_ADMIN_TOKEN_SHA256` revokes every bootstrap key, so
   none outlives the variable that registered it (logged, and in the audit
   trail).
-- **Any other host, or lockout recovery.** Inside the API container:
+- **Any instance (the usual way), and lockout recovery.** Inside the API container:
 
   ```bash
   python -m auth invite <name> --role admin

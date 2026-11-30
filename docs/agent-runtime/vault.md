@@ -70,7 +70,7 @@ If you bind-mount the file, make sure uid 61000 can read it.
 
 A database dump does not contain the key, and the key file does not contain the data. Back them up separately.
 
-Losing the key file loses every stored secret, and nothing can recover them. Remove and re-add each connection: `ixora connections update` decrypts the stored password first, so it cannot replace a lost one. Set each instance secret again, and give each model provider its key again with `ixora models providers update <name> --new-key`.
+Losing the key file loses every stored secret, and nothing can recover them. The API does not boot while the vault holds secrets sealed with a missing key. Without a backup of the key file, the instance must be re-created with an empty database ([auth/vault.md → Backing up](../auth/vault.md#backing-up)).
 
 ## Vault or plain configuration
 

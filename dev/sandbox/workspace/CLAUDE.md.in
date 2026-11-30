@@ -1,7 +1,7 @@
 # Ixora agent workbench
 
 This workspace builds ixora agents and applies them to **dev sandbox '@NAME@'**
-(@API_URL@), a throwaway instance — not the user's real ixora stack.
+(@API_URL@), a throwaway instance — not the user's real ixora instance.
 
 ## Tools
 

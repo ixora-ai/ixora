@@ -8,15 +8,15 @@ description: Cut a versioned release of the Ixora platform (the ibmi-agi/ixora r
 A release is two workflows. Read `.github/workflows/release.yml` and `docker-images.yml` when a detail matters; both are short.
 
 1. `release.yml` (manual dispatch) takes the latest `vX.Y.Z` tag, bumps it, pushes the new tag from `main`, creates the GitHub release with generated notes, and dispatches `docker-images.yml` on the tag.
-2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, and uploads `versions.json` to the release. It never moves the `latest` image tag: `latest` stays at the last preview release, `v0.0.42`, and CLI 1.x always pins a concrete tag.
+2. `docker-images.yml` rebuilds only the images whose paths changed since the previous tag (`ixora-api`, `ixora-ui`, `ixora-db`), re-tags the unchanged ones, and uploads `versions.json` to the release. It also uploads the release assets `compose.yaml` (with the new image tag filled in) and `example.env`. It never moves the `latest` image tag: `latest` stays at the last preview release, `v0.0.42`, and each release's `compose.yaml` pins its own tag.
 
 ## Before dispatching
 
-A finished release reaches users: `ixora stack install` and `ixora stack upgrade` offer the newest tag in GHCR. Get the user's go-ahead before dispatching, and give them what they need to decide:
+A finished release reaches users: the install and upgrade docs download its `compose.yaml` and `example.env` (`gh release download <tag> -p compose.yaml -p example.env`), which name the new image tag. Get the user's go-ahead before dispatching, and give them what they need to decide:
 
 - The commits on `main` since the last release.
 - The latest `tests.yml` result on `main`.
-- The bump. Take it from the user; if they did not give one, propose one. Preview releases were patches (`v0.0.1` to `v0.0.42`); `v1.0.0` is `bump=major` from `v0.0.42`. Within a major, use `patch` for fixes and `minor` for features. A new major is only for a break in the AgentOS API that the CLI calls, because each CLI major accepts only images of its own major.
+- The bump. Take it from the user; if they did not give one, propose one. Preview releases were patches (`v0.0.1` to `v0.0.42`); `v1.0.0` is `bump=major` from `v0.0.42`. Within a major, use `patch` for fixes and `minor` for features. A new major is only for a break in the AgentOS API that the CLI calls, because each CLI major is built for servers of its own major and warns on any other.
 - Whether `main` changes the AgentOS API that the released CLI calls. If it does, the CLI has to be released in step (release-ixora-cli); tell the user.
 
 ```bash
@@ -25,7 +25,7 @@ gh api "repos/ibmi-agi/ixora/compare/$LAST...main" -q '.commits[].commit.message
 gh run list --workflow=tests.yml --branch main --limit 1
 ```
 
-For a major release, the images go first and the CLI second. CLI `X.0.0` refuses images below major `X`, so publishing it before the `vX.0.0` images leaves `ixora stack install` with no tag to pin. Publish the CLI on the npm `next` dist-tag, rehearse an install against the new images, and move npm `latest` only when the user says the release is live.
+For a major release, the images go first and the CLI second. The CLI's version gate warns on a server of another major and refuses sign-in to a pre-v1 one, so publish the images and release assets first, then the CLI. Publish the CLI on the npm `next` dist-tag, rehearse an install against the new images, and move npm `latest` only when the user says the release is live.
 
 ## Release
 
@@ -48,7 +48,22 @@ gh release download "$TAG" -p versions.json -O - \
   | jq -r '.images | to_entries[] | "\(.key): \(if .value.changed then "rebuilt" else "re-tagged" end)"'
 ```
 
-Report the release URL (`gh release view "$TAG" --json url -q .url`), which images were rebuilt and which were re-tagged, and that `versions.json` is attached.
+Check the release assets. The first command must list `compose.yaml`, `example.env` and `versions.json`. The second must show the `api` and `ui` images as `${IXORA_VERSION:-<the tag>}`, with no `__IXORA_VERSION__` left:
+
+```bash
+gh release view "$TAG" --json assets -q '.assets[].name'
+gh release download "$TAG" -p compose.yaml -O - | grep 'image: ghcr.io'
+```
+
+Check that each image exists under the tag. Each line must print `ok`:
+
+```bash
+for img in ixora-api ixora-ui ixora-db; do
+  docker manifest inspect "ghcr.io/ibmi-agi/$img:$TAG" > /dev/null && echo "$img ok"
+done
+```
+
+Report the release URL (`gh release view "$TAG" --json url -q .url`), which images were rebuilt and which were re-tagged, and that `versions.json`, `compose.yaml` and `example.env` are attached.
 
 ## Recovering a failed run
 

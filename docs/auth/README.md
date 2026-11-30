@@ -67,7 +67,7 @@ CORS sits outside agno's middleware, so agno's `401` and `403` answers carry COR
 
 ## How a request flows
 
-1. `ixora login` posts `/auth/login` with a name and password (or `--invite <ixc_code>`) and stores the returned `ixp_` key in `~/.ixora/.env` as `SYSTEM_<ID>_AGENTOS_KEY`.
+1. `ixora login` posts `/auth/login` with a name and password (or `--invite <ixc_code>`) and stores the returned `ixp_` key as `SYSTEM_<ID>_AGENTOS_KEY`: in the OS keyring when one is available (`~/.ixora/.env` then holds a `ref+keyring://` reference), else in `~/.ixora/.env`.
 2. On each command, the CLI exchanges that key at `POST /auth/token` for a 15-minute JWT. It caches the JWT in `~/.ixora/cache/jwt/` (files `0600`) and reuses it until 60 seconds before expiry. An `agno_pat_` token is sent as the bearer as is.
 3. agno's `AuthMiddleware` verifies the signature, the audience `ixora:<IXORA_SYSTEM_ID>` (`ixora:default` when unset) and agno's route scopes.
 4. `CallerMiddleware` resolves the principal from the database:
@@ -113,13 +113,13 @@ Every check in steps 3 to 5, with its refusal: [authentication.md → Request li
 - [docs/architecture.md](../architecture.md#authentication): middleware order and calling the HTTP API.
 - `ixora-cli` repo, `docs/runtime/access.md`, `roles.md`, `audit.md`, `mcp.md` and `connections.md`: per-command CLI reference.
 
-## Coming from main
+## Coming from the 0.x preview
 
-| main | v1 |
+| 0.x preview | v1 |
 |---|---|
 | `AUTH_ENABLED` | `IXORA_AUTH=token\|none`, `token` by default |
 | `ixr_` API keys, `AUTH_MASTER_KEY`, `uv run apikeys`, `/auth/keys` | People: password, `ixp_` sign-in key and JWT (`ixora login`, `ixora users`). Machines: `agno_pat_` service accounts (`ixora sa`) |
-| `IXORA_LOCAL_SINGLE_USER` | `IXORA_AUTH=none`, or the CLI's bootstrap key |
+| `IXORA_LOCAL_SINGLE_USER` | `IXORA_AUTH=none`, or a bootstrap key you set (`IXORA_ADMIN_TOKEN_SHA256`) |
 | `uv run setup-auth`, `compose.auth.yaml`, Fernet `AUTH_ENCRYPTION_KEY` | Nothing to set up: the vault key file is generated on first boot of an empty vault, and JWT keys derive from it |
 | `MCP_AUTH_MODE`, `DB2i_HOST/USER/PASS`, `IBMI_AUTH_*`, `MCP_UPSTREAM_URL`, MCP token exchange | Stored connections chosen per profile slot; no MCP server |
 | `uv run connections`, `/auth/connections` | `ixora connections` over `/connections` (`PATCH`, `/check`, `/connections:default`, `?all=true`) |
@@ -129,7 +129,7 @@ Every check in steps 3 to 5, with its refusal: [authentication.md → Request li
 | `IXORA_MEMORY_SCOPE` | agno user isolation by principal name or `sa:<name>` |
 | `system-ui` | Not deployed |
 
-There is no migration path ([DECISIONS.md](../agent-runtime/DECISIONS.md) row 1). Nothing stored under main carries over. On a v1 instance:
+There is no migration path ([DECISIONS.md](../agent-runtime/DECISIONS.md) row 1). Nothing stored under the preview carries over. To replace a preview stack with a v1 instance, follow [release-notes/v1.md](../release-notes/v1.md). On a v1 instance:
 
 1. Get the first admin ([operations.md → Get the first admin](operations.md#get-the-first-admin)).
 2. Invite each person again with `ixora users invite`.

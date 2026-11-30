@@ -10,7 +10,7 @@ The vault holds four kinds of secret in `ixora.vault_secrets`:
 |---|---|---|---|---|
 | `connection.password` | The connection's owner | The connection id | `host`, `port`, `user`, `tls_fingerprint` | `ixora connections add`; `ixora connections update` with a new password or a new certificate |
 | `toolkit.header` | The toolkit's owner | `<toolkit id>/<lowercase header name>` | `toolkit`, `header`, `url` | `ixora toolkits add` or `ixora toolkits update` with `--header <name>` or `--header-stdin` ([toolkits.md](../toolkits.md)) |
-| `model.credential` | Instance (no owner) | The provider id | `provider`, `name`, `base_url` (the effective URL) | `ixora models providers add`; `ixora models providers update <name> --new-key` |
+| `model.credential` | Instance (no owner) | The provider id | `provider`, `name`, `base_url` (the effective URL) | `ixora models providers add`; `ixora models providers update <name> --new-api-key` |
 | `instance.env` | Instance (no owner) | The environment variable name | None | `ixora secrets set NAME` |
 
 Binding: the connections, toolkits and providers services rebuild the bound fields from their own row on every reveal. If someone edits the row in SQL, the secret fails to decrypt and is never sent to the new host. The connections, providers and toolkits routes answer `409 credential_unreadable`; the last row of the table in [What boot does with the key](#what-boot-does-with-the-key) lists how tool calls, runs and model calls fail.
@@ -112,12 +112,7 @@ Rotation behaviour:
 - Keep old key lines for as long as you keep backups sealed with them. Restoring such a backup needs those lines in the key file.
 - `docker compose down -v` on the release compose file deletes the `ixora-data` volume, and the key with it.
 
-Losing the key loses every secret, and nothing can recover it. While the vault holds rows sealed with a missing key, the API does not boot, and ixora has no command that discards those rows. Once the API runs again, re-enter each secret:
-
-- Connections: remove each one and add it again. `ixora connections update` decrypts the stored password first, so it cannot replace a lost one.
-- Instance secrets: set each one again with `ixora secrets set`.
-- Provider keys: give each provider its key again with `ixora models providers update <name> --new-key`.
-- Toolkit headers: enter each value again with `ixora toolkits update <name> --header <header>`.
+Losing the key loses every secret, and nothing can recover it. While the vault holds rows sealed with a missing key, the API does not boot, and ixora has no command that discards those rows. Without a backup of the key file, the instance must be re-created with an empty database: on the release compose file, `docker compose down -v`, then the first run again ([config.md → Release compose](../config.md#release-compose)). Everything the database held is lost with it. Invite the users again, and add the connections, model providers, toolkits and instance secrets again.
 
 ## After a suspected key compromise
 
@@ -125,7 +120,7 @@ Rotation re-encrypts ciphertexts but does not change the secrets themselves. Old
 
 1. Rotate to a new key (see [Rotating the key](#rotating-the-key)).
 2. Change the underlying IBM i passwords, then update each connection with `ixora connections update <name> --password-stdin`.
-3. Have each model provider issue a new key, then run `ixora models providers update <name> --new-key`.
+3. Have each model provider issue a new key, then run `ixora models providers update <name> --new-api-key`.
 4. Re-issue each toolkit header value at its source, then run `ixora toolkits update <name> --header <header>`.
 5. Replace each instance secret at its source, then run `ixora secrets set NAME` and restart.
 
