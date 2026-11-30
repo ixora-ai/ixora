@@ -15,7 +15,6 @@ token.json
 
 # --- Separate services (built as their own images) ---
 carbon-ui/
-system-ui/
 services/
 
 # --- Deployment & CI (not needed at runtime) ---
