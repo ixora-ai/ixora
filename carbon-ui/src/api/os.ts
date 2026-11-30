@@ -6,6 +6,7 @@ import { APIRoutes } from './routes'
 import {
   AgentDetails,
   AgentFullConfig,
+  SessionEntry,
   SessionType,
   Sessions,
   TeamDetails
@@ -90,31 +91,48 @@ export const getStatusAPI = async (
   return response.status
 }
 
+/** Sessions per request while paging through GET /sessions. */
+const SESSIONS_PAGE_SIZE = 100
+
+/**
+ * Every session of one agent or team, newest first. GET /sessions returns one
+ * page (20 by default) and has no maximum page size, so this follows
+ * `meta.total_pages` to the last page.
+ */
 export const getAllSessionsAPI = async (
   base: string,
   type: 'agent' | 'team',
   componentId: string,
   dbId: string,
   authToken?: string
-): Promise<Sessions | { data: [] }> => {
+): Promise<{ data: SessionEntry[] }> => {
   try {
-    const url = new URL(APIRoutes.GetSessions(base))
-    url.searchParams.set('type', type)
-    url.searchParams.set('component_id', componentId)
-    url.searchParams.set('db_id', dbId)
+    const data: SessionEntry[] = []
+    for (let page = 1; ; page++) {
+      const url = new URL(APIRoutes.GetSessions(base))
+      url.searchParams.set('type', type)
+      url.searchParams.set('component_id', componentId)
+      url.searchParams.set('db_id', dbId)
+      url.searchParams.set('limit', String(SESSIONS_PAGE_SIZE))
+      url.searchParams.set('page', String(page))
 
-    const response = await authFetch(url.toString(), {
-      method: 'GET',
-      headers: createHeaders(authToken)
-    })
+      const response = await authFetch(url.toString(), {
+        method: 'GET',
+        headers: createHeaders(authToken)
+      })
 
-    if (!response.ok) {
-      if (response.status === 404) {
-        return { data: [] }
+      if (!response.ok) {
+        if (response.status === 404) {
+          return { data: [] }
+        }
+        throw new Error(`Failed to fetch sessions: ${response.statusText}`)
       }
-      throw new Error(`Failed to fetch sessions: ${response.statusText}`)
+      const body: Sessions = await response.json()
+      const items = Array.isArray(body.data) ? body.data : []
+      data.push(...items)
+      if (!items.length || page >= (body.meta?.total_pages ?? 0)) break
     }
-    return response.json()
+    return { data }
   } catch {
     return { data: [] }
   }
