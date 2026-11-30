@@ -36,7 +36,6 @@ code,
 pre,
 kbd,
 samp,
-.code-block-container,
 .tool-call-code,
 .tool-call-name {
   font-family: 'IBM Plex Mono', 'Courier New', monospace !important;
@@ -166,10 +165,6 @@ body.dark-mode .bot-msg {
    REASONING / TOOL CALL STYLES
    ============================================================================ */
 
-.reasoning-toggle {
-  margin-left: auto;
-}
-
 .reasoning-dropdown-btn {
   display: flex;
   align-items: center;
@@ -211,11 +206,6 @@ body.dark-mode .reasoning-dropdown-btn:hover {
 
 .reasoning-label {
   font-weight: 500;
-}
-
-/* Tool Calls Header Container - Inside expanded view */
-.tool-calls-header-container {
-  margin-bottom: 12px;
 }
 
 .tool-calls-header-btn {
@@ -274,101 +264,6 @@ body.dark-mode .tool-calls-count {
   color: var(--cds-text-primary, #f4f4f4);
 }
 
-.reasoning-steps-container {
-  margin: 12px 0 16px 0;
-  padding-left: 10px;
-  max-height: 400px;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-/* Custom scrollbar for reasoning steps */
-.reasoning-steps-container::-webkit-scrollbar {
-  width: 8px;
-}
-
-.reasoning-steps-container::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  border-radius: 4px;
-}
-
-.reasoning-steps-container::-webkit-scrollbar-thumb {
-  background: #888;
-  border-radius: 4px;
-}
-
-.reasoning-steps-container::-webkit-scrollbar-thumb:hover {
-  background: #555;
-}
-
-body.dark-mode .reasoning-steps-container::-webkit-scrollbar-track {
-  background: #262626;
-}
-
-body.dark-mode .reasoning-steps-container::-webkit-scrollbar-thumb {
-  background: #525252;
-}
-
-body.dark-mode .reasoning-steps-container::-webkit-scrollbar-thumb:hover {
-  background: #6f6f6f;
-}
-
-.reasoning-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* Tool Call Item */
-.tool-call-item {
-  border: 1px solid #d0d0d0;
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: #ffffff;
-}
-
-body.dark-mode .tool-call-item {
-  border-color: #525252;
-  background-color: #262626;
-}
-
-/* Tool Call Header */
-.tool-call-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 12px 16px;
-  background-color: transparent;
-  border: none;
-  cursor: pointer;
-  text-align: left;
-  transition: background-color 0.2s ease;
-}
-
-.tool-call-header:hover {
-  background-color: #f4f4f4;
-}
-
-body.dark-mode .tool-call-header:hover {
-  background-color: #393939;
-}
-
-.tool-call-header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
-}
-
-.tool-call-header-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-
 /* Status Icon */
 .tool-call-status-icon {
   display: flex;
@@ -421,15 +316,6 @@ body.dark-mode .tool-call-name {
   color: #f4f4f4;
 }
 
-/* Tool Call Meta (time + badge group, pinned right) */
-.tool-call-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
 /* Tool Call Time */
 .tool-call-time {
   font-size: 12px;
@@ -480,18 +366,6 @@ body.dark-mode .tool-call-status-badge.loading {
 body.dark-mode .tool-call-status-badge.error {
   background-color: rgba(218, 30, 40, 0.2);
   color: #ff8389;
-}
-
-/* Tool Call Details */
-.tool-call-details {
-  border-top: 1px solid #d0d0d0;
-  padding: 16px;
-  background-color: #f4f4f4;
-}
-
-body.dark-mode .tool-call-details {
-  border-top-color: #525252;
-  background-color: #161616;
 }
 
 .tool-call-section {
@@ -831,11 +705,6 @@ body.dark-mode .cds--header-panel {
    UTILITY CLASSES
    ============================================================================ */
 
-.typing-placeholder {
-  font-style: italic;
-  color: #888;
-}
-
 .ai-placeholder {
   min-height: 40px;
 }
@@ -1056,126 +925,6 @@ body.dark-mode .chat-input-icon-btn {
 body.dark-mode .chat-input-icon-btn:hover {
   color: rgba(255, 255, 255, 1);
 }
-
-/* ============================================================================
-   CODE BLOCK STYLES (Enhanced with Syntax Highlighting)
-   ============================================================================ */
-
-/* Code block container with smooth scrolling */
-.code-block-container {
-  position: relative;
-  margin-bottom: 1rem;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
-  background: var(--cds-layer-01, #f4f4f4);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-}
-
-body.dark-mode .code-block-container {
-  border-color: #393939;
-  background: #262626;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-}
-
-/* Code block header styling */
-.code-block-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.5rem 1rem;
-  background: var(--cds-layer-02, #e0e0e0);
-  border-bottom: 1px solid var(--cds-border-subtle-01, #e0e0e0);
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--cds-text-secondary, #525252);
-}
-
-body.dark-mode .code-block-header {
-  background: #161616;
-  border-bottom-color: #393939;
-  color: #c6c6c6;
-}
-
-/* Copy button styling */
-.code-copy-btn {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.25rem 0.5rem;
-  background: var(--cds-layer-01, #f4f4f4);
-  color: var(--cds-text-primary, #161616);
-  border: 1px solid var(--cds-border-subtle-01, #e0e0e0);
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.75rem;
-  font-weight: 500;
-  transition: all 0.15s ease;
-}
-
-.code-copy-btn:hover {
-  background: var(--cds-layer-hover-01, #e8e8e8);
-  border-color: var(--cds-border-strong-01, #8d8d8d);
-}
-
-body.dark-mode .code-copy-btn {
-  background: #262626;
-  color: #f4f4f4;
-  border-color: #525252;
-}
-
-body.dark-mode .code-copy-btn:hover {
-  background: #393939;
-  border-color: #8d8d8d;
-}
-
-.code-copy-btn.copied {
-  background: var(--cds-support-success, #24a148);
-  color: #ffffff;
-  border-color: var(--cds-support-success, #24a148);
-}
-
-body.dark-mode .code-copy-btn.copied {
-  background: #42be65;
-  color: #161616;
-  border-color: #42be65;
-}
-
-/* Syntax highlighter custom scrollbar */
-.code-block-container pre::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.code-block-container pre::-webkit-scrollbar-track {
-  background: #1e1e1e;
-  border-radius: 4px;
-}
-
-.code-block-container pre::-webkit-scrollbar-thumb {
-  background: #424242;
-  border-radius: 4px;
-}
-
-.code-block-container pre::-webkit-scrollbar-thumb:hover {
-  background: #525252;
-}
-
-/* Ensure code blocks in bot messages have proper spacing */
-.bot-msg .code-block-container {
-  margin: 0.5rem 0;
-}
-
-/* Line numbers styling */
-.code-block-container .linenumber {
-  color: #858585 !important;
-  user-select: none;
-  padding-right: 1em !important;
-  min-width: 3em !important;
-  text-align: right !important;
-}
-
-
 
 /* Modal backdrop blur effect */
 /* Target the modal backdrop overlay */
