@@ -28,7 +28,7 @@ from uuid import uuid4
 
 import pytest
 from agno.agent import Agent
-from agno.os import AgentOS, QueueConfig
+from agno.os import QueueConfig
 from agno.team import Team
 from agno.tools import tool
 from fastapi import FastAPI
@@ -41,7 +41,7 @@ from auth.principals import Principal
 from tests.fakes.approvals import FakeApprovals
 from tests.http.conftest import INTERNAL_TOKEN, Callers
 from tests.http.test_assistant_approvals import _approve_last, _Driven
-from tests.http.test_company import COMPANY
+from tests.http.test_company import COMPANY, _os
 
 MEMBER = Principal(uuid4(), "devuser", "member", False, credential_id=str(uuid4()))
 ADMIN = Principal(uuid4(), "admin", "admin", True, credential_id=str(uuid4()))
@@ -103,11 +103,6 @@ def app(
     built = build(agents=[child], **COMPANY)
     built.state.internal_service_token = INTERNAL_TOKEN
     return built
-
-
-def _os(app: FastAPI) -> AgentOS:
-    agent_os: AgentOS = app.state.test_agent_os
-    return agent_os
 
 
 def _served(app: FastAPI, agent_id: str = "ibmi-agent") -> Agent:
