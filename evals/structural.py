@@ -7,11 +7,10 @@ guarantees so a future regression fails loudly instead of silently.
 
 from __future__ import annotations
 
-import importlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from evals.cases import AGENTS
+from evals.cases import AGENTS, build_agent
 
 # Toolsets that must never appear in a core agent's curated scope.
 DEMO_TOOLSETS = {
@@ -61,14 +60,9 @@ def _toolkit(agent):
     return None
 
 
-def _build(key: str):
-    module, attr = AGENTS[key]
-    return getattr(importlib.import_module(module), attr)
-
-
 def run_structural() -> list[Check]:
     checks: list[Check] = []
-    agents = {k: _build(k) for k in AGENTS}
+    agents = {k: build_agent(k) for k in AGENTS}
 
     # ---- SCOPE: the generalist has a curated, non-empty toolset scope ----
     gen = agents["ibmi-agent"]

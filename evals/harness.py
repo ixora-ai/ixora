@@ -13,7 +13,6 @@ the IBM i host.
 
 from __future__ import annotations
 
-import importlib
 import re
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -22,7 +21,7 @@ from typing import Any
 from agno.eval.accuracy import AccuracyEval
 from agno.eval.reliability import ReliabilityEval
 
-from evals.cases import AGENTS, EvalCase
+from evals.cases import EvalCase, build_agent
 
 READ_ONLY_SQL = re.compile(r"^\s*(SELECT|WITH|VALUES)\b", re.IGNORECASE)
 MAX_CONFIRM_ROUNDS = 6
@@ -48,11 +47,6 @@ class CaseResult:
         rel_ok = self.reliability_passed in (True, None)
         acc_ok = self.accuracy_passed in (True, None)
         return self.error is None and rel_ok and acc_ok
-
-
-def _build_agent(key: str):
-    module, attr = AGENTS[key]
-    return getattr(importlib.import_module(module), attr)
 
 
 def _decide(tool) -> bool:
@@ -89,7 +83,7 @@ def _tool_call_names(run: Any) -> list[str]:
 
 
 async def evaluate(case: EvalCase, judge_model: Any | None = None) -> CaseResult:
-    agent = _build_agent(case.agent)
+    agent = build_agent(case.agent)
     try:
         run, declined = await _run_agent(agent, case.prompt)
     except Exception as exc:  # noqa: BLE001 — surface as an eval failure, not a crash
