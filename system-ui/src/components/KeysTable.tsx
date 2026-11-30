@@ -2,8 +2,7 @@ import { useState } from "react";
 import { useKeys, useRevokeKey, useRotateKey } from "@/api/hooks";
 import type { CreateKeyResponse, KeyResponse } from "@/api/types";
 import { CreateKeyDialog } from "./CreateKeyDialog";
-import { formatDate } from "@/lib/utils";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import {
   CheckCircle,
   Copy,
