@@ -1,0 +1,84 @@
+"""deploy/compose.yaml and deploy/example.env hold the facts the install docs rely on."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE_TEXT = (ROOT / "deploy/compose.yaml").read_text()
+COMPOSE = yaml.safe_load(COMPOSE_TEXT)
+EXAMPLE_ENV = (ROOT / "deploy/example.env").read_text()
+
+
+def test_project_services_and_volumes() -> None:
+    assert COMPOSE["name"] == "ixora"
+    assert set(COMPOSE["services"]) == {"db", "api", "ui"}
+    # `db-data`, not the 0.7 preview's `pgdata`: a v1 start never mounts the
+    # preview database volume (`ixora_pgdata`).
+    assert set(COMPOSE["volumes"]) == {"db-data", "ixora-data"}
+    assert COMPOSE["services"]["db"]["volumes"] == ["db-data:/var/lib/postgresql"]
+    assert COMPOSE["services"]["api"]["volumes"] == ["ixora-data:/data"]
+    assert "pgdata" not in COMPOSE_TEXT
+
+
+def test_images_carry_the_release_tag_placeholder() -> None:
+    # docker-images.yml replaces the placeholder with the release tag.
+    for service, image in (("api", "ixora-api"), ("ui", "ixora-ui")):
+        assert COMPOSE["services"][service]["image"] == (
+            f"ghcr.io/ibmi-agi/{image}:${{IXORA_VERSION:-__IXORA_VERSION__}}"
+        )
+
+
+def test_db_pass_is_required() -> None:
+    required = "${DB_PASS:?Set DB_PASS in .env}"
+    assert COMPOSE["services"]["db"]["environment"]["POSTGRES_PASSWORD"] == required
+    assert COMPOSE["services"]["api"]["environment"]["DB_PASS"] == required
+    assert "\nDB_PASS=\n" in EXAMPLE_ENV
+
+
+def test_ports_publish_on_loopback_by_default() -> None:
+    ports = {name: svc["ports"] for name, svc in COMPOSE["services"].items()}
+    assert ports["db"] == ["127.0.0.1:${IXORA_DB_PORT:-5432}:5432"]
+    assert ports["api"] == [
+        "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_API_PORT:-8000}:8000"
+    ]
+    assert ports["ui"] == [
+        "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_UI_PORT:-3000}:3000"
+    ]
+
+
+def test_api_wiring() -> None:
+    api = COMPOSE["services"]["api"]
+    assert api["command"] == "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    assert api["env_file"] == ".env"
+    assert api["environment"]["DB_HOST"] == "db"
+    assert api["environment"]["IXORA_AUTH"] == "token"
+    # Boot migrations run before /health answers; the UI waits for a healthy API.
+    assert api["healthcheck"]["start_period"] == "300s"
+    assert COMPOSE["services"]["ui"]["depends_on"] == {
+        "api": {"condition": "service_healthy"}
+    }
+
+
+def test_example_env_names_only_keys_compose_reads() -> None:
+    keys = {
+        line.lstrip("# ").split("=", 1)[0]
+        for line in EXAMPLE_ENV.splitlines()
+        if "=" in line and line.lstrip("# ").split("=", 1)[0].isupper()
+    }
+    assert keys == {
+        "DB_PASS",
+        "IXORA_API_PORT",
+        "IXORA_UI_PORT",
+        "IXORA_DB_PORT",
+        "IXORA_PUBLISH_ADDRESS",
+        "IXORA_VERSION",
+        "IXORA_SCHEDULER",
+        "IXORA_DB_IMAGE",
+    }
+    # Every key but IXORA_SCHEDULER (read by the API through env_file) is a
+    # compose variable.
+    for key in keys - {"IXORA_SCHEDULER"}:
+        assert f"${{{key}" in COMPOSE_TEXT, key

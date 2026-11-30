@@ -11,13 +11,15 @@
 #   docker compose exec api python -m auth invite admin --role admin
 #   ixora instances add --id local --agentos-url http://127.0.0.1:8000 --invite
 #
-# Data lives in two volumes: `pgdata` (the database) and `ixora-data` (the
-# vault key the API generates on first boot, at /data/ixora-vault.key). Back
-# them up together: stored passwords and keys cannot be read without the key.
+# Data lives in two volumes: `db-data` (the database) and `ixora-data` (the
+# vault key the API generates on first boot, at /data/ixora-vault.key). Their
+# full names are `ixora_db-data` and `ixora_ixora-data`. Back them up together:
+# stored passwords and keys cannot be read without the key.
 #
 # Upgrade: replace this file with the next release's copy, then
 #   docker compose pull && docker compose up -d
-# Database migrations run when the API starts.
+# Database migrations run when the API starts, before it answers /health. The
+# first start after an upgrade can take several minutes.
 #
 # =============================================================================
 
@@ -36,7 +38,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
       POSTGRES_DB: ${DB_DATABASE:-ai}
     volumes:
-      - pgdata:/var/lib/postgresql
+      - db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ai}"]
       interval: 5s
@@ -49,8 +51,8 @@ services:
     restart: unless-stopped
     ports:
       - "${IXORA_PUBLISH_ADDRESS:-127.0.0.1}:${IXORA_API_PORT:-8000}:8000"
-    # Every key in .env reaches the API, so any setting in docs/config.md
-    # can be added there.
+    # Every key in .env reaches the API, so any setting in the docs/config.md
+    # file of this release can be added there.
     env_file: .env
     environment:
       # Wiring for this file. These win over the same keys in .env.
@@ -74,7 +76,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 30s
+      # Boot migrations run before the API listens. Failed checks in this
+      # window do not count, and the first passing check ends it.
+      start_period: 300s
 
   ui:
     image: ghcr.io/ibmi-agi/ixora-ui:${IXORA_VERSION:-__IXORA_VERSION__}
@@ -86,5 +90,5 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  db-data:
   ixora-data:
