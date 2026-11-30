@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { AccordionItem } from '@carbon/react'
 import MarkdownRenderer from '@/components/chat/MarkdownRenderer'
 import type { RunDetail } from '@/types/os'

@@ -114,7 +114,6 @@ const AgentMessage = ({ message }: MessageProps) => {
         <InlineToolCalls
           toolCalls={message.tool_calls!}
           isExpanded={isReasoningExpanded}
-          onToggle={() => setIsReasoningExpanded(!isReasoningExpanded)}
         />
       )}
 

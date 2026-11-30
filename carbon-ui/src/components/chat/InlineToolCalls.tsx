@@ -15,10 +15,9 @@ import {
 interface InlineToolCallsProps {
   toolCalls: ToolCall[]
   isExpanded: boolean
-  onToggle: () => void
 }
 
-export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolCallsProps) {
+export function InlineToolCalls({ toolCalls, isExpanded }: InlineToolCallsProps) {
   const inProgressToolCallIds = useStore((state) => state.inProgressToolCallIds)
   const isPaused = useStore((state) => state.isPaused)
   const continueRunFn = useStore((state) => state.continueRunFn)
@@ -115,8 +114,8 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
           </div>
 
           <Accordion isFlush size="sm" className="tool-calls-accordion">
-            {toolCalls.map((toolCall, index) => {
-              const toolCallId = toolCall.tool_call_id || `${toolCall.tool_name}-${toolCall.created_at}`
+            {toolCalls.map((toolCall) => {
+              const toolCallId = getToolCallKey(toolCall)
               const isInProgress = inProgressToolCallIds.has(toolCallId)
               const hasResult = !!(toolCall.result || toolCall.content)
               const hasError = !!toolCall.tool_call_error
@@ -159,7 +158,7 @@ export function InlineToolCalls({ toolCalls, isExpanded, onToggle }: InlineToolC
 
               return (
                 <AccordionItem
-                  key={toolCallId || `${toolCall.tool_name}-${index}`}
+                  key={toolCallId}
                   title={titleNode}
                   className="tool-call-accordion-item"
                   open={needsApproval || undefined}

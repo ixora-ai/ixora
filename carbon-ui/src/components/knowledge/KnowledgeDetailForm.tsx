@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { TextInput, TextArea, Button } from '@carbon/react'
 import { Add, TrashCan, Globe, DocumentAttachment, TextFont } from '@carbon/icons-react'
 import type { KnowledgeContent } from '@/types/knowledge'

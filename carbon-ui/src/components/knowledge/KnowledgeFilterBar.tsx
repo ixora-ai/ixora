@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { Dropdown } from '@carbon/react'
 import { useStore } from '@/store'
 import type { KnowledgeInstance } from '@/types/knowledge'
