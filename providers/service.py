@@ -38,7 +38,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from auth.principals import Principal
-from db.engine import get_engine
+from db.engine import get_engine, violates_constraint
 from db.tables import model_catalog, model_providers, principals
 from providers import kinds
 from providers.errors import (
@@ -144,11 +144,6 @@ class ProviderRow(NamedTuple):
 def _bound(provider_id: UUID, name: str, base_url: str) -> dict[str, Any]:
     """The fields the key is sealed to: the provider, and where the key goes."""
     return {"provider": str(provider_id), "name": name, "base_url": base_url}
-
-
-def _violates(exc: IntegrityError, constraint: str) -> bool:
-    diag = getattr(exc.orig, "diag", None)
-    return getattr(diag, "constraint_name", None) == constraint
 
 
 def normalize_url(url: str) -> str:
@@ -341,7 +336,7 @@ class ProvidersService:
                     )
                 )
         except IntegrityError as exc:
-            if _violates(exc, "model_providers_name_key"):
+            if violates_constraint(exc, "model_providers_name_key"):
                 raise ProviderNameTaken(
                     f"A model provider named '{name}' already exists"
                 ) from None
