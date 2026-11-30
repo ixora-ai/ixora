@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from functools import cache
 from typing import Any
 from uuid import uuid4
 
@@ -201,13 +202,7 @@ def list_service_accounts(
         rows = sa.listing(
             conn, owner=get_scoped_user_id(request), include_revoked=include_revoked
         )
-    granted: dict[str, list[str]] = {}
-
-    def scopes_of(role: str) -> list[str]:
-        if role not in granted:
-            granted[role] = role_scopes(role)
-        return granted[role]
-
+    scopes_of = cache(role_scopes)
     return [_view(row, row["account_role"], scopes_of) for row in rows]
 
 

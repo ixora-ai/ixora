@@ -36,6 +36,7 @@ import logging
 import re
 import secrets
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -296,6 +297,15 @@ def _usable_key(now: datetime) -> ColumnElement[bool]:
             ),
         ),
     )
+
+
+def _owned_connections(tx: Connection, principal_id: UUID) -> Sequence[Row[Any]]:
+    """The connections ``principal_id`` owns, by name."""
+    return tx.execute(
+        select(connections.c.id, connections.c.name, connections.c.credential_version)
+        .where(connections.c.owner_id == principal_id)
+        .order_by(connections.c.name)
+    ).all()
 
 
 def _status(row: Row[Any]) -> Status:
@@ -944,15 +954,7 @@ class PrincipalService:
                 .returning(sign_in_keys.c.id)
             ).all()
             revoked = sa.revoke_owned(tx, name)
-            owned = tx.execute(
-                select(
-                    connections.c.id,
-                    connections.c.name,
-                    connections.c.credential_version,
-                )
-                .where(connections.c.owner_id == principal_id)
-                .order_by(connections.c.name)
-            ).all()
+            owned = _owned_connections(tx, principal_id)
             bindings = [
                 Binding(*b)
                 for b in tx.execute(

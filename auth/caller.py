@@ -81,7 +81,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.cors import LOOPBACK_ORIGIN
 from app.errors import ApiError
 from auth.context import client_ip, current_principal
-from auth.decisions import RECORDED, record_decision, required_scopes
+from auth.decisions import (
+    RECORDED,
+    bearer_token,
+    record_decision,
+    required_scopes,
+)
 from auth.principals import (
     LOCAL_PRINCIPAL,
     SCHEDULER_PRINCIPAL,
@@ -119,11 +124,9 @@ def _internal(scope: Scope) -> bool:
     """Whether the request carries agno's internal (scheduler) token."""
     app = scope.get("app")
     internal = getattr(getattr(app, "state", None), "internal_service_token", None)
-    scheme, _, token = Headers(scope=scope).get("authorization", "").partition(" ")
-    token = token.strip()
+    token = bearer_token(scope)
     return (
-        scheme.lower() == "bearer"
-        and bool(token)
+        token is not None
         and bool(internal)
         and hmac.compare_digest(token.encode(), str(internal).encode())
     )
