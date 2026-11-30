@@ -29,9 +29,9 @@ def bootstrap_auth() -> None:
     ``IXORA_AUTH=none`` boots only with ``RUNTIME_ENV=dev``, and needs the
     ``local`` admin (enabled). Token mode disables ``local``, so schedules
     created in none mode stop running as it. ``IXORA_ADMIN_TOKEN_SHA256``
-    registers the laptop CLI's bootstrap sign-in key for principal ``admin``;
-    restarting with the same hash changes nothing, and restarting without it
-    revokes every bootstrap key. In token mode, when no admin can sign in, the
+    registers a bootstrap sign-in key the operator generated for principal
+    ``admin``; restarting with the same hash changes nothing, and restarting
+    without it revokes every bootstrap key. In token mode, when no admin can sign in, the
     log says how to invite one.
     """
     if settings.auth.mode == "token":
