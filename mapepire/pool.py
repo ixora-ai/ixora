@@ -118,10 +118,6 @@ class MapepirePool:
     # Introspection
     # ------------------------------------------------------------------
     @property
-    def server(self) -> DaemonServer:
-        return self._server
-
-    @property
     def size(self) -> int:
         """Connections currently open (idle + in use)."""
         return len(self._all)

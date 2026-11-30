@@ -95,13 +95,7 @@ def _status_value(status: Any) -> str:
 def _has_content(run: RunOutput) -> bool:
     """Cheap-ish check used by poll responses so the client knows whether a
     `get_run_result` call will return anything substantive yet."""
-    if run.content is not None:
-        return True
-    if run.messages:
-        return True
-    if run.tools:
-        return True
-    return False
+    return run.content is not None or bool(run.messages) or bool(run.tools)
 
 
 def _function(entrypoint: Callable[..., Any], annotations: Dict[str, Any]) -> Function:
@@ -288,10 +282,9 @@ async def _kickoff(
         )
     session_id = _session_id_or_new(session_id)
     await _assert_session_writable_mcp(os, component, session_id, user_id, session_type)
-    run = await component.arun(
+    return await component.arun(  # type: ignore[return-value]
         message, user_id=user_id, session_id=session_id, background=True
     )
-    return run  # type: ignore[return-value]
 
 
 async def _load_run(
