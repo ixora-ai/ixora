@@ -140,15 +140,34 @@ Verification after these commits: ruff format, ruff lint, mypy, the three genera
 
 The earlier system-ui commits (`4bec7a1`, `5b38a14`) now apply to the archived copy.
 
-**Is `app/multi_main.py` used?** Only by an optional path. Nothing in the default stack, the release compose file (`deploy/compose.yaml`), the Dockerfile or CI starts it. Its users are:
+### Multi-instance server removed
 
-- the `agentos-api-multi` service in `compose.yaml`, behind the `multi` profile, on port 8100;
-- `app/config/instances.yaml` and the `IAASSIST_INSTANCES_CONFIG` setting;
-- `docs/instances.md` and about 20 other doc mentions;
-- tests: `tests/http/test_instances_access.py`, three parametrized cases in `tests/unit/test_app_boot.py`, and tests that mount an instance under a prefix the way it does;
-- two helpers whose only caller it is: `auth.dependencies.person_access_token` and `auth.issuer.verify`.
+The owner then decided to remove `app/multi_main.py`. Commit `3bca119` does it. This is a feature removal, not a behavior-preserving cleanup: the `multi` compose profile, port 8100 and `GET /instances` no longer exist.
 
-It was left in place. Removing it is a feature removal across the entry point, the compose service, the config field, the docs page and those tests, and it needs a matching docs change.
+Removed:
+
+- `app/multi_main.py`, `app/instances.py`, `app/config/instances.yaml` and `docs/instances.md`;
+- the `agentos-api-multi` service and the `multi` profile in `compose.yaml`;
+- the settings `IAASSIST_INSTANCES_CONFIG` and `PORT`, and the `RuntimeSettings.reload` property. Only `multi_main` read them. `example.env` was regenerated. Railway's own `PORT` variable is unaffected;
+- `auth.dependencies.person_access_token` and `auth.issuer.verify`, whose only caller was the `/instances` route;
+- tests that covered only removed code: `tests/unit/test_multi_instance_config.py`, `tests/http/test_instances_access.py`, `test_runtime_reload_flag`, and the `multi_main.py` case of three parametrized boot tests.
+
+Kept on purpose:
+
+- The code that tolerates a path prefix (the run and definition guards, per-AgentOS route closures, CORS on a parent app) and the tests that mount an app under `/full`. Only their comments changed. Removing that code would change behavior and was not asked for.
+- `agentos-api-multi` in the `toolkits/ssrf.py` host denylist, its test and `docs/toolkits.md:95`. Dropping a name from a security denylist was not part of the request.
+- `/healthz` in the auth public-path list.
+- `docs/agent-runtime/DECISIONS.md` rows 67, 69 and 88 and `docs/release-notes/`, which are historical records and still mention the feature.
+- The `ixora-<name>` branch for the MCP server name at `app/factory.py:463`. `app.main` always passes the default name, so the server is always named `ixora`; the docs now say only that.
+
+Docs and comments: 42 files were reworded so nothing describes the removed feature. Two points to review:
+
+- `docs/auth/security-model.md` and `docs/auth/operations.md` described a 30-second token cache limit across mounted instances. They now describe the same limit across API replicas that share one database. The code supports this (`auth/router.py` evicts agno's verifier cache only in the process that handled the revocation), but it is new wording in a security doc.
+- `CLAUDE.md` lines 20 and 45 no longer name the `multi` profile or `app/multi_main.py`.
+
+Verification after `3bca119`: ruff format, ruff lint, mypy (196 files), the three generated-file gates, the unit, HTTP and tools tiers (3,161 passed, seven fewer than before because of the deleted tests), coverage gate 94%, the YAML tier (437 passed) and the integration tier (397 passed). The integration tier ran before one unit test was deleted and was not rerun after. `docker compose config` could not validate `compose.yaml` here because the worktree has no `.env` file; the edit only deletes one service block and one comment line.
+
+The ixora-cli and mintlify-docs repos have no reference to `multi_main`, the `multi` profile or `GET /instances`. Their `ixora instances` command is the CLI's own registry of deployments and is unrelated.
 
 ## Reverted attempts
 
@@ -213,7 +232,6 @@ These passed the adversarial check. They were left because the gain is small, or
 ### Out of scope by earlier decision
 
 - `services/rag-api`, `tools/rag` and `scripts/rag_export_opensearch.py`: the RAG pipeline stays in-tree. `rag_export_opensearch.py` imports `opensearchpy`, which is not a declared dependency.
-- `app/multi_main.py`, and the symbols whose only caller it is (`auth/dependencies.py:33`, `auth/issuer.py:64`).
 - `_archive/` (210 files) and `.agents/`: both are excluded from lint by design. Every `_archive` agent imports a `learnings` package that no longer exists, so none of them can be imported.
 - Python dependencies: `deptry` flags ten runtime packages as unused (`duckduckgo-search`, `slack-sdk`, `opentelemetry-*`, `openinference-instrumentation-agno`, `anthropic`, `python-dotenv`, `ollama`, `google-genai`, `a2a-sdk`). agno loads most of them at runtime. Removing any of them needs `uv lock`, a requirements regeneration and an image rebuild that no test covers.
 - Config fields in `config/*.py`: they are operator-facing and mirrored in `example.env`. `RuntimeSettings.data_dir` is never read, but its alias feeds the refused-secret-name list in `vault/env.py`.
