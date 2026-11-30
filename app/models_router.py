@@ -1,7 +1,7 @@
 """The model catalog routes and the live team model-override route.
 
 ``install_models_routes`` runs after ``AgentOS.get_app()`` (same pattern as
-``app.cors.restore_wildcard_cors``): it adds ixora's catalog routes and the
+``app.cors.restore_cors``): it adds ixora's catalog routes and the
 ``PATCH /teams/{id}/model`` route for switching a team leader's or member's
 model at runtime.
 

@@ -60,7 +60,7 @@ Before agno builds a stored agent, the wrapper drops the config keys no stored c
 
 The curated IBM i tools in `tools/*.yaml` are data the `ibmi` toolkit reads, not registry entries. After editing one:
 
-1. Run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`. CI fails when it is stale.
+1. Run `uv run python parse_mcp_tools.py` to regenerate `tools/toolsets.json`. CI does not check it, so commit the regenerated file.
 2. Restart the API: `docker compose restart agentos-api`. The YAML is parsed once per process.
 
 The file format is described in [agent-builder.md](agent-builder.md#sql-tool-yaml) and the toolkit [README](../agents/tools/ibmi/README.md).
