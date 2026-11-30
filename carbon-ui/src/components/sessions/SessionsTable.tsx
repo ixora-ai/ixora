@@ -24,6 +24,7 @@ import { TrashCan } from '@carbon/icons-react'
 import { useStore } from '@/store'
 import { useHasScope } from '@/hooks/useHasScope'
 import { bulkDeleteSessionsAPI } from '@/api/os'
+import { formatDateTime } from '@/lib/utils'
 import type { SessionEntry, SessionType } from '@/types/os'
 
 const TABLE_HEADERS = [
@@ -32,26 +33,6 @@ const TABLE_HEADERS = [
   { key: 'created_at', header: 'Created At' },
   { key: 'updated_at', header: 'Updated At' }
 ]
-
-function formatDate(timestamp: number | string | undefined) {
-  if (!timestamp) return '-'
-  let date: Date
-  if (typeof timestamp === 'string') {
-    date = new Date(timestamp)
-  } else {
-    date = new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp)
-  }
-  if (isNaN(date.getTime())) return '-'
-  return (
-    date.toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }) +
-    ', ' +
-    date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-  )
-}
 
 interface SessionsTableProps {
   sessions: SessionEntry[]
@@ -76,7 +57,6 @@ export function SessionsTable({
 }: SessionsTableProps) {
   const setActiveSessionId = useStore((state) => state.setActiveSessionId)
   const setSessionDetailOpen = useStore((state) => state.setSessionDetailOpen)
-  const setSelectedSessionIds = useStore((state) => state.setSelectedSessionIds)
   const selectedEndpoint = useStore((state) => state.selectedEndpoint)
   const authToken = useStore((state) => state.authToken)
   const canDelete = useHasScope('sessions:delete')
@@ -110,7 +90,6 @@ export function SessionsTable({
         authToken
       )
       if (response.ok) {
-        setSelectedSessionIds(new Set())
         onDeleteComplete()
       }
     } finally {
@@ -162,15 +141,6 @@ export function SessionsTable({
             getBatchActionProps,
             selectedRows
           } = renderProps
-
-          // Sync selections to Zustand store
-          const ids = (selectedRows as Array<{ id: string }>).map((r) => r.id)
-          const prevIds = React.useRef<string>('')
-          const currentIds = ids.sort().join(',')
-          if (prevIds.current !== currentIds) {
-            prevIds.current = currentIds
-            setSelectedSessionIds(new Set(ids))
-          }
 
           const batchProps = getBatchActionProps()
 
@@ -289,7 +259,7 @@ export function SessionsTable({
                                   fontSize: '0.875rem'
                                 }}
                               >
-                                {formatDate(
+                                {formatDateTime(
                                   cell.value as number | string | undefined
                                 )}
                               </span>

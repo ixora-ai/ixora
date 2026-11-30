@@ -153,5 +153,4 @@ To reset a browser (saved endpoints included, and the tab's credentials), open `
 ## Known issues
 
 - **Theme hydration.** `resolvedTheme` is `undefined` during server rendering. `CarbonThemeWrapper` and the side nav's toggle set a `mounted` flag in `useEffect` and render theme-dependent UI only after mount.
-- **No Tailwind helpers.** `cn()` in `src/lib/utils.ts` joins class names itself; `clsx` and `tailwind-merge` are not dependencies.
 - **Studio graph colors.** The ReactFlow canvas (`@xyflow/react`, `src/components/studio/AgentGraph.tsx`) does not follow Carbon themes; its node colors are fixed.

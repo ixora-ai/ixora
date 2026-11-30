@@ -24,6 +24,7 @@ import { TrashCan, Globe, DocumentAttachment, TextFont } from '@carbon/icons-rea
 import { useStore } from '@/store'
 import { useHasScope } from '@/hooks/useHasScope'
 import { bulkDeleteKnowledgeContentAPI } from '@/api/knowledge'
+import { formatDateTime } from '@/lib/utils'
 import type { KnowledgeContent } from '@/types/knowledge'
 
 const TABLE_HEADERS = [
@@ -32,20 +33,6 @@ const TABLE_HEADERS = [
   { key: 'status', header: 'Status' },
   { key: 'updated_at', header: 'Updated At' }
 ]
-
-function formatDate(dateStr: string) {
-  const date = new Date(dateStr)
-  if (isNaN(date.getTime())) return '-'
-  return (
-    date.toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    }) +
-    ', ' +
-    date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-  )
-}
 
 function ContentTypeTag({ item }: { item: KnowledgeContent }) {
   if (item.linked_to) {
@@ -281,7 +268,7 @@ export function KnowledgeTable({
                               <StatusTag status={String(cell.value)} />
                             ) : cell.info.header === 'updated_at' ? (
                               <span style={{ color: 'var(--cds-text-secondary)', fontSize: '0.875rem' }}>
-                                {formatDate(String(cell.value))}
+                                {formatDateTime(String(cell.value))}
                               </span>
                             ) : cell.info.header === 'name' ? (
                               <span style={{ fontWeight: 500 }}>{String(cell.value)}</span>
