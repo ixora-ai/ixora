@@ -124,6 +124,29 @@ Checks that were not run:
 | `e120e32` | `Makefile` help called `sync-env-check` a CI gate, which it is not, and left `ruff-format` out of `.PHONY` and the help text. |
 | `e120e32` | `scripts/venv_setup.sh` usage line named `dev_setup.sh`. |
 
+## Follow-up after owner review
+
+The owner reviewed the first version of this report and decided three open items. The changes are two more commits on the same branch.
+
+| Commit | Decision | Change |
+|---|---|---|
+| `016dde2` | `system-ui` is no longer needed on v1. | Moved `system-ui/` (32 files) to `_archive/system-ui/`, next to `_archive/agent-ui`. Removed its line from `.dockerignore` (`_archive/` is already ignored) and its two `paths-ignore` entries in `.github/workflows/tests.yml`. No Dockerfile, compose file or image workflow referenced it. |
+| `bf3d2bf` | Runtime-installable packs are not planned. The pack system stays for possible future specialized packs; the default pack is the only one today. | Deleted `register_pack` and `_RUNTIME_PACKS` in `app/packs/__init__.py`. `discover_packs()` now returns `ALL_PACKS`, which holds only `IBMI_CORE`. `TEMPLATE_PACK` and the rest of the pack system are unchanged. |
+
+Verification after these two commits: ruff format, ruff lint, mypy, the three generated-file gates, the unit, HTTP and tools tiers (3,168 passed) and the YAML tier (437 passed). The integration tier and the frontends were not rerun; neither change touches them. The workflow edit is the first change to `.github/workflows/` on this branch, so the next release will rebuild every image instead of re-tagging unchanged ones.
+
+The earlier system-ui commits (`4bec7a1`, `5b38a14`) now apply to the archived copy.
+
+**Is `app/multi_main.py` used?** Only by an optional path. Nothing in the default stack, the release compose file (`deploy/compose.yaml`), the Dockerfile or CI starts it. Its users are:
+
+- the `agentos-api-multi` service in `compose.yaml`, behind the `multi` profile, on port 8100;
+- `app/config/instances.yaml` and the `IAASSIST_INSTANCES_CONFIG` setting;
+- `docs/instances.md` and about 20 other doc mentions;
+- tests: `tests/http/test_instances_access.py`, three parametrized cases in `tests/unit/test_app_boot.py`, and tests that mount an instance under a prefix the way it does;
+- two helpers whose only caller it is: `auth.dependencies.person_access_token` and `auth.issuer.verify`.
+
+It was left in place. Removing it is a feature removal across the entry point, the compose service, the config field, the docs page and those tests, and it needs a matching docs change.
+
 ## Reverted attempts
 
 No applied change broke verification, so nothing was reverted.
@@ -158,15 +181,13 @@ These passed the adversarial check. They were left because the gain is small, or
 | Small copied test helpers | `tests/unit/test_mapepire_client.py:473`, `test_mapepire_robustness.py:39`, three manifest HTTP tests | Share the autouse `_clean_registry` and `platform` fixtures. | Two to four lines each. |
 | `const { ...cleanData } = parsedData` | `carbon-ui/src/hooks/useAIResponseStream.tsx` | Replace the copy with a plain reference. | The destructure throws on null data, and that throw is what makes the parser skip a malformed chunk. Removing it changes behavior. |
 | Unneeded `export` keywords | `carbon-ui/src/lib/auth.ts:5`, `store.ts:202`, `lib/authSession.ts`, `hooks/useStudioStream.ts:12` | Drop `export` on names used only in their own file. | No lines saved. |
-| Repeated markup in system-ui | `system-ui/src/components/ConnectionForm.tsx:33`, `CreateKeyDialog.tsx:66` | Share the input class string and dialog chrome. | The whole app may be removed (see below). |
+| Repeated markup in system-ui | `_archive/system-ui/src/components/ConnectionForm.tsx:33`, `CreateKeyDialog.tsx:66` | Share the input class string and dialog chrome. | The whole app may be removed (see below). |
 | `ARG PPC64LE_WHEELS` | `Dockerfile.pgvector:4` | Delete the unused build argument. | No image build was run, and a Dockerfile edit forces a full image rebuild at the next release. |
 
 ### Needs a product or design decision
 
 | Item | Files | Question |
 |---|---|---|
-| `system-ui` app | all of `system-ui/` | Every data call goes to routes that no longer exist on v1 (`/auth/keys*`, `/auth/connections*`). Is the app still wanted? Check `compose.yaml`, the image pipeline and the docs before removing it. |
-| Runtime-pack seam | `app/packs/__init__.py:173-190` | `register_pack` and `_RUNTIME_PACKS` have no caller. The docstring calls them a seam for future runtime-installable packs. Is that still planned? |
 | Security Assessment workflow | `app/packs/catalog/ibmi_core.py:55`, `workflows/security_assessment.py`, `workflows/agents/`, `app/config/app.yaml:22` | The pack entry is commented out, so the workflow, its two agents, their team-member copies and `SECURITY_MODEL_STR` are unreachable. Ship it or remove it? |
 | Studio agent | `agents/ibmi_studio_agent.py` | No pack deploys `ibmi-agent-builder`. |
 | Gated pages | `carbon-ui/src/lib/features.ts:9` | `STUDIO_PAGE_ENABLED` and `MEMORY_PAGE_ENABLED` are always false, so `/studio`, `/memory` and `useStudioStream` are unreachable. `/metrics` and `/settings` are placeholders. |
