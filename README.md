@@ -120,3 +120,7 @@ Full reference: [docs/config.md](docs/config.md).
 - [docs/README.md](docs/README.md): index of the platform docs
 - [CONTRIBUTING.md](CONTRIBUTING.md): developer setup, testing, and adding agents, tools and teams
 - [docs/docker-guide.md](docs/docker-guide.md): Docker and Podman setup, compose profiles, troubleshooting
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
