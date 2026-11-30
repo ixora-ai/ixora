@@ -1,7 +1,5 @@
 export type ContentStatus = 'processing' | 'completed' | 'failed'
 
-export type ContentType = 'file' | 'web' | 'text' | string
-
 export interface KnowledgeContent {
   id: string
   name: string | null

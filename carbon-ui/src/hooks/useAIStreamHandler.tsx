@@ -5,7 +5,7 @@ import { cancelAgentRunAPI, cancelTeamRunAPI } from '@/api/os'
 
 import useChatActions from '@/hooks/useChatActions'
 import { useStore } from '../store'
-import { RunEvent, RunResponseContent, type RunResponse } from '@/types/os'
+import { RunEvent, type RunResponse } from '@/types/os'
 import { constructEndpointUrl } from '@/lib/constructEndpointUrl'
 import useAIResponseStream from './useAIResponseStream'
 import { ToolCall } from '@/types/os'
@@ -90,7 +90,7 @@ const useAIChatStreamHandler = () => {
    */
   const processChunkToolCalls = useCallback(
     (
-      chunk: RunResponseContent | RunResponse,
+      chunk: RunResponse,
       existingToolCalls: ToolCall[] = []
     ) => {
       let updatedToolCalls = [...existingToolCalls]
@@ -413,12 +413,6 @@ const useAIChatStreamHandler = () => {
                     ) ?? null
                 )
               }
-            } else if (
-              chunk.event === RunEvent.UpdatingMemory ||
-              chunk.event === RunEvent.TeamMemoryUpdateStarted ||
-              chunk.event === RunEvent.TeamMemoryUpdateCompleted
-            ) {
-              // No-op for now; could surface a lightweight UI indicator in the future
             } else if (
               chunk.event === RunEvent.RunCompleted ||
               chunk.event === RunEvent.TeamRunCompleted
@@ -798,8 +792,6 @@ const useAIChatStreamHandler = () => {
 
   const cancelRun = useCallback(async () => {
     const { abortController, currentRunId, mode } = useStore.getState()
-    const [agentIdValue] = [agentId]
-    const [teamIdValue] = [teamId]
 
     // 1. Abort the client-side stream
     if (abortController) {
@@ -809,18 +801,18 @@ const useAIChatStreamHandler = () => {
     // 2. Notify backend to cancel server-side processing
     if (currentRunId) {
       try {
-        if (mode === 'agent' && agentIdValue) {
+        if (mode === 'agent' && agentId) {
           await cancelAgentRunAPI(
             constructEndpointUrl(selectedEndpoint),
-            agentIdValue,
+            agentId,
             currentRunId,
             sessionId,
             authToken
           )
-        } else if (mode === 'team' && teamIdValue) {
+        } else if (mode === 'team' && teamId) {
           await cancelTeamRunAPI(
             constructEndpointUrl(selectedEndpoint),
-            teamIdValue,
+            teamId,
             currentRunId,
             sessionId,
             authToken

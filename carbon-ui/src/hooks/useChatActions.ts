@@ -214,9 +214,7 @@ const useChatActions = () => {
   return {
     clearChat,
     addMessage,
-    getAgents,
     focusChatInput,
-    getTeams,
     loadEntities,
     initialize
   }
