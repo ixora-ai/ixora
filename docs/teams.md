@@ -10,7 +10,7 @@ A team is a leader model plus member agents. Ixora's teams use agno's `TeamMode.
 |---|---|---|---|---|
 | `ibmi-team` | IBM i Team | `teams.ibmi_team:ibmi_team` | IBM i Agent, Security, Sys Admin, Knowledge | `ibmi-core` |
 
-With `IXORA_SYSTEM_ID` set, the id gets the suffix `--<id>` (for example `ibmi-team--default`), as agent ids do.
+With `IXORA_SYSTEM_ID` set, the id gets the suffix `--<id>` (for example `ibmi-team--prod`), as agent ids do.
 
 ## IBM i Team
 

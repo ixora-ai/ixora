@@ -53,7 +53,7 @@ In token mode, the boot logs a warning when no enabled admin (other than `local`
 
 - `ixora login` needs a configured instance (`-i <id>`) and refuses `--url`. With `--invite`, it prompts for a new password when the code is an invite or reset code.
 - `ixora logout` refuses a service-account token (`agno_pat_…`). Revoke one with `ixora sa revoke <name>`.
-- `ixora ui` knows the UI address of a stack instance only. For any other instance, pass `--ui-url`.
+- `ixora ui` opens `http://localhost:3000` for a local instance (a `localhost` or `127.0.0.1` URL). For a remote instance, or a changed `IXORA_UI_PORT`, pass `--ui-url`.
 - Repeated failures get `429 rate_limited`: see [authentication.md → Rate limiting](authentication.md#rate-limiting).
 
 Where the CLI keeps credentials:

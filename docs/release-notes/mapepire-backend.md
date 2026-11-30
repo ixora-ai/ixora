@@ -1,6 +1,6 @@
 # IBM i execution runs in the API over Mapepire
 
-_Ships in Ixora v1._
+_Superseded in v1: an internal note between v1-dev builds, kept for history. It is not an upgrade path. v1 is a clean install from the 0.x preview: see [v1.md](v1.md)._
 
 The AgentOS API runs every IBM i tool call itself, over the Mapepire WebSocket protocol (port 8076 on the IBM i by default). The `ibmi-mcp-server` container and the `ibmi` CLI subprocess backend are removed. This changes the stack shape, the environment variables, where IBM i credentials come from, and the toolkit name.
 

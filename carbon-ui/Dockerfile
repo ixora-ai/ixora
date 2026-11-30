@@ -4,15 +4,15 @@ FROM --platform=$BUILDPLATFORM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Install pnpm
-RUN npm install -g pnpm
+# Install pnpm, pinned to the major that wrote pnpm-lock.yaml: a newer major
+# can refuse the install.
+RUN npm install -g pnpm@9
 
 # Copy package files
 COPY package*.json ./
 COPY pnpm-lock.yaml* ./
 
 # Install dependencies
-RUN pnpm add --allow-build=esbuild esbuild
 RUN pnpm install --frozen-lockfile
 
 # Copy application files (node_modules excluded via .dockerignore)
@@ -29,8 +29,9 @@ WORKDIR /app
 # Set to production environment
 ENV NODE_ENV=production
 
-# Install pnpm
-RUN npm install -g pnpm
+# Install pnpm, pinned to the major that wrote pnpm-lock.yaml: a newer major
+# can refuse the install.
+RUN npm install -g pnpm@9
 
 # Copy package files
 COPY package*.json ./

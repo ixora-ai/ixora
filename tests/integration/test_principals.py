@@ -741,8 +741,8 @@ def test_a_revoked_bootstrap_key_stays_revoked(service: PrincipalService) -> Non
 def test_a_signed_in_key_as_the_bootstrap_hash_changes_nothing(
     service: PrincipalService, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # `ixora login` on a stack instance stores its key where the bootstrap key
-    # was, and the next `stack start` passes that key's hash.
+    # An operator sets IXORA_ADMIN_TOKEN_SHA256 to the hash of a key someone
+    # signed in for.
     bootstrap = generate_token()
     service.ensure_bootstrap_admin(hash_token(bootstrap))
     bob_key = _active(service, "bob")

@@ -9,7 +9,7 @@ How the API decides which agents, teams, workflows and knowledge bases to load, 
 | `app/packs/__init__.py` | Pack model and loader: `read_selection()`, `resolve_selection()`, `load_deployment()` |
 | `app/packs/catalog/` | The packs. `ALL_PACKS` in `__init__.py` is the roster; `template.py` is a worked example, not in the roster |
 | `app/config/deployments/full.yaml` | Default selection: `packs: all` |
-| `app/config/deployments/manifest.json` | Pack manifest the ixora CLI reads for its pack picker. Regenerate with `make manifest` |
+| `app/config/deployments/manifest.json` | Generated listing of the pack catalog. Regenerate with `make manifest`; CI checks it is current. The ixora CLI does not read it |
 | `app/factory.py` | `create_agent_os()`: loads the selection and builds the AgentOS app |
 | `app/company.py` | Company OS and Ixora Assistant (the team `superagent`) for `app.main` |
 | `app/main.py` | Single-app entry point |

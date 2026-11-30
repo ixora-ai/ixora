@@ -150,7 +150,7 @@ ixora models add deepseek:deepseek-chat
 - **Key variable.** The variable agno's class reads the key from: `<NAME>_API_KEY` (`DEEPSEEK_API_KEY`, `XAI_API_KEY`), or agno's own name where it differs (`V0_API_KEY` for `vercel`, `MIMO_API_KEY` for `xiaomi`, `COMETAPI_KEY` for `cometapi`, `RAMP_ROUTER_API_KEY` for `ramp`).
 - **Stored.** Adding one needs the key and takes no URL. The API lists the provider's models at its URL with the key (`Authorization: Bearer`); 401 or 403 is `provider_auth_failed`, and a URL that does not list models stores the provider with a warning that the key was not checked. The key is sealed to the provider and its URL, and a new key applies on the next model call.
 - **From the environment.** With the key variable set in the instance environment, the provider is an environment provider: agno's class reads the variable, and the API cannot add or change it.
-- **agno upgrades.** A stored key is bound to the URL it was added for. If a new agno version moves a provider's URL, its models fail with "its stored key cannot be read" until an admin gives the key again: `ixora models providers update <name> --new-key`.
+- **agno upgrades.** A stored key is bound to the URL it was added for. If a new agno version moves a provider's URL, its models fail with "its stored key cannot be read" until an admin gives the key again: `ixora models providers update <name> --new-api-key`.
 
 ## IBM i (Mapepire)
 
@@ -212,7 +212,7 @@ Model and procedures: [docs/auth/](auth/README.md). Module reference: [auth/READ
 | Variable | Default | Description |
 |---|---|---|
 | `IXORA_AUTH` | `token` | `token`: every request needs an access JWT or a service-account token, except the public paths. `none`: local development only, and the boot refuses it without `RUNTIME_ENV=dev`; every request from this machine (a `localhost` `Host` and, if any, a `localhost` `Origin`) runs as the built-in admin `local`, and any other is `403 loopback_only`. See [auth/README.md](../auth/README.md#modes) |
-| `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters) of the admin's bootstrap sign-in key, registered at boot for principal `admin`. The ixora CLI sets it. Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container |
+| `IXORA_ADMIN_TOKEN_SHA256` | unset | SHA-256 (64 hex characters) of the admin's bootstrap sign-in key, registered at boot for principal `admin`. Set it yourself to the SHA-256 of a sign-in key you generate (an example is [railway.md → Deploy](railway.md#deploy), step 5). Without it, invite the first admin with `python -m auth invite <name> --role admin` in the container |
 | `AUTH_RATE_LIMIT` | `100/60` | `<requests>/<seconds>` per client IP on `/auth/login`, `/auth/token` and `/auth/logout`. Kept in memory and reset on restart: abuse prevention, not a security guarantee. Separately, 10 failed passwords for a name from one client IP lock that name out from that IP for 15 minutes, and at most 4 password checks run at once |
 | `IXORA_AUDIT_RETENTION_DAYS` | `30` | Days (1 to 3650) the decision trail (`ai.agno_authz_decisions`) keeps a row. The API prunes older rows at startup and then daily. The change trail of role and assignment changes is never pruned. See [auth/README.md](../auth/README.md#audit-trail) |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Read by uvicorn: proxy addresses it trusts for client IPs. Set it behind a proxy or route so the rate limit sees real clients |
@@ -237,7 +237,7 @@ Read by `config/database.py`. The user and database defaults match the compose `
 | `DB_DRIVER` | `postgresql+psycopg` | SQLAlchemy driver |
 | `DB_USER` | `ai` | Postgres user |
 | `DB_PASS` | unset | Postgres password. Outside `RUNTIME_ENV=dev` the boot refuses `ai`, the old dev default, also inside `DATABASE_URL` |
-| `DB_HOST` | `localhost` | Postgres host. Compose and the CLI set `agentos-db` |
+| `DB_HOST` | `localhost` | Postgres host. The repo compose file sets `agentos-db`; the release compose file sets `db` |
 | `DB_PORT` | `5432` | Postgres port |
 | `DB_DATABASE` | `ai` | Database name |
 | `WAIT_FOR_DB` | unset | Read by `scripts/entrypoint.sh`. When `true`, the container waits until Postgres at `DB_HOST:DB_PORT` answers before it starts the API, and exits after 300 s. Both compose files set it |
@@ -302,7 +302,7 @@ What the API container receives:
 
 Models, provider keys, IBM i connections and integration secrets are not environment variables here. Add them with the CLI once it is connected: `ixora models providers add`, `ixora models default`, `ixora connections add`, `ixora secrets set`.
 
-Data lives in two volumes: `pgdata` (the database) and `ixora-data` (the vault key the API generates on first boot). Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot.
+Data lives in two volumes: `db-data` (the database) and `ixora-data` (the vault key the API generates on first boot). As Docker volumes they are named `ixora_db-data` and `ixora_ixora-data`. Back them up together. To upgrade, replace `compose.yaml` with the next release's copy, then run `docker compose pull && docker compose up -d`; migrations run at boot.
 
 ## Troubleshooting
 

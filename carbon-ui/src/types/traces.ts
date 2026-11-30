@@ -13,7 +13,8 @@ export interface TraceSummary {
   trace_id: string
   name: string | null
   status: string | null
-  duration: number | null
+  /** Human-readable, as the API sends it: '150ms', '1.50s'. */
+  duration: string | null
   start_time: string
   end_time: string | null
   total_spans: number
@@ -32,7 +33,8 @@ export interface TraceNode {
   id: string
   name: string
   type: 'AGENT' | 'TEAM' | 'WORKFLOW' | 'LLM' | 'TOOL' | string
-  duration: number | null
+  /** Human-readable, as the API sends it: '150ms', '1.50s'. */
+  duration: string | null
   start_time: string
   end_time: string | null
   status: string | null

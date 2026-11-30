@@ -7,6 +7,8 @@ drives it through one base URL, so ``/full/connections`` must resolve next to
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import anyio
 import pytest
 from fastapi import FastAPI
@@ -115,3 +117,13 @@ async def test_run_streams_are_not_compressed(served: TestClient) -> None:
     chunks = [m["body"] for m in bodies if m["body"]]
     assert len(chunks) == 200
     assert chunks[0] == b"event: RunContent\ndata: 0\n\n"
+
+
+def test_the_api_docs_carry_the_product_name_and_version(
+    build: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IXORA_VERSION", "1.2.3")
+
+    info = build().openapi()["info"]
+
+    assert (info["title"], info["version"]) == ("Ixora", "1.2.3")

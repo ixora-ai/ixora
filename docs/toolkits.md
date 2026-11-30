@@ -92,7 +92,7 @@ The API server opens the connection, so the URL is checked on add, on an update 
 - **Always:** `http` or `https`, a host, no user name or password, no fragment. On add and on an update that changes it, no query string either (`the URL must not carry a query string: a key goes in a header`): a key in `?api_key=` would be shown to every reader.
 - **For a member's personal toolkit:**
   - `https` only;
-  - the host is not one of this stack's services: `localhost`, `agentos-db`, `agentos-api`, `agentos-api-multi`, `carbon-ui`, `opensearch`, `rag-api`, and the configured `DB_HOST`;
+  - the host is not one of the instance's own services: `localhost`; `agentos-db`, `agentos-api`, `carbon-ui`, `opensearch` and `rag-api` (repo compose file); `db`, `api` and `ui` (release compose file); and the configured `DB_HOST`;
   - every address the host resolves to is public. Loopback, private (RFC 1918, `fc00::/7`), link-local (`169.254.0.0/16` including the cloud metadata address, `fe80::/10`), CGNAT (`100.64.0.0/10`), unspecified, multicast, and reserved addresses are refused, as is a host that does not resolve;
   - an IPv6 address that carries an IPv4 address (IPv4-mapped `::ffff:0:0/96`, IPv4-compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32`) is public only when that IPv4 address is. Local-use NAT64 (`64:ff9b:1::/48`) is always refused: where it carries the IPv4 address depends on the network.
 - **For an instance toolkit, or an enabled admin's personal toolkit:** any `http` or `https` URL, private addresses included.

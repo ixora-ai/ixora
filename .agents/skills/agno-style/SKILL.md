@@ -23,7 +23,7 @@ Then find where Ixora already wires that part of agno, and extend it:
 
 | Concern | agno API | Ixora wiring |
 |---|---|---|
-| App assembly | `AgentOS` (`base_app`, `lifespan`, `registry`, `mcp=MCPConfig`, `scheduler`, `tracing`) | `app/factory.py:create_agent_os`, entry points `app/main.py`, `app/multi_main.py` |
+| App assembly | `AgentOS` (`base_app`, `lifespan`, `registry`, `mcp=MCPConfig`, `scheduler`, `tracing`) | `app/factory.py:create_agent_os`, entry point `app/main.py` |
 | Auth | `Authorization` (verification keys, audience, admin scope, `db`, managed roles via `define_role`, `audit=`), `AgentOS(user_isolation=)`, `AuthMiddleware` (JWT, scopes), service accounts | `app/factory.py:authorization`, `auth/roles.py` (role store), `auth/audit.py` (audit sink), `auth/caller.py`, `auth/decisions.py`, `auth/scopes.py`, `auth/issuer.py` |
 | Databases | `PostgresDb`, `MigrationManager` | `db/session.py:get_postgres_db`, `db/migrate.py` |
 | Knowledge | `Knowledge`, `PgVector` | `knowledge/factory.py:create_knowledge` |

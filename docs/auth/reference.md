@@ -142,7 +142,7 @@ Every other route needs a credential in token mode. A route with no policy is ad
 
 ## CLI commands
 
-Commands use the release names (`ixora`, `~/.ixora`). The v1-dev build installs as `ixora-v1` with `~/.ixora-v1`. Flags and output for each command are in the ixora-cli repo: `docs/runtime/access.md`, `docs/runtime/roles.md`, `docs/runtime/audit.md`, `docs/runtime/mcp.md`, `docs/runtime/connections.md`, `docs/runtime/agents.md`, `docs/runtime/explore.md`, `docs/runtime/secrets.md`, `docs/stack/secrets.md` and `docs/stack/systems.md`.
+Commands use the release names (`ixora`, `~/.ixora`). Flags and output for each command are in the ixora-cli repo: `docs/runtime/access.md`, `docs/runtime/roles.md`, `docs/runtime/audit.md`, `docs/runtime/mcp.md`, `docs/runtime/connections.md`, `docs/runtime/agents.md`, `docs/runtime/explore.md`, `docs/runtime/secrets.md`, `docs/instances.md` and `docs/configuration.md`.
 
 Global flags on every AgentOS command:
 
@@ -245,7 +245,7 @@ Host files:
 
 | Path | Holds |
 |---|---|
-| `~/.ixora/.env` → `SYSTEM_<ID>_AGENTOS_KEY` | The CLI credential per instance (`ixp_` or `agno_pat_`). `<ID>` is the instance id upper-cased with `-` replaced by `_`. |
+| `~/.ixora/.env` → `SYSTEM_<ID>_AGENTOS_KEY` | The CLI credential per instance (`ixp_` or `agno_pat_`), or a `ref+keyring://` reference to it in the OS keyring when one is available. `<ID>` is the instance id upper-cased with `-` replaced by `_`. |
 | `~/.ixora/cache/jwt/` | Cached access JWTs, one file per sign-in key (file `0600`, directory `0700`), reused until 60 s before expiry. |
 
 ## Credential formats and lifetimes

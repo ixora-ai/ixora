@@ -8,7 +8,6 @@ guarantees so a future regression fails loudly instead of silently.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from evals.cases import AGENTS, build_agent
 
@@ -19,19 +18,8 @@ DEMO_TOOLSETS = {
     "project_management",
     "sample_all",
 }
-# Learning-graph tools that the AGENTIC->ALWAYS health-config fix removes.
-ENTITY_TOOLS = {
-    "search_entities",
-    "create_entity",
-    "update_entity",
-    "add_fact",
-    "update_fact",
-    "delete_fact",
-    "add_event",
-    "add_relationship",
-}
 # Tools that mutate the IBM i host and must be confirmation-gated.
-CONFIRMATION_TOOLS = {"validate_and_run_sql", "run_cl"}
+CONFIRMATION_TOOLS = {"validate_and_run_sql", "run_cl", "run_write_tool"}
 
 
 @dataclass
@@ -76,7 +64,7 @@ def run_structural() -> list[Check]:
             f"generalist toolset scope = {gen_scope}",
         )
     )
-    # list_toolsets is only registered when a curated scope exists.
+    # The generalist can list the toolsets of its curated scope.
     checks.append(
         Check(
             "scope.generalist_list_toolsets",
@@ -131,16 +119,6 @@ def run_structural() -> list[Check]:
             )
         )
 
-    # ---- GUARDRAIL: entity-graph tools dropped from sysadmin ----
-    checks.append(
-        Check(
-            "guardrail.sysadmin_no_entity_tools",
-            "guardrail",
-            _tool_names(agents["sysadmin"]).isdisjoint(ENTITY_TOOLS),
-            f"entity tools present: {sorted(_tool_names(agents['sysadmin']) & ENTITY_TOOLS) or 'none'}",
-        )
-    )
-
     # ---- BOUNDARY: mutating tools are confirmation-gated in the toolkit ----
     from agents.tools.ibmi import toolkit as tk_mod
 
@@ -171,14 +149,14 @@ def run_structural() -> list[Check]:
         )
     )
 
-    # ---- GUARDRAIL: run_tool refuses write-hinted YAML tools ----
-    src = Path(tk_mod.__file__).read_text() if tk_mod.__file__ else ""
+    # ---- GUARDRAIL: run_tool refuses a YAML tool that writes ----
+    refusal = tk_mod._require_runner("run_tool", "x", writes=True)
     checks.append(
         Check(
             "guardrail.run_tool_refuses_writes",
             "guardrail",
-            "readOnlyHint" in src and "validate_and_run_sql" in src,
-            "run_tool refusal references readOnlyHint + gated alternative",
+            refusal is not None and "run_write_tool" in refusal.message,
+            "run_tool refuses a write tool and names the gated run_write_tool",
         )
     )
 

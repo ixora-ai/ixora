@@ -1,8 +1,8 @@
 # ixora
 
-A multi-agent platform for IBM i, built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction). Agents reach Db2 for i directly over [Mapepire](https://mapepire.github.io/).
+A multi-agent platform for IBM i, built on [Agno AgentOS](https://docs.agno.com/agent-os/introduction). Agents reach Db2 for i directly over [Mapepire](https://mapepire-ibmi.github.io/).
 
-[Agno docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [Mapepire](https://mapepire.github.io/)
+[Agno docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [Mapepire](https://mapepire-ibmi.github.io/)
 
 ## Architecture
 
@@ -29,38 +29,40 @@ A security-assessment workflow is in `workflows/` but is not deployed by default
 
 ## Quick start
 
+Run a released version of Ixora with Docker or Podman, then drive it with the `ixora` CLI. Each release attaches a `compose.yaml` and an `example.env`; they start Postgres (`db`), the API (`api`) and the web UI (`ui`) from published images.
+
 Prerequisites:
 
-- Docker or Podman
+- Docker, or Podman with the `docker-compose` binary as its compose provider ([docs/docker-guide.md → Podman](docs/docker-guide.md#podman))
+- The GitHub CLI (`gh`), to download the release files
+- The `ixora` CLI: `npm install -g @ibm/ixora`
 - An [Anthropic API key](https://console.anthropic.com/settings/keys)
 - An IBM i with the Mapepire server running (default port 8076), and a user profile to sign on with
-- The `ixora` CLI (`@ibm/ixora`)
 
 Steps:
 
-1. Clone the repo and create `.env`:
+1. Download a release's `compose.yaml` and `example.env` into a new folder, and create `.env`:
 
    ```bash
-   git clone https://github.com/ibmi-agi/ixora.git && cd ixora
+   mkdir -p ~/ixora && cd ~/ixora
+   gh release download <tag> -R ibmi-agi/ixora -p compose.yaml -p example.env
    cp example.env .env
    ```
 
-2. Edit `.env`. Set `DB_PASS` to a password of your choice for the stack's Postgres (compose refuses to start without one).
+2. Edit `.env`. Set `DB_PASS` to a password for the instance's Postgres (compose refuses to start without one).
 
-3. Start the stack:
-
-   ```bash
-   docker compose up -d
-   ```
-
-4. Invite yourself as the first admin and register the stack with the CLI by redeeming the code:
+3. Start the instance. The command returns when the API is healthy:
 
    ```bash
-   docker compose exec agentos-api python -m auth invite admin --role admin
-   ixora instances add --id local --agentos-url http://localhost:8000 --invite <code>
+   docker compose up -d                    # or: podman compose up -d
    ```
 
-   Details: [Sign in to a token-mode stack](CONTRIBUTING.md#sign-in-to-a-token-mode-stack).
+4. Invite yourself as the first admin, then register the instance with the CLI and redeem the code:
+
+   ```bash
+   docker compose exec api python -m auth invite admin --role admin
+   ixora instances add --id local --agentos-url http://127.0.0.1:8000 --invite
+   ```
 
 5. Add a model provider. The key is sealed in the vault; add `openai` too for knowledge embeddings:
 
@@ -80,11 +82,27 @@ Steps:
    ixora agents run ibmi-agent 'What tables are in ACMEDEV?'
    ```
 
-8. Open the UI at <http://localhost:3000>. Click the endpoint selector, press `+`, enter `localhost:8000`, and select it.
+8. Open the web UI signed in with `ixora ui`. The UI is at <http://localhost:3000>.
+
+Settings, volumes and upgrades: [docs/config.md → Release compose](docs/config.md#release-compose). Coming from the 0.x preview: there is no in-place upgrade; follow [docs/release-notes/v1.md](docs/release-notes/v1.md).
+
+## Run from source
+
+For development, build and run the stack from a checkout. The repo's `compose.yaml` builds the images and mounts the source; its services are `agentos-db`, `agentos-api` and `carbon-ui`.
+
+```bash
+git clone https://github.com/ibmi-agi/ixora.git && cd ixora
+cp example.env .env                     # set DB_PASS
+docker compose up -d
+docker compose exec agentos-api python -m auth invite admin --role admin
+ixora instances add --id local --agentos-url http://localhost:8000 --invite
+```
+
+Then continue with step 5 above. Details: [CONTRIBUTING.md](CONTRIBUTING.md#run-the-local-stack) and [docs/docker-guide.md](docs/docker-guide.md).
 
 ## Configuration
 
-`example.env` lists every setting the API reads. The ones you set most often:
+The repo's `example.env` lists every setting the API reads. The ones you set most often:
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -102,3 +120,7 @@ Full reference: [docs/config.md](docs/config.md).
 - [docs/README.md](docs/README.md): index of the platform docs
 - [CONTRIBUTING.md](CONTRIBUTING.md): developer setup, testing, and adding agents, tools and teams
 - [docs/docker-guide.md](docs/docker-guide.md): Docker and Podman setup, compose profiles, troubleshooting
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

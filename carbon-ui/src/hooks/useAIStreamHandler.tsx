@@ -29,7 +29,6 @@ const useAIChatStreamHandler = () => {
   const { streamResponse } = useAIResponseStream()
 
   // Streaming tool call state
-  const setStreamingToolCalls = useStore((state) => state.setStreamingToolCalls)
   const setInProgressToolCallIds = useStore(
     (state) => state.setInProgressToolCallIds
   )
@@ -115,7 +114,6 @@ const useAIChatStreamHandler = () => {
       setIsStreaming(true)
       setIsPaused(false)
       // Clear streaming tool call state at start
-      setStreamingToolCalls([])
       setInProgressToolCallIds(new Set<string>())
 
       // Create AbortController for this run
@@ -257,8 +255,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  // Always sync to streaming tool calls store for live updates
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -383,7 +379,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -516,7 +511,6 @@ const useAIChatStreamHandler = () => {
       sessionId,
       setSessionId,
       processChunkToolCalls,
-      setStreamingToolCalls,
       setInProgressToolCallIds,
       setIsPaused,
       setPausedRequirements
@@ -649,7 +643,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -693,7 +686,6 @@ const useAIChatStreamHandler = () => {
                     chunk,
                     lastMessage.tool_calls
                   )
-                  setStreamingToolCalls([...(lastMessage.tool_calls || [])])
                 }
                 return newMessages
               })
@@ -782,7 +774,6 @@ const useAIChatStreamHandler = () => {
       setIsStreaming,
       setIsPaused,
       processChunkToolCalls,
-      setStreamingToolCalls,
       setInProgressToolCallIds,
       setPausedRequirements,
       setStreamingErrorMessage,

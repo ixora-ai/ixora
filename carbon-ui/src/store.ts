@@ -28,8 +28,8 @@ export interface EndpointConfig {
   credential: string | null
 }
 
-/** The API a new browser starts on: a CLI stack's first instance. */
-export const DEFAULT_ENDPOINT = 'http://localhost:18000'
+/** The API a new browser starts on: the release compose file's API. */
+export const DEFAULT_ENDPOINT = 'http://localhost:8000'
 
 /** The active endpoint's sign-in state before the refresher has resolved it. */
 const UNRESOLVED_AUTH = {
@@ -41,14 +41,6 @@ const UNRESOLVED_AUTH = {
 } as const
 
 interface Store {
-  // Tool Call Panel State
-  toolCallPanelOpen: boolean
-  setToolCallPanelOpen: (open: boolean) => void
-  selectedToolCalls: ToolCall[]
-  setSelectedToolCalls: (toolCalls: ToolCall[]) => void
-  // Streaming tool calls (live updates during streaming)
-  streamingToolCalls: ToolCall[]
-  setStreamingToolCalls: (toolCalls: ToolCall[]) => void
   // Track which tool calls are in progress (started but not completed)
   inProgressToolCallIds: Set<string>
   setInProgressToolCallIds: (
@@ -212,20 +204,6 @@ export const endpointStorage: PersistStorage<Persisted> = {
 export const useStore = create<Store>()(
   persist(
     (set) => ({
-      // Tool Call Panel State
-      toolCallPanelOpen: false,
-      setToolCallPanelOpen: (open) =>
-        set(() => ({
-          toolCallPanelOpen: open,
-          ...(open ? { chatSessionsPanelOpen: false } : {})
-        })),
-      selectedToolCalls: [],
-      setSelectedToolCalls: (toolCalls) =>
-        set({ selectedToolCalls: toolCalls }),
-      // Streaming tool calls (live updates during streaming)
-      streamingToolCalls: [],
-      setStreamingToolCalls: (toolCalls) =>
-        set({ streamingToolCalls: toolCalls }),
       // Track which tool calls are in progress (started but not completed)
       inProgressToolCallIds: new Set<string>(),
       setInProgressToolCallIds: (ids) =>
@@ -317,10 +295,7 @@ export const useStore = create<Store>()(
       // Chat sessions panel
       chatSessionsPanelOpen: false,
       setChatSessionsPanelOpen: (open) =>
-        set(() => ({
-          chatSessionsPanelOpen: open,
-          ...(open ? { toolCallPanelOpen: false } : {})
-        })),
+        set(() => ({ chatSessionsPanelOpen: open })),
       agents: [],
       setAgents: (agents) => set({ agents }),
       agentsFetchedAt: null,

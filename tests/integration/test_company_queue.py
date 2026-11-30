@@ -400,7 +400,7 @@ def test_a_queued_team_runs_its_members_as_its_submitter(
 def test_a_job_carries_its_instance_and_other_instances_leave_it(
     serve: Callable[..., SimpleNamespace],
 ) -> None:
-    """Under IXORA_DB_ISOLATION=shared several instances share ai.agno_jobs:
+    """Several instance ids on one database share ai.agno_jobs:
     each instance's worker claims only the jobs submitted to it."""
     served = serve(system_id="prod")
     client: TestClient = served.client

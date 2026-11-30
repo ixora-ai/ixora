@@ -74,10 +74,10 @@ test-cov-html:
 reset-test-db:
 	./scripts/reset_test_db.sh
 
-# Regenerate the CLI-facing component manifest. The output (committed at
-# app/config/deployments/manifest.json) is what ixora-cli reads to populate
-# its Full/Custom picker without duplicating the agent list. Override the
-# schema version with `make manifest MANIFEST_VERSION=N` (default: app.packs).
+# Regenerate the pack-catalog listing committed at
+# app/config/deployments/manifest.json (CI checks it is current; the ixora CLI
+# does not read it). Override the schema version with
+# `make manifest MANIFEST_VERSION=N` (default: app.packs).
 manifest:
 	uv run python -m app.packs $(if $(MANIFEST_VERSION),--version $(MANIFEST_VERSION))
 

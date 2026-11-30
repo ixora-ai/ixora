@@ -361,7 +361,7 @@ def load_deployment(config_path: str | Path | None) -> Deployment:
 
 
 # ---------------------------------------------------------------------------
-# Manifest — the CLI reads this out of the image to build its install picker.
+# Manifest — a generated listing of the pack catalog (app/config/deployments/).
 # Emitted from declared metadata only: no component is imported or built, so it
 # stays infra-free and deterministic regardless of build-time env.
 # ---------------------------------------------------------------------------

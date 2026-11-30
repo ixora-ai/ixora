@@ -345,7 +345,9 @@ def _invalid_code() -> ApiError:
     return ApiError(
         400,
         "invalid_code",
-        "The code is invalid, used, or expired. Ask an admin for a new one.",
+        "The code is invalid, used, or expired. Ask an admin for a new one. With "
+        "access to the API container, run `python -m auth invite <name> --role "
+        "<role>` there for a new code.",
     )
 
 
@@ -1185,14 +1187,12 @@ class PrincipalService:
         key with that hash already exists (a revoked one stays revoked), and
         revoke the admin's other bootstrap keys.
 
-        The key was generated outside the container (by the ixora CLI); only its
+        The key was generated outside the container (by the operator); only its
         hash is known, so its display prefix is just ``ixp_``. It never expires.
         Only the configured hash is the bootstrap key: one an earlier install
         registered would otherwise stay valid for good.
 
-        A hash that names a key someone signed in for (``ixora login`` on a
-        stack instance stores that key where the bootstrap key was) changes
-        nothing: that key is not a bootstrap key, and the bootstrap key stays.
+        A hash that names a key someone signed in for changes nothing: that key is not a bootstrap key, and the bootstrap key stays.
 
         A newly created ``admin`` gets the admin role; an existing ``admin``
         must hold it already.

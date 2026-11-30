@@ -297,7 +297,7 @@ def ixora_base_app() -> FastAPI:
     from toolkits import toolkits_router
     from vault.router import vault_router
 
-    base_app = FastAPI()
+    base_app = FastAPI(title="Ixora", version=settings.runtime.version)
     install_error_handlers(base_app)
     # Added first, so innermost: listings such as GET /agents shrink about 5x.
     # Starlette never compresses text/event-stream, so run streams stay unbuffered.
@@ -399,9 +399,9 @@ def create_agent_os(
         durable_queue: agno's durable run queue on the main database, with
                  its default timeout and attempts: a background run becomes
                  a row of ``ai.agno_jobs`` that this process's worker runs.
-                 Jobs carry the instance id (``IXORA_SYSTEM_ID``), so under
-                 ``IXORA_DB_ISOLATION=shared`` an instance's worker claims
-                 only its own instance's jobs.
+                 Jobs carry the instance id (``IXORA_SYSTEM_ID``), so when
+                 several instance ids share one database, each worker
+                 claims only its own instance's jobs.
         base_app: Optional pre-built FastAPI app. When provided, AgentOS merges
                   its routes and middleware into this app instead of creating a new one.
                   Used to add ixora's routes and middleware (the caller middleware

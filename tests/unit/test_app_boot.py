@@ -1,4 +1,4 @@
-"""The boot sequence (``app._boot.boot``) and that both entry points run it.
+"""The boot sequence (``app._boot.boot``) and that ``app.main`` runs it.
 
 ``tests/integration/test_boot_lock.py`` runs two boots at once against Postgres.
 """
