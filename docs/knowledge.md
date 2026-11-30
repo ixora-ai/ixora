@@ -43,7 +43,7 @@ knowledge/security/
 The source JSON reaches agents two ways:
 
 1. **Vector search.** After the loader runs, the Security Agent retrieves entries with `search_knowledge_base`. Without the loader, the base holds only saved findings. The agent still works: its severity criteria are in its mission file and skills.
-2. **Prompt strings.** `context/security_model.py` and `context/security_rules.py` build `SECURITY_MODEL_STR` and `SECURITY_RULES_CONTEXT`. Only the undeployed Security Assessment workflow uses `SECURITY_MODEL_STR`; nothing uses `SECURITY_RULES_CONTEXT` today.
+2. **Prompt string.** `context/security_model.py` builds `SECURITY_MODEL_STR`. Only the undeployed Security Assessment workflow uses it.
 
 ## User Documents
 

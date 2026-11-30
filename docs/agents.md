@@ -123,7 +123,6 @@ Shared blocks in `agents/utils/common.py`:
 | `WEB` | The `query_web` tool and a recency rule | the four agents |
 | `ERROR_HANDLING` | How to report errors | Knowledge, workflow agents |
 | `AUDIT` | State actions and reasoning | Knowledge, workflow agents |
-| `DATA_HANDLING` | Query and result-presentation practices | none today |
 | `SLACK_POLICY` | Slack rules; added to the team leader when `SLACK_TOKEN` is set | team leader |
 | `USER_CONTEXT` | User-id footer; appended by `build_instructions` | all agents |
 

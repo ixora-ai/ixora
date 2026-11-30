@@ -61,29 +61,6 @@ Rules of the road for interacting with IBM i systems via SQL and your tools:
 """
 
 # =============================================================================
-# Data Handling Standards
-# =============================================================================
-
-DATA_HANDLING = """\
-## Data Handling Standards
-
-**Query Best Practices:**
-- Use parameterized queries to prevent SQL injection
-- Apply appropriate FETCH FIRST / LIMIT clauses for large result sets
-- Prefer read-only operations unless write is explicitly requested
-
-**Result Presentation:**
-- Summarize large datasets; offer to show details on request
-- Format tabular data for readability
-- Indicate when results are truncated or sampled
-
-**Performance Awareness:**
-- Warn before executing potentially expensive queries (full table scans, JOINs on large tables)
-- Suggest indexes or optimizations when relevant
-- Respect system resource constraints\
-"""
-
-# =============================================================================
 # Error Handling
 # =============================================================================
 
@@ -328,7 +305,7 @@ def build_instructions(
 
     Example:
         instructions = build_instructions(
-            GUARDRAILS, DATA_HANDLING, ERROR_HANDLING,
+            GUARDRAILS, DOMAIN_RULES, ERROR_HANDLING,
             agent_id="ibmi-security-agent",
         )
     """
