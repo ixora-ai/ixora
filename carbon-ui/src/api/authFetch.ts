@@ -26,3 +26,14 @@ export async function authFetch(
   headers.set('Authorization', `Bearer ${token}`)
   return fetch(url, { ...init, headers })
 }
+
+/** JSON request headers, with the bearer when one is given. */
+export const createHeaders = (authToken?: string): HeadersInit => {
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json'
+  }
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`
+  }
+  return headers
+}

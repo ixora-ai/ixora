@@ -1,29 +1,15 @@
 import { toast } from 'sonner'
 
-import { authFetch } from './authFetch'
+import { authFetch, createHeaders } from './authFetch'
 import { APIRoutes } from './routes'
 
 import {
   AgentDetails,
   AgentFullConfig,
-  SessionEntry,
   SessionType,
   Sessions,
   TeamDetails
 } from '@/types/os'
-
-// Helper function to create headers with optional auth token
-const createHeaders = (authToken?: string): HeadersInit => {
-  const headers: HeadersInit = {
-    'Content-Type': 'application/json'
-  }
-
-  if (authToken) {
-    headers['Authorization'] = `Bearer ${authToken}`
-  }
-
-  return headers
-}
 
 export const getAgentsAPI = async (
   endpoint: string,
@@ -225,83 +211,6 @@ export const getTeamConfigAPI = async (
   } catch {
     toast.error('Error fetching team config')
     return null
-  }
-}
-
-export const deleteTeamSessionAPI = async (
-  base: string,
-  teamId: string,
-  sessionId: string,
-  authToken?: string
-) => {
-  const response = await authFetch(
-    APIRoutes.DeleteTeamSession(base, teamId, sessionId),
-    {
-      method: 'DELETE',
-      headers: createHeaders(authToken)
-    }
-  )
-
-  if (!response.ok) {
-    throw new Error(`Failed to delete team session: ${response.statusText}`)
-  }
-  return response
-}
-
-export const createSessionAPI = async (
-  base: string,
-  body: {
-    session_name?: string
-    agent_id?: string
-    team_id?: string
-    metadata?: Record<string, unknown>
-  },
-  authToken?: string
-): Promise<SessionEntry> => {
-  try {
-    const response = await authFetch(APIRoutes.CreateSession(base), {
-      method: 'POST',
-      headers: createHeaders(authToken),
-      body: JSON.stringify(body)
-    })
-
-    if (!response.ok) {
-      toast.error(`Failed to create session: ${response.statusText}`)
-      throw new Error(`Failed to create session: ${response.statusText}`)
-    }
-
-    return response.json()
-  } catch (error) {
-    toast.error('Error creating session')
-    throw error
-  }
-}
-
-export const updateSessionMetadataAPI = async (
-  base: string,
-  sessionId: string,
-  metadata: Record<string, unknown>,
-  authToken?: string
-): Promise<void> => {
-  try {
-    const response = await authFetch(
-      APIRoutes.UpdateSessionMetadata(base, sessionId),
-      {
-        method: 'PATCH',
-        headers: createHeaders(authToken),
-        body: JSON.stringify(metadata)
-      }
-    )
-
-    if (!response.ok) {
-      toast.error(`Failed to update session metadata: ${response.statusText}`)
-      throw new Error(
-        `Failed to update session metadata: ${response.statusText}`
-      )
-    }
-  } catch (error) {
-    toast.error('Error updating session metadata')
-    throw error
   }
 }
 

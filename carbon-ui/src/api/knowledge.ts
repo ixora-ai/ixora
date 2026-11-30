@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
 
-import { authFetch } from './authFetch'
+import { authFetch, createHeaders } from './authFetch'
 import { APIRoutes } from './routes'
 
 import type { PaginatedResponse } from '@/types/os'
@@ -8,16 +8,6 @@ import type {
   KnowledgeContent,
   KnowledgeInstance
 } from '@/types/knowledge'
-
-const createHeaders = (authToken?: string): HeadersInit => {
-  const headers: HeadersInit = {
-    'Content-Type': 'application/json'
-  }
-  if (authToken) {
-    headers['Authorization'] = `Bearer ${authToken}`
-  }
-  return headers
-}
 
 const createAuthHeaders = (authToken?: string): HeadersInit => {
   const headers: HeadersInit = {}

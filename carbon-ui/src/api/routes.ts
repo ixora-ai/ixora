@@ -24,13 +24,8 @@ export const APIRoutes = {
     `${agentOSUrl}/teams/${teamId}`,
   TeamRun: (agentOSUrl: string, teamId: string) =>
     `${agentOSUrl}/teams/${teamId}/runs`,
-  DeleteTeamSession: (agentOSUrl: string, teamId: string, sessionId: string) =>
-    `${agentOSUrl}/teams/${teamId}/sessions/${sessionId}`,
 
   // Session CRUD
-  CreateSession: (agentOSUrl: string) => `${agentOSUrl}/sessions`,
-  UpdateSessionMetadata: (agentOSUrl: string, sessionId: string) =>
-    `${agentOSUrl}/sessions/${sessionId}/metadata`,
   BulkDeleteSessions: (agentOSUrl: string) => `${agentOSUrl}/sessions`,
 
   // Cancel run
@@ -54,13 +49,10 @@ export const APIRoutes = {
     `${agentOSUrl}/traces/${traceId}`,
 
   // Knowledge
-  GetKnowledgeConfig: (agentOSUrl: string) => `${agentOSUrl}/knowledge/config`,
   ListKnowledgeContent: (agentOSUrl: string) =>
     `${agentOSUrl}/knowledge/content`,
   GetKnowledgeContent: (agentOSUrl: string, contentId: string) =>
     `${agentOSUrl}/knowledge/content/${contentId}`,
   DeleteKnowledgeContent: (agentOSUrl: string, contentId: string) =>
-    `${agentOSUrl}/knowledge/content/${contentId}`,
-  GetContentStatus: (agentOSUrl: string, contentId: string) =>
-    `${agentOSUrl}/knowledge/content/${contentId}/status`
+    `${agentOSUrl}/knowledge/content/${contentId}`
 }
