@@ -99,18 +99,6 @@ class TestRateLimiter:
         allowed_third, _ = rl.check("k")
         assert allowed_third is True
 
-    def test_cleanup_removes_empty_keys(
-        self, frozen_clock: Callable[[float], None]
-    ) -> None:
-        rl = RateLimiter(max_requests=10, window_seconds=10)
-        rl.check("a")
-        rl.check("b")
-        assert "a" in rl._requests
-        frozen_clock(20)
-        rl.cleanup()
-        assert "a" not in rl._requests
-        assert "b" not in rl._requests
-
     def test_check_drops_expired_keys_once_per_window(
         self, frozen_clock: Callable[[float], None]
     ) -> None:

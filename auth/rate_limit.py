@@ -57,10 +57,9 @@ class RateLimiter:
             if now - self._pruned_at >= self.window_seconds:
                 self._prune(cutoff)
                 self._pruned_at = now
-            # Prune old entries
-            timestamps = self._requests[key]
-            self._requests[key] = [t for t in timestamps if t > cutoff]
-            timestamps = self._requests[key]
+            timestamps = self._requests[key] = [
+                t for t in self._requests[key] if t > cutoff
+            ]
 
             remaining = max(0, self.max_requests - len(timestamps))
             headers = {
@@ -83,11 +82,6 @@ class RateLimiter:
         with self._lock:
             recent = [t for t in self._requests.get(key, ()) if t > cutoff]
         return len(recent) >= self.max_requests
-
-    def cleanup(self) -> None:
-        """Remove expired entries (:meth:`check` does so once per window)."""
-        with self._lock:
-            self._prune(time.monotonic() - self.window_seconds)
 
     def _prune(self, cutoff: float) -> None:
         """Drop timestamps older than ``cutoff``, and keys left with none."""
