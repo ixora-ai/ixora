@@ -30,9 +30,14 @@ export function formatDateTime(timestamp?: number | string | null) {
   )
 }
 
-/** A duration in seconds as '<1ms', 'Nms' or 'N.NNs'; '-' when missing. */
+/**
+ * A duration for display. The traces API sends a ready-made string such as
+ * '150ms' or '1.50s', shown as is. A number is read as seconds and shown as
+ * '<1ms', 'Nms' or 'N.NNs'. '-' when missing.
+ */
 export function formatDuration(value: unknown): string {
   if (value === null || value === undefined) return '-'
+  if (typeof value === 'string') return value || '-'
   const seconds = Number(value)
   if (isNaN(seconds)) return '-'
   if (seconds < 0.001) return '<1ms'
