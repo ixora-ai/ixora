@@ -23,9 +23,8 @@ from agno.db.postgres import PostgresDb
 
 from db.engine import get_engine
 from db.redacted import RedactingPostgresDb
-from db.url import db_url
 
-__all__ = ["DB_ID", "db_url", "get_postgres_db"]
+__all__ = ["DB_ID", "get_postgres_db"]
 
 DB_ID = "agentos-db"
 
