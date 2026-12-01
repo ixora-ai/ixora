@@ -284,7 +284,7 @@ Disable is idempotent. The last active admin cannot be disabled (`409 last_admin
 ixora users enable devuser
 ```
 
-This calls `POST /auth/users/{name}:enable`. It clears the disabled state and restores no credential. Follow it with `ixora users reset devuser` and send the new code.
+This calls `POST /auth/users/{name}:enable`. It clears the disabled state and the old password, and restores no credential. Follow it with `ixora users reset devuser` and send the new code.
 
 ## Remove a user
 

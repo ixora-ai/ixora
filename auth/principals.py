@@ -439,6 +439,17 @@ def _other_active_admins(tx: Connection, principal_id: UUID) -> int:
     return len(rows)
 
 
+def _enable(tx: Connection, name: str) -> None:
+    """Enable ``name`` when disabled, clearing their password too: no
+    credential comes back (a disable revoked the rest), so an old password
+    works again only once a code sets it."""
+    tx.execute(
+        update(principals)
+        .where(principals.c.name == name, principals.c.disabled_at.is_not(None))
+        .values(disabled_at=None, password_hash=None)
+    )
+
+
 def _refuse_last_admin(tx: Connection, row: Row[Any], name: str) -> None:
     """``row`` comes from :meth:`PrincipalService._row`."""
     if (
@@ -531,7 +542,8 @@ class PrincipalService:
 
         A wrong password, an unknown or disabled user, and a user with no
         password yet are one refusal (``invalid_credentials``), and take the
-        same time. A user who holds no role gets ``403 no_role`` after the
+        same time; so is a disable, reset or removal that commits during the
+        check. A user who holds no role gets ``403 no_role`` after the
         password check, and no key.
         """
         with self._engine.connect() as conn:
@@ -547,26 +559,46 @@ class PrincipalService:
             ).one_or_none()
         stored = None if row is None or row.disabled_at else row.password_hash
         if not verify_password(password, stored) or row is None:
-            with self._engine.begin() as tx:
-                record(tx, "sign_in.failed", target=name)
-            raise ApiError(401, "invalid_credentials", "Invalid user name or password")
+            raise self._sign_in_failed(name)
         role = role_name(row.role_slug)
         if role is None:
             raise no_role(name)
         with self._engine.begin() as tx:
-            key, key_id, expires_at = _new_key(
-                tx, row.id, client, label, lifetime=KEY_LIFETIMES[client]
-            )
-            record(
-                tx,
-                "sign_in",
-                actor=name,
-                target=name,
-                credential_id=key_id,
-                detail={"client": client},
-            )
+            # Locked until the key is stored, the row must still be enabled and
+            # hold the password just checked: a disable, reset or removal that
+            # committed during the check refuses the sign-in, and one still
+            # running waits, then revokes the key.
+            unchanged = tx.execute(
+                select(principals.c.id)
+                .where(
+                    principals.c.id == row.id,
+                    principals.c.disabled_at.is_(None),
+                    principals.c.password_hash == stored,
+                )
+                .with_for_update(read=True)
+            ).first()
+            if unchanged is not None:
+                key, key_id, expires_at = _new_key(
+                    tx, row.id, client, label, lifetime=KEY_LIFETIMES[client]
+                )
+                record(
+                    tx,
+                    "sign_in",
+                    actor=name,
+                    target=name,
+                    credential_id=key_id,
+                    detail={"client": client},
+                )
+        if unchanged is None:
+            raise self._sign_in_failed(name)
         logger.info("Signed in %s (%s key %s)", name, client, key[:_DISPLAY_LEN])
         return SignedIn(name, role, key, key_id, expires_at)
+
+    def _sign_in_failed(self, name: str) -> ApiError:
+        """The refusal of a password sign-in, recorded."""
+        with self._engine.begin() as tx:
+            record(tx, "sign_in.failed", target=name)
+        return ApiError(401, "invalid_credentials", "Invalid user name or password")
 
     def redeem(
         self, code: str, password: str | None, *, client: Client, label: str
@@ -999,14 +1031,10 @@ class PrincipalService:
         return result
 
     def enable(self, name: str) -> User:
-        """Clear ``disabled_at``; no credential comes back."""
+        """Clear ``disabled_at`` and the password; no credential comes back."""
         with self._engine.begin() as tx:
             self._row(tx, name)
-            tx.execute(
-                update(principals)
-                .where(principals.c.name == name)
-                .values(disabled_at=None)
-            )
+            _enable(tx, name)
             record(tx, "user.enable", target=name)
             return self._user(tx, name)
 
@@ -1051,10 +1079,11 @@ class PrincipalService:
 
     def recover(self, name: str, role: str, *, hours: int) -> IssuedCode:
         """``python -m auth invite``: create ``name`` (invited) or, when it
-        exists, set its role (resyncing their service accounts), enable it,
-        and issue a fresh code. ``role`` must exist (``ValueError``
-        otherwise). This runs in another process than the API: agno's
-        verifier there picks up re-scoped accounts within 30 seconds."""
+        exists, set its role (resyncing their service accounts), enable it
+        (:func:`_enable`), and issue a fresh code. ``role`` must exist
+        (``ValueError`` otherwise). This runs in another process than the
+        API: agno's verifier there picks up re-scoped accounts within 30
+        seconds."""
         validate_principal_name(name)
         store = role_store()
         with self._engine.begin() as tx:
@@ -1067,11 +1096,11 @@ class PrincipalService:
                 .values(id=uuid4(), name=name)
                 .on_conflict_do_nothing(index_elements=[principals.c.name])
             )
+            _enable(tx, name)
             row = tx.execute(
-                update(principals)
-                .where(principals.c.name == name)
-                .values(disabled_at=None)
-                .returning(principals.c.id, principals.c.activated_at)
+                select(principals.c.id, principals.c.activated_at).where(
+                    principals.c.name == name
+                )
             ).one()
             purpose: Purpose = "invite" if row.activated_at is None else "reset"
             code, expires_at = _new_code(

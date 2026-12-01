@@ -20,7 +20,7 @@ Paths are relative to the AgentOS mount. The scope column is the scope the route
 | `POST /auth/users` | `users:write` | Invite `{name, role?, expires_in_hours?}`: any existing role, or the default role; returns the `ixc_` code. |
 | `PATCH /auth/users/{name}` | `users:write` | Set `{role}`: any existing role. Resyncs the user's service accounts to it and revokes nothing; returns `{user, resynced_service_accounts}`. |
 | `POST /auth/users/{name}:disable` | `users:write` | Sign out everywhere, void unused codes, revoke service accounts. Idempotent. |
-| `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at`. Returns no credential. |
+| `POST /auth/users/{name}:enable` | `users:write` | Clear `disabled_at` and, for a disabled user, the password; an enabled user is unchanged. Returns no credential. |
 | `POST /auth/users/{name}:reset` | `users:write` | Issue an invite code (not yet activated) or a reset code. |
 | `DELETE /auth/users/{name}[?dry_run=true]` | `users:delete` | Remove the user and all their data in one transaction. A dry run rolls back. |
 
@@ -194,7 +194,7 @@ Run these inside the API container, which has the database settings and `IXORA_V
 
 | Command | Effect |
 |---|---|
-| `python -m auth invite <name> --role <role> [--expires-in-hours 1-720]` | `<role>` is any existing role (`admin`, `member`, or one an admin created). Creates the user as invited, or re-enables an existing one with that role, and prints a one-time code on stdout (messages on stderr). Default lifetime 72 h. Issues an invite code before activation, a reset code after. Used for the first admin without the CLI and for lockout recovery. Exits non-zero on error. |
+| `python -m auth invite <name> --role <role> [--expires-in-hours 1-720]` | `<role>` is any existing role (`admin`, `member`, or one an admin created). Creates the user as invited, or re-enables an existing one with that role (a disabled user's password is cleared), and prints a one-time code on stdout (messages on stderr). Default lifetime 72 h. Issues an invite code before activation, a reset code after. Used for the first admin without the CLI and for lockout recovery. Exits non-zero on error. |
 | `python -m vault generate-key` | Prints one new key line (32 random bytes, unpadded base64url). |
 | `python -m vault status` | Prints the active key id, all key ids, and the secret count per key id. |
 | `python -m vault rotate` | Re-encrypts every secret sealed with another key under the active key, all or nothing. |

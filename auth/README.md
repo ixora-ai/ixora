@@ -300,8 +300,9 @@ so ixora keeps the stored scopes in sync.
   It prints a one-time code on stdout. `--role` is required and takes any
   existing role (`error: no role 'x'. Roles: admin, member, …` otherwise);
   `--expires-in-hours` (1 to 720) defaults to 72. For an existing user it sets
-  the role, re-enables them, and issues a new invite code (never signed in) or
-  reset code. Redeem the code with `ixora login --invite <code>` or
+  the role, re-enables them (a disabled user's password is cleared), and
+  issues a new invite code (never signed in) or reset code. Redeem the code
+  with `ixora login --invite <code>` or
   `ixora instances add … --invite <code>`.
 
   A new `admin` principal created for the bootstrap key gets the `admin` role.
@@ -324,7 +325,7 @@ command.
 | `POST /auth/users` `{name, role?, expires_in_hours?}` | `users:write`, people | `201 {name, role, status, code, expires_at}`. `role` is any existing role (`404 role_not_found`); without it, the default role (`400 role_required` when none is set). |
 | `PATCH /auth/users/{name}` `{role}` | `users:write`, people | `200 {user, resynced_service_accounts}`. Any existing role. Resyncs the user's service accounts to it (also when the role is unchanged) and revokes none. |
 | `POST /auth/users/{name}:disable` | `users:write`, people | `200 {user, revoked_sign_in_keys, revoked_service_accounts, bindings, connections, schedule_owners}`. Idempotent. |
-| `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; no credential comes back. |
+| `POST /auth/users/{name}:enable` | `users:write`, people | `200 {user}`; a disabled user's password is cleared and no credential comes back; an enabled user is unchanged. |
 | `POST /auth/users/{name}:reset` `{expires_in_hours?}` | `users:write`, people | `201 {name, purpose, code, expires_at}`: an invite code before activation (72 h), a reset code after (24 h). |
 | `DELETE /auth/users/{name}` `?dry_run=true` | `users:delete`, people | `200 {name, role, status, dry_run, connections, service_accounts, toolkits, agents, bindings, reassigned_toolkits, disabled_schedules, rows}`. Removes the user and all their data for good ([Removing a user](#removing-a-user)). A dry run reports the same and changes nothing. |
 | `GET /auth/roles` | any caller | `200 [Role]`: `admin`, `member`, then the others by name. An admin sees every role; anyone else the roles they may give their service accounts and their own. Role: `{name, description, builtin, locked, default, privileged, scopes, users, service_accounts, grantable}`; `users` and `service_accounts` (holder counts) are `null` for a non-admin. |

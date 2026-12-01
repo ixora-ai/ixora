@@ -31,6 +31,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import MultipleResultsFound
 
 import auth.__main__ as auth_cli
+import auth.principals as principals_module
 import config
 from app.errors import ApiError
 from auth.bootstrap import bootstrap_auth
@@ -505,6 +506,97 @@ def test_disable_cascades(
     assert service.enable("bob").status == "active"
     assert service.exchange(bob_key) is None
     assert service.reset("bob", hours=None, created_by=None).purpose == "reset"
+
+
+def test_re_enabling_restores_no_password(service: PrincipalService) -> None:
+    """The old password stays dead after enable, until a reset code sets a
+    new one: whoever knew it (a leaver, a thief) cannot sign in meanwhile."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    _active(service, "carol")
+    service.disable("bob")
+
+    assert service.enable("bob").status == "active"
+    service.enable("carol")  # never disabled: her password stays
+
+    assert _refusal(
+        lambda: service.login("bob", PASSWORD, client="cli", label="x")
+    ) == (
+        401,
+        "invalid_credentials",
+    )
+    service.login("carol", PASSWORD, client="cli", label="x")
+    reset = service.reset("bob", hours=None, created_by=None)
+    assert reset.purpose == "reset"
+    service.redeem(reset.code, "a new password!", client="cli", label="x")
+    service.login("bob", "a new password!", client="cli", label="x")
+
+
+def test_the_operator_invite_restores_no_password_to_a_disabled_user(
+    service: PrincipalService,
+) -> None:
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    _active(service, "carol")
+    service.disable("bob")
+
+    code = service.recover("bob", "member", hours=1).code
+    service.recover("carol", "member", hours=1)  # enabled: her password stays
+
+    assert _refusal(
+        lambda: service.login("bob", PASSWORD, client="cli", label="x")
+    ) == (
+        401,
+        "invalid_credentials",
+    )
+    service.login("carol", PASSWORD, client="cli", label="x")
+    service.redeem(code, "a new password!", client="cli", label="x")
+    service.login("bob", "a new password!", client="cli", label="x")
+
+
+@pytest.mark.parametrize("revocation", ["disable", "reset"])
+def test_a_sign_in_racing_a_revocation_gets_no_key(
+    service: PrincipalService,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    revocation: str,
+) -> None:
+    """The password check ran before a disable (or a reset's redemption)
+    committed, and the key would be stored after it: it is refused, so no key
+    outlives the revocation (and none comes back on enable)."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    reset = service.reset("bob", hours=1, created_by=None).code
+    check = principals_module.verify_password
+
+    def revoked_meanwhile(password: str, stored: str | None) -> bool:
+        matches = check(password, stored)
+        monkeypatch.setattr(principals_module, "verify_password", check)
+        if revocation == "disable":
+            service.disable("bob")
+        else:
+            service.redeem(reset, "a new password!", client="cli", label="x")
+        return matches
+
+    monkeypatch.setattr(principals_module, "verify_password", revoked_meanwhile)
+
+    assert _refusal(
+        lambda: service.login("bob", PASSWORD, client="cli", label="x")
+    ) == (
+        401,
+        "invalid_credentials",
+    )
+    if revocation == "disable":
+        service.enable("bob")
+    bob = service.get("bob")
+    assert bob is not None
+    keys = _count(
+        bound_engine,
+        sign_in_keys,
+        sign_in_keys.c.principal_id == bob.id,
+        sign_in_keys.c.revoked_at.is_(None),
+    )
+    assert keys == (0 if revocation == "disable" else 1)  # the reset's own key
 
 
 def test_the_last_admin_cannot_be_disabled(service: PrincipalService) -> None:
