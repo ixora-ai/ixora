@@ -210,3 +210,69 @@ async def test_a_member_who_takes_over_an_unowned_session_learns_no_secret(
     read_back = attached["input"]["input_content"]
     assert password in read_back
     assert instance_key not in read_back
+
+
+def test_a_collided_run_id_neither_lands_in_nor_reads_another_users_run(
+    agno_db: Any,
+) -> None:
+    """N4: agno stores a run on its ``run_id`` alone (``ON CONFLICT (run_id)``,
+    replacing ``user_id`` and ``run_data``). A run saved under an id another
+    user's row already holds is refused, so a member's run neither lands in
+    the victim's row (a Company Task row every member reads) nor is masked with
+    that run's values."""
+    victims_run, task_session = str(uuid4()), f"task-{uuid4()}"
+    pending = "rotate the service password"
+    for session_id, user in ((task_session, "victim"), ("s-mallory", "mallory")):
+        agno_db.upsert_session(
+            AgentSession(
+                session_id=session_id,
+                agent_id="ibmi-agent",
+                user_id=user,
+                created_at=int(time.time()),
+            )
+        )
+    agno_db.upsert_run(
+        run=RunOutput(
+            run_id=victims_run,
+            agent_id="ibmi-agent",
+            session_id=task_session,
+            user_id="victim",
+            status=RunStatus.pending,
+            input=RunInput(input_content=pending),
+        ),
+        session_id=task_session,
+        user_id="victim",
+    )
+
+    with pytest.raises(PermissionError):
+        agno_db.upsert_run(
+            run=RunOutput(
+                run_id=victims_run,
+                agent_id="ibmi-agent",
+                session_id="s-mallory",
+                user_id="mallory",
+                status=RunStatus.completed,
+                input=RunInput(input_content="Spring2026 Passw0rd!"),
+            ),
+            session_id="s-mallory",
+            user_id="mallory",
+        )
+
+    row = agno_db.get_run(victims_run, deserialize=False)
+    assert (row["session_id"], row["user_id"]) == (task_session, "victim")
+    assert row["run_data"]["input"]["input_content"] == pending
+    # The owner's own later saves still land.
+    agno_db.upsert_run(
+        run=RunOutput(
+            run_id=victims_run,
+            agent_id="ibmi-agent",
+            session_id=task_session,
+            user_id="victim",
+            status=RunStatus.completed,
+            input=RunInput(input_content=pending),
+            content="done",
+        ),
+        session_id=task_session,
+        user_id="victim",
+    )
+    assert agno_db.get_run(victims_run, deserialize=False)["status"] == "COMPLETED"

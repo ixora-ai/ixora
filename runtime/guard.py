@@ -45,6 +45,13 @@ body is read here and replayed to agno. A stored team or workflow names its memb
 reference, resolved only when it runs: its unbound slots are refused at fire
 time, by each tool call.
 
+A caller never chooses a run's id: agno passes every undeclared form field of a
+run route to the run (``get_request_kwargs``), and stores a run row on its
+``run_id`` alone, so a chosen id overwrote another user's row (a Company
+Task's next id is predictable). :func:`_drop_caller_run_ids` adds ``run_id`` to
+the options agno drops from a caller's form, on every run route, the
+scheduler's loopback included. Continue routes take the id from the path.
+
 Refusals carry ``unbound`` (slots; ``<agent>/<slot>`` for a team or workflow)
 and ``bind_command``. A slot whose binding no longer covers the agent's
 current surface counts as unbound. Paths may carry a mount prefix, for an
@@ -92,6 +99,28 @@ from runtime.models import (
     catalog_model_ids,
     run_model,
 )
+
+
+def _drop_caller_run_ids() -> None:
+    """Drop a caller's ``run_id`` form field like agno's own internal options.
+    Stops the boot if agno no longer reads them that way."""
+    import inspect
+
+    from agno.os import utils
+
+    options = getattr(utils, "INTERNAL_RUN_OPTIONS", None)
+    reader = getattr(utils, "get_request_kwargs", None)
+    if not isinstance(options, frozenset) or "INTERNAL_RUN_OPTIONS" not in (
+        inspect.getsource(reader) if callable(reader) else ""
+    ):
+        raise RuntimeError(
+            "agno.os.utils.get_request_kwargs no longer drops INTERNAL_RUN_OPTIONS: "
+            "a caller could choose a run's id (runtime.guard)"
+        )
+    utils.INTERNAL_RUN_OPTIONS = options | {"run_id"}
+
+
+_drop_caller_run_ids()
 
 _RUNS = re.compile(r"/(agents|teams|workflows)/([^/]+)/runs/?$")
 _EVAL_RUNS = re.compile(r"/eval-runs/?$")

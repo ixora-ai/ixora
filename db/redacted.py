@@ -176,7 +176,22 @@ class RedactingPostgresDb(PostgresDb):
         *args: Any,
         **kwargs: Any,
     ) -> None:
-        super().upsert_run(_run(run, user_id), session_id, user_id, *args, **kwargs)
+        data = _run(run, user_id)
+        self._refuse_another_owner(data["run_id"], user_id)
+        super().upsert_run(data, session_id, user_id, *args, **kwargs)
+
+    def _refuse_another_owner(self, run_id: str, user_id: str | None) -> None:
+        """agno stores a run on its ``run_id`` alone, replacing the row's
+        ``user_id`` and content: refuse a save onto another user's row."""
+        table = self._get_table(table_type="runs")
+        if table is None:
+            return
+        with self.Session() as sess:
+            stored = sess.execute(
+                select(table.c.user_id).where(table.c.run_id == run_id)
+            ).first()
+        if stored is not None and stored.user_id != user_id:
+            raise PermissionError(f"Run {run_id} belongs to another user: not saved")
 
     def append_run_to_session_if_absent(
         self,
