@@ -19,6 +19,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -319,6 +320,78 @@ def test_setup_is_open_to_the_first_member_then_to_its_owner_and_admins(
     admin = _Company(company, callers, ADMIN).call("POST", "/setup", {"name": "Ops"})
     assert admin.status_code == 200, admin.text
     assert admin.json()["user_id"] == "devuser"
+
+
+def _disk_sources(root: Path) -> list[dict[str, str]]:
+    """Sources agno reads from the API server's own disk: every markdown
+    Source, URL-shaped or not, and every git Source that is not an https://
+    URL, an absolute, relative or home path alike."""
+    return [
+        {"type": "git", "reference": str(root)},
+        {"type": "git", "reference": "."},
+        {"type": "git", "reference": "~"},
+        {"type": "markdown", "reference": str(root / "secret.md")},
+        {"type": "markdown", "reference": "https://www.ibm.com/docs.md"},
+    ]
+
+
+def test_only_an_admin_adds_a_source_read_from_the_servers_disk(
+    company: FastAPI, callers: Callers, tmp_path: Path
+) -> None:
+    """A member's Source is one agno fetches over the network: a website or
+    a git https:// URL. A Source read from the server's disk would let Ixora
+    Assistant's ``read_product_source`` read any file the API can."""
+    (tmp_path / "secret.md").write_text("DB_PASS=planted\n")
+    member = _Company(company, callers, MEMBER)
+    admin = _Company(company, callers, ADMIN)
+    product = member.made("/products", {"name": "Mine"})["id"]
+
+    for source in _disk_sources(tmp_path):
+        refused = member.call("POST", "/sources", {"product_id": product, **source})
+        assert _not_owner(refused), (source, refused.text)
+        assert refused.json()["detail"].startswith("Only an admin may add or restore")
+    assert member.call("GET", "/sources").json()["data"] == []
+
+    for source in (
+        {"type": "website", "reference": "https://www.ibm.com/docs/en/i"},
+        {"type": "git", "reference": "https://github.com/ibmi-agi/ixora"},
+    ):
+        member.made("/sources", {"product_id": product, **source})
+    for source in _disk_sources(tmp_path):
+        admin.made("/sources", {"product_id": product, **source})
+
+
+def test_setup_adds_a_source_read_from_the_servers_disk_only_for_an_admin(
+    company: FastAPI, callers: Callers, tmp_path: Path
+) -> None:
+    """``POST /company/setup`` writes its Sources outside the manager; a
+    member's refused setup creates nothing."""
+    body = {"name": "Ops", "sources": [{"type": "git", "reference": str(tmp_path)}]}
+    member = _Company(company, callers, MEMBER)
+
+    refused = member.call("POST", "/setup", body)
+    assert _not_owner(refused), refused.text
+    assert member.call("GET", "/products/company-setup").status_code == 404
+
+    done = _Company(company, callers, ADMIN).call("POST", "/setup", body)
+    assert done.status_code == 201, done.text
+
+
+def test_only_an_admin_restores_a_source_read_from_the_servers_disk(
+    company: FastAPI, callers: Callers, tmp_path: Path
+) -> None:
+    member = _Company(company, callers, MEMBER)
+    admin = _Company(company, callers, ADMIN)
+    product = member.made("/products", {"name": "Mine"})["id"]
+    source = admin.made(
+        "/sources", {"product_id": product, "type": "git", "reference": str(tmp_path)}
+    )["id"]
+    assert member.call("DELETE", f"/sources/{source}").status_code == 204
+
+    refused = member.call("POST", f"/sources/{source}/restore")
+    assert _not_owner(refused), refused.text
+    restored = admin.call("POST", f"/sources/{source}/restore")
+    assert restored.status_code == 200, restored.text
 
 
 def test_an_admin_changes_a_members_records(company: FastAPI, callers: Callers) -> None:
@@ -725,6 +798,7 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
     """The checks are on agno's synchronous CompanyManager: an asynchronous
     Company database, or an AgentOS without the base app the Routine check is
     installed on, stops the boot. So does an agno that moved what is patched."""
+    from agno.company import bootstrap, sources
     from agno.company.manager import CompanyManager
     from agno.db.base import AsyncBaseDb
 
@@ -738,12 +812,24 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
         with pytest.raises(RuntimeError, match="IXORA_COMPANY=false"):
             access.install_company_access(broken)
 
-    monkeypatch.setattr(CompanyManager, access._PATCHED, False)
-    monkeypatch.delattr(CompanyManager, "transition_task")
-    with pytest.raises(RuntimeError, match="CompanyManager.transition_task"):
-        access.install_company_access(agent_os)
+    def create_source(self: Any, *, product_id: str, type: str) -> None:
+        """agno's create_source without the reference the check reads."""
 
-    monkeypatch.undo()
+    for owner, name, value in (
+        (CompanyManager, "transition_task", None),
+        (CompanyManager, "create_source", create_source),
+        (bootstrap, "arehydrate_product", None),
+        (sources, "is_remote_git", None),
+    ):
+        monkeypatch.setattr(CompanyManager, access._PATCHED, False)
+        if value is None:
+            monkeypatch.delattr(owner, name)
+        else:
+            monkeypatch.setattr(owner, name, value)
+        with pytest.raises(RuntimeError, match=f"[.]{name}"):
+            access.install_company_access(agent_os)
+        monkeypatch.undo()
+
     access.install_company_access(agent_os)  # as wired: nothing more
     assert [m.cls for m in company.user_middleware].count(
         access.CompanyAccessMiddleware

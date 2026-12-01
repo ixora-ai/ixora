@@ -525,6 +525,11 @@ caller middleware checks a schedule owner against them. `DELETE
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
   | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run | they own the Task |
   | Write the company wiki; `DELETE /company/routines/{id}` | never (admin) |
+  | Add or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup` | never (admin) |
+
+  An admin's local Source is readable in full by every caller with
+  `sources:read`, which every member holds: the Company tools read the
+  whole folder or file behind it. Add only paths every member may read.
 
   - The actor is the request's principal; for a queued run, the person who
     submitted it; inside a Routine or Task run, the person the run acts for,
@@ -533,6 +538,10 @@ caller middleware checks a schedule owner against them. `DELETE
     credential they call with. A revoked account's records are left to
     admins.
   - A Routine's run writes its own Product's wiki whoever owns the Product.
+  - A member's Sources are the ones agno fetches over the network: a website,
+    or a git `https://` URL (sandbox checkout only). agno reads every other
+    Source from the API server's own disk, and Ixora Assistant's
+    `read_product_source` would read any file the API can.
   - A Project or Task an agent proposes is owned by the run's person (the
     chatting caller, or the Routine's owner), never by the agent, so that
     person approves or accepts it.

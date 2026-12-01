@@ -15,7 +15,11 @@ changes any record; anyone else only their own:
 - updating, archiving, restoring or transitioning a Project: its owner;
 - updating, archiving, restoring or transitioning a Task, and starting or
   cancelling its run: the Task's owner (``task.user_id``);
-- writing the company wiki (no Product): admins only.
+- writing the company wiki (no Product): admins only;
+- adding or restoring a Source agno reads from the API server's own disk
+  (every markdown Source, and every git Source that is not an ``https://``
+  URL), in any Product or through ``POST /company/setup``: admins only. agno
+  fetches a website and a git ``https://`` URL over the network.
 
 A Routine's run may write its own Product's wiki whoever owns the Product
 (Mini Agent's status page): creating the Routine there was the owner's or an
@@ -53,6 +57,9 @@ not checked.
   in a Task's session: ``POST /company/runs/{run_id}/cancel``;
 - ``CompanyTaskTools._patch_routine``: Ixora Assistant turning a Routine's
   auto-accept on or off;
+- ``agno.company.bootstrap.arehydrate_product``: the Sources of
+  ``POST /company/setup``, which it writes outside the manager (the boot's
+  own declarations have no actor, and pass);
 - :class:`CompanyAccessMiddleware`: the ``/company/routines`` REST writes,
   which change the schedule outside the manager, and ``POST /company/setup``
   (``ixora company apply``), which writes the ``company-setup`` Product's
@@ -227,6 +234,41 @@ def _record(db: Any, kind: str, record_id: str) -> dict[str, Any] | None:
     return found
 
 
+def _require_remote_source(source_type: Any, reference: Any) -> None:
+    """Raise :class:`NotOwner` unless the actor may set a Source of
+    ``source_type`` reading ``reference``: one agno reads from the API
+    server's own disk is an admin's (see the module docs)."""
+    from agno.company.sources import is_remote_git
+
+    if source_type == "website" or (
+        isinstance(reference, str)
+        and is_remote_git({"type": source_type, "reference": reference})
+    ):
+        return
+    actor = company_actor()
+    if actor is not None and not actor.admin:
+        raise NotOwner(
+            "Source",
+            "Only an admin may add or restore a Source read from the server's "
+            "disk: a markdown Source, or a git Source that is not an https:// URL.",
+        )
+
+
+# The writes that set what a Source reads: the call's own type and reference,
+# or, on a restore, the stored Source's.
+_SETS_SOURCE = ("create_source", "add_source", "restore_source")
+
+
+def _check_source(db: Any, method: str, arguments: dict[str, Any]) -> None:
+    source = (
+        _record(db, "Source", arguments["source_id"])
+        if method == "restore_source"
+        else arguments
+    )
+    if source is not None:  # a Source not found: agno answers
+        _require_remote_source(source.get("type"), source.get("reference"))
+
+
 # An archive that takes the live children down with it: the argument naming
 # the parent, as each child lister filters by it.
 _ARCHIVES: dict[str, str] = {"delete": "product_id", "delete_project": "project_id"}
@@ -303,9 +345,23 @@ def _checked(method: str, function: Callable[..., Any]) -> Callable[..., Any]:
     def checked(self: Any, *args: Any, **kwargs: Any) -> Any:
         bound = signature.bind(self, *args, **kwargs).arguments
         _check_manager_call(self.db, method, bound.get(argument))
+        if method in _SETS_SOURCE:
+            _check_source(self.db, method, bound)
         return function(self, *args, **kwargs)
 
     return checked
+
+
+def _checked_rehydrate(function: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(function)
+    async def rehydrate(db: Any, product: Any, *rest: Any, **kwargs: Any) -> Any:
+        for source in product.sources:
+            await asyncio.to_thread(
+                _require_remote_source, source.type, source.reference
+            )
+        return await function(db, product, *rest, **kwargs)
+
+    return rehydrate
 
 
 # ---------------------------------------------------------------------------
@@ -445,22 +501,34 @@ def _moved(what: str) -> RuntimeError:
 
 def _patch_agno() -> None:
     """Wrap agno's Company write paths, once per process."""
+    from agno.company import bootstrap, sources
     from agno.company.manager import CompanyManager
     from agno.os.manager.company_tasks import CompanyTaskTools
     from agno.os.routers.company import runs
 
     if getattr(CompanyManager, _PATCHED, False):
         return
+
+    def lacks(owner: Any, name: str, *arguments: str) -> bool:
+        parameters = inspect.signature(getattr(owner, name, lambda: None)).parameters
+        return any(argument not in parameters for argument in arguments)
+
     missing = [
         f"CompanyManager.{name}"
         for name in _CHECKED
-        if _CHECKED[name][1]
-        not in inspect.signature(getattr(CompanyManager, name, lambda: None)).parameters
+        if lacks(CompanyManager, name, _CHECKED[name][1])
+        or (
+            name in ("create_source", "add_source")
+            and lacks(CompanyManager, name, "type", "reference")
+        )
     ]
+    if not callable(getattr(sources, "is_remote_git", None)):
+        missing.append("agno.company.sources.is_remote_git")
     for owner, name in (
         (runs._TaskStarter, "submit"),
         (runs, "_run_route"),
         (CompanyTaskTools, "_patch_routine"),
+        (bootstrap, "arehydrate_product"),
     ):
         if not inspect.iscoroutinefunction(getattr(owner, name, None)):
             missing.append(f"{getattr(owner, '__name__', owner)}.{name}")
@@ -473,6 +541,7 @@ def _patch_agno() -> None:
     CompanyTaskTools._patch_routine = _checked_patch_routine(  # type: ignore[method-assign]
         CompanyTaskTools._patch_routine
     )
+    bootstrap.arehydrate_product = _checked_rehydrate(bootstrap.arehydrate_product)
     setattr(CompanyManager, _PATCHED, True)
 
 
