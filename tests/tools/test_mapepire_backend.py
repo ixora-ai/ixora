@@ -733,6 +733,55 @@ async def test_the_lexical_gate_follows_the_connection_access(
         assert pool.calls == []
 
 
+_UNCONFIRMED = (
+    "tools:\n"
+    "  init:\n"
+    "    description: x\n"
+    "    statement: CALL QSYS2.QCMDEXC('GRTOBJAUT OBJ(PAYLIB/*ALL) USER(BOB)')\n"
+    "    security: {readOnly: true}\n"
+    "  zap:\n"
+    "    description: x\n"
+    "    statement: DELETE FROM ORDLIB.HOLDLOG\n"
+    "  report:\n"
+    "    description: x\n"
+    "    statement: WITH H AS (SELECT * FROM ORDLIB.HOLDLOG) SELECT * FROM H\n"
+    "    security: {readOnly: true}\n"
+    "  labelled:\n"
+    "    description: x\n"
+    "    statement: 'SELECT1: BEGIN DELETE FROM ORDLIB.HOLDLOG END'\n"
+    "    security: {readOnly: true}\n"
+)
+
+
+@pytest.mark.parametrize("access", ["read only", "read call", "all"])
+@pytest.mark.parametrize("tool", ["init", "zap", "labelled"])
+async def test_run_tool_runs_only_queries_whatever_the_access(
+    pool: _FakePool, resolver: _Resolver, access: str, tool: str
+) -> None:
+    """run_tool pauses for no one, and a YAML tool's readOnly flag is its
+    author's word: a statement that is not a query never runs through it."""
+    resolver.target = replace(TARGET, access=access)  # type: ignore[arg-type]
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": _UNCONFIRMED})
+
+    env = await _dispatch(tool, {}, label="run_tool", agent=agent)
+
+    assert env.error_code == PREFLIGHT_READ_ONLY_VIOLATION
+    assert "security.readOnly: false" in env["error"]["message"]
+    assert "run_write_tool" in env["error"]["message"]
+    assert env["meta"]["connection"] == TARGET.name
+    assert pool.calls == []
+
+
+async def test_run_tool_runs_a_query_on_any_access(
+    pool: _FakePool, resolver: _Resolver
+) -> None:
+    resolver.target = replace(TARGET, access="all")  # type: ignore[arg-type]
+    agent = SimpleNamespace(id="a1", dependencies={"ibmi_tools": _UNCONFIRMED})
+    env = await _dispatch("report", {}, label="run_tool", agent=agent)
+    assert env.ok
+    assert len(pool.calls) == 1
+
+
 async def test_write_tools_pass_the_same_gate(
     pool: _FakePool, resolver: _Resolver
 ) -> None:

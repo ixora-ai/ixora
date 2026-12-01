@@ -111,7 +111,8 @@ _SIDE_EFFECT_ROUTINE = re.compile(
 _NEXT_VALUE = re.compile(r"(?<![A-Z0-9_$#@])NEXT\s+VALUE\s+FOR(?![A-Z0-9_$#@])")
 _UNICODE_IDENTIFIER = re.compile(r'(?<![A-Z0-9_$#@])U&"')
 # The statement's first keyword, after opening parens (comments are blank by then).
-_FIRST_TOKEN = re.compile(r"[\s(]*([A-Z_]+)")
+# The whole word: Db2 reads ``SELECT1:`` as a label, not as SELECT.
+_FIRST_TOKEN = re.compile(r"[\s(]*([\w$#@]+)")
 
 
 def require_read_only_sql(

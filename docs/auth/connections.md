@@ -59,7 +59,7 @@ Naming and defaults:
 
 - The default name is `<user>@<system>` in lower case, using the system name the IBM i reports, for example `devuser@acmedev`. A name the owner already uses is 409 `connection_name_taken`.
 - The first connection an owner adds while they have no default becomes their default.
-- `access=all` in `--option` prints a CLI warning: that connection's SQL runs without the read-only statement gate, limited only by the profile's authority.
+- `access=all` in `--option` prints a CLI warning: that connection's SQL runs without the read-only statement gate, limited only by the profile's authority. `run_tool` keeps the gate: it runs only one SELECT, WITH or VALUES statement on every connection.
 
 Sign-on failures:
 
@@ -96,7 +96,7 @@ ixora connections update devuser@acmedev --trust-new-certificate --yes
 
 The CLI probes the connection's current host and port, shows the certificate, and sends the confirmed fingerprint in the PATCH. `--trust` and `--yes` apply only with `--trust-new-certificate`. When `check` or `update` reports `certificate_mismatch`, the CLI prints this command.
 
-Setting `access=all` prints the same CLI warning as on add. On agent tool calls, `access=all` skips the lexical statement gate. Exploration still caps it at `read call`.
+Setting `access=all` prints the same CLI warning as on add. On agent tool calls, `access=all` skips the lexical statement gate for the tools that ask for confirmation (`validate_and_run_sql`, `run_write_tool`); `run_tool` still runs only queries. Exploration still caps it at `read call`.
 
 ## Removing
 

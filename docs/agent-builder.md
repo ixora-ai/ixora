@@ -204,7 +204,7 @@ tools:
 - `enabled: false` hides a tool.
 - Parameters are bound as `?` markers, never as literal SQL text. `enum`, `min`/`max`, `minLength`/`maxLength`, `pattern`, and `itemType` are checked before the statement runs. An `array` parameter expands to `IN (?, ?, ...)`.
 - `sensitive: true` on a parameter marks its value as a secret: once the tool runs, the value is masked as `********` in stored sessions, traces and logs ([architecture.md](architecture.md#redaction)). A confirmation-gated call's arguments are stored unmasked while it waits for the user.
-- `security.readOnly: false` makes it a write tool (`run_write_tool` only).
+- `security.readOnly: false` makes it a write tool (`run_write_tool` only). A tool whose statement is not one SELECT, WITH or VALUES, a CALL included, must be one: `run_tool` refuses it on every connection, and `apply` warns about it.
 
 How to write good descriptions: [AGENT_DESIGN.md](AGENT_DESIGN.md#2-tool-descriptions). The curated repo tools in `tools/*.yaml` use the same format; see [registry.md](registry.md#yaml-tools-are-not-in-the-registry).
 

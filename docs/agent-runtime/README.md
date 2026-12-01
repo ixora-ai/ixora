@@ -53,7 +53,7 @@ ixora CLI ──Bearer <JWT | agno_pat_…>──▶ API
    - No caller for a scheduled run: bindings only.
 5. A binding whose connection's owner is disabled refuses the call: `RUNTIME_PROFILE_UNBOUND`, naming `connection_owner_disabled` and the rebind command. A binding that no longer covers the calling object takes its override with it: the slot is unbound, and override never falls back to the caller's default.
 6. The connections service returns a cached target: pinned TLS server, JDBC options, pool key `conn:<id>:v<credential_version>`. A cache miss decrypts the password and writes an audit row naming the principal, what acted for them (`via`: `sa:<name>` or `__scheduler__`), the agent and the run.
-7. The statement gate follows the connection's `access`: `read only` allows SELECT, WITH and VALUES; `read call` adds CALL; `all` has no lexical gate.
+7. The statement gate follows the connection's `access`: `read only` allows SELECT, WITH and VALUES; `read call` adds CALL; `all` has no lexical gate. `run_tool`, which asks no one, is the exception: it runs only SELECT, WITH and VALUES on every access.
 8. The result envelope records `ran_as: USER@SYSTEM`, the connection name, and `via` (`binding`, or `default` for the caller's default, override included).
 
 Tools declared `security.readOnly: false` run only through `run_write_tool`, which pauses the run for approval. List paused runs with `ixora agents pending`; approve with `ixora agents continue <run> --confirm`.

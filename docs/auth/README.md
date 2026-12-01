@@ -77,7 +77,7 @@ CORS sits outside agno's middleware, so agno's `401` and `403` answers carry COR
    - When the response starts, it writes the request's row of the decision trail.
 5. `RunGuardMiddleware` refuses `POST /agents/{id}/runs` when a slot runs on nothing for this caller: `409 profile_unbound`, with the bind command. A run that pins a `version` passes and is decided at each tool call. A scheduled run needs a binding on every slot, else `409 bindings_required`.
 6. On each IBM i tool call, the slot resolves to its binding, or to the caller's default connection when the agent is code-defined or the caller applied it. A binding with `allow_override` yields to the caller's own default when the caller is a person (not a schedule or service account) who has one and the agent uses no personal toolkit. Details: [connections.md → How a tool call picks a connection](connections.md#how-a-tool-call-picks-a-connection).
-7. On a cache miss, the connection's password is revealed from the vault with purpose `tool.call` (one audit row), and a pooled Mapepire job runs the SQL. The statement gate follows the connection's `access`.
+7. On a cache miss, the connection's password is revealed from the vault with purpose `tool.call` (one audit row), and a pooled Mapepire job runs the SQL. The statement gate follows the connection's `access`, except on `run_tool`, which runs only one SELECT, WITH or VALUES statement on every connection.
 8. The tool envelope records `meta.ran_as` (`USER@SYSTEM`), `meta.connection` (the connection name) and `meta.via` (`binding` or `default`).
 
 Every check in steps 3 to 5, with its refusal: [authentication.md → Request lifecycle](authentication.md#request-lifecycle).

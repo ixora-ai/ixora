@@ -153,6 +153,48 @@ def test_no_profiles_means_one_implicit_default_slot() -> None:
     assert deps["ibmi_tool_profiles"] == {"rows": "default"}
 
 
+_NOT_A_QUERY = (
+    "tools.ibmi.release: run_tool runs only one SELECT, WITH or VALUES "
+    "statement, so it will refuse this tool on every connection. Declare it "
+    "`security.readOnly: false` to run it through run_write_tool, which asks "
+    "the user to confirm each call."
+)
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        {
+            "description": "x",
+            "statement": "CALL ORDLIB.RELEASE_HOLD(1)",
+            "security": {"readOnly": True},
+        },
+        {"description": "x", "statement": "DELETE FROM ORDLIB.HOLDLOG"},
+    ],
+)
+def test_a_read_tool_that_is_not_a_query_warns(
+    tool: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run_tool`` will refuse it whatever the connection's access; the
+    warning changes nothing that is stored."""
+    warned = compile_manifest(tools={"ibmi": {"rows": _TOOL, "release": tool}})
+    assert warned.warnings == [_NOT_A_QUERY]
+
+    monkeypatch.setattr("app.manifest.compile._not_queries", lambda tools: [])
+    quiet = compile_manifest(tools={"ibmi": {"rows": _TOOL, "release": tool}})
+    assert (quiet.digest, quiet.config) == (warned.digest, warned.config)
+
+
+def test_a_write_tool_and_a_query_do_not_warn() -> None:
+    write = {
+        "description": "x",
+        "statement": "CALL ORDLIB.RELEASE_HOLD(1)",
+        "security": {"readOnly": False},
+    }
+    compiled = compile_manifest(tools={"ibmi": {"rows": _TOOL, "release": write}})
+    assert compiled.warnings == []
+
+
 def test_minimal_manifest_has_no_custom_tools() -> None:
     config = compile_manifest().config
     deps = config["dependencies"]

@@ -70,6 +70,7 @@ from vault.errors import VaultError
 
 from ..envelope import (
     PREFLIGHT_INVALID_INPUT,
+    PREFLIGHT_READ_ONLY_VIOLATION,
     PREFLIGHT_TOOL_NOT_IN_SCOPE,
     RUNTIME_CONNECTION_UNAVAILABLE,
     RUNTIME_MAPEPIRE_AUTH_FAILED,
@@ -78,6 +79,7 @@ from ..envelope import (
     RUNTIME_PROFILE_UNBOUND,
     RUNTIME_TOOL_NOT_FOUND,
     Envelope,
+    PreflightError,
     Source,
     _error_envelope,
     elapsed_ms_since,
@@ -512,8 +514,37 @@ def is_write_tool(spec: Mapping[str, Any]) -> bool:
 # tool's name, which picks the agent's profile slot).
 _YAML_TOOL_LABELS = ("run_tool", "run_write_tool")
 # Methods whose SQL comes from the model or a YAML statement: the lexical
-# read-only gate applies to them unless the connection's access is ``all``.
+# read-only gate applies to them. ``run_tool`` always passes it with no CALL;
+# the others follow the connection's access, and ``all`` lifts it.
 _GATED_LABELS = ("run_sql", *_YAML_TOOL_LABELS)
+
+
+def _query_only(tool_name: str, sql: str) -> PreflightError | None:
+    """Refuse a ``run_tool`` statement that is not one SELECT, WITH or VALUES,
+    whatever the connection's access. The refusal tells the model that the
+    agent's author must declare the tool a write: ``run_write_tool`` refuses
+    a tool that is not declared one."""
+    err = require_read_only_sql(sql)
+    if err is None or err.code != PREFLIGHT_READ_ONLY_VIOLATION:
+        return err
+    if "first_token" in err.details:
+        first = err.details["first_token"]
+        why = f"its statement starts with {first!r}" if first else "it is empty"
+    else:
+        why = err.message.removeprefix("Read-only connection: ").rstrip(".")
+    return PreflightError(
+        code=err.code,
+        message=(
+            f"run_tool runs only one SELECT, WITH or VALUES statement, and "
+            f"'{tool_name}' is not one ({why}). A tool that changes data or "
+            "calls a procedure must be declared security.readOnly: false by the "
+            "agent's author; it then runs through run_write_tool, which asks the "
+            "user to confirm each call. Tell the user."
+        ),
+        details={**err.details, "tool": tool_name},
+    )
+
+
 # Catalog listings capped at CATALOG_LIMIT rows (see build_builtin_call).
 _CATALOG_TOOLS = ("list_schemas", "list_tables_in_schema")
 
@@ -611,12 +642,18 @@ class MapepireBackend(IBMiBackend):
         target = resolved.target
         # Read-only floor on the SQL that will actually run (the raw statement
         # for ``run_sql``, the bound YAML statement for the YAML tools — an
-        # agent's inline YAML is not curated), unless the connection's JDBC
-        # job is opened for writes.
-        if label in _GATED_LABELS and target.access != "all":
+        # agent's inline YAML is not curated). ``run_tool`` pauses for no one,
+        # and a YAML tool's ``readOnly`` is its author's word, so it runs only
+        # a query whatever the access; the others are confirmation-gated and
+        # follow the connection's access.
+        if label == "run_tool":
+            err = _query_only(server_tool, sql)
+        elif label in _GATED_LABELS and target.access != "all":
             err = require_read_only_sql(sql, allow_call=target.access == "read call")
-            if err is not None:
-                return _stamp_connection(err.to_envelope(label), target, resolved.via)
+        else:
+            err = None
+        if err is not None:
+            return _stamp_connection(err.to_envelope(label), target, resolved.via)
         envelope = await self._execute(server_tool, params, label, sql, binds, target)
         return _stamp_connection(envelope, target, resolved.via)
 

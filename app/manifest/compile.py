@@ -37,6 +37,9 @@ from typing import Any
 from agno.os.routers.components.components import _resolve_db_in_config
 
 from agents.config import DEFAULT_MODEL_ID
+from agents.tools.ibmi.backends.mapepire import is_write_tool
+from agents.tools.ibmi.envelope import PREFLIGHT_READ_ONLY_VIOLATION
+from agents.tools.ibmi.preflight import require_read_only_sql
 from agents.tools.ibmi_studio_shared import (
     _LEGACY_MEMORY_KEYS,
     _build_agent_config,
@@ -376,6 +379,24 @@ def _model(hint: str | None) -> tuple[dict[str, Any], list[str]]:
     return model_dict, warnings
 
 
+def _not_queries(tools: dict[str, dict[str, Any]]) -> list[str]:
+    """A warning for each tool not declared a write whose statement is not one
+    SELECT, WITH or VALUES: ``run_tool`` refuses it on every connection."""
+    warnings: list[str] = []
+    for name, tool in tools.items():
+        if is_write_tool(tool):
+            continue
+        err = require_read_only_sql(str(tool["statement"]))
+        if err is not None and err.code == PREFLIGHT_READ_ONLY_VIOLATION:
+            warnings.append(
+                f"tools.ibmi.{name}: run_tool runs only one SELECT, WITH or "
+                "VALUES statement, so it will refuse this tool on every "
+                "connection. Declare it `security.readOnly: false` to run it "
+                "through run_write_tool, which asks the user to confirm each call."
+            )
+    return warnings
+
+
 # ---------------------------------------------------------------------------
 # Profile slots
 # ---------------------------------------------------------------------------
@@ -528,6 +549,7 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
     digest = hashlib.sha256(canonical_json(definition).encode()).hexdigest()
 
     model_dict, warnings = _model(manifest.model)
+    warnings += _not_queries(tools)
     extra_tools, extra_inventory = _derive_scope_from_yaml({"tools": tools})
     dependencies: dict[str, Any] = {
         "ibmi_toolsets": toolsets,
