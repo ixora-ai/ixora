@@ -39,10 +39,10 @@ import math
 import secrets
 import ssl
 import time
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
 import websockets
-from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator
 from pydantic_core import from_json
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
@@ -59,12 +59,15 @@ from .protocol import (
     PrepareSqlExecuteRequest,
     QueryResult,
     Request,
+    Response,
     SqlCloseRequest,
     SqlMoreRequest,
     SqlRequest,
 )
 
 logger = logging.getLogger(__name__)
+
+_R = TypeVar("_R", bound=Response)
 
 # Keys the pool identity's digest (DaemonServer.key), which covers the
 # password: per process, so a digest in a log or a dump cannot be checked
@@ -404,10 +407,11 @@ class MapepireConnection:
             self._read_loop(), name=f"mapepire-reader:{self._server.host}"
         )
         try:
-            raw = await self.request(
+            connected = await self._call(
                 ConnectRequest(
                     id=self._next_id(), props=self._props, application=self._application
-                )
+                ),
+                ConnectResponse,
             )
         except MapepireQueryError as exc:
             # The socket is up but the daemon could not open the JDBC job: a
@@ -429,11 +433,12 @@ class MapepireConnection:
                 f"connect to {self._server.host}:{self._server.port} timed out: {exc}"
             ) from exc
         except BaseException:
-            # Transport failure or cancellation mid-handshake: never leak the
-            # socket and reader task behind a connection nobody holds.
+            # Transport failure, a reply that does not parse, or cancellation
+            # mid-handshake: never leak the socket and reader task behind a
+            # connection nobody holds.
             await self.close()
             raise
-        self.job = ConnectResponse.model_validate(raw).job
+        self.job = connected.job
         return self
 
     async def close(self) -> None:
@@ -558,6 +563,20 @@ class MapepireConnection:
             )
         return msg
 
+    async def _call(
+        self, req: Request, model: type[_R], *, timeout: float | None = None
+    ) -> _R:
+        """:meth:`request`, with the reply read as ``model``. A reply that does
+        not fit it closes the job (:class:`MapepireProtocolError`)."""
+        raw = await self.request(req, timeout=timeout)
+        try:
+            return model.model_validate(raw)
+        except ValidationError:
+            # Not the error's text: it quotes what the daemon sent.
+            await self._protocol_error(
+                f"a {req.kind} reply that is not a {model.__name__}"
+            )
+
     # ------------------------------------------------------------------
     # Protocol operations
     # ------------------------------------------------------------------
@@ -565,7 +584,7 @@ class MapepireConnection:
         self, sql: str, *, rows: int | None = None, timeout: float | None = None
     ) -> QueryResult:
         req = SqlRequest(id=self._next_id(), sql=sql, rows=rows)
-        return QueryResult.model_validate(await self.request(req, timeout=timeout))
+        return await self._call(req, QueryResult, timeout=timeout)
 
     async def execute(
         self,
@@ -578,24 +597,25 @@ class MapepireConnection:
         req = PrepareSqlExecuteRequest(
             id=self._next_id(), sql=sql, parameters=parameters, rows=rows
         )
-        return QueryResult.model_validate(await self.request(req, timeout=timeout))
+        return await self._call(req, QueryResult, timeout=timeout)
 
     async def fetch_more(
         self, cont_id: str, *, rows: int | None = None, timeout: float | None = None
     ) -> QueryResult:
         req = SqlMoreRequest(id=self._next_id(), cont_id=cont_id, rows=rows)
-        return QueryResult.model_validate(await self.request(req, timeout=timeout))
+        return await self._call(req, QueryResult, timeout=timeout)
 
     async def close_cursor(self, cont_id: str) -> None:
         await self.request(SqlCloseRequest(id=self._next_id(), cont_id=cont_id))
 
     async def cl(self, cmd: str) -> QueryResult:
         req = ClRequest(id=self._next_id(), cmd=cmd)
-        return QueryResult.model_validate(await self.request(req))
+        return await self._call(req, QueryResult)
 
     async def ping(self, *, timeout: float = 5.0) -> PingResponse:
-        raw = await self.request(PingRequest(id=self._next_id()), timeout=timeout)
-        return PingResponse.model_validate(raw)
+        return await self._call(
+            PingRequest(id=self._next_id()), PingResponse, timeout=timeout
+        )
 
     async def query_all(
         self,

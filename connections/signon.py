@@ -11,7 +11,12 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
-from mapepire import DaemonServer, MapepireConnection, MapepireTimeoutError
+from mapepire import (
+    DaemonServer,
+    MapepireConnection,
+    MapepireProtocolError,
+    MapepireTimeoutError,
+)
 
 # Seconds a whole sign-on (socket, ``connect``, the statement) may take, well
 # under the CLI's 60 s request timeout. Each step has its own deadline, but a
@@ -85,8 +90,10 @@ async def sign_on(server: DaemonServer, jdbc_options: dict[str, str]) -> SignOn:
 
     Raises the :mod:`mapepire` errors as they come: a certificate that does not
     match the pin, credentials the daemon rejects, a daemon that cannot be
-    reached, a statement the release cannot run, or a sign-on that takes
-    longer than :data:`SIGN_ON_TIMEOUT` (:class:`~mapepire.MapepireTimeoutError`).
+    reached, a statement the release cannot run, a sign-on that takes
+    longer than :data:`SIGN_ON_TIMEOUT` (:class:`~mapepire.MapepireTimeoutError`),
+    or a reply that is not the statement's row
+    (:class:`~mapepire.MapepireProtocolError`).
     """
     conn = MapepireConnection(server, jdbc_options=jdbc_options)
     try:
@@ -100,4 +107,11 @@ async def sign_on(server: DaemonServer, jdbc_options: dict[str, str]) -> SignOn:
         ) from None
     finally:
         await conn.close()  # outside the deadline, so it is never cut short
-    return parse_sign_on(result.data[0])
+    try:
+        return parse_sign_on(result.data[0])
+    except (IndexError, KeyError, AttributeError, TypeError):
+        # A real daemon always returns the one row; a member's may not.
+        raise MapepireProtocolError(
+            f"Mapepire at {server.host}:{server.port} broke the protocol (a "
+            "sign-on reply without the sign-on row); the job is closed"
+        ) from None
