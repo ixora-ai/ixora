@@ -62,7 +62,33 @@ BUILTIN: Scope = "builtin"
 # Most specific first: the order a bare name resolves in.
 SCOPES: tuple[Scope, ...] = (PERSONAL, INSTANCE, BUILTIN)
 
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
+_OPENING_RE = re.compile(r"---\s*\n")
+
+
+def _split_frontmatter(text: str) -> tuple[str, str] | None:
+    """``(frontmatter, body)`` of a ``SKILL.md``, or ``None`` when it has none.
+
+    The same split as agno's ``LocalSkills`` regex
+    ``^---\\s*\\n(.*?)\\n---\\s*\\n?(.*)$`` (DOTALL), in linear time. That regex
+    tries every newline in the blank run after the opening ``---`` as the
+    frontmatter's start and, from each, scans the rest of the text for a
+    closing ``\\n---``: quadratic in a ``SKILL.md`` of ``---`` and blank lines.
+    Its first try, from the run's last newline, finds the closing ``\\n---`` if
+    any try does, except when the run itself ends in ``\\n---``: then the
+    frontmatter is the blank lines before it.
+    """
+    opening = _OPENING_RE.match(text)
+    if opening is None:
+        return None
+    start = opening.end()
+    close = text.find("\n---", start)
+    if close == -1:
+        close = start - 1
+        start = text.rfind("\n", 3, close) + 1
+        if not start or not text.startswith("---", close + 1):
+            return None
+    return text[start:close], text[close + 4 :].lstrip()
+
 
 # ---------------------------------------------------------------------------
 # Table DDL — runs at boot (db/migrate.py), only when the table is not current
@@ -316,7 +342,7 @@ def parse_skill_files(
 ) -> ParsedSkill:
     """Validate an uploaded bundle and split ``SKILL.md`` into frontmatter + body.
 
-    Mirrors agno's ``LocalSkills`` (frontmatter regex, ``name`` falling back to
+    Mirrors agno's ``LocalSkills`` (its frontmatter split, ``name`` falling back to
     the folder name) and runs agno's ``validate_metadata`` so a bundle the
     platform accepts is one ``LocalSkills`` would load.
     """
@@ -341,11 +367,12 @@ def parse_skill_files(
     if errors:
         raise SkillParseError(errors)
 
-    match = _FRONTMATTER_RE.match(files[SKILL_FILE])
-    if match is None:
+    split = _split_frontmatter(files[SKILL_FILE])
+    if split is None:
         raise SkillParseError([f"{SKILL_FILE} must start with YAML frontmatter (---)"])
+    frontmatter_text, body = split
     try:
-        frontmatter = yaml.safe_load(match.group(1)) or {}
+        frontmatter = yaml.safe_load(frontmatter_text) or {}
     except yaml.YAMLError as exc:
         raise SkillParseError([f"{SKILL_FILE} frontmatter is not valid YAML: {exc}"])
     if not isinstance(frontmatter, dict):
@@ -360,7 +387,7 @@ def parse_skill_files(
     return ParsedSkill(
         name=name,
         description=str(frontmatter.get("description", "")).strip(),
-        instructions=match.group(2).strip(),
+        instructions=body.strip(),
         frontmatter=frontmatter,
         files=dict(files),
         content_hash=content_hash(files),

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import random
+import re
+import time
 from pathlib import Path
 
 import pytest
@@ -9,10 +12,16 @@ import pytest
 from skills.store import (
     MAX_FILES,
     SkillParseError,
+    _split_frontmatter,
     content_hash,
     parse_skill_files,
     read_skill_folder,
 )
+
+# The frontmatter regex of agno's LocalSkills (agno/skills/loaders/local.py),
+# which the platform's split must match.
+_LOCAL_SKILLS_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
+_REPO = Path(__file__).resolve().parents[2]
 
 SKILL_MD = """---
 name: ops-runbook
@@ -109,3 +118,43 @@ def test_read_skill_folder_matches_upload_shape(tmp_path: Path):
     assert set(files) == {"SKILL.md", "references/jobs.md", "scripts/nested/run.sh"}
     parsed = parse_skill_files(files, fallback_name=folder.name)
     assert parsed.name == "ops-runbook"
+
+
+def _local_skills_split(text: str) -> tuple[str, str] | None:
+    match = _LOCAL_SKILLS_RE.match(text)
+    return None if match is None else (match.group(1), match.group(2))
+
+
+def test_the_frontmatter_split_matches_agnos_local_skills() -> None:
+    shipped = [*_REPO.glob(".skills/**/SKILL.md"), *_REPO.glob(".agents/**/SKILL.md")]
+    assert shipped
+    for path in shipped:
+        text = path.read_text()
+        assert _split_frontmatter(text) == _local_skills_split(text), path
+
+    # Blank runs, closings inside and after them, other whitespace, no closing.
+    rng = random.Random(7)
+    pieces = ["-", "---", "\n", "\n---", "\n\n", " ", "\t", "\r", "\xa0", "a", ":"]
+    for _ in range(20_000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        if rng.random() < 0.8:
+            text = "---" + text
+        assert _split_frontmatter(text) == _local_skills_split(text), repr(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---" + "\n" * 32_000,
+        "---" + " \n" * 16_000,
+        "---" + "\n" * 32_000 + "name: x",
+    ],
+    ids=["blank-lines", "spaces-and-newlines", "no-closing"],
+)
+def test_the_frontmatter_split_is_linear(text: str) -> None:
+    # agno's regex took about 4 s on each of these; the bound keeps a
+    # regression from stalling the suite for long.
+    started = time.monotonic()
+    with pytest.raises(SkillParseError, match="must start with YAML frontmatter"):
+        parse_skill_files({"SKILL.md": text})
+    assert time.monotonic() - started < 0.5

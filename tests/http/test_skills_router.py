@@ -10,6 +10,7 @@ shapes are the subject. Each request authenticates as in token mode
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -267,6 +268,20 @@ def test_push_refusals(as_, store):
 
     builtin = push(admin, scope="builtin")
     assert (builtin.status_code, builtin.json()["error_id"]) == (422, "invalid_request")
+
+
+def test_push_refuses_a_skill_md_of_blank_lines_at_once(as_, store):
+    # The frontmatter regex retried from every blank line and scanned to the
+    # end from each: 32,000 took about 4 s, the 1 MiB bundle cap about an hour,
+    # all on the single API worker.
+    started = time.monotonic()
+    resp = push(as_(ALICE), "---" + "\n" * 32_000)
+    elapsed = time.monotonic() - started
+
+    assert (resp.status_code, resp.json()["error_id"]) == (400, "skill_invalid")
+    assert resp.json()["detail"] == "SKILL.md must start with YAML frontmatter (---)"
+    assert elapsed < 0.5
+    assert store.rows == []
 
 
 def test_push_refuses_a_secret_naming_file_and_line(as_, store):
