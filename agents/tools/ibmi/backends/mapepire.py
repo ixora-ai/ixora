@@ -52,9 +52,11 @@ from config import settings
 from connections.service import ConnectionsError, ConnectionTarget
 from mapepire.connection import MAX_RESULT_BYTES, RESULT_OWNER
 from mapepire import (
+    LOOKUP_BUSY,
     MapepireAuthError,
     MapepireCertificateError,
     MapepireConnectionError,
+    MapepireLookupBusy,
     MapepireQueryError,
     MapepireResultTooLarge,
     MapepireTimeoutError,
@@ -692,6 +694,7 @@ class MapepireBackend(IBMiBackend):
             target.server,
             jdbc_options=target.jdbc_options,
             key=target.pool_key,
+            lookup_as=target.owner,
             **self._pool_kwargs,
         )
         if server_tool == "describe_sql_object":
@@ -775,6 +778,16 @@ class MapepireBackend(IBMiBackend):
                 RUNTIME_MAPEPIRE_UNREACHABLE,
                 f"{exc}. If the IBM i renewed its certificate, re-pin it: ixora "
                 f"connections update {target.name} --trust-new-certificate",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+            )
+        except MapepireLookupBusy:
+            # Its text names the host and whose lookup ran: through a binding
+            # the caller is not the owner, so it says only to try again.
+            return _error_envelope(
+                label,
+                RUNTIME_MAPEPIRE_UNREACHABLE,
+                f"Could not open a job on connection {target.name}: {LOOKUP_BUSY}.",
                 source=Source.RUNTIME,
                 elapsed_ms=elapsed_ms_since(start),
             )

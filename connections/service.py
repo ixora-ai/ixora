@@ -61,11 +61,14 @@ from mapepire import (
     MapepireAuthError,
     MapepireCertificateError,
     MapepireError,
+    MapepireLookupBusy,
     MapepireQueryError,
     certificate_fingerprint,
     close_pool,
+    LOOKUP_BUSY,
     fetch_certificate,
     get_pool,
+    resolve,
 )
 from vault import Vault, get_vault, redact
 
@@ -221,6 +224,8 @@ class ConnectionTarget:
     jdbc_options: dict[str, str]  # always includes "access"
     access: Access
     pool_key: str  # f"conn:{id}:v{credential_version}", ":explore" appended to explore
+    # The owner's name: the pool's host lookups count against them.
+    owner: str
 
 
 # ---------------------------------------------------------------------------
@@ -353,9 +358,15 @@ def _run(fn: Callable[..., Coroutine[Any, Any, T]], *args: Any) -> T:
         return asyncio.run(fn(*args))
 
 
-async def _presented(server: DaemonServer) -> str:
-    """The fingerprint of the certificate ``server``'s daemon presents now."""
-    return certificate_fingerprint(await fetch_certificate(server.host, server.port))
+async def _presented(server: DaemonServer, person: str) -> tuple[str, str]:
+    """The fingerprint of the certificate ``server``'s daemon presents now, and
+    the address that presented it. The host is looked up once, for ``person``,
+    so the sign-on can go to that same address."""
+    addresses = await resolve(server.host, server.port, person)
+    der, address = await fetch_certificate(
+        server.host, server.port, addresses=addresses
+    )
+    return certificate_fingerprint(der), address
 
 
 def _unreachable(where: str) -> str:
@@ -406,6 +417,7 @@ def _target(
         jdbc_options=options,
         access=cast(Access, options["access"]),
         pool_key=pool_key,
+        owner=row.owner,
     )
 
 
@@ -637,7 +649,8 @@ class ConnectionsService:
 
         The daemon must present the pinned certificate before the sign-on
         counts toward the profile's hold: a host that does not present it holds
-        no one else's sign-on.
+        no one else's sign-on. The host is looked up once, for ``actor``, and
+        the sign-on goes to the address that presented the certificate.
 
         Any principal names any host and port here, so a failure says no more
         than :meth:`probe_certificate` would about the network: the
@@ -650,7 +663,7 @@ class ConnectionsService:
         self._admit(actor)
         try:
             try:
-                presented = _run(_presented, server)
+                presented, address = _run(_presented, server, actor.name)
             except MapepireError as exc:
                 logger.info(
                     "sign-on to %s as %s for %s failed: no certificate: %.300r",
@@ -659,6 +672,10 @@ class ConnectionsService:
                     actor.name,
                     str(exc),
                 )
+                if isinstance(exc, MapepireLookupBusy):
+                    raise SignOnFailed(
+                        f"Could not sign on at {where}: {LOOKUP_BUSY}"
+                    ) from None
                 raise SignOnFailed(_unreachable(where)) from None
             if presented != pin:
                 logger.info(
@@ -674,7 +691,7 @@ class ConnectionsService:
             began = self._hold(pair)
             signed_on: bool | None = None
             try:
-                info = _run(sign_on, server, options)
+                info = _run(sign_on, server, options, address)
                 signed_on = True
                 return info
             except MapepireError as exc:
@@ -718,19 +735,26 @@ class ConnectionsService:
     # -- public API ----------------------------------------------------------
 
     async def probe_certificate(
-        self, host: str, port: int = DEFAULT_PORT
+        self, host: str, port: int = DEFAULT_PORT, *, person: str
     ) -> CertificateInfo:
         """The certificate the Mapepire daemon at ``host:port`` presents, unverified.
 
         Any principal may probe any host, so a failure says only that no
-        certificate could be read, never why (refused, timed out, not TLS):
-        the answer is not a map of the network the API sits in.
+        certificate could be read, never why (refused, timed out, not TLS, a
+        lookup refused): the answer is not a map of the network the API sits
+        in. ``person`` is who probes; the host is looked up for them.
         """
         host, port = normalize_host(host), normalize_port(port)
         try:
-            der = await fetch_certificate(host, port)
+            addresses = await resolve(host, port, person)
+            der, _ = await fetch_certificate(host, port, addresses=addresses)
         except MapepireError as exc:
             logger.info("certificate probe of %s:%s failed: %s", host, port, exc)
+            if isinstance(exc, MapepireLookupBusy):
+                raise SignOnFailed(
+                    f"Could not read a TLS certificate from {host}:{port}: "
+                    f"{LOOKUP_BUSY}"
+                ) from None
             raise SignOnFailed(
                 f"Could not read a TLS certificate from {host}:{port}: the host "
                 "is unreachable or does not speak TLS on that port"
@@ -1066,7 +1090,10 @@ class ConnectionsService:
     ) -> builtins.list[dict[str, Any]]:
         """Run one statement on the connection's pool; rows as dicts."""
         pool = get_pool(
-            target.server, jdbc_options=target.jdbc_options, key=target.pool_key
+            target.server,
+            jdbc_options=target.jdbc_options,
+            key=target.pool_key,
+            lookup_as=target.owner,
         )
         result = await pool.execute(sql, list(params) or None)
         return [dict(row) for row in result.data]

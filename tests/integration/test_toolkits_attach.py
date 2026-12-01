@@ -32,7 +32,6 @@ from app.manifest import Bundle, compile_bundle
 from auth.principals import Principal
 from config import settings
 from db.tables import principals, toolkits, vault_audit
-from toolkits import ssrf
 from toolkits.runtime import IxoraMCPTools
 from toolkits.service import HEADER_KIND, SLACK_ID, ToolkitInUse, ToolkitsService
 from vault.keyring import KEY_BYTES, Keyring
@@ -49,7 +48,7 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> None:
             return real(host, port, *args, **kwargs)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
 
 
 @pytest.fixture

@@ -154,7 +154,7 @@ async def timed_concurrent(
 
 async def sc_conn(daemon: Daemon, iters: int) -> list[dict]:
     """One MapepireConnection, no pool: framing + parse floor."""
-    conn = await MapepireConnection(server_for(daemon)).connect()
+    conn = await MapepireConnection(server_for(daemon), lookup_as="bench").connect()
     try:
         small = await timed_serial(
             "conn_small", lambda i: conn.query_all("SELECT", page_size=1001), iters
@@ -166,7 +166,9 @@ async def sc_conn(daemon: Daemon, iters: int) -> list[dict]:
 
 
 async def _warm_pool(daemon: Daemon, size: int = 8) -> MapepirePool:
-    pool = get_pool(server_for(daemon), key=f"bench-warm-{size}", max_size=size)
+    pool = get_pool(
+        server_for(daemon), key=f"bench-warm-{size}", max_size=size, lookup_as="bench"
+    )
     await pool.warm(size)
     return pool
 
@@ -204,7 +206,7 @@ async def sc_cold(daemon: Daemon, iters: int) -> list[dict]:
 
     async def call(i: int) -> None:
         key = f"bench-cold-{i}-{time.perf_counter_ns()}"
-        pool = get_pool(server, key=key)
+        pool = get_pool(server, key=key, lookup_as="bench")
         await pool.execute(
             "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
         )
@@ -216,7 +218,7 @@ async def sc_cold(daemon: Daemon, iters: int) -> list[dict]:
     walls: list[int] = []
     for i in range(min(n, 100)):
         key = f"bench-burst-{i}"
-        pool = get_pool(server, key=key, max_size=8)
+        pool = get_pool(server, key=key, max_size=8, lookup_as="bench")
 
         async def one(pool: MapepirePool = pool) -> None:
             t0 = time.perf_counter_ns()
@@ -235,12 +237,12 @@ async def sc_rotation(daemon: Daemon, iters: int) -> list[dict]:
     server = server_for(daemon)
     n = min(iters, 300)
     state = {"v": 0}
-    await get_pool(server, key="rot:v0").execute("SELECT")
+    await get_pool(server, key="rot:v0", lookup_as="bench").execute("SELECT")
 
     async def call(i: int) -> None:
         old, state["v"] = state["v"], state["v"] + 1
         await close_pool(f"rot:v{old}")
-        await get_pool(server, key=f"rot:v{state['v']}").execute(
+        await get_pool(server, key=f"rot:v{state['v']}", lookup_as="bench").execute(
             "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
         )
 
@@ -256,7 +258,7 @@ async def sc_lru(daemon: Daemon, iters: int) -> list[dict]:
 
     async def call(i: int) -> None:
         s = servers[i % 50]
-        await get_pool(s, key=f"lru:{s.user}").execute(
+        await get_pool(s, key=f"lru:{s.user}", lookup_as="bench").execute(
             "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
         )
 
@@ -271,11 +273,11 @@ async def sc_many(daemon: Daemon, iters: int) -> list[dict]:
     _reload_settings()
     servers = [server_for(daemon, user=f"M{i:02d}") for i in range(50)]
     for s in servers:
-        await get_pool(s, key=f"many:{s.user}").execute("SELECT")
+        await get_pool(s, key=f"many:{s.user}", lookup_as="bench").execute("SELECT")
 
     async def call(i: int) -> None:
         s = servers[i % 50]
-        await get_pool(s, key=f"many:{s.user}").execute(
+        await get_pool(s, key=f"many:{s.user}", lookup_as="bench").execute(
             "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
         )
 
@@ -336,6 +338,7 @@ def _toolkit(daemon: Daemon) -> tuple[Any, Any]:
         jdbc_options={"access": "read call", "naming": "sql"},
         access="read call",
         pool_key=f"conn:{TARGET_ID}:v1",
+        owner="bench",
     )
     resolved = Resolved(target, "binding")
     mp_mod.resolve_target = lambda *a, **k: resolved  # the DB step, stubbed
@@ -392,7 +395,7 @@ async def sc_burst(daemon: Daemon, iters: int) -> list[dict]:
             walls: list[int] = []
             for i in range(min(iters, 20)):
                 key = f"bench-{label}-{i}"
-                pool = get_pool(server, key=key, max_size=8)
+                pool = get_pool(server, key=key, max_size=8, lookup_as="bench")
                 if warm:
                     await pool.execute("SELECT")  # one signed-on, primed job
 
@@ -421,13 +424,13 @@ async def sc_shutdown(daemon: Daemon, iters: int) -> list[dict]:
     for _ in range(5):
         servers = [server_for(daemon, user=f"S{i:02d}") for i in range(32)]
         for s in servers:
-            p = get_pool(s, key=f"shut:{s.user}", max_size=2)
+            p = get_pool(s, key=f"shut:{s.user}", max_size=2, lookup_as="bench")
             await p.warm(2)
         t0 = time.perf_counter_ns()
         await close_all_pools()
         runs.append(time.perf_counter_ns() - t0)
         # In flight: 8 calls sleeping 0.2 s on one pool.
-        p = get_pool(servers[0], key="shut:inflight", max_size=8)
+        p = get_pool(servers[0], key="shut:inflight", max_size=8, lookup_as="bench")
         tasks = [asyncio.create_task(p.execute("SLEEP 0.2")) for _ in range(8)]
         await asyncio.sleep(0.05)
         t0 = time.perf_counter_ns()

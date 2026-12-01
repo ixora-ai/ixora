@@ -27,7 +27,7 @@ pytestmark = pytest.mark.requires_ibmi
 
 
 async def test_connect_and_values(live_server: DaemonServer) -> None:
-    async with MapepireConnection(live_server) as conn:
+    async with MapepireConnection(live_server, lookup_as="test") as conn:
         assert conn.job
         result = await conn.query_all("VALUES 1")
     assert result.is_done
@@ -37,7 +37,7 @@ async def test_connect_and_values(live_server: DaemonServer) -> None:
 
 async def test_daemon_answers_ping(live_server: DaemonServer) -> None:
     """Decides whether the pool's idle probe can stay a protocol ``ping``."""
-    async with MapepireConnection(live_server) as conn:
+    async with MapepireConnection(live_server, lookup_as="test") as conn:
         try:
             pong = await conn.ping()
         except MapepireQueryError as exc:  # pragma: no cover - documents the daemon
@@ -48,7 +48,7 @@ async def test_daemon_answers_ping(live_server: DaemonServer) -> None:
 async def test_pagination_caps_rows_and_closes_cursor(
     live_server: DaemonServer,
 ) -> None:
-    async with MapepireConnection(live_server) as conn:
+    async with MapepireConnection(live_server, lookup_as="test") as conn:
         result = await conn.query_all(
             "SELECT COLUMN_NAME FROM QSYS2.SYSCOLUMNS FETCH FIRST 2500 ROWS ONLY",
             page_size=1000,
@@ -70,7 +70,7 @@ async def test_bad_password_is_an_auth_error(live_server: DaemonServer) -> None:
         ignore_unauthorized=True,
     )
     with pytest.raises(MapepireAuthError) as info:
-        await MapepireConnection(bad).connect()
+        await MapepireConnection(bad, lookup_as="test").connect()
     assert isinstance(info.value, MapepireConnectionError)
     assert "rejected the credentials" in str(info.value)
 
@@ -78,7 +78,7 @@ async def test_bad_password_is_an_auth_error(live_server: DaemonServer) -> None:
 async def test_timeout_discards_the_job_and_pool_recovers(
     live_server: DaemonServer,
 ) -> None:
-    pool = MapepirePool(live_server, max_size=1, request_timeout=1.0)
+    pool = MapepirePool(live_server, max_size=1, request_timeout=1.0, lookup_as="test")
     with pytest.raises(MapepireTimeoutError):
         await pool.execute(
             "SELECT QSYS2.QCMDEXC('DLYJOB DLY(3)') FROM SYSIBM.SYSDUMMY1"
@@ -89,7 +89,7 @@ async def test_timeout_discards_the_job_and_pool_recovers(
 
 
 async def test_sql_error_keeps_the_job(live_server: DaemonServer) -> None:
-    pool = MapepirePool(live_server, max_size=1)
+    pool = MapepirePool(live_server, max_size=1, lookup_as="test")
     with pytest.raises(MapepireQueryError) as info:
         await pool.execute("SELECT * FROM QSYS2.NO_SUCH_VIEW_XYZ")
     assert info.value.sql_state
@@ -107,7 +107,7 @@ async def test_parse_statement_types_select_vs_delete(
         "SQL_STATEMENT => ?, NAMING => '*SQL', DECIMAL_POINT => '*PERIOD', "
         "SQL_STRING_DELIMITER => '*APOSTSQL')) AS P"
     )
-    pool = MapepirePool(live_server, max_size=1)
+    pool = MapepirePool(live_server, max_size=1, lookup_as="test")
     select = await pool.execute(parse, ["SELECT * FROM QIWS.QCUSTCDT"])
     delete = await pool.execute(parse, ["DELETE FROM QIWS.QCUSTCDT"])
     await pool.close()
@@ -125,7 +125,9 @@ _WRITE_PROBE = "INSERT INTO QTEMP.IXORA_RO_PROBE VALUES (1)"
 
 async def test_read_call_job_refuses_writes(live_server: DaemonServer) -> None:
     """``access=read call`` is enforced by the driver, not just our gate."""
-    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    pool = MapepirePool(
+        live_server, max_size=1, jdbc_options={"access": "read call"}, lookup_as="test"
+    )
     with pytest.raises(MapepireQueryError) as info:
         await pool.execute(_WRITE_PROBE)
     assert info.value.sql_state == "42505", str(info.value)
@@ -145,7 +147,9 @@ async def test_read_call_job_does_not_see_a_data_change_table_reference(
     ``access=read call`` lets the INSERT inside run. QTEMP is private to this
     job and vanishes with it, so nothing persists.
     """
-    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    pool = MapepirePool(
+        live_server, max_size=1, jdbc_options={"access": "read call"}, lookup_as="test"
+    )
     # CALL is allowed under read call, which is how a QTEMP file can exist here.
     await pool.execute("CALL QSYS2.QCMDEXC('CRTPF FILE(QTEMP/IXORARO) RCDLEN(10)')")
     with pytest.raises(MapepireQueryError) as plain:
@@ -164,7 +168,9 @@ async def test_access_all_job_lets_the_same_write_reach_db2(
     live_server: DaemonServer,
 ) -> None:
     """Proves the test above is not vacuous: without the floor Db2 sees the INSERT."""
-    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "all"})
+    pool = MapepirePool(
+        live_server, max_size=1, jdbc_options={"access": "all"}, lookup_as="test"
+    )
     with pytest.raises(MapepireQueryError) as info:
         await pool.execute(_WRITE_PROBE)
     await pool.close()
@@ -174,7 +180,7 @@ async def test_access_all_job_lets_the_same_write_reach_db2(
 async def test_expanded_array_binds_reach_the_driver(live_server: DaemonServer) -> None:
     """The driver accepts ``IN (?, ?)`` with one bind per item — the shape
     ``bind_named_parameters`` produces for a YAML array parameter."""
-    pool = MapepirePool(live_server, max_size=1)
+    pool = MapepirePool(live_server, max_size=1, lookup_as="test")
     result = await pool.execute(
         "SELECT SCHEMA_NAME FROM QSYS2.SYSSCHEMAS WHERE SCHEMA_NAME IN (?, ?) "
         "ORDER BY SCHEMA_NAME",
@@ -188,7 +194,9 @@ async def test_catalog_builtins_related_objects_and_generate_sql(
     live_server: DaemonServer,
 ) -> None:
     """The two builtins that are not plain SELECTs work under ``read call``."""
-    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    pool = MapepirePool(
+        live_server, max_size=1, jdbc_options={"access": "read call"}, lookup_as="test"
+    )
     related = await pool.execute(
         "SELECT * FROM TABLE(SYSTOOLS.RELATED_OBJECTS(LIBRARY_NAME => ?, "
         "FILE_NAME => ?)) ORDER BY SQL_OBJECT_TYPE, SQL_NAME",

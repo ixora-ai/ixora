@@ -84,6 +84,7 @@ TARGET = ConnectionTarget(
     jdbc_options={"access": "read call", "naming": "sql"},
     access="read call",
     pool_key="conn:00000000-0000-0000-0000-000000000007:v3",
+    owner="adam",
 )
 
 # ---------------------------------------------------------------------
@@ -693,6 +694,7 @@ async def test_pool_is_the_connections_own(pool: _FakePool) -> None:
         "server": TARGET.server,
         "jdbc_options": TARGET.jdbc_options,
         "key": TARGET.pool_key,
+        "lookup_as": "adam",  # its jobs' host lookups count against the owner
     }
 
 
@@ -935,6 +937,7 @@ async def test_explore_never_resolves_a_profile_and_uses_its_own_pool(
         "server": TARGET.server,
         "jdbc_options": TARGET.jdbc_options,
         "key": EXPLORE_TARGET.pool_key,
+        "lookup_as": "adam",
         "max_size": 2,
         "min_idle": 0,
         "acquire_timeout": 10.0,

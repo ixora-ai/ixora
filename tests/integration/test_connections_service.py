@@ -77,10 +77,13 @@ class FakeIBMi:
     # The fingerprint the daemon presents; None: the one pinned.
     certificate: str | None = None
 
-    async def presented(self, server: DaemonServer) -> str:
-        return self.certificate or server.fingerprint or ""
+    async def presented(self, server: DaemonServer, person: str) -> tuple[str, str]:
+        return self.certificate or server.fingerprint or "", "192.0.2.10"
 
-    async def sign_on(self, server: DaemonServer, options: dict[str, str]) -> SignOn:
+    async def sign_on(
+        self, server: DaemonServer, options: dict[str, str], address: str | None
+    ) -> SignOn:
+        assert address == "192.0.2.10"  # where the certificate was read
         self.calls.append((server, dict(options)))
         if self.error is not None:
             raise self.error
@@ -625,7 +628,9 @@ def test_a_day_of_guessing_lands_two_rejections(
     hold ends, so a profile nobody signs on as is disabled after about a day."""
     invalid = 0
 
-    async def qmaxsign(server: DaemonServer, options: dict[str, str]) -> SignOn:
+    async def qmaxsign(
+        server: DaemonServer, options: dict[str, str], address: str | None
+    ) -> SignOn:
         nonlocal invalid
         ibmi.calls.append((server, dict(options)))
         invalid += 1
@@ -693,7 +698,9 @@ def test_one_sign_on_at_a_time_per_person_and_two_per_profile(
     rejected, the profile gets no more than two in a row."""
     started, finish = threading.Barrier(3), threading.Event()
 
-    async def slow_rejection(server: DaemonServer, options: dict[str, str]) -> Any:
+    async def slow_rejection(
+        server: DaemonServer, options: dict[str, str], address: str | None
+    ) -> Any:
         ibmi.calls.append((server, dict(options)))
         await asyncio.to_thread(started.wait, 10)
         await asyncio.to_thread(finish.wait, 10)

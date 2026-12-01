@@ -27,7 +27,6 @@ from auth.principals import Principal
 from config import settings
 from tests.fixtures.dns import DEADLINE, run_within, silent_dns
 from tests.http.conftest import Callers
-from toolkits import ssrf
 from toolkits.service import (
     SLACK_TOOLKIT,
     WEB_TOOLKIT,
@@ -137,7 +136,7 @@ def real(monkeypatch: pytest.MonkeyPatch) -> ToolkitsService:
     service = ToolkitsService()
     monkeypatch.setattr(router_mod, "get_toolkits_service", lambda: service)
     monkeypatch.setattr(
-        ssrf.socket,
+        socket,
         "getaddrinfo",
         lambda host, port, *a, **k: [
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", port))

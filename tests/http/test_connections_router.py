@@ -102,8 +102,10 @@ class FakeService:
         if self.error is not None:
             raise self.error
 
-    async def probe_certificate(self, host: str, port: int = 8076) -> CertificateInfo:
-        self._record("probe_certificate", host, port)
+    async def probe_certificate(
+        self, host: str, port: int = 8076, *, person: str
+    ) -> CertificateInfo:
+        self._record("probe_certificate", host, port, person=person)
         return CertificateInfo(PIN, "CN=acmedev", "CN=acmedev", NOW, True)
 
     def add(self, owner: Principal, **kwargs: Any) -> Connection:
@@ -187,7 +189,8 @@ def test_probe_returns_the_certificate(client: TestClient, fake: FakeService) ->
         "not_after": "2026-09-23T00:00:00Z",
         "self_signed": True,
     }
-    assert fake.calls == [("probe_certificate", ("acmedev", 8076), {})]
+    # The host is looked up for the caller (their lookups are bounded).
+    assert fake.calls == [("probe_certificate", ("acmedev", 8076), {"person": "adam"})]
 
 
 def test_add_passes_the_password_as_a_secret_and_never_returns_it(
@@ -793,7 +796,9 @@ async def test_a_pool_that_signs_on_lifts_the_hold(
             (await adam.post("/connections", json=body)).status_code for _ in range(3)
         ]
         daemon.reject_connect = False
-        pool = MapepirePool(_pooled(daemon.port, daemon.pin), max_size=1)
+        pool = MapepirePool(
+            _pooled(daemon.port, daemon.pin), max_size=1, lookup_as="test"
+        )
         try:
             async with pool.connection():
                 pass
@@ -821,7 +826,9 @@ async def test_a_pools_rejections_do_not_hold_the_new_password(
         network(ADAM) as adam,
     ):
         assert daemon.pin is not None
-        pool = MapepirePool(_pooled(daemon.port, daemon.pin), auth_backoff=0)
+        pool = MapepirePool(
+            _pooled(daemon.port, daemon.pin), auth_backoff=0, lookup_as="test"
+        )
         try:
             for _ in range(2):
                 with pytest.raises(MapepireAuthError):

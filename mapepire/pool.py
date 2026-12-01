@@ -78,6 +78,7 @@ class MapepirePool:
         min_idle: int = 0,
         application: str = "ixora",
         auth_backoff: float = 300.0,
+        lookup_as: str,
     ) -> None:
         if max_size < 1:
             raise ValueError("max_size must be >= 1")
@@ -93,6 +94,10 @@ class MapepirePool:
         self._min_idle = min_idle
         self._application = application
         self._auth_backoff = auth_backoff
+        # Who chose the host: its jobs' lookups count against that person
+        # (mapepire.connection.resolve), so one person's DNS that never
+        # answers takes no other person's lookups.
+        self._lookup_as = lookup_as
         self._idle: deque[MapepireConnection] = deque()
         self._all: set[MapepireConnection] = set()
         # Closes of discarded jobs, still sending ``exit``; joined by close().
@@ -346,6 +351,7 @@ class MapepirePool:
             jdbc_options=self._jdbc_options,
             application=self._application,
             request_timeout=self._request_timeout,
+            lookup_as=self._lookup_as,
         )
         began = time.monotonic()
         try:

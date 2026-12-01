@@ -183,15 +183,78 @@ async def test_a_failed_probe_says_nothing_about_why(
     from connections.service import ConnectionsService
     from mapepire import MapepireConnectionError
 
-    async def refused(host: str, port: int) -> bytes:
+    async def resolve(host: str, port: int, person: str) -> list[str]:
+        return ["172.18.0.2"]
+
+    async def refused(host: str, port: int, *, addresses: list[str]) -> bytes:
         raise MapepireConnectionError(
             f"TLS connect to {host}:{port} failed: [Errno 61]"
         )
 
+    monkeypatch.setattr(service_mod, "resolve", resolve)
     monkeypatch.setattr(service_mod, "fetch_certificate", refused)
     with pytest.raises(SignOnFailed) as info:
-        await ConnectionsService().probe_certificate("agentos-db", 5432)
+        await ConnectionsService().probe_certificate("agentos-db", 5432, person="adam")
     assert str(info.value) == (
         "Could not read a TLS certificate from agentos-db:5432: the host is "
         "unreachable or does not speak TLS on that port"
     )
+
+
+def test_a_target_cannot_be_built_without_its_owner() -> None:
+    """Its pool looks the host up as the owner (F22): a target without one
+    would share one lookup key with every other such target."""
+    from uuid import uuid4
+
+    from connections.service import ConnectionTarget
+    from mapepire import DaemonServer
+
+    with pytest.raises(TypeError, match="owner"):
+        ConnectionTarget(  # type: ignore[call-arg]
+            connection_id=uuid4(),
+            name="adam@acmedev",
+            user="ADAM",
+            system_name="ACMEDEV",
+            server=DaemonServer(host="ibmi.example", user="ADAM", password="pw"),
+            jdbc_options={"access": "read call"},
+            access="read call",
+            pool_key="conn:x:v1",
+        )
+
+
+async def test_a_busy_lookup_says_try_again_for_the_probe_and_the_sign_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F22: too many host lookups at once says nothing about the host, so the
+    probe and add, check and update say to try again in a moment, not that
+    the host is unreachable."""
+    import asyncio
+    from uuid import uuid4
+
+    import connections.service as service_mod
+    from auth.principals import Principal
+    from connections.service import ConnectionsService
+    from mapepire import DaemonServer, MapepireLookupBusy
+
+    async def busy(host: str, port: int, person: str) -> list[str]:
+        raise MapepireLookupBusy(f"{host} was not looked up: ... try again")
+
+    monkeypatch.setattr(service_mod, "resolve", busy)
+    service = ConnectionsService(vault=object())  # type: ignore[arg-type]
+    with pytest.raises(SignOnFailed) as probe:
+        await service.probe_certificate("ibmi.example", 8076, person="adam")
+    server = DaemonServer(
+        host="ibmi.example",
+        user="OHINSPECT",
+        password="pw",
+        fingerprint="sha256:" + "a" * 64,
+    )
+    adam = Principal(uuid4(), "adam", "member", False)
+    with pytest.raises(SignOnFailed) as sign_on:
+        await asyncio.to_thread(service._sign_on, adam, server, {})
+
+    busy_text = "the server is busy looking up other addresses; try again in a moment"
+    assert str(probe.value) == (
+        f"Could not read a TLS certificate from ibmi.example:8076: {busy_text}"
+    )
+    assert str(sign_on.value) == f"Could not sign on at ibmi.example:8076: {busy_text}"

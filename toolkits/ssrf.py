@@ -13,7 +13,7 @@ The check runs on add, update, test, and again when a run connects. DNS can
 still change between the check and the connect (rebinding): see
 ``docs/toolkits.md``. A host that does not resolve within 3 seconds is
 refused, and so is any host while 4 lookups are already running, or while
-one for the same person is (:func:`_getaddrinfo`).
+one for the same person is (:mod:`hostlookup`).
 
 A toolkit's and a model provider's URL carry no query string. A model
 provider's URL (:mod:`providers.service`) follows the admin rule, but with
@@ -25,12 +25,10 @@ IPv6 metadata address ``fd00:ec2::254``.
 from __future__ import annotations
 
 import ipaddress
-import socket
-import threading
-import time
-from concurrent.futures import Future
 from typing import Any
 from urllib.parse import urlsplit
+
+import hostlookup
 
 # The loopback name and this stack's compose service names: the repo
 # compose.yaml's, then the release deploy/compose.yaml's.
@@ -113,105 +111,11 @@ def _public(address: str) -> bool:
     return _global(ip)
 
 
-# Host lookups. The callers run on shared thread pools (sync request handlers,
-# asyncio's default executor), and getaddrinfo has no timeout: a host whose
-# DNS never answers would hold the caller's thread for as long as the system
-# resolver retries. Each lookup therefore runs on a daemon thread of its own,
-# which keeps its slot until getaddrinfo returns (it cannot be cancelled), and
-# the caller waits at most _LOOKUP_SECONDS. With every slot taken, a check is
-# refused at once instead of waiting. The person who chose the URL holds one of
-# the slots at most, until the lookup ends, so one person's DNS cannot take the
-# others' slots (each person's service accounts count as that person). Checks
-# of the same person, host and port that start within _JOIN_SECONDS of a
-# lookup share it (runs that connect one person's toolkit at the same moment)
-# and wait for it only until it is that old.
-_LOOKUP_THREADS = 4
-_LOOKUP_SECONDS = 3.0
-_LOOKUPS_PER_PERSON = 1
-_JOIN_SECONDS = 0.5
-_Infos = list[tuple[Any, ...]]
-_lookups = threading.BoundedSemaphore(_LOOKUP_THREADS)
-_running: dict[str, int] = {}  # lookups running, by person
-_joinable: dict[tuple[str, str, int], tuple[Future[_Infos], float]] = {}
-_running_lock = threading.Lock()
-
-
-def _start_counting(key: tuple[str, str, int]) -> Future[_Infos]:
-    """Count a new lookup against its person and a slot (``_running_lock`` held),
-    or refuse it at once."""
-    person, host, _ = key
-    if _running.get(person, 0) >= _LOOKUPS_PER_PERSON:
-        raise UrlRefused(
-            f"{host} was not looked up: another address lookup for the same "
-            "person is running; try again"
-        )
-    if not _lookups.acquire(blocking=False):
-        raise UrlRefused(
-            f"{host} was not looked up: too many address lookups are running; try again"
-        )
-    _running[person] = _running.get(person, 0) + 1
-    found: Future[_Infos] = Future()
-    _joinable[key] = (found, time.monotonic())
-    return found
-
-
-def _getaddrinfo(host: str, port: int, person: str) -> _Infos:
-    key = (person, host, port)
-    with _running_lock:
-        joined = _joinable.get(key)
-        if joined is None or time.monotonic() - joined[1] >= _JOIN_SECONDS:
-            joined = None
-            found = _start_counting(key)
-    if joined is not None:  # wait outside the lock: the lookup needs it to end
-        found, started = joined
-        try:
-            return found.result(timeout=started + _JOIN_SECONDS - time.monotonic())
-        except TimeoutError:
-            raise UrlRefused(
-                f"{host} did not resolve within {_JOIN_SECONDS:g} seconds"
-            ) from None
-
-    def release() -> None:
-        with _running_lock:
-            if _joinable.get(key, (None, 0.0))[0] is found:
-                del _joinable[key]
-            if _running[person] > 1:
-                _running[person] -= 1
-            else:
-                del _running[person]
-        _lookups.release()
-
-    def lookup() -> None:
-        infos: _Infos = []
-        error: Exception | None = None
-        try:
-            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except Exception as exc:
-            error = exc
-        finally:
-            # Before the answer: its caller may look the same person up again.
-            release()
-        if error is None:
-            found.set_result(infos)
-        else:
-            found.set_exception(error)
-
-    try:
-        threading.Thread(target=lookup, name="ssrf-lookup", daemon=True).start()
-    except BaseException:
-        release()
-        raise
-    try:
-        return found.result(timeout=_LOOKUP_SECONDS)
-    except TimeoutError:
-        raise UrlRefused(
-            f"{host} did not resolve within {_LOOKUP_SECONDS:g} seconds"
-        ) from None
-
-
 def _resolve(host: str, port: int, person: str) -> list[tuple[Any, ...]]:
     try:
-        infos = _getaddrinfo(host, port, person)
+        infos = hostlookup.getaddrinfo(host, port, person)
+    except hostlookup.LookupRefused as exc:
+        raise UrlRefused(str(exc)) from None
     except (OSError, UnicodeError):
         raise UrlRefused(f"{host} does not resolve") from None
     if not infos:

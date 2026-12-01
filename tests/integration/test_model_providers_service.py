@@ -43,7 +43,6 @@ from runtime.models import (
     catalog_entries,
     provider_source,
 )
-from toolkits import ssrf
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
@@ -63,7 +62,7 @@ def _environment(no_provider_env: None, monkeypatch: pytest.MonkeyPatch) -> None
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", port))]
         return real(host, port, *args, **kwargs)
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
 
 
 @pytest.fixture

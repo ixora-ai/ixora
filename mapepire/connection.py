@@ -10,6 +10,11 @@ A server with a ``fingerprint`` is pinned: once the TLS handshake completes,
 the SHA-256 of the daemon's certificate must equal the pin before the upgrade
 request — which carries the credentials — is sent.
 
+A member chooses a connection's host, so its name is looked up with a bound
+(:func:`resolve`), never on the event loop's resolver, and each address it has
+is tried in turn. The name stays the TLS server name: SNI, the CA and hostname
+check, and the ``Host`` header.
+
 Failure model (every public method raises one of these, never a raw
 ``websockets`` exception):
 
@@ -38,6 +43,7 @@ from contextvars import ContextVar
 import functools
 import hashlib
 import hmac
+import ipaddress
 import itertools
 import logging
 import math
@@ -46,7 +52,7 @@ import ssl
 import threading
 import time
 import weakref
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any, NoReturn, TypeVar
 
 import websockets
@@ -56,6 +62,8 @@ from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 from websockets.protocol import State
+
+import hostlookup
 
 from .protocol import (
     ClRequest,
@@ -79,6 +87,7 @@ from .protocol import (
 logger = logging.getLogger(__name__)
 
 _R = TypeVar("_R", bound=Response)
+_T = TypeVar("_T")
 
 # Keys the pool identity's digest (DaemonServer.key), which covers the
 # password: per process, so a digest in a log or a dump cannot be checked
@@ -168,6 +177,16 @@ class MapepireCertificateError(MapepireConnectionError):
 class MapepireProtocolError(MapepireConnectionError):
     """The daemon broke the protocol (for example, a result that does not
     progress); the job was closed."""
+
+
+class MapepireLookupBusy(MapepireConnectionError):
+    """The host was not looked up because too many lookups were running (the
+    person's own, or in all); a moment later it may be. Its text names the
+    host and the person, so a caller who may not learn them (a binding's user
+    is not the connection's owner) says :data:`LOOKUP_BUSY` instead."""
+
+
+LOOKUP_BUSY = "the server is busy looking up other addresses; try again in a moment"
 
 
 class MapepireTimeoutError(MapepireError):
@@ -435,23 +454,68 @@ def certificate_fingerprint(der: bytes) -> str:
     return "sha256:" + hashlib.sha256(der).hexdigest()
 
 
+async def resolve(host: str, port: int, person: str) -> list[str]:
+    """``host``'s addresses, in the resolver's order: ``host`` itself when it
+    is an IP address, else looked up for ``person``, who chose the host (the
+    connection's owner, or the caller), with :mod:`hostlookup`'s bound. The
+    wait takes a thread of the loop's default executor for at most 3 s; the
+    lookup keeps its own thread. Raises :class:`MapepireConnectionError`."""
+    try:
+        ipaddress.ip_address(host)
+        return [host]
+    except ValueError:
+        pass
+    try:
+        infos = await asyncio.to_thread(hostlookup.getaddrinfo, host, port, person)
+    except hostlookup.LookupBusy as exc:
+        raise MapepireLookupBusy(str(exc)) from exc
+    except hostlookup.LookupRefused as exc:
+        raise MapepireConnectionError(str(exc)) from exc
+    except (OSError, UnicodeError) as exc:
+        raise MapepireConnectionError(f"{host} does not resolve: {exc}") from exc
+    addresses = list(dict.fromkeys(str(info[4][0]) for info in infos))
+    if not addresses:
+        raise MapepireConnectionError(f"{host} does not resolve")
+    return addresses
+
+
+async def _each_address(
+    addresses: Sequence[str], connect: Callable[[str], Awaitable[_T]]
+) -> tuple[_T, str]:
+    """``connect`` to each address in turn, as asyncio does for a host name:
+    the next one only when a connect is refused or the address unreachable. A
+    TLS failure or a timeout ends it there. The caller bounds the whole."""
+    for n, address in enumerate(addresses, 1):
+        try:
+            return await connect(address), address
+        except OSError as exc:
+            if n == len(addresses) or isinstance(exc, (ssl.SSLError, TimeoutError)):
+                raise
+    raise MapepireConnectionError("no address to connect to")
+
+
 async def fetch_certificate(
-    host: str, port: int = 8076, *, timeout: float = 10.0
-) -> bytes:
-    """The DER certificate the daemon at ``host:port`` presents, unverified.
+    host: str, port: int = 8076, *, addresses: Sequence[str], timeout: float = 10.0
+) -> tuple[bytes, str]:
+    """The DER certificate the daemon at ``host:port`` presents, unverified,
+    and the address of ``addresses`` (``host``'s, from :func:`resolve`) that
+    presented it.
 
     For trust on first use: the caller shows the certificate to a person, who
     decides whether to pin its fingerprint. Nothing is sent after the TLS
-    handshake. ``timeout`` bounds the connect and the handshake together, so a
-    peer that answers a byte at a time cannot hold the probe open.
+    handshake. ``timeout`` bounds the connects and the handshake together, so
+    a peer that answers a byte at a time cannot hold the probe open.
     """
     ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     try:
         async with asyncio.timeout(timeout):
-            _, writer = await asyncio.open_connection(
-                host, port, ssl=ctx, server_hostname=host
+            (_, writer), address = await _each_address(
+                addresses,
+                lambda address: asyncio.open_connection(
+                    address, port, ssl=ctx, server_hostname=host
+                ),
             )
     except (OSError, TimeoutError) as exc:  # also ssl.SSLError
         raise MapepireConnectionError(
@@ -462,7 +526,7 @@ async def fetch_certificate(
     writer.transport.abort()  # nothing to say: no close_notify to wait for
     if not der:
         raise MapepireConnectionError(f"{host}:{port} presented no TLS certificate")
-    return der
+    return der, address
 
 
 def _pinned_connection(host: str, port: int, pin: str) -> type[ClientConnection]:
@@ -513,8 +577,20 @@ class MapepireConnection:
         application: str = "ixora",
         request_timeout: float = 30.0,
         open_timeout: float = 10.0,
+        addresses: Sequence[str] | None = None,
+        lookup_as: str | None,
     ) -> None:
         self._server = server
+        # Where to connect: ``addresses`` (a sign-on goes where the
+        # certificate was read), else the host looked up for ``lookup_as``,
+        # who chose it (None only with ``addresses``).
+        if addresses is None and lookup_as is None:
+            raise ValueError("pass lookup_as (who chose the host) or addresses")
+        if addresses is not None and not addresses:
+            # connect() would otherwise look the host up for no one.
+            raise ValueError("addresses is empty: pass one, or None to look it up")
+        self._addresses = addresses
+        self._lookup_as = lookup_as
         self._props = jdbc_props(jdbc_options)
         self._application = application
         self._request_timeout = request_timeout
@@ -566,28 +642,45 @@ class MapepireConnection:
                 "certificate and no CA to verify it against; the credentials "
                 "are not sent"
             )
+        addresses = self._addresses or await resolve(
+            self._server.host, self._server.port, self._lookup_as or ""
+        )
         try:
-            self._ws = await ws_connect(
-                self._server.uri,
-                additional_headers={"Authorization": self._server.auth_header()},
-                ssl=self._server.ssl_context(),
-                open_timeout=self._open_timeout,
-                max_size=MAX_MESSAGE_BYTES,
-                # No permessage-deflate: with it, about 16 KB on the wire
-                # expands to a full frame parsed on the event loop. Without
-                # it, the daemon sends every byte the client parses.
-                compression=None,
-                close_timeout=CLOSE_TIMEOUT,
-                # Direct, like fetch_certificate: HTTP(S)_PROXY is for HTTP
-                # egress, and a proxy that refuses CONNECT to the daemon port
-                # would fail sign-on after the certificate probe succeeded.
-                proxy=None,
-                create_connection=(
-                    _pinned_connection(self._server.host, self._server.port, pin)
-                    if pin
-                    else None
-                ),
-            )
+            async with asyncio.timeout(self._open_timeout):
+                self._ws, _ = await _each_address(
+                    addresses,
+                    lambda address: ws_connect(
+                        self._server.uri,
+                        additional_headers={
+                            "Authorization": self._server.auth_header()
+                        },
+                        ssl=self._server.ssl_context(),
+                        open_timeout=self._open_timeout,
+                        max_size=MAX_MESSAGE_BYTES,
+                        # No permessage-deflate: with it, about 16 KB on the
+                        # wire expands to a full frame parsed on the event
+                        # loop. Without it, the daemon sends every byte the
+                        # client parses.
+                        compression=None,
+                        close_timeout=CLOSE_TIMEOUT,
+                        # Direct, like fetch_certificate: HTTP(S)_PROXY is for
+                        # HTTP egress, and a proxy that refuses CONNECT to the
+                        # daemon port would fail sign-on after the certificate
+                        # probe succeeded.
+                        proxy=None,
+                        create_connection=(
+                            _pinned_connection(
+                                self._server.host, self._server.port, pin
+                            )
+                            if pin
+                            else None
+                        ),
+                        # TCP to the address; the URI's host stays the TLS
+                        # server name and the Host header, and websockets
+                        # follows no redirect to another origin.
+                        host=address,
+                    ),
+                )
         except websockets.InvalidStatus as exc:
             if exc.response.status_code in (401, 403):
                 raise MapepireAuthError(

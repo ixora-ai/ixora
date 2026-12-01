@@ -133,6 +133,7 @@ def _target(daemon: _Daemon, user: str, number: int) -> ConnectionTarget:
         jdbc_options={"access": "read call"},
         access="read call",
         pool_key=f"conn:{UUID(int=number)}:v1",
+        owner="test",
     )
 
 

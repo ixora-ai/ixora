@@ -20,12 +20,15 @@ from .connection import (
     MapepireConnection,
     MapepireConnectionError,
     MapepireError,
+    MapepireLookupBusy,
     MapepireProtocolError,
     MapepireQueryError,
     MapepireResultTooLarge,
     MapepireTimeoutError,
+    LOOKUP_BUSY,
     certificate_fingerprint,
     fetch_certificate,
+    resolve,
 )
 from .pool import (
     MapepirePool,
@@ -39,6 +42,7 @@ from .pool import (
 from .protocol import ColumnMetaData, QueryMetaData, QueryResult
 
 __all__ = [
+    "LOOKUP_BUSY",
     "ColumnMetaData",
     "DaemonServer",
     "MapepireAuthError",
@@ -46,6 +50,7 @@ __all__ = [
     "MapepireConnection",
     "MapepireConnectionError",
     "MapepireError",
+    "MapepireLookupBusy",
     "MapepirePool",
     "MapepireProtocolError",
     "MapepireQueryError",
@@ -59,6 +64,7 @@ __all__ = [
     "fetch_certificate",
     "get_pool",
     "pool_stats",
+    "resolve",
     "start_sweeper",
     "sweep_idle_pools",
 ]

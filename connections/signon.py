@@ -108,8 +108,12 @@ def parse_sign_on(row: dict[str, Any]) -> SignOn:
     )
 
 
-async def sign_on(server: DaemonServer, jdbc_options: dict[str, str]) -> SignOn:
-    """Open one job as ``server.user`` with ``jdbc_options`` and read who it is.
+async def sign_on(
+    server: DaemonServer, jdbc_options: dict[str, str], address: str
+) -> SignOn:
+    """Open one job as ``server.user`` with ``jdbc_options`` and read who it is,
+    at ``address``: where the certificate was read, so that a name looked up
+    again cannot send the sign-on elsewhere.
 
     Raises the :mod:`mapepire` errors as they come: a certificate that does not
     match the pin, credentials the daemon rejects, a daemon that cannot be
@@ -118,7 +122,12 @@ async def sign_on(server: DaemonServer, jdbc_options: dict[str, str]) -> SignOn:
     or a reply that is not the statement's row
     (:class:`~mapepire.MapepireProtocolError`).
     """
-    conn = MapepireConnection(server, jdbc_options=jdbc_options)
+    conn = MapepireConnection(
+        server,
+        jdbc_options=jdbc_options,
+        addresses=[address],
+        lookup_as=None,
+    )
     try:
         async with asyncio.timeout(SIGN_ON_TIMEOUT):
             await conn.connect()

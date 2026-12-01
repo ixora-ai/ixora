@@ -156,10 +156,14 @@ def _with_agents(conn: Connection) -> BoundConnection:
 
 
 @connections_router.post("/probe", response_model=CertificateInfo)
-async def probe_certificate(body: ProbeBody) -> CertificateInfo:
+async def probe_certificate(
+    body: ProbeBody, principal: Principal = Depends(current_principal)
+) -> CertificateInfo:
     """The TLS certificate the host's Mapepire daemon presents, to confirm
     before ``POST /connections`` pins it."""
-    return await get_connections_service().probe_certificate(body.host, body.port)
+    return await get_connections_service().probe_certificate(
+        body.host, body.port, person=principal.name
+    )
 
 
 @connections_router.post("", status_code=201, response_model=Connection)

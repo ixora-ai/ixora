@@ -38,12 +38,21 @@ from agno.run.agent import RunOutput
 from agno.run.base import RunContext
 from agno.session import AgentSession
 from agno.team import Team
+import hostlookup
 from config import settings
 from tests.fixtures.dns import DEADLINE, silent_dns
-from toolkits import ssrf
 from toolkits.runtime import IxoraMCPTools, toolkits_for_refs
 from toolkits.service import WEB_TOOLKIT, StoredToolkit
 from toolkits.ssrf import UrlRefused
+from mapepire import MapepireConnection
+from tests.fakes.mapepire_daemon import SelfSigned
+from tests.unit.test_mapepire_tls import (  # noqa: F401  (fixtures)
+    Daemon,
+    _named,
+    _names,
+    self_signed,
+    tls_daemon,
+)
 
 URL = "https://mcp.acmedev.example.com/mcp"
 _TOOLS = [
@@ -94,7 +103,7 @@ def fake_mcp(monkeypatch: pytest.MonkeyPatch) -> list[FakeClient]:
 def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     table = {"mcp.acmedev.example.com": "93.184.216.34"}
     monkeypatch.setattr(
-        ssrf.socket,
+        socket,
         "getaddrinfo",
         lambda host, port, *a, **k: [
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], port))
@@ -347,8 +356,10 @@ async def test_one_members_silent_dns_leaves_other_members_toolkits_in_their_run
     # agno drops a toolkit whose connect fails, with only a log line.
     assert len(bob._mcp_tools_initialized_on_run) == 1
     assert [client.url for client in fake_mcp] == [URL]
-    # Mallory's first lookup still runs: her others are refused at once.
-    assert all(seconds < DEADLINE for seconds in waited[1:]), waited
+    # Mallory's first lookup still runs: her next waits for it while it is
+    # young (half a second at most), and the rest are refused at once.
+    assert waited[1] < hostlookup._JOIN_SECONDS + 0.1, waited
+    assert all(seconds < DEADLINE for seconds in waited[2:]), waited
 
 
 async def test_concurrent_runs_of_one_persons_toolkit_all_keep_it(
@@ -362,7 +373,7 @@ async def test_concurrent_runs_of_one_persons_toolkit_all_keep_it(
         time.sleep(0.02)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", resolver_taking_20_ms)
+    monkeypatch.setattr(socket, "getaddrinfo", resolver_taking_20_ms)
     runs = [
         SimpleNamespace(
             tools=[_tools(_stored(owner="bob"))], _mcp_tools_initialized_on_run=[]
@@ -372,3 +383,33 @@ async def test_concurrent_runs_of_one_persons_toolkit_all_keep_it(
     await asyncio.gather(*(_init.connect_mcp_tools(run) for run in runs))  # type: ignore[arg-type]
 
     assert [len(run._mcp_tools_initialized_on_run) for run in runs] == [1] * 8
+
+
+async def test_an_owners_toolkit_is_kept_while_a_job_opens_on_their_connection(
+    tls_daemon: Daemon,  # noqa: F811
+    self_signed: SelfSigned,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F22: a job on Bob's connection looks its host up as Bob, as his
+    toolkit's connect does. Started together, in either order, the second
+    lookup waits for the first instead of being refused, which agno would
+    take as a toolkit that failed to connect, and run without it."""
+    _names(
+        monkeypatch,
+        {"ibmi.example": ["127.0.0.1"], "mcp.acmedev.example.com": ["93.184.216.34"]},
+    )
+    kept = 0
+    for trial in range(10):
+        job = MapepireConnection(
+            _named(tls_daemon, "ibmi.example", self_signed.pin), lookup_as="bob"
+        )
+        agent = SimpleNamespace(
+            tools=[_tools(_stored(owner="bob"))], _mcp_tools_initialized_on_run=[]
+        )
+        steps = [job.connect(), _init.connect_mcp_tools(agent)]
+        if trial % 2:
+            steps.reverse()
+        await asyncio.gather(*steps)
+        await job.close()
+        kept += bool(agent._mcp_tools_initialized_on_run)
+    assert kept == 10

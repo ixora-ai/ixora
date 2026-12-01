@@ -32,7 +32,9 @@ async def test_statement_runs(live_server: DaemonServer, file: str, tool: str) -
     sql, binds = bind_named_parameters(
         spec["statement"], {}, spec.get("parameters") or []
     )
-    pool = MapepirePool(live_server, max_size=1, jdbc_options={"access": "read call"})
+    pool = MapepirePool(
+        live_server, max_size=1, jdbc_options={"access": "read call"}, lookup_as="test"
+    )
     try:
         result = await pool.execute(sql, binds, max_result_bytes=MAX_RESULT_BYTES)
     finally:

@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import socket
 import sys
+import threading
 import time
+from typing import Any
 
 import pytest
 
+import hostlookup
 from config import settings
 from tests.fixtures.dns import DEADLINE, run_within, silent_dns
-from toolkits import ssrf
 from toolkits.ssrf import UrlRefused, check_url
 
 _PUBLIC_V4 = "93.184.216.34"
@@ -38,7 +40,7 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
             for a in table[host]
         ]
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     return table
 
 
@@ -306,7 +308,7 @@ def test_with_every_lookup_thread_busy_a_check_is_refused_at_once(
     with silent_dns(monkeypatch):
         # Four people: each caller leaves at the deadline, and its lookup
         # keeps its thread.
-        for n in range(getattr(ssrf, "_LOOKUP_THREADS", 4)):
+        for n in range(hostlookup._LOOKUP_THREADS):
             with pytest.raises(UrlRefused, match="did not resolve within"):
                 run_within(
                     2,
@@ -346,7 +348,8 @@ def test_one_person_holds_one_lookup_slot(monkeypatch: pytest.MonkeyPatch, dns) 
                     allow_private=False,
                 ),
             )
-        # Her lookup still runs: her next check is refused at once ...
+        # Her lookup still runs: her next check waits for it while it is
+        # young (at most half a second), then is refused ...
         started = time.monotonic()
         with pytest.raises(UrlRefused) as refused:
             run_within(
@@ -357,7 +360,7 @@ def test_one_person_holds_one_lookup_slot(monkeypatch: pytest.MonkeyPatch, dns) 
                     allow_private=False,
                 ),
             )
-        assert time.monotonic() - started < DEADLINE
+        assert time.monotonic() - started < hostlookup._JOIN_SECONDS + 0.1
         # ... and another person's goes on.
         assert (
             check_url(
@@ -375,7 +378,7 @@ def test_one_person_holds_one_lookup_slot(monkeypatch: pytest.MonkeyPatch, dns) 
 def test_checks_of_one_silent_host_share_its_lookup_only_briefly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(ssrf, "_JOIN_SECONDS", 0.4)
+    monkeypatch.setattr(hostlookup, "_JOIN_SECONDS", 0.4)
 
     def check() -> str:
         return check_url(
@@ -397,9 +400,75 @@ def test_checks_of_one_silent_host_share_its_lookup_only_briefly(
         assert time.monotonic() - refused_at < DEADLINE
 
 
+def test_a_persons_other_host_waits_briefly_for_their_young_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One person's lookups of two hosts at once (two of their connections, or
+    a toolkit while a job opens on their connection) do not refuse each
+    other: the second waits for the first while it is under half a second
+    old. Behind a lookup that never answers, it waits at most that long from
+    when it arrived and is then refused; a fresh host after that is refused
+    at once."""
+    hosts = [f"s{n}.attacker.example" for n in range(3)]
+    with silent_dns(monkeypatch, *hosts):
+        first = threading.Thread(
+            target=lambda: pytest.raises(
+                UrlRefused,
+                check_url,
+                f"https://{hosts[0]}/mcp",
+                person="mallory",
+                allow_private=False,
+            ),
+            daemon=True,
+        )
+        first.start()
+        time.sleep(0.05)
+        arrived = time.monotonic()
+        with pytest.raises(UrlRefused, match="same person is running"):
+            run_within(
+                2,
+                lambda: check_url(
+                    f"https://{hosts[1]}/mcp", person="mallory", allow_private=False
+                ),
+            )
+        waited = time.monotonic() - arrived
+        assert 0.4 <= waited < 0.6
+        refused_at = time.monotonic()
+        with pytest.raises(UrlRefused, match="same person is running"):
+            run_within(
+                2,
+                lambda: check_url(
+                    f"https://{hosts[2]}/mcp", person="mallory", allow_private=False
+                ),
+            )
+        assert time.monotonic() - refused_at < 0.05
+        first.join(2)
+
+
+def test_an_answered_lookup_is_never_waited_for(
+    dns, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lookup that has answered while its entry is still listed is not a
+    running one: the person's next host starts its own lookup at once
+    instead of looping on it."""
+    from concurrent.futures import Future
+
+    dns["api.example"] = [_PUBLIC_V4]
+    answered: Future[list[Any]] = Future()
+    answered.set_result([])
+    monkeypatch.setitem(
+        hostlookup._joinable,
+        ("alice", "old.example", 443),
+        (answered, time.monotonic()),
+    )
+    started = time.monotonic()
+    assert hostlookup.getaddrinfo("api.example", 443, "alice")
+    assert time.monotonic() - started < 0.1
+
+
 def test_finished_lookups_give_their_thread_back(dns) -> None:
     dns["api.example"] = [_PUBLIC_V4]
-    for _ in range(3 * getattr(ssrf, "_LOOKUP_THREADS", 4)):
+    for _ in range(3 * hostlookup._LOOKUP_THREADS):
         assert check_url("https://api.example/mcp", person="alice", allow_private=False)
         with pytest.raises(UrlRefused, match="does not resolve"):
             check_url(

@@ -57,6 +57,7 @@ TARGET = ConnectionTarget(
     jdbc_options={"access": "read call"},
     access="read call",
     pool_key=f"conn:{CONN_ID}:v1:explore",
+    owner="adam",
 )
 REF = "adam@common1"
 URL = f"/connections/{REF}/explore"
@@ -248,6 +249,7 @@ def test_each_op_runs_its_query_as_the_connection(
     assert pool.pool_kwargs == {
         "jdbc_options": {"access": "read call"},
         "key": f"conn:{CONN_ID}:v1:explore",
+        "lookup_as": "adam",
         "max_size": 2,
         "min_idle": 0,
         "acquire_timeout": 10.0,
@@ -776,6 +778,67 @@ def test_an_unreachable_host_says_no_more_than_that(
     assert "Errno" not in messages[0] and "nodename" not in messages[0]
     assert "127.0.0.1" not in messages[0]
     assert "Errno" in caplog.text
+
+
+def test_a_busy_lookup_says_try_again_and_nothing_more(
+    service: FakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F22: while the owner's lookup of another host holds their place and a
+    job opens on a host name, the job's lookup is refused as busy. The answer
+    says to try again; it names neither the host nor whose lookup ran (through
+    a binding, the caller is not the owner)."""
+    import threading
+
+    import hostlookup
+
+    answer = threading.Event()
+    real = socket.getaddrinfo
+
+    def resolver(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+        if host == "silent.attacker.example":
+            answer.wait(10)
+            raise socket.gaierror(socket.EAI_AGAIN, "silent")
+        return real(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolver)
+    monkeypatch.setattr(
+        mp_mod,
+        "get_pool",
+        lambda server, *, key, **kwargs: MapepirePool(server, **kwargs),
+    )
+    # The owner's place is held by a lookup older than the half second a
+    # lookup of another host waits for it.
+    holder = threading.Thread(
+        target=lambda: pytest.raises(
+            hostlookup.LookupRefused,
+            hostlookup.getaddrinfo,
+            "silent.attacker.example",
+            8076,
+            "adam",
+        ),
+        daemon=True,
+    )
+    holder.start()
+    time.sleep(0.6)
+    try:
+        app = FastAPI()
+        app.include_router(router_mod.connections_router)
+        app.add_middleware(_As, principal=ADAM)
+        server = TARGET.server.model_copy(update={"host": "ibmi2.example"})
+        service.target = replace(TARGET, server=server, owner="adam")
+        with TestClient(app) as client:
+            env = client.post(
+                URL, json={"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}
+            ).json()
+    finally:
+        answer.set()
+        holder.join(5)
+
+    assert env["error"]["code"] == "RUNTIME_MAPEPIRE_UNREACHABLE"
+    assert env["error"]["message"] == (
+        "Could not open a job on connection adam@common1: the server is busy "
+        "looking up other addresses; try again in a moment."
+    )
 
 
 # ---------------------------------------------------------------------------

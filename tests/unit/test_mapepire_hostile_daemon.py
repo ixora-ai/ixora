@@ -143,9 +143,9 @@ async def _sign_on_from_a_request_thread(server: DaemonServer) -> Any:
     service = ConnectionsService(vault=cast(Any, object()))
     alice = Principal(uuid4(), "alice", "member", False)
 
-    async def presented(server: DaemonServer) -> str:
+    async def presented(server: DaemonServer, person: str) -> tuple[str, str]:
         # These daemons serve plain ws://: no certificate to read.
-        return server.fingerprint or ""
+        return server.fingerprint or "", server.host
 
     with mock.patch.object(service_mod, "_presented", presented):
         return await asyncio.wait_for(
@@ -168,7 +168,7 @@ async def _never_done(ws: ServerConnection, msg: dict[str, Any]) -> None:
 
 async def test_an_empty_page_that_is_not_done_ends_the_call() -> None:
     async with _serve(_never_done) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireConnectionError, match="no rows"):
             await asyncio.wait_for(conn.query_all("SELECT 1"), 5)
         assert conn.closed
@@ -185,7 +185,7 @@ async def test_a_daemon_that_trickles_rows_runs_out_of_pages() -> None:
         await _reply(ws, msg, has_results=True, data=[{"N": 1}], is_done=False)
 
     async with _serve(one_row) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireConnectionError, match="pages"):
             await asyncio.wait_for(
                 conn.query_all("SELECT 1", page_size=10, max_rows=30), 5
@@ -210,7 +210,7 @@ async def test_sign_on_has_an_overall_deadline(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(signon, "SIGN_ON_TIMEOUT", 0.3, raising=False)
     async with _serve(connect_delay=1.0) as daemon:
         with pytest.raises(MapepireTimeoutError):
-            await asyncio.wait_for(signon.sign_on(_server(daemon), {}), 5)
+            await asyncio.wait_for(signon.sign_on(_server(daemon), {}, "127.0.0.1"), 5)
         with pytest.raises(SignOnFailed):
             await _sign_on_from_a_request_thread(_server(daemon))
         await _settle()
@@ -235,7 +235,7 @@ async def test_a_result_past_the_byte_cap_ends_the_call(
             await _reply(ws, msg, has_results=True, data=[wide], is_done=False)
 
     async with _serve(wide_rows) as daemon:
-        async with MapepireConnection(_server(daemon)) as conn:
+        async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
             with pytest.raises(MapepireQueryError, match="too large"):
                 await asyncio.wait_for(
                     conn.query_all("SELECT", page_size=1, max_rows=100), 5
@@ -250,7 +250,7 @@ async def test_the_client_does_not_offer_permessage_deflate() -> None:
     """Deflate lets about 16 KB on the wire expand to a full frame on the API's
     event loop; without it, the daemon pays for every byte the client parses."""
     async with _serve() as daemon:
-        async with MapepireConnection(_server(daemon)):
+        async with MapepireConnection(_server(daemon), lookup_as="test"):
             pass
     assert daemon.offered == [None]
 
@@ -262,7 +262,7 @@ async def test_a_frame_over_the_size_limit_closes_the_job() -> None:
         await _reply(ws, msg, has_results=True, data=[{"A": big}], is_done=True)
 
     async with _serve(one_big_row) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireConnectionError, match="message too big"):
             await asyncio.wait_for(conn.sql("SELECT"), 5)
         assert conn.closed
@@ -292,7 +292,7 @@ async def test_a_wide_legitimate_result_is_not_refused() -> None:
             await ws.send(frame(msg, rows, False))
 
     async with _serve(wide) as daemon:
-        async with MapepireConnection(_server(daemon)) as conn:
+        async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
             result = await asyncio.wait_for(
                 conn.query_all("SELECT", page_size=1_000, max_rows=1_001), 5
             )
@@ -310,7 +310,7 @@ BAD_CONNECT = {"success": True, "job": 5}
 
 async def test_a_connect_reply_that_does_not_parse_closes_the_socket() -> None:
     async with _serve(connect_reply=BAD_CONNECT) as daemon:
-        conn = MapepireConnection(_server(daemon))
+        conn = MapepireConnection(_server(daemon), lookup_as="test")
         with pytest.raises(MapepireProtocolError):
             await asyncio.wait_for(conn.connect(), 5)
         assert conn.closed
@@ -330,7 +330,9 @@ async def test_a_pool_stops_opening_jobs_whose_connect_reply_does_not_parse() ->
     """A failed open counts as a sign-on failure: the caller gets it at once,
     not after reopening (and leaking) jobs until its acquire deadline."""
     async with _serve(connect_reply=BAD_CONNECT) as daemon:
-        pool = MapepirePool(_server(daemon), max_size=2, acquire_timeout=2.0)
+        pool = MapepirePool(
+            _server(daemon), max_size=2, acquire_timeout=2.0, lookup_as="test"
+        )
         with pytest.raises(MapepireConnectionError):
             await asyncio.wait_for(pool.execute("SELECT 1"), 5)
         await pool.close()
@@ -359,7 +361,7 @@ async def test_a_reply_that_does_not_parse_closes_the_job(
     call: Callable[[MapepireConnection], Awaitable[Any]],
 ) -> None:
     async with _serve(_malformed) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireProtocolError):
             await asyncio.wait_for(call(conn), 5)
         assert conn.closed
@@ -371,7 +373,7 @@ async def test_a_pooled_call_whose_reply_does_not_parse_fails_as_a_mapepire_erro
     None
 ):
     async with _serve(_malformed) as daemon:
-        pool = MapepirePool(_server(daemon), max_size=1)
+        pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
         with pytest.raises(MapepireConnectionError):
             await asyncio.wait_for(pool.execute("SELECT 1"), 5)
         await pool.close()
@@ -414,7 +416,7 @@ def parsed(monkeypatch: pytest.MonkeyPatch) -> list[bytes | str]:
 
 async def test_a_frame_to_an_idle_job_closes_it_unread(parsed: list[Any]) -> None:
     async with _serve(push=[STRAY]) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         await _settle()
         assert conn.closed
         assert daemon.open_sockets == 0
@@ -431,7 +433,7 @@ async def test_a_frame_to_an_idle_pooled_job_closes_it(parsed: list[Any]) -> Non
         await ws.send(STRAY)
 
     async with _serve(then_stray) as daemon:
-        pool = MapepirePool(_server(daemon), max_size=1, min_idle=1)
+        pool = MapepirePool(_server(daemon), max_size=1, min_idle=1, lookup_as="test")
         assert (await pool.execute("SELECT 1")).data == [SIGN_ON_ROW]
         await _settle()
         assert daemon.open_sockets == 0  # the idle job's socket is gone
@@ -456,7 +458,7 @@ async def test_a_frame_for_no_request_fails_the_call_in_flight(
         await _rows(ws, msg)
 
     async with _serve(stray_first) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireProtocolError, match="no request asked for"):
             await asyncio.wait_for(conn.sql("SELECT 1"), 5)
         assert conn.closed
@@ -487,7 +489,9 @@ async def test_a_request_that_stopped_waiting_gets_one_late_reply(
         await _rows(ws, msg)
 
     async with _serve(late_twice) as daemon:
-        conn = await MapepireConnection(_server(daemon), request_timeout=0.1).connect()
+        conn = await MapepireConnection(
+            _server(daemon), request_timeout=0.1, lookup_as="test"
+        ).connect()
         with pytest.raises(MapepireTimeoutError):
             await conn.sql("SELECT 1")
         timed_out.set()
@@ -504,7 +508,7 @@ async def test_a_normal_close_reads_no_frame(parsed: list[Any]) -> None:
     """The daemon answers ``exit`` before it closes; closing does not parse
     that reply or count it as a protocol break."""
     async with _serve() as daemon:
-        async with MapepireConnection(_server(daemon)) as conn:
+        async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
             await conn.ping()
         assert len(parsed) == 2  # the connect and ping replies
         assert [r["type"] for r in daemon.requests] == ["connect", "ping", "exit"]
@@ -528,7 +532,7 @@ async def test_a_reply_the_parser_refuses_closes_the_job(data: str) -> None:
         )
 
     async with _serve(refused) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireProtocolError):
             await asyncio.wait_for(conn.sql("SELECT 1"), 5)
         assert conn.closed
@@ -577,7 +581,7 @@ async def test_a_reply_over_the_result_cap_is_refused_unparsed(
             await _rows(ws, msg)
 
     async with _serve(columns) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireQueryError, match="too large") as info:
             await asyncio.wait_for(conn.query_all("SELECT", max_rows=1), 5)
         assert type(info.value).__name__ == "MapepireResultTooLarge"
@@ -602,7 +606,7 @@ async def test_one_call_never_holds_more_than_the_result_cap(
             await _rows(ws, msg)
 
     async with _serve(pages) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireQueryError, match="too large"):
             await asyncio.wait_for(conn.query_all("SELECT", max_rows=1001), 5)
         assert sum(1 for f in parsed if len(f) > 100_000) == 1  # page 2 unread
@@ -635,7 +639,8 @@ async def test_the_shared_budget_fails_fast_and_spares_small_results(
 
     async with _serve(script) as daemon:
         holder, other, small = [
-            await MapepireConnection(_server(daemon)).connect() for _ in range(3)
+            await MapepireConnection(_server(daemon), lookup_as="test").connect()
+            for _ in range(3)
         ]
         held = asyncio.create_task(holder.query_all("HOLD", max_rows=1001))
         await _until(lambda: _held() > 0)
@@ -672,7 +677,7 @@ async def test_a_call_gives_back_what_it_borrowed_however_it_ends(
             await _rows(ws, msg)
 
     async with _serve(script) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         call = asyncio.create_task(conn.query_all("SELECT", max_rows=1001, timeout=0.3))
         await _until(lambda: _held() > 0)
         if ending == "cancel":
@@ -701,7 +706,9 @@ async def test_a_late_reply_over_the_allowance_closes_the_job_unread(
         await ws.send(_page(msg, rows, done=True))
 
     async with _serve(late) as daemon:
-        conn = await MapepireConnection(_server(daemon), request_timeout=0.1).connect()
+        conn = await MapepireConnection(
+            _server(daemon), request_timeout=0.1, lookup_as="test"
+        ).connect()
         with pytest.raises(MapepireTimeoutError):
             await conn.sql("SELECT 1")
         timed_out.set()
@@ -722,7 +729,7 @@ async def test_an_idle_job_keeps_no_copy_of_its_last_reply() -> None:
             await _rows(ws, msg)
 
     async with _serve(one_big) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         gc.collect()
         tracemalloc.start()
         try:
@@ -755,7 +762,7 @@ async def test_lists_past_the_ibm_i_limits_close_the_job(extra: str) -> None:
         await ws.send(_page(msg, "[]", done=True, extra=extra))
 
     async with _serve(long_list) as daemon:
-        conn = await MapepireConnection(_server(daemon)).connect()
+        conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
         with pytest.raises(MapepireProtocolError):
             await asyncio.wait_for(conn.sql("SELECT"), 5)
         assert conn.closed
@@ -875,7 +882,9 @@ async def test_a_rejected_sign_on_is_an_auth_error(
 ) -> None:
     async with _serve(connect_reply=reply) as daemon:
         with pytest.raises(error) as info:
-            await asyncio.wait_for(MapepireConnection(_server(daemon)).connect(), 5)
+            await asyncio.wait_for(
+                MapepireConnection(_server(daemon), lookup_as="test").connect(), 5
+            )
         assert (type(info.value) is MapepireAuthError) == (error is MapepireAuthError)
         await _settle()
         assert daemon.open_sockets == 0
@@ -885,7 +894,7 @@ async def test_the_pool_backs_off_after_a_rejected_sign_on() -> None:
     """Every rejected sign-on counts toward the profile's QMAXSIGN: after
     one, the pool does not sign on again until its back-off ends."""
     async with _serve(connect_reply=REJECTED) as daemon:
-        pool = MapepirePool(_server(daemon), max_size=2)
+        pool = MapepirePool(_server(daemon), max_size=2, lookup_as="test")
         for _ in range(2):
             with pytest.raises(MapepireAuthError):
                 await asyncio.wait_for(pool.execute("SELECT 1"), 5)
@@ -907,7 +916,7 @@ async def test_a_job_that_read_a_large_frame_is_not_kept_idle() -> None:
             await _rows(ws, msg)
 
     async with _serve(sized) as daemon:
-        pool = MapepirePool(_server(daemon), max_size=1, min_idle=1)
+        pool = MapepirePool(_server(daemon), max_size=1, min_idle=1, lookup_as="test")
         await pool.execute("SMALL")
         await pool.execute("SMALL")
         assert (pool.size, pool.idle) == (1, 1)  # small replies keep pooling
@@ -949,6 +958,7 @@ async def test_rows_a_caller_copies_never_borrow() -> None:
             jdbc_options={"access": "read call"},
             access="read call",
             pool_key=f"conn:{UUID(int=7)}:v1",
+            owner="test",
         )
         service = ConnectionsService()
         gc.collect()
@@ -989,7 +999,7 @@ async def test_a_long_error_reply_is_cut_short() -> None:
         )
 
     async with _serve(failing) as daemon:
-        async with MapepireConnection(_server(daemon)) as conn:
+        async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
             with pytest.raises(MapepireQueryError) as info:
                 await asyncio.wait_for(conn.sql("SELECT 1"), 5)
     exc = info.value
@@ -1016,7 +1026,7 @@ async def test_a_pool_keeps_a_short_record_of_a_failed_open(
     the record holds the capped text only: no traceback or chained error
     that still reaches the daemon's reply."""
     async with _serve(connect_reply=connect_reply) as daemon:
-        pool = MapepirePool(_server(daemon), max_size=1)
+        pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
         tracemalloc.start()
         try:
             base = tracemalloc.get_traced_memory()[0]
@@ -1038,7 +1048,7 @@ async def test_a_pool_keeps_a_short_record_of_a_failed_open(
 async def test_a_long_job_name_is_cut_short() -> None:
     reply = {"success": True, "job": "J" * 2**20}
     async with _serve(connect_reply=reply) as daemon:
-        async with MapepireConnection(_server(daemon)) as conn:
+        async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
             assert conn.job is not None
             assert len(conn.job) <= TEXT_LIMIT + 32
 
@@ -1146,7 +1156,10 @@ async def test_one_persons_results_never_refuse_anothers_ordinary_query() -> Non
 
 
 async def _squat(daemon: Daemon, hold: asyncio.Event) -> None:
-    conns = [await MapepireConnection(_server(daemon)).connect() for _ in range(10)]
+    conns = [
+        await MapepireConnection(_server(daemon), lookup_as="test").connect()
+        for _ in range(10)
+    ]
     attacks = [
         asyncio.create_task(_as("mallory", c.query_all("ATTACK", max_rows=1001)))
         for c in conns[:9]
@@ -1197,7 +1210,10 @@ async def test_the_whole_budget_still_backs_every_share(
 
 
 async def _backstop(daemon: Daemon, hold: asyncio.Event) -> None:
-    conns = [await MapepireConnection(_server(daemon)).connect() for _ in range(4)]
+    conns = [
+        await MapepireConnection(_server(daemon), lookup_as="test").connect()
+        for _ in range(4)
+    ]
     held = [
         asyncio.create_task(_as(p, c.query_all("WIDE", max_rows=1001)))
         for p, c in (("mallory", conns[0]), ("eve", conns[1]))
@@ -1242,7 +1258,10 @@ async def test_runs_no_person_owns_share_one_share_and_are_told_so(
 
 
 async def _unowned(daemon: Daemon, hold: asyncio.Event) -> None:
-    conns = [await MapepireConnection(_server(daemon)).connect() for _ in range(3)]
+    conns = [
+        await MapepireConnection(_server(daemon), lookup_as="test").connect()
+        for _ in range(3)
+    ]
     unowned = asyncio.create_task(conns[0].query_all("WIDE", max_rows=1001))
     await _until(lambda: _held() > 30 * 2**20)
     with pytest.raises(MapepireQueryError, match="runs that no person owns") as info:
@@ -1267,7 +1286,7 @@ async def test_a_result_over_the_cap_is_not_told_to_wait(parsed: list[Any]) -> N
         await ws.send(_page(msg, "[]", done=True, extra=meta))
 
     async with _serve(columns) as daemon:
-        async with MapepireConnection(_server(daemon)) as conn:
+        async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
             with pytest.raises(MapepireQueryError, match="too large") as info:
                 await asyncio.wait_for(conn.sql("SELECT"), 5)
     assert not info.value.busy  # type: ignore[attr-defined]

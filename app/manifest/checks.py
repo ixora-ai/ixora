@@ -66,9 +66,11 @@ from app.manifest.schema import (
 from connections.service import ConnectionTarget, get_connections_service
 from connections.signon import SPECIAL_AUTHORITIES
 from mapepire import (
+    LOOKUP_BUSY,
     MapepireAuthError,
     MapepireCertificateError,
     MapepireConnectionError,
+    MapepireLookupBusy,
 )
 from runtime.authority import table_names
 
@@ -263,7 +265,10 @@ def _failure(target: ConnectionTarget, exc: BaseException) -> str:
     """Why a check could not run, as its note says it. A transport failure
     says only that: the owner may point the connection's host name at any
     address, and the reason (refused, no such host, ...) would map the API's
-    network. The server log has it."""
+    network. The server log has it. Too many host lookups at once says only
+    to try again: it would name the owner's host and lookups."""
+    if isinstance(exc, MapepireLookupBusy):
+        return f"could not open a job on connection {target.name}: {LOOKUP_BUSY}"
     if isinstance(exc, MapepireConnectionError) and not isinstance(
         exc, (MapepireAuthError, MapepireCertificateError)
     ):

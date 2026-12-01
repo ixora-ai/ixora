@@ -242,7 +242,7 @@ def _server(daemon: FakeDaemon) -> DaemonServer:
 async def test_connect_sends_basic_auth_then_connect_and_exit(
     daemon: FakeDaemon,
 ) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         assert conn.job == "1/QUSER/QZDASOINIT"
     assert daemon.auth_headers == [
         "Basic " + base64.b64encode(b"alice:s3cret").decode()
@@ -253,7 +253,7 @@ async def test_connect_sends_basic_auth_then_connect_and_exit(
 
 
 async def test_query_all_pages_with_sqlmore_until_done(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         result = await conn.query_all("ROWS 5", page_size=2)
     assert [r["N"] for r in result.data] == [0, 1, 2, 3, 4]
     assert result.is_done
@@ -263,7 +263,7 @@ async def test_query_all_pages_with_sqlmore_until_done(daemon: FakeDaemon) -> No
 
 
 async def test_query_all_row_cap_closes_the_cursor(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         result = await conn.query_all("ROWS 10", page_size=4, max_rows=6)
     assert len(result.data) == 6
     assert not result.is_done
@@ -271,7 +271,7 @@ async def test_query_all_row_cap_closes_the_cursor(daemon: FakeDaemon) -> None:
 
 
 async def test_parameters_go_through_prepare_sql_execute(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         result = await conn.query_all("ROWS 1", ["A01", 7])
     sent = next(r for r in daemon.requests if r["type"] == "prepare_sql_execute")
     assert sent["parameters"] == ["A01", 7]
@@ -281,7 +281,7 @@ async def test_parameters_go_through_prepare_sql_execute(daemon: FakeDaemon) -> 
 async def test_server_failure_raises_query_error_and_keeps_connection(
     daemon: FakeDaemon,
 ) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         with pytest.raises(MapepireQueryError) as info:
             await conn.sql("FAIL")
         assert info.value.sql_rc == -204
@@ -290,7 +290,9 @@ async def test_server_failure_raises_query_error_and_keeps_connection(
 
 
 async def test_timeout_raises_and_late_reply_is_dropped(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon), request_timeout=0.1) as conn:
+    async with MapepireConnection(
+        _server(daemon), request_timeout=0.1, lookup_as="test"
+    ) as conn:
         with pytest.raises(MapepireTimeoutError):
             await conn.sql("SLEEP 0.3")
         await asyncio.sleep(0.4)  # the late reply arrives and is discarded
@@ -301,7 +303,7 @@ async def test_timeout_raises_and_late_reply_is_dropped(daemon: FakeDaemon) -> N
 async def test_socket_drop_fails_the_request_and_marks_closed(
     daemon: FakeDaemon,
 ) -> None:
-    conn = await MapepireConnection(_server(daemon)).connect()
+    conn = await MapepireConnection(_server(daemon), lookup_as="test").connect()
     with pytest.raises(MapepireConnectionError):
         await conn.sql("DROP")
     assert conn.closed
@@ -311,7 +313,7 @@ async def test_socket_drop_fails_the_request_and_marks_closed(
 
 
 async def test_cl_returns_job_log_rows(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         result = await conn.cl("DSPLIBL")
     assert result.data == [{"MESSAGE_ID": "CPC2191"}]
     assert daemon.requests[1] == {"id": "2", "type": "cl", "cmd": "DSPLIBL"}
@@ -320,12 +322,12 @@ async def test_cl_returns_job_log_rows(daemon: FakeDaemon) -> None:
 async def test_rejected_upgrade_is_an_auth_error(daemon: FakeDaemon) -> None:
     daemon.reject_upgrade = True
     with pytest.raises(MapepireAuthError, match="rejected the credentials"):
-        await MapepireConnection(_server(daemon)).connect()
+        await MapepireConnection(_server(daemon), lookup_as="test").connect()
 
 
 async def test_rejected_connect_message_is_an_auth_error(daemon: FakeDaemon) -> None:
     daemon.reject_connect = True
-    conn = MapepireConnection(_server(daemon))
+    conn = MapepireConnection(_server(daemon), lookup_as="test")
     with pytest.raises(MapepireAuthError, match="Password is incorrect"):
         await conn.connect()
     assert conn.closed
@@ -333,7 +335,7 @@ async def test_rejected_connect_message_is_an_auth_error(daemon: FakeDaemon) -> 
 
 async def test_connect_timeout_closes_socket_and_reader(daemon: FakeDaemon) -> None:
     daemon.hang_connect = True
-    conn = MapepireConnection(_server(daemon), request_timeout=0.1)
+    conn = MapepireConnection(_server(daemon), request_timeout=0.1, lookup_as="test")
     with pytest.raises(MapepireConnectionError, match="timed out"):
         await conn.connect()
     assert conn.closed
@@ -342,7 +344,7 @@ async def test_connect_timeout_closes_socket_and_reader(daemon: FakeDaemon) -> N
 
 
 async def test_cancelled_request_drops_its_pending_entry(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         task = asyncio.create_task(conn.sql("SLEEP 1"))
         await asyncio.sleep(0.05)
         task.cancel()
@@ -354,7 +356,7 @@ async def test_cancelled_request_drops_its_pending_entry(daemon: FakeDaemon) -> 
 async def test_mid_pagination_error_closes_cursor_and_keeps_connection(
     daemon: FakeDaemon,
 ) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         with pytest.raises(MapepireQueryError):
             await conn.query_all("FAILMORE 9", page_size=2)
         first_id = next(r["id"] for r in daemon.requests if r["type"] == "sql")
@@ -363,14 +365,14 @@ async def test_mid_pagination_error_closes_cursor_and_keeps_connection(
 
 
 async def test_overshooting_page_is_trimmed_to_max_rows(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         result = await conn.query_all("OVERSHOOT 8", page_size=2, max_rows=5)
     assert [r["N"] for r in result.data] == [0, 1, 2, 3, 4]
     assert not result.is_done
 
 
 async def test_missing_is_done_reads_as_done(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         result = await conn.query_all("NODONE")
     assert result.is_done is True
     assert result.data == [{"N": 0}]
@@ -378,14 +380,16 @@ async def test_missing_is_done_reads_as_done(daemon: FakeDaemon) -> None:
 
 
 async def test_output_parms_are_modelled(daemon: FakeDaemon) -> None:
-    async with MapepireConnection(_server(daemon)) as conn:
+    async with MapepireConnection(_server(daemon), lookup_as="test") as conn:
         result = await conn.query_all("OUTPARMS")
     assert result.output_parms == [{"index": 1, "name": "OUT1", "value": "x"}]
 
 
 async def test_jdbc_options_ride_on_the_connect_frame(daemon: FakeDaemon) -> None:
     pool = MapepirePool(
-        _server(daemon), jdbc_options={"access": "read call", "libraries": ["A", "B"]}
+        _server(daemon),
+        jdbc_options={"access": "read call", "libraries": ["A", "B"]},
+        lookup_as="test",
     )
     await pool.execute("ROWS 1")
     await pool.close()
@@ -404,7 +408,7 @@ def test_jdbc_props_rejects_delimiters() -> None:
 
 
 async def test_pool_reuses_the_idle_connection(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=3)
+    pool = MapepirePool(_server(daemon), max_size=3, lookup_as="test")
     await pool.execute("ROWS 1")
     await pool.execute("ROWS 1")
     assert daemon.connections == 1
@@ -414,7 +418,7 @@ async def test_pool_reuses_the_idle_connection(daemon: FakeDaemon) -> None:
 
 
 async def test_pool_caps_open_connections_at_max_size(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=2)
+    pool = MapepirePool(_server(daemon), max_size=2, lookup_as="test")
     await asyncio.gather(*(pool.execute("SLEEP 0.05") for _ in range(5)))
     assert daemon.connections == 2
     assert pool.size == 2
@@ -422,7 +426,9 @@ async def test_pool_caps_open_connections_at_max_size(daemon: FakeDaemon) -> Non
 
 
 async def test_pool_discards_a_connection_after_timeout(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1, request_timeout=0.1)
+    pool = MapepirePool(
+        _server(daemon), max_size=1, request_timeout=0.1, lookup_as="test"
+    )
     with pytest.raises(MapepireTimeoutError):
         await pool.execute("SLEEP 0.3")
     assert pool.size == 0
@@ -433,7 +439,7 @@ async def test_pool_discards_a_connection_after_timeout(daemon: FakeDaemon) -> N
 
 
 async def test_pool_replaces_a_dead_connection(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1)
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     with pytest.raises(MapepireConnectionError):
         await pool.execute("DROP")
     assert pool.size == 0
@@ -444,7 +450,7 @@ async def test_pool_replaces_a_dead_connection(daemon: FakeDaemon) -> None:
 async def test_pool_discards_a_connection_when_the_caller_is_cancelled(
     daemon: FakeDaemon,
 ) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1)
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     task = asyncio.create_task(pool.execute("SLEEP 1"))
     await asyncio.sleep(0.05)
     task.cancel()
@@ -457,7 +463,9 @@ async def test_pool_discards_a_connection_when_the_caller_is_cancelled(
 
 
 async def test_pool_acquire_times_out_when_exhausted(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1, acquire_timeout=0.05)
+    pool = MapepirePool(
+        _server(daemon), max_size=1, acquire_timeout=0.05, lookup_as="test"
+    )
     conn = await pool.acquire()
     with pytest.raises(MapepireTimeoutError):
         await pool.acquire()
@@ -489,7 +497,9 @@ def _backdate_idle(pool: MapepirePool, seconds: float) -> None:
 async def test_sweep_closes_idle_connections_past_idle_timeout(
     daemon: FakeDaemon,
 ) -> None:
-    pool = MapepirePool(_server(daemon), max_size=2, idle_timeout=100.0)
+    pool = MapepirePool(
+        _server(daemon), max_size=2, idle_timeout=100.0, lookup_as="test"
+    )
     await pool.execute("ROWS 1")
     assert (pool.size, pool.idle) == (1, 1)
     _backdate_idle(pool, 50)
@@ -502,7 +512,7 @@ async def test_sweep_closes_idle_connections_past_idle_timeout(
 
 
 async def test_close_waits_for_in_flight_then_closes(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1)
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     task = asyncio.create_task(pool.execute("SLEEP 0.2"))
     await asyncio.sleep(0.05)
     assert pool.in_use == 1
@@ -514,7 +524,9 @@ async def test_close_waits_for_in_flight_then_closes(daemon: FakeDaemon) -> None
 
 
 async def test_stats_track_usage(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=2, request_timeout=0.1)
+    pool = MapepirePool(
+        _server(daemon), max_size=2, request_timeout=0.1, lookup_as="test"
+    )
     await pool.execute("ROWS 1")
     with pytest.raises(MapepireTimeoutError):
         await pool.execute("SLEEP 0.3")
@@ -526,15 +538,17 @@ async def test_stats_track_usage(daemon: FakeDaemon) -> None:
 
 async def test_registry_shares_by_key_and_closes_by_key(daemon: FakeDaemon) -> None:
     server = _server(daemon)
-    a = get_pool(server, key="conn:1")
-    assert get_pool(server, key="conn:1") is a
-    assert get_pool(server) is not a  # default key = server identity
+    a = get_pool(server, key="conn:1", lookup_as="test")
+    assert get_pool(server, key="conn:1", lookup_as="test") is a
+    assert get_pool(server, lookup_as="test") is not a  # default key = server identity
     await a.execute("ROWS 1")
     assert "conn:1" in pool_stats()
     assert await close_pool("conn:1") is True
     assert await close_pool("conn:1") is False
     assert a.closed
-    assert get_pool(server, key="conn:1") is not a  # closed pools are replaced
+    assert (
+        get_pool(server, key="conn:1", lookup_as="test") is not a
+    )  # closed pools are replaced
 
 
 async def test_registry_evicts_least_recently_used_idle_pool(
@@ -544,11 +558,11 @@ async def test_registry_evicts_least_recently_used_idle_pool(
 
     monkeypatch.setattr(settings.tools, "mapepire_max_pools", 2)
     server = _server(daemon)
-    old = get_pool(server, key="old")
+    old = get_pool(server, key="old", lookup_as="test")
     await old.execute("ROWS 1")
-    busy = get_pool(server, key="busy")
+    busy = get_pool(server, key="busy", lookup_as="test")
     holder = await busy.acquire()  # in use: must never be evicted
-    get_pool(server, key="new")
+    get_pool(server, key="new", lookup_as="test")
     await asyncio.sleep(0.05)  # background close of the victim
     assert old.closed
     assert not busy.closed
@@ -564,17 +578,21 @@ async def test_close_all_pools_joins_an_in_flight_eviction(
 
     monkeypatch.setattr(settings.tools, "mapepire_max_pools", 1)
     server = _server(daemon)
-    old = get_pool(server, key="old")
+    old = get_pool(server, key="old", lookup_as="test")
     await old.execute("ROWS 1")
     victim_conn = next(iter(old._all))
-    get_pool(server, key="new")  # evicts "old": close scheduled, not awaited
+    get_pool(
+        server, key="new", lookup_as="test"
+    )  # evicts "old": close scheduled, not awaited
     assert not victim_conn.closed
     await close_all_pools()
     assert old.closed and victim_conn.closed
 
 
 async def test_sweeper_task_runs_sweep_idle_pools(daemon: FakeDaemon) -> None:
-    pool = get_pool(_server(daemon), key="swept", idle_timeout=10.0, min_idle=0)
+    pool = get_pool(
+        _server(daemon), key="swept", idle_timeout=10.0, min_idle=0, lookup_as="test"
+    )
     await pool.execute("ROWS 1")
     _backdate_idle(pool, 11)
     task = start_sweeper(interval=0.05)
@@ -592,7 +610,7 @@ async def test_pool_hands_out_the_most_recently_released_job(
     daemon: FakeDaemon,
 ) -> None:
     """LIFO checkout keeps one job hot for sequential traffic."""
-    pool = MapepirePool(_server(daemon), max_size=2)
+    pool = MapepirePool(_server(daemon), max_size=2, lookup_as="test")
     a = await pool.acquire()
     b = await pool.acquire()
     await pool.release(a)
@@ -603,7 +621,9 @@ async def test_pool_hands_out_the_most_recently_released_job(
 
 
 async def test_sweep_keeps_min_idle_jobs_open(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=3, idle_timeout=10.0, min_idle=1)
+    pool = MapepirePool(
+        _server(daemon), max_size=3, idle_timeout=10.0, min_idle=1, lookup_as="test"
+    )
     await asyncio.gather(*(pool.execute("SLEEP 0.05") for _ in range(3)))
     assert pool.idle == 3
     _backdate_idle(pool, 11)
@@ -614,7 +634,7 @@ async def test_sweep_keeps_min_idle_jobs_open(daemon: FakeDaemon) -> None:
 
 
 async def test_warm_opens_min_idle_jobs_and_parks_them(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=4, min_idle=2)
+    pool = MapepirePool(_server(daemon), max_size=4, min_idle=2, lookup_as="test")
     assert await pool.warm() == 2
     assert (pool.size, pool.idle, pool.in_use) == (2, 2, 0)
     assert daemon.connections == 2
@@ -627,7 +647,7 @@ async def test_warm_opens_min_idle_jobs_and_parks_them(daemon: FakeDaemon) -> No
 async def test_registry_default_pool_gets_min_idle_from_settings(
     daemon: FakeDaemon,
 ) -> None:
-    pool = get_pool(_server(daemon), key="defaults")
+    pool = get_pool(_server(daemon), key="defaults", lookup_as="test")
     assert pool.stats()["min_idle"] == 1
     assert pool.stats()["max_size"] == 8
 
@@ -640,7 +660,9 @@ async def test_registry_default_pool_gets_min_idle_from_settings(
 async def test_idle_job_is_pinged_before_reuse_and_replaced_when_dead(
     daemon: FakeDaemon,
 ) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1, idle_ping_after=0.0)
+    pool = MapepirePool(
+        _server(daemon), max_size=1, idle_ping_after=0.0, lookup_as="test"
+    )
     await pool.execute("ROWS 1")
     daemon.fail_ping = True
     assert (await pool.execute("ROWS 1")).data
@@ -651,7 +673,7 @@ async def test_idle_job_is_pinged_before_reuse_and_replaced_when_dead(
 
 
 async def test_closed_idle_job_is_dropped_not_handed_out(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1)
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     await pool.execute("ROWS 1")
     await pool._idle[-1].close()
     assert (await pool.execute("ROWS 1")).data
@@ -661,7 +683,9 @@ async def test_closed_idle_job_is_dropped_not_handed_out(daemon: FakeDaemon) -> 
 
 async def test_cancelled_ping_discards_the_idle_job(daemon: FakeDaemon) -> None:
     """A caller cancelled mid-ping must not strand the popped job outside the pool."""
-    pool = MapepirePool(_server(daemon), max_size=1, idle_ping_after=0.0)
+    pool = MapepirePool(
+        _server(daemon), max_size=1, idle_ping_after=0.0, lookup_as="test"
+    )
     await pool.execute("ROWS 1")
     daemon.ping_delay = 1.0
     task = asyncio.create_task(pool.execute("ROWS 1"))
@@ -680,7 +704,7 @@ async def test_cancelled_ping_discards_the_idle_job(daemon: FakeDaemon) -> None:
 async def test_waiter_queued_before_close_does_not_open_a_job(
     daemon: FakeDaemon,
 ) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1)
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     holder = await pool.acquire()
     waiter = asyncio.create_task(pool.acquire())
     await asyncio.sleep(0.01)  # queued on the semaphore
@@ -696,7 +720,9 @@ async def test_waiter_queued_before_close_does_not_open_a_job(
 async def test_warm_discards_a_job_whose_priming_times_out(
     daemon: FakeDaemon,
 ) -> None:
-    pool = MapepirePool(_server(daemon), max_size=2, request_timeout=0.1)
+    pool = MapepirePool(
+        _server(daemon), max_size=2, request_timeout=0.1, lookup_as="test"
+    )
     daemon.sql_delay = 0.3
     assert await pool.warm(1) == 0
     # The job may still be running the statement: it must not be parked idle.
@@ -706,7 +732,7 @@ async def test_warm_discards_a_job_whose_priming_times_out(
 
 
 async def test_cancelled_warm_up_releases_the_slot(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1)
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     daemon.sql_delay = 1.0
     task = asyncio.create_task(pool.warm(1))
     await asyncio.sleep(0.05)
@@ -720,7 +746,9 @@ async def test_cancelled_warm_up_releases_the_slot(daemon: FakeDaemon) -> None:
 
 
 async def test_execute_timeout_overrides_the_pool_default(daemon: FakeDaemon) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1, request_timeout=5.0)
+    pool = MapepirePool(
+        _server(daemon), max_size=1, request_timeout=5.0, lookup_as="test"
+    )
     with pytest.raises(MapepireTimeoutError):
         await pool.execute("SLEEP 0.3", timeout=0.1)
     assert pool.size == 0
@@ -730,14 +758,14 @@ async def test_execute_timeout_overrides_the_pool_default(daemon: FakeDaemon) ->
 async def test_registry_pool_gets_request_timeout_from_settings(
     daemon: FakeDaemon,
 ) -> None:
-    pool = get_pool(_server(daemon), key="timeout-defaults")
+    pool = get_pool(_server(daemon), key="timeout-defaults", lookup_as="test")
     assert pool._request_timeout == 30.0  # MCP_TOOL_TIMEOUT_SECONDS default
 
 
 async def test_job_logs_omit_the_credential_digest(
     daemon: FakeDaemon, caplog: pytest.LogCaptureFixture
 ) -> None:
-    pool = MapepirePool(_server(daemon), max_size=1)
+    pool = MapepirePool(_server(daemon), max_size=1, lookup_as="test")
     with caplog.at_level(logging.INFO, logger="mapepire.pool"):
         await pool.execute("ROWS 1")
     messages = [

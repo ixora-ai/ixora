@@ -30,7 +30,6 @@ from auth.principals import LOCAL_PRINCIPAL, Principal, PrincipalService
 from auth.roles import role_slug, role_store
 from config import settings
 from db.tables import principals, toolkits, vault_audit, vault_secrets
-from toolkits import ssrf
 from toolkits import service as toolkits_service
 from toolkits.service import (
     HEADER_KIND,
@@ -74,7 +73,7 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
             return real(host, port, *args, **kwargs)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], port))]
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     return table
 
 

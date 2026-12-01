@@ -1,4 +1,5 @@
-"""A resolver that does not answer, for the toolkit URL guard's lookup bound."""
+"""A resolver that does not answer, for the bounded host lookup
+(:mod:`hostlookup`) that the toolkit URL guard and IBM i connections use."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import Any, TypeVar
 
 import pytest
 
-from toolkits import ssrf
+import hostlookup
 
 T = TypeVar("T")
 
@@ -20,13 +21,13 @@ DEADLINE = 0.2
 @contextmanager
 def silent_dns(monkeypatch: pytest.MonkeyPatch, *hosts: str) -> Iterator[None]:
     """``hosts`` (every host when none is named) do not resolve until the block
-    ends, and the guard waits :data:`DEADLINE` seconds for a lookup.
+    ends, and a bounded lookup waits :data:`DEADLINE` seconds.
 
     On exit the lookups fail and their slots are taken back, so a later test
     does not find them busy.
     """
     answer = threading.Event()
-    other = ssrf.socket.getaddrinfo
+    other = socket.getaddrinfo
 
     def getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any) -> Any:
         if hosts and host not in hosts:
@@ -34,25 +35,20 @@ def silent_dns(monkeypatch: pytest.MonkeyPatch, *hosts: str) -> Iterator[None]:
         answer.wait(10)
         raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
 
-    monkeypatch.setattr(ssrf.socket, "getaddrinfo", getaddrinfo)
-    monkeypatch.setattr(ssrf, "_LOOKUP_SECONDS", DEADLINE, raising=False)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(hostlookup, "_LOOKUP_SECONDS", DEADLINE)
     try:
         yield
     finally:
         answer.set()
-        slots = getattr(ssrf, "_lookups", None)
-        if slots is not None:
-            taken = [slots.acquire(timeout=5) for _ in range(ssrf._LOOKUP_THREADS)]
-            for ok in taken:
-                if ok:
-                    slots.release()
-            assert all(taken), "a lookup slot was never returned"
-            assert not getattr(ssrf, "_running", {}), (
-                "a person's lookup was not counted off"
-            )
-            assert not getattr(ssrf, "_joinable", {}), (
-                "a finished lookup stayed joinable"
-            )
+        slots = hostlookup._lookups
+        taken = [slots.acquire(timeout=5) for _ in range(hostlookup._LOOKUP_THREADS)]
+        for ok in taken:
+            if ok:
+                slots.release()
+        assert all(taken), "a lookup slot was never returned"
+        assert not hostlookup._running, "a person's lookup was not counted off"
+        assert not hostlookup._joinable, "a finished lookup stayed joinable"
 
 
 def run_within(seconds: float, call: Callable[[], T]) -> T:

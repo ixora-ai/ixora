@@ -138,6 +138,7 @@ def app_with_tools(
         jdbc_options={"access": "read call"},
         access="read call",
         pool_key=f"conn:{UUID(int=43)}:v1",
+        owner="test",
     )
     monkeypatch.setattr(
         mp_mod, "resolve_target", lambda *a, **k: Resolved(target, "binding")
