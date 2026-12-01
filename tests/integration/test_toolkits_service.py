@@ -12,6 +12,7 @@ filters (the MCP client faked).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 from types import SimpleNamespace
@@ -52,6 +53,7 @@ from toolkits.ssrf import UrlRefused
 from vault.errors import VaultError
 from vault.keyring import KEY_BYTES, Keyring
 from vault.service import Vault
+from tests.fixtures.dns import DEADLINE, silent_dns
 from tests.integration.conftest import add_principal
 
 TOKEN = f"canary-{uuid4().hex}"
@@ -543,6 +545,21 @@ async def test_test_lists_the_tools_through_the_stored_filters(
     assert client.url == URL
     assert client.headers == {"Authorization": f"Bearer {TOKEN}"}
     assert client.closed
+
+
+async def test_test_of_a_toolkit_whose_dns_turned_silent_is_refused_at_the_deadline(
+    service, people, monkeypatch
+) -> None:
+    # The check runs on asyncio's default executor, which run guards and other
+    # lookups share: a silent DNS must not hold its thread.
+    _add(service, people["alice"])
+    with silent_dns(monkeypatch, "mcp.acmedev.example.com"):
+        with pytest.raises(UrlRefused) as refused:
+            await asyncio.wait_for(service.test(people["alice"], "github"), 2)
+
+    assert str(refused.value) == (
+        f"mcp.acmedev.example.com did not resolve within {DEADLINE:g} seconds"
+    )
 
 
 async def test_test_needs_a_toolkit_the_caller_may_use(

@@ -6,10 +6,13 @@
 from __future__ import annotations
 
 import socket
+import sys
+import time
 
 import pytest
 
 from config import settings
+from tests.fixtures.dns import DEADLINE, run_within, silent_dns
 from toolkits import ssrf
 from toolkits.ssrf import UrlRefused, check_url
 
@@ -41,9 +44,9 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
 
 def test_public_https_url_passes_and_returns_the_host(dns) -> None:
     dns["mcp.acmedev.example.com"] = [_PUBLIC_V4, _PUBLIC_V6]
-    assert check_url("https://mcp.acmedev.example.com/mcp", allow_private=False) == (
-        "mcp.acmedev.example.com"
-    )
+    assert check_url(
+        "https://mcp.acmedev.example.com/mcp", person="alice", allow_private=False
+    ) == ("mcp.acmedev.example.com")
 
 
 @pytest.mark.parametrize(
@@ -71,7 +74,7 @@ def test_public_https_url_passes_and_returns_the_host(dns) -> None:
 def test_private_addresses_are_refused(dns, address: str) -> None:
     dns["api.example"] = [address]
     with pytest.raises(UrlRefused, match="api.example resolves to a private address"):
-        check_url("https://api.example/mcp", allow_private=False)
+        check_url("https://api.example/mcp", person="alice", allow_private=False)
 
 
 @pytest.mark.parametrize(
@@ -94,30 +97,33 @@ def test_ipv6_forms_carrying_a_private_ipv4_address_are_refused(
 ) -> None:
     dns["api.example"] = [address]
     with pytest.raises(UrlRefused, match="api.example resolves to a private address"):
-        check_url("https://api.example/mcp", allow_private=False)
+        check_url("https://api.example/mcp", person="alice", allow_private=False)
 
 
 @pytest.mark.parametrize("address", ["64:ff9b::808:808", "::808:808"])
 def test_ipv6_forms_carrying_a_public_ipv4_address_pass(dns, address: str) -> None:
     dns["api.example"] = [address]
-    assert check_url("https://api.example/mcp", allow_private=False) == "api.example"
+    assert (
+        check_url("https://api.example/mcp", person="alice", allow_private=False)
+        == "api.example"
+    )
 
 
 def test_one_private_address_among_public_ones_is_refused(dns) -> None:
     dns["api.example"] = [_PUBLIC_V4, "10.0.0.5", _PUBLIC_V6]
     with pytest.raises(UrlRefused, match="private address"):
-        check_url("https://api.example/mcp", allow_private=False)
+        check_url("https://api.example/mcp", person="alice", allow_private=False)
 
 
 def test_ip_literals_are_checked_too(dns) -> None:
     dns["169.254.169.254"] = ["169.254.169.254"]
     with pytest.raises(UrlRefused, match="private address"):
-        check_url("https://169.254.169.254/latest", allow_private=False)
+        check_url("https://169.254.169.254/latest", person="alice", allow_private=False)
 
 
 def test_unresolvable_host_is_refused(dns) -> None:
     with pytest.raises(UrlRefused, match="nowhere.example does not resolve"):
-        check_url("https://nowhere.example/mcp", allow_private=False)
+        check_url("https://nowhere.example/mcp", person="alice", allow_private=False)
 
 
 @pytest.mark.parametrize(
@@ -138,20 +144,22 @@ def test_unresolvable_host_is_refused(dns) -> None:
 def test_stack_services_are_refused_before_resolving(dns, host: str) -> None:
     dns[host.lower()] = [_PUBLIC_V4]  # even when they would resolve publicly
     with pytest.raises(UrlRefused, match="is a service of this stack"):
-        check_url(f"https://{host}:8000/mcp", allow_private=False)
+        check_url(f"https://{host}:8000/mcp", person="alice", allow_private=False)
 
 
 def test_the_configured_database_host_is_a_stack_service(dns, monkeypatch) -> None:
     monkeypatch.setattr(settings.database, "host", "db.acmedev.example.com")
     dns["db.acmedev.example.com"] = [_PUBLIC_V4]
     with pytest.raises(UrlRefused, match="db.acmedev.example.com is a service"):
-        check_url("https://db.acmedev.example.com/", allow_private=False)
+        check_url(
+            "https://db.acmedev.example.com/", person="alice", allow_private=False
+        )
 
 
 def test_members_need_https(dns) -> None:
     dns["api.example"] = [_PUBLIC_V4]
     with pytest.raises(UrlRefused, match="https is required"):
-        check_url("http://api.example/mcp", allow_private=False)
+        check_url("http://api.example/mcp", person="alice", allow_private=False)
 
 
 @pytest.mark.parametrize(
@@ -172,7 +180,7 @@ def test_shape_rules_apply_to_everyone(
 ) -> None:
     dns["api.example"] = [_PUBLIC_V4]
     with pytest.raises(UrlRefused, match=reason):
-        check_url(url, allow_private=allow_private)
+        check_url(url, person="alice", allow_private=allow_private)
 
 
 @pytest.mark.parametrize(
@@ -183,9 +191,9 @@ def test_refuse_query_refuses_any_query_string(
     dns, url: str, allow_private: bool
 ) -> None:
     dns["api.example"] = [_PUBLIC_V4]
-    assert check_url(url, allow_private=allow_private)
+    assert check_url(url, person="alice", allow_private=allow_private)
     with pytest.raises(UrlRefused, match="query string"):
-        check_url(url, allow_private=allow_private, refuse_query=True)
+        check_url(url, person="alice", allow_private=allow_private, refuse_query=True)
 
 
 @pytest.mark.parametrize(
@@ -198,7 +206,7 @@ def test_refuse_query_refuses_any_query_string(
     ],
 )
 def test_admins_may_use_any_http_url(dns, url: str) -> None:
-    assert check_url(url, allow_private=True)
+    assert check_url(url, person="alice", allow_private=True)
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +229,12 @@ def test_link_local_addresses_are_refused(dns, host: str, addresses: list[str]) 
     dns[host] = addresses
     netloc = f"[{host}]" if ":" in host else host
     with pytest.raises(UrlRefused, match="resolves to a link-local address"):
-        check_url(f"http://{netloc}/v1", allow_private=True, refuse_link_local=True)
+        check_url(
+            f"http://{netloc}/v1",
+            person="alice",
+            allow_private=True,
+            refuse_link_local=True,
+        )
 
 
 def test_a_host_that_does_not_resolve_is_refused_under_the_link_local_rule(
@@ -230,6 +243,7 @@ def test_a_host_that_does_not_resolve_is_refused_under_the_link_local_rule(
     with pytest.raises(UrlRefused, match="does not resolve"):
         check_url(
             "http://unresolvable.internal/v1",
+            person="alice",
             allow_private=True,
             refuse_link_local=True,
         )
@@ -244,10 +258,165 @@ def test_loopback_and_private_addresses_stay_allowed(
 ) -> None:
     dns[host] = [address]
     assert (
-        check_url(f"http://{host}:8000/v1", allow_private=True, refuse_link_local=True)
+        check_url(
+            f"http://{host}:8000/v1",
+            person="alice",
+            allow_private=True,
+            refuse_link_local=True,
+        )
         == host
     )
 
 
 def test_without_the_flag_link_local_is_the_admin_rule(dns) -> None:
-    assert check_url("http://169.254.169.254/v1", allow_private=True)
+    assert check_url("http://169.254.169.254/v1", person="alice", allow_private=True)
+
+
+# --------------------------------------------------------------------------
+# lookups: off the shared thread pools, with a deadline
+# --------------------------------------------------------------------------
+
+
+def test_a_host_that_does_not_resolve_in_time_is_refused_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A member's DNS that never answers must not hold the caller's thread,
+    # which belongs to a pool every request shares.
+    with silent_dns(monkeypatch):
+        started = time.monotonic()
+        with pytest.raises(UrlRefused) as refused:
+            run_within(
+                2,
+                lambda: check_url(
+                    "https://slow.attacker.example/mcp",
+                    person="alice",
+                    allow_private=False,
+                ),
+            )
+        assert time.monotonic() - started < 1
+
+    assert str(refused.value) == (
+        f"slow.attacker.example did not resolve within {DEADLINE:g} seconds"
+    )
+
+
+def test_with_every_lookup_thread_busy_a_check_is_refused_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with silent_dns(monkeypatch):
+        # Four people: each caller leaves at the deadline, and its lookup
+        # keeps its thread.
+        for n in range(getattr(ssrf, "_LOOKUP_THREADS", 4)):
+            with pytest.raises(UrlRefused, match="did not resolve within"):
+                run_within(
+                    2,
+                    lambda n=n: check_url(
+                        f"https://slow{n}.attacker.example/mcp",
+                        person=f"member{n}",
+                        allow_private=False,
+                    ),
+                )
+        started = time.monotonic()
+        with pytest.raises(UrlRefused) as refused:
+            run_within(
+                2,
+                lambda: check_url(
+                    "https://mcp.acmedev.example.com/mcp",
+                    person="alice",
+                    allow_private=False,
+                ),
+            )
+        assert time.monotonic() - started < DEADLINE  # no wait for a thread
+
+    assert str(refused.value) == (
+        "mcp.acmedev.example.com was not looked up: too many address lookups "
+        "are running; try again"
+    )
+
+
+def test_one_person_holds_one_lookup_slot(monkeypatch: pytest.MonkeyPatch, dns) -> None:
+    dns["mcp.acmedev.example.com"] = [_PUBLIC_V4]
+    with silent_dns(monkeypatch, "slow.attacker.example", "slow2.attacker.example"):
+        with pytest.raises(UrlRefused, match="did not resolve within"):
+            run_within(
+                2,
+                lambda: check_url(
+                    "https://slow.attacker.example/mcp",
+                    person="mallory",
+                    allow_private=False,
+                ),
+            )
+        # Her lookup still runs: her next check is refused at once ...
+        started = time.monotonic()
+        with pytest.raises(UrlRefused) as refused:
+            run_within(
+                2,
+                lambda: check_url(
+                    "https://slow2.attacker.example/mcp",
+                    person="mallory",
+                    allow_private=False,
+                ),
+            )
+        assert time.monotonic() - started < DEADLINE
+        # ... and another person's goes on.
+        assert (
+            check_url(
+                "https://mcp.acmedev.example.com/mcp", person="bob", allow_private=False
+            )
+            == "mcp.acmedev.example.com"
+        )
+
+    assert str(refused.value) == (
+        "slow2.attacker.example was not looked up: another address lookup for the "
+        "same person is running; try again"
+    )
+
+
+def test_checks_of_one_silent_host_share_its_lookup_only_briefly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ssrf, "_JOIN_SECONDS", 0.4)
+
+    def check() -> str:
+        return check_url(
+            "https://slow.attacker.example/mcp", person="mallory", allow_private=False
+        )
+
+    with silent_dns(monkeypatch, "slow.attacker.example"):
+        started = time.monotonic()
+        with pytest.raises(UrlRefused, match=f"within {DEADLINE:g} seconds"):
+            run_within(2, check)
+        # Within the window it shares the lookup, until the lookup is 0.4 s old.
+        with pytest.raises(UrlRefused, match="did not resolve within 0.4 seconds"):
+            run_within(2, check)
+        assert time.monotonic() - started < 0.4 + DEADLINE
+        # After it, the same person's lookup is still running: refused at once.
+        refused_at = time.monotonic()
+        with pytest.raises(UrlRefused, match="same person is running"):
+            run_within(2, check)
+        assert time.monotonic() - refused_at < DEADLINE
+
+
+def test_finished_lookups_give_their_thread_back(dns) -> None:
+    dns["api.example"] = [_PUBLIC_V4]
+    for _ in range(3 * getattr(ssrf, "_LOOKUP_THREADS", 4)):
+        assert check_url("https://api.example/mcp", person="alice", allow_private=False)
+        with pytest.raises(UrlRefused, match="does not resolve"):
+            check_url(
+                "https://nowhere.example/mcp", person="alice", allow_private=False
+            )
+
+
+def test_a_finished_lookup_frees_its_person_before_answering(dns) -> None:
+    # The count is released before the answer, so the same person's next
+    # check (a knowledge URL list, a toolkit test then its connect) never finds
+    # its own finished lookup still counted. Frequent thread switches make the
+    # old order show.
+    dns["api.example"] = [_PUBLIC_V4]
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(6000):
+            check_url("https://api.example/mcp", person="alice", allow_private=False)
+    finally:
+        sys.setswitchinterval(interval)

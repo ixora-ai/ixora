@@ -80,6 +80,7 @@ class IxoraMCPTools(MCPTools):
     ) -> None:
         toolkit = stored.toolkit
         self._allow_private = stored.allow_private
+        self._owner = toolkit.owner or ""  # whose lookups the URL counts against
         self._headers = headers
         self._header_values: dict[str, str] | None = None
         super().__init__(
@@ -109,7 +110,10 @@ class IxoraMCPTools(MCPTools):
         if force or not self.initialized:
             assert self.url is not None
             await asyncio.to_thread(
-                check_url, self.url, allow_private=self._allow_private
+                check_url,
+                self.url,
+                person=self._owner,
+                allow_private=self._allow_private,
             )
             if self._headers is not None and self._header_values is None:
                 # Off the event loop, and raising: agno would connect without

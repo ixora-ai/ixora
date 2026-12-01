@@ -734,6 +734,7 @@ class ToolkitsService:
         header_values = _header_values(headers)
         check_url(
             url,
+            person=principal.name,
             allow_private=scope == INSTANCE or principal.is_admin,
             refuse_query=True,
         )
@@ -827,7 +828,12 @@ class ToolkitsService:
         if url_changed:
             # The toolkit decides, not the caller: an instance toolkit, or its
             # owner's current role.
-            check_url(url, allow_private=stored.allow_private, refuse_query=True)
+            check_url(
+                url,
+                person=current.owner or "",
+                allow_private=stored.allow_private,
+                refuse_query=True,
+            )
 
         header_values = _header_values(headers)
         names = {given.lower(): given for given in current.header_names}
@@ -992,7 +998,10 @@ class ToolkitsService:
         if stored.suspended:
             raise ToolkitOwnerDisabled(name, toolkit.owner)
         host = await asyncio.to_thread(
-            check_url, toolkit.url, allow_private=stored.allow_private
+            check_url,
+            toolkit.url,
+            person=toolkit.owner or "",
+            allow_private=stored.allow_private,
         )
         headers = await asyncio.to_thread(self.reveal_headers, stored, actor=principal)
         offered = await _list_tools(_unfiltered(stored, headers), host)

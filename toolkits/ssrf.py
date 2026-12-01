@@ -11,7 +11,9 @@ that IPv4 address is. An admin's toolkit may use any http(s) URL.
 
 The check runs on add, update, test, and again when a run connects. DNS can
 still change between the check and the connect (rebinding): see
-``docs/toolkits.md``.
+``docs/toolkits.md``. A host that does not resolve within 3 seconds is
+refused, and so is any host while 4 lookups are already running, or while
+one for the same person is (:func:`_getaddrinfo`).
 
 A toolkit's and a model provider's URL carry no query string. A model
 provider's URL (:mod:`providers.service`) follows the admin rule, but with
@@ -24,6 +26,9 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import threading
+import time
+from concurrent.futures import Future
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -108,9 +113,105 @@ def _public(address: str) -> bool:
     return _global(ip)
 
 
-def _resolve(host: str, port: int) -> list[tuple[Any, ...]]:
+# Host lookups. The callers run on shared thread pools (sync request handlers,
+# asyncio's default executor), and getaddrinfo has no timeout: a host whose
+# DNS never answers would hold the caller's thread for as long as the system
+# resolver retries. Each lookup therefore runs on a daemon thread of its own,
+# which keeps its slot until getaddrinfo returns (it cannot be cancelled), and
+# the caller waits at most _LOOKUP_SECONDS. With every slot taken, a check is
+# refused at once instead of waiting. The person who chose the URL holds one of
+# the slots at most, until the lookup ends, so one person's DNS cannot take the
+# others' slots (each person's service accounts count as that person). Checks
+# of the same person, host and port that start within _JOIN_SECONDS of a
+# lookup share it (runs that connect one person's toolkit at the same moment)
+# and wait for it only until it is that old.
+_LOOKUP_THREADS = 4
+_LOOKUP_SECONDS = 3.0
+_LOOKUPS_PER_PERSON = 1
+_JOIN_SECONDS = 0.5
+_Infos = list[tuple[Any, ...]]
+_lookups = threading.BoundedSemaphore(_LOOKUP_THREADS)
+_running: dict[str, int] = {}  # lookups running, by person
+_joinable: dict[tuple[str, str, int], tuple[Future[_Infos], float]] = {}
+_running_lock = threading.Lock()
+
+
+def _start_counting(key: tuple[str, str, int]) -> Future[_Infos]:
+    """Count a new lookup against its person and a slot (``_running_lock`` held),
+    or refuse it at once."""
+    person, host, _ = key
+    if _running.get(person, 0) >= _LOOKUPS_PER_PERSON:
+        raise UrlRefused(
+            f"{host} was not looked up: another address lookup for the same "
+            "person is running; try again"
+        )
+    if not _lookups.acquire(blocking=False):
+        raise UrlRefused(
+            f"{host} was not looked up: too many address lookups are running; try again"
+        )
+    _running[person] = _running.get(person, 0) + 1
+    found: Future[_Infos] = Future()
+    _joinable[key] = (found, time.monotonic())
+    return found
+
+
+def _getaddrinfo(host: str, port: int, person: str) -> _Infos:
+    key = (person, host, port)
+    with _running_lock:
+        joined = _joinable.get(key)
+        if joined is None or time.monotonic() - joined[1] >= _JOIN_SECONDS:
+            joined = None
+            found = _start_counting(key)
+    if joined is not None:  # wait outside the lock: the lookup needs it to end
+        found, started = joined
+        try:
+            return found.result(timeout=started + _JOIN_SECONDS - time.monotonic())
+        except TimeoutError:
+            raise UrlRefused(
+                f"{host} did not resolve within {_JOIN_SECONDS:g} seconds"
+            ) from None
+
+    def release() -> None:
+        with _running_lock:
+            if _joinable.get(key, (None, 0.0))[0] is found:
+                del _joinable[key]
+            if _running[person] > 1:
+                _running[person] -= 1
+            else:
+                del _running[person]
+        _lookups.release()
+
+    def lookup() -> None:
+        infos: _Infos = []
+        error: Exception | None = None
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except Exception as exc:
+            error = exc
+        finally:
+            # Before the answer: its caller may look the same person up again.
+            release()
+        if error is None:
+            found.set_result(infos)
+        else:
+            found.set_exception(error)
+
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        threading.Thread(target=lookup, name="ssrf-lookup", daemon=True).start()
+    except BaseException:
+        release()
+        raise
+    try:
+        return found.result(timeout=_LOOKUP_SECONDS)
+    except TimeoutError:
+        raise UrlRefused(
+            f"{host} did not resolve within {_LOOKUP_SECONDS:g} seconds"
+        ) from None
+
+
+def _resolve(host: str, port: int, person: str) -> list[tuple[Any, ...]]:
+    try:
+        infos = _getaddrinfo(host, port, person)
     except (OSError, UnicodeError):
         raise UrlRefused(f"{host} does not resolve") from None
     if not infos:
@@ -121,11 +222,15 @@ def _resolve(host: str, port: int) -> list[tuple[Any, ...]]:
 def check_url(
     url: str,
     *,
+    person: str,
     allow_private: bool,
     refuse_link_local: bool = False,
     refuse_query: bool = False,
 ) -> str:
     """Refuse ``url`` unless a toolkit may connect to it; returns its host.
+
+    ``person`` is who chose the URL (a toolkit's owner, the member who adds
+    it, the admin who sets a provider's URL); it bounds that person's lookups.
 
     Always: http or https, a host, no user info, no fragment. Without
     ``allow_private``: https, not a service of this stack, and every resolved
@@ -153,7 +258,7 @@ def check_url(
             "the URL must not carry a query string: a key goes in a header"
         )
     if refuse_link_local:
-        infos = _resolve(host, port or (443 if parts.scheme == "https" else 80))
+        infos = _resolve(host, port or (443 if parts.scheme == "https" else 80), person)
         if any(_link_local(str(info[4][0])) for info in infos):
             raise UrlRefused(f"{host} resolves to a link-local address")
     if allow_private:
@@ -162,7 +267,7 @@ def check_url(
         raise UrlRefused("https is required")
     if host.rstrip(".") in _stack_hosts():
         raise UrlRefused(f"{host} is a service of this stack")
-    infos = _resolve(host, port or 443)
+    infos = _resolve(host, port or 443, person)
     if not all(_public(str(info[4][0])) for info in infos):
         raise UrlRefused(f"{host} resolves to a private address")
     return host

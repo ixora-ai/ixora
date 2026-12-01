@@ -128,9 +128,10 @@ def _restricted(principal: object) -> bool:
     )
 
 
-def url_refusal(raw: str | None) -> ApiError | None:
+def url_refusal(raw: str | None, person: str) -> ApiError | None:
     """The refusal of an upload's ``url`` form field, read as agno reads it:
-    JSON (a URL or a list of them) when it parses, else one URL."""
+    JSON (a URL or a list of them) when it parses, else one URL. ``person``
+    is the member who sent it."""
     if raw is None or not raw.strip():
         return None
     try:
@@ -141,7 +142,7 @@ def url_refusal(raw: str | None) -> ApiError | None:
         if not isinstance(url, str):
             return _refused("url must be a URL or a JSON list of URLs")
         try:
-            check_url(url, allow_private=False)
+            check_url(url, person=person, allow_private=False)
         except UrlRefused as exc:
             return _refused(f"{url}: {exc.reason}")
     return None
@@ -236,7 +237,7 @@ class KnowledgeUrlGuardMiddleware:
             refusal = metadata_refusal(await form_field(scope, body, "metadata"))
             if refusal is None and post and _UPLOAD.search(path):
                 raw = await form_field(scope, body, "url")
-                refusal = await run_in_threadpool(url_refusal, raw)
+                refusal = await run_in_threadpool(url_refusal, raw, principal.name)
                 if refusal is None and raw is not None and raw.strip():
                     refusal = reader_refusal(await form_field(scope, body, "reader_id"))
         elif post and (refresh := _REFRESH.search(path)) is not None:

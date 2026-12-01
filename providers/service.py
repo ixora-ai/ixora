@@ -146,11 +146,18 @@ def _bound(provider_id: UUID, name: str, base_url: str) -> dict[str, Any]:
     return {"provider": str(provider_id), "name": name, "base_url": base_url}
 
 
-def normalize_url(url: str) -> str:
+def normalize_url(url: str, person: str) -> str:
     """One trailing ``/`` stripped, then the admin URL rule without link-local
-    addresses and without a query string (:class:`UrlRefused`)."""
+    addresses and without a query string (:class:`UrlRefused`). ``person`` is
+    the admin who sets it."""
     url = url.removesuffix("/")
-    check_url(url, allow_private=True, refuse_link_local=True, refuse_query=True)
+    check_url(
+        url,
+        person=person,
+        allow_private=True,
+        refuse_link_local=True,
+        refuse_query=True,
+    )
     return url
 
 
@@ -307,7 +314,7 @@ class ProvidersService:
         key = api_key.get_secret_value() if api_key is not None else None
         if key is not None:
             redact.register(key, owner=provider_id, instance=True)
-        url = None if fixed else normalize_url(base_url or "")
+        url = None if fixed else normalize_url(base_url or "", principal.name)
         effective = kinds.effective_base_url(name, url)
         vault = self._secrets() if key is not None else None
         probed = probe(kind, effective, key)
@@ -374,7 +381,7 @@ class ProvidersService:
                 raise ProviderKeyRequired(
                     f"A new URL for '{name}' needs its API key again: give api_key"
                 )
-            url = normalize_url(base_url)
+            url = normalize_url(base_url, principal.name)
         elif api_key is None:
             raise InvalidProvider(f"Nothing to change: '{name}' already has that URL")
         key = api_key.get_secret_value() if api_key is not None else None
@@ -419,7 +426,7 @@ class ProvidersService:
         if row is None:
             raise ProviderNotFound(f"No model provider '{name}' on this instance")
         if row.base_url is not None:
-            normalize_url(row.base_url)  # the host may resolve differently now
+            normalize_url(row.base_url, principal.name)  # may resolve differently now
         effective = kinds.effective_base_url(name, row.base_url)
         key = None
         if row.key_secret_id is not None:

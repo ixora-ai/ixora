@@ -15,7 +15,9 @@ reveals nothing; a run still connects.
 
 from __future__ import annotations
 
+import asyncio
 import socket
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -37,6 +39,7 @@ from agno.run.base import RunContext
 from agno.session import AgentSession
 from agno.team import Team
 from config import settings
+from tests.fixtures.dns import DEADLINE, silent_dns
 from toolkits import ssrf
 from toolkits.runtime import IxoraMCPTools, toolkits_for_refs
 from toolkits.service import WEB_TOOLKIT, StoredToolkit
@@ -317,3 +320,55 @@ async def test_a_run_still_connects_after_a_listing(dns, fake_mcp) -> None:
     assert tools.initialized
     assert headers.run_ids == [None]
     assert len(fake_mcp) == 1
+
+
+async def test_one_members_silent_dns_leaves_other_members_toolkits_in_their_runs(
+    monkeypatch: pytest.MonkeyPatch, dns, fake_mcp
+) -> None:
+    """Mallory points her toolkits at hosts whose DNS never answers. Her lookups
+    share one slot, so Bob's toolkit still joins Bob's run (review of F22)."""
+    attacker = [f"r{n}.attacker.example" for n in range(4)]
+    waited: list[float] = []
+    with silent_dns(monkeypatch, *attacker):
+        for host in attacker:
+            mallory = _tools(
+                _stored(owner="mallory", url=f"https://{host}/mcp", host=host)
+            )
+            started = time.monotonic()
+            with pytest.raises(UrlRefused):
+                await asyncio.wait_for(mallory.connect(), 2)
+            waited.append(time.monotonic() - started)
+
+        bob = SimpleNamespace(
+            tools=[_tools(_stored(owner="bob"))], _mcp_tools_initialized_on_run=[]
+        )
+        await _init.connect_mcp_tools(bob)  # type: ignore[arg-type]
+
+    # agno drops a toolkit whose connect fails, with only a log line.
+    assert len(bob._mcp_tools_initialized_on_run) == 1
+    assert [client.url for client in fake_mcp] == [URL]
+    # Mallory's first lookup still runs: her others are refused at once.
+    assert all(seconds < DEADLINE for seconds in waited[1:]), waited
+
+
+async def test_concurrent_runs_of_one_persons_toolkit_all_keep_it(
+    monkeypatch: pytest.MonkeyPatch, fake_mcp
+) -> None:
+    """Runs that connect Bob's toolkit at the same moment (people running his
+    shared agent, schedules on one minute, a team) share one lookup instead of
+    being refused by his one-lookup cap (re-review of F22)."""
+
+    def resolver_taking_20_ms(host: str, port: int, *a: Any, **k: Any) -> Any:
+        time.sleep(0.02)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(ssrf.socket, "getaddrinfo", resolver_taking_20_ms)
+    runs = [
+        SimpleNamespace(
+            tools=[_tools(_stored(owner="bob"))], _mcp_tools_initialized_on_run=[]
+        )
+        for _ in range(8)
+    ]
+    await asyncio.gather(*(_init.connect_mcp_tools(run) for run in runs))  # type: ignore[arg-type]
+
+    assert [len(run._mcp_tools_initialized_on_run) for run in runs] == [1] * 8
