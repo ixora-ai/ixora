@@ -45,6 +45,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from app.yaml_safe import load_no_aliases
 from db.engine import get_engine
 from skills import secret_scan
 
@@ -372,8 +373,9 @@ def parse_skill_files(
         raise SkillParseError([f"{SKILL_FILE} must start with YAML frontmatter (---)"])
     frontmatter_text, body = split
     try:
-        frontmatter = yaml.safe_load(frontmatter_text) or {}
-    except yaml.YAMLError as exc:
+        # No anchors or aliases: the frontmatter is stored and returned as JSON.
+        frontmatter = load_no_aliases(frontmatter_text) or {}
+    except (yaml.YAMLError, RecursionError) as exc:  # too deeply nested
         raise SkillParseError([f"{SKILL_FILE} frontmatter is not valid YAML: {exc}"])
     if not isinstance(frontmatter, dict):
         raise SkillParseError([f"{SKILL_FILE} frontmatter must be a YAML mapping"])

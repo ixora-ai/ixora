@@ -103,6 +103,7 @@ Limits:
 - At most 64 files and 1 MiB per bundle.
 - Only `SKILL.md`, `references/**`, and `scripts/**` are stored. Any other path is a 400, so a stray `README.md` fails loudly.
 - Paths must be relative, use `/`, and contain no `..`.
+- The `SKILL.md` frontmatter uses no YAML anchors or aliases (`&name`, `*name`): a 400 `skill_invalid`.
 
 ## Storage
 

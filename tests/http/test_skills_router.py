@@ -284,6 +284,42 @@ def test_push_refuses_a_skill_md_of_blank_lines_at_once(as_, store):
     assert store.rows == []
 
 
+def test_push_refuses_yaml_aliases_in_the_frontmatter(as_, store):
+    # safe_load returns an alias as a shared reference, and storing the
+    # frontmatter (JSONB) or returning it writes each one out in full: nine
+    # levels of nine fit in about 400 bytes and make about 390 million values.
+    levels = "".join(
+        f"  l{n}: &l{n} [{', '.join([f'*l{n - 1}'] * 4)}]\n" for n in range(1, 4)
+    )
+    md = (
+        "---\nname: bomb\ndescription: A skill.\nmetadata:\n"
+        "  l0: &l0 [x, x, x, x]\n" + levels + "---\n# Body\n"
+    )
+    resp = push(as_(ALICE), md)
+
+    assert (resp.status_code, resp.json()["error_id"]) == (400, "skill_invalid")
+    assert resp.json()["detail"].startswith(
+        "SKILL.md frontmatter is not valid YAML: anchors and aliases "
+        "(&name, *name) are not allowed"
+    )
+    assert store.rows == []
+
+
+def test_push_refuses_frontmatter_nested_too_deeply(as_, store):
+    # 2,000 nested lists exceed Python's recursion limit while YAML composes.
+    md = (
+        "---\nname: deep\ndescription: A skill.\nmetadata:\n  a: "
+        + "[" * 2000
+        + "]" * 2000
+        + "\n---\n# Body\n"
+    )
+    resp = push(as_(ALICE), md)
+
+    assert (resp.status_code, resp.json()["error_id"]) == (400, "skill_invalid")
+    assert resp.json()["detail"].startswith("SKILL.md frontmatter is not valid YAML")
+    assert store.rows == []
+
+
 def test_push_refuses_a_secret_naming_file_and_line(as_, store):
     resp = push(
         as_(ALICE), **{"references/x.md": f"# Setup\n\ntoken: {GITHUB_TOKEN}\n"}
