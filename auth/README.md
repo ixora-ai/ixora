@@ -315,7 +315,7 @@ command.
 
 | Route | Who | Result |
 |---|---|---|
-| `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. |
+| `POST /auth/login` `{name, password}` or `{code, password?}`, plus `client` (`cli` or `browser`) and `label` | public | `200 {access_token, token_type, expires_in, sign_in_key, sign_in_key_id, sign_in_key_expires_at, user}`. An invite or reset code without a password answers `400 password_required` and stays usable. A reset revokes every sign-in key and service account. A `name` that is not a valid user name answers `422 invalid_request` before any password check. |
 | `POST /auth/token` with `Bearer ixp_…` | public | `200 {access_token, token_type, expires_in, user}` with the user's current role. A user with no role gets `403 no_role`. |
 | `POST /auth/logout` with `Bearer ixp_…` | public | `204`; revokes that key. Idempotent. |
 | `GET /auth/me` | any caller | `{user_id, name, kind, role, scopes, service_account, sign_in_key, default_connection}`. `kind` is `user`, `service_account` or `scheduler`. `role` is the person's (an account's owner's); `service_account.role` is the account's own, `null` for one minted before roles. |

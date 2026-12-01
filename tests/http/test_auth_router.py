@@ -308,6 +308,27 @@ def test_malformed_logins_are_422(client: TestClient, body: dict[str, Any]) -> N
     assert response.json()["error_id"] == "invalid_request"
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["x" * 1_000_000, "x" * 65, "Bob", "local"],
+    ids=["1mb", "65-chars", "uppercase", "reserved"],
+)
+def test_a_name_no_user_can_have_is_refused_before_any_work(
+    client: TestClient, service: FakeService, name: str
+) -> None:
+    """Before the password check, the audit row and the lockout limiter: an
+    oversized name reaches none of them, nor the answer."""
+    response = client.post("/auth/login", json={"name": name, "password": PASSWORD})
+
+    assert (response.status_code, response.json()["error_id"]) == (
+        422,
+        "invalid_request",
+    )
+    assert len(response.content) < 1000
+    assert service.calls == []
+    assert router_mod._password_failures._requests == {}
+
+
 def test_ten_failed_passwords_lock_the_name(
     client: TestClient, service: FakeService
 ) -> None:

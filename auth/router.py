@@ -117,12 +117,20 @@ class LoginRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = None
+    # A name no user can have is refused here, before the password check, the
+    # audit row and the lockout limiter. The length check runs first, so the
+    # refusal never echoes an oversized name.
+    name: str | None = Field(default=None, max_length=64)
     password: SecretStr | None = None
     code: SecretStr | None = None
     client: Client = "cli"
     # Shown in the user's sign-in keys; defaults to the client kind.
     label: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, value: str | None) -> str | None:
+        return None if value is None else validate_principal_name(value)
 
     @model_validator(mode="after")
     def _one_way_in(self) -> LoginRequest:
