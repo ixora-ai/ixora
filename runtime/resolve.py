@@ -81,6 +81,7 @@ from runtime.agents import (
     loaded_surface,
     personal_toolkits,
     stored_component_exists,
+    unslotted_tools,
 )
 from runtime.bindings import (
     DEFAULT_SLOT,
@@ -225,8 +226,7 @@ def tool_slot(agent: Any, tool_name: str | None) -> str | None:
     default = deps.get("ibmi_default_profile")
     if isinstance(default, str) and default:
         return default
-    declared = deps.get("ibmi_profiles")
-    return None if isinstance(declared, list) and declared else DEFAULT_SLOT
+    return None if unslotted_tools(deps) else DEFAULT_SLOT
 
 
 def is_scheduled() -> bool:

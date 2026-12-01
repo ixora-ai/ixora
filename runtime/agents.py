@@ -62,7 +62,10 @@ STORED_TEAM_KEY = "ixora_stored_team"
 # (``app._agent_load``). A stored ``db`` may only name the OS database
 # (:func:`db_divergence`).
 REFUSED_CONFIG_KEYS = ("filesystem", "offload_tool_results", "save_response_to_file")
-# Slot declarations: what a slot needs is guidance, not what runs.
+# Slot declarations: their names and what each slot needs are guidance, not
+# what runs. The one thing they decide about where a tool runs, whether a tool
+# with no profile has a slot at all (:func:`unslotted_tools`), is in the
+# surface on its own.
 _NOT_SURFACE = frozenset({"ibmi_profiles"})
 
 
@@ -415,6 +418,21 @@ def stored_component_exists(component_id: str) -> bool:
     return get_postgres_db().get_component(component_id) is not None
 
 
+def unslotted_tools(dependencies: Mapping[str, Any]) -> bool:
+    """Whether a config's slot declarations leave its built-in tools, and each
+    YAML tool it maps to no profile, without a slot: it declares
+    ``ibmi_profiles`` and sets no ``ibmi_default_profile``. Without the
+    declarations those tools run under ``default``
+    (:func:`runtime.resolve.tool_slot`)."""
+    declared = dependencies.get("ibmi_profiles")
+    default = dependencies.get("ibmi_default_profile")
+    return (
+        isinstance(declared, list)
+        and bool(declared)
+        and not (isinstance(default, str) and default)
+    )
+
+
 def definition_surface(config: Mapping[str, Any]) -> str:
     """Fingerprint of what a stored agent config can run on IBM i, and where
     else it can send what it reads there.
@@ -422,14 +440,18 @@ def definition_surface(config: Mapping[str, Any]) -> str:
     Its tool names, its ``ibmi_*`` dependencies — the YAML tools with their
     statements, the toolsets, and the slot each tool runs under — and its
     toolkits (external MCP servers: each one's id, scope, owner for a personal
-    one, and the manifest's filters), but not the
-    slot declarations, instructions, or model: changing those changes neither
-    what SQL can run on a bound connection nor where its results can go.
+    one, and the manifest's filters), but not the slot declarations,
+    instructions, or model: changing those changes neither what SQL can run on
+    a bound connection nor where its results can go. The declarations do
+    decide one thing about where a tool runs: when they leave tools without a
+    slot (:func:`unslotted_tools`), dropping them moves those tools onto the
+    ``default`` slot's binding. That case alone adds an ``unslotted`` key, so
+    every other definition keeps the surface its bindings recorded.
     """
     tools = config.get("tools")
     dependencies = config.get("dependencies")
     deps = dependencies if isinstance(dependencies, dict) else {}
-    surface = {
+    surface: dict[str, Any] = {
         "tools": sorted(
             str(tool.get("name") if isinstance(tool, dict) else tool)
             for tool in (tools if isinstance(tools, list) else [])
@@ -441,6 +463,8 @@ def definition_surface(config: Mapping[str, Any]) -> str:
         },
         "toolkits": deps.get("toolkits", []),
     }
+    if unslotted_tools(deps):
+        surface["unslotted"] = True
     canonical = json.dumps(surface, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 

@@ -155,7 +155,7 @@ The slots an agent declares:
 - Binding also deletes rows for slots the agent no longer declares.
 - Each row records `connection_id`, `surface`, `allow_override`, `bound_by` and `bound_at`. The binding names the connection by id, so renaming the connection keeps it.
 
-The binding records the stored agent's definition surface: a SHA-256 over its tool names, its `ibmi_*` dependencies other than `ibmi_profiles`, and its toolkits. When the surface changes, the binding no longer covers the agent and the slot reads as unbound until the connection's owner binds it again. An apply or rollback by the connection's owner extends the binding to the new surface. Code components record no surface.
+The binding records the stored agent's definition surface: a SHA-256 over its tool names, its `ibmi_*` dependencies other than `ibmi_profiles`, and its toolkits. When the declared profiles leave tools without a slot (several profiles, no default profile), the surface also records that, because dropping the declarations would move those tools onto the `default` slot's binding. When the surface changes, the binding no longer covers the agent and the slot reads as unbound until the connection's owner binds it again. An apply or rollback by the connection's owner extends the binding to the new surface. Code components record no surface.
 
 `allow_override` lets a person with a default connection run the slot on that default instead. Binding again without it turns override off for the slots in that request. It is refused with 400 `override_personal_toolkit` while the agent's current config uses a personal toolkit, because a caller's IBM i data would reach a host only the toolkit's owner approved.
 
