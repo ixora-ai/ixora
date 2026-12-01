@@ -48,6 +48,7 @@ either direction: a declared ``QSYS2/SYS_STATUS`` is never reported unused.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -64,7 +65,14 @@ from app.manifest.schema import (
 )
 from connections.service import ConnectionTarget, get_connections_service
 from connections.signon import SPECIAL_AUTHORITIES
+from mapepire import (
+    MapepireAuthError,
+    MapepireCertificateError,
+    MapepireConnectionError,
+)
 from runtime.authority import table_names
+
+logger = logging.getLogger(__name__)
 
 PARSE_STATEMENT = (
     "SELECT NAME_TYPE, SCHEMA, NAME, USAGE_TYPE FROM TABLE(QSYS2.PARSE_STATEMENT("
@@ -249,6 +257,26 @@ async def _system_schema(target: ConnectionTarget, schema: str) -> str | None:
         return None
     name = str(rows[0].get("SYSTEM_SCHEMA_NAME") or "").strip() if rows else ""
     return name if _SYSTEM_NAME.fullmatch(name) else None
+
+
+def _failure(target: ConnectionTarget, exc: BaseException) -> str:
+    """Why a check could not run, as its note says it. A transport failure
+    says only that: the owner may point the connection's host name at any
+    address, and the reason (refused, no such host, ...) would map the API's
+    network. The server log has it."""
+    if isinstance(exc, MapepireConnectionError) and not isinstance(
+        exc, (MapepireAuthError, MapepireCertificateError)
+    ):
+        logger.warning(
+            "manifest check could not reach the IBM i of %s: %.300r",
+            target.name,
+            str(exc),
+        )
+        return (
+            f"could not reach the IBM i of connection {target.name} at its "
+            "stored address (the server log has the reason)"
+        )
+    return str(exc)
 
 
 class _Report:
@@ -747,7 +775,10 @@ async def static_checks(
         if isinstance(result, BaseException):
             slot.complete = False
             report.add(
-                "note", slot_name, name, f"could not parse the statement: {result}"
+                "note",
+                slot_name,
+                name,
+                f"could not parse the statement: {_failure(targets[slot_name], result)}",
             )
             continue
         for row in result:

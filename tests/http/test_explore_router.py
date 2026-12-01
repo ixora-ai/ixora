@@ -10,6 +10,7 @@ read-only gates are the real ones.
 from __future__ import annotations
 
 import logging
+import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -33,7 +34,7 @@ from connections.service import (
     ConnectionNotOwned,
     ConnectionTarget,
 )
-from mapepire import DaemonServer, QueryResult
+from mapepire import DaemonServer, MapepirePool, QueryResult
 from vault import VaultError, VaultUnavailable
 
 ADAM = Principal(id=UUID(int=1), name="adam", role="member", is_admin=False)
@@ -724,3 +725,50 @@ def test_every_request_logs_one_line_without_statement_or_values(
         assert sentinel not in caplog.text
         for logged in caplog.records:
             assert all(sentinel not in str(v) for v in vars(logged).values())
+
+
+# ---------------------------------------------------------------------------
+# A stored connection whose host cannot be reached
+# ---------------------------------------------------------------------------
+
+
+def _free_port() -> int:
+    """A port nothing listens on: connecting is refused."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def test_an_unreachable_host_says_no_more_than_that(
+    service: FakeService,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A member who controls a DNS name can store a connection to it, then
+    point the name at internal addresses: why each one failed (refused, no
+    such host, ...) would map the API's network. The server log has it."""
+    monkeypatch.setattr(
+        mp_mod,
+        "get_pool",
+        lambda server, *, key, **kwargs: MapepirePool(server, **kwargs),
+    )
+    app = FastAPI()
+    app.include_router(router_mod.connections_router)
+    app.add_middleware(_As, principal=ADAM)
+    caplog.set_level(logging.INFO, logger=mp_mod.__name__)
+    messages = []
+    with TestClient(app) as client:
+        for host, port in (("127.0.0.1", _free_port()), ("no-such-host.invalid", 8076)):
+            server = TARGET.server.model_copy(update={"host": host, "port": port})
+            service.target = replace(TARGET, server=server)
+            env = client.post(
+                URL, json={"op": "sql", "statement": "SELECT 1 FROM SYSIBM.SYSDUMMY1"}
+            ).json()
+            assert env["error"]["code"] == "RUNTIME_MAPEPIRE_UNREACHABLE"
+            messages.append(env["error"]["message"])
+
+    assert len(set(messages)) == 1, messages
+    assert "adam@common1" in messages[0]
+    assert "Errno" not in messages[0] and "nodename" not in messages[0]
+    assert "127.0.0.1" not in messages[0]
+    assert "Errno" in caplog.text

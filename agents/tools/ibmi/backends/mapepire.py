@@ -779,10 +779,19 @@ class MapepireBackend(IBMiBackend):
                 elapsed_ms=elapsed_ms_since(start),
             )
         except MapepireConnectionError as exc:
+            # The owner may point the connection's host name at any address:
+            # why it failed (refused, no such host, TLS, an HTTP status) would
+            # map the API's network, so only the server log has it.
+            logger.warning(
+                "ibmi: could not reach the IBM i of %s: %.300r", target.name, str(exc)
+            )
             return _error_envelope(
                 label,
                 RUNTIME_MAPEPIRE_UNREACHABLE,
-                str(exc),
+                f"Could not reach the IBM i of connection {target.name} at its "
+                "stored address (the server log has the reason). Check that the "
+                "IBM i is up and runs the Mapepire daemon: ixora connections "
+                f"check {target.name}",
                 source=Source.RUNTIME,
                 elapsed_ms=elapsed_ms_since(start),
             )

@@ -1,24 +1,33 @@
 """``/connections`` routes: status codes, refusal bodies, and what reaches the service.
 
-The service and bindings are fakes. Each request authenticates as in token
-mode: an access JWT (or a service-account token) through agno's
-``AuthMiddleware`` and ixora's caller middleware (the ``callers`` fixture).
+The service and bindings are fakes, except at the end, where the real service
+signs on over real sockets to tell what a failed sign-on says. Each request
+authenticates as in token mode: an access JWT (or a service-account token)
+through agno's ``AuthMiddleware`` and ixora's caller middleware (the
+``callers`` fixture).
 """
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import socket
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from http import HTTPStatus
+from typing import Any, cast
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from websockets.asyncio.server import ServerConnection
 
 import connections.router as router_mod
+import connections.signon as signon_mod
 import runtime.bindings
 from auth.principals import Principal
 from connections.service import (
@@ -29,9 +38,12 @@ from connections.service import (
     ConnectionNameTaken,
     ConnectionNotFound,
     ConnectionNotOwned,
+    ConnectionsService,
     InvalidConnection,
     SignOnFailed,
 )
+from mapepire import MapepireConnection
+from tests.fakes.mapepire_daemon import FakeMapepire
 from tests.http.conftest import Callers
 from vault import VaultError, VaultUnavailable
 
@@ -460,3 +472,162 @@ def test_default_routes_need_a_principal(
     )
     assert anonymous.delete("/connections:default").status_code == 401
     assert fake.calls == []
+
+
+# ---------------------------------------------------------------------------
+# What a failed sign-on tells the caller, through the real service
+# ---------------------------------------------------------------------------
+
+
+class _NotADaemon(FakeMapepire):
+    """A TLS server that answers the WebSocket upgrade with 404."""
+
+    def _process_request(self, ws: ServerConnection, request: Any) -> Any:
+        return ws.respond(HTTPStatus.NOT_FOUND, "no daemon here\n")
+
+
+@pytest.fixture
+def network(
+    monkeypatch: pytest.MonkeyPatch, callers: Callers
+) -> Callable[[Principal], httpx.AsyncClient]:
+    """Clients for the real router and service, signing on over real sockets.
+
+    The vault is never reached: every sign-on here fails. A silent peer fails
+    the opening handshake in half a second rather than ten.
+    """
+    service = ConnectionsService(vault=cast(Any, object()))
+    monkeypatch.setattr(router_mod, "get_connections_service", lambda: service)
+    monkeypatch.setattr(
+        signon_mod,
+        "MapepireConnection",
+        functools.partial(MapepireConnection, open_timeout=0.5),
+    )
+    app = FastAPI()
+    app.include_router(router_mod.connections_router)
+    asgi = callers.app(app)
+
+    def _client(principal: Principal) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=asgi),
+            base_url="http://testserver",
+            headers=callers.headers(principal),
+        )
+
+    return _client
+
+
+def _body(port: int, fingerprint: str = PIN, host: str = "127.0.0.1") -> dict[str, Any]:
+    return {
+        "host": host,
+        "port": port,
+        "user": "ohinspect",
+        "password": "hunter2",
+        "fingerprint": fingerprint,
+    }
+
+
+def _free_port() -> int:
+    """A port nothing listens on: connecting is refused."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+async def test_an_unreachable_daemon_is_one_message_whatever_the_cause(
+    network: Callable[[Principal], httpx.AsyncClient],
+) -> None:
+    """A member names any host and port: the answer must not map the
+    API's network, as the probe's does not."""
+    held: list[asyncio.StreamWriter] = []
+
+    async def not_tls(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    async def silent(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        held.append(writer)  # never answers the TLS handshake
+
+    plain = await asyncio.start_server(not_tls, "127.0.0.1", 0)
+    mute = await asyncio.start_server(silent, "127.0.0.1", 0)
+    refused = _free_port()
+    try:
+        async with _NotADaemon(tls=True) as not_a_daemon, network(ADAM) as client:
+            assert not_a_daemon.pin is not None
+            targets = {
+                "refused": _body(refused),
+                "no such host": _body(8076, host="no-such-host.invalid"),
+                "not TLS": _body(plain.sockets[0].getsockname()[1]),
+                "silent": _body(mute.sockets[0].getsockname()[1]),
+                "pin matched, not a daemon": _body(not_a_daemon.port, not_a_daemon.pin),
+            }
+            answers = {}
+            for cause, body in targets.items():
+                response = await client.post("/connections", json=body)
+                assert response.status_code == 400, cause
+                answer = response.json()
+                assert set(answer) == {"detail", "error_id"}, cause
+                assert answer["error_id"] == "signon_failed", cause
+                where = f"{body['host']}:{body['port']}"
+                answers[cause] = answer["detail"].replace(where, "<where>")
+    finally:
+        for writer in held:
+            writer.close()
+        for server in (plain, mute):
+            server.close()
+            await server.wait_closed()
+
+    assert len(set(answers.values())) == 1, answers
+
+
+async def test_a_rejected_sign_on_says_so_and_no_more(
+    network: Callable[[Principal], httpx.AsyncClient],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Once the pin matched, a rejection is told apart from an unreachable
+    daemon, but not why it was rejected (wrong password, unknown profile...):
+    that is for the server log."""
+    caplog.set_level("INFO", logger="connections.service")
+    async with (
+        FakeMapepire(tls=True, reject_connect=True) as jt400,
+        FakeMapepire(tls=True, reject_upgrade=True) as upgrade,
+        network(ADAM) as client,
+    ):
+        answers = []
+        for daemon in (jt400, upgrade):
+            assert daemon.pin is not None
+            response = await client.post(
+                "/connections", json=_body(daemon.port, daemon.pin)
+            )
+            assert response.status_code == 400
+            assert response.json()["error_id"] == "signon_failed"
+            where = f"127.0.0.1:{daemon.port}"
+            answers.append(response.json()["detail"].replace(where, "<where>"))
+        unreachable = await client.post("/connections", json=_body(_free_port()))
+
+    assert answers[0] == answers[1]
+    assert "Password is incorrect" not in answers[0]
+    assert "rejected" in answers[0]
+    assert "rejected" not in unreachable.json()["detail"]
+    assert any(
+        "Password is incorrect" in r.getMessage() and "for adam" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+async def test_a_certificate_mismatch_shows_what_the_probe_shows(
+    network: Callable[[Principal], httpx.AsyncClient],
+) -> None:
+    """The presented fingerprint is the one the probe returns for any host
+    and port, so a mismatch may name it; no credentials are sent."""
+    async with FakeMapepire(tls=True) as daemon, network(ADAM) as client:
+        probe = await client.post(
+            "/connections/probe", json={"host": "127.0.0.1", "port": daemon.port}
+        )
+        response = await client.post("/connections", json=_body(daemon.port, PIN))
+
+    assert response.status_code == 400
+    assert response.json()["error_id"] == "certificate_mismatch"
+    assert response.json()["actual"] == probe.json()["fingerprint"] == daemon.pin
+    assert response.json()["expected"] == PIN
+    assert daemon.upgrades == 0

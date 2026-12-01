@@ -53,8 +53,10 @@ from db.engine import get_engine, violates_constraint
 from db.tables import connections, principals
 from mapepire import (
     DaemonServer,
+    MapepireAuthError,
     MapepireCertificateError,
     MapepireError,
+    MapepireQueryError,
     certificate_fingerprint,
     close_pool,
     fetch_certificate,
@@ -109,7 +111,8 @@ class ConnectionInUse(ConnectionsError):
 class SignOnFailed(ConnectionsError):
     """The sign-on did not complete: the daemon could not be reached, the IBM i
     refused the credentials, or the profile could not be read (HTTP 400
-    ``signon_failed``). The message is the daemon's, never the password."""
+    ``signon_failed``). The message says which of the three, never why: the
+    daemon's own text goes to the server log (:meth:`ConnectionsService._sign_on`)."""
 
 
 class ConnectionNotOwned(ConnectionsError):
@@ -492,13 +495,46 @@ class ConnectionsService:
         return password
 
     @staticmethod
-    def _sign_on(server: DaemonServer, options: dict[str, str]) -> SignOn:
+    def _sign_on(
+        actor: Principal, server: DaemonServer, options: dict[str, str]
+    ) -> SignOn:
+        """Sign on for ``actor``.
+
+        Any principal names any host and port here, so a failure says no more
+        than :meth:`probe_certificate` would about the network: the
+        certificate presented when it is not the pinned one (the probe shows
+        it too), a rejection once the pin matched, and otherwise one message.
+        The daemon's own text goes to the server log.
+        """
+        where = f"{server.host}:{server.port}"
         try:
             return _run(sign_on, server, options)
-        except MapepireCertificateError as exc:
-            raise CertificateMismatch(exc.expected, exc.actual) from None
         except MapepireError as exc:
-            raise SignOnFailed(f"Sign-on failed: {exc}") from None
+            rejected = isinstance(exc, MapepireAuthError)
+            logger.log(
+                logging.WARNING if rejected else logging.INFO,
+                "sign-on to %s as %s for %s failed: %.300r",
+                where,
+                server.user,
+                actor.name,
+                str(exc),
+            )
+            if isinstance(exc, MapepireCertificateError) and exc.actual:
+                raise CertificateMismatch(exc.expected, exc.actual) from None
+            if rejected:
+                raise SignOnFailed(
+                    f"{where} rejected the sign-on as {server.user}: a wrong or "
+                    "expired password, or an unknown or disabled user profile"
+                ) from None
+            if isinstance(exc, MapepireQueryError):
+                raise SignOnFailed(
+                    f"Signed on to {where} as {server.user}, but the sign-on "
+                    "query failed (the server log has the reason)"
+                ) from None
+            raise SignOnFailed(
+                f"Could not sign on at {where}: the host is unreachable, does "
+                "not speak TLS on that port, or is not a Mapepire daemon"
+            ) from None
 
     def retire(self, connection_id: UUID, version: int) -> None:
         """Forget the target of ``version`` and close its pools (agent runs and
@@ -556,7 +592,7 @@ class ConnectionsService:
         server = DaemonServer(
             host=host, port=port, user=user, password=password, fingerprint=pin
         )
-        info = self._sign_on(server, jdbc_options)
+        info = self._sign_on(owner, server, jdbc_options)
         name = name or validate_name(f"{user.lower()}@{info.system_name.lower()}")
 
         connection_id = uuid4()
@@ -684,7 +720,7 @@ class ConnectionsService:
         row = self._find(owner, ref)
         password = self._reveal(row, purpose="connection.check", actor=owner)
         info = self._sign_on(
-            _server(row, password, row.tls_fingerprint), dict(row.options)
+            owner, _server(row, password, row.tls_fingerprint), dict(row.options)
         )
         with self._db().begin() as tx:
             tx.execute(
@@ -736,7 +772,9 @@ class ConnectionsService:
         # Also when a new password is given: a row edited outside ixora fails
         # here, before the new password is sent to where the row now points.
         current = self._reveal(row, purpose="connection.update", actor=owner)
-        info = self._sign_on(_server(row, password or current, pin), jdbc_options)
+        info = self._sign_on(
+            owner, _server(row, password or current, pin), jdbc_options
+        )
 
         with self._db().begin() as tx:
             # A new pin is sealed into the password's associated data too.
