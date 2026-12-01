@@ -299,6 +299,51 @@ def _usable_key(now: datetime) -> ColumnElement[bool]:
     )
 
 
+def _session(conn: Connection, name: str, sid: str) -> tuple[UUID, str | None] | None:
+    """:meth:`PrincipalService.session`, read on ``conn``."""
+    try:
+        key_id = UUID(sid)
+    except (TypeError, ValueError):
+        return None
+    row = conn.execute(
+        _with_role(select(principals.c.id, _role()))
+        .join(sign_in_keys, sign_in_keys.c.principal_id == principals.c.id)
+        .where(
+            principals.c.name == name,
+            sign_in_keys.c.id == key_id,
+            _usable_key(_now()),
+        )
+    ).one_or_none()
+    return None if row is None else (row.id, role_name(row.role_slug))
+
+
+def check_session(conn: Connection, principal: Principal) -> None:
+    """Refuse a person whose sign-in changed after the caller middleware
+    resolved them: their sign-in key (``credential_id``) must still be theirs
+    and usable (``401 session_revoked``: disabled, removed or signed out
+    since), and their role still ``principal.role`` (``401 session_stale``).
+    Read on ``conn`` after the roles lock, which every disable, removal and
+    role change takes first, the answer holds until ``conn`` commits."""
+    found = _session(conn, principal.name, str(principal.credential_id))
+    if found is None or found[0] != principal.id:
+        raise ApiError(
+            401,
+            "session_revoked",
+            "Your sign-in was revoked or has expired. Sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if found[1] is None:
+        raise no_role(principal.name)
+    if found[1] != principal.role:
+        raise ApiError(
+            401,
+            "session_stale",
+            "Your role changed since this access token was issued. Exchange "
+            "your sign-in key for a new one.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 def _owned_connections(tx: Connection, principal_id: UUID) -> Sequence[Row[Any]]:
     """The connections ``principal_id`` owns, by name."""
     return tx.execute(
@@ -491,21 +536,8 @@ class PrincipalService:
         """The id and current role of ``name`` (``None`` when they hold none)
         when sign-in key ``sid`` is theirs and still usable (the JWT's
         session); ``None`` otherwise."""
-        try:
-            key_id = UUID(sid)
-        except (TypeError, ValueError):
-            return None
         with self._engine.connect() as conn:
-            row = conn.execute(
-                _with_role(select(principals.c.id, _role()))
-                .join(sign_in_keys, sign_in_keys.c.principal_id == principals.c.id)
-                .where(
-                    principals.c.name == name,
-                    sign_in_keys.c.id == key_id,
-                    _usable_key(_now()),
-                )
-            ).one_or_none()
-        return None if row is None else (row.id, role_name(row.role_slug))
+            return _session(conn, name, sid)
 
     def service_account_owner(self, name: str) -> sa.Owner | None:
         """Service account ``name`` (unrevoked) and its owner."""
@@ -921,6 +953,8 @@ class PrincipalService:
                     f"{name}`, or re-enable a disabled user with `ixora users enable "
                     f"{name}`.",
                 )
+            # Accounts are owned by name: any left under it are not theirs.
+            sa.revoke_owned(tx, name)
             code, expires_at = _new_code(
                 tx, principal_id, "invite", timedelta(hours=hours), created_by
             )
@@ -1091,11 +1125,14 @@ class PrincipalService:
             if not role_exists(role):
                 roles = [r for slug in store.list_roles() if (r := role_name(slug))]
                 raise ValueError(f"no role {role!r}. Roles: {', '.join(roles)}")
-            tx.execute(
+            created = tx.execute(
                 insert(principals)
                 .values(id=uuid4(), name=name)
                 .on_conflict_do_nothing(index_elements=[principals.c.name])
-            )
+                .returning(principals.c.id)
+            ).scalar_one_or_none()
+            if created is not None:  # accounts left under the name: not theirs
+                sa.revoke_owned(tx, name)
             _enable(tx, name)
             row = tx.execute(
                 select(principals.c.id, principals.c.activated_at).where(
@@ -1251,6 +1288,8 @@ class PrincipalService:
                     ).scalar_one_or_none()
                     is not None
                 )
+                if created:  # accounts left under the name: not theirs
+                    sa.revoke_owned(tx, BOOTSTRAP_ADMIN)
                 admin = tx.execute(
                     _with_role(
                         select(principals.c.id, _role(), principals.c.disabled_at)

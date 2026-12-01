@@ -335,7 +335,7 @@ command.
 | `DELETE /auth/roles/{name}` | `agent_os:admin`, people | `204`. |
 | `POST /auth/roles/{name}:reset` | `agent_os:admin`, people | `200 {role, resynced_service_accounts}`: `admin` or `member` back to its shipped template. |
 | `GET /auth/service-accounts?include_revoked=false` | `service_accounts:read` | `200 [View]`, by owner then name: an admin's every account, anyone else's their own, a service account's none. View: agno's account fields (`id, name, principal, user_id, token_prefix, scopes, created_at, expires_at, last_used_at, revoked_at, created_by`) plus `role` (`null`: minted before roles) and `clamped` (the owner's role narrows the account below its role). |
-| `POST /auth/service-accounts` `{name, role, allow_privileged?, expires_in_days?, never_expires?}` | `service_accounts:write`, people | `201` View plus `token`, shown once. `expires_in_days` 1 to 3650, default 90; not with `never_expires: true`. |
+| `POST /auth/service-accounts` `{name, role, allow_privileged?, expires_in_days?, never_expires?}` | `service_accounts:write`, people | `201` View plus `token`, shown once. `expires_in_days` 1 to 3650, default 90; not with `never_expires: true`. A caller disabled, removed or given another role since the request began, or signed out before the mint checks, gets `401 session_revoked` or `session_stale`. |
 | `PATCH /auth/service-accounts/{name}` `{role, allow_privileged?}` | `service_accounts:write`, people | `200` View. The caller's active account, or anyone's for an admin. |
 
 "people" means the handler also refuses a service account or a scheduled run

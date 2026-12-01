@@ -796,6 +796,81 @@ def _connection(engine: Engine, owner_id: UUID, name: str) -> UUID:
 
 
 # --------------------------------------------------------------------------
+# Minting against a revocation: the caller middleware resolved the person
+# before the revocation committed, and the mint runs after it (it waited for
+# the roles lock, or ran alongside)
+# --------------------------------------------------------------------------
+
+
+def _mint_as(principal: Principal, name: str, **body: Any) -> Any:
+    """``POST /auth/service-accounts`` as ``principal``, resolved earlier."""
+    from auth.sa_router import MintRequest, mint
+
+    request = MintRequest(name=name, role="member", allow_privileged=True, **body)
+    return mint(request, principal=principal)
+
+
+def test_a_mint_that_authenticated_before_a_disable_is_refused(
+    service: PrincipalService, agno_db: PostgresDb
+) -> None:
+    _active(service, "admin", "admin")
+    bob = _signed_in(service, _active(service, "bob"))
+    service.disable("bob")
+
+    assert _refusal(lambda: _mint_as(bob, "ci")) == (401, "session_revoked")
+    service.enable("bob")
+    assert service.service_account_owner("ci") is None
+
+
+def test_a_mint_that_authenticated_before_a_removal_is_refused(
+    service: PrincipalService, agno_db: PostgresDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also while the removal's role unassign, which runs after its commit,
+    has not landed: the account would be the next bob's."""
+    admin = _signed_in(service, _active(service, "admin", "admin"))
+    bob = _signed_in(service, _active(service, "bob"))
+    monkeypatch.setattr(role_store(), "unassign", lambda *args, **kwargs: None)
+    service.remove("bob", admin, dry_run=False)
+
+    assert _refusal(lambda: _mint_as(bob, "ci")) == (401, "session_revoked")
+    service.invite("bob", "member", hours=1, created_by=None)
+    assert service.service_account_owner("ci") is None
+
+
+def test_a_mint_that_authenticated_before_a_demotion_is_stale(
+    service: PrincipalService, agno_db: PostgresDb
+) -> None:
+    """The admin's checks (lifetime, reveal) would apply to a member."""
+    _active(service, "admin", "admin")
+    root = _signed_in(service, _active(service, "root", "admin"))
+    service.set_role("root", "member")
+
+    assert _refusal(lambda: _mint_as(root, "ci", never_expires=True)) == (
+        401,
+        "session_stale",
+    )
+
+
+@pytest.mark.parametrize("creation", ["invite", "operator", "bootstrap"])
+def test_a_new_user_inherits_no_account_left_under_the_name(
+    service: PrincipalService, agno_db: PostgresDb, creation: str
+) -> None:
+    """An account a removed user of that name left behind (a mint that raced
+    the removal) is revoked when the name is given to someone new."""
+    name = "admin" if creation == "bootstrap" else "bob"
+    _mint(agno_db, "ci", name, ["agents:run"])
+
+    if creation == "invite":
+        service.invite(name, "member", hours=1, created_by=None)
+    elif creation == "operator":
+        service.recover(name, "member", hours=1)
+    else:
+        service.ensure_bootstrap_admin(hash_token(generate_token()))
+
+    assert service.service_account_owner("ci") is None
+
+
+# --------------------------------------------------------------------------
 # Boot and operator recovery
 # --------------------------------------------------------------------------
 
