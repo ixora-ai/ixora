@@ -454,9 +454,12 @@ def _parse_tools_yaml(text: str, origin: str) -> dict[str, dict[str, Any]]:
     stored ``ibmi_tools`` string that is not a mapping reads as "no tools" and
     surfaces to the model as ``RUNTIME_TOOL_NOT_FOUND``.
     """
+    # Refuses YAML aliases: an agent's owner can write ibmi_tools directly.
+    from app.yaml_safe import load_no_aliases
+
     try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data = load_no_aliases(text)
+    except (yaml.YAMLError, RecursionError) as exc:  # too deeply nested
         logger.warning("ibmi: tool YAML %s does not parse: %s", origin, exc)
         return {}
     if not isinstance(data, dict):

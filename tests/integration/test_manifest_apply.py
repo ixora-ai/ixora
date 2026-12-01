@@ -556,3 +556,88 @@ def test_a_model_added_after_the_apply_runs_on_the_next_load(
     catalog.service.remove(catalog.admin, "openai:gpt-4.1-mini")
     removed = get_agent_by_id(agno_db, AGENT, registry=create_registry())
     assert removed.model.id == default_model_id().split(":", 1)[1]
+
+
+def test_aliased_tool_yaml_written_through_agnos_config_route_is_not_expanded(
+    client, agno_db, caplog
+) -> None:
+    """An agent no manifest manages takes its config from agno's routes, past
+    the manifest's and the builder's checks. Its stored ``ibmi_tools`` is read
+    with YAML aliases refused, so it reads as no tools (and says so in the
+    log); ``describe_tool`` reads the stored inventory, never the YAML."""
+    import logging
+
+    import yaml
+
+    from agents.tools.ibmi.backends.mapepire import find_yaml_tool
+    from agents.tools.ibmi.toolkit import IBMiToolkit
+    from agents.tools.ibmi_studio_shared import _build_dependencies
+    from registry import create_registry
+
+    # Each level lists the one below four times; nine levels of nine would be
+    # under a kilobyte and about 390 million values once written out.
+    levels = "".join(
+        f"      l{n}: &l{n} [{', '.join([f'*l{n - 1}'] * 4)}]\n" for n in range(1, 4)
+    )
+    aliased = (
+        "tools:\n"
+        "  rows:\n"
+        "    metadata:\n"
+        "      l0: &l0 [x, x, x, x]\n" + levels + "    description: Rows of one table\n"
+        "    statement: SELECT * FROM APPLIB.T\n"
+    )
+    created = client.post(
+        "/components",
+        json={
+            "name": "Studio-made",
+            "component_id": AGENT,
+            "component_type": "agent",
+            "config": {"name": "Studio-made", "instructions": "x"},
+            "stage": "published",
+        },
+    )
+    assert created.status_code == 201, created.text
+    config = {
+        "name": "Studio-made",
+        "instructions": "x",
+        "dependencies": {
+            "ibmi_toolsets": [],
+            "ibmi_extra_tools": ["rows"],
+            "ibmi_extra_inventory": [
+                {"name": "rows", "description": "Rows of one table", "parameters": []}
+            ],
+            "ibmi_tools": aliased,
+        },
+    }
+    stored = client.post(
+        f"/components/{AGENT}/configs", json={"config": config, "stage": "published"}
+    )
+    assert stored.status_code == 201, stored.text
+
+    agent = get_agent_by_id(agno_db, AGENT, registry=create_registry())
+    assert agent is not None
+    assert agent.dependencies["ibmi_tools"] == aliased
+
+    # Run time: run_tool and run_write_tool look the tool up in this string.
+    with caplog.at_level(logging.WARNING):
+        assert find_yaml_tool("rows", agent) is None
+    assert (
+        "ibmi: tool YAML agent.dependencies.ibmi_tools does not parse: anchors "
+        "and aliases (&name, *name) are not allowed"
+    ) in caplog.text
+
+    # The builder's edit_agent re-derives the scope from the stored string.
+    with pytest.raises(yaml.YAMLError, match="anchors and aliases"):
+        _build_dependencies(AGENT, [], ibmi_tools_yaml=agent.dependencies["ibmi_tools"])
+
+    # describe_tool answers from the stored inventory (JSON), not the YAML.
+    described = IBMiToolkit().describe_tool(
+        "rows", run_context=SimpleNamespace(session_state={}), agent=agent
+    )
+    assert described["ok"] is True, described
+    assert described["data"] == {
+        "name": "rows",
+        "description": "Rows of one table",
+        "parameters": [],
+        "toolsets": [],
+    }

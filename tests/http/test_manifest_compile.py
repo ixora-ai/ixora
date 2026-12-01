@@ -20,6 +20,7 @@ from pydantic import SecretStr, ValidationError
 from agents.config import DEFAULT_MODEL_ID
 from agents.tools.ibmi_studio_shared import _IBMI_TOOLS
 from app.manifest import Bundle, ManifestError, compile_bundle
+from app.manifest.bundle import MAX_FILE_BYTES
 from auth.principals import Principal
 from learning import LEARNING_MACHINE_NAME
 from tests.fixtures.manifests import (
@@ -960,6 +961,104 @@ def test_tool_file_problems_name_the_file() -> None:
     body["files"]["tools/release.yaml"] = "- a list"
     with pytest.raises(ManifestError, match="must be a mapping"):
         compile_(body)
+
+
+def _tool_file(metadata: str = "") -> str:
+    """One valid tool; ``metadata`` lines are appended under it."""
+    return yaml.dump({"tools": {"rows": _TOOL}}, sort_keys=False) + metadata
+
+
+# Each level lists the one below four times: 256 values from five lines. Nine
+# levels of nine is under a kilobyte and about 390 million values.
+_ALIASES = (
+    "    metadata:\n"
+    "      l0: &l0 [x, x, x, x]\n"
+    "      l1: &l1 [*l0, *l0, *l0, *l0]\n"
+    "      l2: &l2 [*l1, *l1, *l1, *l1]\n"
+    "      l3: [*l2, *l2, *l2, *l2]\n"
+)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        _ALIASES,
+        "    metadata: &m {a: 1}\n",  # an anchor alone
+        "    metadata:\n      base: &b {a: 1}\n      more: {<<: *b, c: 2}\n",
+    ],
+    ids=["nested-aliases", "anchor-alone", "merge-key"],
+)
+def test_yaml_anchors_and_aliases_are_refused(metadata: str) -> None:
+    body = {
+        "manifest": manifest(tools={"ibmi_files": ["t.yaml"]}),
+        "files": {"t.yaml": _tool_file(metadata)},
+    }
+    with pytest.raises(ManifestError) as exc:
+        compile_(body)
+    assert exc.value.detail.startswith("tools.ibmi_files[t.yaml]: invalid YAML: ")
+    assert "anchors and aliases (&name, *name) are not allowed" in exc.value.detail
+
+
+def test_deeply_nested_yaml_is_refused_not_crashed() -> None:
+    # 2,000 nested lists exceed Python's recursion limit while YAML composes.
+    nested = "    metadata: " + "[" * 2000 + "]" * 2000 + "\n"
+    body = {
+        "manifest": manifest(tools={"ibmi_files": ["t.yaml"]}),
+        "files": {"t.yaml": _tool_file(nested)},
+    }
+    with pytest.raises(ManifestError) as exc:
+        compile_(body)
+    assert exc.value.detail.startswith("tools.ibmi_files[t.yaml]: invalid YAML: ")
+
+
+def test_a_tool_file_over_the_size_cap_is_refused() -> None:
+    padded = _tool_file() + "#" * MAX_FILE_BYTES + "\n"
+    body = {
+        "manifest": manifest(tools={"ibmi_files": ["t.yaml"]}),
+        "files": {"t.yaml": padded},
+    }
+    with pytest.raises(ManifestError) as exc:
+        compile_(body)
+    assert exc.value.detail == (
+        "tools.ibmi_files[t.yaml]: 't.yaml' is larger than 256 KiB."
+    )
+
+
+def test_a_bundle_over_the_size_cap_is_refused() -> None:
+    body = {
+        "manifest": manifest(
+            instructions={"file": "instructions.md"},
+            tools={"ibmi_files": ["t.yaml"]},
+        ),
+        "files": {
+            "t.yaml": _tool_file(),
+            "instructions.md": "x" * (MAX_FILE_BYTES - 1),
+            **{f"unused-{n}.md": "x" * MAX_FILE_BYTES for n in range(3)},
+        },
+    }
+    with pytest.raises(ManifestError) as exc:
+        compile_(body)
+    assert exc.value.detail == "The bundle's files are larger than 1024 KiB in all."
+
+
+def test_a_tool_file_listed_twice_is_refused() -> None:
+    # Parsed once each: a long list naming one file cannot multiply the work.
+    body = {
+        "manifest": manifest(tools={"ibmi_files": ["t.yaml", "./t.yaml"]}),
+        "files": {"t.yaml": _tool_file()},
+    }
+    with pytest.raises(ManifestError) as exc:
+        compile_(body)
+    assert exc.value.detail == (
+        "tools.ibmi_files[./t.yaml]: the file is listed more than once."
+    )
+
+
+def test_the_stored_tool_yaml_has_no_aliases() -> None:
+    compiled = compile_(load_bundle(ORDER_HOLDS_DIR))
+    stored = compiled.config["dependencies"]["ibmi_tools"]
+    events = list(yaml.parse(stored, Loader=yaml.SafeLoader))
+    assert not [e for e in events if isinstance(e, yaml.AliasEvent)]
 
 
 def test_a_tool_defined_twice_is_refused() -> None:

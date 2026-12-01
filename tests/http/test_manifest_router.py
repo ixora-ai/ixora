@@ -922,6 +922,37 @@ def test_invalid_bundles(client) -> None:
     )
 
 
+def test_a_diff_refuses_yaml_aliases_before_expanding_them(client) -> None:
+    """Aliased YAML loads small and expands when the definition is serialized:
+    nine levels of nine is under a kilobyte and about 390 million values."""
+    levels = "".join(
+        f"      l{n}: &l{n} [{', '.join([f'*l{n - 1}'] * 4)}]\n" for n in range(1, 4)
+    )
+    tool_file = (
+        "tools:\n"
+        "  rows:\n"
+        "    description: Rows of one table\n"
+        "    statement: SELECT * FROM APPLIB.T\n"
+        "    metadata:\n"
+        "      l0: &l0 [x, x, x, x]\n" + levels
+    )
+    body = {
+        "manifest": {
+            "kind": "Agent",
+            "id": "t-agent",
+            "name": "T Agent",
+            "tools": {"ibmi_files": ["t.yaml"]},
+        },
+        "files": {"t.yaml": tool_file},
+    }
+    resp = client.post("/manifests:diff", json=body)
+    assert resp.status_code == 400
+    assert resp.json()["error_id"] == "manifest_invalid"
+    assert (
+        "anchors and aliases (&name, *name) are not allowed" in (resp.json()["detail"])
+    )
+
+
 @pytest.mark.parametrize("agent_id", ["superagent", "os-manager-internal"])
 def test_an_id_agno_reserves_is_refused(client, db, agent_id: str) -> None:
     """agno 3.2 reserves its manager ids even with the managers off: a

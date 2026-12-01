@@ -18,6 +18,7 @@ import jsonschema  # type: ignore[import-untyped]
 import yaml
 
 from agents.config import USER_TOOLS_DIR
+from app.yaml_safe import load_no_aliases
 from learning import LEARNING_MACHINE_NAME
 
 logger = logging.getLogger(__name__)
@@ -289,8 +290,8 @@ def _canonicalize_tools_yaml(tools_yaml: str) -> tuple[str | None, list[str]]:
     to validate before storing the YAML in ``config.dependencies.ibmi_tools``.
     """
     try:
-        data = yaml.safe_load(tools_yaml)
-    except yaml.YAMLError as exc:
+        data = load_no_aliases(tools_yaml)
+    except (yaml.YAMLError, RecursionError) as exc:  # too deeply nested
         return None, [f"Invalid YAML: {exc}"]
     if not isinstance(data, dict):
         return None, ["YAML must be a mapping"]
@@ -389,7 +390,7 @@ def _build_dependencies(
     string. With no custom tools, only the curated toolsets are scoped.
     """
     if ibmi_tools_yaml:
-        data = yaml.safe_load(ibmi_tools_yaml) or {}
+        data = load_no_aliases(ibmi_tools_yaml) or {}
         extra_tools, extra_inventory = _derive_scope_from_yaml(data)
         return {
             "ibmi_toolsets": list(toolsets),

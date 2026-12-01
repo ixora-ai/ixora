@@ -1032,3 +1032,12 @@ async def test_explore_stamps_the_connection_it_explored_as(pool: _FakePool) -> 
         "ohinspect@acmedev",
         "explore",
     )
+
+
+def test_a_stored_tool_yaml_nested_too_deeply_reads_as_no_tools(caplog) -> None:
+    # dispatch never raises: the reader logs and finds no tools.
+    caller = SimpleNamespace(
+        dependencies={"ibmi_tools": "tools: " + "[" * 2000 + "]" * 2000}
+    )
+    assert mp_mod.find_yaml_tool("rows", caller) is None
+    assert "ibmi: tool YAML agent.dependencies.ibmi_tools does not parse" in caplog.text
