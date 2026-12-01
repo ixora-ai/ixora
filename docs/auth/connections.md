@@ -228,6 +228,7 @@ Transport:
 - Always `wss://host:port/db/`, with IPv6 literals bracketed.
 - With a pin set, CA and hostname verification are off. The certificate's SHA-256 is compared with the pin after the TLS handshake and before the WebSocket upgrade, which carries the Basic-auth credentials. A mismatch sends no password.
 - Connections are direct. `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are ignored, for jobs and for the probe. The API must reach the Mapepire port (default `8076`) on each IBM i.
+- The daemon sends one reply per request. A frame that no request is waiting for, or that does not parse, closes the job. When no request is in flight and no late reply is owed, the frame is not parsed. The exception is the one late reply to a request that timed out or was cancelled, which is dropped.
 
 ## Exploration
 

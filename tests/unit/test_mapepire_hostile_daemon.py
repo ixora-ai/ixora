@@ -25,6 +25,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.protocol import State
 
 import connections.signon as signon
+import mapepire.connection as connection_mod
 from connections.service import ConnectionsService, SignOnFailed
 from mapepire import (
     DaemonServer,
@@ -74,6 +75,8 @@ class Daemon:
                 msg = json.loads(raw)
                 self.requests.append(msg)
                 if msg["type"] == "exit":
+                    # As mapepire-server's Exit: a reply, then the close.
+                    await ws.send(json.dumps({"id": msg["id"], "success": True}))
                     await ws.close()
                     return
                 if msg["type"] == "connect":
@@ -285,3 +288,149 @@ async def test_sign_on_whose_row_is_not_the_sign_on_row_fails(data: list[Any]) -
             await _sign_on_from_a_request_thread(_server(daemon))
         await _settle()
         assert daemon.open_sockets == 0
+
+
+# ---------------------------------------------------------------------
+# F26  a frame no request asked for
+# ---------------------------------------------------------------------
+
+STRAY = json.dumps({"id": "999", "success": True, "data": [{"A": "x" * 1024}]})
+
+
+@pytest.fixture
+def parsed(monkeypatch: pytest.MonkeyPatch) -> list[bytes | str]:
+    """Every frame the client parses."""
+    frames: list[bytes | str] = []
+    real = connection_mod._loads
+
+    def spy(raw: bytes | str) -> Any:
+        frames.append(raw)
+        return real(raw)
+
+    monkeypatch.setattr(connection_mod, "_loads", spy)
+    return frames
+
+
+async def test_a_frame_to_an_idle_job_closes_it_unread(parsed: list[Any]) -> None:
+    async with _serve(push=[STRAY]) as daemon:
+        conn = await MapepireConnection(_server(daemon)).connect()
+        await _settle()
+        assert conn.closed
+        assert daemon.open_sockets == 0
+        assert len(parsed) == 1  # the connect reply only
+        with pytest.raises(MapepireConnectionError):
+            await conn.sql("SELECT 1")
+        await conn.close()
+
+
+async def test_a_frame_to_an_idle_pooled_job_closes_it(parsed: list[Any]) -> None:
+    async def then_stray(ws: ServerConnection, msg: dict[str, Any]) -> None:
+        await _rows(ws, msg)
+        await asyncio.sleep(0.05)
+        await ws.send(STRAY)
+
+    async with _serve(then_stray) as daemon:
+        pool = MapepirePool(_server(daemon), max_size=1, min_idle=1)
+        assert (await pool.execute("SELECT 1")).data == [SIGN_ON_ROW]
+        await _settle()
+        assert daemon.open_sockets == 0  # the idle job's socket is gone
+        assert len(parsed) == 2  # connect and sql replies; the stray unread
+        # The next call opens a new job.
+        assert (await pool.execute("SELECT 1")).data == [SIGN_ON_ROW]
+        await pool.close()
+        assert sum(1 for r in daemon.requests if r["type"] == "connect") == 2
+
+
+@pytest.mark.parametrize(
+    "stray", [STRAY, "not json", "[1]"], ids=["id", "text", "list"]
+)
+async def test_a_frame_for_no_request_fails_the_call_in_flight(
+    parsed: list[Any], stray: str
+) -> None:
+    """The client parses the frame to read its id, and the job ends there:
+    the reply that follows is never parsed."""
+
+    async def stray_first(ws: ServerConnection, msg: dict[str, Any]) -> None:
+        await ws.send(stray)
+        await _rows(ws, msg)
+
+    async with _serve(stray_first) as daemon:
+        conn = await MapepireConnection(_server(daemon)).connect()
+        with pytest.raises(MapepireProtocolError, match="no request asked for"):
+            await asyncio.wait_for(conn.sql("SELECT 1"), 5)
+        assert conn.closed
+        await _settle()
+        assert daemon.open_sockets == 0
+        assert len(parsed) == 2  # the connect reply and the stray frame
+        await conn.close()
+
+
+async def _until(done: Callable[[], bool]) -> None:
+    for _ in range(200):
+        if done():
+            return
+        await asyncio.sleep(0.01)
+
+
+async def test_a_request_that_stopped_waiting_gets_one_late_reply(
+    parsed: list[Any],
+) -> None:
+    """A reply after the caller's deadline is dropped and the job kept, as
+    before; a second frame with the same id closes it."""
+    timed_out, again = asyncio.Event(), asyncio.Event()
+
+    async def late_twice(ws: ServerConnection, msg: dict[str, Any]) -> None:
+        await timed_out.wait()
+        await _rows(ws, msg)
+        await again.wait()
+        await _rows(ws, msg)
+
+    async with _serve(late_twice) as daemon:
+        conn = await MapepireConnection(_server(daemon), request_timeout=0.1).connect()
+        with pytest.raises(MapepireTimeoutError):
+            await conn.sql("SELECT 1")
+        timed_out.set()
+        await _until(lambda: len(parsed) == 2)  # the connect and late replies
+        assert len(parsed) == 2
+        assert not conn.closed
+        again.set()
+        await _until(lambda: conn.closed)
+        assert conn.closed
+        await conn.close()
+
+
+async def test_a_normal_close_reads_no_frame(parsed: list[Any]) -> None:
+    """The daemon answers ``exit`` before it closes; closing does not parse
+    that reply or count it as a protocol break."""
+    async with _serve() as daemon:
+        async with MapepireConnection(_server(daemon)) as conn:
+            await conn.ping()
+        assert len(parsed) == 2  # the connect and ping replies
+        assert [r["type"] for r in daemon.requests] == ["connect", "ping", "exit"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    ['["\\ud800"]', "[" + "[" * 250 + "]" * 250 + "]"],
+    ids=["lone-surrogate", "too-deep"],
+)
+async def test_a_reply_the_parser_refuses_closes_the_job(data: str) -> None:
+    """mapepire-server never sends such a reply: Gson escapes no surrogate,
+    its UTF-8 encoding turns a lone one into ``?``, and rows nest two levels.
+    Parsing it a second time with ``json`` cost a hostile daemon's frame about
+    0.8 s of the event loop."""
+
+    async def refused(ws: ServerConnection, msg: dict[str, Any]) -> None:
+        await ws.send(
+            '{"id":"%s","success":true,"has_results":true,"is_done":true,'
+            '"data":%s}' % (msg["id"], data)
+        )
+
+    async with _serve(refused) as daemon:
+        conn = await MapepireConnection(_server(daemon)).connect()
+        with pytest.raises(MapepireProtocolError):
+            await asyncio.wait_for(conn.sql("SELECT 1"), 5)
+        assert conn.closed
+        await _settle()
+        assert daemon.open_sockets == 0
+        await conn.close()

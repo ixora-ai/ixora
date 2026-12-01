@@ -394,8 +394,6 @@ async def test_no_leaks_over_many_calls_with_failures(fake: FakeMapepire) -> Non
     [
         b'{"id":"1","n":1234567890123456789012345678901234567890,"f":0.1}',
         b'{"id":"1","s":"caf\\u00e9 \xc3\xa9","x":NaN,"d":-0.0}',
-        # pydantic-core refuses a lone surrogate escape; json accepts it.
-        b'{"id":"1","s":"\\ud800"}',
     ],
 )
 def test_frames_parse_as_json_parses_them(frame: bytes) -> None:

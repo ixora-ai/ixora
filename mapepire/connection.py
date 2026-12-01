@@ -17,8 +17,10 @@ Failure model (every public method raises one of these, never a raw
   socket closed mid-request, a certificate that does not match the pin). The
   connection is unusable afterwards.
 - :class:`MapepireProtocolError` (a :class:`MapepireConnectionError`) — the
-  daemon broke the protocol, so the job was closed. A member may store a
-  connection to a host they run, so no daemon reply is trusted to end a call.
+  daemon broke the protocol (a reply that does not parse, a frame no request
+  is waiting for, a result that does not progress), so the job was closed. A
+  member may store a connection to a host they run, so no daemon reply is
+  trusted to end a call.
 - :class:`MapepireTimeoutError` — no response within the deadline. The server
   may still be running the statement, so the pool discards the connection.
 - :class:`MapepireQueryError` — the server answered ``success: false``
@@ -33,7 +35,6 @@ import functools
 import hashlib
 import hmac
 import itertools
-import json
 import logging
 import math
 import secrets
@@ -225,14 +226,17 @@ def _unverified_context() -> ssl.SSLContext:
 
 
 def _loads(raw: bytes | str) -> Any:
-    """Parse one frame: pydantic-core's parser (1.3-1.7x ``json`` on result
-    pages), else ``json`` for what it refuses that ``json`` accepts (a lone
-    surrogate escape). Only keys (column names) go into pydantic-core's
-    process-wide string cache: row values from IBM i are not kept there."""
-    try:
-        return from_json(raw, cache_strings="keys")
-    except ValueError:
-        return json.loads(raw)
+    """Parse one frame with pydantic-core's parser (1.3-1.7x ``json`` on
+    result pages). Only keys (column names) go into its process-wide string
+    cache: row values from IBM i are not kept there.
+
+    What it refuses (a lone surrogate escape, nesting deeper than 200) raises
+    ``ValueError``, and the job ends: mapepire-server never sends either (Gson
+    escapes no surrogate, and its UTF-8 encoding turns a lone one into ``?``),
+    and parsing it again with ``json`` would let a daemon hold the event loop
+    for twice the parse.
+    """
+    return from_json(raw, cache_strings="keys")
 
 
 def certificate_fingerprint(der: bytes) -> str:
@@ -327,6 +331,9 @@ class MapepireConnection:
         self._ws: ClientConnection | None = None
         self._reader: asyncio.Task[None] | None = None
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        # Requests that stopped waiting (timeout, cancellation): the daemon
+        # may still send each one reply.
+        self._abandoned: set[str] = set()
         self._ids = itertools.count(1)
         self._closed = False
         self.job: str | None = None
@@ -485,18 +492,17 @@ class MapepireConnection:
                 # Bytes: the parser reads UTF-8 itself, so a page is not
                 # decoded to str first.
                 raw = await ws.recv(decode=False)
-                try:
-                    msg = _loads(raw)
-                except ValueError:
-                    logger.warning("mapepire: dropping non-JSON frame")
-                    continue
-                fut = self._pending.pop(str(msg.get("id")), None)
-                if fut is None:
-                    # A late reply to a request that already timed out.
-                    logger.debug("mapepire: unmatched response id=%s", msg.get("id"))
-                    continue
-                if not fut.done():
-                    fut.set_result(msg)
+                if self._closed:
+                    continue  # closing: the ``exit`` reply goes unread
+                if not self._deliver(raw):
+                    logger.warning(
+                        "mapepire: %s:%s sent a frame no request asked for; "
+                        "closing the job",
+                        self._server.host,
+                        self._server.port,
+                    )
+                    self._fail_pending(self._broken("a frame no request asked for"))
+                    return
         except ConnectionClosedOK:
             self._fail_pending(MapepireConnectionError("connection closed by server"))
         except ConnectionClosed as exc:
@@ -507,14 +513,51 @@ class MapepireConnection:
             self._fail_pending(MapepireConnectionError(f"reader failed: {exc}"))
         finally:
             self._closed = True
+            # No one reads this socket again, so drop it: a closed job the
+            # pool forgets holds no socket, and the daemon cannot fill its
+            # receive buffer.
+            if ws.state is not State.CLOSED:
+                ws.transport.abort()
+
+    def _deliver(self, raw: bytes) -> bool:
+        """Hand a frame to the request waiting for it, or drop the one late
+        reply of a request that stopped waiting.
+
+        ``False`` for a frame no request asked for, or one that does not
+        parse. The daemon sends exactly one reply per request
+        (mapepire-server ``ClientRequest.run``), so such a frame ends the job.
+        With no request waiting and no late reply owed, it is not even parsed.
+        """
+        if not self._pending and not self._abandoned:
+            return False
+        try:
+            msg = _loads(raw)
+        except ValueError:
+            return False
+        if not isinstance(msg, dict):
+            return False
+        key = str(msg.get("id"))
+        fut = self._pending.pop(key, None)
+        if fut is not None:
+            if not fut.done():
+                fut.set_result(msg)
+            return True
+        if key in self._abandoned:
+            self._abandoned.discard(key)
+            logger.debug("mapepire: dropped the late reply to request %s", key)
+            return True
+        return False
+
+    def _broken(self, what: str) -> MapepireProtocolError:
+        return MapepireProtocolError(
+            f"Mapepire at {self._server.host}:{self._server.port} broke the "
+            f"protocol ({what}); the job is closed"
+        )
 
     async def _protocol_error(self, what: str) -> NoReturn:
         """Close the job of a daemon that broke the protocol, and say so."""
         await self.close()
-        raise MapepireProtocolError(
-            f"Mapepire at {self._server.host}:{self._server.port} broke the "
-            f"protocol ({what}); the job is closed"
-        )
+        raise self._broken(what)
 
     def _fail_pending(self, exc: MapepireError) -> None:
         for fut in self._pending.values():
@@ -549,10 +592,11 @@ class MapepireConnection:
                 f"{req.kind} request {req.id} timed out after {deadline}s"
             ) from None
         finally:
-            # Unconditional: on success the reader already popped it; on
-            # timeout, transport failure, or cancellation the entry must not
-            # outlive the request (a late reply is then simply unmatched).
-            self._pending.pop(req.id, None)
+            # On success the reader already popped it. On timeout, transport
+            # failure, or cancellation the entry must not outlive the
+            # request, and the daemon may still send its one reply.
+            if self._pending.pop(req.id, None) is not None:
+                self._abandoned.add(req.id)
             self.last_used = time.monotonic()
         if not msg.get("success", False):
             raise MapepireQueryError(
