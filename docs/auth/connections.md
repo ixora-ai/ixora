@@ -64,7 +64,7 @@ Naming and defaults:
 Sign-on failures:
 
 - A certificate that does not match the pin is 400 `certificate_mismatch`, with `expected` and `actual` in the body.
-- Any other Mapepire error (unreachable daemon, rejected credentials, a statement the release cannot run) is 400 `signon_failed` with the daemon's message, never the password.
+- Any other Mapepire error (unreachable daemon, rejected credentials, a statement the release cannot run, a sign-on that takes longer than 30 seconds) is 400 `signon_failed` with the daemon's message, never the password.
 
 Probe failures return 400 `signon_failed` with one generic message: the host is unreachable or does not speak TLS on that port. The probe does not say why, because any principal holding `connections:write` may probe any host, and the answer must not map the API's network.
 

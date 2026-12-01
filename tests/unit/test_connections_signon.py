@@ -71,10 +71,10 @@ class _FakeConnection:
     ) -> None:
         self.opened.append((server, jdbc_options))
 
-    async def __aenter__(self) -> _FakeConnection:
+    async def connect(self) -> _FakeConnection:
         return self
 
-    async def __aexit__(self, *_: Any) -> None:
+    async def close(self) -> None:
         return None
 
     async def query_all(self, sql: str, *, max_rows: int) -> QueryResult:

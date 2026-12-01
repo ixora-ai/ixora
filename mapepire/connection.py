@@ -16,6 +16,9 @@ Failure model (every public method raises one of these, never a raw
 - :class:`MapepireConnectionError` — the transport failed (handshake, TCP,
   socket closed mid-request, a certificate that does not match the pin). The
   connection is unusable afterwards.
+- :class:`MapepireProtocolError` (a :class:`MapepireConnectionError`) — the
+  daemon broke the protocol, so the job was closed. A member may store a
+  connection to a host they run, so no daemon reply is trusted to end a call.
 - :class:`MapepireTimeoutError` — no response within the deadline. The server
   may still be running the statement, so the pool discards the connection.
 - :class:`MapepireQueryError` — the server answered ``success: false``
@@ -32,10 +35,11 @@ import hmac
 import itertools
 import json
 import logging
+import math
 import secrets
 import ssl
 import time
-from typing import Any
+from typing import Any, NoReturn
 
 import websockets
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
@@ -43,6 +47,7 @@ from pydantic_core import from_json
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
+from websockets.protocol import State
 
 from .protocol import (
     ClRequest,
@@ -105,6 +110,11 @@ class MapepireCertificateError(MapepireConnectionError):
             f"TLS certificate of {host}:{port} does not match the pinned "
             f"{expected}: it presented {actual or 'no certificate'}"
         )
+
+
+class MapepireProtocolError(MapepireConnectionError):
+    """The daemon broke the protocol (for example, a result that does not
+    progress); the job was closed."""
 
 
 class MapepireTimeoutError(MapepireError):
@@ -427,25 +437,34 @@ class MapepireConnection:
         return self
 
     async def close(self) -> None:
-        """Best-effort ``exit`` then close the socket and stop the reader."""
+        """Best-effort ``exit`` then close the socket and stop the reader.
+
+        Cancelled midway (a caller's deadline), it still drops the socket and
+        stops the reader: nothing else would.
+        """
         ws, self._ws = self._ws, None
         self._closed = True
-        if ws is not None:
-            try:
-                await asyncio.wait_for(
-                    ws.send(ExitRequest(id=self._next_id()).model_dump_json()), 2.0
-                )
-            except Exception:  # noqa: BLE001 — closing; nothing to recover
-                pass
-            try:
-                await ws.close()
-            except Exception:  # noqa: BLE001
-                pass
-        if self._reader is not None:
-            self._reader.cancel()
-            await asyncio.gather(self._reader, return_exceptions=True)
-            self._reader = None
-        self._fail_pending(MapepireConnectionError("connection closed"))
+        try:
+            if ws is not None:
+                try:
+                    await asyncio.wait_for(
+                        ws.send(ExitRequest(id=self._next_id()).model_dump_json()),
+                        2.0,
+                    )
+                except Exception:  # noqa: BLE001 — closing; nothing to recover
+                    pass
+                try:
+                    await ws.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        finally:
+            if ws is not None and ws.state is not State.CLOSED:
+                ws.transport.abort()
+            if self._reader is not None:
+                self._reader.cancel()
+                await asyncio.gather(self._reader, return_exceptions=True)
+                self._reader = None
+            self._fail_pending(MapepireConnectionError("connection closed"))
 
     # ------------------------------------------------------------------
     # Transport
@@ -483,6 +502,14 @@ class MapepireConnection:
             self._fail_pending(MapepireConnectionError(f"reader failed: {exc}"))
         finally:
             self._closed = True
+
+    async def _protocol_error(self, what: str) -> NoReturn:
+        """Close the job of a daemon that broke the protocol, and say so."""
+        await self.close()
+        raise MapepireProtocolError(
+            f"Mapepire at {self._server.host}:{self._server.port} broke the "
+            f"protocol ({what}); the job is closed"
+        )
 
     def _fail_pending(self, exc: MapepireError) -> None:
         for fut in self._pending.values():
@@ -589,8 +616,15 @@ class MapepireConnection:
         the cursor is *not* closed: the pool discards the connection and the
         daemon ends the job with it. ``timeout`` applies to each page (``None``
         = the connection's ``request_timeout``).
+
+        The daemon stops a page short of the rows asked for only at the end of
+        the cursor, so a result takes at most ``ceil(max_rows / page_size)``
+        pages (one more is allowed as slack), and the call ends within that
+        many timeouts. A page with no rows that is not the last, or one page
+        past that budget, raises :class:`MapepireProtocolError`.
         """
         first_page = min(page_size, max_rows)
+        page_budget = math.ceil(max_rows / page_size) + 1
         if parameters:
             result = await self.execute(
                 sql, parameters, rows=first_page, timeout=timeout
@@ -599,15 +633,23 @@ class MapepireConnection:
             result = await self.sql(sql, rows=first_page, timeout=timeout)
         rows: list[Any] = list(result.data)
         done = self._is_done(result)
+        last, pages = result, 1
         try:
             while not done and len(rows) < max_rows:
-                more = await self.fetch_more(
+                if not last.data:
+                    await self._protocol_error(
+                        "a page with no rows that is not the last"
+                    )
+                if pages >= page_budget:
+                    await self._protocol_error(f"more pages than {max_rows} rows take")
+                last = await self.fetch_more(
                     result.id,
                     rows=min(page_size, max_rows - len(rows)),
                     timeout=timeout,
                 )
-                rows.extend(more.data)
-                done = self._is_done(more)
+                pages += 1
+                rows.extend(last.data)
+                done = self._is_done(last)
         except MapepireQueryError:
             # The job is still healthy; release the server-side cursor.
             await self._close_cursor_quietly(result.id)

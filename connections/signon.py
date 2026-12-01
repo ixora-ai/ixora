@@ -7,10 +7,17 @@ effectively (its own or through a group). Verified on IBM i 7.4.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
-from mapepire import DaemonServer, MapepireConnection
+from mapepire import DaemonServer, MapepireConnection, MapepireTimeoutError
+
+# Seconds a whole sign-on (socket, ``connect``, the statement) may take, well
+# under the CLI's 60 s request timeout. Each step has its own deadline, but a
+# daemon that answers each one just in time would otherwise hold the request's
+# worker thread for their sum.
+SIGN_ON_TIMEOUT = 30.0
 
 # The special authorities sign-on reports, and the ones a manifest may require.
 SpecialAuthority = Literal[
@@ -78,8 +85,19 @@ async def sign_on(server: DaemonServer, jdbc_options: dict[str, str]) -> SignOn:
 
     Raises the :mod:`mapepire` errors as they come: a certificate that does not
     match the pin, credentials the daemon rejects, a daemon that cannot be
-    reached, or a statement the release cannot run.
+    reached, a statement the release cannot run, or a sign-on that takes
+    longer than :data:`SIGN_ON_TIMEOUT` (:class:`~mapepire.MapepireTimeoutError`).
     """
-    async with MapepireConnection(server, jdbc_options=jdbc_options) as conn:
-        result = await conn.query_all(SIGN_ON_SQL, max_rows=1)
+    conn = MapepireConnection(server, jdbc_options=jdbc_options)
+    try:
+        async with asyncio.timeout(SIGN_ON_TIMEOUT):
+            await conn.connect()
+            result = await conn.query_all(SIGN_ON_SQL, max_rows=1)
+    except TimeoutError:
+        raise MapepireTimeoutError(
+            f"sign-on to {server.host}:{server.port} took longer than "
+            f"{SIGN_ON_TIMEOUT:g}s"
+        ) from None
+    finally:
+        await conn.close()  # outside the deadline, so it is never cut short
     return parse_sign_on(result.data[0])
