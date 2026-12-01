@@ -54,7 +54,7 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> Stored:
     return _use
 
 
-@pytest.mark.parametrize("name", ["PARALLEL_API_KEY", "WATSONX_APIKEY", "A1"])
+@pytest.mark.parametrize("name", ["PARALLEL_API_KEY", "WATSONX_API_KEY", "A_KEY"])
 def test_valid_names(name: str) -> None:
     env.validate_env_name(name)
 
@@ -95,6 +95,9 @@ def test_custom_provider_keys_are_provider_settings() -> None:
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
         "REQUESTS_CA_BUNDLE",
+        # Named like a credential, but with it agno's Ollama models call
+        # ollama.com instead of the operator's OLLAMA_HOST.
+        "OLLAMA_API_KEY",
     ],
 )
 def test_network_variables_are_refused(name: str) -> None:
@@ -105,6 +108,63 @@ def test_network_variables_are_refused(name: str) -> None:
         f"{name} changes where the API sends requests and cannot be an instance "
         "secret. Set it in the instance environment."
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # libpq fills unset connection options from PG* variables: a database
+        # redirect (the host name is kept), no TLS, or extra server options.
+        "PGHOSTADDR",
+        "PGSSLMODE",
+        "PGOPTIONS",
+        "PGREQUIREAUTH",
+        "PGSERVICEFILE",
+        # ssl.create_default_context appends TLS secrets to this file.
+        "SSLKEYLOGFILE",
+        # Read by the model SDKs and libraries the API loads, but on no list.
+        "GEMINI_NEXT_GEN_API_BASE_URL",
+        "GOOGLE_VERTEX_BASE_URL",
+        "GOOGLE_GENAI_REPLAYS_DIRECTORY",
+        "ANTHROPIC_LOG",
+        "AUTHLIB_INSECURE_TRANSPORT",
+        "OPENSSL_CONF",
+        "CURL_CA_BUNDLE",
+        "WSS_PROXY",
+        "LOCALDOMAIN",
+        "RES_OPTIONS",
+        "HOME",
+        "PATH",
+        "TMPDIR",
+        # Settings of agno's own model classes; the operator's to set.
+        "OLLAMA_HOST",
+        "IBM_WATSONX_URL",
+        "IBM_WATSONX_PROJECT_ID",
+    ],
+)
+def test_names_not_shaped_like_a_credential_are_refused(name: str) -> None:
+    with pytest.raises(ValueError) as refused:
+        env.validate_env_name(name)
+
+    assert str(refused.value) == (
+        f"{name} is not named like a credential and cannot be an instance secret: "
+        "the name must end in _KEY, _TOKEN, _SECRET or _PASSWORD. Set other "
+        "variables in the instance environment."
+    )
+
+
+def test_an_ollama_key_moves_agnos_ollama_models_off_the_operators_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Why OLLAMA_API_KEY is refused: ixora builds ollama: models with no host.
+    from agno.models.ollama import Ollama
+
+    monkeypatch.setenv("OLLAMA_HOST", "http://ollama.internal:11434")
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    assert Ollama(id="llama3.1")._get_client_params().get("host") is None
+
+    monkeypatch.setenv("OLLAMA_API_KEY", "planted")
+    assert Ollama(id="llama3.1")._get_client_params()["host"] == "https://ollama.com"
 
 
 @pytest.mark.parametrize(
@@ -125,6 +185,9 @@ def test_invalid_names(name: str) -> None:
         "JWT_VERIFICATION_KEY",
         "JWT_JWKS_FILE",
         "OS_SECURITY_KEY",
+        # agno's MCP sign-in (AgentOSBuiltinAuth.from_env).
+        "AGENTOS_MCP_SIGNING_KEY",
+        "MCP_CONNECT_SECRET",
     ],
 )
 def test_names_that_configure_ixora_are_reserved(name: str) -> None:
@@ -157,7 +220,22 @@ def test_every_setting_ixora_reads_is_reserved(name: str) -> None:
         env.validate_env_name(name)
 
 
-@pytest.mark.parametrize("name", ["SLACK_TOKEN", "PARALLEL_API_KEY", "EXA_API_KEY"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "SLACK_TOKEN",
+        "PARALLEL_API_KEY",
+        "EXA_API_KEY",
+        "SLACK_SIGNING_SECRET",
+        "JIRA_PASSWORD",
+        # agno's own model classes read this one (an `ibm:` model).
+        "IBM_WATSONX_API_KEY",
+        # Near the refused names, but named like a credential.
+        "SSL_MATE_API_KEY",
+        "PGP_PRIVATE_KEY",
+        "PROXY_TOKEN",
+    ],
+)
 def test_credentials_and_integration_keys_are_allowed(name: str) -> None:
     env.validate_env_name(name)
 
@@ -211,6 +289,40 @@ def test_reserved_and_undecryptable_secrets_are_skipped(
     assert "IXORA_AUTH" not in env.os.environ
     assert "ANTHROPIC_API_KEY" not in env.os.environ
     assert "BROKEN_KEY" not in env.os.environ
+
+
+def test_a_stored_database_redirect_or_key_log_is_not_exported(
+    stored: Stored, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Rows stored before the names were refused: the boot re-checks each name.
+    for name in ("PGHOSTADDR", "PGSSLMODE", "SSLKEYLOGFILE", "GOOD_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    stored(
+        {
+            "PGHOSTADDR": "203.0.113.7",
+            "PGSSLMODE": "disable",
+            "SSLKEYLOGFILE": "/data/ixora-vault.key",
+            "GOOD_KEY": "ok",
+        }
+    )
+
+    assert env.inject_instance_secrets() == ["GOOD_KEY"]
+    assert "PGHOSTADDR" not in env.os.environ
+    assert "PGSSLMODE" not in env.os.environ
+    assert "SSLKEYLOGFILE" not in env.os.environ
+
+
+def test_a_value_the_environment_cannot_hold_does_not_stop_the_boot(
+    stored: Stored, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    for name in ("NUL_KEY", "GOOD_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    stored({"NUL_KEY": "sk-\x00tail", "GOOD_KEY": "ok"})
+
+    assert env.inject_instance_secrets() == ["GOOD_KEY"]
+    assert "NUL_KEY" not in env.os.environ
+    assert "Instance secret NUL_KEY not exported: embedded null byte" in caplog.text
+    assert "sk-" not in caplog.text
 
 
 def test_the_tables_are_brought_up_to_date_before_the_vault_opens(

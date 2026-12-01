@@ -133,7 +133,10 @@ def test_put_list_delete_never_return_values(
     assert fake.actors == [("admin", None)] * 3
 
 
-@pytest.mark.parametrize("name", ["lowercase", "IXORA_AUTH", "DB_PASS"])
+@pytest.mark.parametrize(
+    "name",
+    ["lowercase", "IXORA_AUTH", "DB_PASS", "PGHOSTADDR", "PGSSLMODE", "SSLKEYLOGFILE"],
+)
 def test_put_refuses_invalid_and_reserved_names(client: TestClient, name: str) -> None:
     response = client.put(f"/secrets/{name}", json={"value": "x"})
     assert response.status_code == 422
@@ -162,6 +165,20 @@ def test_put_refuses_an_empty_value(client: TestClient) -> None:
     assert (
         client.put("/secrets/PARALLEL_API_KEY", json={"value": ""}).status_code == 422
     )
+
+
+def test_put_refuses_a_value_the_environment_cannot_hold(
+    client: TestClient, fake: _FakeVault
+) -> None:
+    # The boot exports the value with os.environ, which refuses a NUL byte.
+    response = client.put("/secrets/PARALLEL_API_KEY", json={"value": "sk-\u0000x"})
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "The value must not contain a NUL character (\\u0000).",
+        "error_id": "invalid_secret_value",
+    }
+    assert fake.secrets == {}
 
 
 def test_status_and_rotate(client: TestClient, fake: _FakeVault) -> None:

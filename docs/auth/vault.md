@@ -68,10 +68,12 @@ An instance secret is an environment variable stored in the vault. Admins set it
 - Changes apply at the next restart.
 - Names must match `^[A-Z][A-Z0-9_]{1,63}$`. A refused name returns `422 invalid_secret_name`. These names are refused:
   - the prefixes `IXORA_`, `DB_` and `DATABASE_`;
-  - `JWT_VERIFICATION_KEY`, `JWT_JWKS_FILE` and `OS_SECURITY_KEY`;
+  - `JWT_VERIFICATION_KEY`, `JWT_JWKS_FILE`, `OS_SECURITY_KEY`, `AGENTOS_MCP_SIGNING_KEY` and `MCP_CONNECT_SECRET`;
   - model-provider settings (the SDK key and URL variables, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, and each custom provider's key variable). Add the provider with `ixora models providers add` instead;
-  - `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and `REQUESTS_CA_BUNDLE`. Set these in the instance environment.
-- At boot, a stored secret whose name is now refused is skipped with a warning. One that fails to decrypt is skipped with an error log line, and the boot continues. With no key file, nothing is exported, and the key-file check reports the problem later.
+  - `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE` and `OLLAMA_API_KEY` (with a key, agno's `ollama:` models call ollama.com instead of `OLLAMA_HOST`). Set these in the instance environment;
+  - every other name that does not end in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`. An instance secret is a credential. Libraries the API loads read other variables on their own: `PGHOSTADDR` would move the database connection, and `SSLKEYLOGFILE` would write TLS secrets to a file.
+- A value with a NUL character returns `422 invalid_secret_value`: an environment variable cannot hold it.
+- At boot, a stored secret whose name is now refused is skipped with a warning. One that fails to decrypt, or that the environment cannot hold, is skipped with an error log line, and the boot continues. With no key file, nothing is exported, and the key-file check reports the problem later.
 - `GET /secrets` lists only instance secrets, by name and timestamps. Connection passwords, toolkit headers and provider keys never appear there.
 
 A value set in the API container's environment (for example in the compose `.env`) takes precedence over an instance secret of the same name.

@@ -117,7 +117,7 @@ The run guard's refusals on runs and schedules (`409 profile_unbound`, `409 bind
 | Route | Scope | Notes |
 |---|---|---|
 | `GET /secrets` | `vault:read` | Instance secrets (`instance.env`) only: names and timestamps, never values. |
-| `PUT /secrets/{name}` | `vault:write` | Body `{value}`; `204`. `422 invalid_secret_name` for a refused name. |
+| `PUT /secrets/{name}` | `vault:write` | Body `{value}`; `204`. `422 invalid_secret_name` for a refused name, `422 invalid_secret_value` for a value with a NUL character. |
 | `DELETE /secrets/{name}` | `vault:delete` | `204`; `404 secret_not_found`. |
 | `GET /vault/status` | `vault:read` | `active_key_id`, `key_ids`, `rows_by_key_id`, `secrets`. |
 | `POST /vault/rotate` | `vault:write` | Re-encrypt every secret sealed with another key under the active key, all or nothing. `409 rotation_failed`. |
@@ -324,7 +324,8 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 
 | `error_id` | Status | Meaning |
 |---|---|---|
-| `invalid_secret_name` | 422 | The name fails `^[A-Z][A-Z0-9_]{1,63}$` or is reserved. |
+| `invalid_secret_name` | 422 | The name fails `^[A-Z][A-Z0-9_]{1,63}$`, is reserved, or does not end in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`. |
+| `invalid_secret_value` | 422 | The value contains a NUL character, which an environment variable cannot hold. |
 | `secret_not_found` | 404 | No instance secret with that name. |
 | `rotation_failed` | 409 | A secret failed to decrypt; nothing was re-encrypted. |
 | `vault_unavailable` | 503 | The vault key file is missing or unusable. |
