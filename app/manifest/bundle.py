@@ -17,7 +17,15 @@ from typing import Any
 import yaml
 
 from agents.tools.ibmi_studio_shared import _validate_tools_yaml
-from app.manifest.schema import FileRef, ManifestError, ManifestTools
+from app.manifest.schema import (
+    MAX_MANIFEST_TOOLS,
+    MAX_TOOL_VALUES,
+    TOO_MANY_TOOL_VALUES,
+    FileRef,
+    ManifestError,
+    ManifestTools,
+    tool_values,
+)
 from app.yaml_safe import load_no_aliases
 
 # The largest curated tool file in tools/ is about 22 KB; the skills store
@@ -78,6 +86,7 @@ def resolve_tools(
     file listed twice is refused, so each is parsed once.
     """
     merged: dict[str, dict[str, Any]] = dict(tools.ibmi)
+    values = tool_values(tools.ibmi)
     origin = dict.fromkeys(tools.ibmi, "tools.ibmi")
     by_path = _by_path(files) if tools.ibmi_files else {}
     listed: set[str | None] = set()
@@ -96,6 +105,9 @@ def resolve_tools(
         errors = _validate_tools_yaml(document)
         if errors:
             raise ManifestError(f"{field}: " + "; ".join(errors))
+        values = tool_values(document.get("tools") or {}, values)
+        if values > MAX_TOOL_VALUES:
+            raise ManifestError(f"{field}: {TOO_MANY_TOOL_VALUES}.")
         for name, tool in (document.get("tools") or {}).items():
             if name in merged:
                 raise ManifestError(
@@ -103,4 +115,9 @@ def resolve_tools(
                 )
             merged[name] = tool
             origin[name] = path
+        if len(merged) > MAX_MANIFEST_TOOLS:
+            raise ManifestError(
+                f"{field}: a manifest holds at most {MAX_MANIFEST_TOOLS:,} tools "
+                "(tools.ibmi and tools.ibmi_files together)."
+            )
     return merged

@@ -38,6 +38,7 @@
           "items": {
             "type": "string"
           },
+          "maxItems": 256,
           "title": "Toolsets",
           "type": "array"
         },
@@ -47,6 +48,7 @@
             "type": "object"
           },
           "description": "SQL tools keyed by tool name \u2014 the `tools:` block of a sql-tools-config file.",
+          "maxProperties": 1000,
           "title": "Ibmi",
           "type": "object"
         },
@@ -55,6 +57,7 @@
           "items": {
             "type": "string"
           },
+          "maxItems": 256,
           "title": "Ibmi Files",
           "type": "array"
         },
@@ -70,6 +73,7 @@
               }
             ]
           },
+          "maxItems": 256,
           "title": "Toolkits",
           "type": "array"
         }
@@ -139,6 +143,7 @@
           "items": {
             "$ref": "#/$defs/RequiredObject"
           },
+          "maxItems": 2000,
           "title": "Objects",
           "type": "array"
         },
@@ -146,6 +151,7 @@
           "items": {
             "$ref": "#/$defs/SqlPrivilege"
           },
+          "maxItems": 2000,
           "title": "Sql Privileges",
           "type": "array"
         },
@@ -163,6 +169,7 @@
             ],
             "type": "string"
           },
+          "maxItems": 2000,
           "title": "Special Authorities",
           "type": "array"
         },
@@ -171,6 +178,7 @@
           "items": {
             "type": "string"
           },
+          "maxItems": 2000,
           "title": "Function Usage",
           "type": "array"
         }
@@ -313,6 +321,7 @@
               "items": {
                 "type": "string"
               },
+              "maxItems": 1024,
               "type": "array"
             },
             {
@@ -328,6 +337,7 @@
           "items": {
             "type": "string"
           },
+          "maxItems": 1024,
           "title": "Exclude Tools",
           "type": "array"
         },
@@ -336,6 +346,7 @@
           "items": {
             "type": "string"
           },
+          "maxItems": 1024,
           "title": "Confirm",
           "type": "array"
         }
@@ -415,6 +426,7 @@
     },
     "profiles": {
       "description": "Profile slots. None declared means one implicit slot, `default`.",
+      "maxProperties": 32,
       "patternProperties": {
         "^[a-z][a-z0-9_-]{0,31}$": {
           "$ref": "#/$defs/Profile"
@@ -438,6 +450,7 @@
           }
         ]
       },
+      "maxItems": 256,
       "title": "Skills",
       "type": "array"
     },

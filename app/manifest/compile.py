@@ -485,8 +485,15 @@ def compile_bundle(bundle: Bundle, *, principal: Principal | None = None) -> Com
         ibmi_yaml, errors = _canonicalize_tools_dict({"tools": tools})
         if errors:
             # Files were validated on their own; what is left is inline tools.
+            # Each error is a path and its message; the last may say there
+            # are more, which is not a path.
             raise ManifestError(
-                "; ".join(f"tools.ibmi.{e.removeprefix('tools.')}" for e in errors)
+                "; ".join(
+                    f"tools.ibmi.{e.removeprefix('tools.')}"
+                    if e.startswith("tools.")
+                    else e
+                    for e in errors
+                )
             )
     toolsets = list(manifest.tools.toolsets)
     _validate_toolsets(toolsets)

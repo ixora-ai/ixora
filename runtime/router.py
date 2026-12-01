@@ -53,10 +53,11 @@ from agno.exceptions import ComponentRehydrationError
 from agno.os.middleware.user_scope import get_scoped_user_id
 from agno.team import Team
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError, ApiRoute
+from app.manifest.schema import MAX_PROFILES, within_max_length
 from auth.dependencies import current_principal
 from auth.principals import Principal
 from auth.scopes import holds, readable
@@ -79,7 +80,14 @@ from runtime.approvals import (
     DefaultSource,
     EffectiveMode,
 )
-from runtime.authority import Finding, allobj_note, check_slots
+from runtime.authority import (
+    Finding,
+    allobj_note,
+    check_slots,
+    checks_running,
+    take_check_place,
+    too_many_requirements,
+)
 from runtime.bindings import (
     AgentNotFound,
     CallerWiring,
@@ -164,6 +172,7 @@ class BindRequest(BaseModel):
 
     bindings: dict[str, str] = Field(
         min_length=1,
+        max_length=MAX_PROFILES,
         description=(
             'Slot → connection name or id. The key "" names the only slot of a '
             "single-slot agent."
@@ -177,6 +186,11 @@ class BindRequest(BaseModel):
         ),
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _within_max_length(cls, data: Any) -> Any:
+        return within_max_length(cls, data)
+
 
 class BindResponse(BaseModel):
     bindings: list[BindingRow]
@@ -184,7 +198,8 @@ class BindResponse(BaseModel):
     notes: list[str] = Field(
         description=(
             "Notes on the findings: a slot checked as a profile with *ALLOBJ, "
-            "whose findings say nothing about least privilege."
+            "whose findings say nothing about least privilege, or why some or "
+            "all requirements were not checked."
         )
     )
     bind_command: str | None = Field(
@@ -460,7 +475,10 @@ async def put_bindings(
     """Bind slots to connections the caller owns; report their authority.
 
     A binding is wiring every caller runs on, so, like the default model, only
-    the agent's owner or an admin sets it: code agents are admin-only."""
+    the agent's owner or an admin sets it: code agents are admin-only. The
+    authority checks run in one of the caller's check places
+    (:func:`runtime.authority.take_check_place`), kept until the response has
+    been read; with none free, the bind is made unchecked."""
     scoped_user_id = get_scoped_user_id(request)
     definition = await run_in_threadpool(_definition, agent_id, scoped_user_id)
     _require_owner(agent_id, definition, scoped_user_id)
@@ -491,12 +509,27 @@ async def put_bindings(
     except OverrideRefused as exc:
         raise ApiError(400, "override_personal_toolkit", str(exc)) from None
     targets, _ = await run_in_threadpool(service.targets, agent_id, result.assigned)
-    findings = await check_slots(
-        targets,
-        {slot.name: slot.requires for slot in result.slots if slot.name in targets},
-    )
+    requires = {
+        slot.name: slot.requires for slot in result.slots if slot.name in targets
+    }
+    findings: list[Finding] = []
+    notes: list[str] = []
+    release = take_check_place(principal) if targets else None
+    try:
+        if targets and release is None:
+            notes.append(checks_running("bind again for its findings"))
+        elif targets:
+            findings = await check_slots(targets, requires)
+            if (note := too_many_requirements(targets, requires)) is not None:
+                notes.append(note)
+    finally:
+        if release is not None:
+            # Here, not at the top: connections.explore imports app.manifest.
+            from connections.explore import give_back_after_response
+
+            give_back_after_response(request.scope.get("state"), release)
     view = await run_in_threadpool(_for_caller, agent_id, principal)
-    notes = [
+    notes += [
         note
         for slot in result.assigned
         if any(f.slot == slot for f in findings)

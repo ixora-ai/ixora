@@ -676,6 +676,39 @@ def test_put_bindings_binds_and_reports_findings(
     assert body["notes"] == []  # OHINSPECT has no *ALLOBJ
 
 
+def test_a_bind_over_the_persons_check_places_binds_unchecked(
+    client: TestClient, bindings: _Bindings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F20 (B1): with both of adam's check places taken (two diffs, applies or
+    binds running their checks), the bind is still made, with no findings and
+    a note saying why."""
+    import runtime.authority as authority_mod
+
+    held = [authority_mod.take_check_place(ADAM) for _ in range(2)]
+    try:
+        resp = client.put(
+            "/agents/order-holds/bindings",
+            json={"bindings": {"inspect": "ohinspect@acmedev"}},
+        )
+    finally:
+        for release in held:
+            assert release is not None
+            release()
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert bindings.bind_calls == [
+        (ADAM, "order-holds", {"inspect": "ohinspect@acmedev"})
+    ]
+    assert bindings.checked == []  # check_slots did not run
+    assert body["findings"] == []
+    assert body["notes"] == [
+        "not checked: 2 other diffs, applies or binds of yours are running their "
+        "checks; bind again for its findings"
+    ]
+    assert not authority_mod._checking
+
+
 def test_findings_checked_as_allobj_carry_a_note(
     client: TestClient, bindings: _Bindings
 ) -> None:

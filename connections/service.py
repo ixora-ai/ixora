@@ -77,6 +77,12 @@ ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
 DEFAULT_ACCESS: Access = "read call"
 DEFAULT_PORT = 8076
 PASSWORD_KIND = "connection.password"
+# What one :meth:`ConnectionsService.query` result may take once parsed
+# (mapepire's estimate). Its callers, the manifest and authority checks, copy
+# the rows and keep them, so they get a cap below mapepire's free allowance,
+# and no share of the result memory. A PARSE_STATEMENT answer naming 45
+# objects estimates at about 128 KiB.
+CHECK_RESULT_BYTES = 128 * 1024
 
 logger = logging.getLogger(__name__)
 
@@ -1095,7 +1101,9 @@ class ConnectionsService:
             key=target.pool_key,
             lookup_as=target.owner,
         )
-        result = await pool.execute(sql, list(params) or None)
+        result = await pool.execute(
+            sql, list(params) or None, max_result_bytes=CHECK_RESULT_BYTES
+        )
         return [dict(row) for row in result.data]
 
 

@@ -260,3 +260,84 @@ def test_findings_checked_as_allobj_carry_a_note() -> None:
         user="MWJOBS", name="mwjobs@common1", special_authorities=["*JOBCTL"]
     )
     assert allobj_note("jobs", service) is None  # type: ignore[arg-type]
+
+
+def test_a_person_has_two_check_places_shared_with_their_accounts() -> None:
+    """F20 (B1): a person's diffs, applies and binds run their checks two at
+    a time; a service account acting for them is them (one principal id)."""
+    from uuid import uuid4
+
+    from auth.principals import Principal
+
+    adam_id = uuid4()
+    adam = Principal(adam_id, "adam", "member", False)
+    adams_account = Principal(adam_id, "adam", "member", False, via="sa:adam-bot")
+    bea = Principal(uuid4(), "bea", "member", False)
+
+    first = authority_mod.take_check_place(adam)
+    second = authority_mod.take_check_place(adams_account)
+    assert first is not None and second is not None
+    assert authority_mod.take_check_place(adam) is None
+    beas = authority_mod.take_check_place(bea)
+    assert beas is not None
+    first()
+    first()  # a second release gives nothing back twice
+    third = authority_mod.take_check_place(adam)
+    assert third is not None
+    assert authority_mod.take_check_place(adams_account) is None
+    for release in (second, third, beas):
+        release()
+    assert not authority_mod._checking
+
+
+def test_a_place_comes_back_once_the_response_has_been_read() -> None:
+    """Served by ExploreResponseHold, a run's place goes on the request's list,
+    which runs once the response has been read; otherwise it comes back now."""
+    from uuid import uuid4
+
+    from auth.principals import Principal
+    from connections.explore import _RELEASES, give_back_after_response
+
+    adam = Principal(uuid4(), "adam", "member", False)
+    release = authority_mod.take_check_place(adam)
+    assert release is not None
+    releases: list[Any] = []
+    give_back_after_response({_RELEASES: releases}, release)
+    assert authority_mod._checking[adam.id] == 1
+    for given in releases:
+        given()
+    assert not authority_mod._checking
+    release = authority_mod.take_check_place(adam)
+    assert release is not None
+    give_back_after_response(None, release)  # an in-process caller
+    assert not authority_mod._checking
+
+
+async def test_one_run_checks_at_most_the_cap_of_requirements(
+    ibmi: _IBMi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each requirement keeps a finding (about 340 bytes): one run checks at
+    most MAX_CHECKED, in slot and list order, and says so."""
+    monkeypatch.setattr(authority_mod, "MAX_CHECKED", 3)
+    requires = {
+        "inspect": {"special_authorities": ["*JOBCTL", "*AUDIT"]},
+        "release": {
+            "special_authorities": ["*JOBCTL"],
+            "function_usage": ["QIBM_DB_SQLADM"],
+        },
+    }
+    targets = {"inspect": TARGET, "release": TARGET}
+
+    findings = await authority_mod.check_slots(targets, requires)
+
+    assert [(f.slot, f.target) for f in findings] == [
+        ("inspect", "*JOBCTL"),
+        ("inspect", "*AUDIT"),
+        ("release", "*JOBCTL"),
+    ]
+    assert authority_mod.too_many_requirements(targets, requires) == (
+        "not checked: the profiles declare more than 3 requirements; the first 3 "
+        "were checked"
+    )
+    del requires["release"]["function_usage"]
+    assert authority_mod.too_many_requirements(targets, requires) is None

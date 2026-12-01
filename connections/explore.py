@@ -27,7 +27,15 @@ from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agents.tools.ibmi import IBMiToolkit
@@ -42,7 +50,13 @@ from agents.tools.ibmi.preflight import MAX_SQL_LENGTH, split_object_name
 from agents.tools.ibmi_studio_shared import _canonicalize_tools_dict
 from app.errors import ApiError
 from app.manifest.bundle import resolve_tools
-from app.manifest.schema import ManifestError, ManifestTools
+from app.manifest.schema import (
+    MAX_BUNDLE_FILES,
+    ManifestError,
+    ManifestTools,
+    within_json_bytes,
+    within_max_length,
+)
 from auth.principals import Principal
 from config import settings
 from connections.service import ConnectionTarget, get_connections_service
@@ -123,8 +137,18 @@ class ToolOp(_Op):
     # The manifest's ``tools`` block and its ``tools.ibmi_files`` texts, keyed as
     # the manifest names them: what ``ixora agents apply`` would send.
     tools: ManifestTools
-    files: dict[str, str] = {}
+    files: dict[str, str] = Field(default={}, max_length=MAX_BUNDLE_FILES)
     limit: Limit = 100
+
+    @model_validator(mode="before")
+    @classmethod
+    def _within_max_length(cls, data: Any) -> Any:
+        return within_max_length(cls, data)
+
+    @field_validator("parameters", mode="before")
+    @classmethod
+    def _small_parameters(cls, value: Any) -> Any:
+        return within_json_bytes(value, "parameters")
 
 
 ExploreOp = (
@@ -249,10 +273,24 @@ def _hold(principal: Principal) -> Callable[[], None]:
     return release
 
 
+def give_back_after_response(
+    state: dict[str, Any] | None, release: Callable[[], None]
+) -> None:
+    """Run ``release`` once the request's response has been read, when
+    :class:`ExploreResponseHold` serves it (``state`` is its scope state);
+    otherwise now."""
+    releases = (state or {}).get(_RELEASES)
+    if releases is None:
+        release()
+    else:
+        releases.append(release)
+
+
 class ExploreResponseHold:
-    """ASGI middleware outside agno's (``app/main.py``): an explore request
-    gives its place back once its response has been read, or its client has
-    hung up.
+    """ASGI middleware outside agno's (``app/main.py``): an explore request, or
+    a manifest diff, apply or bind that ran its checks
+    (:func:`runtime.authority.take_check_place`), gives its place back once its
+    response has been read, or its client has hung up.
 
     uvicorn waits for the client to read before it sends a message, not after.
     So a response sent whole would leave at once; sent apart, its empty last
