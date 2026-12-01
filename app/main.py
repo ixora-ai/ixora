@@ -21,6 +21,7 @@ from app.run_claims import ContinueClaimMiddleware, install_continue_claim
 from auth.caller import CallerMiddleware
 from auth.decisions import UnreachedRecorder
 from config import settings
+from connections.explore import ExploreResponseHold
 from knowledge.guard import KnowledgeUrlGuardMiddleware
 from runtime.guard import RunGuardMiddleware
 
@@ -39,12 +40,14 @@ base_app = ixora_base_app()
 
 # Starlette LIFO: the last middleware added runs first. get_app() then adds
 # agno's own outside these and moves CORS outside agno's, and the
-# unreached-decision recorder goes outside those, so the order, outermost
-# first, is: unreached recorder → CORS → MCP routing → trailing slash → agno
-# run authorization → agno auth (credential, agno's route scopes) → caller
-# (principal, ixora's route scopes) → knowledge URL guard → definition guard →
-# run guard → continue claim → gzip (ixora_base_app) → routes.
-# With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost.
+# unreached-decision recorder and the explore response hold go outside those,
+# so the order, outermost first (inside Starlette's ServerErrorMiddleware), is:
+# explore response hold → unreached recorder → CORS → MCP routing → trailing
+# slash → agno run authorization → agno auth (credential, agno's route scopes)
+# → caller (principal, ixora's route scopes) → knowledge URL guard → definition
+# guard → run guard → continue claim → gzip (ixora_base_app) → routes.
+# With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost,
+# outside the explore response hold.
 base_app.add_middleware(ContinueClaimMiddleware)
 install_continue_claim()  # MCP continue_run and A2A: claimed where they execute
 base_app.add_middleware(RunGuardMiddleware)
@@ -82,6 +85,11 @@ app.state.knowledge = agent_os.knowledge_instances
 # Outside agno's auth: records the refusals it answers for service accounts
 # and the scheduler (auth.decisions).
 app.add_middleware(UnreachedRecorder)
+# Outside agno's middleware, which finishes the inner app before its last
+# message is sent: an explore request keeps its place until its response has
+# been read (connections.explore). Only Starlette's ServerErrorMiddleware and,
+# after restore_cors, CORS sit outside it; both pass send straight through.
+app.add_middleware(ExploreResponseHold)
 
 # get_app() rebuilt the CORS middleware: put wildcard (dropped) or none mode's
 # loopback origins (merged with agno's) back.

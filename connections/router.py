@@ -24,7 +24,9 @@ caller's is in progress, or too many of the caller's were rejected.
 ``POST /{ref}/explore`` reads the IBM i as one of the caller's own connections,
 read-only (:mod:`connections.explore`); another owner's is
 ``connection_not_owned`` (403), admins included, and a manifest SQL tool it
-cannot resolve is ``manifest_invalid`` (400) or ``unknown_tool`` (422).
+cannot resolve is ``manifest_invalid`` (400) or ``unknown_tool`` (422). A
+caller with ``EXPLORE_REQUESTS_PER_PERSON`` explore requests open (each until
+its response has been read) is ``rate_limited`` (429).
 """
 
 from __future__ import annotations
@@ -237,12 +239,15 @@ def check_connection(
 
 @connections_router.post("/{ref:path}/explore")
 async def explore_connection(
-    ref: str, body: ExploreRequest, principal: Principal = Depends(current_principal)
+    ref: str,
+    body: ExploreRequest,
+    request: Request,
+    principal: Principal = Depends(current_principal),
 ) -> dict[str, Any]:
     """Run one read-only exploration operation as one of the caller's own
     connections: its profile, JDBC options (access at most ``read call``), and
     library list. Statement outcomes are an Envelope (HTTP 200, ``ok`` true or false)."""
-    return await explore(principal, ref, body.root)
+    return await explore(principal, ref, body.root, request.scope.get("state"))
 
 
 @connections_router.get("/{ref:path}", response_model=BoundConnection)

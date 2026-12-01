@@ -293,7 +293,7 @@ The auth refusals (`authentication_required`, `session_revoked`, `insufficient_s
 | `connection_in_use` | 409 | Agents are bound to the connection; the body lists them. |
 | `signon_failed` | 400 | Sign-on failed or the daemon is unreachable. |
 | `certificate_mismatch` | 400 | The daemon's certificate does not match the pin; carries `expected` and `actual`. |
-| `rate_limited` | 429 | A sign-on (add, check, update) on hold: two in a row as that profile on that system were rejected, or the caller's own sign-ons are limited; see [connections.md](connections.md#adding-a-connection-trust-on-first-use). |
+| `rate_limited` | 429 | A sign-on (add, check, update) on hold: two in a row as that profile on that system were rejected, or the caller's own sign-ons are limited; see [connections.md](connections.md#adding-a-connection-trust-on-first-use). Also explore, when the caller has 4 explore requests open ([connections.md](connections.md#exploration)). |
 | `credential_unreadable` | 409 | The stored password does not decrypt (row edited outside ixora, or its key is no longer in the keyring). |
 | `vault_unavailable` | 503 | The vault key file is missing or unusable. |
 | `admin_required` | 403 | `GET /connections?all=true` without the admin role. |

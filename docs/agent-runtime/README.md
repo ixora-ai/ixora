@@ -64,6 +64,7 @@ Tools declared `security.readOnly: false` run only through `run_write_tool`, whi
 
 - It uses the connection's profile, JDBC options and library list, with `access` capped at `read call`.
 - It has its own pool, `conn:<id>:v<n>:explore`: two jobs, and a 10-second wait for a free one.
+- A person has at most 4 explore requests open at once, each until its response has been read; another gets 429 `rate_limited`.
 - Caller SQL runs only as one SELECT, WITH or VALUES statement, with no CALL, no data-change table reference, and none of the denied routines: QCMDEXC, the HTTP functions, SEND_EMAIL, GENERATE_SPREADSHEET, GENERATE_PDF, IFS_RENAME, IFS_UNLINK, RECEIVE_DATA_QUEUE, REMOVE_USER_INDEX_ENTRY, MQSEND, MQRECEIVE*, REPLY_INQUIRY_MESSAGES, CHANGE_USER_PROFILE, the validation list entry functions, and NEXT VALUE FOR. The list is a guardrail, not complete.
 - Each request that reaches the connection reveals the password with purpose `explore` (one audit row). Every request, refusals included, writes one `ibmi.explore` log line without statement text.
 - Results are envelopes with `meta.via: explore`.

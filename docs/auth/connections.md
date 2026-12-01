@@ -266,6 +266,7 @@ Transport:
 - `run_cl` and `run_write_tool` are refused. A manifest tool that is disabled or is a write tool (`security.readOnly: false`) is refused before the connection is touched.
 - `describe` needs `SCHEMA.OBJECT`.
 - Explore pool: max 2 jobs, min idle 0, 10-second acquire timeout.
+- A person (their service accounts included) has at most 4 explore requests open at once. Another is refused with 429 `rate_limited` before the connection is touched. A request stays open until its response has been read or its client has hung up: a response nobody reads would otherwise stay in the server, up to about 32 MiB each.
 - `sql` and `tool` return 100 rows by default, capped at `IBMI_MAX_ROWS`.
 - The password is revealed with vault purpose `explore` on every request that reaches the connection. It is never cached.
 - Every request, refusals included, writes one `ibmi.explore` log line (principal, ref, connection id, op, tool, ok, outcome, rows, elapsed ms), without statement text or parameter values.
