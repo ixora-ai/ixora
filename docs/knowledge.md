@@ -55,6 +55,8 @@ Uploading needs the `knowledge:write` scope, which members and admins hold. A me
 
 The API fetches a URL upload (the `url` field, one URL or a JSON list) itself, and fetches it again on `POST /knowledge/content/{id}/refresh`. For a member, every such URL must be `https` and resolve only to public addresses, never this stack's services; otherwise the request is refused with `400 knowledge_url_refused` (`knowledge/guard.py`). Admins are not restricted. The check covers the URLs a request names, not the redirects or the pages of a sitemap that agno then follows.
 
+agno keeps where a row came from under the reserved `_agno` metadata key, and a refresh reads it again. A member cannot write that key: an upload or `PATCH /knowledge/content/{id}` whose `metadata` holds an `_agno` object is refused with `400 knowledge_metadata_refused`. A member also cannot refresh a row whose source is a path on the server (`400 knowledge_url_refused`).
+
 ```bash
 ixora knowledge bases                                   # ID, NAME, DB, TABLE
 ixora knowledge upload ./onboarding.pdf --name 'Onboarding Guide' --knowledge-id <id>

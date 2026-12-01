@@ -4,17 +4,25 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
+from agno.db.in_memory import InMemoryDb
+from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID, SCHEDULE_OWNER_HEADER
+from agno.knowledge import Knowledge
+from agno.os.routers.knowledge.knowledge import get_knowledge_router
+from agno.os.utils import _generate_knowledge_id
 from fastapi import FastAPI, Form, Request
 from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from auth.principals import Principal
+from auth.principals import SCHEDULER_PRINCIPAL, Principal
+import config
 import knowledge.guard as guard_mod
 from knowledge.guard import KnowledgeUrlGuardMiddleware
 
@@ -26,14 +34,21 @@ PUBLIC = "https://93.184.215.14/guide.html"  # an address literal: no DNS
 class _As:
     """Sets the principal the caller middleware would have resolved."""
 
-    def __init__(self, app: ASGIApp, principal: Principal) -> None:
+    def __init__(
+        self, app: ASGIApp, principal: Principal, user_id: str | None = None
+    ) -> None:
         self.app = app
         self.principal = principal
+        self.user_id = user_id or principal.name
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
+            # What agno's auth middleware sets in token mode: a member's data
+            # is scoped to them, an admin's is not.
             scope.setdefault("state", {}).update(
-                principal=self.principal, user_id=self.principal.name
+                principal=self.principal,
+                user_id=self.user_id,
+                user_isolation_enabled=not self.principal.is_admin,
             )
         await self.app(scope, receive, send)
 
@@ -168,3 +183,314 @@ def test_refresh_checks_the_stored_url(
     assert (
         client_as(ADMIN).post("/knowledge/content/private/refresh").status_code == 200
     )
+
+
+# ---------------------------------------------------------------------------
+# agno's own knowledge routes, on a real knowledge base
+# ---------------------------------------------------------------------------
+
+
+class Served:
+    """agno's knowledge router over one real ``Knowledge``, behind the guard.
+    ``paths`` records every server path agno is asked to read."""
+
+    def __init__(self) -> None:
+        self.kb = Knowledge(name="docs", contents_db=InMemoryDb())
+        self.bases: list[Knowledge] = [self.kb]  # what agno serves
+        self.paths: list[str] = []
+
+        async def read_path(content: Any, *args: Any, **kwargs: Any) -> None:
+            self.paths.append(content.path)
+
+        self.kb._aload_from_path = read_path  # type: ignore[method-assign]
+
+    def client(self, principal: Principal, user_id: str | None = None) -> TestClient:
+        app = FastAPI()
+        app.include_router(get_knowledge_router(self.bases))
+        app.state.knowledge = self.bases
+        app.add_middleware(KnowledgeUrlGuardMiddleware)
+        app.add_middleware(_As, principal=principal, user_id=user_id)
+        return TestClient(app)
+
+    def metadata(self, content_id: str) -> dict[str, Any]:
+        row = self.kb.get_content_by_id(content_id)
+        assert row is not None
+        return row.metadata or {}
+
+
+@pytest.fixture
+def served() -> Served:
+    return Served()
+
+
+def _source_path(path: str) -> str:
+    return json.dumps({"_agno": {"source_path": path}})
+
+
+def test_a_member_cannot_make_agno_read_a_server_path(
+    served: Served, tmp_path: Any
+) -> None:
+    """F2: upload a file named after a server path, point the row's source at
+    that path, refresh it."""
+    server_path = str(tmp_path)
+    member = served.client(MEMBER)
+    upload = member.post("/knowledge/content", files={"file": (server_path, b"x")})
+    content_id = upload.json()["id"]
+
+    patch = member.patch(
+        f"/knowledge/content/{content_id}", data={"metadata": _source_path(server_path)}
+    )
+    member.post(f"/knowledge/content/{content_id}/refresh")
+
+    assert patch.status_code == 400
+    assert patch.json()["error_id"] == "knowledge_metadata_refused"
+    assert "source_path" not in served.metadata(content_id).get("_agno", {})
+    assert served.paths == []
+
+
+def test_an_upload_records_no_server_path(served: Served, tmp_path: Any) -> None:
+    """A file named after a server path stays a file: agno records no path to
+    read it from again."""
+    member = served.client(MEMBER)
+    upload = member.post("/knowledge/content", files={"file": (str(tmp_path), b"x")})
+
+    assert upload.status_code == 202
+    assert "source_path" not in served.metadata(upload.json()["id"]).get("_agno", {})
+
+
+@pytest.mark.parametrize(
+    ("route", "data"),
+    [
+        ("/knowledge/content", {"text_content": "hello"}),
+        ("/knowledge/remote-content", {"config_id": "s3", "path": "a.txt"}),
+    ],
+)
+def test_a_member_cannot_upload_agnos_source_records(
+    served: Served, route: str, data: dict[str, str]
+) -> None:
+    response = served.client(MEMBER).post(
+        route, data={**data, "metadata": _source_path("/data")}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error_id"] == "knowledge_metadata_refused"
+
+
+def test_a_member_still_edits_their_own_metadata(served: Served) -> None:
+    """The UI sends a row's whole metadata back, ``_agno`` flattened to a
+    string; agno ignores a ``_agno`` that is not an object."""
+    member = served.client(MEMBER)
+    content_id = member.post(
+        "/knowledge/content",
+        data={"text_content": "hello", "metadata": '{"team": "a"}'},
+    ).json()["id"]
+
+    response = member.patch(
+        f"/knowledge/content/{content_id}",
+        data={"metadata": json.dumps({"team": "b", "_agno": "[object Object]"})},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["metadata"]["team"] == "b"
+
+
+def test_a_member_cannot_refresh_a_row_with_a_server_path(
+    served: Served, tmp_path: Any
+) -> None:
+    """A row given a path before the guard refused it (or by an admin)."""
+    server_path = str(tmp_path)
+    member = served.client(MEMBER)
+    content_id = member.post(
+        "/knowledge/content", files={"file": (server_path, b"x")}
+    ).json()["id"]
+    served.client(ADMIN).patch(
+        f"/knowledge/content/{content_id}", data={"metadata": _source_path(server_path)}
+    )
+
+    refused = member.post(f"/knowledge/content/{content_id}/refresh")
+
+    assert refused.status_code == 400
+    assert refused.json()["error_id"] == "knowledge_url_refused"
+    assert refused.json()["detail"] == (
+        "The content's source is a path on the server. Only an admin can refresh it."
+    )
+    assert served.paths == []
+
+
+def test_an_admin_still_writes_agnos_source_records(
+    served: Served, tmp_path: Any
+) -> None:
+    admin = served.client(ADMIN)
+    content_id = admin.post(
+        "/knowledge/content", files={"file": (str(tmp_path), b"x")}
+    ).json()["id"]
+
+    patch = admin.patch(
+        f"/knowledge/content/{content_id}",
+        data={"metadata": _source_path(str(tmp_path))},
+    )
+    admin.post(f"/knowledge/content/{content_id}/refresh")
+
+    assert patch.status_code == 200
+    assert served.paths == [str(tmp_path)]
+
+
+@pytest.mark.parametrize("agno_last", [True, False])
+def test_a_repeated_metadata_field_is_read_as_agno_reads_it(
+    served: Served, agno_last: bool
+) -> None:
+    """agno, like the guard, reads the last of repeated fields."""
+    member = served.client(MEMBER)
+    content_id = member.post(
+        "/knowledge/content", data={"text_content": "hello"}
+    ).json()["id"]
+    values = ['{"team": "a"}', _source_path("/data")]
+    body = "&".join(
+        f"metadata={quote(value)}" for value in (values if agno_last else values[::-1])
+    )
+
+    response = member.patch(
+        f"/knowledge/content/{content_id}",
+        content=body,
+        headers={"content-type": "application/x-www-form-urlencoded"},
+    )
+
+    assert response.status_code == (400 if agno_last else 200)
+    assert "source_path" not in served.metadata(content_id).get("_agno", {})
+
+
+def test_a_metadata_file_part_never_reaches_agno(served: Served) -> None:
+    member = served.client(MEMBER)
+    content_id = member.post(
+        "/knowledge/content", data={"text_content": "hello"}
+    ).json()["id"]
+
+    response = member.patch(
+        f"/knowledge/content/{content_id}",
+        files={"metadata": ("m.json", _source_path("/data").encode())},
+    )
+
+    assert response.status_code == 422
+    assert "source_path" not in served.metadata(content_id).get("_agno", {})
+
+
+def test_a_members_schedule_cannot_refresh_a_row_with_a_server_path(
+    served: Served, tmp_path: Any
+) -> None:
+    """agno's scheduler fires the refresh as ``__scheduler__`` and agno reads
+    the row as the schedule's owner (``X-Schedule-Owner``): so does the guard."""
+    server_path = str(tmp_path)
+    content_id = (
+        served.client(MEMBER)
+        .post("/knowledge/content", files={"file": (server_path, b"x")})
+        .json()["id"]
+    )
+    served.client(ADMIN).patch(
+        f"/knowledge/content/{content_id}", data={"metadata": _source_path(server_path)}
+    )
+    scheduled = served.client(
+        replace(MEMBER, via=INTERNAL_SCHEDULER_USER_ID),
+        user_id=INTERNAL_SCHEDULER_USER_ID,
+    )
+
+    refused = scheduled.post(
+        f"/knowledge/content/{content_id}/refresh",
+        headers={SCHEDULE_OWNER_HEADER: MEMBER.name},
+    )
+
+    assert refused.status_code == 400
+    assert refused.json()["error_id"] == "knowledge_url_refused"
+    assert served.paths == []
+
+
+def _poisoned(served: Served, server_path: str, query: str = "") -> str:
+    """A member's row with a server path: planted before the guard refused
+    it, or by an admin."""
+    content_id = str(
+        served.client(MEMBER)
+        .post(f"/knowledge/content{query}", files={"file": (server_path, b"x")})
+        .json()["id"]
+    )
+    served.client(ADMIN).patch(
+        f"/knowledge/content/{content_id}{query}",
+        data={"metadata": _source_path(server_path)},
+    )
+    assert "source_path" in served.metadata(content_id)["_agno"]
+    return content_id
+
+
+@pytest.mark.parametrize("name", ["knowledge_id", "db_id"])
+def test_a_repeated_query_parameter_is_read_as_agno_reads_it(
+    served: Served, tmp_path: Any, name: str
+) -> None:
+    """FastAPI hands agno the last of a repeated query parameter, and so the
+    guard reads it: here the first one names no knowledge base."""
+    content_id = _poisoned(served, str(tmp_path))
+    db = served.kb.contents_db
+    assert db is not None
+    real = (
+        db.id
+        if name == "db_id"
+        else _generate_knowledge_id(
+            served.kb.name or "", db.id, db.knowledge_table_name or ""
+        )
+    )
+
+    refused = served.client(MEMBER).post(
+        f"/knowledge/content/{content_id}/refresh?{name}=nope&{name}={real}"
+    )
+
+    assert refused.status_code == 400
+    assert refused.json()["error_id"] == "knowledge_url_refused"
+    assert served.paths == []
+
+
+def test_a_repeated_db_id_names_the_base_agno_refreshes(
+    served: Served, tmp_path: Any
+) -> None:
+    """Two knowledge bases: the first ``db_id`` names one without the row,
+    the last the one agno refreshes."""
+    other = Knowledge(name="other", contents_db=InMemoryDb())
+    served.bases.insert(0, other)
+    assert served.kb.contents_db is not None and other.contents_db is not None
+    db_id = served.kb.contents_db.id
+    content_id = _poisoned(served, str(tmp_path), f"?db_id={db_id}")
+
+    refused = served.client(MEMBER).post(
+        f"/knowledge/content/{content_id}/refresh"
+        f"?db_id={other.contents_db.id}&db_id={db_id}"
+    )
+
+    assert refused.status_code == 400
+    assert refused.json()["error_id"] == "knowledge_url_refused"
+    assert served.paths == []
+
+
+@pytest.mark.parametrize(("mode", "status"), [("none", 202), ("token", 400)])
+def test_under_no_auth_the_scheduler_is_the_local_admin(
+    served: Served,
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    status: int,
+) -> None:
+    """``IXORA_AUTH=none``: a schedule fires as ``__scheduler__`` (not an
+    admin), and only the local admin can have made it. In token mode an
+    unowned schedule stays held to the rules."""
+    monkeypatch.setenv("IXORA_AUTH", mode)
+    config.reload()
+    admin = served.client(ADMIN)
+    content_id = admin.post(
+        "/knowledge/content", files={"file": (str(tmp_path), b"x")}
+    ).json()["id"]
+    admin.patch(
+        f"/knowledge/content/{content_id}",
+        data={"metadata": _source_path(str(tmp_path))},
+    )
+
+    response = served.client(SCHEDULER_PRINCIPAL).post(
+        f"/knowledge/content/{content_id}/refresh"
+    )
+
+    assert response.status_code == status
+    assert served.paths == ([str(tmp_path)] if status == 202 else [])
