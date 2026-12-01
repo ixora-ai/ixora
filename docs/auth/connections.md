@@ -68,11 +68,31 @@ Sign-on failures:
 
 Probe failures return 400 `signon_failed` with one generic message: the host is unreachable or does not speak TLS on that port. The probe does not say why, because any principal holding `connections:write` may probe any host, and the answer must not map the API's network. Add, check and update take any host too, so their failures say no more than the probe does.
 
+Sign-on limits. The IBM i counts every rejected sign-on as a profile toward its `QMAXSIGN` (3 as shipped; `QMAXSGNACN` then disables the profile), from every client, and only a valid sign-on resets the count. Add, check and update sign on as any profile a caller names. So the server answers 429 `rate_limited`, without signing on:
+
+- once 2 sign-ons in a row as that profile on that system were rejected, whoever asks. Sign-ons in progress count as rejected. The hold ends when a sign-on as that profile succeeds through Ixora (add, check, update, or a pool opening a job for an agent or for explore), or 24 hours after the last rejection.
+- while another of the caller's sign-ons is in progress.
+- once the IBM i rejected 5 of the caller's sign-ons within 15 minutes.
+
+The system is the certificate the daemon presents, whatever host name is given. The server reads it before it counts a sign-on, so a host that does not present the pin holds no one else's sign-on. Every hold gives the same message, which says nothing about other people's sign-ons.
+
+A pool's rejected sign-ons (a stored password the IBM i no longer takes) do not count, so the owner can still store the new password with `update`.
+
+A mistyped password costs one rejection on the IBM i and holds nothing. Two in a row hold add, check and update as that profile on that system for everyone, for up to 24 hours. Agents keep running on stored connections.
+
+What remains:
+
+- The IBM i's count does not expire. A profile that nobody signs on as can still be disabled after about a day on the defaults: two rejections, the 24-hour hold, then a third.
+- Sign-ons from outside Ixora (5250, ACS) and a pool's rejected sign-ons count on the IBM i too.
+- A rejection is recognised by an HTTP 401 or 403, or by JT400's English text "rejected the connection". mapepire-server sends no SQLSTATE for a rejected sign-on, so on a daemon whose Toolbox messages are translated, rejections are not counted and nothing is held.
+- With one rejection on record, a member who runs a TCP relay to the real daemon can pass the certificate check and then stall the sign-on. That holds the pair for everyone until the sign-on times out, and the member can repeat it.
+- The holds are in memory, so a restart of the API clears every hold.
+
 ## Checking
 
 `ixora connections check <name>` calls `POST /connections/{ref}/check`. The server decrypts the stored password, signs on again through the stored pin and options, and refreshes `system_name`, `release`, `special_authorities`, `group_profile` and `last_checked_at`. It keeps `updated_at` and does not bump `credential_version`. The CLI exits 1 when the check fails.
 
-A password changed on the IBM i outside ixora is not detected until a sign-on fails: pooled jobs that are already open keep working, and new jobs fail. After that rejected sign-on, tool calls on the connection fail at once for 5 minutes (see [Pools and transport](#pools-and-transport)) unless the password is updated. Store the new password with `ixora connections update <name> --password-stdin`, or run `update` with no flags in a terminal to be prompted.
+A password changed on the IBM i outside ixora is not detected until a sign-on fails: pooled jobs that are already open keep working, and new jobs fail. After that rejected sign-on, tool calls on the connection fail at once for 5 minutes (see [Pools and transport](#pools-and-transport)) unless the password is updated. Store the new password with `ixora connections update <name> --password-stdin`, or run `update` with no flags in a terminal to be prompted. After two `check`s in a row that the IBM i rejected, `update` is held too (see [Sign-on limits](#adding-a-connection-trust-on-first-use)), until 24 hours have passed or the API restarts; rejections in agents' tool calls do not hold it.
 
 ## Updating and changing certificate trust
 

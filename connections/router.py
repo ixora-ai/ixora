@@ -16,7 +16,10 @@ connections without the admin role is ``admin_required`` (403). A stored
 password that no longer decrypts (its row was edited outside ixora, or its key
 left the keyring) is ``credential_unreadable`` (409): remove the connection and
 add it again. No default is ``no_default_connection`` (404); another owner's
-connection as the default is ``connection_not_owned`` (403).
+connection as the default is ``connection_not_owned`` (403). A sign-on (add,
+check, update) the service holds is ``rate_limited`` (429): sign-ons as that
+profile on that system are on hold after rejections in a row, one of the
+caller's is in progress, or too many of the caller's were rejected.
 
 ``POST /{ref}/explore`` reads the IBM i as one of the caller's own connections,
 read-only (:mod:`connections.explore`); another owner's is
@@ -48,6 +51,7 @@ from connections.service import (
     ConnectionNotOwned,
     InvalidConnection,
     SignOnFailed,
+    SignOnThrottled,
     get_connections_service,
 )
 from runtime import bindings
@@ -60,6 +64,7 @@ _REFUSALS: dict[type[Exception], tuple[int, str]] = {
     ConnectionNameTaken: (409, "connection_name_taken"),
     ConnectionInUse: (409, "connection_in_use"),
     SignOnFailed: (400, "signon_failed"),
+    SignOnThrottled: (429, "rate_limited"),
     CertificateMismatch: (400, "certificate_mismatch"),
     VaultUnavailable: (503, "vault_unavailable"),
     VaultError: (409, "credential_unreadable"),

@@ -27,7 +27,9 @@ from pydantic import SecretStr
 from websockets.asyncio.server import ServerConnection
 
 import connections.router as router_mod
+import connections.service as service_mod
 import connections.signon as signon_mod
+import mapepire.pool as pool_mod
 import runtime.bindings
 from auth.principals import Principal
 from connections.service import (
@@ -41,8 +43,16 @@ from connections.service import (
     ConnectionsService,
     InvalidConnection,
     SignOnFailed,
+    SignOnThrottled,
+    get_connections_service,
 )
-from mapepire import MapepireConnection
+from mapepire import (
+    DaemonServer,
+    MapepireAuthError,
+    MapepireConnection,
+    MapepirePool,
+    fetch_certificate,
+)
 from tests.fakes.mapepire_daemon import FakeMapepire
 from tests.http.conftest import Callers
 from vault import VaultError, VaultUnavailable
@@ -51,6 +61,8 @@ NOW = datetime(2026, 9, 23, tzinfo=UTC)
 PIN = "sha256:" + "ab" * 32
 ADAM = Principal(uuid4(), "adam", "member", False, credential_id=str(uuid4()))
 ROOT = Principal(uuid4(), "root", "admin", True, credential_id=str(uuid4()))
+BOB = Principal(uuid4(), "bob", "member", False, credential_id=str(uuid4()))
+CAROL = Principal(uuid4(), "carol", "member", False, credential_id=str(uuid4()))
 
 
 def _connection(name: str = "ohinspect@acmedev", owner: str = "adam") -> Connection:
@@ -236,6 +248,7 @@ def test_add_rejects_unknown_fields(client: TestClient, fake: FakeService) -> No
     [
         (InvalidConnection("Not a port number: 0"), 422, {}),
         (SignOnFailed("Sign-on failed: rejected"), 400, {}),
+        (SignOnThrottled("A sign-on as OHINSPECT is in progress"), 429, {}),
         (
             CertificateMismatch(PIN, "sha256:" + "cd" * 32),
             400,
@@ -493,7 +506,8 @@ def network(
     """Clients for the real router and service, signing on over real sockets.
 
     The vault is never reached: every sign-on here fails. A silent peer fails
-    the opening handshake in half a second rather than ten.
+    the certificate check and the opening handshake in half a second rather
+    than ten.
     """
     service = ConnectionsService(vault=cast(Any, object()))
     monkeypatch.setattr(router_mod, "get_connections_service", lambda: service)
@@ -501,6 +515,11 @@ def network(
         signon_mod,
         "MapepireConnection",
         functools.partial(MapepireConnection, open_timeout=0.5),
+    )
+    monkeypatch.setattr(
+        service_mod,
+        "fetch_certificate",
+        functools.partial(fetch_certificate, timeout=0.5),
     )
     app = FastAPI()
     app.include_router(router_mod.connections_router)
@@ -631,3 +650,209 @@ async def test_a_certificate_mismatch_shows_what_the_probe_shows(
     assert response.json()["actual"] == probe.json()["fingerprint"] == daemon.pin
     assert response.json()["expected"] == PIN
     assert daemon.upgrades == 0
+
+
+async def test_two_rejections_in_a_row_hold_the_profile_for_everyone(
+    network: Callable[[Principal], httpx.AsyncClient],
+) -> None:
+    """Every rejected sign-on counts toward the profile's QMAXSIGN, and only a
+    valid sign-on resets the count: after two in a row, the API sends no other
+    for that profile on that system, whoever asks and by whatever host name."""
+    async with (
+        FakeMapepire(tls=True, reject_connect=True) as daemon,
+        network(ADAM) as adam,
+        network(BOB) as bob,
+    ):
+        assert daemon.pin is not None
+        responses = [
+            await adam.post("/connections", json=_body(daemon.port, daemon.pin))
+            for _ in range(3)
+        ]
+        alias = await bob.post(
+            "/connections", json=_body(daemon.port, daemon.pin, host="localhost")
+        )
+
+    assert [r.status_code for r in responses] == [400, 400, 429]
+    assert alias.status_code == 429
+    assert {r.json()["error_id"] for r in (responses[2], alias)} == {"rate_limited"}
+    assert daemon.requests["connect"] == 2
+
+
+@pytest.mark.parametrize("rejections_before", [0, 1])
+async def test_a_host_that_does_not_present_the_pin_holds_no_one_else(
+    network: Callable[[Principal], httpx.AsyncClient], rejections_before: int
+) -> None:
+    """Mallory names the real system's pin (any probe shows it) and the
+    victim's profile, at a host that never finishes TLS. Her sign-on cannot
+    reach the IBM i, so it holds nobody else's, whatever is on record."""
+    held: list[asyncio.StreamWriter] = []
+
+    async def silent(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        held.append(writer)  # never answers the TLS handshake
+
+    mute = await asyncio.start_server(silent, "127.0.0.1", 0)
+    try:
+        async with (
+            FakeMapepire(tls=True, reject_connect=True) as daemon,
+            network(BOB) as mallory,
+            network(ADAM) as victim,
+        ):
+            assert daemon.pin is not None
+            for _ in range(rejections_before):
+                await mallory.post("/connections", json=_body(daemon.port, daemon.pin))
+            squat = asyncio.create_task(
+                mallory.post(
+                    "/connections",
+                    json=_body(mute.sockets[0].getsockname()[1], daemon.pin),
+                )
+            )
+            await asyncio.sleep(0.2)
+            assert not squat.done()
+            answer = await victim.post(
+                "/connections", json=_body(daemon.port, daemon.pin)
+            )
+            squatted = await squat
+    finally:
+        for writer in held:
+            writer.close()
+        mute.close()
+        await mute.wait_closed()
+
+    assert (answer.status_code, answer.json()["error_id"]) == (400, "signon_failed")
+    assert squatted.json()["error_id"] == "signon_failed"
+    assert daemon.requests["connect"] == rejections_before + 1
+
+
+async def test_people_signing_on_at_once_land_no_more_than_two_rejections(
+    network: Callable[[Principal], httpx.AsyncClient],
+) -> None:
+    """Three people, three spellings of one host, at the same moment."""
+    async with (
+        FakeMapepire(tls=True, reject_connect=True, sign_on_delay=0.3) as daemon,
+        network(ADAM) as adam,
+        network(BOB) as bob,
+        network(CAROL) as carol,
+    ):
+        assert daemon.pin is not None
+        answers = await asyncio.gather(
+            *(
+                client.post("/connections", json=_body(daemon.port, daemon.pin, host))
+                for client, host in (
+                    (adam, "127.0.0.1"),
+                    (bob, "localhost"),
+                    (carol, "LOCALHOST"),
+                )
+            )
+        )
+
+    assert sorted(a.status_code for a in answers) == [400, 400, 429]
+    assert daemon.requests["connect"] == 2
+
+
+async def test_a_hold_says_the_same_whatever_caused_it(
+    network: Callable[[Principal], httpx.AsyncClient],
+) -> None:
+    """A hold must not tell a member when someone else's sign-on as that
+    profile was rejected, or that one is in progress."""
+    async with (
+        FakeMapepire(tls=True, reject_connect=True, sign_on_delay=0.3) as daemon,
+        network(ADAM) as adam,
+        network(BOB) as bob,
+        network(CAROL) as carol,
+    ):
+        assert daemon.pin is not None
+        body = _body(daemon.port, daemon.pin)
+        in_flight = await asyncio.gather(
+            *(client.post("/connections", json=body) for client in (adam, bob, carol))
+        )
+        after = await carol.post("/connections", json=body)
+
+    [during] = [a for a in in_flight if a.status_code == 429]
+    assert after.status_code == 429
+    assert during.json() == after.json()
+    message = after.json()["detail"]
+    assert "OHINSPECT" in message and "24 hours" in message
+    assert "progress" not in message and "second" not in message
+
+
+async def test_a_pool_that_signs_on_lifts_the_hold(
+    network: Callable[[Principal], httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job a pool opens as that profile on that system is a valid sign-on,
+    which resets the IBM i's count: the hold goes with it."""
+    service = router_mod.get_connections_service()
+    monkeypatch.setattr(pool_mod, "on_sign_on", service.signed_on)
+    async with (
+        FakeMapepire(tls=True, reject_connect=True) as daemon,
+        network(ADAM) as adam,
+    ):
+        assert daemon.pin is not None
+        body = _body(daemon.port, daemon.pin)
+        before = [
+            (await adam.post("/connections", json=body)).status_code for _ in range(3)
+        ]
+        daemon.reject_connect = False
+        pool = MapepirePool(_pooled(daemon.port, daemon.pin), max_size=1)
+        try:
+            async with pool.connection():
+                pass
+        finally:
+            await pool.close()
+        daemon.reject_connect = True
+        after = await adam.post("/connections", json=body)
+
+    assert before == [400, 400, 429]
+    assert (after.status_code, after.json()["error_id"]) == (400, "signon_failed")
+    assert daemon.requests["connect"] == 4
+
+
+async def test_a_pools_rejections_do_not_hold_the_new_password(
+    network: Callable[[Principal], httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After the password changed on the IBM i, the connection's pool is
+    rejected with the stored one (once per back-off). That must not hold the
+    update that stores the new password."""
+    service = router_mod.get_connections_service()
+    monkeypatch.setattr(pool_mod, "on_sign_on", service.signed_on)
+    async with (
+        FakeMapepire(tls=True, reject_connect=True) as daemon,
+        network(ADAM) as adam,
+    ):
+        assert daemon.pin is not None
+        pool = MapepirePool(_pooled(daemon.port, daemon.pin), auth_backoff=0)
+        try:
+            for _ in range(2):
+                with pytest.raises(MapepireAuthError):
+                    async with pool.connection():
+                        pass
+        finally:
+            await pool.close()
+        answer = await adam.post("/connections", json=_body(daemon.port, daemon.pin))
+
+    assert (answer.status_code, answer.json()["error_id"]) == (400, "signon_failed")
+    assert daemon.requests["connect"] == 3
+
+
+def _pooled(port: int, pin: str) -> DaemonServer:
+    """The server a stored connection's pool signs on to."""
+    return DaemonServer(
+        host="127.0.0.1",
+        port=port,
+        user="OHINSPECT",
+        password=SecretStr("hunter2"),
+        fingerprint=pin,
+    )
+
+
+def test_the_process_service_hears_of_pools_signing_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pool_mod, "on_sign_on", None)
+    get_connections_service.cache_clear()
+    try:
+        service = get_connections_service()
+        assert pool_mod.on_sign_on == service.signed_on
+    finally:
+        get_connections_service.cache_clear()

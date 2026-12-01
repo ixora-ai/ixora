@@ -38,7 +38,7 @@ import asyncio
 import logging
 import time
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -56,6 +56,12 @@ from .connection import (
 from .protocol import QueryResult
 
 logger = logging.getLogger(__name__)
+
+# Called as ``on_sign_on(server, began)`` on the event loop each time a job
+# signs on, ``began`` being ``time.monotonic()`` when its sign-on started: a
+# valid sign-on resets the profile's count of rejected ones on the IBM i
+# (connections.service sets it, to lift its sign-on holds). Must not block.
+on_sign_on: Callable[[DaemonServer, float], None] | None = None
 
 
 class MapepirePool:
@@ -341,6 +347,7 @@ class MapepirePool:
             application=self._application,
             request_timeout=self._request_timeout,
         )
+        began = time.monotonic()
         try:
             await conn.connect()
         except MapepireAuthError:
@@ -349,6 +356,8 @@ class MapepirePool:
             raise
         self._rejected_at = None
         self._signed_on = True
+        if on_sign_on is not None:
+            on_sign_on(self._server, began)
         if self._closed:
             # The pool closed while the job signed on; nothing else closes it.
             await conn.close()

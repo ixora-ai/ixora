@@ -19,8 +19,9 @@ import tracemalloc
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
-from uuid import UUID
+from typing import Any, cast
+from unittest import mock
+from uuid import UUID, uuid4
 
 import anyio
 import pytest
@@ -29,7 +30,9 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.protocol import State
 
+import connections.service as service_mod
 import connections.signon as signon
+from auth.principals import Principal
 import mapepire.connection as connection_mod
 from connections.service import ConnectionsService, ConnectionTarget, SignOnFailed
 from mapepire import (
@@ -137,12 +140,20 @@ async def _settle() -> None:
 async def _sign_on_from_a_request_thread(server: DaemonServer) -> Any:
     """``POST /connections`` as the API runs it: a sync route on a worker
     thread hands the sign-on to the app's event loop (``service._run``)."""
-    return await asyncio.wait_for(
-        anyio.to_thread.run_sync(
-            ConnectionsService._sign_on, server, {}, abandon_on_cancel=True
-        ),
-        5,
-    )
+    service = ConnectionsService(vault=cast(Any, object()))
+    alice = Principal(uuid4(), "alice", "member", False)
+
+    async def presented(server: DaemonServer) -> str:
+        # These daemons serve plain ws://: no certificate to read.
+        return server.fingerprint or ""
+
+    with mock.patch.object(service_mod, "_presented", presented):
+        return await asyncio.wait_for(
+            anyio.to_thread.run_sync(
+                service._sign_on, alice, server, {}, abandon_on_cancel=True
+            ),
+            5,
+        )
 
 
 # ---------------------------------------------------------------------
