@@ -162,7 +162,7 @@ Read by `config/tools.py`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `IBMI_MAX_ROWS` | `1000` | Row cap for ad-hoc SQL and YAML tools. Longer results are truncated and flagged in `meta.truncated`. Catalog listings page at 100; DDL generation has its own cap |
+| `IBMI_MAX_ROWS` | `1000` | Row cap for ad-hoc SQL and YAML tools. Longer results are truncated and flagged in `meta.truncated`; a result too large to hold in memory is refused (`RUNTIME_RESULT_TOO_LARGE`). Catalog listings page at 100; DDL generation has its own cap |
 | `MAPEPIRE_POOL_MAX_SIZE` | `8` | Jobs per pool (one pool per connection and credential version). Fixed when the pool is created. Checkout is last-in first-out, so sequential calls reuse one job |
 | `MAPEPIRE_POOL_MIN_IDLE` | `1` | Idle jobs the sweeper keeps open per pool, so the next call skips the job open (about 1 s). `0` lets a pool drain to zero |
 | `MAPEPIRE_POOL_IDLE_TIMEOUT_SECONDS` | `300` | The sweeper closes a job idle longer than this, down to `MAPEPIRE_POOL_MIN_IDLE`. Jobs reopen on demand |

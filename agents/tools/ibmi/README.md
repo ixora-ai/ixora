@@ -135,6 +135,7 @@ Error-code prefixes let the model branch without matching message text:
   - `RUNTIME_CONNECTION_UNAVAILABLE`: the bound connection is gone, or its stored password cannot be decrypted.
   - `RUNTIME_MAPEPIRE_UNREACHABLE`: the host cannot be reached, or its TLS certificate no longer matches the pinned one. For a renewed certificate the message names `ixora connections update <name> --trust-new-certificate`.
   - `RUNTIME_MAPEPIRE_TIMEOUT`, `RUNTIME_MAPEPIRE_AUTH_FAILED`, `RUNTIME_TOOL_NOT_FOUND`, `RUNTIME_CL_COMMAND_FAILED` (`QCMDEXC` returned -1; the CPF message is in the job log).
+  - `RUNTIME_RESULT_TOO_LARGE`: the result would take too much memory. The statement is fine. With `details.retry_later` false, ask for fewer columns or rows; with it true, other results are holding the memory for now (your other queries, or other runs), so run it again later.
 - `SQL_ERROR`: Db2 rejected the statement. `error.details` carries `sql_state` and `sql_rc`.
 
 ## Security invariants

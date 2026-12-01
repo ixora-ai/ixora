@@ -31,7 +31,7 @@ The connection's password comes from the vault. Every job checks the connection'
 - **Read-only floor.** Each connection's JDBC options (default `access=read call`) apply to its jobs, so the JDBC driver refuses writes (SQLSTATE 42505). Options are stored and shown in plain text, so an option that carries a credential (`user`, any `…password` such as `key ring password`, `additional authentication factor`) is refused.
 - **Statement gate.** `require_read_only_sql` (`agents/tools/ibmi/preflight.py`) checks `validate_and_run_sql` and bound YAML statements. It allows one statement of at most 10,000 characters, starting with SELECT, WITH or VALUES (plus CALL on a `read call` connection), with no `FINAL`/`NEW`/`OLD TABLE (...)` data-change reference. A connection with `access=all` opens writes and turns this gate off for `validate_and_run_sql` and `run_write_tool`. `run_tool`, which pauses for no one, always runs only one SELECT, WITH or VALUES statement, whatever the access. Under the approval mode `confirm`, a person confirms each call; under `bypass`, no one does ([agents.md](agents.md#approval-mode)).
 - **Write tools.** YAML tools marked `readOnly: false` run only through the confirmation-gated `run_write_tool`.
-- **Row cap.** `IBMI_MAX_ROWS` (default 1000) truncates ad-hoc SQL and YAML tool results and sets `meta.truncated`.
+- **Row cap.** `IBMI_MAX_ROWS` (default 1000) truncates ad-hoc SQL and YAML tool results and sets `meta.truncated`. A result too large to hold (about 64 MiB once parsed) is refused with `RUNTIME_RESULT_TOO_LARGE` instead ([auth/connections.md](auth/connections.md)).
 
 ## Model configuration
 

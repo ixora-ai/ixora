@@ -47,13 +47,16 @@ import regex
 import yaml
 
 from agents.config import PROJECT_TOOLS_DIR
+from auth.principals import Principal
 from config import settings
 from connections.service import ConnectionsError, ConnectionTarget
+from mapepire.connection import MAX_RESULT_BYTES, RESULT_OWNER
 from mapepire import (
     MapepireAuthError,
     MapepireCertificateError,
     MapepireConnectionError,
     MapepireQueryError,
+    MapepireResultTooLarge,
     MapepireTimeoutError,
     QueryResult,
     get_pool,
@@ -64,7 +67,10 @@ from runtime.resolve import (
     ShadowedAgent,
     SubmitterInactive,
     UnboundProfile,
+    acting_principal,
     resolve_target,
+    submitter,
+    unattended,
 )
 from vault.errors import VaultError
 
@@ -77,6 +83,7 @@ from ..envelope import (
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
     RUNTIME_PROFILE_UNBOUND,
+    RUNTIME_RESULT_TOO_LARGE,
     RUNTIME_TOOL_NOT_FOUND,
     Envelope,
     PreflightError,
@@ -657,7 +664,15 @@ class MapepireBackend(IBMiBackend):
             err = None
         if err is not None:
             return _stamp_connection(err.to_envelope(label), target, resolved.via)
-        envelope = await self._execute(server_tool, params, label, sql, binds, target)
+        envelope = await self._execute(
+            server_tool,
+            params,
+            label,
+            sql,
+            binds,
+            target,
+            getattr(run_context, "user_id", None),
+        )
         return _stamp_connection(envelope, target, resolved.via)
 
     async def _execute(
@@ -668,6 +683,7 @@ class MapepireBackend(IBMiBackend):
         sql: str,
         binds: list[Any],
         target: ConnectionTarget,
+        user_id: str | None,
     ) -> Envelope:
         start = time.monotonic()
         # Keyed by connection and credential version, so a password or
@@ -690,12 +706,38 @@ class MapepireBackend(IBMiBackend):
             # done. The deadline rides on the call, not the pool: a pool
             # created by another toolkit instance still honours this toolkit's
             # request_timeout.
-            result = await pool.execute(
-                sql,
-                binds or None,
-                max_rows=cap + 1,
-                page_size=min(PAGE_SIZE, cap + 1),
-                timeout=self._request_timeout,
+            # The result is charged to the person the run is for.
+            owner = RESULT_OWNER.set(await _result_owner(user_id))
+            try:
+                result = await pool.execute(
+                    sql,
+                    binds or None,
+                    max_rows=cap + 1,
+                    page_size=min(PAGE_SIZE, cap + 1),
+                    timeout=self._request_timeout,
+                    # The envelope keeps the result, and its hold.
+                    max_result_bytes=MAX_RESULT_BYTES,
+                )
+            finally:
+                RESULT_OWNER.reset(owner)
+        except MapepireResultTooLarge as exc:
+            if exc.busy:
+                advice = (
+                    "The statement is fine and need not change: run it again "
+                    "later, or ask for fewer columns or rows."
+                )
+            else:
+                advice = (
+                    "The statement is fine; ask for less: select fewer "
+                    "columns, or fewer rows (WHERE, FETCH FIRST n ROWS ONLY)."
+                )
+            return _error_envelope(
+                label,
+                RUNTIME_RESULT_TOO_LARGE,
+                f"{exc}. {advice}",
+                source=Source.RUNTIME,
+                elapsed_ms=elapsed_ms_since(start),
+                details={"retry_later": exc.busy},
             )
         except MapepireQueryError as exc:
             details = {
@@ -751,6 +793,31 @@ class MapepireBackend(IBMiBackend):
         return _success_envelope(
             label, server_tool, params, result, elapsed_ms_since(start)
         )
+
+
+async def _result_owner(user_id: str | None) -> str | None:
+    """The person a call's results are charged to (mapepire's RESULT_OWNER),
+    with a service account standing for its owner: the request's principal,
+    or the submitter of the queued run. A run nobody started (agno's
+    authority says a schedule fired it, or it runs a Company Task or Routine)
+    is charged to the person who owns that schedule, Task or Routine: the
+    run's ``user_id``, which agno sets to the owner (the schedule's, or the
+    Task's creator), never to what a caller sends. ``None`` when no active
+    person owns the run: all such runs share one share."""
+    from agno.run.authorization import current_authorization
+
+    def owner() -> Principal | None:
+        principal = acting_principal()
+        if principal is None and user_id and unattended(current_authorization()):
+            principal = submitter(user_id)
+        return principal
+
+    try:
+        # Outside a request this reads the database: off the loop.
+        principal = await asyncio.to_thread(owner)
+    except SubmitterInactive:
+        return None
+    return None if principal is None else str(principal.id)
 
 
 def _stamp_connection(
@@ -846,7 +913,15 @@ class ExploreBackend(MapepireBackend):
             err = require_explore_sql(sql)
             if err is not None:
                 return err.to_envelope(label)
-        return await self._execute(server_tool, params, label, sql, binds, self._target)
+        return await self._execute(
+            server_tool,
+            params,
+            label,
+            sql,
+            binds,
+            self._target,
+            getattr(run_context, "user_id", None),
+        )
 
     def stamp(self, envelope: Envelope) -> Envelope:
         """Record the connection that explored (``meta.via = "explore"``)."""
@@ -911,7 +986,7 @@ def _success_envelope(
         if result.update_count is not None and result.update_count >= 0:
             meta["update_count"] = result.update_count
 
-    return Envelope(
+    envelope = Envelope(
         {
             "ok": True,
             "command": label,
@@ -924,3 +999,7 @@ def _success_envelope(
             },
         }
     )
+    # The envelope keeps the rows now, and with them their share of the memory
+    # budget: agno keeps it until the model turn's last tool call returns.
+    envelope.hold = result.hold
+    return envelope

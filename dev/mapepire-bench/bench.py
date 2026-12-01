@@ -47,6 +47,7 @@ logging.disable(logging.WARNING)  # the toolkit's per-call info line goes nowher
 from pydantic import SecretStr  # noqa: E402
 
 import mapepire.pool as pool_mod  # noqa: E402
+from mapepire.connection import MAX_RESULT_BYTES  # noqa: E402
 from mapepire import (  # noqa: E402
     DaemonServer,
     MapepireConnection,
@@ -55,6 +56,9 @@ from mapepire import (  # noqa: E402
     close_pool,
     get_pool,
 )
+
+# The bench's results are larger than the pool's default, the free allowance.
+FULL = MAX_RESULT_BYTES
 
 Daemon = SimpleNamespace
 
@@ -172,7 +176,9 @@ async def sc_warm(daemon: Daemon, iters: int) -> list[dict]:
     out = [
         await timed_serial(
             "warm_c1",
-            lambda i: pool.execute("SELECT", max_rows=1001, page_size=1001),
+            lambda i: pool.execute(
+                "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
+            ),
             iters,
         )
     ]
@@ -180,7 +186,9 @@ async def sc_warm(daemon: Daemon, iters: int) -> list[dict]:
         out.append(
             await timed_concurrent(
                 f"warm_c{workers}",
-                lambda i: pool.execute("SELECT", max_rows=1001, page_size=1001),
+                lambda i: pool.execute(
+                    "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
+                ),
                 max(iters, workers * 50),
                 workers,
             )
@@ -197,7 +205,9 @@ async def sc_cold(daemon: Daemon, iters: int) -> list[dict]:
     async def call(i: int) -> None:
         key = f"bench-cold-{i}-{time.perf_counter_ns()}"
         pool = get_pool(server, key=key)
-        await pool.execute("SELECT", max_rows=1001, page_size=1001)
+        await pool.execute(
+            "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
+        )
         await close_pool(key)
 
     res = await timed_serial("cold_pool", call, n, warmup=5)
@@ -210,7 +220,9 @@ async def sc_cold(daemon: Daemon, iters: int) -> list[dict]:
 
         async def one(pool: MapepirePool = pool) -> None:
             t0 = time.perf_counter_ns()
-            await pool.execute("SELECT", max_rows=1001, page_size=1001)
+            await pool.execute(
+                "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
+            )
             walls.append(time.perf_counter_ns() - t0)
 
         await asyncio.gather(*(one() for _ in range(8)))
@@ -229,7 +241,7 @@ async def sc_rotation(daemon: Daemon, iters: int) -> list[dict]:
         old, state["v"] = state["v"], state["v"] + 1
         await close_pool(f"rot:v{old}")
         await get_pool(server, key=f"rot:v{state['v']}").execute(
-            "SELECT", max_rows=1001, page_size=1001
+            "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
         )
 
     res = await timed_serial("cred_rotation", call, n, warmup=5)
@@ -245,7 +257,7 @@ async def sc_lru(daemon: Daemon, iters: int) -> list[dict]:
     async def call(i: int) -> None:
         s = servers[i % 50]
         await get_pool(s, key=f"lru:{s.user}").execute(
-            "SELECT", max_rows=1001, page_size=1001
+            "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
         )
 
     res = await timed_serial("lru_evict_50_of_32", call, n, warmup=50)
@@ -264,7 +276,7 @@ async def sc_many(daemon: Daemon, iters: int) -> list[dict]:
     async def call(i: int) -> None:
         s = servers[i % 50]
         await get_pool(s, key=f"many:{s.user}").execute(
-            "SELECT", max_rows=1001, page_size=1001
+            "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
         )
 
     res = await timed_serial("many_50_warm", call, iters)
@@ -285,11 +297,13 @@ async def sc_large(daemon: Daemon, iters: int) -> list[dict]:
     ):
 
         def call(i: int, sql: str = sql) -> Awaitable[Any]:
-            return pool.execute(sql, max_rows=100_000, page_size=1000)
+            return pool.execute(
+                sql, max_rows=100_000, page_size=1000, max_result_bytes=FULL
+            )
 
         res = await timed_serial(label, call, n, warmup=3)
         tracemalloc.start()
-        await pool.execute(sql, max_rows=100_000, page_size=1000)
+        await pool.execute(sql, max_rows=100_000, page_size=1000, max_result_bytes=FULL)
         _, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         res["peak_alloc_kb"] = round(peak / 1024)
@@ -384,7 +398,9 @@ async def sc_burst(daemon: Daemon, iters: int) -> list[dict]:
 
                 async def one(pool: MapepirePool = pool) -> None:
                     t0 = time.perf_counter_ns()
-                    await pool.execute("SELECT", max_rows=1001, page_size=1001)
+                    await pool.execute(
+                        "SELECT", max_rows=1001, page_size=1001, max_result_bytes=FULL
+                    )
                     walls.append(time.perf_counter_ns() - t0)
 
                 await asyncio.gather(*(one() for _ in range(8)))

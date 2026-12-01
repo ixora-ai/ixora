@@ -77,7 +77,9 @@ class _FakeConnection:
     async def close(self) -> None:
         return None
 
-    async def query_all(self, sql: str, *, max_rows: int) -> QueryResult:
+    async def query_all(
+        self, sql: str, *, max_rows: int, max_result_bytes: int
+    ) -> QueryResult:
         assert sql == SIGN_ON_SQL
         return QueryResult(id="1", success=True, data=[ROW], is_done=True)
 

@@ -341,6 +341,7 @@ docker compose logs agentos-api | grep -i mapepire
 | `RUNTIME_MAPEPIRE_AUTH_FAILED` | Store the new password: `ixora connections update <name>` |
 | `RUNTIME_CONNECTION_UNAVAILABLE` | The connection is gone, or its password no longer decrypts (vault key missing, or the row was edited). Restore a missing key file; otherwise remove the connection and add it again |
 | `RUNTIME_MAPEPIRE_TIMEOUT` | Raise `MCP_TOOL_TIMEOUT_SECONDS` (default 30) |
+| `RUNTIME_RESULT_TOO_LARGE` | Ask for less: fewer columns, or fewer rows (`WHERE`, `FETCH FIRST n ROWS ONLY`) |
 | SQLSTATE 42505 or `PREFLIGHT_READ_ONLY_VIOLATION` | From `run_tool`: the YAML tool's statement is not one SELECT, WITH or VALUES. `run_tool` refuses it on every connection, so the agent's author must declare the tool `security.readOnly: false` (it then runs through the confirmation-gated `run_write_tool`). From any other tool: the connection's `access=read call` refused a write. Only if the connection should write: `ixora connections update <name> --option access=all` |
 
 ### Database connection

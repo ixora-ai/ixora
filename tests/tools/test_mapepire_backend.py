@@ -44,14 +44,17 @@ from agents.tools.ibmi.envelope import (
     RUNTIME_MAPEPIRE_TIMEOUT,
     RUNTIME_MAPEPIRE_UNREACHABLE,
     RUNTIME_PROFILE_UNBOUND,
+    RUNTIME_RESULT_TOO_LARGE,
 )
 from connections.service import ConnectionNotFound, ConnectionTarget
+from mapepire.connection import MAX_RESULT_BYTES
 from mapepire import (
     DaemonServer,
     MapepireAuthError,
     MapepireCertificateError,
     MapepireConnectionError,
     MapepireQueryError,
+    MapepireResultTooLarge,
     MapepireTimeoutError,
     QueryResult,
 )
@@ -590,6 +593,11 @@ async def test_builtins_resolve_the_default_slot_yaml_tools_their_own(
         (MapepireTimeoutError("slow"), RUNTIME_MAPEPIRE_TIMEOUT, "runtime"),
         (MapepireConnectionError("dead"), RUNTIME_MAPEPIRE_UNREACHABLE, "runtime"),
         (MapepireAuthError("nope"), RUNTIME_MAPEPIRE_AUTH_FAILED, "runtime"),
+        (
+            MapepireResultTooLarge("the result is too large: x", request_id="2"),
+            RUNTIME_RESULT_TOO_LARGE,
+            "runtime",
+        ),
     ],
 )
 async def test_client_errors_map_to_envelopes(
@@ -609,6 +617,25 @@ async def test_client_errors_map_to_envelopes(
         assert env["error"]["details"] == {"sql_rc": -204, "sql_state": "42704"}
     if code == RUNTIME_MAPEPIRE_AUTH_FAILED:
         assert "user and password" in env["error"]["message"]
+    if code == RUNTIME_RESULT_TOO_LARGE:
+        # Not a bad statement: the model is told to ask for less.
+        assert "fewer columns" in env["error"]["message"]
+        assert env["error"]["details"] == {"retry_later": False}
+
+
+async def test_a_result_refused_for_lack_of_memory_now_says_to_run_it_again(
+    pool: _FakePool,
+) -> None:
+    pool.raises = MapepireResultTooLarge(
+        "the result cannot be held now: your other queries are holding your "
+        "128 MiB share of memory for results",
+        request_id="2",
+        busy=True,
+    )
+    env = await _toolkit().run_sql("SELECT 1 FROM SYSIBM.SYSDUMMY1")
+    assert env.error_code == RUNTIME_RESULT_TOO_LARGE
+    assert "run it again" in env["error"]["message"]
+    assert env["error"]["details"] == {"retry_later": True}
 
 
 async def test_a_changed_certificate_names_the_re_pin_command(
@@ -867,7 +894,12 @@ async def test_row_cap_comes_from_settings_and_truncation_is_explained(
     pool.rows = [{"A": i} for i in range(251)]
     pool.is_done = False
     env = await _toolkit().run_sql("SELECT * FROM QIWS.QCUSTCDT")
-    assert pool.execute_kwargs == {"max_rows": 251, "page_size": 251, "timeout": 30.0}
+    assert pool.execute_kwargs == {
+        "max_rows": 251,
+        "page_size": 251,
+        "timeout": 30.0,
+        "max_result_bytes": MAX_RESULT_BYTES,
+    }
     assert env["meta"]["rows"] == 250
     assert env["meta"]["truncated"] is True
     assert "FETCH FIRST" in env["meta"]["note"]
@@ -1002,7 +1034,12 @@ async def test_explore_caps_rows_and_carries_the_deadline(pool: _FakePool) -> No
 
     await toolkit.run_sql("SELECT * FROM QIWS.QCUSTCDT")
 
-    assert pool.execute_kwargs == {"max_rows": 6, "page_size": 6, "timeout": 7.0}
+    assert pool.execute_kwargs == {
+        "max_rows": 6,
+        "page_size": 6,
+        "timeout": 7.0,
+        "max_result_bytes": MAX_RESULT_BYTES,
+    }
 
 
 @pytest.mark.parametrize(("fetched", "truncated"), [(3, False), (4, True)])
