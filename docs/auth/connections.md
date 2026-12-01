@@ -221,6 +221,7 @@ Jobs are pooled in the API process:
 - A job is discarded after any error other than a server-reported SQL error (timeout, transport failure, cancellation), because it may still be running the statement. It is closed in the background.
 - A job that read a reply larger than 1 MiB is closed instead of kept idle: the WebSocket library keeps that reply's buffer while the socket is open. The next call opens a new job.
 - Every sign-on the IBM i rejects counts toward the profile's `QMAXSIGN`. Until a pool's first sign-on succeeds, it signs on one job at a time, and calls queued behind a failed sign-on share its error. After a rejected sign-on the pool does not sign on again for 5 minutes and answers `RUNTIME_MAPEPIRE_AUTH_FAILED` at once; a password change opens a new pool immediately.
+- The client recognises a rejected sign-on only by the daemon's text "rejected the connection": mapepire-server sends no SQLSTATE for it. A daemon whose Toolbox messages are translated is not recognised, so its rejections neither start the back-off nor count as rejected sign-ons in the sign-on limits. An HTTP 403 when the WebSocket opens means a malformed `Authorization` header (for example a password that contains `:`, or an empty one), not a wrong password.
 - One background sweeper closes jobs idle past the timeout while keeping `min_idle`. The app lifespan starts it and closes every pool on shutdown.
 - The API runs one uvicorn worker because the pools live in process memory.
 

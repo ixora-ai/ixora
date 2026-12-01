@@ -35,6 +35,7 @@ from connections.service import ConnectionsService, ConnectionTarget, SignOnFail
 from mapepire import (
     DaemonServer,
     close_pool,
+    MapepireAuthError,
     MapepireConnection,
     MapepireConnectionError,
     MapepirePool,
@@ -814,6 +815,71 @@ def test_the_estimate_covers_what_parsing_takes(shape: str) -> None:
     finally:
         tracemalloc.stop()
     assert bound - connection_mod._FRAME_OVERHEAD >= peak  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------
+# F14  a rejected sign-on
+# ---------------------------------------------------------------------
+
+# What mapepire-server sends for every rejected sign-on (wrong password;
+# unknown, disabled or expired profile): it wraps JT400's exception in
+# SystemConnection.reconnect, which drops the SQLSTATE (08004) and SQLCODE.
+REJECTED = {
+    "success": False,
+    "error": "java.sql.SQLException: The application server rejected the "
+    "connection. (Password is incorrect.)",
+    "sql_state": None,
+    "sql_rc": 0,
+}
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (REJECTED, MapepireAuthError),
+        (
+            # The daemon cannot reach the IBM i: not the credentials.
+            {
+                **REJECTED,
+                "error": "java.sql.SQLException: The application requester "
+                "cannot establish the connection. (Connection refused)",
+            },
+            MapepireConnectionError,
+        ),
+        (
+            # The known limit: a Toolbox with translated messages is not
+            # recognised (docs/auth/connections.md).
+            {
+                **REJECTED,
+                "error": "java.sql.SQLException: Der Anwendungsserver hat die "
+                "Verbindung abgelehnt. (Kennwort ist nicht korrekt.)",
+            },
+            MapepireConnectionError,
+        ),
+    ],
+    ids=["rejected", "unreachable", "translated"],
+)
+async def test_a_rejected_sign_on_is_an_auth_error(
+    reply: dict[str, Any], error: type[Exception]
+) -> None:
+    async with _serve(connect_reply=reply) as daemon:
+        with pytest.raises(error) as info:
+            await asyncio.wait_for(MapepireConnection(_server(daemon)).connect(), 5)
+        assert (type(info.value) is MapepireAuthError) == (error is MapepireAuthError)
+        await _settle()
+        assert daemon.open_sockets == 0
+
+
+async def test_the_pool_backs_off_after_a_rejected_sign_on() -> None:
+    """Every rejected sign-on counts toward the profile's QMAXSIGN: after
+    one, the pool does not sign on again until its back-off ends."""
+    async with _serve(connect_reply=REJECTED) as daemon:
+        pool = MapepirePool(_server(daemon), max_size=2)
+        for _ in range(2):
+            with pytest.raises(MapepireAuthError):
+                await asyncio.wait_for(pool.execute("SELECT 1"), 5)
+        await pool.close()
+        assert sum(1 for r in daemon.requests if r["type"] == "connect") == 1
 
 
 async def test_a_job_that_read_a_large_frame_is_not_kept_idle() -> None:

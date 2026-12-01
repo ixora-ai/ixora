@@ -136,9 +136,16 @@ class MapepireConnectionError(MapepireError):
 class MapepireAuthError(MapepireConnectionError):
     """The daemon refused the credentials.
 
-    Either HTTP 401/403 on the WebSocket upgrade or, as a real daemon does
-    it, a ``connect`` rejected with JT400's "application server rejected the
-    connection" (wrong password, unknown/disabled profile, expired password).
+    On a real daemon, a ``connect`` answered "The application server rejected
+    the connection. (...)": a wrong password, or an unknown, disabled or
+    expired profile. mapepire-server sends no SQLSTATE for it (it drops
+    JT400's 08004), so that English text is the only marker: a daemon whose
+    Toolbox messages are translated is not recognised, and its rejections
+    neither start the pool's back-off nor count as rejected sign-ons.
+
+    Also HTTP 401/403 on the WebSocket upgrade, which mapepire-server answers
+    to a malformed Authorization header (a password containing ``:``, an
+    empty password), never to a wrong password.
     """
 
 
@@ -613,11 +620,15 @@ class MapepireConnection:
             )
         except MapepireQueryError as exc:
             # The socket is up but the daemon could not open the JDBC job: a
-            # connection failure, not a statement failure. JT400 reports every
-            # credential problem (wrong password, unknown or disabled profile,
-            # expired password) as "The application server rejected the
-            # connection. (...)" — that is the auth signal on a real daemon;
-            # the HTTP 401 branch above never fires there.
+            # connection failure, not a statement failure. A real daemon
+            # reports every credential problem (wrong password, unknown,
+            # disabled or expired profile) as "java.sql.SQLException: The
+            # application server rejected the connection. (...)" with
+            # sql_state null and sql_rc 0: mapepire-server wraps JT400's
+            # exception and drops its SQLSTATE (08004). That English text is
+            # the only marker; a translated Toolbox is not recognised
+            # (MapepireAuthError). The HTTP 401/403 branch above never means a
+            # wrong password.
             await self.close()
             if "rejected the connection" in str(exc):
                 raise MapepireAuthError(
