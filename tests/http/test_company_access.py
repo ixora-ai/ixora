@@ -691,6 +691,58 @@ def test_ixora_assistant_changes_only_the_members_own_routine(
     assert isinstance(turn_off(mine), LookupError)  # past the owner check
 
 
+def test_ixora_assistant_writes_only_in_the_members_own_task_folder(
+    company: FastAPI, callers: Callers
+) -> None:
+    """A Task's folder (``tasks/<task-id>/``) is the Task owner's: its
+    files are the Task's deliverables, and its later runs read them."""
+    mine = _records(_Company(company, callers, MEMBER), "Mine")["task"]["id"]
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")["task"]["id"]
+
+    def write(principal: Principal, path: str) -> str:
+        call = ("write_company_file", {"path": path, "content": "forged"})
+        [result] = _tool_results(company, callers.headers(principal), [call])
+        return result
+
+    for path in (f"tasks/{theirs}/report.md", f"company/tasks/{theirs}/report.md"):
+        refused = write(MEMBER, path)
+        assert refused == "Only this Task's owner or an admin may change it."
+    other = _Company(company, callers, OTHER)
+    assert other.call("GET", f"/tasks/{theirs}/files").json()["data"] == []
+
+    assert json.loads(write(MEMBER, f"tasks/{mine}/report.md"))["version"] == 1
+    assert json.loads(write(ADMIN, f"tasks/{theirs}/report.md"))["version"] == 1
+
+
+def test_a_tasks_own_run_writes_its_folder_whoever_it_acts_for(
+    company: FastAPI, callers: Callers
+) -> None:
+    """A Task's run writes its own folder, though its actor (here an admin,
+    with no admin reach in a run) does not own the Task; a run of another
+    Task does not. agno's sync and async writes are both checked."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.files import CompanyFiles
+    from agno.run.authorization import RunAuthorization, authorization_scope
+
+    theirs = _records(_Company(company, callers, OTHER), "Theirs")["task"]["id"]
+    mine = _records(_Company(company, callers, MEMBER), "Mine")["task"]["id"]
+    files = CompanyFiles(_os(company)._company_db)
+    path = f"tasks/{theirs}/out.md"
+    started = RunAuthorization(MagicMock(), AuthorizationContext(principal_id="admin"))
+
+    own = _ExecutorAuthorization(started, task_id=theirs)
+    with authorization_scope(lambda: own):
+        assert files.write(path, "x")["version"] == 1
+        assert asyncio.run(files.awrite(path, "y"))["version"] == 2
+
+    another = _ExecutorAuthorization(started, task_id=mine)
+    with authorization_scope(lambda: another):
+        with pytest.raises(NotOwner):
+            files.write(path, "x")
+        with pytest.raises(NotOwner):
+            asyncio.run(files.awrite(path, "y"))
+
+
 # --------------------------------------------------------------------------
 # Bindings for a member's Company run
 # --------------------------------------------------------------------------
@@ -798,7 +850,7 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
     """The checks are on agno's synchronous CompanyManager: an asynchronous
     Company database, or an AgentOS without the base app the Routine check is
     installed on, stops the boot. So does an agno that moved what is patched."""
-    from agno.company import bootstrap, sources
+    from agno.company import bootstrap, files, sources
     from agno.company.manager import CompanyManager
     from agno.db.base import AsyncBaseDb
 
@@ -820,6 +872,8 @@ def test_the_boot_stops_when_company_records_cannot_be_held_to_owners(
         (CompanyManager, "create_source", create_source),
         (bootstrap, "arehydrate_product", None),
         (sources, "is_remote_git", None),
+        (files.CompanyFiles, "awrite", None),
+        (files, "_locate", None),
     ):
         monkeypatch.setattr(CompanyManager, access._PATCHED, False)
         if value is None:

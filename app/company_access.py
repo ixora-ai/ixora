@@ -13,8 +13,9 @@ changes any record; anyone else only their own:
 - updating, pausing, resuming, cancelling, triggering, archiving or restoring
   a Routine: the Routine's owner (its schedule's ``user_id``);
 - updating, archiving, restoring or transitioning a Project: its owner;
-- updating, archiving, restoring or transitioning a Task, and starting or
-  cancelling its run: the Task's owner (``task.user_id``);
+- updating, archiving, restoring or transitioning a Task, starting or
+  cancelling its run, and writing a file in its folder
+  (``tasks/<task-id>/``): the Task's owner (``task.user_id``);
 - writing the company wiki (no Product): admins only;
 - adding or restoring a Source agno reads from the API server's own disk
   (every markdown Source, and every git Source that is not an ``https://``
@@ -23,8 +24,9 @@ changes any record; anyone else only their own:
 
 A Routine's run may write its own Product's wiki whoever owns the Product
 (Mini Agent's status page): creating the Routine there was the owner's or an
-admin's consent. A record whose owner is ``None`` is an admin's. Reads are
-not checked.
+admin's consent. A Task's run may write its own folder whoever it acts for:
+starting it was the owner's or an admin's. A record whose owner is ``None``
+is an admin's. Reads are not checked.
 
 **The actor** (:func:`company_actor`), in order:
 
@@ -50,7 +52,11 @@ not checked.
 
 - ``agno.company.manager.CompanyManager``'s write methods (:data:`_CHECKED`),
   which the REST routes, agno's Company tools, Ixora Assistant's decision tools
-  and file tools, and the automation tick all call;
+  and file tools (for ``wiki/`` and ``products/``), and the automation tick
+  all call;
+- ``agno.company.files.CompanyFiles.write`` and ``awrite``: a file written
+  in a Task's folder, which no manager method writes (``write_company_file``
+  of Ixora Assistant and of Task runs);
 - ``agno.os.routers.company.runs._TaskStarter.submit``: every Task run start
   (REST, Ixora Assistant's ``start_company_task``, the tick's dispatch);
 - ``agno.os.routers.company.runs._run_route`` entering a run's cancel route
@@ -488,6 +494,51 @@ class CompanyAccessMiddleware:
 
 
 # ---------------------------------------------------------------------------
+# Task folders
+# ---------------------------------------------------------------------------
+
+
+def _check_task_write(db: Any, path: str) -> None:
+    """The owner check of a file written at ``path`` when it is in a Task's
+    folder (``tasks/<task-id>/``): that Task's own run passes. Any other path,
+    or a Task not found, passes, and agno answers."""
+    from agno.company.execution import _ExecutorAuthorization
+    from agno.company.files import _locate
+    from agno.run.authorization import current_authorization
+
+    location = _locate(path)
+    if location.area != "tasks" or location.record_id is None or db is None:
+        return
+    authority = current_authorization()
+    if (
+        isinstance(authority, _ExecutorAuthorization)
+        and authority.task_id == location.record_id
+    ):
+        return
+    task = _record(db, "Task", location.record_id)
+    if task is not None:
+        require_owner("Task", task.get("user_id"))
+
+
+def _checked_write(function: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(function)
+    def write(self: Any, path: str, *rest: Any, **kwargs: Any) -> Any:
+        _check_task_write(self.db, path)
+        return function(self, path, *rest, **kwargs)
+
+    return write
+
+
+def _checked_awrite(function: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(function)
+    async def awrite(self: Any, path: str, *rest: Any, **kwargs: Any) -> Any:
+        await asyncio.to_thread(_check_task_write, self.db, path)
+        return await function(self, path, *rest, **kwargs)
+
+    return awrite
+
+
+# ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
 
@@ -501,7 +552,7 @@ def _moved(what: str) -> RuntimeError:
 
 def _patch_agno() -> None:
     """Wrap agno's Company write paths, once per process."""
-    from agno.company import bootstrap, sources
+    from agno.company import bootstrap, files, sources
     from agno.company.manager import CompanyManager
     from agno.os.manager.company_tasks import CompanyTaskTools
     from agno.os.routers.company import runs
@@ -522,8 +573,14 @@ def _patch_agno() -> None:
             and lacks(CompanyManager, name, "type", "reference")
         )
     ]
-    if not callable(getattr(sources, "is_remote_git", None)):
-        missing.append("agno.company.sources.is_remote_git")
+    missing.extend(
+        f"CompanyFiles.{name}"
+        for name in ("write", "awrite")
+        if lacks(files.CompanyFiles, name, "path")
+    )
+    for module, name in ((sources, "is_remote_git"), (files, "_locate")):
+        if not callable(getattr(module, name, None)):
+            missing.append(f"{module.__name__}.{name}")
     for owner, name in (
         (runs._TaskStarter, "submit"),
         (runs, "_run_route"),
@@ -542,6 +599,8 @@ def _patch_agno() -> None:
         CompanyTaskTools._patch_routine
     )
     bootstrap.arehydrate_product = _checked_rehydrate(bootstrap.arehydrate_product)
+    files.CompanyFiles.write = _checked_write(files.CompanyFiles.write)  # type: ignore[method-assign]
+    files.CompanyFiles.awrite = _checked_awrite(files.CompanyFiles.awrite)  # type: ignore[method-assign]
     setattr(CompanyManager, _PATCHED, True)
 
 

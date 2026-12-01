@@ -523,7 +523,7 @@ caller middleware checks a schedule owner against them. `DELETE
   | Apply company setup (`POST /company/setup`, `ixora company apply`) | no Product exists yet, or they own the `company-setup` Product |
   | Update, pause, resume, cancel, trigger, archive or restore a Routine | they own the Routine |
   | Update, archive, restore or transition (approve, complete, cancel) a Project | they own the Project |
-  | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run | they own the Task |
+  | Update, archive, restore or transition (accept, review, cancel) a Task; start or cancel its run; write a file in its folder (`tasks/<task-id>/`) | they own the Task |
   | Write the company wiki; `DELETE /company/routines/{id}` | never (admin) |
   | Add or restore a Source read from the API server's disk (any markdown Source, or a git Source that is not an `https://` URL), also through `POST /company/setup` | never (admin) |
 
@@ -538,6 +538,7 @@ caller middleware checks a schedule owner against them. `DELETE
     credential they call with. A revoked account's records are left to
     admins.
   - A Routine's run writes its own Product's wiki whoever owns the Product.
+    A Task's run writes its own folder whoever it acts for.
   - A member's Sources are the ones agno fetches over the network: a website,
     or a git `https://` URL (sandbox checkout only). agno reads every other
     Source from the API server's own disk, and Ixora Assistant's
