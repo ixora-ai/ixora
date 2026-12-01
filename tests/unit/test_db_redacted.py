@@ -6,6 +6,7 @@ Postgres; ``tests/integration/test_redacted_storage.py`` reads the stored rows.
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +22,8 @@ from agno.session.workflow import WorkflowSession
 from agno.tracing.schemas import Span
 
 from db.redacted import RedactingPostgresDb
+
+pytestmark = pytest.mark.usefixtures("empty_redaction_registry")
 
 CL = "CHGUSRPRF USRPRF(JOE) PASSWORD(Hunter22)"
 SQL = "SET ENCRYPTION PASSWORD = 'Hunter33'"
@@ -133,6 +136,21 @@ def test_sessions_are_masked(db: RedactingPostgresDb, calls: Calls) -> None:
     assert _clean(calls["insert_session_if_absent"][0])
     assert calls["upsert_session"][0].session_id == "s1"
     assert session.session_data == {"session_state": {"last": CL}}
+
+
+def test_a_hostile_session_is_masked_in_linear_time(
+    db: RedactingPostgresDb, calls: Calls
+) -> None:
+    """A member's ``POST /sessions`` state is masked on the event loop."""
+    session = AgentSession(
+        session_id="s1", session_data={"session_state": {"x": "PWD(" * 10_000}}
+    )
+
+    start = time.perf_counter()
+    db.upsert_session(session=session)
+
+    assert time.perf_counter() - start < 1.0
+    assert calls["upsert_session"][0].session_data == session.session_data
 
 
 def test_workflow_sessions_are_masked(db: RedactingPostgresDb, calls: Calls) -> None:

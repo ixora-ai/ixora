@@ -87,9 +87,14 @@ _KEEP = ("*", "&", ":", "?")
 # Cheap gate: text without any of these carries no password syntax.
 _HINT = re.compile(r"PASSWORD|PWD|CRYPT|USRPRF", re.IGNORECASE)
 # A CL keyword touches its parenthesis: ``PASSWORD(x)``, never the prose of
-# "a password (not *NOPWD)".
+# "a password (not *NOPWD)". Every pattern here runs on hostile text (request
+# lines, stored sessions), so each must stay linear: an unquoted value's
+# blanks are read once (possessive), never split between the value and its
+# parentheses, and :func:`mask_passwords` searches only up to the last ``)``.
 _CL_KEYWORD = re.compile(
-    rf"(\b\w*(?:PASSWORD|PWD)\(\s*)({_QUOTED}(?=\s*\))|[^)]*?)(\s*\))",
+    rf"(\b\w*(?:PASSWORD|PWD)\(\s*+)"
+    rf"({_QUOTED}(?=\s*\))|(?:[^)\s]|\s++(?=[^)\s]))*+)"
+    rf"(\s*\))",
     re.IGNORECASE,
 )
 _CL_POSITIONAL = re.compile(
@@ -100,8 +105,10 @@ _SQL_PASSWORD = re.compile(
     rf"(\bENCRYPTION\s+PASSWORD\s*(?:=\s*)?|\b\w*(?:PASSWORD|PWD)\s*=>\s*)({_QUOTED})",
     re.IGNORECASE,
 )
+# Literals are atomic: ``'a''b'`` is one literal, never retried as two, so an
+# unclosed call over adjacent literals does not try every split.
 _CRYPT_CALL = re.compile(
-    rf"\b(?:EN|DE)CRYPT(?:_\w+)?\s*\((?:[^()']|{_QUOTED}|\((?:[^()']|{_QUOTED})*\))*\)",
+    rf"\b(?:EN|DE)CRYPT(?:_\w+)?\s*\((?:[^()']|(?>{_QUOTED})|\((?:[^()']|(?>{_QUOTED}))*\))*\)",
     re.IGNORECASE,
 )
 _LITERAL = re.compile(_QUOTED)
@@ -122,7 +129,11 @@ def mask_passwords(text: str) -> str:
     """``text`` with the value of every password parameter masked."""
     if not _HINT.search(text):
         return text
-    text = _CL_KEYWORD.sub(_masked_group, text)
+    # A keyword after the last ``)`` can never close: search only up to it, so
+    # an unclosed keyword is not scanned to the end of the text. Before it,
+    # every keyword closes at the first ``)`` and the search resumes after it.
+    end = text.rfind(")") + 1
+    text = _CL_KEYWORD.sub(_masked_group, text[:end]) + text[end:]
     text = _CL_POSITIONAL.sub(_masked_group, text)
     text = _SQL_PASSWORD.sub(_masked_group, text)
     return _CRYPT_CALL.sub(

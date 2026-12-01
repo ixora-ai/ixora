@@ -45,3 +45,16 @@ def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[float], 
     monkeypatch.setattr(time, "time", fake_time)
     monkeypatch.setattr(time, "monotonic", fake_time)
     yield advance
+
+
+@pytest.fixture
+def empty_redaction_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start from an empty ``vault.redact`` registry, restored afterwards.
+
+    The registry is process-wide: values other tests register (``pw-a`` in
+    ``test_vault_store``) would mask part of this test's values.
+    """
+    from vault import redact
+
+    monkeypatch.setattr(redact, "_owners", {})
+    monkeypatch.setattr(redact, "_values", ())

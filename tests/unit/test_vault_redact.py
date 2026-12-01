@@ -1,7 +1,7 @@
 """Values the vault handled are masked out of every log record.
 
-Each test registers fresh random values: the record factory and the masked set
-are process-wide, so fixed strings would leak masks into other tests.
+Each test starts from an empty registry (``empty_redaction_registry``) and
+registers fresh random values: the record factory is process-wide.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import time
 from collections.abc import Iterator
 from uuid import uuid4
 
@@ -16,6 +17,8 @@ import pytest
 
 from vault import redact
 
+
+pytestmark = pytest.mark.usefixtures("empty_redaction_registry")
 
 Log = tuple[logging.Logger, io.StringIO]
 
@@ -113,6 +116,10 @@ def test_a_malformed_log_call_does_not_raise_from_the_factory(log: Log) -> None:
             "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD('********')')",
         ),
         (
+            "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD(''pa(ss'')')",
+            "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD('********')')",
+        ),
+        (
             "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE s3cr3t')",
             "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE ********')",
         ),
@@ -188,6 +195,71 @@ def test_forget_drops_only_what_the_owner_alone_registered() -> None:
 
     assert redact.redact(mine) == mine
     assert redact.redact(shared) == redact.MASK
+
+
+# Each takes seconds (or, for the literals, doubles per added pair) when a
+# pattern backtracks, and milliseconds when it is linear.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PWD(" * 10_000,  # every keyword scanned to the end of the text
+        "PWD(" + " " * 2_000,  # every split of the blanks retried
+        "PWD(x" + " " * 40_000,  # the blanks after a value rescanned
+        "PWD('" + "PWD(''" * 8_000,  # keywords left open behind literals
+        "ENCRYPT(" + "'a'" * 26,  # every split of the literals retried
+        # Closed by a ')': the value's blanks are read once, never retried.
+        "PWD(a" + " " * 40_000 + "b)",
+        "PWD('x'" + " " * 40_000 + "y)",
+    ],
+    ids=[
+        "unclosed-keywords",
+        "blanks",
+        "value-then-blanks",
+        "literal-run",
+        "adjacent-literals",
+        "blanks-in-a-closed-value",
+        "blanks-after-a-literal",
+    ],
+)
+def test_masking_time_is_linear_on_hostile_text(text: str) -> None:
+    start = time.perf_counter()
+    redact.redact(text)
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize(
+    ("text", "visible"),
+    [
+        # CL inside a SQL literal (how an agent runs CL): quotes are doubled.
+        (
+            "CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD(''Password(2024'')')",
+            "Password(",
+        ),
+        ("CALL QSYS2.QCMDEXC('CHGUSRPRF JOE PASSWORD(''MyPwd(1)'')')", "MyPwd("),
+        (
+            "CALL QSYS2.QCMDEXC('CHGPWD CURPWD(''oldPwd(9'') NEWPWD(''newPwd(9'')')",
+            "oldPwd(",
+        ),
+        # A SQL encryption password: the whole first literal stays visible.
+        (
+            "SELECT ENCRYPT_AES('Password(2024', 'Password(2024') FROM T",
+            "'Password(2024'",
+        ),
+        # Unquoted (CL would reject it, but it is the user's password text).
+        ("CHGUSRPRF USRPRF(JOE) PASSWORD(MyPwd(1)) STATUS(*ENABLED)", "MyPwd("),
+    ],
+)
+def test_a_password_containing_pwd_paren_stays_masked(text: str, visible: str) -> None:
+    assert visible not in redact.mask_passwords(text)
+
+
+def test_a_hostile_log_line_is_masked_in_linear_time(log: Log) -> None:
+    """The uvicorn access log writes an unauthenticated request's query string."""
+    logger, _ = log
+    redact.install()
+    start = time.perf_counter()
+    logger.info('"GET /health?q=%s HTTP/1.1" 200', "PWD(" * 10_000)
+    assert time.perf_counter() - start < 1.0
 
 
 def test_password_syntax_is_masked_in_log_lines(log: Log) -> None:
