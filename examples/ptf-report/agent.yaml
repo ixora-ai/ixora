@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ibmi-agi/ixora/main/docs/schemas/agent-manifest.v2.schema.json
+apiVersion: ixora/v2
+kind: Agent
+id: ptf-report
+name: PTF Currency Report
+description: Compares installed PTF groups with IBM's latest levels and lists the groups to update.
+instructions: { file: instructions.md }
+tools:
+  toolsets: [ptf_management]
+company: false
