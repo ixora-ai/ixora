@@ -428,6 +428,21 @@ Local development only.
   `invalid_credentials` failures in 15 minutes, that name gets
   `429 rate_limited` from that IP until fewer than 10 failures remain in the
   window. Other addresses can still sign in as it. Only failures count.
+- At most 4 password checks (PBKDF2) run at once. A password sign-in that finds
+  none free waits up to 15 seconds for one, then gets `429 rate_limited` with
+  `Retry-After: 1`. When 512 sign-ins already wait, it gets that 429 at once.
+  A freed slot goes to the waiting sign-in whose client IP runs the fewest
+  checks, oldest first. People who share one address can use every slot
+  while nobody else waits, and fewer addresses than slots cannot keep the
+  slots from others. That holds while `AUTH_RATE_LIMIT` allows at most 170
+  requests per window (the default does): above that, 3 addresses can fill
+  the queue of 512 waiting sign-ins.
+- Many addresses still can. The password checks per second are fixed, so a
+  flood from about 4 / (check time x per-address rate) addresses denies most
+  password sign-ins while it lasts: about 22 addresses at 0.11 s a check and
+  the default `AUTH_RATE_LIMIT`, about 6 at 0.4 s. A waiting sign-in holds no
+  worker thread, so the flood stalls no other route, and sign-in keys and
+  tokens keep working.
 - The limiter is in memory and per process, and resets on restart. It is abuse
   prevention, not a security guarantee.
 - The limiter keys on `request.client.host`. Behind a proxy, set

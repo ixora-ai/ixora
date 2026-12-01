@@ -348,8 +348,18 @@ The public routes are rate limited per client IP (`AUTH_RATE_LIMIT`, default
 `100/60`, in memory; keys whose window passed are dropped). A name that fails
 10 password sign-ins in 15 minutes from one client IP is refused from that IP
 for the rest of the window; other addresses can still sign in as it, so
-nobody can lock `admin` out. At most 4 password checks (PBKDF2) run at once;
-one that waits more than 2 seconds for a slot gets `429 rate_limited`.
+nobody can lock `admin` out. At most 4 password checks (PBKDF2) run at once.
+A sign-in that finds none free waits for one without holding a worker thread,
+and gets `429 rate_limited` after 15 seconds, or at once when 512 sign-ins
+already wait. A freed slot goes first to the client IP that runs the fewest
+checks, so fewer addresses than slots cannot keep the slots from others
+(while `AUTH_RATE_LIMIT` allows at most 170 requests per window, as the
+default does; above that, 3 addresses can fill the queue).
+Many addresses still can: the password checks per second are fixed, so a
+flood from about 4 / (check time x per-address rate) addresses (about 22 at
+0.11 s a check and the default rate, about 6 at 0.4 s) denies most password
+sign-ins while it lasts. It stalls no other route, and sign-in keys and
+tokens keep working.
 Behind a proxy, set `FORWARDED_ALLOW_IPS` so the server sees client addresses.
 
 ## Refusals

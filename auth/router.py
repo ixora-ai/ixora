@@ -3,7 +3,8 @@
 Public (no credential; rate limited per client IP by ``AUTH_RATE_LIMIT``):
 ``POST /auth/login``, ``POST /auth/token``, ``POST /auth/logout``. Failed
 password sign-ins lock out a name from one client IP, never from every IP,
-and at most :data:`PASSWORD_CHECKS` password checks (PBKDF2) run at once. Any caller:
+and at most :data:`PASSWORD_CHECKS` password checks (PBKDF2) run at once,
+shared out between client IPs (:func:`_password_check`). Any caller:
 ``GET /auth/me``, ``GET /auth/scopes``, ``POST /auth/login-links`` (people
 only). ``/auth/users*`` need ``users:read`` / ``users:write`` /
 ``users:delete``, which only admins hold; the caller middleware enforces them
@@ -17,14 +18,19 @@ Refusals are ``{"detail", "error_id", …}``; the ids are listed in
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections import Counter
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from threading import BoundedSemaphore
+from functools import partial
+from threading import Lock
 from typing import Literal
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import (
     BaseModel,
@@ -34,6 +40,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError, ApiRoute
 from auth import issuer
@@ -68,11 +75,33 @@ auth_router = APIRouter(prefix="/auth", tags=["auth"], route_class=ApiRoute)
 _client_limiter = RateLimiter()
 _password_failures = RateLimiter(max_requests=10, window_seconds=15 * 60)
 
-# Password checks (600,000 PBKDF2 rounds each) running at once; more wait up
-# to _PASSWORD_CHECK_WAIT seconds, then get 429.
+
+@dataclass(eq=False)
+class _Turn:
+    """A sign-in's claim on a password check slot; ``wake`` is thread-safe."""
+
+    ip: str
+    wake: Callable[[], object]
+    admitted: bool = False
+
+
+# Password checks (600,000 PBKDF2 rounds each) running at once. A sign-in that
+# finds none free waits for one on the event loop, never in a worker thread of
+# the pool every sync route shares, and gets 429 after _PASSWORD_CHECK_WAIT
+# seconds, or at once when _PASSWORD_CHECK_QUEUE sign-ins already wait. A
+# freed slot goes to the waiting sign-in whose client IP runs the fewest
+# checks, the oldest first: fewer addresses than slots cannot keep the slots
+# from anyone else, and people who share one address (a NAT, a proxy, Docker
+# Desktop, rootless Podman) still use every slot while nobody else waits.
+# 15 s lets a burst of about 4 + 60 / (seconds per check) sign-ins through,
+# as many as the old thread-bound gate did; the queue cap is about what that
+# serves at 0.11 s a check, and keeps each freed slot's search short.
 PASSWORD_CHECKS = 4
-_PASSWORD_CHECK_WAIT = 2.0
-_password_checks = BoundedSemaphore(PASSWORD_CHECKS)
+_PASSWORD_CHECK_WAIT = 15.0
+_PASSWORD_CHECK_QUEUE = 512
+_checks_lock = Lock()
+_checks_in_flight: Counter[str] = Counter()  # per client IP; no zero counts
+_checks_waiting: list[_Turn] = []  # the oldest first; only while all are busy
 
 
 def _client_ip(request: Request) -> str:
@@ -85,20 +114,67 @@ def _rate_limited(request: Request) -> None:
         raise ApiError(429, "rate_limited", "Rate limit exceeded", headers=headers)
 
 
-@contextmanager
-def _password_check() -> Iterator[None]:
-    """One of the :data:`PASSWORD_CHECKS` slots, or 429 when none frees up."""
-    if not _password_checks.acquire(timeout=_PASSWORD_CHECK_WAIT):
-        raise ApiError(
-            429,
-            "rate_limited",
-            "Too many sign-ins at once. Try again in a moment.",
-            headers={"Retry-After": "1"},
-        )
+def _admit(turn: _Turn) -> None:
+    """Give ``turn`` a free slot. The caller holds ``_checks_lock``."""
+    _checks_in_flight[turn.ip] += 1
+    turn.admitted = True
+
+
+def _free(ip: str) -> None:
+    """Hand a slot of ``ip``'s on to a waiting sign-in, or free it. The next
+    sign-in is chosen while ``ip`` still counts the slot: otherwise four
+    addresses that each run one check and have one more waiting would keep
+    every slot. The caller holds ``_checks_lock``."""
+    if _checks_waiting:
+        turn = min(_checks_waiting, key=lambda t: _checks_in_flight[t.ip])
+        _checks_waiting.remove(turn)
+        _admit(turn)
+        turn.wake()
+    _checks_in_flight[ip] -= 1
+    if not _checks_in_flight[ip]:
+        del _checks_in_flight[ip]
+
+
+def _busy() -> ApiError:
+    return ApiError(
+        429,
+        "rate_limited",
+        "Too many sign-ins at once. Try again in a moment.",
+        headers={"Retry-After": "1"},
+    )
+
+
+@asynccontextmanager
+async def _password_check(ip: str) -> AsyncIterator[None]:
+    """One of the :data:`PASSWORD_CHECKS` slots, waited for on the event loop;
+    429 when none comes within :data:`_PASSWORD_CHECK_WAIT` seconds, or when
+    the queue is full."""
+    woken = asyncio.Event()
+    turn = _Turn(
+        ip, partial(asyncio.get_running_loop().call_soon_threadsafe, woken.set)
+    )
+    with _checks_lock:
+        if _checks_in_flight.total() < PASSWORD_CHECKS:
+            _admit(turn)
+        elif len(_checks_waiting) < _PASSWORD_CHECK_QUEUE:
+            _checks_waiting.append(turn)
+        else:
+            raise _busy()
     try:
+        if not turn.admitted:
+            with anyio.move_on_after(_PASSWORD_CHECK_WAIT):
+                await woken.wait()
+            with _checks_lock:
+                if not turn.admitted:
+                    _checks_waiting.remove(turn)
+                    raise _busy()
         yield
     finally:
-        _password_checks.release()
+        with _checks_lock:
+            if turn.admitted:
+                _free(ip)
+            elif turn in _checks_waiting:  # cancelled while it waited
+                _checks_waiting.remove(turn)
 
 
 # --------------------------------------------------------------------------
@@ -316,19 +392,26 @@ def evict(request: Request, revoked: list[tuple[str, str]]) -> list[str]:
 @auth_router.post(
     "/login", response_model=SignInResponse, dependencies=[Depends(_rate_limited)]
 )
-def login(
+async def login(
     body: LoginRequest,
     request: Request,
     service: PrincipalService = Depends(get_principal_service),
 ) -> SignInResponse:
     """Sign in with a password or a one-time code; returns a sign-in key (shown
     once) and a first access token. A reset code revokes the user's service
-    accounts: they are evicted from agno's verifier cache here."""
+    accounts: they are evicted from agno's verifier cache here.
+
+    Async so that a sign-in waiting for a password check holds no worker
+    thread; the check, and a code's redemption, run in one."""
     label = body.label or body.client
     password = None if body.password is None else body.password.get_secret_value()
     if body.code is not None:
-        signed = service.redeem(
-            body.code.get_secret_value(), password, client=body.client, label=label
+        signed = await run_in_threadpool(
+            service.redeem,
+            body.code.get_secret_value(),
+            password,
+            client=body.client,
+            label=label,
         )
         evict(request, signed.revoked)
         return _signed_in(signed)
@@ -341,9 +424,9 @@ def login(
             f"Too many failed sign-ins for {name!r}. Try again in 15 minutes.",
         )
     try:
-        with _password_check():
-            signed = service.login(
-                name, password or "", client=body.client, label=label
+        async with _password_check(_client_ip(request)):
+            signed = await run_in_threadpool(
+                service.login, name, password or "", client=body.client, label=label
             )
     except ApiError as exc:
         if exc.error_id == "invalid_credentials":
