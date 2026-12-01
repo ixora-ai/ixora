@@ -3,14 +3,21 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import re
+import socket
+import sys
+import threading
+from collections.abc import Callable, Iterator
 from dataclasses import replace
-from collections.abc import Callable
-from types import SimpleNamespace
+from html.parser import HTMLParser
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
+import httpx
 import pytest
 from agno.db.in_memory import InMemoryDb
 from agno.db.schemas.scheduler import INTERNAL_SCHEDULER_USER_ID, SCHEDULE_OWNER_HEADER
@@ -21,6 +28,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from auth.context import current_principal
 from auth.principals import SCHEDULER_PRINCIPAL, Principal
 import config
 import knowledge.guard as guard_mod
@@ -50,7 +58,11 @@ class _As:
                 user_id=self.user_id,
                 user_isolation_enabled=not self.principal.is_admin,
             )
-        await self.app(scope, receive, send)
+        reset = current_principal.set(self.principal)  # as auth.caller does
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            current_principal.reset(reset)
 
 
 class FakeKnowledge:
@@ -167,16 +179,16 @@ def test_an_admin_is_not_restricted(
     assert response.json() == {"url": "http://10.0.0.8/intranet"}
 
 
-def test_refresh_checks_the_stored_url(
+def test_a_member_refreshes_no_url_row(
     client_as: Callable[[Principal], TestClient], knowledge: FakeKnowledge
 ) -> None:
     knowledge.rows["public"] = ("bob", PUBLIC)
     knowledge.rows["private"] = ("bob", "https://10.0.0.8/")
     member = client_as(MEMBER)
 
-    assert member.post("/knowledge/content/public/refresh").status_code == 200
-    refused = member.post("/knowledge/content/private/refresh")
-    assert refused.json()["error_id"] == "knowledge_url_refused"
+    for row in ("public", "private"):
+        refused = member.post(f"/knowledge/content/{row}/refresh")
+        assert refused.json()["error_id"] == "knowledge_url_refused"
     # Another user's row, and an unknown one: agno answers (404).
     knowledge.rows["theirs"] = ("carol", "https://10.0.0.8/")
     assert member.post("/knowledge/content/theirs/refresh").status_code == 200
@@ -198,11 +210,18 @@ class Served:
         self.kb = Knowledge(name="docs", contents_db=InMemoryDb())
         self.bases: list[Knowledge] = [self.kb]  # what agno serves
         self.paths: list[str] = []
+        self.stored: list[str] = []
 
         async def read_path(content: Any, *args: Any, **kwargs: Any) -> None:
             self.paths.append(content.path)
 
+        async def store(
+            content: Any, documents: Any, *args: Any, **kwargs: Any
+        ) -> None:
+            self.stored.extend(document.content for document in documents)
+
         self.kb._aload_from_path = read_path  # type: ignore[method-assign]
+        self.kb._ahandle_vector_db_insert = store  # type: ignore[method-assign]
 
     def client(self, principal: Principal, user_id: str | None = None) -> TestClient:
         app = FastAPI()
@@ -216,6 +235,11 @@ class Served:
         row = self.kb.get_content_by_id(content_id)
         assert row is not None
         return row.metadata or {}
+
+    def status_message(self, content_id: str) -> str | None:
+        row = self.kb.get_content_by_id(content_id)
+        assert row is not None
+        return row.status_message
 
 
 @pytest.fixture
@@ -494,3 +518,374 @@ def test_under_no_auth_the_scheduler_is_the_local_admin(
 
     assert response.status_code == status
     assert served.paths == ([str(tmp_path)] if status == 202 else [])
+
+
+# ---------------------------------------------------------------------------
+# What agno fetches for a member's URL (F10)
+# ---------------------------------------------------------------------------
+
+PUBLIC_IP = "93.184.215.14"
+PRIVATE_IP = "10.0.0.8"
+# Names the fake DNS answers with a private address.
+PRIVATE_NAMES = {"inside.public.example", "www.public.example"}
+HTML = {"content-type": "text/html"}
+
+
+def _answer(address: str, port: Any) -> list[tuple[Any, ...]]:
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    return [(family, socket.SOCK_STREAM, 6, "", (address, int(port or 0)))]
+
+
+@pytest.fixture
+def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
+    """Fake DNS: a name answers its addresses in turn, then the last one for
+    good (``[public, private]`` is a rebinding name)."""
+    names = {"public.example": [PUBLIC_IP]}
+    names.update({name: [PRIVATE_IP] for name in PRIVATE_NAMES})
+
+    def getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+        host = host.decode() if isinstance(host, bytes) else host
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            return _answer(host, port)
+        answers = names.get(host)
+        if not answers:
+            raise socket.gaierror(socket.EAI_NONAME, f"{host} is unknown")
+        return _answer(answers.pop(0) if len(answers) > 1 else answers[0], port)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    return names
+
+
+class Web:
+    """Answers every request agno's async HTTP clients send, from ``pages``
+    (by ``Host`` header and path), and records where each one went."""
+
+    def __init__(self) -> None:
+        self.pages: dict[tuple[str, str], tuple[int, dict[str, str], bytes]] = {}
+        self.sent: list[tuple[str, str, str]] = []  # (connect host, Host, path)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        host = request.headers["host"]
+        self.sent.append((request.url.host, host, request.url.path))
+        status, headers, body = self.pages.get((host, request.url.path), (404, {}, b""))
+        # A stream, as from a server: a body given as content counts as read.
+        return httpx.Response(status, headers=headers, stream=httpx.ByteStream(body))
+
+    def private(self) -> list[tuple[str, str, str]]:
+        """The requests sent to a private address."""
+        return [sent for sent in self.sent if sent[0] in {PRIVATE_IP, *PRIVATE_NAMES}]
+
+
+@pytest.fixture
+def web(monkeypatch: pytest.MonkeyPatch) -> Web:
+    web = Web()
+    init = httpx.AsyncClient.__init__
+
+    def mocked(client: httpx.AsyncClient, *args: Any, **kwargs: Any) -> None:
+        init(client, *args, **{**kwargs, "transport": httpx.MockTransport(web)})
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", mocked)
+    return web
+
+
+class _Tag:
+    def __init__(self, name: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.name = name
+        self.attrs = dict(attrs)
+
+    def __getitem__(self, key: str) -> Any:
+        return self.attrs[key]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.attrs.get(key, default)
+
+
+class _Soup(HTMLParser):
+    """As much of ``bs4.BeautifulSoup`` as agno's website reader uses: a
+    page's links and its text."""
+
+    def __init__(self, markup: bytes | str, features: str | None = None) -> None:
+        super().__init__()
+        self.links: list[_Tag] = []
+        self.text: list[str] = []
+        self.feed(markup.decode() if isinstance(markup, bytes) else markup)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a" and dict(attrs).get("href"):
+            self.links.append(_Tag(tag, attrs))
+
+    def handle_data(self, data: str) -> None:
+        if data.strip():
+            self.text.append(data.strip())
+
+    def find(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    def find_all(self, name: Any = None, **kwargs: Any) -> list[_Tag]:
+        return self.links if name == "a" else []
+
+    def get_text(self, strip: bool = False, separator: str = "") -> str:
+        return separator.join(self.text)
+
+
+@pytest.fixture
+def bs4(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """agno's web readers import ``bs4``, which the image does not ship: a
+    stand-in, and no agno reader module imported under it outlives the test."""
+    module = ModuleType("bs4")
+    module.BeautifulSoup = _Soup  # type: ignore[attr-defined]
+    module.Tag = _Tag  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "bs4", module)
+    before = set(sys.modules)
+    from agno.knowledge.reader.website_reader import WebsiteReader
+
+    async def no_delay(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(WebsiteReader, "async_delay", no_delay)
+    yield
+    for name in set(sys.modules) - before:
+        if name.startswith("agno.knowledge.reader."):
+            del sys.modules[name]
+
+
+def _upload(served: Served, principal: Principal, url: str, **data: str) -> str:
+    response = served.client(principal).post(
+        "/knowledge/content", data={"url": url, **data}
+    )
+    assert response.status_code == 202, response.text
+    return str(response.json()["id"])
+
+
+@pytest.mark.parametrize(
+    "target", [f"http://{PRIVATE_IP}/secret", "https://inside.public.example/secret"]
+)
+def test_a_members_page_follows_no_redirect_to_a_private_address(
+    served: Served, dns: Any, web: Web, bs4: None, target: str
+) -> None:
+    web.pages[("public.example", "/start")] = (302, {"location": target}, b"")
+    for host in (PRIVATE_IP, "inside.public.example"):
+        web.pages[(host, "/secret")] = (200, HTML, b"<p>SECRET</p>")
+
+    _upload(served, MEMBER, "https://public.example/start")
+
+    assert web.private() == []
+    assert "SECRET" not in " ".join(served.stored)
+
+
+def test_a_members_page_is_read_alone_not_crawled(
+    served: Served, dns: Any, web: Web, bs4: None
+) -> None:
+    web.pages[("public.example", "/start")] = (
+        200,
+        HTML,
+        b'<p>Hello</p><a href="https://inside.public.example/secret">more</a>',
+    )
+    web.pages[("inside.public.example", "/secret")] = (200, HTML, b"<p>SECRET</p>")
+
+    _upload(served, MEMBER, "https://public.example/start")
+
+    assert web.private() == []
+    assert "Hello" in " ".join(served.stored)
+    # Fetched from the address that was checked, under its own name.
+    assert web.sent == [(PUBLIC_IP, "public.example", "/start")]
+
+
+def test_a_members_sitemap_entries_are_not_fetched(
+    served: Served, dns: Any, web: Web, bs4: None
+) -> None:
+    web.pages[("public.example", "/sitemap.xml")] = (
+        200,
+        {"content-type": "application/xml"},
+        b"<urlset><url><loc>https://www.public.example/secret</loc></url></urlset>",
+    )
+    web.pages[("www.public.example", "/secret")] = (200, HTML, b"<p>SECRET</p>")
+
+    _upload(served, MEMBER, "https://public.example/sitemap.xml")
+
+    assert web.private() == []
+    assert "SECRET" not in " ".join(served.stored)
+
+
+@pytest.mark.parametrize(
+    "reader_id",
+    ["website", "sitemap", "llms_txt", "web_search", "firecrawl", "Website Reader"],
+)
+def test_a_member_cannot_name_a_reader_that_fetches_urls(
+    served: Served, dns: Any, web: Web, reader_id: str
+) -> None:
+    response = served.client(MEMBER).post(
+        "/knowledge/content",
+        data={"url": "https://public.example/start", "reader_id": reader_id},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error_id"] == "knowledge_url_refused"
+    assert web.sent == []
+
+
+def test_a_member_names_a_parser_for_a_url(served: Served, dns: Any, web: Web) -> None:
+    web.pages[("public.example", "/notes")] = (200, {}, b"Plain notes")
+
+    _upload(served, MEMBER, "https://public.example/notes", reader_id="text")
+
+    assert "Plain notes" in " ".join(served.stored)
+    assert web.sent == [(PUBLIC_IP, "public.example", "/notes")]
+
+
+def test_a_members_file_url_is_still_read_without_bs4(
+    served: Served, dns: Any, web: Web
+) -> None:
+    web.pages[("public.example", "/notes.txt")] = (200, {}, b"Plain notes")
+
+    _upload(served, MEMBER, "https://public.example/notes.txt")
+
+    assert "Plain notes" in " ".join(served.stored)
+    assert web.sent == [(PUBLIC_IP, "public.example", "/notes.txt")]
+
+
+def test_a_members_file_url_probes_no_internal_port(dns: dict[str, list[str]]) -> None:
+    """A name that answers a public address to the guard's check, then
+    127.0.0.1 to the fetch (DNS rebinding), on a port the member chose: the
+    row's status reads the same whether that port is open or closed."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(0.05)
+    port = listener.getsockname()[1]
+    accepted: list[int] = []
+    stop = threading.Event()
+
+    def serve() -> None:
+        while not stop.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            accepted.append(1)
+            with conn:
+                conn.sendall(b"HTTP/1.1 200 OK\r\n\r\nnot tls")
+
+    def probe() -> str | None:
+        dns["rebind.example"] = [PUBLIC_IP, "127.0.0.1"]
+        served = Served()
+        content_id = _upload(served, MEMBER, f"https://rebind.example:{port}/x.pdf")
+        return served.status_message(content_id)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        open_port = probe()
+    finally:
+        stop.set()
+        thread.join()
+        listener.close()
+    closed_port = probe()
+
+    assert open_port == closed_port
+    assert open_port is not None and "standard port" in open_port
+    assert accepted == []
+
+
+@pytest.mark.parametrize(
+    "rebound",
+    [
+        PRIVATE_IP,
+        "64:ff9b::a00:8",  # NAT64, carrying 10.0.0.8
+        "::10.0.0.8",  # IPv4-compatible
+    ],
+)
+def test_a_members_url_is_fetched_only_from_a_public_address(
+    served: Served, dns: dict[str, list[str]], web: Web, rebound: str
+) -> None:
+    """The fetch resolves the name again, and connects to that answer only
+    when it is public: a rebinding name is refused, on the standard port too."""
+    dns["rebind.example"] = [PUBLIC_IP, rebound]
+
+    content_id = _upload(served, MEMBER, "https://rebind.example/x.txt")
+
+    assert web.sent == []
+    assert "private network addresses" in (served.status_message(content_id) or "")
+
+
+@pytest.mark.parametrize(
+    ("principal", "mode"), [(ADMIN, "token"), (SCHEDULER_PRINCIPAL, "none")]
+)
+def test_an_admins_page_is_still_crawled(
+    served: Served,
+    dns: Any,
+    web: Web,
+    bs4: None,
+    monkeypatch: pytest.MonkeyPatch,
+    principal: Principal,
+    mode: str,
+) -> None:
+    """An admin, and under ``IXORA_AUTH=none`` the scheduler too (the local
+    admin's schedule)."""
+    monkeypatch.setenv("IXORA_AUTH", mode)
+    config.reload()
+    web.pages[("public.example", "/start")] = (
+        200,
+        HTML,
+        b'<p>Hello</p><a href="https://public.example/more">more</a>',
+    )
+    web.pages[("public.example", "/more")] = (200, HTML, b"<p>More</p>")
+
+    _upload(served, principal, "https://public.example/start")
+
+    assert ("public.example", "public.example", "/more") in web.sent
+
+
+def test_a_member_cannot_refresh_a_url_row(served: Served, dns: Any, web: Web) -> None:
+    """agno refreshes a URL row by running the reader that built it again: a
+    crawl, a sitemap or an llms.txt, which fetch further URLs."""
+    content_id = _upload(served, MEMBER, "https://public.example/start")
+    served.client(ADMIN).patch(
+        f"/knowledge/content/{content_id}",
+        data={"metadata": json.dumps({"_agno": {"reader_id": "website"}})},
+    )
+    web.sent.clear()
+
+    refused = served.client(MEMBER).post(f"/knowledge/content/{content_id}/refresh")
+
+    assert refused.status_code == 400
+    assert refused.json()["error_id"] == "knowledge_url_refused"
+    assert refused.json()["detail"].endswith("Only an admin can refresh it.")
+    assert web.sent == []
+
+
+async def _resolve_by_name(name: str, port: int) -> list[Any]:
+    return []
+
+
+async def _fetch_without_a_cap(url: str) -> Any:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("symbol", "replacement", "named"),
+    [
+        ("afetch_public_page", lambda url: None, "public_fetch.afetch_public_page"),
+        ("afetch_public_page", _fetch_without_a_cap, "afetch_public_page(max_bytes)"),
+        ("_resolve", None, "public_fetch._resolve"),
+        ("_resolve", _resolve_by_name, "public_fetch._resolve(host, port)"),
+    ],
+)
+def test_the_boot_stops_when_agno_moved_what_a_members_fetch_needs(
+    monkeypatch: pytest.MonkeyPatch, symbol: str, replacement: Any, named: str
+) -> None:
+    """A moved (or no longer async) symbol, or one whose parameters changed."""
+    from agno.knowledge.reader.utils import public_fetch
+
+    monkeypatch.setattr(Knowledge, "_ixora_member_url_fetch", False)
+    # Restored after the test, should _install() wrongly patch anyway.
+    monkeypatch.setattr(Knowledge, "_aload_from_url", Knowledge._aload_from_url)
+    if replacement is None:
+        monkeypatch.delattr(public_fetch, symbol)
+    else:
+        monkeypatch.setattr(public_fetch, symbol, replacement)
+
+    with pytest.raises(RuntimeError, match=re.escape(named)):
+        guard_mod._install()
