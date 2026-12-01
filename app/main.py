@@ -13,6 +13,7 @@ from pathlib import Path
 import app._startup as _startup  # noqa: F401  # Early-boot patches and log config
 import app._instance_secrets as _instance_secrets  # noqa: F401  # Secrets → env
 from app._boot import boot, warn_pinned_jobs
+from app.body_limit import install_body_limit
 from app.cors import add_cors, restore_cors
 from app.factory import create_agent_os, ixora_base_app, ungate_disabled_paths
 from app.manifest.guard import DefinitionGuardMiddleware
@@ -42,12 +43,13 @@ base_app = ixora_base_app()
 # agno's own outside these and moves CORS outside agno's, and the
 # unreached-decision recorder and the explore response hold go outside those,
 # so the order, outermost first (inside Starlette's ServerErrorMiddleware), is:
-# explore response hold → unreached recorder → CORS → MCP routing → trailing
-# slash → agno run authorization → agno auth (credential, agno's route scopes)
-# → caller (principal, ixora's route scopes) → knowledge URL guard → definition
-# guard → run guard → continue claim → gzip (ixora_base_app) → routes.
-# With CORS_ORIGINS=* or IXORA_AUTH=none restore_cors moves CORS outermost,
-# outside the explore response hold.
+# explore response hold → unreached recorder → CORS → body limit → MCP routing
+# → trailing slash → agno run authorization → agno auth (credential, agno's
+# route scopes) → caller (principal, ixora's route scopes) → knowledge URL
+# guard → definition guard → run guard → continue claim → gzip
+# (ixora_base_app) → routes. With CORS_ORIGINS=* or IXORA_AUTH=none
+# restore_cors moves CORS outermost, outside the explore response hold; the
+# body limit stays just inside CORS.
 base_app.add_middleware(ContinueClaimMiddleware)
 install_continue_claim()  # MCP continue_run and A2A: claimed where they execute
 base_app.add_middleware(RunGuardMiddleware)
@@ -94,6 +96,9 @@ app.add_middleware(ExploreResponseHold)
 # get_app() rebuilt the CORS middleware: put wildcard (dropped) or none mode's
 # loopback origins (merged with agno's) back.
 restore_cors(app, settings.runtime.cors_origins)
+# Just inside CORS (its 413 carries CORS headers), so outside agno's auth: a
+# body is limited before anything reads it, signed in or not (app.body_limit).
+install_body_limit(app)
 
 # Add ixora's model catalog routes (GET, POST and DELETE /models) and the team
 # model-override PATCH route, spliced in ahead of the root MCP Mount.

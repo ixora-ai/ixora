@@ -163,7 +163,7 @@ belongs to the admin role only (`reserved`), and whether the caller holds it
 
 ## Signing in
 
-`POST /auth/login` is public and rate limited.
+`POST /auth/login` is public and rate limited. Its body may hold 16 KiB; a larger one is refused with `413 request_too_large` before it is read, so before the rate limit counts it.
 
 1. The client sends either `{name, password}` or `{code, password?}`, plus
    `client` (`cli`, the default, or `browser`) and an optional `label` (1 to 64

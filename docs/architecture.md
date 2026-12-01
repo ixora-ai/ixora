@@ -215,6 +215,24 @@ The full request lifecycle, from sign-in to the IBM i job, is in [docs/auth/READ
 - **Base URL.** `http://localhost:8000` for the repo's compose stack and the release compose file (unless `IXORA_API_PORT` changes it).
 - **Credential.** Send `Authorization: Bearer <token>`, where the token is an access JWT or a service-account token (`agno_pat_…`). To get a JWT, `POST /auth/token` with `Authorization: Bearer <ixp_ sign-in key>`.
 - **Schema.** `GET /openapi.json` (public), or `ixora docs`.
+- **Body size.** Each route accepts a request body up to its allowance (`app/body_limit.py`), whether or not the caller is signed in. A larger body is refused with `413 request_too_large` before the API reads it, with or without `Content-Length`.
+
+  | Route | Allowance |
+  |---|---|
+  | `POST /auth/login` | 16 KiB |
+  | `POST /manifests:apply`, `POST /manifests:diff`, `PUT /agents/{id}/bindings`, `POST /connections/{ref}/explore`, `POST /skills` | 4 MiB |
+  | `POST /agents/{id}/runs`, `POST /teams/{id}/runs` (attachments), `POST /knowledge/content` (uploads) | 32 MiB |
+  | Every other route | 1 MiB |
+
+  The limit sits just inside CORS, so a browser can read the 413, and outside agno's auth.
+
+  The limit bounds each request, not how many arrive at once. Parsing a body costs more memory than the body itself. Measured as the API process's peak resident memory for one request at its allowance (amplifying JSON for the JSON routes), it is about:
+  - under 1 MiB for a 16 KiB login;
+  - 80 to 106 MiB for a 1 MiB JSON body;
+  - 116 to 135 MiB for a 4 MiB manifest;
+  - 127 to 154 MiB for a 32 MiB run upload, because the run guard buffers the body before the route parses it.
+
+  So about 25 maximum-size uploads at once fill a 4 GiB container.
 
 ```bash
 curl -s -X POST http://localhost:8000/auth/token -H "Authorization: Bearer $IXP_KEY"
