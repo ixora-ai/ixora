@@ -23,9 +23,10 @@ who applied each version, which decides whose default connection may run it
 
 The same routes refuse with 400 ``config_refused`` a body that sets a key no
 stored agent or team carries (:data:`runtime.agents.REFUSED_CONFIG_KEYS`,
-``filesystem`` among them), or a ``db`` other than the OS database
-(:func:`runtime.agents.db_divergence`), in the body or its config. A row
-stored before the refusal loads without them, on the OS database
+``filesystem`` among them), an inline ``learning`` config
+(:func:`runtime.agents.learning_refused`), or a ``db`` other than the OS
+database (:func:`runtime.agents.db_divergence`), in the body or its config. A
+row stored before the refusal loads without them, on the OS database
 (``app._agent_load``).
 
 Paths match with any mount prefix, so the guard also works when the app is
@@ -49,6 +50,7 @@ from runtime.agents import (
     code_components,
     db_divergence,
     is_manifest_managed,
+    learning_refused,
 )
 from runtime.bindings import get_bindings_service
 
@@ -77,8 +79,8 @@ def forget_bindings(agent_id: str) -> None:
 
 def _refusal(body: bytes) -> ApiError | None:
     """Why a component or config write is refused: it sets ``metadata.ixora``,
-    a key of :data:`REFUSED_CONFIG_KEYS`, or a ``db`` other than the OS
-    database, in the body or its ``config``."""
+    a key of :data:`REFUSED_CONFIG_KEYS`, an inline ``learning`` config, or a
+    ``db`` other than the OS database, in the body or its ``config``."""
     request = json_object(body)
     if request is None:
         return None  # agno answers a malformed body itself
@@ -100,6 +102,13 @@ def _refusal(body: bytes) -> ApiError | None:
             "config_refused",
             f"Stored agents and teams cannot set {', '.join(refused)}; "
             f"remove {'it' if len(refused) == 1 else 'them'} from the request.",
+        )
+    if any(learning_refused(part) for part in parts):
+        return ApiError(
+            400,
+            "config_refused",
+            "learning must be true, false, or a learning machine of the instance "
+            '({"name": "<machine>"}); remove the inline learning config.',
         )
     differing = sorted(
         {

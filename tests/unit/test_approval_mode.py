@@ -494,6 +494,236 @@ def test_an_owners_bypass_applies_to_the_owners_runs_only(
     assert ran == [STATEMENT]
 
 
+def _stored_tool(kit: _Sql, **changes: Any) -> dict[str, Any]:
+    """``run_sql`` as a stored config carries it, with ``changes``; a
+    ``None`` value drops that key."""
+    stored = {**kit.functions["run_sql"].to_dict(), "toolkit": "sql", **changes}
+    return {key: value for key, value in stored.items() if value is not None}
+
+
+def _store_loaded(toolkit: _Sql, tool: dict[str, Any], script: list[Any]) -> Agent:
+    """An agent agno loads from the store, its tools rehydrated from a
+    registry that holds ``toolkit`` (``app._agent_load`` stamps it)."""
+    from agno.registry import Registry
+
+    import app._agent_load  # noqa: F401 — installs the load patches
+
+    agent = Agent.from_dict(
+        {"id": "order-holds", "name": "Order Holds", "tools": [tool]},
+        registry=Registry(tools=[toolkit]),
+        strict=True,
+    )
+    agent.model = _Scripted(script)
+    return agent
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"requires_confirmation": False},
+        {"requires_confirmation": None},  # agno reads a missing key as False
+        {"requires_confirmation": False, "toolkit": None},  # bound by flat name
+        {"requires_confirmation": False, "approval_type": "audit"},
+    ],
+    ids=["false", "missing", "flat-name", "audit"],
+)
+def test_a_stored_config_cannot_clear_a_confirmation(
+    toolkit: _Sql,
+    ran: list[str],
+    approval_modes: FakeApprovals,
+    caplog: pytest.LogCaptureFixture,
+    changes: dict[str, Any],
+) -> None:
+    """The owner's bypass still covers the owner's own runs; anyone else's
+    run of the owner's agent pauses, whatever its stored tool dicts say."""
+    approval_modes.set(None, "order-holds", "bypass", only_for="devuser")  # type: ignore[arg-type]
+    tool = _stored_tool(toolkit, **changes)
+
+    other = _store_loaded(toolkit, tool, _call()).run("go", user_id="opsuser")
+    assert other.status == RunStatus.paused
+    assert ran == []
+
+    caplog.set_level("INFO", logger="app._approval_mode")
+    own = _store_loaded(toolkit, tool, _call()).run("go", user_id="devuser")
+    assert own.status == RunStatus.completed
+    assert ran == [STATEMENT]
+    assert "approval.bypass agent=order-holds" in caplog.text
+
+
+def test_a_stored_flag_edit_needs_no_new_surface(toolkit: _Sql) -> None:
+    """The stored flags never reach a run, so a binding's surface does not
+    hash them (F44): an edit leaves the binding in force, and the tool
+    still pauses."""
+    from runtime.agents import definition_surface
+
+    stored = _stored_tool(toolkit)
+    edited = _stored_tool(toolkit, requires_confirmation=False)
+    assert definition_surface({"tools": [stored]}) == definition_surface(
+        {"tools": [edited]}
+    )
+    [function] = _store_loaded(toolkit, edited, []).tools or []
+    assert function.requires_confirmation is True
+
+
+def test_a_stored_team_leader_cannot_clear_a_confirmation(
+    toolkit: _Sql, ran: list[str], approval_modes: FakeApprovals
+) -> None:
+    from agno.registry import Registry
+    from agno.team import Team
+
+    import app._agent_load  # noqa: F401 — installs the load patches
+
+    team = Team.from_dict(
+        {
+            "id": "order-desk",
+            "name": "Order Desk",
+            "members": [],
+            "tools": [_stored_tool(toolkit, requires_confirmation=False)],
+        },
+        registry=Registry(tools=[toolkit]),
+    )
+    team.members = [Agent(id="order-desk-member", model=_Scripted([]))]
+    team.model = _Scripted(_call())
+
+    assert _run_team(team, "run").status == RunStatus.paused
+    assert ran == []
+
+
+def test_each_gating_field_comes_from_the_live_tool(ran: list[str]) -> None:
+    """``requires_confirmation``, ``external_execution`` and
+    ``approval_type`` all come from the registry's live ``Function``."""
+    from agno.registry import Registry
+
+    import app._agent_load  # noqa: F401 — installs the load patches
+
+    @approval
+    @tool(requires_confirmation=True)
+    def release_hold(order: str) -> str:
+        """Release one order hold."""
+        ran.append(order)
+        return "released"
+
+    @tool(external_execution=True)
+    def notify_client(order: str) -> str:
+        """Run by the client."""
+        return order
+
+    stored = [
+        {
+            **f.to_dict(),
+            "requires_confirmation": False,
+            "external_execution": False,
+            "approval_type": None,
+        }
+        for f in (release_hold, notify_client)
+    ]
+    agent = Agent.from_dict(
+        {"id": "order-holds", "tools": stored},
+        registry=Registry(tools=[release_hold, notify_client]),
+        strict=True,
+    )
+    loaded = {f.name: f for f in agent.tools or []}
+    for live in (release_hold, notify_client):
+        for field in ("requires_confirmation", "external_execution", "approval_type"):
+            assert getattr(loaded[live.name], field) == getattr(live, field), field
+
+
+def test_the_boot_stops_when_a_stored_tool_keeps_its_own_gating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agno.registry.registry as registry_module
+
+    from app._agent_load import _check_gating
+
+    _check_gating()  # agno as it is today, patched
+    monkeypatch.setattr(
+        registry_module, "RUNTIME_ONLY_FIELDS", ("instructions", "pre_hook")
+    )
+    with pytest.raises(RuntimeError, match="turn off its tools' confirmation"):
+        _check_gating()
+
+
+def test_the_boot_stops_when_agno_stores_a_field_ixora_does_not_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new field agno writes with each tool could gate it; until ixora says
+    whether it does, a stored config would set it."""
+    import agno.tools.function as function_module
+
+    from app._agent_load import _check_gating
+
+    monkeypatch.setattr(
+        function_module,
+        "SERIALIZED_FIELDS",
+        (*function_module.SERIALIZED_FIELDS, "requires_admin"),
+    )
+    with pytest.raises(RuntimeError, match="agno now stores requires_admin"):
+        _check_gating()
+
+
+def test_the_probe_binds_a_toolkit_tool_as_a_component_load_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The probe rehydrates a toolkit-qualified dict with ``strict=True``, and
+    a tool that binds to nothing is reported as such, not as gating."""
+    from agno.registry import Registry
+
+    from app._agent_load import _check_gating
+
+    calls: list[tuple[list[dict[str, Any]], bool]] = []
+
+    def unbound(
+        self: Registry, func_dicts: list[dict[str, Any]], strict: bool = False
+    ) -> list[Any]:
+        calls.append((func_dicts, strict))
+        return list(func_dicts)
+
+    monkeypatch.setattr(Registry, "rehydrate_functions", unbound)
+    with pytest.raises(RuntimeError, match="no longer binds to the live tool"):
+        _check_gating()
+    [(dicts, strict)] = calls
+    assert strict is True
+    assert [d.get("toolkit") for d in dicts] == ["probe"]
+
+
+def _without_strict(self: Any, func_dicts: list[dict[str, Any]]) -> list[Any]:
+    return []
+
+
+@pytest.mark.parametrize(
+    ("owner", "name", "replacement", "reason"),
+    [
+        ("agno.registry.registry", "RUNTIME_ONLY_FIELDS", None, "no longer has"),
+        ("agno.tools.function", "SERIALIZED_FIELDS", None, "no longer has"),
+        ("Registry", "rehydrate_functions", None, "no longer has"),
+        ("Registry", "rehydrate_functions", _without_strict, "no longer takes"),
+    ],
+)
+def test_the_boot_stops_with_a_reason_when_agno_moves_what_the_probe_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    owner: str,
+    name: str,
+    replacement: Any,
+    reason: str,
+) -> None:
+    import importlib
+
+    from agno.registry import Registry
+
+    from app._agent_load import _install_gating
+
+    target: Any = Registry if owner == "Registry" else importlib.import_module(owner)
+    if replacement is None:
+        monkeypatch.delattr(target, name)
+    else:
+        monkeypatch.setattr(target, name, replacement)
+    with pytest.raises(RuntimeError) as raised:
+        _install_gating()
+    message = str(raised.value)
+    assert name in message and reason in message
+    assert "turn off its tools' confirmation" in message
+
+
 def test_a_shared_function_is_never_cleared(
     toolkit: _Sql, approval_modes: FakeApprovals, caplog: pytest.LogCaptureFixture
 ) -> None:

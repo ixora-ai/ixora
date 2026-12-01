@@ -4,7 +4,9 @@ Reads project configuration to build a :class:`~agno.registry.Registry` so that
 AgentOS Studio's ``/registry`` endpoint exposes the configured models and
 database connections, and so that DB-backed components rehydrate onto live
 tools: agno resolves each stored tool dict by ``(toolkit, name)`` against the
-registry's toolkits and rebinds its entrypoint, confirmation flag, and hooks.
+registry's toolkits and rebinds its entrypoint and hooks. agno keeps a stored
+dict's confirmation and approval settings; ``app._agent_load`` makes them come
+from the live tool too, so a stored config cannot turn a confirmation off.
 The shared learning machine is declared here too, so a stored
 ``learning: {"name": "ixora"}`` reference resolves to the live instance.
 

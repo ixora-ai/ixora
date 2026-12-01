@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agno.agent import Agent
+from agno.agent._storage import is_learning_reference
 from agno.db.base import DELETED_CONFIG_STAGE, ComponentType
 from agno.team import Team
 from agno.utils.string import generate_id_from_name
@@ -63,6 +64,19 @@ STORED_TEAM_KEY = "ixora_stored_team"
 REFUSED_CONFIG_KEYS = ("filesystem", "offload_tool_results", "save_response_to_file")
 # Slot declarations: what a slot needs is guidance, not what runs.
 _NOT_SURFACE = frozenset({"ibmi_profiles"})
+
+
+def learning_refused(config: Mapping[str, Any]) -> bool:
+    """Whether a stored config's ``learning`` is a value no stored agent or
+    team carries: anything but absent, a bool, or a reference to a learning
+    machine of the instance (``{"name": <str>}``). agno rebuilds any other
+    dict as an inline machine, importing each store's ``schema`` by the path
+    it names (``LearningMachine.from_dict``). The definition guard refuses it
+    on write, and agno's load drops it (``app._agent_load``)."""
+    value = config.get("learning")
+    return not (
+        value is None or isinstance(value, bool) or is_learning_reference(value)
+    )
 
 
 def db_divergence(db_config: Mapping[str, Any]) -> list[str]:

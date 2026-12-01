@@ -1,7 +1,7 @@
 """What agno's load of a stored agent or team gets from ``app._agent_load``:
 the agent's model is built before agno rehydrates it, neither carries a
-refused key (``runtime.agents.REFUSED_CONFIG_KEYS``), and every stored agent,
-team and workflow runs on the OS database."""
+refused key (``runtime.agents.REFUSED_CONFIG_KEYS``) or an inline learning
+config, and every stored agent, team and workflow runs on the OS database."""
 
 from __future__ import annotations
 
@@ -272,3 +272,55 @@ def test_the_os_database_loads_without_a_warning(
 
         assert loaded.db is os_db
         assert "OS database" not in caplog.text
+
+
+@pytest.fixture
+def schema_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """An importable module that records its import in ``sys.modules``."""
+    import sys
+
+    name = "ixora_learning_schema_probe"
+    (tmp_path / f"{name}.py").write_text("class Schema:\n    pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    return name
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_a_stored_inline_learning_config_imports_nothing(
+    schema_module: str, kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A row stored before the guard refused it: agno would import the
+    ``schema`` path each store names; the load drops the inline config."""
+    import sys
+
+    config: dict[str, Any] = {
+        "id": "order-holds",
+        "name": "Order Holds",
+        "learning": {"user_profile": {"schema": f"{schema_module}.Schema"}},
+    }
+    if kind == "team":
+        component: Any = Team.from_dict({**config, "members": []})
+    else:
+        component = Agent.from_dict(config)
+
+    assert schema_module not in sys.modules
+    assert not component.learning
+    assert "sets refused keys (learning)" in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_a_stored_learning_reference_still_loads(kind: str) -> None:
+    registry = Registry(learning=[_named_machine()])
+    config = {"id": "order-holds", "name": "Order Holds", "learning": {"name": "probe"}}
+    if kind == "team":
+        component: Any = Team.from_dict({**config, "members": []}, registry=registry)
+    else:
+        component = Agent.from_dict(config, registry=registry)
+    assert component.learning is registry.learning[0]
+
+
+def _named_machine() -> Any:
+    from agno.learn.machine import LearningMachine
+
+    return LearningMachine(name="probe")
