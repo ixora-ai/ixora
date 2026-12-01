@@ -22,11 +22,12 @@ own mint (``POST /service-accounts``) is refused; agno's list and revoke stay.
 
 Each write runs in one transaction under the roles lock (:mod:`auth.roles`)
 and reads the owner's role there. A mint also reads the caller's sign-in
-there (:func:`auth.principals.check_session`): one disabled, removed, signed
-out or given another role since the request authenticated gets ``401
-session_revoked`` or ``session_stale``, so no account outlives a revocation
-that commits while the mint waits for the lock. The assignment also goes to agno's change
-trail (``service_account.assigned``). ``allow_privileged`` is a check at mint
+there (:func:`auth.principals.check_session`): one disabled, removed or
+given another role since the request authenticated, or signed out before
+that read, gets ``401 session_revoked`` or ``session_stale``, so no account
+outlives a revocation (disable, removal, reset) that commits while the mint
+waits for the lock. The assignment also goes to agno's change trail
+(``service_account.assigned``). ``allow_privileged`` is a check at mint
 and role set, not a property of the account: a later edit of its role reaches
 it either way.
 """

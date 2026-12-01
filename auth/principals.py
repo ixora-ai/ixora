@@ -322,8 +322,10 @@ def check_session(conn: Connection, principal: Principal) -> None:
     resolved them: their sign-in key (``credential_id``) must still be theirs
     and usable (``401 session_revoked``: disabled, removed or signed out
     since), and their role still ``principal.role`` (``401 session_stale``).
-    Read on ``conn`` after the roles lock, which every disable, removal and
-    role change takes first, the answer holds until ``conn`` commits."""
+    Read on ``conn`` after the roles lock, which every disable, removal,
+    code redemption and role change takes first, the answer holds against
+    them until ``conn`` commits. A sign-out takes no lock: one that commits
+    after this read does not stop the caller's write."""
     found = _session(conn, principal.name, str(principal.credential_id))
     if found is None or found[0] != principal.id:
         raise ApiError(
@@ -690,6 +692,10 @@ class PrincipalService:
             password_hash = hash_password(password)
 
         with self._engine.begin() as tx:
+            # First, as a disable, removal or mint takes it: a reset's
+            # revocation and a mint (which re-checks the sign-in under it)
+            # cannot interleave, and the row locks below follow it.
+            lock_roles(tx)
             used = tx.execute(
                 update(one_time_codes)
                 .where(
@@ -1078,6 +1084,7 @@ class PrincipalService:
         """A new code for ``name``: an invite code while they were never
         activated (72 h by default), else a reset code (24 h)."""
         with self._engine.begin() as tx:
+            lock_roles(tx)  # before the row locks, as a redemption takes them
             row = self._row(tx, name)
             if _status(row) == "disabled":
                 raise ApiError(

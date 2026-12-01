@@ -32,6 +32,7 @@ from sqlalchemy.exc import MultipleResultsFound
 
 import auth.__main__ as auth_cli
 import auth.principals as principals_module
+import auth.service_accounts as sa_module
 import config
 from app.errors import ApiError
 from auth.bootstrap import bootstrap_auth
@@ -868,6 +869,166 @@ def test_a_new_user_inherits_no_account_left_under_the_name(
         service.ensure_bootstrap_admin(hash_token(generate_token()))
 
     assert service.service_account_owner("ci") is None
+
+
+def _held(
+    monkeypatch: pytest.MonkeyPatch, step: str
+) -> tuple[threading.Event, threading.Event]:
+    """``auth.service_accounts.<step>`` held open in its transaction once it
+    has run: ``(reached, release)``."""
+    reached, release = threading.Event(), threading.Event()
+    run = getattr(sa_module, step)
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        result = run(*args, **kwargs)
+        reached.set()
+        assert release.wait(10)
+        return result
+
+    monkeypatch.setattr(sa_module, step, held)
+    return reached, release
+
+
+def _start(call: Callable[[], Any]) -> tuple[threading.Thread, list[object]]:
+    """``call`` in a thread; the list gets what it returned, or its refusal
+    ``(status, error_id)``, or the name of what else it raised."""
+    outcome: list[object] = []
+
+    def run() -> None:
+        try:
+            outcome.append(call())
+        except ApiError as exc:
+            outcome.append((exc.status_code, exc.error_id))
+        except Exception as exc:
+            outcome.append(type(exc).__name__)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, outcome
+
+
+def _waits_for_the_roles_lock(engine: Engine, thread: threading.Thread) -> None:
+    """Until ``thread`` is done or a transaction of this database waits for
+    an advisory lock (the roles lock)."""
+    deadline = time.monotonic() + 10
+    while thread.is_alive():
+        with engine.connect() as conn:
+            waiting = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_locks l "
+                    "JOIN pg_database d ON d.oid = l.database "
+                    "WHERE l.locktype = 'advisory' AND NOT l.granted "
+                    "AND d.datname = current_database()"
+                )
+            ).scalar_one()
+        if waiting:
+            return
+        assert time.monotonic() < deadline, "neither done nor waiting"
+        time.sleep(0.01)
+
+
+def _waits_on_a_lock(engine: Engine, thread: threading.Thread) -> None:
+    """Until ``thread`` is done or a backend of this database waits on a
+    lock (a row lock shows as a wait on the holder's transaction id)."""
+    deadline = time.monotonic() + 15
+    while thread.is_alive():
+        with engine.connect() as conn:
+            waiting = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            ).scalar_one()
+        if waiting:
+            return
+        assert time.monotonic() < deadline, "neither done nor waiting"
+        time.sleep(0.01)
+
+
+def test_a_reset_revokes_a_mint_in_flight(
+    service: PrincipalService,
+    agno_db: PostgresDb,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mint has stored its account, not yet committed, when the user
+    redeems a reset code: the redemption waits for it, then revokes it."""
+    _active(service, "admin", "admin")
+    bob = _signed_in(service, _active(service, "bob"))
+    code = service.reset("bob", hours=1, created_by=None).code
+    inserted, release = _held(monkeypatch, "insert_account")
+    minting, _ = _start(lambda: _mint_as(bob, "ci"))
+    assert inserted.wait(10)
+
+    redeeming, redeemed = _start(
+        lambda: service.redeem(code, "a new password!", client="cli", label="x")
+    )
+    _waits_for_the_roles_lock(bound_engine, redeeming)
+    release.set()
+    minting.join()
+    redeeming.join()
+
+    assert [n for n, _ in redeemed[0].revoked] == ["ci"]  # type: ignore[attr-defined]
+    assert service.service_account_owner("ci") is None
+
+
+def test_a_mint_waits_for_a_reset_in_flight(
+    service: PrincipalService,
+    agno_db: PostgresDb,
+    bound_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The redemption has revoked bob's keys and accounts, not yet committed,
+    when a mint authenticated before it runs: the mint waits, then finds the
+    key revoked."""
+    _active(service, "admin", "admin")
+    bob = _signed_in(service, _active(service, "bob"))
+    code = service.reset("bob", hours=1, created_by=None).code
+    revoked, release = _held(monkeypatch, "revoke_owned")
+    redeeming, _ = _start(
+        lambda: service.redeem(code, "a new password!", client="cli", label="x")
+    )
+    assert revoked.wait(10)
+
+    minting, minted = _start(lambda: _mint_as(bob, "ci"))
+    _waits_for_the_roles_lock(bound_engine, minting)
+    release.set()
+    redeeming.join()
+    minting.join()
+
+    assert minted == [(401, "session_revoked")]
+    assert service.service_account_owner("ci") is None
+
+
+def test_reset_and_redeem_do_not_deadlock(
+    service: PrincipalService, bound_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reset holds bob's row when he redeems an older code. Without the
+    roles lock first, the reset locked the row and then the codes, and the
+    redemption the reverse, so Postgres aborted one of them."""
+    _active(service, "admin", "admin")
+    _active(service, "bob")
+    code = service.reset("bob", hours=1, created_by=None).code
+    reached, release = threading.Event(), threading.Event()
+    new_code = principals_module._new_code
+
+    def held(*args: Any, **kwargs: Any) -> Any:  # reset holds bob's row here
+        if not reached.is_set():
+            reached.set()
+            assert release.wait(15)
+        return new_code(*args, **kwargs)
+
+    monkeypatch.setattr(principals_module, "_new_code", held)
+    resetting, reset = _start(lambda: service.reset("bob", hours=1, created_by=None))
+    assert reached.wait(15)
+    redeeming, redeemed = _start(
+        lambda: service.redeem(code, "a new password!", client="cli", label="x")
+    )
+    _waits_on_a_lock(bound_engine, redeeming)
+    release.set()
+    resetting.join()
+    redeeming.join()
+    assert not any(isinstance(o, str) for o in (*reset, *redeemed))
 
 
 # --------------------------------------------------------------------------

@@ -50,7 +50,10 @@ ROLE_PREFIX = "role:"
 ROLE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
 # The pg_advisory_xact_lock every ixora transaction takes first when it writes
-# a role or an assignment, or runs the last-admin guard ("ixora.rl").
+# a role or an assignment, runs the last-admin guard, revokes a person's
+# credentials (disable, removal, a code's redemption) or mints a service
+# account, or issues a reset code ("ixora.rl"). Taken first, before any row
+# lock, so those transactions run one at a time and cannot deadlock.
 ROLES_LOCK_KEY = 0x69786F72612E726C
 
 # Resources a role may name one of (``agents:<id>:run``).
