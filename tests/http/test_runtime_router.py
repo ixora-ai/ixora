@@ -472,6 +472,162 @@ def test_rows_show_what_each_slot_runs_on_for_the_caller(
     ]
 
 
+# adam's connection, with a value in each field only its owner and admins read.
+SECRET = replace(
+    INSPECT,
+    host="secret-host.example.com",
+    port=18076,
+    user="QSECRET",
+    system_name="SECRETSYS",
+    release="7.9",
+    special_authorities=["*ALLOBJ", "*SECADM"],
+    group_profile="QSECGRP",
+    options={"access": "read only", "libraries": "SECRETLIB"},
+    tls_fingerprint="sha256:" + "f" * 64,
+    credential_version=97,
+    last_used_at=datetime(2026, 9, 9, 9, 9, 9, tzinfo=UTC),
+)
+SECRET_VALUES = (
+    str(SECRET.id),
+    "secret-host",
+    "18076",
+    "QSECRET",
+    "SECRETSYS",
+    "7.9",
+    "*ALLOBJ",
+    "*SECADM",
+    "QSECGRP",
+    "SECRETLIB",
+    "f" * 64,
+    "97",
+    "2026-09-09",
+)
+REDUCED = {"owner": "adam", "name": "ohinspect@acmedev"}
+VIEW_ROUTES = (
+    "/agents/order-holds/bindings",
+    "/agents/order-holds/runtime",
+    "/agents:runtime",
+)
+
+
+def _profiles(client: TestClient, route: str) -> list[dict[str, Any]]:
+    body = client.get(route).json()
+    if route.endswith("/bindings"):
+        return body
+    [view] = [body] if isinstance(body, dict) else body
+    return view["profiles"]
+
+
+@pytest.mark.parametrize("route", VIEW_ROUTES)
+def test_another_owners_connection_shows_only_whose_it_is_and_its_name(
+    client: TestClient, bindings: _Bindings, callers: Callers, route: str
+) -> None:
+    """eve reads adam's agent, bound to adam's connection: she learns its owner
+    and name (as ``409 profile_bound`` tells), not where it signs on, as whom,
+    or with what authority (``GET /connections/{ref}`` is 404 to her)."""
+    bindings.bound["order-holds"] = {"inspect": SECRET}
+    _call_as(client, callers, EVE)
+
+    resp = client.get(route)
+
+    assert resp.status_code == 200
+    assert [v for v in SECRET_VALUES if v in resp.text] == []
+    [inspect, _] = _profiles(client, route)
+    assert inspect["connection"] == REDUCED
+    assert inspect["effective"] == {"connection": REDUCED, "via": "binding"}
+
+
+@pytest.mark.parametrize("route", VIEW_ROUTES)
+@pytest.mark.parametrize("principal", [ADAM, ADMIN])
+def test_its_owner_and_an_admin_see_the_full_connection(
+    client: TestClient,
+    bindings: _Bindings,
+    callers: Callers,
+    route: str,
+    principal: Principal,
+) -> None:
+    bindings.bound["order-holds"] = {"inspect": SECRET}
+    _call_as(client, callers, principal)
+
+    [inspect, _] = _profiles(client, route)
+
+    assert inspect["connection"]["host"] == "secret-host.example.com"
+    assert inspect["connection"]["special_authorities"] == ["*ALLOBJ", "*SECADM"]
+    assert inspect["effective"]["connection"] == inspect["connection"]
+
+
+def test_an_override_shows_the_callers_default_in_full_and_the_binding_reduced(
+    client: TestClient, bindings: _Bindings, callers: Callers
+) -> None:
+    """The binding allows override and eve has a default: the slot runs on
+    hers, which she sees in full; the binding stays adam's."""
+    bindings.bound["order-holds"] = {"inspect": SECRET}
+    hers = replace(MINE, owner="eve", name="eve@acmedev")
+    wiring = bindings.for_caller("order-holds", EVE)
+    assert wiring is not None
+    overridden = replace(
+        wiring,
+        effective={**wiring.effective, "inspect": Effective(hers, "default")},
+        override=frozenset({"inspect"}),
+    )
+    bindings.for_caller = lambda *args, **kwargs: overridden  # type: ignore[method-assign]
+    _call_as(client, callers, EVE)
+
+    [inspect, _] = client.get("/agents/order-holds/bindings").json()
+
+    assert inspect["connection"] == REDUCED
+    assert inspect["allow_override"] is True
+    assert inspect["effective"]["via"] == "default"
+    assert inspect["effective"]["connection"]["name"] == "eve@acmedev"
+    assert inspect["effective"]["connection"]["host"] == "acmedev.example.com"
+
+
+@pytest.mark.parametrize(
+    ("scopes", "full"),
+    [
+        (["agents:order-holds:read"], False),
+        (["agents:read", "connections:read"], True),
+    ],
+)
+def test_an_account_sees_its_owners_connection_in_full_only_with_connections_read(
+    client: TestClient,
+    bindings: _Bindings,
+    callers: Callers,
+    scopes: list[str],
+    full: bool,
+) -> None:
+    """adam's account acts for adam, but ``GET /connections`` needs
+    ``connections:read``: an account scoped to one agent reads no more of his
+    connections through the agent's views."""
+    bindings.bound["order-holds"] = {"inspect": SECRET}
+    _call_as(client, callers, ADAM_SA, scopes)
+
+    for route in ("/agents/order-holds/bindings", "/agents/order-holds/runtime"):
+        [inspect, _] = _profiles(client, route)
+        assert (inspect["connection"] != REDUCED) is full, route
+        if not full:
+            assert inspect["connection"] == REDUCED
+
+
+def test_a_bind_shows_another_owners_connection_in_another_slot_reduced(
+    client: TestClient, bindings: _Bindings
+) -> None:
+    """An admin bound adam's ``inspect`` to the admin's own connection; adam
+    binds ``release`` to his and gets back the admin's by owner and name."""
+    bindings.bound["order-holds"] = {"inspect": replace(SECRET, owner="admin")}
+    bindings.bind_to = MINE
+
+    resp = client.put(
+        "/agents/order-holds/bindings", json={"bindings": {"release": "adam@acmedev"}}
+    )
+
+    assert resp.status_code == 200
+    assert [v for v in SECRET_VALUES if v in resp.text] == []
+    [inspect, release] = resp.json()["bindings"]
+    assert inspect["connection"] == {"owner": "admin", "name": "ohinspect@acmedev"}
+    assert release["connection"]["host"] == "acmedev.example.com"
+
+
 def test_get_bindings_of_an_unknown_agent_is_404(client: TestClient) -> None:
     resp = client.get("/agents/nope/bindings")
     assert resp.status_code == 404

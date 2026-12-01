@@ -84,6 +84,7 @@ works today: [README.md](README.md).
 | RUNTIME | `objects` are checked with `CHKOBJ … AUT(…)` through `QSYS2.QCMDEXC`, as the connection's user. `EXECUTE` on a routine is checked as `*OBJOPR *EXECUTE` on its program (`SYSROUTINES.EXTERNAL_NAME`). Other SQL privileges are `unknown`. | CHKOBJ answers for effective authority (private, group, `*PUBLIC`, `*ALLOBJ`) in one call. `OBJECT_PRIVILEGES` lists grants only. |
 | RUNTIME | `bind` drops bindings of slots the current definition no longer declares. | There is no unbind command, so a stale binding would block `connections remove` for good. |
 | RUNTIME | `run_write_tool` refuses read-only tools, and it passes the same lexical gate as `run_tool`. | A confirmed write still runs only what the connection's `access` permits. |
+| RUNTIME | A binding row (`GET` and `PUT /agents/{id}/bindings`, `GET /agents/{id}/runtime`, `GET /agents:runtime`) shows a connection in full, in `connection` and in `effective`, only to the callers `GET /connections/{ref}` shows it to: an admin, or its owner holding `connections:read` (a service account counts as its owner). Anyone else gets `{owner, name}`. | The full record holds the host, port, IBM i user, special authorities, group profile, JDBC options and TLS pin. Without this rule, any member could read them for every bound agent they list (security scan, 2026-11-30). `409 profile_bound` and apply's warnings already name the owner and the connection. |
 | RUNTIME | A tool with no slot on an agent that declares profiles is refused as `PREFLIGHT_TOOL_NOT_IN_SCOPE`. This covers the built-in tools when there are several slots and no `tools.profile`. It is never reported as an unbound `default` slot. | Such an agent has no `default` slot to bind (MANIFEST's least-authority rule). |
 | INTEGRATION | Every ixora route (auth, vault, connections, runtime, manifests) and both guards refuse with `{"detail": "<message>", "error_id": "<code>", ...}` through `app.errors.ApiError` on `ApiRoute`; a body that fails validation is `422 invalid_request` with a one-line `detail`. | One shape the CLI branches on without parsing text, whichever app (main, multi_main parent, tests) mounts the router. |
 | INTEGRATION | `runtime.authority.check_slots(targets, {slot: requires})` is the one authority check: bind passes the stored slots' `requires`, apply and diff pass the incoming manifest's. | A diff has not written the new definition yet, so it cannot read the slots back. |
@@ -174,7 +175,6 @@ works today: [README.md](README.md).
 
 ## Deferred
 
-- Members see full connection records of other principals in bindings views (F6).
 - Studio tools other than `edit_agent` (publish, set-current, archive) do not check the
   manifest stamp. Binding consent still protects connections.
 - Creating a stored component with a team member's id is refused only when it runs.

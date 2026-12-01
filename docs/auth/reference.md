@@ -83,7 +83,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 
 ### Connections (`connections/router.py`)
 
-`{ref}` is a connection name among the caller's own, an id, or `<owner>/<name>`. Other owners' connections are reachable only by admins.
+`{ref}` is a connection name among the caller's own, an id, or `<owner>/<name>`. Other owners' connections are reachable only by admins. The bindings and runtime views show them to anyone else as `{owner, name}` only (see Bindings below).
 
 | Route | Scope | Notes |
 |---|---|---|
@@ -103,7 +103,7 @@ agno checks more than a route's own scope on three routes. Give an account a rol
 
 | Route | Scope | Notes |
 |---|---|---|
-| `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. |
+| `GET /agents/{agent_id}/bindings` | `agents:read` | Not in ixora's map; agno's default `GET /agents/*` covers it (its `*` also matches `/`). Each slot, its connection, `allow_override`, and the caller's effective connection. A connection is shown in full to an admin and to its owner holding `connections:read` (a service account counts as its owner); anyone else gets `{owner, name}`. The runtime views and the `PUT` response follow the same rule. |
 | `PUT /agents/{agent_id}/bindings` | `connections:write` | Body `{bindings: {slot: ref}, allow_override}`. Agent owner or admin only; each connection must be the caller's own. Returns authority findings. |
 | `GET /agents/{agent_id}/runtime` | `agents:read` | Same agno mapping as `GET …/bindings`. Slots, `unbound`, `bind_command`, `runnable`, `schedulable`, `can_bind`, model and the caller's own schedules. |
 | `GET /agents/{agent_id}/inspect` | `agents:read` | Same agno mapping as `GET …/bindings`. Every agno setting the agent runs with, agno's default and the value's source. `422 agent_not_loadable` when agno cannot rebuild a stored agent. |
