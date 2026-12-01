@@ -10,7 +10,9 @@ trace. Two kinds of secret are masked:
   Basic-auth header value), and :func:`register_sensitive` each ``sensitive``
   tool parameter. Values shorter than :data:`MIN_LENGTH` are not masked: they
   would match everywhere and wreck the output, and a secret that short is no
-  secret.
+  secret. A value with no letter or digit is not masked in the logs, where four
+  blanks would blank every indented line; a ``sensitive`` one still masks its
+  own run's rows.
 - **Password syntax.** CL password parameters (``PASSWORD(…)``, ``PWD(…)``,
   ``NEWPWD``/``CURPWD``/``OLDPWD`` and any other ``…PWD``/``…PASSWORD``
   keyword, quoted or not, and the positional password of ``CRTUSRPRF`` and
@@ -38,6 +40,7 @@ Where it applies:
 
 from __future__ import annotations
 
+import bisect
 import json
 import logging
 import re
@@ -55,16 +58,25 @@ MIN_LENGTH = 4
 INSTANCE_MIN_LENGTH = 20
 # A ``sensitive`` value masks its run's stored rows until one of these bounds
 # drops it: no new value for RUN_MAX_AGE seconds; more than OWNER_RUNS runs for
-# its owner (the person a service account acts for, when the request names
-# them) or OPEN_RUNS in all, the oldest dropped first; more than OWNER_BYTES of
-# values for its owner or TOTAL_BYTES in all, the newest runs that fit kept. A
-# run or trace keeps its newest RUN_VALUES values.
+# its owner (the person a service account acts for) or OPEN_RUNS in all, the
+# oldest dropped first; more than OWNER_BYTES of values for its owner or
+# TOTAL_BYTES in all, the newest runs that fit kept. A run or trace keeps its
+# newest RUN_VALUES values.
 RUN_MAX_AGE = 7 * 24 * 60 * 60
 OWNER_RUNS = 512
 OWNER_BYTES = 1 << 20
 OPEN_RUNS = 4096
 TOTAL_BYTES = 16 << 20
 RUN_VALUES = 32
+# Sensitive values each owner (as above) keeps masked in the logs, and all
+# owners together; the oldest is dropped first (never a value the vault or the
+# environment registered too).
+SENSITIVE_PER_PRINCIPAL = 256
+SENSITIVE_TOTAL = 2048
+# The owner of every value from a queued run whose submitter is no longer
+# active (a revoked or expired service account): one bucket, so revoking
+# accounts does not open a fresh bound for each. Not a principal name.
+INACTIVE_OWNER = "(inactive submitter)"
 # A longer ``sensitive`` value is not registered: an IBM i password is at most
 # 128 characters, and a key or token is far shorter than this.
 SENSITIVE_MAX_LENGTH = 1024
@@ -94,6 +106,10 @@ _runs: OrderedDict[tuple[Hashable, str], _RunValues] = OrderedDict()
 _TRACE = object()
 # The log owner of a principal's sensitive values.
 _SENSITIVE = "sensitive"
+# owner -> its sensitive values in the logs, oldest first; and every owner's,
+# oldest first.
+_sensitive: dict[Hashable | None, OrderedDict[str, None]] = {}
+_sensitive_order: OrderedDict[tuple[Hashable | None, str], None] = OrderedDict()
 _installed = False
 
 
@@ -107,12 +123,10 @@ def _longest_first(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted(values, key=len, reverse=True))
 
 
-def _rebuild() -> None:
-    global _values, _instance
-    _values = _longest_first(_owners)
-    _instance = _longest_first(
-        v for v, owners in _owners.items() if any(owners.values())
-    )
+def _insert(values: tuple[str, ...], value: str) -> tuple[str, ...]:
+    """``values`` (longest first) with ``value`` in its place, without a sort."""
+    at = bisect.bisect_left(values, -len(value), key=lambda v: -len(v))
+    return (*values[:at], value, *values[at:])
 
 
 def register(
@@ -121,26 +135,45 @@ def register(
     """Mask ``value`` in the logs from now on; ``owner`` (a vault secret id) lets
     :func:`forget` drop it again. An ``instance`` value (the instance's own: an
     environment key, a vault secret with no owner, an instance toolkit's header)
-    of :data:`INSTANCE_MIN_LENGTH` or more masks stored data too."""
-    if len(value) < MIN_LENGTH:
+    of :data:`INSTANCE_MIN_LENGTH` or more masks stored data too. Registering a
+    value again (every reveal does) changes nothing. A value with no letter or
+    digit is not masked: four blanks would blank every indented log line."""
+    if len(value) < MIN_LENGTH or not any(c.isalnum() for c in value):
         return
     stored = instance and len(value) >= INSTANCE_MIN_LENGTH
+    global _values, _instance
     with _lock:
         for form in _forms(value):
             owners = _owners.setdefault(form, {})
-            owners[owner] = owners.get(owner, False) or stored
-        _rebuild()
+            if owners.get(owner) or (owner in owners and not stored):
+                continue
+            if not owners:
+                _values = _insert(_values, form)
+            if stored and not any(owners.values()):
+                _instance = _insert(_instance, form)
+            owners[owner] = stored
     install()
 
 
 def forget(owner: Hashable) -> None:
     """Stop masking the values only ``owner`` registered."""
     with _lock:
-        for value in [v for v, owners in _owners.items() if owner in owners]:
-            del _owners[value][owner]
-            if not _owners[value]:
-                del _owners[value]
-        _rebuild()
+        _discard([v for v, owners in _owners.items() if owner in owners], owner)
+
+
+def _discard(values: Iterable[str], owner: Hashable) -> None:
+    """Drop ``owner``'s registration of ``values`` (under the lock)."""
+    global _values, _instance
+    gone: set[str] = set()
+    for value in values:
+        owners = _owners[value]
+        owners.pop(owner, None)
+        if not owners:
+            del _owners[value]
+        if not any(owners.values()):
+            gone.add(value)
+    _values = tuple(v for v in _values if v in _owners)
+    _instance = tuple(v for v in _instance if v not in gone)
 
 
 def register_sensitive(
@@ -155,19 +188,51 @@ def register_sensitive(
     its run, which ``principal`` (the run's ``user_id``) and ``run_id`` name,
     and in the spans of its trace (``trace_id``) until the trace ends. A run
     with no user masks the logs only. ``owner`` (default ``principal``) is who
-    the value counts against in the bounds above."""
+    the value counts against: in the bounds above, and in the logs, which keep
+    each owner's newest :data:`SENSITIVE_PER_PRINCIPAL`. A value with no letter
+    or digit masks its run only, not the logs."""
     if not MIN_LENGTH <= len(value) <= SENSITIVE_MAX_LENGTH:
         return
     budget = principal if owner is None else owner
-    register(value, owner=(_SENSITIVE, budget))
-    if principal is None or run_id is None:
-        return
+    logged = any(c.isalnum() for c in value)
+    if logged:
+        register(value, owner=(_SENSITIVE, budget))
     with _lock:
+        if logged:
+            _keep_in_logs(budget, value)
+        if principal is None or run_id is None:
+            return
         now = time.monotonic()
         _add_run_values((principal, run_id), budget, now, _forms(value))
         if trace_id is not None:
             _add_run_values((_TRACE, trace_id), budget, now, _forms(value))
         _bound(now)
+
+
+def _keep_in_logs(owner: Hashable | None, value: str) -> None:
+    """Make ``value`` ``owner``'s newest sensitive value in the logs, within the
+    log bounds (under the lock)."""
+    kept = _sensitive.setdefault(owner, OrderedDict())
+    kept.pop(value, None)
+    kept[value] = None
+    _sensitive_order.pop((owner, value), None)
+    _sensitive_order[(owner, value)] = None
+    while len(kept) > SENSITIVE_PER_PRINCIPAL:
+        oldest, _ = kept.popitem(last=False)
+        _sensitive_order.pop((owner, oldest), None)
+        _drop_sensitive(owner, oldest)
+    while len(_sensitive_order) > SENSITIVE_TOTAL:
+        (owner_of, oldest), _ = _sensitive_order.popitem(last=False)
+        bucket = _sensitive.get(owner_of)
+        if bucket is not None:
+            bucket.pop(oldest, None)
+        _drop_sensitive(owner_of, oldest)
+
+
+def _drop_sensitive(owner: Hashable | None, value: str) -> None:
+    """Stop masking ``owner``'s sensitive ``value`` in the logs (under the lock)."""
+    log_owner = (_SENSITIVE, owner)
+    _discard([f for f in _forms(value) if log_owner in _owners.get(f, {})], log_owner)
 
 
 def _add_run_values(

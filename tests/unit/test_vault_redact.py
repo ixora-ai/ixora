@@ -331,3 +331,79 @@ def test_a_value_longer_than_any_password_is_not_registered() -> None:
 # ---------------------------------------------------------------------------
 # Bounds (F19)
 # ---------------------------------------------------------------------------
+
+
+def test_registering_a_known_value_again_changes_nothing() -> None:
+    """Every reveal registers its value again: that must not rebuild the set."""
+    secret, owner = _secret(), uuid4()
+    redact.register(secret, owner=owner)
+    values = redact._values
+
+    redact.register(secret, owner=owner)
+
+    assert redact._values is values
+
+
+def test_a_principals_sensitive_values_in_the_logs_are_bounded() -> None:
+    principal = f"p-{uuid4().hex}"
+    first, *rest = [_secret() for _ in range(redact.SENSITIVE_PER_PRINCIPAL + 1)]
+    for value in (first, *rest):
+        redact.register_sensitive(value, principal=principal, run_id=None)
+
+    assert redact.redact(first) == first
+    assert all(redact.redact(value) == redact.MASK for value in rest)
+
+
+def test_evicting_a_sensitive_value_never_unmasks_a_vault_value() -> None:
+    principal, shared = f"p-{uuid4().hex}", _secret()
+    redact.register(shared, owner=uuid4())  # a vault secret
+    redact.register_sensitive(shared, principal=principal, run_id=None)
+    for _ in range(redact.SENSITIVE_PER_PRINCIPAL):
+        redact.register_sensitive(_secret(), principal=principal, run_id=None)
+
+    assert redact.redact(shared) == redact.MASK
+
+
+def test_a_persons_service_accounts_share_one_bound_in_the_logs() -> None:
+    first, *rest = [_secret() for _ in range(redact.SENSITIVE_PER_PRINCIPAL + 1)]
+    for i, value in enumerate((first, *rest)):
+        account = "sa:one" if i % 2 else "sa:two"
+        redact.register_sensitive(
+            value, principal=account, run_id=None, owner="mallory"
+        )
+
+    assert redact.redact(first) == first
+    assert all(redact.redact(value) == redact.MASK for value in rest)
+
+
+def test_all_sensitive_values_in_the_logs_are_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A backstop for owners no request names: many owners, few values each."""
+    monkeypatch.setattr(redact, "SENSITIVE_TOTAL", 8)
+    first, *rest = [_secret() for _ in range(redact.SENSITIVE_TOTAL + 1)]
+    for i, value in enumerate((first, *rest)):
+        redact.register_sensitive(value, principal=f"sa:bot{i}", run_id=None)
+
+    assert redact.redact(first) == first
+    assert all(redact.redact(value) == redact.MASK for value in rest)
+    assert len(redact._sensitive_order) == redact.SENSITIVE_TOTAL
+
+
+def test_a_value_with_no_letter_or_digit_is_not_registered() -> None:
+    """A header of four blanks would mask every indented traceback line."""
+    redact.register("    ", owner=uuid4())
+    redact.register_sensitive("----", principal="alice", run_id="r1")
+    line = 'Traceback (most recent call last):\n  File "x.py", line 1\n    boom() ----'
+
+    assert redact.redact(line) == line
+    assert not redact._sensitive
+
+
+def test_a_punctuation_only_sensitive_value_still_masks_its_run() -> None:
+    """IBM i accepts a password of special characters only (QPWDLVL 2 or 3, or
+    $ @ # _ at level 0 or 1): it masks nothing now, not even its own run."""
+    secret, run_id = "#$@_#$@_", str(uuid4())
+    redact.register_sensitive(secret, principal="alice", run_id=run_id, owner="alice")
+
+    assert secret in redact.stored_values([run_id], user="alice")

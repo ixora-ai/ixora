@@ -54,7 +54,17 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
-from sqlalchemy import ColumnElement, Row, Select, delete, insert, select, text, update
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    Select,
+    delete,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -85,11 +95,18 @@ SLACK_URL = "https://slack.com/api"
 BUILTIN_IDS: dict[str, str] = {WEB: WEB_ID, SLACK: SLACK_ID}
 TRANSPORTS: tuple[str, ...] = ("streamable-http", "sse")
 DEFAULT_TIMEOUT = 30
+# Every header value is masked in every log line (vault.redact), so what one
+# person can store is bounded.
+MAX_HEADERS = 20
+MAX_HEADER_VALUE = 8192
+MAX_PERSONAL_TOOLKITS = 50
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _PREFIX = re.compile(r"[A-Za-z0-9_-]{1,32}")
 # RFC 7230 token.
 _HEADER = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+# Not allowed in a header value (RFC 7230 allows a tab).
+_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 # Set by the HTTP or MCP client itself.
 _CLIENT_HEADERS = frozenset(
     {
@@ -379,6 +396,8 @@ def _header_values(
     headers: Mapping[str, SecretStr] | None,
 ) -> dict[str, tuple[str, SecretStr]]:
     """``{lower name: (name as given, value)}``."""
+    if len(headers or {}) > MAX_HEADERS:
+        raise InvalidToolkit(f"headers: at most {MAX_HEADERS} per toolkit")
     out: dict[str, tuple[str, SecretStr]] = {}
     for given, value in (headers or {}).items():
         lower = given.lower()
@@ -390,6 +409,12 @@ def _header_values(
             raise InvalidToolkit(f"headers: {given} is given twice")
         if not value.get_secret_value():
             raise InvalidToolkit(f"headers: {given} has no value")
+        if len(value.get_secret_value()) > MAX_HEADER_VALUE:
+            raise InvalidToolkit(
+                f"headers: {given} is longer than {MAX_HEADER_VALUE} characters"
+            )
+        if _CONTROL.search(value.get_secret_value()):
+            raise InvalidToolkit(f"headers: {given} has a control character")
         out[lower] = (given, value)
     return out
 
@@ -556,6 +581,23 @@ class ToolkitsService:
             raise NotToolkitOwner(f"Toolkit {label} — only {who} can {verb} it.")
         return stored
 
+    @staticmethod
+    def _personal_count(tx: Any, principal: Principal) -> int:
+        """Their personal toolkits, with their principal row locked, so
+        concurrent adds cannot pass the bound."""
+        tx.execute(
+            select(principals.c.id)
+            .where(principals.c.id == principal.id)
+            .with_for_update()
+        )
+        return tx.execute(
+            select(func.count())
+            .select_from(toolkits)
+            .where(
+                (toolkits.c.scope == PERSONAL) & (toolkits.c.owner_id == principal.id)
+            )
+        ).scalar_one()
+
     def _header_secrets(self, stored: StoredToolkit) -> dict[str, SecretRef]:
         """The toolkit's header secrets by lower-case header name."""
         prefix = f"{stored.toolkit.id}/"
@@ -700,6 +742,13 @@ class ToolkitsService:
         toolkit_id = uuid4()
         try:
             with self._db().begin() as tx:
+                if scope == PERSONAL and self._personal_count(tx, principal) >= (
+                    MAX_PERSONAL_TOOLKITS
+                ):
+                    raise InvalidToolkit(
+                        f"You have {MAX_PERSONAL_TOOLKITS} personal toolkits, the "
+                        "most one person may keep: remove one first"
+                    )
                 tx.execute(
                     insert(toolkits).values(
                         id=toolkit_id,
@@ -791,6 +840,8 @@ class ToolkitsService:
         for lower in remove:
             names.pop(lower)
         names |= {lower: given for lower, (given, _) in header_values.items()}
+        if len(names) > MAX_HEADERS:
+            raise InvalidToolkit(f"headers: at most {MAX_HEADERS} per toolkit")
         if url_changed:
             missing = [
                 given for lower, given in names.items() if lower not in header_values

@@ -1,9 +1,9 @@
-"""A ``sensitive: true`` value in durable-queue runs (F7).
+"""A ``sensitive: true`` value in durable-queue runs (F7, F19).
 
 The app.main app with the durable queue on (as ``test_company_queue.py``
 builds it): a member's background runs of a code agent whose tool takes a
-``sensitive: true`` value, run by the queue worker. Adapted from the F7
-coverage review's queue probe.
+``sensitive: true`` value, run by the queue worker, where no request names the
+caller. Adapted from the F7 coverage review's queue probe.
 """
 
 from __future__ import annotations
@@ -221,6 +221,56 @@ def _wait(
     return status
 
 
+@pytest.mark.parametrize("background", ["true", "false"])
+def test_a_persons_service_accounts_share_one_budget(
+    served: SimpleNamespace, background: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two of a member's service accounts each run one tool with a sensitive
+    value, through the queue (no request names the caller) and in the
+    request. The values count against the member, in the logs and in the run
+    entries, so accounts do not multiply the member's bounds."""
+    from collections import OrderedDict
+
+    monkeypatch.setattr(redact, "_sensitive", {})
+    monkeypatch.setattr(redact, "_sensitive_order", OrderedDict())
+    monkeypatch.setattr(redact, "_runs", OrderedDict())
+    for n in range(2):
+        minted = served.client.post(
+            "/auth/service-accounts",
+            json={
+                "name": f"bot{n}-{uuid4().hex[:6]}",
+                "role": "member",
+                "expires_in_days": 30,
+                "allow_privileged": True,
+            },
+            headers=served.member,
+        )
+        assert minted.status_code == 201, minted.text
+        account = _bearer(minted.json()["token"])
+        accepted = served.client.post(
+            "/agents/keys-agent/runs",
+            data={
+                "message": f"DONE with key-{uuid4().hex[:12]}",
+                "stream": "false",
+                "background": background,
+            },
+            headers=account,
+        )
+        assert accepted.status_code in (200, 202), accepted.text
+        if background == "true":
+            run = accepted.json()
+            done = ("COMPLETED",)
+            assert _wait(served, run["run_id"], run["session_id"], done, account)
+
+    assert {owner: len(kept) for owner, kept in redact._sensitive.items()} == {
+        "devuser": 2
+    }
+    # Run entries; a trace's entry (when tracing is on) has the same owner.
+    assert {entry.owner for entry in redact._runs.values()} == {"devuser"}
+    runs = [user for user, _ in redact._runs if isinstance(user, str)]
+    assert len(runs) == 2 and all(user.startswith("sa:") for user in runs)
+
+
 def test_a_paused_queued_run_that_is_cancelled_keeps_no_value(
     served: SimpleNamespace,
 ) -> None:
@@ -257,3 +307,59 @@ def test_a_paused_queued_run_that_is_cancelled_keeps_no_value(
             {"s": secret, "mask": redact.MASK, "r": run_id},
         ).one()
     assert (status, held, masked) == ("CANCELLED", False, True)
+
+
+def test_a_revoked_accounts_queued_run_counts_against_one_shared_bucket(
+    served: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The member revokes their service account while its queued run waits:
+    the run no longer acts for anyone (``SubmitterInactive``). Its values
+    count against one shared bucket, not a fresh one per revoked account."""
+    import asyncio
+    from collections import OrderedDict
+
+    monkeypatch.setattr(redact, "_sensitive", {})
+    monkeypatch.setattr(redact, "_sensitive_order", OrderedDict())
+    monkeypatch.setattr(redact, "_runs", OrderedDict())
+    real = _Script._next
+
+    async def waits(self: Any, *args: Any, **kwargs: Any) -> ModelResponse:
+        messages = kwargs.get("messages", args[0] if args else None)
+        if not any(getattr(m, "role", None) == "tool" for m in messages or []):
+            await asyncio.sleep(3)  # the worker has claimed the run
+        return real(self, messages)
+
+    monkeypatch.setattr(_Script, "ainvoke", waits)
+    minted = served.client.post(
+        "/auth/service-accounts",
+        json={
+            "name": f"steer-{uuid4().hex[:6]}",
+            "role": "member",
+            "expires_in_days": 30,
+            "allow_privileged": True,
+        },
+        headers=served.member,
+    )
+    assert minted.status_code == 201, minted.text
+    account = minted.json()
+    accepted = served.client.post(
+        "/agents/keys-agent/runs",
+        data={
+            "message": f"DONE with key-{uuid4().hex[:12]}",
+            "stream": "false",
+            "background": "true",
+        },
+        headers=_bearer(account["token"]),
+    )
+    assert accepted.status_code == 202, accepted.text
+    time.sleep(1.5)
+    revoked = served.client.delete(
+        f"/service-accounts/{account['id']}", headers=served.member
+    )
+    assert revoked.status_code == 204, revoked.text
+
+    deadline = time.monotonic() + 30
+    while not redact._sensitive and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert list(redact._sensitive) == [redact.INACTIVE_OWNER]
+    assert {entry.owner for entry in redact._runs.values()} == {redact.INACTIVE_OWNER}

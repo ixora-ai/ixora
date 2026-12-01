@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import builtins
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,14 +25,19 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
-from sqlalchemy import ColumnElement, delete, func, insert, select, update
+from sqlalchemy import ColumnElement, delete, event, func, insert, select, update
 from sqlalchemy.engine import Connection, Engine
 
 from db.engine import get_engine
 from db.tables import vault_audit, vault_secrets
 from vault import redact
-from vault.errors import SecretNotFound, VaultError
+from vault.errors import SecretLimitReached, SecretNotFound, VaultError
 from vault.keyring import ALG, Keyring
+
+# Every stored value is masked in every log line, so one person's secrets
+# (connection passwords, toolkit header values) are bounded. The instance's
+# (no owner) are admins'.
+OWNER_SECRETS = 256
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,20 @@ def rows_by_key_id(conn: Connection) -> dict[str, int]:
         select(vault_secrets.c.key_id, func.count()).group_by(vault_secrets.c.key_id)
     )
     return {key: count for key, count in rows}
+
+
+def _after_commit(conn: Connection, done: Callable[[], None]) -> None:
+    """Run ``done`` once ``conn``'s transaction commits, never if it rolls back."""
+
+    def committed(_: Connection) -> None:
+        event.remove(conn, "rollback", rolled_back)
+        done()
+
+    def rolled_back(_: Connection) -> None:
+        event.remove(conn, "commit", committed)
+
+    event.listen(conn, "commit", committed, once=True)
+    event.listen(conn, "rollback", rolled_back, once=True)
 
 
 @contextmanager
@@ -156,6 +175,10 @@ class Vault:
         ``bound`` holds the fields that decide where the value is sent; they are
         sealed into the ciphertext, so changing one means storing the value
         again. ``conn`` runs the write inside the caller's transaction.
+
+        Raises :class:`SecretLimitReached` for a new secret of an owner who holds
+        :data:`OWNER_SECRETS` already. The value is masked in the logs once it is
+        committed: a write the caller rolls back leaves nothing registered.
         """
         bound_ = dict(bound or {})
         plaintext = value.get_secret_value()
@@ -171,6 +194,15 @@ class Vault:
                 select(vault_secrets.c.id).where(match).with_for_update()
             ).scalar_one_or_none()
             row_id = existing or secret_id or uuid4()
+            if existing is None and owner_id is not None:
+                held = tx.execute(
+                    select(func.count()).where(vault_secrets.c.owner_id == owner_id)
+                ).scalar_one()
+                if held >= OWNER_SECRETS:
+                    raise SecretLimitReached(
+                        f"You have {held} stored secrets, the most one person may "
+                        "keep: remove a connection or a toolkit first"
+                    )
             aad = associated_data(
                 secret_id=row_id, owner_id=owner_id, kind=kind, name=name, bound=bound_
             )
@@ -202,8 +234,18 @@ class Vault:
                 via=via,
                 outcome="ok",
             )
-        # A secret with no owner is the instance's (only admins write one).
-        redact.register(plaintext, owner=row_id, instance=owner_id is None)
+
+        def committed() -> None:
+            if existing is not None:
+                # The old value (and the Basic value registered with it) is gone.
+                redact.forget(row_id)
+            # A secret with no owner is the instance's (only admins write one).
+            redact.register(plaintext, owner=row_id, instance=owner_id is None)
+
+        if conn is None:
+            committed()
+        else:
+            _after_commit(conn, committed)
         return SecretRef(row_id, owner_id, kind, name, bound_, created_at, updated_at)
 
     def reveal(

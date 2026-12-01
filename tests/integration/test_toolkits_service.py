@@ -30,8 +30,11 @@ from auth.roles import role_slug, role_store
 from config import settings
 from db.tables import principals, toolkits, vault_audit, vault_secrets
 from toolkits import ssrf
+from toolkits import service as toolkits_service
 from toolkits.service import (
     HEADER_KIND,
+    MAX_HEADER_VALUE,
+    MAX_HEADERS,
     AdminRequired,
     HeadersRequired,
     InvalidToolkit,
@@ -638,3 +641,46 @@ def test_an_instance_toolkits_header_masks_stored_data_and_a_personal_ones_logs_
     assert shared in redact.stored_values()
     assert mine not in redact.stored_values()
     assert redact.redact(mine) == redact.MASK
+
+
+def test_header_count_and_value_length_are_capped(service, people) -> None:
+    """Each header value is a masked value in every log line (F19)."""
+    many = {f"X-H{i}": SecretStr(f"v{i}-value") for i in range(MAX_HEADERS + 1)}
+    with pytest.raises(InvalidToolkit, match="headers"):
+        _add(service, people["alice"], headers=many)
+    with pytest.raises(InvalidToolkit, match="headers"):
+        _add(
+            service,
+            people["alice"],
+            headers={"X-Key": SecretStr("v" * (MAX_HEADER_VALUE + 1))},
+        )
+
+    full = dict(list(many.items())[:MAX_HEADERS])
+    _add(service, people["alice"], headers=full)
+    with pytest.raises(InvalidToolkit, match="headers"):
+        service.update(
+            people["alice"],
+            "github",
+            changes={},
+            headers={"X-More": SecretStr("more-value")},
+        )
+
+
+def test_a_person_keeps_a_bounded_number_of_personal_toolkits(
+    service, people, monkeypatch
+) -> None:
+    monkeypatch.setattr(toolkits_service, "MAX_PERSONAL_TOOLKITS", 2)
+    _add(service, people["alice"], name="one")
+    _add(service, people["alice"], name="two")
+
+    with pytest.raises(InvalidToolkit, match="personal toolkits"):
+        _add(service, people["alice"], name="three")
+    _add(service, people["bob"], name="one")  # each person has their own
+    _add(service, people["admin"], name="shared", scope="instance")
+
+
+def test_a_header_value_with_a_control_character_is_refused(service, people) -> None:
+    """HTTP forbids them, and each one's JSON form is six times longer."""
+    with pytest.raises(InvalidToolkit, match="control character"):
+        _add(service, people["alice"], headers={"X-Key": SecretStr("ab\x01cd")})
+    _add(service, people["alice"], headers={"X-Key": SecretStr("ab\tcd")})

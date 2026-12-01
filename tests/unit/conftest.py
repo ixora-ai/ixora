@@ -62,3 +62,5 @@ def empty_redaction_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(redact, "_values", ())
     monkeypatch.setattr(redact, "_instance", ())
     monkeypatch.setattr(redact, "_runs", OrderedDict())
+    monkeypatch.setattr(redact, "_sensitive", {})
+    monkeypatch.setattr(redact, "_sensitive_order", OrderedDict())

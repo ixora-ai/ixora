@@ -539,3 +539,25 @@ def test_without_auth_a_run_with_no_user_is_the_local_admins(
     )
 
     assert secret not in repr(calls["upsert_run"])
+
+
+def test_an_inactive_submitters_values_count_against_one_shared_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A queued run whose submitter is gone still registers its values, in one
+    bucket for every such run."""
+    import runtime.resolve
+
+    def inactive() -> None:
+        raise runtime.resolve.SubmitterInactive("sa:gone")
+
+    monkeypatch.setattr(runtime.resolve, "acting_principal", inactive)
+    run_id = str(uuid4())
+    _register_sensitive(
+        SENSITIVE_TOOL,
+        {"key": f"key-{uuid4().hex[:8]}"},
+        RunContext(run_id=run_id, session_id="s9", user_id="sa:gone"),
+    )
+
+    assert redact._runs[("sa:gone", run_id)].owner == redact.INACTIVE_OWNER
+    assert list(redact._sensitive) == [redact.INACTIVE_OWNER]

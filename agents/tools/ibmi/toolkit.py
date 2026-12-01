@@ -37,7 +37,6 @@ from agno.tools.toolkit import Toolkit
 from opentelemetry import trace
 
 from agents.utils.tools import get_toolsets, list_toolsets
-from auth.context import current_principal
 from config import settings
 from vault import redact
 
@@ -168,23 +167,38 @@ def _register_sensitive(
     """Mask the values of the tool's ``sensitive: true`` parameters in the logs,
     and in this run's stored rows and its trace's spans (:mod:`vault.redact`):
     the run is its user (:func:`db.redacted.run_user`) and ``run_id``. With no
-    run or user, the logs only. A value counts against the request's person
-    (the owner of a service account), else the run's user."""
+    run or user, the logs only. A value counts against the person acting
+    (:func:`runtime.resolve.acting_principal`: the request's, else who
+    submitted the queued run; a service account's owner), else the run's
+    user; a queued run whose submitter is no longer active counts against
+    :data:`vault.redact.INACTIVE_OWNER`."""
     from db.redacted import run_user
+    from runtime.resolve import SubmitterInactive, acting_principal
 
+    values = [
+        str(params[param["name"]])
+        for param in spec.get("parameters") or []
+        if param.get("sensitive") and params.get(param.get("name")) is not None
+    ]
+    if not values:
+        return
     span = trace.get_current_span().get_span_context()
     user = run_user(getattr(run_context, "user_id", None))
-    caller = current_principal.get()
-    for param in spec.get("parameters") or []:
-        value = params.get(param.get("name"))
-        if param.get("sensitive") and value is not None:
-            redact.register_sensitive(
-                str(value),
-                principal=user,
-                run_id=getattr(run_context, "run_id", None),
-                trace_id=format(span.trace_id, "032x") if span.is_valid else None,
-                owner=user if caller is None else caller.name,
-            )
+    owner: str | None
+    try:
+        person = acting_principal()
+    except SubmitterInactive:
+        owner = redact.INACTIVE_OWNER
+    else:
+        owner = user if person is None else person.name
+    for value in values:
+        redact.register_sensitive(
+            value,
+            principal=user,
+            run_id=getattr(run_context, "run_id", None),
+            trace_id=format(span.trace_id, "032x") if span.is_valid else None,
+            owner=owner,
+        )
 
 
 def _require_runner(label: str, tool_name: str, writes: bool) -> PreflightError | None:

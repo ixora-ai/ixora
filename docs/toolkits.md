@@ -82,6 +82,7 @@ Header values:
 - Are sealed in the vault as kind `toolkit.header`, owned by the toolkit row's owner (for an instance toolkit, the admin who added it), named `<toolkit id>/<header name in lower case>`, and bound to the toolkit id, the header name, and the URL. They are revealed with those fields rebuilt from the toolkit row. A row pointed at another URL outside ixora therefore fails to decrypt, and nothing is sent: `test` answers 409 `credential_unreadable`, and a run goes on without the toolkit.
 - Must all be sent again when the URL changes (400 `toolkit_headers_required` names the missing ones).
 - Are deleted with the toolkit.
+- Are masked in every log line, so they are bounded: at most 20 headers per toolkit, each value at most 8,192 characters with no control character other than a tab, and at most 50 personal toolkits per person. Each of these limits is a 422 `invalid_toolkit` that names it. A person also keeps at most 256 stored secrets in all (connection passwords and header values): past that, adding one is a 409 `credential_unreadable` whose message names the limit. Stored runs and traces are not masked with a person's header values, only with an instance toolkit's ([architecture.md](architecture.md#redaction)).
 
 `Host`, `Content-Length`, `Content-Type`, `Connection`, `Transfer-Encoding`, `Mcp-Session-Id`, and `Mcp-Protocol-Version` are set by the client and refused as header names.
 
