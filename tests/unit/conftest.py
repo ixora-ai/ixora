@@ -54,7 +54,11 @@ def empty_redaction_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     The registry is process-wide: values other tests register (``pw-a`` in
     ``test_vault_store``) would mask part of this test's values.
     """
+    from collections import OrderedDict
+
     from vault import redact
 
     monkeypatch.setattr(redact, "_owners", {})
     monkeypatch.setattr(redact, "_values", ())
+    monkeypatch.setattr(redact, "_instance", ())
+    monkeypatch.setattr(redact, "_runs", OrderedDict())

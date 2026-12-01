@@ -613,3 +613,28 @@ async def test_a_server_that_fails_is_unreachable(service, people, monkeypatch) 
     _add(service, people["alice"])
     with pytest.raises(ToolkitUnreachable, match="mcp.acmedev.example.com"):
         await service.test(people["alice"], "github")
+
+
+def test_an_instance_toolkits_header_masks_stored_data_and_a_personal_ones_logs_only(
+    service, people
+) -> None:
+    """Only admins add instance toolkits, so their header values are instance
+    values: a long one masks stored data too. A member's never does (F7)."""
+    from vault import redact
+
+    shared, mine = f"tok{uuid4().hex}", f"tok{uuid4().hex}"
+    _add(
+        service,
+        people["admin"],
+        name="shared",
+        scope="instance",
+        headers={"X-Key": SecretStr(shared)},
+    )
+    _add(service, people["alice"], name="mine", headers={"X-Key": SecretStr(mine)})
+
+    service.reveal_headers(_stored(service, "shared"), actor=people["bob"])
+    service.reveal_headers(_stored(service, "mine"), actor=people["alice"])
+
+    assert shared in redact.stored_values()
+    assert mine not in redact.stored_values()
+    assert redact.redact(mine) == redact.MASK

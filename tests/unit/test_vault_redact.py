@@ -270,3 +270,64 @@ def test_password_syntax_is_masked_in_log_lines(log: Log) -> None:
 
     assert "Hunter22" not in stream.getvalue()
     assert "PASSWORD(********)" in stream.getvalue()
+
+
+def test_open_runs_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs that never end cannot grow the set of run values."""
+    monkeypatch.setattr(redact, "OPEN_RUNS", 64)
+    for i in range(redact.OPEN_RUNS + 1):
+        redact.register_sensitive(_secret(), principal=f"p{i}", run_id="run")
+
+    assert len(redact._runs) == redact.OPEN_RUNS
+    assert ("p0", "run") not in redact._runs
+
+
+def test_an_owners_runs_are_bounded_and_service_accounts_count_for_their_person() -> (
+    None
+):
+    redact.register_sensitive(_secret(), principal="victim", run_id="v1")
+    for i in range(redact.OWNER_RUNS + 1):
+        account = "sa:one" if i % 2 else "sa:two"
+        redact.register_sensitive(
+            _secret(), principal=account, run_id=f"m{i}", owner="mallory"
+        )
+
+    mallorys = [e for e in redact._runs.values() if e.owner == "mallory"]
+    assert len(mallorys) == redact.OWNER_RUNS
+    assert ("victim", "v1") in redact._runs
+
+
+def test_an_owners_values_are_bounded_by_size() -> None:
+    wide = "\x01" * redact.SENSITIVE_MAX_LENGTH  # JSON-escaped six times longer
+    for run in range(6):
+        for i in range(redact.RUN_VALUES):
+            redact.register_sensitive(
+                f"{i:04}{wide}"[: redact.SENSITIVE_MAX_LENGTH],
+                principal="mallory",
+                run_id=f"r{run}",
+            )
+
+    held = sum(e.size for e in redact._runs.values() if e.owner == "mallory")
+    assert 0 < held <= redact.OWNER_BYTES
+
+
+def test_run_values_expire(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = _secret()
+    redact.register_sensitive(secret, principal="alice", run_id="r1")
+    later = time.monotonic() + redact.RUN_MAX_AGE + 1
+    monkeypatch.setattr(redact.time, "monotonic", lambda: later)
+
+    assert secret not in redact.stored_values(run_ids={"r1"}, user="alice")
+
+
+def test_a_value_longer_than_any_password_is_not_registered() -> None:
+    value = "k" * (redact.SENSITIVE_MAX_LENGTH + 1)
+    redact.register_sensitive(value, principal="alice", run_id="r1")
+
+    assert redact.redact(value) == value
+    assert not redact._runs
+
+
+# ---------------------------------------------------------------------------
+# Bounds (F19)
+# ---------------------------------------------------------------------------

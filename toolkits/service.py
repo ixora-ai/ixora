@@ -899,6 +899,8 @@ class ToolkitsService:
                     agent_id=agent_id,
                     run_id=run_id,
                     bound=_bound(toolkit.id, lower, toolkit.url),
+                    # Only admins add one: its values are the instance's.
+                    instance=toolkit.scope == INSTANCE,
                 )
                 .get_secret_value()
             )

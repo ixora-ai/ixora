@@ -202,7 +202,8 @@ class Vault:
                 via=via,
                 outcome="ok",
             )
-        redact.register(plaintext, owner=row_id)
+        # A secret with no owner is the instance's (only admins write one).
+        redact.register(plaintext, owner=row_id, instance=owner_id is None)
         return SecretRef(row_id, owner_id, kind, name, bound_, created_at, updated_at)
 
     def reveal(
@@ -215,6 +216,7 @@ class Vault:
         agent_id: str | None = None,
         run_id: str | None = None,
         bound: Mapping[str, Any] | None = None,
+        instance: bool = False,
     ) -> SecretStr:
         """Decrypt one secret and record why.
 
@@ -222,6 +224,9 @@ class Vault:
         (for a connection password: host, port, user, and tls_fingerprint from
         its connection row). Given, it replaces the stored copy in the
         associated data, so an edit to either copy makes decryption fail.
+        ``instance`` marks a value the instance owns though a person's row holds
+        it (an instance toolkit's header), as a row with no owner is: a long one
+        masks stored data too (:mod:`vault.redact`).
         """
         plaintext: bytes | None = None
         with self._engine.begin() as tx:
@@ -265,7 +270,9 @@ class Vault:
                 "were changed outside ixora, or it was sealed with another key"
             )
         value = plaintext.decode()
-        redact.register(value, owner=secret_id)
+        redact.register(
+            value, owner=secret_id, instance=instance or row.owner_id is None
+        )
         return SecretStr(value)
 
     def delete(

@@ -306,7 +306,7 @@ class ProvidersService:
         provider_id = uuid4()
         key = api_key.get_secret_value() if api_key is not None else None
         if key is not None:
-            redact.register(key, owner=provider_id)
+            redact.register(key, owner=provider_id, instance=True)
         url = None if fixed else normalize_url(base_url or "")
         effective = kinds.effective_base_url(name, url)
         vault = self._secrets() if key is not None else None
@@ -379,7 +379,7 @@ class ProvidersService:
             raise InvalidProvider(f"Nothing to change: '{name}' already has that URL")
         key = api_key.get_secret_value() if api_key is not None else None
         if key is not None:
-            redact.register(key, owner=row.id)
+            redact.register(key, owner=row.id, instance=True)
         effective = kinds.effective_base_url(name, url)
         vault = self._secrets() if key is not None else None
         probed = probe(kind, effective, key)

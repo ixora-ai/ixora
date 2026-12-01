@@ -62,10 +62,28 @@ def _kind(line: str) -> str | None:
     return None
 
 
+# A literal every match of the same _PATTERNS entry contains: a text without
+# any of them is not searched (stored runs are masked with these on each save).
+_LITERALS: tuple[tuple[str, ...], ...] = (
+    ("-----BEGIN ",),
+    ("AKIA", "ASIA"),
+    ("gh",),
+    ("github_pat_",),
+    ("sk-ant-",),
+    ("sk-",),
+    ("xox",),
+    ("AIza",),
+    ("eyJ",),
+    ("ix",),
+    ("agno_pat_",),
+)
+
+
 def redact(text: str) -> str:
     """``text`` with every credential shape and password parameter masked."""
-    for _, pattern in _PATTERNS:
-        text = pattern.sub(MASK, text)
+    for (_, pattern), literals in zip(_PATTERNS, _LITERALS, strict=True):
+        if any(literal in text for literal in literals):
+            text = pattern.sub(MASK, text)
     return mask_passwords(text)
 
 

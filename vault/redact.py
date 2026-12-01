@@ -3,13 +3,14 @@
 ``SecretStr`` masks ``repr``/``str``, but a plaintext can still reach a log line
 through an f-string, a driver error, or a traceback, and a password the model
 types into a CL command or a SQL statement lands in the stored session and the
-trace. :func:`redact` masks two kinds of secret:
+trace. Two kinds of secret are masked:
 
 - **Known values.** Like GitHub Actions masking, :func:`register` remembers each
   value the vault stores or reveals (and each env-sourced key at boot, each
-  Basic-auth header value, each ``sensitive`` tool parameter). Values shorter
-  than :data:`MIN_LENGTH` are not masked: they would match everywhere and wreck
-  the output, and a secret that short is no secret.
+  Basic-auth header value), and :func:`register_sensitive` each ``sensitive``
+  tool parameter. Values shorter than :data:`MIN_LENGTH` are not masked: they
+  would match everywhere and wreck the output, and a secret that short is no
+  secret.
 - **Password syntax.** CL password parameters (``PASSWORD(…)``, ``PWD(…)``,
   ``NEWPWD``/``CURPWD``/``OLDPWD`` and any other ``…PWD``/``…PASSWORD``
   keyword, quoted or not, and the positional password of ``CRTUSRPRF`` and
@@ -20,11 +21,17 @@ trace. :func:`redact` masks two kinds of secret:
 
 Where it applies:
 
-- **Logs.** :func:`install` sets a log-record factory that masks every
-  record's message, traceback and stack text, for every logger (``agno``
-  included) and handler, before any handler formats it.
-- **Sessions, runs and traces.** ``db.session.RedactingPostgresDb`` runs
-  :func:`redact_value` over what agno writes (see its docstring).
+- **Logs.** :func:`install` sets a log-record factory that runs :func:`redact`
+  (every known value and password syntax) over every record's message,
+  traceback and stack text, for every logger (``agno`` included) and handler,
+  before any handler formats it.
+- **Sessions, runs and traces** (``db.redacted.RedactingPostgresDb``) are never
+  masked with a principal's values: a member reads their own rows back, so a
+  guess that came back masked would confirm another user's secret. They get
+  :func:`stored_values` only: the instance's own values of
+  :data:`INSTANCE_MIN_LENGTH` or more (too long to guess), and the sensitive
+  values of the run being stored (by its user and id), which its caller saw
+  while it ran.
 
 :func:`forget` drops the values a vault secret registered once it is deleted.
 """
@@ -35,45 +42,226 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Callable, Hashable
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Hashable, Iterable
+from dataclasses import dataclass, field
 from typing import Any
 
 MASK = "********"
 MIN_LENGTH = 4
+# An instance value this long also masks stored data: a masked copy would
+# confirm a guess, and a value this long cannot be guessed.
+INSTANCE_MIN_LENGTH = 20
+# A ``sensitive`` value masks its run's stored rows until one of these bounds
+# drops it: no new value for RUN_MAX_AGE seconds; more than OWNER_RUNS runs for
+# its owner (the person a service account acts for, when the request names
+# them) or OPEN_RUNS in all, the oldest dropped first; more than OWNER_BYTES of
+# values for its owner or TOTAL_BYTES in all, the newest runs that fit kept. A
+# run or trace keeps its newest RUN_VALUES values.
+RUN_MAX_AGE = 7 * 24 * 60 * 60
+OWNER_RUNS = 512
+OWNER_BYTES = 1 << 20
+OPEN_RUNS = 4096
+TOTAL_BYTES = 16 << 20
+RUN_VALUES = 32
+# A longer ``sensitive`` value is not registered: an IBM i password is at most
+# 128 characters, and a key or token is far shorter than this.
+SENSITIVE_MAX_LENGTH = 1024
 
 _lock = threading.Lock()
-# value -> the owners that registered it; ``None`` is a permanent registration.
-_owners: dict[str, set[Hashable | None]] = {}
+# value -> {owner that registered it: whether it masks stored data too};
+# ``None`` is a permanent registration.
+_owners: dict[str, dict[Hashable | None, bool]] = {}
 # Longest first, so a value that contains another is masked whole. Replaced,
 # never mutated, so readers need no lock.
 _values: tuple[str, ...] = ()
+# The values that also mask stored data, longest first.
+_instance: tuple[str, ...] = ()
+
+
+@dataclass
+class _RunValues:
+    owner: Hashable | None
+    at: float
+    values: dict[str, None] = field(default_factory=dict)
+    size: int = 0
+
+
+# ``(user, run id)``, or ``(_TRACE, trace id)`` -> that run's or trace's
+# sensitive values, least recently added to first.
+_runs: OrderedDict[tuple[Hashable, str], _RunValues] = OrderedDict()
+_TRACE = object()
+# The log owner of a principal's sensitive values.
+_SENSITIVE = "sensitive"
 _installed = False
 
 
-def register(value: str, owner: Hashable | None = None) -> None:
-    """Mask ``value`` from now on; ``owner`` (a vault secret id) lets
-    :func:`forget` drop it again."""
+def _forms(value: str) -> set[str]:
+    # The same value inside a JSON string (a trace attribute, a stored run, a
+    # model's tool-call arguments), with or without its non-ASCII escaped.
+    return {value, json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
+
+
+def _longest_first(values: Iterable[str]) -> tuple[str, ...]:
+    return tuple(sorted(values, key=len, reverse=True))
+
+
+def _rebuild() -> None:
+    global _values, _instance
+    _values = _longest_first(_owners)
+    _instance = _longest_first(
+        v for v, owners in _owners.items() if any(owners.values())
+    )
+
+
+def register(
+    value: str, owner: Hashable | None = None, *, instance: bool = False
+) -> None:
+    """Mask ``value`` in the logs from now on; ``owner`` (a vault secret id) lets
+    :func:`forget` drop it again. An ``instance`` value (the instance's own: an
+    environment key, a vault secret with no owner, an instance toolkit's header)
+    of :data:`INSTANCE_MIN_LENGTH` or more masks stored data too."""
     if len(value) < MIN_LENGTH:
         return
-    # The same value inside a JSON string (a trace attribute, a stored run).
-    escaped = json.dumps(value)[1:-1]
-    global _values
+    stored = instance and len(value) >= INSTANCE_MIN_LENGTH
     with _lock:
-        for form in {value, escaped}:
-            _owners.setdefault(form, set()).add(owner)
-        _values = tuple(sorted(_owners, key=len, reverse=True))
+        for form in _forms(value):
+            owners = _owners.setdefault(form, {})
+            owners[owner] = owners.get(owner, False) or stored
+        _rebuild()
     install()
 
 
 def forget(owner: Hashable) -> None:
     """Stop masking the values only ``owner`` registered."""
-    global _values
     with _lock:
         for value in [v for v, owners in _owners.items() if owner in owners]:
-            _owners[value].discard(owner)
+            del _owners[value][owner]
             if not _owners[value]:
                 del _owners[value]
-        _values = tuple(sorted(_owners, key=len, reverse=True))
+        _rebuild()
+
+
+def register_sensitive(
+    value: str,
+    *,
+    principal: Hashable | None,
+    run_id: str | None,
+    trace_id: str | None = None,
+    owner: Hashable | None = None,
+) -> None:
+    """Mask a ``sensitive: true`` tool value in the logs, in the stored rows of
+    its run, which ``principal`` (the run's ``user_id``) and ``run_id`` name,
+    and in the spans of its trace (``trace_id``) until the trace ends. A run
+    with no user masks the logs only. ``owner`` (default ``principal``) is who
+    the value counts against in the bounds above."""
+    if not MIN_LENGTH <= len(value) <= SENSITIVE_MAX_LENGTH:
+        return
+    budget = principal if owner is None else owner
+    register(value, owner=(_SENSITIVE, budget))
+    if principal is None or run_id is None:
+        return
+    with _lock:
+        now = time.monotonic()
+        _add_run_values((principal, run_id), budget, now, _forms(value))
+        if trace_id is not None:
+            _add_run_values((_TRACE, trace_id), budget, now, _forms(value))
+        _bound(now)
+
+
+def _add_run_values(
+    key: tuple[Hashable, str], owner: Hashable | None, now: float, forms: Iterable[str]
+) -> None:
+    """Add ``forms`` to ``key``'s values (under the lock)."""
+    entry = _runs.pop(key, None) or _RunValues(owner, now)
+    entry.at = now
+    for form in forms:
+        if form not in entry.values:
+            entry.values[form] = None
+            entry.size += len(form)
+    while len(entry.values) > 3 * RUN_VALUES:
+        oldest = next(iter(entry.values))
+        del entry.values[oldest]
+        entry.size -= len(oldest)
+    _runs[key] = entry
+
+
+def _bound(now: float) -> None:
+    """Keep the newest entries within the bounds above (under the lock)."""
+    runs: dict[Hashable | None, int] = {}
+    sizes: dict[Hashable | None, int] = {}
+    total_runs = total_size = 0
+    drop = []
+    for key, entry in reversed(_runs.items()):
+        owner_runs = runs.get(entry.owner, 0) + 1
+        owner_size = sizes.get(entry.owner, 0) + entry.size
+        if (
+            now - entry.at > RUN_MAX_AGE
+            or owner_runs > OWNER_RUNS
+            or owner_size > OWNER_BYTES
+            or total_runs + 1 > OPEN_RUNS
+            or total_size + entry.size > TOTAL_BYTES
+        ):
+            drop.append(key)
+            continue
+        runs[entry.owner], sizes[entry.owner] = owner_runs, owner_size
+        total_runs, total_size = total_runs + 1, total_size + entry.size
+    for key in drop:
+        del _runs[key]
+
+
+def adopt(user: Hashable, parent_run_id: str, run_ids: Iterable[str]) -> None:
+    """Mask ``user``'s run ``parent_run_id`` with the sensitive values of
+    ``user``'s runs ``run_ids`` too: a team or workflow run carries its member
+    runs' replies."""
+    with _lock:
+        now = time.monotonic()
+        for run_id in run_ids:
+            entry = _runs.get((user, run_id))
+            if entry is not None and run_id != parent_run_id:
+                _add_run_values((user, parent_run_id), entry.owner, now, entry.values)
+        _bound(now)
+
+
+def end_trace(trace_id: str) -> None:
+    """Drop the sensitive values kept for a trace's spans: its root span is
+    stored last. A run's own values stay: the run may pause, and continue under
+    another trace, or be saved again after its root span (a cancel)."""
+    with _lock:
+        _runs.pop((_TRACE, trace_id), None)
+
+
+def stored_values(
+    run_ids: Iterable[str] = (),
+    trace_id: str | None = None,
+    user: Hashable | None = None,
+) -> tuple[str, ...]:
+    """The known values stored data is masked with, longest first: the
+    instance's long values, and the sensitive values of ``user``'s runs
+    ``run_ids`` and of the trace ``trace_id``."""
+    keys: list[tuple[Hashable, str]] = (
+        [] if user is None else [(user, run_id) for run_id in run_ids]
+    )
+    if trace_id is not None:
+        keys.append((_TRACE, trace_id))
+    now = time.monotonic()
+    with _lock:
+        scoped = [
+            value
+            for key in keys
+            if (entry := _runs.get(key)) is not None and now - entry.at <= RUN_MAX_AGE
+            for value in entry.values
+        ]
+    return _longest_first({*_instance, *scoped}) if scoped else _instance
+
+
+def mask(text: str, values: Iterable[str]) -> str:
+    """``text`` with each of ``values`` (longest first) masked."""
+    for value in values:
+        if value in text:
+            text = text.replace(value, MASK)
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -148,11 +336,9 @@ def mask_passwords(text: str) -> str:
 
 
 def redact(text: str) -> str:
-    """``text`` with every registered value and password parameter masked."""
-    for value in _values:
-        if value in text:
-            text = text.replace(value, MASK)
-    return mask_passwords(text)
+    """``text`` with every registered value and password parameter masked, for
+    the logs. Stored data never gets this (see the module docstring)."""
+    return mask_passwords(mask(text, _values))
 
 
 def redact_value(value: Any, text: Callable[[str], str] = redact) -> Any:
