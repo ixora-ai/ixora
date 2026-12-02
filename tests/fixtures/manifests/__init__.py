@@ -76,7 +76,12 @@ def stub_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         databases_mod,
         "create_knowledge_entries",
-        lambda: [SimpleNamespace(name="User Documents")],
+        lambda: [
+            SimpleNamespace(
+                name="User Documents",
+                vector_db=SimpleNamespace(table_name="user_knowledge"),
+            )
+        ],
     )
     import knowledge.bases as bases_mod
 

@@ -443,8 +443,9 @@ everything stored for them in one transaction:
 - the principal. The name is free for a new invite.
 
 Kept: instance toolkits they added (recorded as the caller's; their header
-values are sealed again under the caller), instance skills they pushed, and
-versions they applied of other people's agents.
+values are sealed again under the caller), instance skills they pushed,
+versions they applied of other people's agents, and the knowledge bases they
+created (their creator becomes NULL; their uploads in them go with the rest).
 
 After the commit the route evicts the removed service accounts' tokens from
 agno's verifier cache, closes the Mapepire pools of the removed connections,

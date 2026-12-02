@@ -30,6 +30,7 @@ from tests.integration.conftest import add_principal
 
 DEVUSER = Principal(UUID(int=11), "devuser", "member", False)
 OPSUSER = Principal(UUID(int=12), "opsuser", "member", False)
+ADMIN = Principal(UUID(int=13), "admin", "admin", True)
 BUILTIN_TABLE = "kbtest_builtin"
 
 
@@ -459,3 +460,24 @@ def test_the_registry_and_manifests_see_created_knowledge_bases(
 
     assert _validate_knowledge("Sales Docs") == "sales-docs"
     assert _validate_knowledge("sales-docs") == "sales-docs"
+
+
+# --------------------------------------------------------------------------
+# removing the person who created one
+# --------------------------------------------------------------------------
+
+
+def test_removing_its_creator_keeps_the_shared_knowledge_base(
+    kb: Engine, db_conn: Connection
+) -> None:
+    from auth.removal import remove_user
+
+    add_principal(db_conn, ADMIN.id, ADMIN.name, "admin")
+    db_conn.commit()
+    bases.create(DEVUSER, name="Sales Docs")
+
+    remove_user(kb, DEVUSER.name, ADMIN, dry_run=False)
+
+    base = bases.get_base("sales-docs")
+    assert (base.id, base.created_by) == ("sales-docs", None)
+    assert bases.resolve_name("sales-docs") == "sales-docs"
